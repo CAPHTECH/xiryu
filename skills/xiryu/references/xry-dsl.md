@@ -180,11 +180,41 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
 - **Names in outputs.** Traces, `--json`, `trace check` input and output, and error messages use
   `m[key]` and `a(key)`. (Internally each cell is `@<declaration>.<key>`, which cannot be written in a spec
   or a trace: `@0.1` in a spec is a SPEC ERROR, and in a `--from-cex` trace an ERROR, exit 2, like other trace input errors.)
+- **Formula size and memory (native frontend only; the pure-Python forge has none of this).** Two layers:
+  parse-time limits give an early `SPEC ERROR`; a process-wide memory cap stops anything else with an `ERROR`.
+  - The expressions of one spec may build at most 8,000,000 expression nodes, all formulas together (guards,
+    effects, rules and `trans` too). Each node is counted before it is built: literals, connectives, lowered atoms
+    (an `int` equality is one implication per value, `unchanged(m)` one per value of each cell), quantifier copies,
+    `count` terms and their references to the copies, copies a `count` folds away, and the guard copy of
+    `weak_fair a` / `strong_fair a`. So one huge formula stops part-way, and many moderate ones stop at the budget
+    too (measured peak on Linux: at most 0.41 GiB). `structure` / `refine` options and a `refine` mapping file
+    have budgets of their own. The budget covers parsing only; expansion of shared `count` copies, one-hot and
+    frame constraints, map cells and the CNF are left to the clause limits and the memory cap. Over it: `` `forbid` takes the expressions over 8000000 expression nodes (...),
+    the limit for one specification``.
+  - After a property is parsed and before its `count` terms are expanded, its CNF clauses are estimated with every
+    quantifier expanded, at most 4,000,000: `init`, `forbid`, `invariant`, `eventually`, `always_eventually`,
+    fairness, `structure --terminal` / `--monotone`, `refine --terminal`, and each `refine` mapping right-hand
+    side (an enum `case` mapping one condition at a time). Over it: `` `forbid` needs more than 4000000 CNF
+    clauses with every quantifier expanded, the limit for one property``. A `count` costs its number of terms
+    times the size of each copy: `count(k in m: m[k] == n) >= 7` over 14 keys of `0..54` is 3,991,417 (accepted),
+    over `0..55` 4,063,489 (rejected). The estimate is an upper bound before simplification, so a formula that
+    simplifies (`true or ...`) can still be rejected. Rules, `trans`, guards and effects come under the
+    per-transition estimate below instead.
+  - Memory cap: the native `xiryu` / `xiryu-forge` binaries (not the kernel or `xiryu-tt`) stop at
+    `XIRYU_MAX_MEMORY_MB` MiB of allocated heap (default 4096; `0` = no cap) with exit 2 and
+    `[xiryu] ERROR: memory limit of 4096 MiB exceeded; no verdict` (or `out of memory (system allocator refused
+    N bytes)` when the system refuses first). The spec that hits it prints no verdict; in a multi-spec `check`
+    the earlier specs' results stay. It catches what the estimates above do not
+    (many properties each under the limit, many `init` lines, repeated `structure` / `refine` expressions, large
+    specs without maps). Raise it for a legitimately large spec; lower it to fail fast.
 - **Size.** A map adds `|keys|` variables, and every action that does not write a cell adds its frame.
   A spec with a map is rejected with a SPEC ERROR (no CNF is built) when the estimated clauses of one
   transition exceed 250,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies, with every
   quantifier expanded; the
-  count stops at the first part that crosses the limit and shows the parts counted so far), and one map may not need more than 523,776 value-exclusivity clauses (keys × C(values, 2)).
+  count stops at the first part that crosses the limit and shows the parts counted so far; each rule and `trans` is
+  checked as soon as it is parsed against S, A and the formulas of its own kind before it, and stops the parse when
+  over the limit with them, B then showing those only; rules and `trans` together are compared after the last
+  `trans`, so when only their sum is over the limit a later `trans` error is reported first), and one map may not need more than 523,776 value-exclusivity clauses (keys × C(values, 2)).
   The estimate is conservative, so it can be larger than the clauses actually emitted (for example, 706 actions
   `true => next.m[a]` are estimated at 250,278 clauses, while 249,572 are emitted, because a `true`
   guard emits no clause). In a spec with a map, the estimate's action-exclusivity part alone (C(n, 2) + 1 for

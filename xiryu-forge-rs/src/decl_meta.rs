@@ -35,7 +35,7 @@ use crate::meta_common::{
 use crate::solver::{verify_kernel_protocol, SolveError, SolverConfig};
 use crate::tv::validate_translation;
 use crate::verify::{verify_spec, VerifyOutput};
-use crate::xry_meta::atomic_write_json_file;
+use crate::xry_meta::write_report_then_logs;
 use crate::xry_parser::parse_xry_spec;
 
 const DEFAULT_REACHABILITY_TIMEOUT_S: f64 = 30.0;
@@ -2879,20 +2879,9 @@ pub fn run_decl_meta_cli(args: &[String]) -> ExitCode {
             }
         }
     }
-    if let Some(arr) = resp.get("logs").and_then(Json::as_array) {
-        for item in arr {
-            if let Some(line) = item.as_str() {
-                println!("{line}");
-            }
-        }
-    }
-    if let (Some(jp), Some(jrep)) = (json_out, resp.get("json_report")) {
-        if !matches!(jrep, Json::Null) {
-            if let Err(m) = atomic_write_json_file(&jp, jrep) {
-                eprintln!("[xiryu] ERROR: {m}");
-                return ExitCode::from(2);
-            }
-        }
+    if let Err(m) = write_report_then_logs(&resp, json_out.as_deref()) {
+        eprintln!("[xiryu] ERROR: {m}");
+        return ExitCode::from(2);
     }
     let code = resp
         .get("exit_code")

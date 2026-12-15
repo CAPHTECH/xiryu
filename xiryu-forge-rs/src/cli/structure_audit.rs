@@ -267,10 +267,12 @@ pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
         }
         Err(Error::Cli(e)) => e.print_and_exit(),
         Err(Error::Rejected(msg)) => {
-            println!("[structure] Result: REJECTED");
+            // Built whole before it is written (see `tools::print_check_result_opts`).
+            let mut text = String::from("[structure] Result: REJECTED\n");
             if !msg.is_empty() {
-                println!("[structure] Detail: {}", tools::one_line(&msg))
+                text.push_str(&format!("[structure] Detail: {}\n", tools::one_line(&msg)));
             }
+            print!("{text}");
             ExitCode::from(4)
         }
     }
@@ -2020,7 +2022,10 @@ fn audit(o: Options) -> Result<(u8, Vec<String>)> {
                             Some(t) => t.iter().any(|t| t == "+" || t == "-"),
                             None => s.contains('+') || s.contains('-'),
                         };
-                        return Err(if arith { int_err } else { bool_err });
+                        // A formula size limit (Issue #136) is the answer for either reading.
+                        let size = matches!(&bool_err, Error::Cli(CliErr::Spec(e) | CliErr::Msg(e))
+                            if crate::xry_parser::is_formula_size_error(e));
+                        return Err(if arith && !size { int_err } else { bool_err });
                     }
                 }
             }

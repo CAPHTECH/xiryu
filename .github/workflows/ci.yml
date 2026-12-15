@@ -875,6 +875,7 @@ jobs:
             tests/test_xry_unification.py
             tests/test_native_encoder.py
             tests/test_domain_tv.py
+            tests/test_native_property_limit.py
           )
           echo "=== Windows unittest suite ==="
           out="$(mktemp)"

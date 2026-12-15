@@ -409,7 +409,16 @@ fn run_solver_cli(args: &[String], f: fn(&SolverConfig, &Json, usize) -> (bool, 
 /// whatever the caller's `ulimit -s` (or 1 MiB on Windows) gives. If that thread cannot be created
 /// (e.g. under a tight address-space limit), the command fails with a tool error instead of running
 /// on a stack that may be too small.
+/// The process-wide memory cap (`XIRYU_MAX_MEMORY_MB`, Issue #136): over it, exit 2 with no response
+/// (the Python bridge reports a worker that ends without a response as an ERROR, no verdict).
+#[global_allocator]
+static ALLOC: xiryu_forge_rs::mem_cap::CapAlloc = xiryu_forge_rs::mem_cap::CapAlloc;
+
 fn main() -> ExitCode {
+    if let Err(e) = xiryu_forge_rs::mem_cap::init() {
+        eprintln!("[xiryu] ERROR: {e}");
+        return ExitCode::from(2);
+    }
     match std::thread::Builder::new()
         .name("xiryu-forge".to_string())
         .stack_size(AST_COMMAND_STACK_BYTES)

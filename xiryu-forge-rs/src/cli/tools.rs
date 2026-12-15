@@ -354,8 +354,16 @@ pub fn print_check_result(spec: &Spec, out: &VerifyOutput) -> i32 {
 
 /// `check` result printer: diff-compressed trace unless `full_trace`, then the mandatory
 /// one-line scope contract (Issue #26; mirrors `runner.print_check_result`).
+/// The whole output is built before any of it is written: the memory cap (`mem_cap.rs`) can end the
+/// process inside any allocation, and must not do so after the verdict line is out.
 pub fn print_check_result_opts(spec: &Spec, out: &VerifyOutput, full_trace: bool) -> i32 {
-    println!("[xiryu] Result: {}", out.status);
+    print!("{}", render_check_result(spec, out, full_trace));
+    check_exit_code(out.status)
+}
+
+/// The text [`print_check_result_opts`] writes.
+fn render_check_result(spec: &Spec, out: &VerifyOutput, full_trace: bool) -> String {
+    let mut text = format!("[xiryu] Result: {}\n", out.status);
     if let Some(ref trace) = out.trace {
         if !trace.is_empty() {
             let title = if out.status == "INCONCLUSIVE" {
@@ -367,21 +375,20 @@ pub fn print_check_result_opts(spec: &Spec, out: &VerifyOutput, full_trace: bool
             } else {
                 "Counterexample Trace:"
             };
-            println!(
-                "{}",
-                super::agent::format_trace(spec, trace, out.loop_start, title, full_trace)
-            );
+            text.push_str(&super::agent::format_trace(spec, trace, out.loop_start, title, full_trace));
+            text.push('\n');
         }
     }
     if !out.detail.is_empty() {
-        println!("[xiryu] Detail: {}", out.detail);
+        text.push_str(&format!("[xiryu] Detail: {}\n", out.detail));
     }
     let trace_len = out.trace.as_ref().filter(|t| !t.is_empty()).map(Vec::len);
     let (scope, unmodeled) =
         super::agent::scope_contract(out.status, out.mode, spec.steps, &out.phase, trace_len);
-    println!("{}", super::agent::scope_line(&scope, &unmodeled));
+    text.push_str(&super::agent::scope_line(&scope, &unmodeled));
+    text.push('\n');
     let _ = format_val_py;
-    check_exit_code(out.status)
+    text
 }
 
 /// Domain `check` result printer (Issue #36; mirrors `domain_engine.print_domain_check_result`):
@@ -444,7 +451,8 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
     } else {
         ""
     };
-    println!("[xiryu] Result: {status}{suffix}");
+    // Built whole before it is written, as in `print_check_result_opts`.
+    let mut text = format!("[xiryu] Result: {status}{suffix}\n");
     // A REJECTED passthrough (the kernel refused a certificate) has no Assurance line, as in
     // `domain_engine.print_domain_check_result` (a plain VerifyResult) and docs/agent-output.en.md.
     if status != "REJECTED" {
@@ -458,18 +466,21 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
             "none" => "none (not a verdict)",
             other => other,
         };
-        println!("[xiryu] Assurance: {assurance_line}");
+        text.push_str(&format!("[xiryu] Assurance: {assurance_line}\n"));
     }
     for b in &blocks {
-        println!("{b}");
+        text.push_str(b);
+        text.push('\n');
     }
     if !detail.is_empty() {
-        println!("[xiryu] Detail: {detail}");
+        text.push_str(&format!("[xiryu] Detail: {detail}\n"));
     }
     let trace_len = ttrace.map(<[Json]>::len).or(witness.map(<[Json]>::len));
     let (scope, unmodeled) =
         super::agent::domain_scope_contract(status, mode, steps, phase, assurance, trace_len);
-    println!("{}", super::agent::scope_line(&scope, &unmodeled));
+    text.push_str(&super::agent::scope_line(&scope, &unmodeled));
+    text.push('\n');
+    print!("{text}");
     check_exit_code(status)
 }
 

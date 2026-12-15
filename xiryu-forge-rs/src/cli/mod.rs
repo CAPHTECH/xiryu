@@ -30,7 +30,7 @@ use crate::solver::{run_tt_proof_text, verify_kernel_protocol, SolverConfig, TtR
 use crate::sql_extract::{extract_sql_migration, StdinSource, SUPPORTED_DIALECTS};
 use crate::tt_bridge::handle_tt_prove;
 use crate::verify::{verify_spec, VerifyOutput};
-use crate::xry_meta::{atomic_write_json_file, handle_meta_xry};
+use crate::xry_meta::{handle_meta_xry, write_report_then_logs};
 use crate::xry_parser::{parse_xry_resolved, XryLine};
 
 use self::domain_init::{run_domain_init, run_domain_list};
@@ -889,19 +889,8 @@ fn cmd_meta(args: &[String]) -> ExitCode {
                 }
             }
         }
-        if let Some(arr) = resp.get("logs").and_then(Json::as_array) {
-            for item in arr {
-                if let Some(line) = item.as_str() {
-                    println!("{line}");
-                }
-            }
-        }
-        if let (Some(jp), Some(jrep)) = (json_out, resp.get("json_report")) {
-            if !matches!(jrep, Json::Null) {
-                if let Err(m) = atomic_write_json_file(&jp, jrep) {
-                    return CliErr::msg(m).print_and_exit();
-                }
-            }
+        if let Err(m) = write_report_then_logs(&resp, json_out.as_deref()) {
+            return CliErr::msg(m).print_and_exit();
         }
         let code = resp
             .get("exit_code")
@@ -971,19 +960,8 @@ fn cmd_meta(args: &[String]) -> ExitCode {
             CliErr::msg(msg).print_and_exit()
         };
     }
-    if let Some(arr) = resp.get("logs").and_then(Json::as_array) {
-        for item in arr {
-            if let Some(line) = item.as_str() {
-                println!("{line}");
-            }
-        }
-    }
-    if let (Some(jp), Some(jrep)) = (json_out, resp.get("json_report")) {
-        if !matches!(jrep, Json::Null) {
-            if let Err(m) = atomic_write_json_file(&jp, jrep) {
-                return CliErr::msg(m).print_and_exit();
-            }
-        }
+    if let Err(m) = write_report_then_logs(&resp, json_out.as_deref()) {
+        return CliErr::msg(m).print_and_exit();
     }
     if resp.get("ok").and_then(Json::as_bool) == Some(true) {
         ExitCode::SUCCESS

@@ -312,7 +312,7 @@
   "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#2": {
    "level": "exact",
    "rc": 2,
-   "stderr": "[xiryu] SPEC ERROR: r2.xry:6: Undeclared variable 'unknown' in 'unknown'\n",
+   "stderr": "[xiryu] SPEC ERROR: r2.xry:5: `forbid` needs more than 4000000 CNF clauses with every quantifier expanded, the limit for one property; use smaller maps or split the formula\n",
    "stdout": ""
   },
   "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#3": {
@@ -659,6 +659,14 @@
     "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_verdicts_and_traces#9"
    ],
    "reason": "Issue #137 P1b review: store the verdict lines of every case at every level; both solver runs must agree on them",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "test_rust_xiryu_cli_parity.XryQuantifierCliParityTest.test_review_round3_under_a_memory_limit#2"
+   ],
+   "reason": "#136: the Issue #136 report (count over 18 keys of 0..159, >= 9) is now rejected on its own line by the native per-property clause limit (MAX_PROPERTY_CLAUSES = 4,000,000) before the later undeclared variable is reached",
    "removed": []
   }
  ]

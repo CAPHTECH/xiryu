@@ -46,7 +46,12 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   frame works per instance. One parameter; naming an indexed action in `fair` / `weak_fair` / `strong_fair` is a spec
   error. A spec with a map is rejected before any CNF is built when the estimated clauses of one transition exceed
   250,000 (the message shows the estimate's parts; the estimate is conservative and can exceed the clauses actually
-  emitted). `check`, `trace check`, `meta`, `structure`, `refine` and `conformance` support
+  emitted). Each rule is checked as soon as it is parsed, against S, A and the rules before it, and each `trans`
+  against S, A and the `trans` lines before it; a formula over the limit together with those stops the parse before
+  later lines are read (for a rule, B then shows the rules only). Rules and `trans` lines together are compared
+  with the limit only after the last `trans` is parsed, adding the parts in the order S, A, `trans` lines, rules,
+  then per action instance F, guard and effect; so when only their sum is over the limit, an error on a later
+  `trans` line is reported first. `check`, `trace check`, `meta`, `structure`, `refine` and `conformance` support
   maps (`meta` mutates source lines: one `[guard -> true]` per indexed-action declaration, never a `map` / `set` line;
   `--check-reachability` reports each instance `name(key)`; `structure --actions` / `--symmetry` name instances and
   cells publicly, e.g. `lock(alice)`, `m[alice]`; `conformance` uses public names on the stdio protocol, in
@@ -74,6 +79,51 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   every cell of `m`. The words are keywords only before `(name in name:`, so a `var count` still works. The
   250,000-clause estimate above is a separate limit; it counts the expanded formulas. For the expression nesting
   limit (100), a quantifier's `(` is one level and the keyword adds none.
+* The native frontend (`xiryu-forge-rs`; the pure-Python forge has none of this) bounds memory in two layers
+  (Issue #136). Parse-time limits stop an oversized formula early with a `SPEC ERROR` (exit 2) naming the keyword
+  and the line; a process-wide memory cap stops everything else with an `ERROR` (exit 2) and no verdict.
+  * The expressions of one specification may build at most 8,000,000 expression nodes, all formulas together.
+    Every node is counted where it is built, before it is built: literals and connectives, lowered atoms (an `int`
+    equality such as `n == p` is one implication per value, `unchanged(m)` one per value of each cell), each
+    quantifier copy, each `count` term with its references to the copies, copies that a `count` folds away
+    (`count(...) >= 0`), and the copy of an action's guard that `weak_fair a` / `strong_fair a` makes. This covers
+    every formula, including guards, effects, rules and `trans`. One huge formula and many moderate ones stop
+    alike: no node is built past the budget. On Linux, specs stopped at the budget peaked at 0.14 to 0.41 GiB.
+    The expressions of `structure` and `refine` options and of a `refine` mapping file have budgets of their
+    own. ``s.xry:6: `forbid` takes the expressions over 8000000 expression nodes (formulas before it
+    included; quantifier copies, `count` terms and lowered comparisons counted as built), the limit for one
+    specification; ...``. The budget covers parsing only: the expansion of the shared `count` copies, the
+    one-hot and frame constraints, the cells of maps, and the CNF are bounded per formula by the clause limits
+    (below, and the 250,000-clause estimate above for specs with maps) and in total by the memory cap.
+  * After a property is parsed, and before its `count` terms are expanded (they refer to the copies rather than
+    clone them), its CNF clauses are estimated with every quantifier expanded; the estimate may be at most
+    4,000,000. This applies to each `init`, `forbid`, `invariant`, `eventually`, `always_eventually`, `fair`,
+    `weak_fair` and `strong_fair` line, each `structure --terminal` / `--monotone` expression, each
+    `refine --terminal` expression, and each right-hand side of a `refine` mapping (an enum `case` mapping is
+    estimated one condition at a time): ``s.xry:5: `forbid` needs more than 4000000 CNF clauses with every
+    quantifier expanded, the limit for one property``. Rules, `trans`, guards and effects are estimated per
+    transition instead (250,000, above). The estimate grows with the number of `count` terms times the size of
+    each copy: `count(k in m: m[k] == n) >= 7` over 14 keys of `0..54` is 3,991,417 (accepted), over `0..55`
+    4,063,489 (rejected). It is an upper bound computed before simplification, not the clauses emitted, so a
+    formula that simplifies (`true or ...`) can still be rejected.
+  * The memory cap: the native `xiryu` and `xiryu-forge` binaries (not the kernel, not `xiryu-tt`) count the bytes
+    they have allocated, and an allocation over `XIRYU_MAX_MEMORY_MB` MiB (default 4096; `0` turns the cap off)
+    ends the run at once with exit 2 and `[xiryu] ERROR: memory limit of 4096 MiB exceeded; no verdict`; one the
+    system refuses below the cap ends it with
+    `[xiryu] ERROR: out of memory (system allocator refused N bytes); no verdict`. The result of a command is
+    written only once its whole output is built, so the spec that hits the cap prints no verdict; in a multi-spec
+    `check`, the results of the specs before it stay on stdout (as for a per-spec SPEC ERROR) and that spec shows
+    only its `=== spec ===` header, with no `Summary`. On that exit, nothing is allocated and no destructor runs:
+    the solver processes it started directly (CaDiCaL, `xiryu-kernel`, `xiryu-tt`, including their `--protocol`
+    probes) are killed, but not processes they start (such as the program behind a wrapper script set as
+    `XIRYU_CADICAL`), nor one caught between its start and its registration, nor one started while 1,024
+    solvers are already registered; its `xiryu-rs-<pid>-*`
+    temporary directories are left behind (the Python bridge sweeps those of its worker), and the stderr line is
+    one best-effort write that a full, unread pipe can drop. It is the backstop for
+    whatever the parse-time limits do not estimate, such as many properties that each fit the clause limit, many
+    `init` lines, repeated `structure` / `refine` expressions, and large specs without maps. The count is of
+    requested heap bytes, so the resident size is somewhat larger. The Python bridge reports a `xiryu-forge`
+    worker stopped this way as an `ERROR` (exit 2), no verdict. An invalid value is an `ERROR` (exit 2).
 * An `enum` or `int` may have at most 1024 values (`hi - lo + 1 <= 1024`); a wider one is a spec error, because
   the one-hot encoding grows quadratically (n(n-1)/2 clauses per declaration and step).
 * Names: letters, digits and `_`, not starting with a digit; `not`, `and`, `or`, `next`, `unchanged`, `havoc`, `true`, `false` are reserved (also as `enum` values).

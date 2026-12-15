@@ -72,6 +72,8 @@ SMOKE_TESTS = (
     "test_forge_robustness",
     "test_native_extract",
     "test_golden.GoldenTest.test_extract",
+    # Native formula size limits and memory cap (Issue #136)
+    "test_native_property_limit",
 )
 CPU0_PINNED_TESTS = frozenset({
     "test_domain_dsl.DomainSpeedAndMultiOutputTest.test_addr_b1_and_m2_regressions",
