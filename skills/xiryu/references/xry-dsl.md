@@ -154,8 +154,9 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   or a trace: `@0.1` in a spec is a SPEC ERROR, and in a `--from-cex` trace an ERROR, exit 2, like other trace input errors.)
 - **Size.** A map adds `|keys|` variables, and every action that does not write a cell adds its frame.
   A spec with a map is rejected with a SPEC ERROR (no CNF is built) when the clauses of one transition
-  would exceed 4,000,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies; the
+  would exceed 250,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies; the
   count stops at the first part that crosses the limit and shows the parts counted so far), and one map may not need more than 523,776 value-exclusivity clauses (keys × C(values, 2)).
+  In a spec with a map, action exclusivity alone (C(n, 2) + 1 for n actions) allows at most 707 actions in total, counting each indexed-action instance.
 - **Annotations.** A `#:` block on a `map` / `set` line applies to every cell, and one on an indexed action
   `action a(k in m)` to every instance `a(key)`: `label`, `ref`, `src` and `x.*` keys (such as
   `x.conformance.role`) are inherited. `id` is not allowed there (as on any named declaration), so cells and
