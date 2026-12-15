@@ -12,18 +12,19 @@ Files (all under tests/golden/):
   argv are written `{TMP}` (that directory) or `{REPO}` (the checkout).
 - `<corpus>.golden.json`: what the native binary printed, per case.
 
-What a golden holds depends on how stable the output is. At `--update` each case is run twice
-natively: once with the normal CaDiCaL and once with a CaDiCaL that searches differently
-(`--phase=0 --lucky=0`, which gives other models). The level stored is the finest one on which
-the two runs agree (the same at `--update`):
+What a golden holds depends on how stable the output is. At `--update` each case is run natively
+with the normal CaDiCaL and with each configuration of `PERTURBATIONS` (CaDiCaL options that search
+differently and so give other models). The level stored is the finest one on which all the runs
+agree:
 - `exact`: exit code, stdout and stderr (normalized, see `normalize`);
 - `tagged`: exit code and the lines that start with `[` (`[xiryu] Result: ...`, `[structure] ...`):
   the verdict and summary lines without a solver-chosen counterexample trace;
 - `rc`: exit code only.
-At every level a golden also holds the run's verdict lines (`verdict_lines`), and the two runs must
+At every level a golden also holds the run's verdict lines (`verdict_lines`), and all the runs must
 agree on them: VACUOUS and INCONCLUSIVE share exit code 3, so an exit code alone cannot tell a verdict
-that depends on the solver. A case whose exit code or verdict changes between the two runs is not
-stored (it is listed by `--update`, which then writes nothing).
+that depends on the solver. A case whose exit code or verdict changes between the runs is not
+stored (it is listed by `--update`, which then writes nothing). `--perturb` runs check mode with
+`CHECK_PERTURBATION`, a configuration `--update` never uses.
 
 Corpora marked `text` store stdout/stderr verbatim; the others ("broad" corpora) store the tagged
 lines verbatim and a SHA-256 of the full normalized output (when the level is `exact`). Files the
@@ -32,18 +33,21 @@ command writes (for example `--emit-xry`) are stored as a SHA-256 of their norma
 
 Normalization (also applied in check mode, so it is the same on every OS):
 - on Windows, `\\r\\n` -> `\\n` (Python's text stdout writes `\\r\\n` where the native binary writes `\\n`);
-- the temporary directory and the checkout, in every spelling (`\\\\?\\` prefix, resolved, as given),
-  -> `<TMP>` / `<REPO>`, and backslashes in the rest of such a path -> `/`;
+- the temporary directory and the checkout, in every spelling (`\\\\?\\` prefix, resolved, as given,
+  and JSON-escaped on Windows), -> `<TMP>` / `<REPO>`, and backslashes in the rest of such a path -> `/`;
+- on Windows, a JSON-escaped backslash between path characters (`examples\\\\a.dsl`) -> `/`;
+- the text of an OS error (`No such file or directory`, `The system cannot find the file specified.`,
+  ...; see `_OS_ERRORS`) -> `<OS-ERROR>`;
 - timings `1.23s` -> `<T>s`.
 
 Usage:
     python3 tests/golden/regen.py                 # check mode (what tests/test_golden.py runs)
     python3 tests/golden/regen.py --corpus messages --update --reason "Issue #N: <why the output changes>"
-`--update` runs every case of the corpus natively (twice, as above), lists every case whose stored
+`--update` runs every case of the corpus natively (once per solver configuration, as above), lists every case whose stored
 golden changes (added, removed, changed) and rewrites `<corpus>.golden.json`, appending
 `{"reason", "added", "removed", "changed"}` to its `updates` list so that the reason is reviewed
 together with the diff. It refuses (writes nothing for that corpus, exit 1) if a case's exit code
-changes under the perturbed solver. A case that cannot be stored is moved to the `excluded` map of
+or verdict changes under a perturbed solver. A case that cannot be stored is moved to the `excluded` map of
 `<corpus>.cases.json` with the reason; excluded cases are never run. `--update` needs a POSIX system
 (the perturbed-solver wrapper is a shell script).
 """
@@ -99,26 +103,59 @@ def find_native_xiryu() -> Path:
 # --------------------------------------------------------------------------- normalization
 
 
-def _spellings(path: Path) -> list[str]:
+def _spellings(path: Path | str, nt: bool | None = None) -> list[str]:
+    nt = os.name == "nt" if nt is None else nt
     out = set()
     for p in (str(path), os.path.realpath(path), os.path.abspath(path)):
         out.add(p)
-        if os.name == "nt":
-            out.add("\\\\?\\" + p)
+        if nt:
+            for q in (p, "\\\\?\\" + p):
+                out.add(q)
+                out.add(q.replace("\\", "\\\\"))  # inside a JSON string (`--json`)
             out.add(p.replace("\\", "/"))
     return sorted(out, key=len, reverse=True)
 
 
-def normalize(text: str, tmp: Path | None) -> str:
-    if os.name == "nt":
+# The text of an OS error differs between systems for the same error ("No such file or directory" on
+# Linux and macOS, "The system cannot find the file specified." on Windows), so every known spelling,
+# with Rust's " (os error N)" suffix, becomes `<OS-ERROR>` on every OS. The message around it (which
+# file, which operation, the exit code) is still compared; which errno it was is not.
+_OS_ERRORS = (
+    # POSIX (glibc, macOS)
+    "No such file or directory", "Permission denied", "Is a directory", "Not a directory", "File exists",
+    "Directory not empty", "Read-only file system", "No space left on device", "File name too long",
+    "Too many levels of symbolic links", "Operation not permitted",
+    # Windows
+    "The system cannot find the file specified.", "The system cannot find the path specified.",
+    "Access is denied.", "The directory name is invalid.", "The file exists.",
+    "Cannot create a file when that file already exists.", "The directory is not empty.",
+    "The filename, directory name, or volume label syntax is incorrect.",
+    "The process cannot access the file because it is being used by another process.",
+)
+_OS_ERROR = re.compile(
+    r"(?<=: )(?:" + "|".join(re.escape(e) for e in sorted(_OS_ERRORS, key=len, reverse=True)) + r")"
+    r"(?: \(os error \d+\))?(?=$|[\n\"')\]\\])", re.M)
+# On Windows, a path separator inside a JSON string is an escaped backslash: `examples\\declarative\\a.dsl`.
+_JSON_BACKSLASH_SEP = re.compile(r"(?<=[\w.~-])\\\\(?=[\w.~-])")
+
+
+def normalize(text: str, tmp: Path | str | None, nt: bool | None = None) -> str:
+    """See the module docstring. `nt` (default: this OS is Windows) selects the Windows rules, so the
+    tests can apply them on any OS."""
+    nt = os.name == "nt" if nt is None else nt
+    if nt:
         text = text.replace("\r\n", "\n")
     for root, token in ((tmp, "<TMP>"), (REPO, "<REPO>")):
         if root is None:
             continue
-        for s in _spellings(root):
+        for s in _spellings(root, nt):
             text = text.replace(s, token)
-        if os.name == "nt":
-            text = re.sub(re.escape(token) + r"[\\/][^\s'\":]*", lambda m: m.group(0).replace("\\", "/"), text)
+        if nt:
+            text = re.sub(re.escape(token) + r"[\\/][^\s'\":]*",
+                          lambda m: m.group(0).replace("\\\\", "/").replace("\\", "/"), text)
+    if nt:
+        text = _JSON_BACKSLASH_SEP.sub("/", text)
+    text = _OS_ERROR.sub("<OS-ERROR>", text)
     return _TIMING.sub("<T>s", text)
 
 
@@ -200,6 +237,10 @@ def _write_inputs(case: dict, tmp: Path) -> dict[str, bytes]:
     written = {}
     for rel, spec in case.get("files", {}).items():
         data = decode_file(spec)
+        if b"{TOML_SEP}" in data:
+            # A path written with this OS's separator inside a TOML string, as the original test wrote it
+            # with `os.path.join` (`mig\\002_expand.sql` on Windows, `mig/002_expand.sql` elsewhere).
+            data = data.replace(b"{TOML_SEP}", b"\\\\" if os.name == "nt" else b"/")
         p = tmp / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
@@ -332,8 +373,10 @@ def _describe(case_id: str, want: dict, got: dict, names: tuple[str, str] = ("go
     return "\n".join(lines)
 
 
-def check_corpus(corpus: str, native: Path | None = None, jobs: int | None = None) -> list[str]:
-    """Run every case of `corpus` natively and compare with its golden. Returns the mismatches."""
+def check_corpus(corpus: str, native: Path | None = None, jobs: int | None = None,
+                 env_extra: dict[str, str] | None = None) -> list[str]:
+    """Run every case of `corpus` natively (with `env_extra`, e.g. another CaDiCaL) and compare with its
+    golden. Returns the mismatches."""
     native = native or find_native_xiryu()
     text = CORPORA[corpus]
     cases = {c["id"]: c for c in load_cases(corpus)}
@@ -345,7 +388,7 @@ def check_corpus(corpus: str, native: Path | None = None, jobs: int | None = Non
 
     def one(cid: str) -> str | None:
         want = golden[cid]
-        got = project(run_case(cases[cid], [str(native)]), want["level"], text)
+        got = project(run_case(cases[cid], [str(native)], env_extra), want["level"], text)
         return None if got == want else _describe(cid, want, got)
 
     problems += [p for p in _pmap(one, ids, jobs or default_jobs()) if p]
@@ -356,35 +399,50 @@ def check_corpus(corpus: str, native: Path | None = None, jobs: int | None = Non
 
 _PERTURB = """#!/bin/sh
 for a in "$@"; do case "$a" in --version|--build|-h|--help) exec "{real}" "$@";; esac; done
-exec "{real}" --phase=0 --lucky=0 "$@"
+exec "{real}" {options} "$@"
 """
 
+# The CaDiCaL configurations a case is run with at `--update`, besides the normal one. Each searches
+# differently (other initial phases, variable order, elimination, random seed), so a solver-chosen
+# model (a counterexample or a trace) differs between them where the formula leaves it open. A case is
+# `exact` only if all of them agree; another solver build (Windows, another CaDiCaL release) is then
+# much less likely to print something else. `CHECK_PERTURBATION` is not among them: tests/test_golden.py
+# runs check mode with it to show that the stored levels hold for a configuration `--update` never saw.
+PERTURBATIONS = (
+    "--phase=0 --lucky=0",
+    "--reverse=1 --elim=0 --walk=0",
+    "--shuffle=1 --shufflerandom=1 --seed=7",
+)
+CHECK_PERTURBATION = "--shuffle=1 --shufflerandom=1 --seed=1234567 --phase=0 --rephase=0 --lucky=0"
 
-def _perturbed_cadical(workdir: Path) -> Path:
+
+def perturbed_cadical(workdir: Path, options: str, name: str = "cadical") -> Path:
     real = os.environ.get("XIRYU_CADICAL") or shutil.which("cadical")
     if not real:
         raise FileNotFoundError("--update needs CaDiCaL (XIRYU_CADICAL or `cadical` on PATH)")
-    wrapper = workdir / "cadical"
-    wrapper.write_text(_PERTURB.format(real=os.path.abspath(real)), encoding="utf-8")
+    d = workdir / name
+    d.mkdir(parents=True, exist_ok=True)
+    wrapper = d / "cadical"
+    wrapper.write_text(_PERTURB.format(real=os.path.abspath(real), options=options), encoding="utf-8")
     wrapper.chmod(0o755)
     return wrapper
 
 
 def update_corpus(corpus: str, native: Path | None = None, jobs: int | None = None) -> tuple[dict, list[str]]:
-    """Returns (new golden cases, problems): every case of `corpus` run natively with the normal and the
-    perturbed CaDiCaL, stored at the finest level on which the two runs agree."""
+    """Returns (new golden cases, problems): every case of `corpus` run natively with the normal CaDiCaL
+    and with each of `PERTURBATIONS`, stored at the finest level on which all the runs agree."""
     if os.name == "nt":
         raise SystemExit("--update runs on POSIX only (see the module docstring)")
     native = native or find_native_xiryu()
     text = CORPORA[corpus]
     cases = load_cases(corpus)
     with tempfile.TemporaryDirectory(prefix="xiryu-golden-perturb-") as wd:
-        pert = {"XIRYU_CADICAL": str(_perturbed_cadical(Path(wd)))}
+        perts = [{"XIRYU_CADICAL": str(perturbed_cadical(Path(wd), o, f"p{i}"))} for i, o in enumerate(PERTURBATIONS)]
 
         def one(case: dict):
             n1 = run_case(case, [str(native)])
-            n2 = run_case(case, [str(native)], pert)
-            return case["id"], stable_record(n1, n2, text)
+            others = [run_case(case, [str(native)], pert) for pert in perts]
+            return case["id"], stable_record(n1, others, text)
 
         results = _pmap(one, cases, jobs or default_jobs())
     new, problems = {}, []
@@ -396,11 +454,19 @@ def update_corpus(corpus: str, native: Path | None = None, jobs: int | None = No
     return new, problems
 
 
-def stable_record(n1: dict, n2: dict, text: bool) -> dict | None:
-    """The golden of a case from its normal (`n1`) and perturbed (`n2`) run: the finest level on which the
-    two agree. Every level includes the exit code and the verdict lines, so a verdict that depends on the
-    solver (VACUOUS in one run, INCONCLUSIVE in the other, both exit 3) gives None (not storable)."""
-    return next((project(n1, lv, text) for lv in LEVELS if project(n1, lv, text) == project(n2, lv, text)), None)
+def stable_level(n1: dict, others: list[dict], text: bool) -> str | None:
+    """The finest level on which the normal run `n1` and every perturbed run agree (None: not even
+    the exit code and the verdict lines)."""
+    return next((lv for lv in LEVELS if all(project(n1, lv, text) == project(o, lv, text) for o in others)),
+                None)
+
+
+def stable_record(n1: dict, others: list[dict], text: bool) -> dict | None:
+    """The golden of a case from its normal run (`n1`) and its perturbed runs: `n1` at `stable_level`.
+    Every level includes the exit code and the verdict lines, so a verdict that depends on the solver
+    (VACUOUS in one run, INCONCLUSIVE in another, both exit 3) gives None (not storable)."""
+    level = stable_level(n1, others, text)
+    return None if level is None else project(n1, level, text)
 
 
 def apply_update(corpus: str, new: dict, reason: str) -> dict:
@@ -427,6 +493,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reason", default=None, help="why the output changes (recorded in the golden file)")
     ap.add_argument("--corpus", action="append", choices=sorted(CORPORA), help="limit to these corpora")
     ap.add_argument("-j", "--jobs", type=int, default=None)
+    ap.add_argument("--perturb", action="store_true",
+                    help="check mode with CHECK_PERTURBATION, a CaDiCaL configuration `--update` never uses (POSIX)")
     args = ap.parse_args(argv)
     if args.update and not (args.reason or "").strip():
         ap.error("--update needs --reason \"...\" (why the native output changes)")
@@ -459,7 +527,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     rc = 0
     for corpus in corpora:
-        problems = check_corpus(corpus, jobs=args.jobs)
+        env = None
+        if args.perturb:
+            wd = tempfile.mkdtemp(prefix="xiryu-golden-check-perturb-")
+            env = {"XIRYU_CADICAL": str(perturbed_cadical(Path(wd), CHECK_PERTURBATION))}
+        problems = check_corpus(corpus, jobs=args.jobs, env_extra=env)
         print(f"[golden] {corpus}: {'OK' if not problems else f'{len(problems)} mismatches'}")
         if problems:
             rc = 1

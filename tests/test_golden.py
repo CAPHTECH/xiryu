@@ -44,7 +44,8 @@ class GoldenTest(unittest.TestCase):
     def test_every_corpus_has_a_test(self) -> None:
         helpers = {"every_corpus_has_a_test", "normalization", "update_records_what_changed_and_why",
                    "a_solver_dependent_verdict_is_never_stored", "verdict_lines_by_command_family",
-                   "update_writes_nothing_unless_every_corpus_is_storable"}
+                   "update_writes_nothing_unless_every_corpus_is_storable", "windows_normalization",
+                   "stable_level"}
         tested = {n[len("test_"):] for n in dir(self) if n.startswith("test_")} - helpers
         self.assertEqual(tested, set(regen.CORPORA))
 
@@ -82,16 +83,16 @@ class GoldenTest(unittest.TestCase):
         vac = self._run(3, "[xiryu] Result: VACUOUS\n[xiryu] Scope: a\n")
         inc = self._run(3, "[xiryu] Result: INCONCLUSIVE\n  Step 0: x\n[xiryu] Scope: a\n")
         for text in (True, False):
-            self.assertIsNone(regen.stable_record(vac, inc, text))
+            self.assertIsNone(regen.stable_record(vac, [inc], text))
         # The verdict is part of every level, so check mode also compares it at level `rc`.
-        stored = regen.stable_record(vac, self._run(3, "[xiryu] Result: VACUOUS\n[xiryu] Scope: b\n"), True)
+        stored = regen.stable_record(vac, [self._run(3, "[xiryu] Result: VACUOUS\n[xiryu] Scope: b\n")], True)
         self.assertEqual(stored, {"level": "rc", "rc": 3, "verdict": ["[xiryu] Result: VACUOUS"]})
         self.assertNotEqual(regen.project(inc, "rc", True), stored)
         # Only the witness may differ below `exact`: one trace vs another with the same verdict is `tagged`.
         a = self._run(1, "[xiryu] Result: VIOLATION\n  Step 0: x=1\n")
         b = self._run(1, "[xiryu] Result: VIOLATION\n  Step 0: x=2\n")
-        self.assertEqual(regen.stable_record(a, b, True)["level"], "tagged")
-        self.assertIsNone(regen.stable_record(a, self._run(1, "[xiryu] Result: VACUOUS\n"), True))
+        self.assertEqual(regen.stable_record(a, [b], True)["level"], "tagged")
+        self.assertIsNone(regen.stable_record(a, [a, self._run(1, "[xiryu] Result: VACUOUS\n")], True))
 
     def test_verdict_lines_by_command_family(self) -> None:
         out = ("=== a.xry ===\n[xiryu] Result: VIOLATION\n  Step 0: a\n[xiryu] Scope: x\n[xiryu] Summary: exit 1\n"
@@ -129,6 +130,40 @@ class GoldenTest(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             rc = regen.main(["--update", "--reason", "r", "--corpus", "maps", "--corpus", "quantifiers"])
         self.assertEqual((rc, [p.name for p in writes]), (0, ["maps.golden.json", "quantifiers.golden.json"]))
+
+    def test_windows_normalization(self) -> None:
+        # Lines the native binary printed on the Windows CI runner (run 49506825435), normalized with the
+        # Windows rules on any OS: CRLF, the temporary directory (8.3 short name, JSON-escaped), a relative
+        # path in a JSON string, and the OS error text.
+        tmp = r"C:\Users\RUNNER~1\AppData\Local\Temp\xiryu-golden-yhcq0558"
+        for got, want in (
+            ('{"spec":"C:\\\\Users\\\\RUNNER~1\\\\AppData\\\\Local\\\\Temp\\\\xiryu-golden-yhcq0558\\\\v.xry"}\r\n',
+             '{"spec":"<TMP>/v.xry"}\n'),
+            ('{"spec":"examples\\\\declarative\\\\order_starvation.dsl","detail":"a\\nb"}',
+             '{"spec":"examples/declarative/order_starvation.dsl","detail":"a\\nb"}'),
+            (f"[xiryu] ERROR: cannot read {tmp}\\none.xry: The system cannot find the file specified.\r\n",
+             "[xiryu] ERROR: cannot read <TMP>/none.xry: <OS-ERROR>\n"),
+        ):
+            self.assertEqual(regen.normalize(got, tmp, nt=True), want)
+        # The same error as stored from Linux / macOS (with Rust's suffix or without).
+        for text in ("cannot include 'm.xry': No such file or directory",
+                     "cannot include 'm.xry': No such file or directory (os error 2)",
+                     "cannot include 'm.xry': The system cannot find the file specified."):
+            self.assertEqual(regen.normalize(text, None, nt=False), "cannot include 'm.xry': <OS-ERROR>")
+        # Only after `: ` and at the end of the message: other text is left alone.
+        self.assertEqual(regen.normalize("Permission denied by policy", None), "Permission denied by policy")
+
+    def test_stable_level(self) -> None:
+        run = lambda rc, out: {"rc": rc, "stdout": out, "stderr": "", "files": {}}  # noqa: E731
+        a = run(1, "[xiryu] Result: VIOLATION\n  Step 0: x=1\n")
+        same = run(1, "[xiryu] Result: VIOLATION\n  Step 0: x=1\n")
+        other = run(1, "[xiryu] Result: VIOLATION\n  Step 0: x=2\n")
+        self.assertEqual(regen.stable_level(a, [same, same, same], True), "exact")
+        # One configuration of several printing another trace is enough to store the case below `exact`.
+        self.assertEqual(regen.stable_level(a, [same, other, same], True), "tagged")
+        self.assertIsNone(regen.stable_level(a, [same, run(3, "")], True))
+        self.assertGreaterEqual(len(regen.PERTURBATIONS), 3)
+        self.assertNotIn(regen.CHECK_PERTURBATION, regen.PERTURBATIONS)
 
 
 if __name__ == "__main__":

@@ -125,6 +125,7 @@
     "cluster",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=8",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
@@ -143,6 +144,7 @@
     "cluster",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=4",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
@@ -161,6 +163,7 @@
     "cluster",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=6",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
@@ -179,6 +182,7 @@
     "cluster",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=4",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
@@ -569,6 +573,7 @@
     "protocol",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=4",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
@@ -587,6 +592,7 @@
     "protocol",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=4",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
@@ -669,6 +675,7 @@
     "state_machine",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=4",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
@@ -687,6 +694,7 @@
     "state_machine",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=4",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
@@ -805,6 +813,7 @@
     "workflow",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=4",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
@@ -823,6 +832,7 @@
     "workflow",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=4",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
@@ -1005,6 +1015,7 @@
     "{REPO}/examples/declarative/order_flow.toml",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=10",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
@@ -1055,6 +1066,9 @@
    ],
    "cwd": "{TMP}",
    "files": {
+    "peterson_model.dsl": {
+     "text": "var flag0\nvar flag1\nint turn 0..1\nenum pc0 = idle | wait | crit\nenum pc1 = idle | wait | crit\n\ninit not flag0 and not flag1\ninit pc0==idle and pc1==idle\ninit turn==0\n\naction p0_req:   pc0==idle => next.pc0==wait and next.flag0 and next.turn==1\naction p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit\naction p0_exit:  pc0==crit => next.pc0==idle and not next.flag0\n\naction p1_req:   pc1==idle => next.pc1==wait and next.flag1 and next.turn==0\naction p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit\naction p1_exit:  pc1==crit => next.pc1==idle and not next.flag1\n"
+    },
     "spec.dsl": {
      "text": "mode induction\nsteps 1\n\ninclude peterson_model.dsl\n\ncritical_exclusion pc0 pc1\n\ninvariant not (pc0==idle and flag0)\ninvariant not (pc0!=idle and not flag0)\ninvariant not (pc1==idle and flag1)\ninvariant not (pc1!=idle and not flag1)\ninvariant not (pc0==crit and pc1==wait and turn==1)\ninvariant not (pc1==crit and pc0==wait and turn==0)\n"
     }
@@ -1087,10 +1101,14 @@
     "{REPO}/examples/declarative/peterson_dsl.toml",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=20",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
    "files": {
+    "peterson_model.dsl": {
+     "text": "var flag0\nvar flag1\nint turn 0..1\nenum pc0 = idle | wait | crit\nenum pc1 = idle | wait | crit\n\ninit not flag0 and not flag1\ninit pc0==idle and pc1==idle\ninit turn==0\n\naction p0_req:   pc0==idle => next.pc0==wait and next.flag0 and next.turn==1\naction p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit\naction p0_exit:  pc0==crit => next.pc0==idle and not next.flag0\n\naction p1_req:   pc1==idle => next.pc1==wait and next.flag1 and next.turn==0\naction p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit\naction p1_exit:  pc1==crit => next.pc1==idle and not next.flag1\n"
+    },
     "spec.dsl": {
      "text": "mode ltl_complete\nsteps 1\n\ninclude peterson_model.dsl\n\naction p0_stay: pc0==idle or pc0==crit => true\naction p1_stay: pc1==idle or pc1==crit => true\n\nweak_fair p0_enter\nweak_fair p0_exit\nweak_fair p1_enter\nweak_fair p1_exit\n\neventually_enters pc0==wait -> pc0==crit\neventually_enters pc1==wait -> pc1==crit\n"
     }
@@ -1105,79 +1123,19 @@
     "{REPO}/examples/declarative/peterson_dsl.toml",
     "--emit-xry",
     "{TMP}/out.xry",
+    "--auto-steps=10",
     "{TMP}/spec.dsl"
    ],
    "cwd": "{TMP}",
    "files": {
+    "peterson_model.dsl": {
+     "text": "var flag0\nvar flag1\nint turn 0..1\nenum pc0 = idle | wait | crit\nenum pc1 = idle | wait | crit\n\ninit not flag0 and not flag1\ninit pc0==idle and pc1==idle\ninit turn==0\n\naction p0_req:   pc0==idle => next.pc0==wait and next.flag0 and next.turn==1\naction p0_enter: pc0==wait and (not flag1 or turn==0) => next.pc0==crit\naction p0_exit:  pc0==crit => next.pc0==idle and not next.flag0\n\naction p1_req:   pc1==idle => next.pc1==wait and next.flag1 and next.turn==0\naction p1_enter: pc1==wait and (not flag0 or turn==1) => next.pc1==crit\naction p1_exit:  pc1==crit => next.pc1==idle and not next.flag1\n"
+    },
     "spec.dsl": {
      "text": "mode ltl_complete\nsteps 1\n\ninclude peterson_model.dsl\n\naction p0_stay: pc0==idle or pc0==crit => true\naction p1_stay: pc1==idle or pc1==crit => true\n\nweak_fair p1_enter\nweak_fair p1_exit\n\neventually_enters pc0==wait -> pc0==crit\n"
     }
    },
    "id": "declarative.peterson_dsl#3:peterson_unfair_starvation",
-   "stdin": null
-  },
-  {
-   "args": [
-    "check",
-    "--domain",
-    "cluster",
-    "{TMP}/spec.dsl"
-   ],
-   "cwd": "{TMP}",
-   "files": {
-    "spec.dsl": {
-     "text": "mode ltl_complete\nsteps 1\npool nodes 2 {\n  healthy: bool = true\n}\naction fault(n in nodes): forall(m in nodes: m.healthy) => not next(n.healthy)\naction repair(n in nodes): not n.healthy => next(n.healthy)\naction steady: forall(m in nodes: m.healthy) => true\nweak_fair repair\nalways_recovers exists(n in nodes: not n.healthy) -> forall(n in nodes: n.healthy)\n"
-    }
-   },
-   "id": "declarative.cluster#6:cluster_always_recovers_verified#no-emit",
-   "stdin": null
-  },
-  {
-   "args": [
-    "check",
-    "--domain",
-    "cluster",
-    "{TMP}/spec.dsl"
-   ],
-   "cwd": "{TMP}",
-   "files": {
-    "spec.dsl": {
-     "text": "mode ltl_complete\nsteps 1\npool nodes 2 {\n  healthy: bool = true\n}\naction fault(n in nodes): forall(m in nodes: m.healthy) => not next(n.healthy)\naction repair(n in nodes): not n.healthy => next(n.healthy)\naction stall: true => true\nalways_recovers exists(n in nodes: not n.healthy) -> forall(n in nodes: n.healthy)\n"
-    }
-   },
-   "id": "declarative.cluster#7:cluster_always_recovers_violation#no-emit",
-   "stdin": null
-  },
-  {
-   "args": [
-    "check",
-    "--domain",
-    "cluster",
-    "{TMP}/spec.dsl"
-   ],
-   "cwd": "{TMP}",
-   "files": {
-    "spec.dsl": {
-     "text": "mode ltl_complete\nsteps 1\nqueue jobs cap 2 of (task)\naction produce: when jobs.empty enqueue jobs task\naction consume: dequeue jobs task\naction idle: jobs.empty => true\nweak_fair consume\nqueue_drains jobs\n"
-    }
-   },
-   "id": "declarative.cluster#8:cluster_queue_drains_verified#no-emit",
-   "stdin": null
-  },
-  {
-   "args": [
-    "check",
-    "--domain",
-    "cluster",
-    "{TMP}/spec.dsl"
-   ],
-   "cwd": "{TMP}",
-   "files": {
-    "spec.dsl": {
-     "text": "mode ltl_complete\nsteps 1\nqueue jobs cap 2 of (task)\naction produce: when jobs.empty enqueue jobs task\naction consume: dequeue jobs task\naction stall: true => true\nqueue_drains jobs\n"
-    }
-   },
-   "id": "declarative.cluster#9:cluster_queue_drains_violation#no-emit",
    "stdin": null
   },
   {
@@ -1194,22 +1152,6 @@
     }
    },
    "id": "declarative.approval_declarative#4:vacuous_assume#no-emit",
-   "stdin": null
-  },
-  {
-   "args": [
-    "check",
-    "--domain",
-    "{REPO}/examples/declarative/order_flow.toml",
-    "{TMP}/spec.dsl"
-   ],
-   "cwd": "{TMP}",
-   "files": {
-    "spec.dsl": {
-     "text": "mode ltl_complete\nhorizon 1\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nweak_fair capture\nmust_settle reserved -> paid\n"
-    }
-   },
-   "id": "declarative.order_flow#3:order_liveness_ok#no-emit",
    "stdin": null
   }
  ],

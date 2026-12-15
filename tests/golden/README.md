@@ -25,15 +25,22 @@ line, a different exit code), record it in the same pull request:
 
     python3 tests/golden/regen.py --corpus messages --update --reason "Issue #N: <what changes and why>"
 
-`--update` (POSIX only) runs each case twice natively, with the normal CaDiCaL and with one that
-searches differently (`--phase=0 --lucky=0`), stores each case at the finest level on which the two
-runs agree, and prints every case it adds, removes or changes. It writes the corpus only if
+`--update` (POSIX only) runs each case natively with the normal CaDiCaL and with three
+configurations that search differently (`PERTURBATIONS` in `regen.py`: other initial phases, variable
+order, elimination and random seed), stores each case at the finest level on which all the runs
+agree, and prints every case it adds, removes or changes. It writes the corpus only if
 something changed, and appends `{"reason", "added", "removed", "changed"}` to the file's `updates`
 list, so the reason is reviewed together with the diff. It refuses (exit 1, no file written, for
 any of the selected corpora) if a case's exit code or verdict lines depend on the solver: only the
-witness (trace, counterexample details) may differ between the two runs, never the verdict, so
+witness (trace, counterexample details) may differ between the runs, never the verdict, so
 VACUOUS in one run and INCONCLUSIVE in the other (both exit 3) is refused. `--update` without
 `--reason` is refused.
+
+`python3 tests/golden/regen.py --perturb` runs check mode with a fourth configuration that
+`--update` never uses (`CHECK_PERTURBATION`); it is how a change to the levels is checked against a
+solver that searches differently from all of them. Outputs are normalized for the OS (`normalize`:
+CRLF, the temporary directory and the checkout in every spelling, JSON-escaped Windows paths, and the
+OS error text, `<OS-ERROR>`), so the same goldens hold on Linux, macOS and Windows.
 
 Review rule: a golden diff in a pull request is a behaviour change. Each changed case must be
 explained by the `reason`; an unexplained change is a regression, not something to regenerate.
