@@ -181,10 +181,15 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   `m[key]` and `a(key)`. (Internally each cell is `@<declaration>.<key>`, which cannot be written in a spec
   or a trace: `@0.1` in a spec is a SPEC ERROR, and in a `--from-cex` trace an ERROR, exit 2, like other trace input errors.)
 - **Formula size (native frontend only; the pure-Python forge has neither limit).**
-  - While a formula is parsed, its quantifier copies may build at most 4,000,000 expression nodes in total, each
-    copy counted as it is built with its lowered atoms (an `int` equality is one implication per value), copies
-    that a `count` folds away included. Every formula (guards, effects, rules and `trans` too). Over it:
-    `` Quantifier copies in `forbid` build more than 4000000 expression nodes (...), the limit for one formula``.
+  - The expressions of one spec may build at most 8,000,000 expression nodes, all formulas together (guards,
+    effects, rules and `trans` too). Each node is counted before it is built: literals, connectives, lowered atoms
+    (an `int` equality is one implication per value, `unchanged(m)` one per value of each cell), quantifier copies,
+    `count` terms and their references to the copies, copies a `count` folds away, and the guard copy of
+    `weak_fair a` / `strong_fair a`. So one huge formula stops part-way, and many moderate ones stop at the budget
+    too; nothing but bookkeeping (tokens, spare vector capacity, one comparison's value table) is allocated past
+    it (measured peak on Linux: at most 0.41 GiB). `structure` / `refine` options and a `refine` mapping file
+    have budgets of their own. Over it: `` `forbid` takes the expressions over 8000000 expression nodes (...),
+    the limit for one specification``.
   - After a property is parsed and before its `count` terms are expanded, its CNF clauses are estimated with every
     quantifier expanded, at most 4,000,000: `init`, `forbid`, `invariant`, `eventually`, `always_eventually`,
     fairness, `structure --terminal` / `--monotone`, `refine --terminal`, and each `refine` mapping right-hand
@@ -198,7 +203,9 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   A spec with a map is rejected with a SPEC ERROR (no CNF is built) when the estimated clauses of one
   transition exceed 250,000 (S value exclusivity + F frames + A action exclusivity + B formula bodies, with every
   quantifier expanded; the
-  count stops at the first part that crosses the limit and shows the parts counted so far), and one map may not need more than 523,776 value-exclusivity clauses (keys × C(values, 2)).
+  count stops at the first part that crosses the limit and shows the parts counted so far; each rule and `trans` is
+  estimated as soon as it is parsed, so the first one over the limit stops the parse, and a rule already over it
+  with the rules before it stops at once, B then showing those rules only), and one map may not need more than 523,776 value-exclusivity clauses (keys × C(values, 2)).
   The estimate is conservative, so it can be larger than the clauses actually emitted (for example, 706 actions
   `true => next.m[a]` are estimated at 250,278 clauses, while 249,572 are emitted, because a `true`
   guard emits no clause). In a spec with a map, the estimate's action-exclusivity part alone (C(n, 2) + 1 for

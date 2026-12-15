@@ -46,7 +46,10 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   frame works per instance. One parameter; naming an indexed action in `fair` / `weak_fair` / `strong_fair` is a spec
   error. A spec with a map is rejected before any CNF is built when the estimated clauses of one transition exceed
   250,000 (the message shows the estimate's parts; the estimate is conservative and can exceed the clauses actually
-  emitted). `check`, `trace check`, `meta`, `structure`, `refine` and `conformance` support
+  emitted). Each rule and `trans` is estimated as soon as it is parsed, so the first one over the limit stops the
+  parse before later formulas are read; the parts are still added in the order S, A, `trans` lines, rules, then per
+  action instance F, guard and effect, except that a rule over the limit together with the rules before it stops
+  the parse at once (B then shows those rules only). `check`, `trace check`, `meta`, `structure`, `refine` and `conformance` support
   maps (`meta` mutates source lines: one `[guard -> true]` per indexed-action declaration, never a `map` / `set` line;
   `--check-reachability` reports each instance `name(key)`; `structure --actions` / `--symmetry` name instances and
   cells publicly, e.g. `lock(alice)`, `m[alice]`; `conformance` uses public names on the stdio protocol, in
@@ -76,12 +79,18 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   limit (100), a quantifier's `(` is one level and the keyword adds none.
 * Two size limits of the native frontend (`xiryu-forge-rs`; the pure-Python forge has neither) bound quantified
   formulas (Issue #136). Both are `SPEC ERROR`s (exit 2) naming the keyword and the line.
-  * While a formula is parsed, the copies its quantifiers build may hold at most 4,000,000 expression nodes in
-    total. Each copy is counted as soon as it is built, with its lowered atoms (an `int` equality such as
-    `n == p` is one implication per value), so a formula is stopped before it fills memory; copies that a
-    `count` folds away (`count(...) >= 0`) are counted too. This applies to every formula, including guards,
-    effects, rules and `trans`: ``s.xry:6: Quantifier copies in `forbid` build more than 4000000 expression nodes
-    (copies that a `count` folds away included), the limit for one formula``.
+  * The expressions of one specification may build at most 8,000,000 expression nodes, all formulas together.
+    Every node is counted where it is built, before it is built: literals and connectives, lowered atoms (an `int`
+    equality such as `n == p` is one implication per value, `unchanged(m)` one per value of each cell), each
+    quantifier copy, each `count` term with its references to the copies, copies that a `count` folds away
+    (`count(...) >= 0`), and the copy of an action's guard that `weak_fair a` / `strong_fair a` makes. This covers
+    every formula, including guards, effects, rules and `trans`. One huge formula and many moderate ones stop
+    alike: no node is built past the budget, and only bookkeeping (the tokens of a copy, spare vector capacity, the
+    value table of one comparison) is allocated beyond it. On Linux, specs stopped at the budget peaked at 0.14 to
+    0.41 GiB. The expressions of `structure` and `refine` options and of a `refine` mapping file have budgets of
+    their own. ``s.xry:6: `forbid` takes the expressions over 8000000 expression nodes (formulas before it
+    included; quantifier copies, `count` terms and lowered comparisons counted as built), the limit for one
+    specification; ...``.
   * After a property is parsed, and before its `count` terms are expanded (they refer to the copies rather than
     clone them), its CNF clauses are estimated with every quantifier expanded; the estimate may be at most
     4,000,000. This applies to each `init`, `forbid`, `invariant`, `eventually`, `always_eventually`, `fair`,

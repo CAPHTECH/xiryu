@@ -1,10 +1,11 @@
-"""Issue #136: the clause limit for one property (`MAX_PROPERTY_CLAUSES` in xiryu-forge-rs/src/xry_parser.rs),
-driving the native `xiryu` binary.
+"""Issue #136: the size limits of the native frontend (xiryu-forge-rs/src/xry_parser.rs), driving the native
+`xiryu` binary: the clause limit for one property (`MAX_PROPERTY_CLAUSES`), the node budget of one specification
+(`MAX_SPEC_NODES`), and the transition estimate (#128) checked as each rule and `trans` is parsed.
 
 Quantified properties outside the transition estimate (`init`, `forbid`, `invariant`, `eventually`, fairness, and
 the expressions of `structure` and `refine` options) used to be expanded without a bound: the report's `forbid`
-aborted the native binary (exit 134) under a 2 GiB address-space limit. Over the limit is now a SPEC ERROR (exit
-2) before anything is expanded. On Linux every run is limited to 2 GiB of address space, so a regression fails
+aborted the native binary (exit 134) under a 2 GiB address-space limit. Over a limit is now a SPEC ERROR (exit
+2) before memory fills. On Linux every run is limited to 2 GiB of address space, so a regression fails
 fast; macOS does not enforce RLIMIT_AS and Windows has no preexec_fn, so there the same runs are unlimited (the
 cases still run; none is skipped).
 """
@@ -18,8 +19,10 @@ from pathlib import Path
 from test_cli_coverage import find_native_xiryu
 
 LIMIT = "needs more than 4000000 CNF clauses with every quantifier expanded, the limit for one property"
-NODES = ("build more than 4000000 expression nodes (copies that a `count` folds away included), the limit for one "
-         "formula")
+NODES = ("takes the expressions over 8000000 expression nodes (formulas before it included; quantifier copies, "
+         "`count` terms and lowered comparisons counted as built), the limit for one specification")
+ESTIMATE = ("the spec needs more than 250000 CNF clauses per transition, the limit for specs with maps (counted before "
+            "stopping: S=249502 value exclusivity, F=0 frames, A=0 action exclusivity, B=499 guards/effects/trans/rules)")
 
 
 def _limit_address_space() -> None:
@@ -59,8 +62,45 @@ class NativePropertyLimitTest(unittest.TestCase):
             text = (f"mode bmc\nsteps 1\nset s : 1..64\nint n 0..499\nint p 0..499\n"
                     f"forbid count(i in s: forall(j in s: {eq})) >= {threshold}\n")
             with self.subTest(eqs=eqs, threshold=threshold):
-                self.assert_spec_error(self.check(["check", "s.xry"], {"s.xry": text}),
-                                       "s.xry:6: Quantifier copies in `forbid`", NODES)
+                self.assert_spec_error(self.check(["check", "s.xry"], {"s.xry": text}), "s.xry:6: `forbid`", NODES)
+
+    def test_one_lowering_stops_part_way(self):
+        # Codex re-review of 57e66da, finding 1: the first quantifier copy alone builds 14,417,920 implications
+        # (`unchanged(m)` is 22,528 of them); it used to abort before it was counted.
+        unchanged = " and ".join(["unchanged(m)"] * 640)
+        trans = f"mode bmc\nsteps 1\nmap m : 1..1024 -> 0..21\ntrans count(i in m: {unchanged}) >= 0\nforbid false\n"
+        eqs = " and ".join(["n == p"] * 40_000)
+        cases = [
+            (trans, "s.xry:4: `trans`"),
+            (trans.replace("trans count", "action a: true => count"), "s.xry:4: `action a effect`"),
+            (f"mode bmc\nsteps 1\nset s : 1..64\nint n 0..499\nint p 0..499\nforbid exists(i in s: {eqs})\n",
+             "s.xry:6: `forbid`"),
+        ]
+        for text, where in cases:
+            with self.subTest(where=where):
+                self.assert_spec_error(self.check(["check", "s.xry"], {"s.xry": text}), where, NODES)
+
+    def test_rules_and_trans_are_estimated_as_parsed(self):
+        # Codex re-review of 57e66da, finding 2: 24 formulas, each one over the transition estimate on its own, used
+        # to be kept until all were parsed (an abort). The first one now stops the parse.
+        for kw in ("rule", "trans"):
+            text = ("mode bmc\nsteps 1\nset s : 1..64\nint n 0..499\nint p 0..499\n"
+                    + f"{kw} forall(i in s: forall(j in t: n == p))\n" * 24 + "set t : 1..24\nforbid false\n")
+            with self.subTest(kw=kw):
+                r = self.check(["check", "s.xry"], {"s.xry": text})
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn(f"[xiryu] SPEC ERROR: {ESTIMATE}", r.stdout + r.stderr)
+
+    def test_count_terms_are_in_the_node_budget(self):
+        # Codex re-review of 57e66da, finding 3: the terms of a nested `count` and their references to the shared
+        # copies are charged. One formula is 3,435,201 nodes (checked: `forbid true`, a violation at step 0); the
+        # budget is for the whole spec, so the third one is over it.
+        line = "forbid count(i in s: count(j in t: n == p) >= 6) >= 0\n"
+        head = "mode bmc\nsteps 1\nset s : 1..160\nset t : 1..12\nint n 0..415\nint p 0..415\n"
+        r = self.check(["check", "s.xry"], {"s.xry": head + line})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("[xiryu] Result: VIOLATION", r.stdout)
+        self.assert_spec_error(self.check(["check", "s.xry"], {"s.xry": head + line * 3}), "s.xry:9: `forbid`", NODES)
 
     def test_issue_report_is_a_spec_error(self):
         report = spec(18, 159, "forbid count(k in m: m[k] == n) >= 9")
