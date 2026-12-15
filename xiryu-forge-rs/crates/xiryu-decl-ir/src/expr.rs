@@ -99,7 +99,8 @@ pub fn strip_verbatim_prefix(p: PathBuf) -> PathBuf {
     p
 }
 
-fn relpath_display(target: &Path, root_base: &Path) -> String {
+/// `os.path.relpath(target, root_base)` with `/` separators (both absolute), or `target` when they share no root.
+pub fn relpath_display(target: &Path, root_base: &Path) -> String {
     let t_comps: Vec<_> = target.components().collect();
     let b_comps: Vec<_> = root_base.components().collect();
     let mut common = 0usize;
