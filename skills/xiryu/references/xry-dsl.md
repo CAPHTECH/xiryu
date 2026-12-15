@@ -47,6 +47,7 @@ General boolean and bounded-integer expressions are parsed with standard precede
 5. `->` (implication, right-associative: `a -> b -> c` is `a -> (b -> c)`)
 6. `<->` (biconditional, left-associative)
 
+- Names in expressions are ASCII: a name token is made of ASCII letters, digits, `_` and `.`. Any other character (`é`, `α`, `٣`, U+200B, ...) ends the token and is a SPEC ERROR (`Unexpected character ...` / `Unexpected token starting at ...`), with the same message from `xiryu.py` and the native binary.
 - Literals & variable equality: `x`, `not x`, `next.x`, `not next.x`, `s==v`, `s!=v`, `next.s==v`, `next.s!=v`, `not next.s==v`, plus `var ==/!= var` (`a == b`, `next.a != b`, `a == next.b`, lowering to `<->` / `not (<->)`) and `enum ==/!= enum` (`s1 == s2`, `next.s1 != s2`, requiring identical declared `values` tuples; cross-kind comparisons, mismatched enum value sets, or an RHS identifier matching both an enum value of the LHS and a declared `enum` variable raise `SPEC ERROR`). `next.not x` is a SPEC ERROR; write `not next.x` (and write `x` / `not x` rather than `x == true`).
 - Integer arithmetic & comparisons: within `==`, `!=`, `<`, `<=`, `>`, `>=`, binary `+` and `-` associate
   left-to-right over bounded `int` vars, `next.<var>`, and integer literals (e.g. `next.fails == fails + 1`,

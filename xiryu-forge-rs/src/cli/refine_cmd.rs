@@ -169,10 +169,8 @@ fn mapping(
         .collect();
     if !missing.is_empty() {
         missing.sort();
-        return Err(format!(
-            "{file}: Missing mapping for: {}",
-            missing.join(", ")
-        ));
+        // No file name, as `refine.parse_mapping` (it has no line number to report).
+        return Err(format!("Missing mapping for: {}", missing.join(", ")));
     }
     Ok((
         Mapping {

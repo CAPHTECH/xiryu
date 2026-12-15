@@ -75,38 +75,7 @@ fn spec_err(msg: impl Into<String>, loc: Option<Loc<'_>>) -> String {
     }
 }
 
-fn py_repr(s: &str) -> String {
-    let quote = if s.contains('\'') && !s.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(quote);
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(quote);
-            }
-            c if c.is_control() => {
-                let cp = c as u32;
-                if cp <= 0xff {
-                    out.push_str(&format!("\\x{cp:02x}"));
-                } else {
-                    out.push_str(&format!("\\u{cp:04x}"));
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push(quote);
-    out
-}
+use crate::py_text::py_repr;
 
 fn kind_str(kind: DeclKind) -> &'static str {
     match kind {
@@ -144,80 +113,10 @@ fn validate_resolved_lines(lines: &[XryLine<'_>]) -> Result<Vec<String>, String>
     Ok(out)
 }
 
-/// Code points that Rust's `char::is_alphanumeric` accepts but Python's `str.isalnum()` does not
-/// (marks and symbols with the Alphabetic property: Mn, Mc, So), as inclusive ranges. Generated
-/// from Python 3.13.5 (Unicode 15.1.0).
-const NOT_PY_ALNUM: &[(u32, u32)] = &[
-    (0x345, 0x345), (0x363, 0x36F), (0x5B0, 0x5BD), (0x5BF, 0x5BF), (0x5C1, 0x5C2), (0x5C4, 0x5C5),
-    (0x5C7, 0x5C7), (0x610, 0x61A), (0x64B, 0x657), (0x659, 0x65F), (0x670, 0x670), (0x6D6, 0x6DC),
-    (0x6E1, 0x6E4), (0x6E7, 0x6E8), (0x6ED, 0x6ED), (0x711, 0x711), (0x730, 0x73F), (0x7A6, 0x7B0),
-    (0x816, 0x817), (0x81B, 0x823), (0x825, 0x827), (0x829, 0x82C), (0x8D4, 0x8DF), (0x8E3, 0x8E9),
-    (0x8F0, 0x903), (0x93A, 0x93B), (0x93E, 0x94C), (0x94E, 0x94F), (0x955, 0x957), (0x962, 0x963),
-    (0x981, 0x983), (0x9BE, 0x9C4), (0x9C7, 0x9C8), (0x9CB, 0x9CC), (0x9D7, 0x9D7), (0x9E2, 0x9E3),
-    (0xA01, 0xA03), (0xA3E, 0xA42), (0xA47, 0xA48), (0xA4B, 0xA4C), (0xA51, 0xA51), (0xA70, 0xA71),
-    (0xA75, 0xA75), (0xA81, 0xA83), (0xABE, 0xAC5), (0xAC7, 0xAC9), (0xACB, 0xACC), (0xAE2, 0xAE3),
-    (0xAFA, 0xAFC), (0xB01, 0xB03), (0xB3E, 0xB44), (0xB47, 0xB48), (0xB4B, 0xB4C), (0xB56, 0xB57),
-    (0xB62, 0xB63), (0xB82, 0xB82), (0xBBE, 0xBC2), (0xBC6, 0xBC8), (0xBCA, 0xBCC), (0xBD7, 0xBD7),
-    (0xC00, 0xC04), (0xC3E, 0xC44), (0xC46, 0xC48), (0xC4A, 0xC4C), (0xC55, 0xC56), (0xC62, 0xC63),
-    (0xC81, 0xC83), (0xCBE, 0xCC4), (0xCC6, 0xCC8), (0xCCA, 0xCCC), (0xCD5, 0xCD6), (0xCE2, 0xCE3),
-    (0xCF3, 0xCF3), (0xD00, 0xD03), (0xD3E, 0xD44), (0xD46, 0xD48), (0xD4A, 0xD4C), (0xD57, 0xD57),
-    (0xD62, 0xD63), (0xD81, 0xD83), (0xDCF, 0xDD4), (0xDD6, 0xDD6), (0xDD8, 0xDDF), (0xDF2, 0xDF3),
-    (0xE31, 0xE31), (0xE34, 0xE3A), (0xE4D, 0xE4D), (0xEB1, 0xEB1), (0xEB4, 0xEB9), (0xEBB, 0xEBC),
-    (0xECD, 0xECD), (0xF71, 0xF83), (0xF8D, 0xF97), (0xF99, 0xFBC), (0x102B, 0x1036),
-    (0x1038, 0x1038), (0x103B, 0x103E), (0x1056, 0x1059), (0x105E, 0x1060), (0x1062, 0x1064),
-    (0x1067, 0x106D), (0x1071, 0x1074), (0x1082, 0x108D), (0x108F, 0x108F), (0x109A, 0x109D),
-    (0x1712, 0x1713), (0x1732, 0x1733), (0x1752, 0x1753), (0x1772, 0x1773), (0x17B6, 0x17C8),
-    (0x1885, 0x1886), (0x18A9, 0x18A9), (0x1920, 0x192B), (0x1930, 0x1938), (0x1A17, 0x1A1B),
-    (0x1A55, 0x1A5E), (0x1A61, 0x1A74), (0x1ABF, 0x1AC0), (0x1ACC, 0x1ACE), (0x1B00, 0x1B04),
-    (0x1B35, 0x1B43), (0x1B80, 0x1B82), (0x1BA1, 0x1BA9), (0x1BAC, 0x1BAD), (0x1BE7, 0x1BF1),
-    (0x1C24, 0x1C36), (0x1DD3, 0x1DF4), (0x24B6, 0x24E9), (0x2DE0, 0x2DFF), (0xA674, 0xA67B),
-    (0xA69E, 0xA69F), (0xA802, 0xA802), (0xA80B, 0xA80B), (0xA823, 0xA827), (0xA880, 0xA881),
-    (0xA8B4, 0xA8C3), (0xA8C5, 0xA8C5), (0xA8FF, 0xA8FF), (0xA926, 0xA92A), (0xA947, 0xA952),
-    (0xA980, 0xA983), (0xA9B4, 0xA9BF), (0xA9E5, 0xA9E5), (0xAA29, 0xAA36), (0xAA43, 0xAA43),
-    (0xAA4C, 0xAA4D), (0xAA7B, 0xAA7D), (0xAAB0, 0xAAB0), (0xAAB2, 0xAAB4), (0xAAB7, 0xAAB8),
-    (0xAABE, 0xAABE), (0xAAEB, 0xAAEF), (0xAAF5, 0xAAF5), (0xABE3, 0xABEA), (0xFB1E, 0xFB1E),
-    (0x10376, 0x1037A), (0x10A01, 0x10A03), (0x10A05, 0x10A06), (0x10A0C, 0x10A0F),
-    (0x10D24, 0x10D27), (0x10EAB, 0x10EAC), (0x11000, 0x11002), (0x11038, 0x11045),
-    (0x11073, 0x11074), (0x11080, 0x11082), (0x110B0, 0x110B8), (0x110C2, 0x110C2),
-    (0x11100, 0x11102), (0x11127, 0x11132), (0x11145, 0x11146), (0x11180, 0x11182),
-    (0x111B3, 0x111BF), (0x111CE, 0x111CF), (0x1122C, 0x11234), (0x11237, 0x11237),
-    (0x1123E, 0x1123E), (0x11241, 0x11241), (0x112DF, 0x112E8), (0x11300, 0x11303),
-    (0x1133E, 0x11344), (0x11347, 0x11348), (0x1134B, 0x1134C), (0x11357, 0x11357),
-    (0x11362, 0x11363), (0x11435, 0x11441), (0x11443, 0x11445), (0x114B0, 0x114C1),
-    (0x115AF, 0x115B5), (0x115B8, 0x115BE), (0x115DC, 0x115DD), (0x11630, 0x1163E),
-    (0x11640, 0x11640), (0x116AB, 0x116B5), (0x1171D, 0x1172A), (0x1182C, 0x11838),
-    (0x11930, 0x11935), (0x11937, 0x11938), (0x1193B, 0x1193C), (0x11940, 0x11940),
-    (0x11942, 0x11942), (0x119D1, 0x119D7), (0x119DA, 0x119DF), (0x119E4, 0x119E4),
-    (0x11A01, 0x11A0A), (0x11A35, 0x11A39), (0x11A3B, 0x11A3E), (0x11A51, 0x11A5B),
-    (0x11A8A, 0x11A97), (0x11C2F, 0x11C36), (0x11C38, 0x11C3E), (0x11C92, 0x11CA7),
-    (0x11CA9, 0x11CB6), (0x11D31, 0x11D36), (0x11D3A, 0x11D3A), (0x11D3C, 0x11D3D),
-    (0x11D3F, 0x11D41), (0x11D43, 0x11D43), (0x11D47, 0x11D47), (0x11D8A, 0x11D8E),
-    (0x11D90, 0x11D91), (0x11D93, 0x11D96), (0x11EF3, 0x11EF6), (0x11F00, 0x11F01),
-    (0x11F03, 0x11F03), (0x11F34, 0x11F3A), (0x11F3E, 0x11F40), (0x16F4F, 0x16F4F),
-    (0x16F51, 0x16F87), (0x16F8F, 0x16F92), (0x16FF0, 0x16FF1), (0x1BC9E, 0x1BC9E),
-    (0x1E000, 0x1E006), (0x1E008, 0x1E018), (0x1E01B, 0x1E021), (0x1E023, 0x1E024),
-    (0x1E026, 0x1E02A), (0x1E08F, 0x1E08F), (0x1E947, 0x1E947), (0x1F130, 0x1F149),
-    (0x1F150, 0x1F169), (0x1F170, 0x1F189),
-];
-
-/// Python `str.isalnum()` for one character (identifier tokens in `.xry` expressions).
-fn py_isalnum(c: char) -> bool {
-    if c.is_ascii() {
-        return c.is_ascii_alphanumeric();
-    }
-    let cp = c as u32;
-    c.is_alphanumeric()
-        && NOT_PY_ALNUM
-            .binary_search_by(|&(lo, hi)| {
-                if hi < cp {
-                    std::cmp::Ordering::Less
-                } else if lo > cp {
-                    std::cmp::Ordering::Greater
-                } else {
-                    std::cmp::Ordering::Equal
-                }
-            })
-            .is_err()
+/// A character of a name token in a `.xry` expression: ASCII letters and digits, `_` and `.`
+/// (`bmc_compiler._is_name_char`, Issue #127). Any other character ends the token.
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '.'
 }
 
 fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
@@ -250,9 +149,7 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
             i += 1;
             continue;
         }
-        // Python `str.isalnum()`: a token may hold non-ASCII letters and digits; the parser then
-        // rejects it as a name (the same message as `bmc_compiler.py`).
-        if py_isalnum(ch) || ch == '_' || ch == '.' {
+        if is_name_char(ch) {
             let start = i;
             let mut token: Option<String> = None;
             while i < n {
@@ -267,7 +164,7 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
                 {
                     break;
                 }
-                if py_isalnum(c) || c == '_' || c == '.' {
+                if is_name_char(c) {
                     i += c.len_utf8();
                 } else if c == '[' {
                     if !expr[start..i].is_ascii() {
@@ -300,7 +197,7 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
                     let tok = format!("{}[{key}]", &expr[start..i]);
                     i = close.unwrap() + 1;
                     if let Some(nc) = expr[i..].chars().next() {
-                        if py_isalnum(nc) || matches!(nc, '_' | '.' | '[') {
+                        if is_name_char(nc) || nc == '[' {
                             return Err(spec_err(
                                 format!(
                                     "Unexpected character {} after {} in expression {}",
@@ -1885,6 +1782,20 @@ impl<'a> StateExpr<'a> {
         Ok(cells.pop())
     }
     pub(crate) fn integer(&self, s: &str, line_no: usize) -> Result<IntAst, String> {
+        let (expr, rest) = self.integer_prefix(s, line_no)?;
+        if let Some(t) = rest {
+            return Err(spec_err(
+                format!("Unexpected trailing token {}", py_repr(&t)),
+                Some(Loc {
+                    file: self.file,
+                    line_no,
+                }),
+            ));
+        }
+        Ok(expr)
+    }
+    /// The integer expression at the start of `s` and the first token after it, if any.
+    pub(crate) fn integer_prefix(&self, s: &str, line_no: usize) -> Result<(IntAst, Option<String>), String> {
         let loc = Loc {
             file: self.file,
             line_no,
@@ -1906,13 +1817,7 @@ impl<'a> StateExpr<'a> {
             havoc_vars: HashSet::new(),
         };
         let expr = p.parse_int_expr()?;
-        if let Some(t) = p.peek() {
-            return Err(spec_err(
-                format!("Unexpected trailing token {}", py_repr(t)),
-                Some(loc),
-            ));
-        }
-        Ok(expr)
+        Ok((expr, p.peek().map(str::to_owned)))
     }
     pub(crate) fn compare(
         &self,
@@ -2149,6 +2054,30 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
         })
         .collect();
     parse_xry_resolved(&lines)
+}
+
+/// `bmc_compiler._check_width`: at most `MAX_DOMAIN_VALUES` values (`None`: at least 10**30).
+fn check_width(name: &str, width: Option<u128>, line: &str, loc: Loc<'_>) -> Result<(), String> {
+    if width.is_some_and(|w| w <= MAX_DOMAIN_VALUES as u128) {
+        return Ok(());
+    }
+    let shown = if line.chars().count() <= 80 {
+        line.to_owned()
+    } else {
+        line.chars().take(77).collect::<String>() + "..."
+    };
+    let count = match width {
+        Some(w) if w < 10u128.pow(15) => w.to_string(),
+        _ => "too many".to_owned(),
+    };
+    Err(spec_err(
+        format!(
+            "{} has {count} values; an enum/int may have at most {MAX_DOMAIN_VALUES}: {}",
+            py_repr(name),
+            py_repr(&shown)
+        ),
+        Some(loc),
+    ))
 }
 
 fn check_decl_name(
@@ -2838,16 +2767,7 @@ fn parse_resolved_inner(
             };
             let name = check_decl_name(lhs, line, &decl_by_name, &map_by_name, loc)?;
             let vals: Vec<String> = rhs.split('|').map(|v| v.trim().to_string()).collect();
-            if vals.len() > MAX_DOMAIN_VALUES {
-                return Err(spec_err(
-                    format!(
-                        "{} has {} values; an enum/int may have at most {MAX_DOMAIN_VALUES}",
-                        py_repr(&name),
-                        vals.len()
-                    ),
-                    Some(loc),
-                ));
-            }
+            check_width(&name, Some(vals.len() as u128), line, loc)?;
             let mut seen_v = HashSet::new();
             for v in &vals {
                 if !is_enum_val(v) {
@@ -2888,48 +2808,26 @@ fn parse_resolved_inner(
             decls.push(d);
             decl_count += 1;
         } else if let Some(rest) = line.strip_prefix("int ") {
-            let rtrim = rest.trim();
-            let Some((raw_name, range_s)) = rtrim.split_once(char::is_whitespace) else {
-                return Err(spec_err(
-                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {}", py_repr(line)),
-                    Some(loc),
-                ));
-            };
-            let Some((lo_s, hi_s)) = range_s.trim().split_once("..") else {
-                return Err(spec_err(
-                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {}", py_repr(line)),
-                    Some(loc),
-                ));
-            };
-            let lo: i64 = lo_s.trim().parse().map_err(|_| {
+            // `bmc_compiler._INT_DECL_RE` with Python integers (Issue #127).
+            let form_err = || {
                 spec_err(
                     format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {}", py_repr(line)),
                     Some(loc),
                 )
-            })?;
-            let hi: i64 = hi_s.trim().parse().map_err(|_| {
-                spec_err(
-                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {}", py_repr(line)),
-                    Some(loc),
-                )
-            })?;
-            if lo > hi {
-                return Err(spec_err(
-                    format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {}", py_repr(line)),
-                    Some(loc),
-                ));
+            };
+            let Some((raw_name, lo, hi)) = crate::py_text::int_decl_parts(rest.trim()) else {
+                return Err(form_err());
+            };
+            if lo.gt(&hi) {
+                return Err(form_err());
             }
             let name = check_decl_name(raw_name, line, &decl_by_name, &map_by_name, loc)?;
+            check_width(&name, crate::py_text::PyInt::width(&lo, &hi), line, loc)?;
+            // Python accepts endpoints outside i64 here; the native frontend does not (Issue #127).
+            let (Some(lo), Some(hi)) = (lo.to_i64(), hi.to_i64()) else {
+                return Err(form_err());
+            };
             let width_i = (hi as i128) - (lo as i128) + 1;
-            if width_i > MAX_DOMAIN_VALUES as i128 {
-                return Err(spec_err(
-                    format!(
-                        "{} has too many values; an enum/int may have at most {MAX_DOMAIN_VALUES}",
-                        py_repr(&name)
-                    ),
-                    Some(loc),
-                ));
-            }
             let width = width_i as usize;
             let mut atom_slots = Vec::with_capacity(width);
             let mut val_objs = Vec::with_capacity(width);
@@ -3845,7 +3743,8 @@ mod tests {
                 "map m : a -> bool\nforbid m[a][a]\n",
                 "line 4: Unexpected character '[' after 'm[a]' in expression 'm[a][a]'",
             ),
-            ("map m : a -> bool\nforbid m[a]é\n", "line 4: Unexpected character 'é' after 'm[a]' in expression 'm[a]é'"),
+            // Names are ASCII (Issue #127): `é` ends the token.
+            ("map m : a -> bool\nforbid m[a]é\n", "line 4: Unexpected token starting at 'é' in 'm[a]é'"),
             ("map m : a -> bool\nforbid m [a]\n", "line 4: Unexpected token starting at '[a]' in 'm [a]'"),
             (
                 "map m : a -> x | y\nforbid m[a]\n",
@@ -4184,13 +4083,11 @@ mod tests {
             err(&bmc("set m : 0..1\nforbid é[0]\n")),
             "line 4: Unexpected token starting at 'é[0]' in 'é[0]'"
         );
-        assert_eq!(
-            err(&bmc("set m : 0..1\nforbid aé[0]\n")),
-            "line 4: Unexpected token starting at 'aé[0]' in 'aé[0]'"
-        );
-        assert_eq!(err(&bmc("var a\nforbid aα\n")), "line 4: Unsupported literal or expression form 'aα'");
-        // A combining mark is not `str.isalnum()`: it ends the token.
+        // Names are ASCII (Issue #127): any other character ends the token.
+        assert_eq!(err(&bmc("set m : 0..1\nforbid aé[0]\n")), "line 4: Unexpected character 'é' in expression 'aé[0]'");
+        assert_eq!(err(&bmc("var a\nforbid aα\n")), "line 4: Unexpected character 'α' in expression 'aα'");
         assert_eq!(err(&bmc("var a\nforbid a\u{93e}\n")), "line 4: Unexpected character '\u{93e}' in expression 'a\u{93e}'");
-        assert!(py_isalnum('é') && py_isalnum('٣') && py_isalnum('Ⅻ') && !py_isalnum('\u{93e}') && !py_isalnum('\u{300}'));
+        assert_eq!(err(&bmc("var a\nforbid a\u{1c89}\n")), "line 4: Unexpected character '\\u1c89' in expression 'a\\u1c89'");
+        assert!(is_name_char('a') && is_name_char('_') && !is_name_char('é') && !is_name_char('٣') && !is_name_char('Ⅻ'));
     }
 }

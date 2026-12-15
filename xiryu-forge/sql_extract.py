@@ -552,8 +552,8 @@ def _tokenize_sql(text: str, filename: str, dialect: str) -> list[Token]:
                 continue
             raise _sql_err(filename, start_line, f"unexpected character {ch!r}", text[i : min(n, i + 32)])
 
-        # Numbers
-        if ch.isdigit():
+        # Numbers (ASCII digits: `²` / `٣` are not numbers here; Issue #127)
+        if ch.isascii() and ch.isdigit():
             m_num = re.match(r"^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", text[i:])
             assert m_num is not None
             raw_num = m_num.group(0)

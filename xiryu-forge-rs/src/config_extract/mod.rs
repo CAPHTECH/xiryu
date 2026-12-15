@@ -65,38 +65,7 @@ impl fmt::Display for ConfigExtractError {
 
 impl std::error::Error for ConfigExtractError {}
 
-pub fn py_repr(s: &str) -> String {
-    let quote = if s.contains('\'') && !s.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(quote);
-    for ch in s.chars() {
-        let cp = ch as u32;
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(quote);
-            }
-            c if c.is_control() => {
-                if cp <= 0xff {
-                    out.push_str(&format!("\\x{cp:02x}"));
-                } else {
-                    out.push_str(&format!("\\u{cp:04x}"));
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push(quote);
-    out
-}
+pub use crate::py_text::py_repr;
 
 pub fn py_repr_list(items: &[String]) -> String {
     let parts: Vec<String> = items.iter().map(|s| py_repr(s)).collect();

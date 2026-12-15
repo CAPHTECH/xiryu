@@ -104,10 +104,7 @@ class NativeRefineMapsTest(unittest.TestCase):
                                     env=None if env is None else {**os.environ, **env})
             self.assertEqual(native.returncode, py.returncode, (args, native.stderr, py.stderr))
             self.assertEqual(native.stdout, py.stdout, args)
-            # Known difference that predates maps (also at c445bb9): xiryu.py prints the
-            # "Missing mapping" error without the mapping's file name.
-            if "Missing mapping for:" not in py.stderr:
-                self.assertEqual(native.stderr, py.stderr, args)
+            self.assertEqual(native.stderr, py.stderr, args)
             observed.add(py.returncode)
             return py
 

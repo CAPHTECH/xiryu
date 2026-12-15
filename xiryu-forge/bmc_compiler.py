@@ -479,6 +479,10 @@ def strip_inline_comment(line: str) -> str:
     return line if idx < 0 else line[:idx]
 
 
+def _is_name_char(ch: str) -> bool:
+    return (ch.isascii() and ch.isalnum()) or ch in ("_", ".")
+
+
 def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str]:
     tokens: list[str] = []
     i = 0
@@ -502,7 +506,9 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
             tokens.append(ch)
             i += 1
             continue
-        if ch.isalnum() or ch in ("_", "."):
+        # Names are ASCII (Issue #127): any other character ends the token, whatever the Unicode
+        # database of this Python says, so the native frontend gives the same message.
+        if _is_name_char(ch):
             start = i
             token = None
             while i < n:
@@ -510,7 +516,7 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
                     break
                 if expr.startswith("<->", i) or expr[i:i + 2] in _STOP_TWO:
                     break
-                if expr[i].isalnum() or expr[i] in ("_", "."):
+                if _is_name_char(expr[i]):
                     i += 1
                 elif expr[i] == "[":
                     if not expr[start:i].isascii():
@@ -529,7 +535,7 @@ def _tokenize_expr(expr: str, line_no: int, file: str | None = None) -> list[str
                         )
                     token = f"{expr[start:i]}[{key}]"
                     i = close + 1
-                    if i < n and (expr[i].isalnum() or expr[i] in ("_", ".", "[")):
+                    if i < n and (_is_name_char(expr[i]) or expr[i] == "["):
                         raise _spec_error(
                             f"Unexpected character {expr[i]!r} after {token!r} in expression {expr!r}",
                             line_no,
