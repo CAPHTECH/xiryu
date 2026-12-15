@@ -645,8 +645,6 @@
   }
  ],
  "corpus": "examples",
- "excluded": {
-  "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#0": "native and xiryu.py disagree: with XIRYU_NO_RUST_FORGE=1 the declarative gate prints '[xiryu] steps=N: INCONCLUSIVE (ltl_completeness), trying steps=N+1...' progress lines on stderr; the native binary and xiryu.py with the Rust forge print none (P1a harvest)"
- },
- "source": "tests/golden/record_corpus.py from test_examples, test_showcase_examples + examples/"
+ "excluded": {},
+ "source": "recorded in Phase 1a (by tests/golden/record_corpus.py, removed in Phase 1b) from test_examples, test_showcase_examples + examples/"
 }

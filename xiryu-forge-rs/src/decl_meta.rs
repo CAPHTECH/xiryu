@@ -2941,10 +2941,10 @@ mod tests {
                 tdir.to_string_lossy().into_owned(),
             )),
             _ => {
-                if std::env::var_os("XIRYU_REQUIRE_RUST_FORGE").is_some()
+                if std::env::var_os("XIRYU_REQUIRE_CADICAL").is_some()
                     || std::env::var_os("CI").is_some()
                 {
-                    panic!("cadical or xiryu-kernel binary not found in CI/XIRYU_REQUIRE_RUST_FORGE environment");
+                    panic!("cadical or xiryu-kernel binary not found in CI/XIRYU_REQUIRE_CADICAL environment");
                 }
                 None
             }

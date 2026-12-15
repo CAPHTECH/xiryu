@@ -5,17 +5,23 @@ you need to run and what you must not break.
 
 ## CI flow ([docs/ci.en.md](docs/ci.en.md))
 
-Pull requests and pushes to `main` run only a light tier. The complete verification set (full Python suites in
-both modes, the 11 DSFL domain gates, Windows, macOS) runs only at QA, when CI is started by hand (**Actions → CI →
+Pull requests and pushes to `main` run only a light tier. The complete verification set (full Python suites, the
+11 DSFL domain gates, Windows, macOS) runs only at QA, when CI is started by hand (**Actions → CI →
 Run workflow**). A green PR or a green `main` push has therefore **not** been through the full set. Before opening or updating a PR, build the kernels and run
 what the PR tier runs:
 
 ```sh
 (cd xiryu-kernel && cargo build --release && XIRYU_REQUIRE_CADICAL=1 cargo test)
 (cd xiryu-forge-rs && cargo build --release && cargo test --workspace)
-PYTHONDONTWRITEBYTECODE=1 XIRYU_REQUIRE_RUST_FORGE=1 python3 tests/run_tests.py --smoke
-PYTHONDONTWRITEBYTECODE=1 XIRYU_NO_RUST_FORGE=1 python3 tests/run_tests.py --smoke
+PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --smoke
 ```
+
+The Rust implementation is canonical (Issue #137): the verifying commands of `xiryu.py` (`check`, `meta`, `refine`,
+`structure`, `forge`, `prove --equiv` / `--implies`, `domain check` / `verify`, `guard`, and `domain extract` /
+`sql-extract`) need the built `xiryu-forge` and fail closed (`[xiryu] ERROR`, exit 2) without it; there is no
+pure-Python mode. `trace check` / `refine` / `attest`, `conformance` and `prove` of a `.xrytt` file do not use it. The native binary's output is pinned by the
+goldens in `tests/golden/` (a deliberate output change is recorded with `regen.py --update --reason`, see
+[tests/golden/README.md](tests/golden/README.md)).
 
 If the change touches the TCB (`xiryu-kernel/`, which holds `xiryu-kernel` and `xiryu-tt`, or `xiryu-proof/`),
 also run what the PR's `verify-tcb` job and the Lean job run (needs `elan`; the toolchain is pinned in
@@ -29,9 +35,7 @@ python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --s
 ## Local verification ladder (non-trivial changes)
 
 1. The PR-tier commands above.
-2. The QA-tier Python suite, in both modes:
-   `PYTHONDONTWRITEBYTECODE=1 XIRYU_REQUIRE_RUST_FORGE=1 python3 tests/run_tests.py --fast` and
-   `PYTHONDONTWRITEBYTECODE=1 XIRYU_NO_RUST_FORGE=1 python3 tests/run_tests.py --fast`.
+2. The QA-tier Python suite: `PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --fast`.
 3. When DSFL / domain code changes (`domains/`, `xiryu-forge/domain*.py`):
    `python3 xiryu.py domain check sql_migration` and `python3 xiryu.py domain check approval_flow`.
 

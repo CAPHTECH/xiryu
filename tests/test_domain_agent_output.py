@@ -65,7 +65,7 @@ def _native_xiryu() -> Path:
     ):
         if p.is_file():
             return p
-    raise unittest.SkipTest("native xiryu binary not built")
+    raise AssertionError("native xiryu binary not built (Issue #137: the Rust implementation is required)")
 
 
 def _run_native(args: list[str], env: dict | None = None) -> subprocess.CompletedProcess[str]:

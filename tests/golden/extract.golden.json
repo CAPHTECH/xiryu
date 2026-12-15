@@ -318,6 +318,12 @@
    "stderr": "[xiryu] ERROR: c3_generated_col.sql:2: GENERATED ALWAYS AS (...) STORED / AS IDENTITY in ALTER TABLE rewrites or locks the table (near: ADD COLUMN b INT GENERATED ALWAYS AS ( a * 2 ) STORED)\n",
    "stdout": ""
   },
+  "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#20": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: argument --dialect: invalid choice: \"sqlite\" (choose from 'postgres', 'mysql')\n",
+   "stdout": ""
+  },
   "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#21": {
    "level": "exact",
    "rc": 2,
@@ -469,5 +475,15 @@
    "stdout": "dialect postgres\nhorizon 8\n\ntable items {\n  col id pk\n  col sku not_null\n}\n\nmigration {\n  create_index items.sku unique concurrently\n}\n"
   }
  },
- "corpus": "extract"
+ "corpus": "extract",
+ "updates": [
+  {
+   "added": [
+    "test_rust_sql_extract_parity.RustSqlExtractParityTest.test_fail_closed_error_matrix_parity#20"
+   ],
+   "changed": [],
+   "reason": "Issue #137 Phase 1b: Rust is canonical; store the cases excluded in Phase 1a only because xiryu.py printed something else",
+   "removed": []
+  }
+ ]
 }

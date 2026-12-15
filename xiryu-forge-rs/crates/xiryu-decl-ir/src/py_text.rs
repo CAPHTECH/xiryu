@@ -5,7 +5,7 @@
 //! `xiryu-forge/py_text.py` holds the same tables, and the Python frontend uses them where these
 //! properties decide what is accepted or how a message shows a character, so both frontends answer
 //! the same on every supported Python (3.11 has Unicode 14.0, 3.12 has 15.0).
-//! `tests/test_rust_message_parity.py` (`PyTextTablesTest`) checks that the two copies are equal
+//! `tests/test_native_messages.py` (`PyTextTablesTest`) checks that the two copies are equal
 //! and checks them against the running Python's `unicodedata`.
 //!
 //! The code points in `UNASSIGNED_14` had no character in Unicode 14.0. Every property that differs

@@ -2366,9 +2366,7 @@ def run_prove_bridge_cli(
             out_path.write_text(res.xrytt_text, encoding="utf-8")
         except OSError as e:
             raise InputFileError(f"cannot write {out_path}: {e.strerror or e}") from e
-    print(f"[xiryu-tt] Result: {res.status}")
-    if res.detail:
-        print(res.detail)
+    print("\n".join([f"[xiryu-tt] Result: {res.status}", *([res.detail] if res.detail else [])]))
     return 0 if res.status == "VERIFIED" else 1
 
 

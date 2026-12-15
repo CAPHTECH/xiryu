@@ -2708,5 +2708,5 @@
  ],
  "corpus": "maps",
  "excluded": {},
- "source": "tests/golden/record_corpus.py from test_rust_xiryu_cli_parity.XryMapsCliParityTest, test_rust_xiryu_cli_parity.StructureMapsCliParityTest"
+ "source": "recorded in Phase 1a (by tests/golden/record_corpus.py, removed in Phase 1b) from test_rust_xiryu_cli_parity.XryMapsCliParityTest, test_rust_xiryu_cli_parity.StructureMapsCliParityTest"
 }

@@ -4,7 +4,8 @@ Every `.xry` expression is measured on its tokens (`bmc_compiler._expr_depth`, m
 `xry_parser::expr_depth` in Rust) before any recursive code runs; deeper than `MAX_EXPR_DEPTH` is a
 SPEC ERROR with the same message in both frontends, never a RecursionError (Python, exit 1) or a
 stack overflow (Rust, exit 134). These tests pin the measure, both sides of the limit for each kind
-of nesting and each place an expression is written, and the three CLIs end to end.
+of nesting and each place an expression is written, and the native CLI end to end (Issue #137 P1b:
+the byte-exact outputs it shared with xiryu.py are golden corpus `messages`).
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import unittest
 from pathlib import Path
 
 from helpers import requires_cadical, requires_kernel
-from test_rust_xiryu_cli_parity import _find_native_xiryu, _run_py_backend, _run_rs
+from test_native_cli import _find_native_xiryu, _run_rs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "xiryu-forge"))
 import bmc_compiler as bc  # noqa: E402
@@ -179,17 +180,12 @@ class LimitTest(unittest.TestCase):
 
 @requires_cadical
 @requires_kernel
-class DepthCliParityTest(unittest.TestCase):
-    """Both sides of the limit through the native binary, xiryu.py with the Rust forge, and xiryu.py
-    without it: byte-identical stdout, stderr and exit code."""
+class DepthCliTest(unittest.TestCase):
+    """Both sides of the limit through the native binary (exit code, stdout, stderr)."""
 
-    def three_way(self, args: list[str]) -> tuple[int, str, str]:
+    def native(self, args: list[str]) -> tuple[int, str, str]:
         rs = _run_rs(_find_native_xiryu(), args)
-        got = (rs.returncode, rs.stdout, rs.stderr)
-        for backend in ("rust", "python"):
-            py = _run_py_backend(args, backend)
-            self.assertEqual(got, (py.returncode, py.stdout, py.stderr), f"native vs xiryu.py ({backend} forge) for {args!r}")
-        return got
+        return rs.returncode, rs.stdout, rs.stderr
 
     @staticmethod
     def write(td: Path, name: str, text: str) -> str:
@@ -200,14 +196,14 @@ class DepthCliParityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
             at = [self.write(td, f"{n}_at.xry", t) for n, (t, _, cnf) in depth_specs(LIMIT).items() if cnf]
-            rc, out, err = self.three_way(["check", *at])
+            rc, out, err = self.native(["check", *at])
             self.assertNotIn("SPEC ERROR", out + err)
             self.assertNotIn("Traceback", out + err)
             self.assertIn(rc, (0, 1, 3), out + err)
             above = depth_specs(LIMIT + 1)
             for name, (text, line, _) in above.items():
                 self.write(td, f"{name}_above.xry", text)
-            rc, out, err = self.three_way(["check", *(str(td / f"{n}_above.xry") for n in above)])
+            rc, out, err = self.native(["check", *(str(td / f"{n}_above.xry") for n in above)])
             self.assertEqual(rc, 2)
             for name, (_, line, _) in above.items():
                 self.assertIn(f"[xiryu] SPEC ERROR: {name}_above.xry:{line}: {depth_message(LIMIT + 1)}\n", out, name)
@@ -216,7 +212,7 @@ class DepthCliParityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for name, text, line, depth in ISSUE_INPUTS:
                 with self.subTest(name=name):
-                    got = self.three_way(["check", self.write(Path(tmp), f"{name}.xry", text)])
+                    got = self.native(["check", self.write(Path(tmp), f"{name}.xry", text)])
                     self.assertEqual(got, (2, "", f"[xiryu] SPEC ERROR: {name}.xry:{line}: {depth_message(depth)}\n"))
 
     def test_refine_structure_and_trace(self):
@@ -233,7 +229,7 @@ class DepthCliParityTest(unittest.TestCase):
                 }
                 for what, args in runs.items():
                     with self.subTest(what=what, d=d):
-                        rc, out, err = self.three_way(args)
+                        rc, out, err = self.native(args)
                         self.assertNotIn("Traceback", out + err)
                         if d > LIMIT:
                             self.assertEqual(rc, 2, out + err)
@@ -355,21 +351,9 @@ class MetaMutantDepthTest(unittest.TestCase):
 
 @requires_cadical
 @requires_kernel
-class DsflDepthCliParityTest(DepthCliParityTest):
-    """`check --domain` on DSFL specs and `meta --check-properties` on the boundary mutant: the
-    three CLIs agree (stdout, stderr, exit code; kernel-check timings masked)."""
-
-    def three_way(self, args: list[str]) -> tuple[int, str, str]:
-        import re
-
-        def norm(r) -> tuple[int, str, str]:
-            mask = lambda t: re.sub(r"kernel-checked in [0-9.]+s", "kernel-checked in Xs", t)  # noqa: E731
-            return r.returncode, mask(r.stdout), mask(r.stderr)
-
-        got = norm(_run_rs(_find_native_xiryu(), args))
-        for backend in ("rust", "python"):
-            self.assertEqual(got, norm(_run_py_backend(args, backend)), f"native vs xiryu.py ({backend} forge) for {args!r}")
-        return got
+class DsflDepthCliTest(DepthCliTest):
+    """`check --domain` on DSFL specs and `meta --check-properties` on the boundary mutant through the
+    native binary (stdout, stderr, exit code)."""
 
     test_check_both_sides_of_the_limit = None
     test_issue_inputs = None
@@ -384,14 +368,14 @@ class DsflDepthCliParityTest(DepthCliParityTest):
                 ("macro_97", "db_migration", dsfl_macro(LIMIT - 3), 9, LIMIT + 1),
             ):
                 with self.subTest(name=name):
-                    got = self.three_way(["check", "--domain", domain, self.write(td, f"{name}.dsl", text)])
+                    got = self.native(["check", "--domain", domain, self.write(td, f"{name}.dsl", text)])
                     self.assertEqual(got, (2, "", f"[xiryu] SPEC ERROR: {name}.dsl:{line}: {depth_message(depth)}\n"))
             for name, domain, text, rc in (
                 ("sum_99", "config_policy", dsfl_sum(LIMIT - 1), 1),
                 ("macro_96", "db_migration", dsfl_macro(LIMIT - 4), 0),
             ):
                 with self.subTest(name=name):
-                    got = self.three_way(["check", "--domain", domain, self.write(td, f"{name}.dsl", text)])
+                    got = self.native(["check", "--domain", domain, self.write(td, f"{name}.dsl", text)])
                     self.assertEqual(got[0], rc, got)
                     self.assertNotIn("ERROR", got[1] + got[2])
 
@@ -401,7 +385,7 @@ class DsflDepthCliParityTest(DepthCliParityTest):
                 Path(tmp), "m.xry",
                 "mode bmc\nsteps 1\nint n -1..1\ninit n == -1\ntrans unchanged(n)\nforbid " + MetaMutantDepthTest.EXPR + "\n",
             )
-            rc, out, err = self.three_way(["meta", "--check-properties", spec])
+            rc, out, err = self.native(["meta", "--check-properties", spec])
             self.assertEqual(rc, 0, out + err)
             self.assertIn("[meta] PASS (property non-trivial)", out + err)
             self.assertNotIn("UNDECIDED", out + err)

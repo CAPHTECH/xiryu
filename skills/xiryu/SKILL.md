@@ -16,7 +16,7 @@ Use xiryu to find counterexamples and back claims with a mechanical checker resu
 
 ## 0. Locate and prepare the install (do this first)
 
-xiryu can be installed onto `PATH` via `install.sh` (which installs `~/.local/bin/xiryu` and optionally `--install-skill`), or used directly from a checkout containing `xiryu.py`, `xiryu-forge/` and `xiryu-kernel/`.
+xiryu can be installed onto `PATH` via `install.sh` (which installs `~/.local/bin/xiryu` and optionally `--install-skill`), or used directly from a checkout containing `xiryu.py`, `xiryu-forge/`, `xiryu-forge-rs/` and `xiryu-kernel/`.
 On macOS, xiryu supports only Apple Silicon. Run `install.sh` in a native arm64 shell to select the `darwin-aarch64` archive.
 `XIRYU_HOME` is the checkout location. `xiryu.py` does not read it (this skill uses it to find `xiryu.py`); the native `xiryu` binary does: it uses `$XIRYU_HOME` as the checkout when it contains `xiryu.py` (otherwise the nearest directory above the binary that does) for `domains/`, the declarative templates and the commands it delegates to `xiryu.py`. Ask the user for the path if it is not set and `xiryu` is not on `PATH`.
 
@@ -25,6 +25,7 @@ On macOS, xiryu supports only Apple Silicon. Run `install.sh` in a native arm64 
 # expect-stdout: [xiryu] Result: VERIFIED
 XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"   # the dir that contains xiryu.py
 (cd "$XIRYU/xiryu-kernel" && cargo build --release -q)         # builds target/release/ (debug builds also work)
+(cd "$XIRYU/xiryu-forge-rs" && cargo build --release -q)       # the Rust forge: xiryu.py requires it (no Python fallback)
 [ -n "${XIRYU_CADICAL:-}" ] || command -v cadical              # CaDiCaL: $XIRYU_CADICAL, else `cadical` on PATH
 python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_approval/approval.xry"   # spec paths are relative to YOUR cwd
 ```
@@ -33,7 +34,7 @@ Shell variables do not carry over between separate shells (for example separate 
 example block below starts with the same `XIRYU=...` line and runs on its own with only `XIRYU_HOME` set; in a
 command from the tables, `$XIRYU` means this checkout too.
 
-`xiryu.py` checks `XIRYU_KERNEL` / `XIRYU_TT` first, then selects the newer executable between `xiryu-kernel/target/release/` and `target/debug/` (the native `xiryu` binary from a release archive first uses the kernels next to itself; full order: README "Install → From source"). Missing tools give one line
+`xiryu.py` checks `XIRYU_KERNEL` / `XIRYU_TT` first, then selects the newer executable between `xiryu-kernel/target/release/` and `target/debug/` (the native `xiryu` binary from a release archive first uses the kernels next to itself; full order: README "Install → From source"). It also needs the Rust forge (`XIRYU_FORGE`, else the newer of `xiryu-forge-rs/target/release/xiryu-forge` and `target/debug/`); the Rust implementation is canonical and there is no pure-Python fallback. Missing tools give one line
 `[xiryu] ERROR: ...` and exit 2 — see `references/troubleshooting.md`.
 
 ## Agent quick contract (compact output, exit codes, self-correction loop)
@@ -227,8 +228,9 @@ With several specs in one `check` (plain or `--domain`), each spec's result or e
   model-to-code link informal, checked by a differential test); the
   DRAT kernel has unit/CLI tests, small-bound Kani harnesses for its RUP check, and a Lean proof about
   a model of its algorithm (parsers not modelled; model-to-code link informal).
-- Untrusted: everything in Python — parsing `.xry`, the CNF encoding, the induction/lasso construction,
-  the counterexample decoding — and your translation of the requirements into `.xry`.
+- Untrusted: everything outside the two kernels, in Rust (`xiryu-forge`, the native `xiryu`) and in Python
+  (`xiryu.py`) — parsing `.xry`, the CNF encoding, the induction/lasso construction, the counterexample
+  decoding — and your translation of the requirements into `.xry`.
 - So VERIFIED = "the property holds **in the model you wrote**, within the Detail's bound". It does not
   validate the model against the real system, and VIOLATION traces are not kernel-checked (replay them by hand).
 - Python DSFLs (`check --domain <name>`): a verdict additionally means that, on this exact input, the translator's

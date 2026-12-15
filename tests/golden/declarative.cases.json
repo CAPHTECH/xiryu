@@ -1156,11 +1156,6 @@
   }
  ],
  "corpus": "declarative",
- "excluded": {
-  "declarative.approval_declarative#4:vacuous_assume": "native and xiryu.py disagree: on an exit-3 result (INCONCLUSIVE / VACUOUS) the native binary writes the --emit-xry file and xiryu.py (either forge) does not; stdout, stderr and exit code agree (P1a harvest)",
-  "declarative.cluster#gate": "native and xiryu.py disagree: with XIRYU_NO_RUST_FORGE=1 the declarative gate prints auto-steps progress lines ('[xiryu] steps=N: INCONCLUSIVE ..., trying steps=N+1...') on stderr; native and xiryu.py with the Rust forge print none (P1a harvest)",
-  "declarative.order_flow#gate": "native and xiryu.py disagree: with XIRYU_NO_RUST_FORGE=1 the declarative gate prints auto-steps progress lines ('[xiryu] steps=N: VACUOUS|INCONCLUSIVE ..., trying steps=N+1...') on stderr; native and xiryu.py with the Rust forge print none (P1a harvest)",
-  "declarative.peterson_dsl#gate": "native and xiryu.py disagree: with XIRYU_NO_RUST_FORGE=1 the declarative gate prints auto-steps progress lines ('[xiryu] steps=N: VACUOUS|INCONCLUSIVE ..., trying steps=N+1...') on stderr; native and xiryu.py with the Rust forge print none (P1a harvest)"
- },
- "source": "tests/golden/record_corpus.py from  + declarative templates' [[examples]]"
+ "excluded": {},
+ "source": "recorded in Phase 1a (by tests/golden/record_corpus.py, removed in Phase 1b) from  + declarative templates' [[examples]]"
 }

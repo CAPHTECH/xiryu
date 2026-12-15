@@ -1,4 +1,4 @@
-//! CNF-generation throughput probe for `benchmarks/bench_issue1_acceptance.py` (Issue #1 Phase 1).
+//! CNF-generation throughput probe (Issue #1 Phase 1; its Python A/B driver `benchmarks/bench_issue1_acceptance.py` was removed in Issue #137 Phase 1b).
 //!
 //! Usage: `cnf_throughput <spec.xry> <iterations> [dump.cnf]`
 //!

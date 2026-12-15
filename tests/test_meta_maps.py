@@ -6,8 +6,7 @@ declaration, none on a `map` / `set` line. Action reachability is checked per in
 in the output is public (`m[key]`, `a(key)`). The expected values below are enumerated by hand from
 the unexpanded specs, not taken from the product's tables.
 
-These tests go through `xiryu.py`, so they run the Python path under `XIRYU_NO_RUST_FORGE=1` and the
-Rust path under `XIRYU_REQUIRE_RUST_FORGE=1`; tests/test_rust_meta_parity.py compares the two.
+These tests go through `xiryu.py` and the Rust forge; tests/golden (corpus `messages`) pins the native output.
 """
 import json
 import sys

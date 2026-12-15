@@ -300,10 +300,10 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertEqual(jobs["pr-light"]["if"], "github.event_name != 'workflow_dispatch'")
         job = jobs["verify-suite"]
         self.assertEqual(job["timeout-minutes"], 45)
-        self.assertFalse(job["strategy"]["fail-fast"])
-        self.assertEqual(job["strategy"]["matrix"], {"mode": ["rust", "python"]})
-        required = "XIRYU_REQUIRE_RUST_FORGE"
-        fallback = "XIRYU_NO_RUST_FORGE"
+        # Issue #137: the Rust forge is mandatory, so there is one mode and no forge-selection variable.
+        self.assertNotIn("strategy", job)
+        self.assertNotIn("RUST_FORGE", ci)
+        self.assertNotIn("matrix.mode", ci)
 
         def suites(job):
             for step in job["steps"]:
@@ -313,18 +313,14 @@ class WorkflowWiringTest(unittest.TestCase):
                         continue
                     self.assertIn('grep -Fq "skipped=0" "$out"', run)
                     self.assertIn("set -euo pipefail", run)
-                    flag = fallback if fallback in step["env"] else required
-                    self.assertEqual(step["env"], {"PYTHONDONTWRITEBYTECODE": "1", flag: "1"})
-                    yield step.get("if"), flag, line.split("tests/run_tests.py ")[1]
+                    self.assertEqual(step["env"], {"PYTHONDONTWRITEBYTECODE": "1"})
+                    yield step.get("if"), line.split("tests/run_tests.py ")[1]
 
         fast = '--fast | tee "$out"'
-        self.assertCountEqual(suites(job), [
-            ("matrix.mode == 'rust'", required, fast),
-            ("matrix.mode == 'python'", fallback, fast),
-        ])
+        self.assertCountEqual(suites(job), [(None, fast)])
         linux = jobs["full-suite"]
         self.assertCountEqual(suites(linux), [
-            (None, required, f'{selection} | tee "$out"') for selection in heavy.values()
+            (None, f'{selection} | tee "$out"') for selection in heavy.values()
         ])
         self.assertFalse(any("cargo test" in s.get("run", "") for s in linux["steps"]))
         mac = jobs["full-suite-macos"]
@@ -336,15 +332,14 @@ class WorkflowWiringTest(unittest.TestCase):
             {"part": "tv", "selection": heavy["tv"]},
         ]})
         self.assertCountEqual(suites(mac), [
-            (None, required, '-v --top-slow 25 ${{ matrix.selection }} 2>&1 | tee "$out" || status=$?'),
-            ("matrix.part == 'tv'", fallback, fast),
+            (None, '-v --top-slow 25 ${{ matrix.selection }} 2>&1 | tee "$out" || status=$?'),
         ])
         runs = "\n".join(s.get("run", "") for s in mac["steps"])
         self.assertIn("sh packaging/build_cadical.sh darwin", runs)
         self.assertIn("GITHUB_STEP_SUMMARY", runs)
         self.assertIn('test "$status" -eq 0', runs)
         for command in ("XIRYU_REQUIRE_CADICAL=1 cargo test", "cargo test --workspace"):
-            for target, condition in ((job, "matrix.mode == 'rust'"), (mac, "matrix.part == 'tv'")):
+            for target, condition in ((job, None), (mac, "matrix.part == 'tv'")):
                 self.assertEqual([s.get("if") for s in target["steps"] if command in s.get("run", "")], [condition])
         for target in (linux, mac):
             for command, part in (("domain check approval_flow", "dsl"), ("domain check sql_migration", "dsl"),
@@ -352,7 +347,7 @@ class WorkflowWiringTest(unittest.TestCase):
                 steps = [s for s in target["steps"] if command in s.get("run", "")]
                 self.assertEqual(len(steps), 1)
                 self.assertEqual(steps[0].get("if"), f"matrix.part == '{part}'" if target is mac else None)
-                self.assertEqual(steps[0]["env"][required], "1")
+                self.assertEqual(steps[0]["env"], {"PYTHONDONTWRITEBYTECODE": "1"})
                 if part == "fast":
                     self.assertIn('! grep -Fq "skipped=" "$out"', steps[0]["run"])
         steps = yaml.safe_load(rel)["jobs"]["build"]["steps"]

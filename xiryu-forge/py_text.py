@@ -11,7 +11,7 @@ them (Python 3.11 has Unicode 14.0, 3.12 has 15.0, 3.13 has 15.1).
   `printable`, which every CLI message line goes through, then escapes it the same way.
 
 The tables are checked against the Rust tables and against the running Python's `unicodedata` by
-`tests/test_rust_message_parity.py` (`PyTextTablesTest`)."""
+`tests/test_native_messages.py` (`PyTextTablesTest`)."""
 
 from __future__ import annotations
 

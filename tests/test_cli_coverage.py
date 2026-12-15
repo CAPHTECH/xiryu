@@ -588,7 +588,7 @@ def _xiryu_py_parsers() -> dict[tuple[str, ...], object]:
     import importlib.util
     from unittest import mock
 
-    class Built(Exception):
+    class Built(BaseException):  # not an Exception: xiryu.py's main() turns those into exit 2 (Issue #137)
         pass
 
     def stop(self, *args, **kwargs):

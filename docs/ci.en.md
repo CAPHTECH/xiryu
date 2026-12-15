@@ -8,7 +8,7 @@ workflow**). Nothing runs on a schedule.
 
 | Job (`.github/workflows/ci.yml`) | What it runs |
 |---|---|
-| `pr-light` | `xiryu-kernel`: `XIRYU_REQUIRE_CADICAL=1 cargo test`; `xiryu-forge-rs`: `cargo test --workspace`; one Linux `cargo build --release` of both, with the protocol / version of the binaries checked; then the Python smoke subset `python3 tests/run_tests.py --smoke` in both modes (`XIRYU_REQUIRE_RUST_FORGE=1` and `XIRYU_NO_RUST_FORGE=1`), each with `skipped=0`. |
+| `pr-light` | `xiryu-kernel`: `XIRYU_REQUIRE_CADICAL=1 cargo test`; `xiryu-forge-rs`: `cargo test --workspace`; one Linux `cargo build --release` of both, with the protocol / version of the binaries checked; then the Python smoke subset `python3 tests/run_tests.py --smoke` with `skipped=0`. |
 | `verify-lean` | `lean XiryuSoundness.lean` and `lean XiryuTTSoundness.lean` in `xiryu-proof/`. |
 | `changes` | Path filter: `git diff --name-only <base>...<head>`. |
 | `verify-tcb` | Only when the PR touches `xiryu-kernel/` (`xiryu-kernel` and `xiryu-tt`), `xiryu-proof/` or `.github/workflows/`, or when the path filter failed (fail-safe): the `xiryu-tt` vs Lean model differential test `python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000 --extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs` ([`xiryu-proof/TT_MODEL_GAP.md`](../xiryu-proof/TT_MODEL_GAP.md) section 3). |
@@ -41,21 +41,21 @@ only, no publishing).
 ## QA (`workflow_dispatch`)
 
 Start **Actions → CI → Run workflow** on `main` or a branch. All jobs except `pr-light` and
-`changes` run. The entire Rust-required suite on each of Linux and macOS is the union of three
+`changes` run. The entire suite on each of Linux and macOS is the union of three
 selections from [`tests/run_tests.py`](../tests/run_tests.py). The `--fast` selection excludes
 exactly `test_domain_dsl.py` and `test_domain_tv.py`. Each of those modules runs in full with
 `-p`, including the gate unit tests and the one-step DRAT translation validation tests.
-Both systems also run `--fast` once in pure-Python mode. Every selection requires `skipped=0`.
+Every selection requires `skipped=0`. There is one mode: the Rust forge is mandatory (Issue #137), so
+no job runs a pure-Python forge.
 
 | Job | Checks |
 |---|---|
-| Linux `verify-suite`, Rust | `--fast` with `XIRYU_REQUIRE_RUST_FORGE=1`, Cargo dependency checks, kernel and Forge Rust tests |
-| Linux `verify-suite`, Python | `--fast` with `XIRYU_NO_RUST_FORGE=1` |
-| Linux `full-suite` | Rust-required `-p test_domain_dsl.py` and `-p test_domain_tv.py`, full `domain check` for `approval_flow` and `sql_migration`, and `tests/differential` |
+| Linux `verify-suite` | `--fast` (including the native goldens, `tests/test_golden.py`), Cargo dependency checks, kernel and Forge Rust tests |
+| Linux `full-suite` | `-p test_domain_dsl.py` and `-p test_domain_tv.py`, full `domain check` for `approval_flow` and `sql_migration`, and `tests/differential` |
 | Linux `verify-gates` | All 11 DSFL gates, including bounded runs for the two Python domains |
 | Apple Silicon `full-suite-macos` | [Three parallel jobs](e2e-tests.en.md#2-macos-full-suite-ciyml-full-suite-macos) covering the same test selections, full Python gates, differential tests and Rust tests |
 | `verify-lean`, `verify-tcb` | Lean proofs and `xiryu-tt` vs Lean model differential test |
-| `verify-windows`, `full-suite-windows` | Native Windows smoke checks and the portable suite in both modes |
+| `verify-windows`, `full-suite-windows` | Native Windows smoke checks and the portable suite |
 
 The nine declarative gates in `verify-gates` cover `workflow`, `state_machine`, `protocol`,
 `cluster`, `config_policy`, `db_migration`, `order_flow.toml`, `peterson_dsl.toml` and
@@ -109,10 +109,8 @@ Run locally what the PR tier runs, after building the kernels (`cargo build --re
 ```sh
 (cd xiryu-kernel && XIRYU_REQUIRE_CADICAL=1 cargo test)
 (cd xiryu-forge-rs && cargo test --workspace)
-PYTHONDONTWRITEBYTECODE=1 XIRYU_REQUIRE_RUST_FORGE=1 python3 tests/run_tests.py --smoke
-PYTHONDONTWRITEBYTECODE=1 XIRYU_NO_RUST_FORGE=1 python3 tests/run_tests.py --smoke
+PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --smoke
 ```
 
-For anything beyond a small change, also run the QA-tier Python suite in both modes
-(`python3 tests/run_tests.py --fast` with each of the two variables), since neither a PR nor a push to `main`
-runs it.
+For anything beyond a small change, also run the QA-tier Python suite (`python3 tests/run_tests.py --fast`),
+since neither a PR nor a push to `main` runs it.

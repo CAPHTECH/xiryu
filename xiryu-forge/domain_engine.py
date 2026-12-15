@@ -1602,6 +1602,19 @@ def _run_pipeline_full(
         return "ERROR", str(e), None, None
 
 
+def _require_verification_tools() -> None:
+    """Preflight of the gate: every tool the pipeline needs (CaDiCaL, `xiryu-kernel`, and the mandatory Rust
+    forge when the verification hooks are the real ones). A missing tool is one `[xiryu] ERROR` (exit 2)
+    before any case runs; without it, each case's pipeline would answer ERROR, which the gate reports as a
+    verdict mismatch against the oracle (exit 1)."""
+    runner.find_cadical()
+    runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+    if runner._forge_hooks_unpatched():
+        import rust_bridge
+
+        rust_bridge.active_forge_bin()
+
+
 def _semantics_of(
     ref_mod,
     text: str,
@@ -2929,8 +2942,7 @@ def _run_domain_gate_with_snapshot_impl(
     if not domain_dir.is_dir():
         raise XiryuError(f"domain {name!r} does not exist: {domain_dir}")
 
-    runner.find_cadical()
-    runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+    _require_verification_tools()
 
     report: dict[str, Any] = {
         "domain": name,
@@ -3412,32 +3424,34 @@ def _run_gate_body_in_tmpdir(
         report["cache_ineligible_reason"] = audit_reasons[0]
     report["status"] = "PASSED"
     if not quiet:
-        print(
+        # The whole report is formatted before it is printed (Issue #137): no `Gate PASSED` line before a failure.
+        _lines: list[str] = []
+        _lines.append(
             f"[domain] Gate PASSED: {name} "
             f"(fixed_seed={seed} n={count}, fresh_seed={eff_fresh_seed} n={eff_fresh_count}, "
             f"total_generated={count + eff_fresh_count})"
         )
-        print(
+        _lines.append(
             "[domain] Examples: "
             + ", ".join(f"{k}={v}" for k, v in sorted(report["examples"].items()))
         )
-        print(
+        _lines.append(
             "[domain] Generated verdicts (0 mismatches): "
             + ", ".join(f"{k}={v}" for k, v in sorted(report["verdict_counts"].items()))
         )
-        print(
+        _lines.append(
             f"[domain] semantics() vs evaluate(): {report['semantics_checked']} accepted programs agree "
             f"(verdict + shallowest depth); translation validation ({report['translation_validation']}): "
             f"{report['tv_passed']} PASS"
         )
         sizes = report["coverage"].get("sizes", {})
         if sizes:
-            print(
+            _lines.append(
                 "[domain] Size coverage: "
                 + ", ".join(f"{k}>={m['target']}: {m['programs']} programs" for k, m in sizes.items())
             )
         if "envelope" in report["coverage"]:
-            print(
+            _lines.append(
                 "[domain] Size envelope for translation-validation-only verdicts (domain.json coverage): "
                 + ", ".join(f"{k}<={v}" for k, v in report["coverage"]["envelope"].items())
                 + "; largest sizes exercised: "
@@ -3445,25 +3459,26 @@ def _run_gate_body_in_tmpdir(
             )
         positions = report["coverage"].get("positions", {})
         if positions:
-            print(
+            _lines.append(
                 f"[domain] Position mutants of semantics(): {len(positions)}/{len(positions)} distinguished "
                 f"(>= {MIN_SUFFICIENCY_HITS} programs each)"
             )
         min_hits = min((m["hits"] for m in report["sufficiency"].values()), default=0)
-        print(
+        _lines.append(
             f"[domain] Corpus sufficiency: {len(report['sufficiency'])}/{len(report['sufficiency'])} "
             f"semantic mutants >= {MIN_SUFFICIENCY_HITS} hits (min_hits={min_hits})"
         )
         for mn, smeta in report["sufficiency"].items():
-            print(
+            _lines.append(
                 f"  [sufficiency] {mn}: hits={smeta['hits']} "
                 f"(fixed={smeta['fixed_hits']} fresh={smeta['fresh_hits']} ex={smeta['ex_hits']}) - {smeta['description']}"
             )
         for fname, fmeta in report["faults"].items():
-            print(
+            _lines.append(
                 f"  [fault] {fname}: DETECTED (mismatches={fmeta['mismatches']} "
                 f"gen={fmeta['gen_mismatches']} ex={fmeta['ex_mismatches']}) - {fmeta['description']}"
             )
+        print("\n".join(_lines))
 
     return True, report, DomainSnapshot(
         name, trans_src, sources["reference.py"], trans_mod, ref_mod, tv_required=config.tv_required,
@@ -3511,8 +3526,7 @@ def check_domain_case(
     missing = _missing_required_files(domain_dir)
     if missing:
         raise XiryuError(f"domain {name!r} missing file(s): {', '.join(missing)}")
-    runner.find_cadical()
-    runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+    _require_verification_tools()
 
     try:
         ref_mod = _load_module(domain_dir / "reference.py", f"_domain_case_ref_{name}")
@@ -3541,10 +3555,12 @@ def check_domain_case(
         ok = cat == "ok"
         pipe_detail = "" if ok else cat
     tag = "MATCH" if ok else "MISMATCH"
-    print(f"[domain] Case {tag}: {name} seed={seed} index={index} oracle={oracle['status']} pipeline={pipe_status}")
+    # Formatted completely (the generated program included) before the verdict is printed (Issue #137).
+    lines = [f"[domain] Case {tag}: {name} seed={seed} index={index} oracle={oracle['status']} pipeline={pipe_status}"]
     if not ok:
-        print(f"[domain] Detail: {why}" + (f" ({pipe_detail})" if pipe_detail else ""))
-    print(text.rstrip())
+        lines.append(f"[domain] Detail: {why}" + (f" ({pipe_detail})" if pipe_detail else ""))
+    lines.append(text.rstrip())
+    print("\n".join(lines))
     return ok
 
 
@@ -4194,15 +4210,17 @@ def print_domain_check_result(res: VerifyResult, verbose: bool = False, full_tra
             suffix = TV_ONLY_RESULT_SUFFIX
         elif res.assurance == "declarative_tv":
             suffix = DECLARATIVE_TV_ONLY_SUFFIX
-    print(f"[xiryu] Result: {res.status}{suffix}")
+    # Formatted completely before anything is printed (Issue #137): no verdict line before a failure.
+    lines = [f"[xiryu] Result: {res.status}{suffix}"]
     if is_domain:
-        print(f"[xiryu] Assurance: {ASSURANCE_LINES.get(res.assurance, res.assurance)}")
-    for block in blocks:
-        print(block)
+        lines.append(f"[xiryu] Assurance: {ASSURANCE_LINES.get(res.assurance, res.assurance)}")
+    lines.extend(blocks)
     if res.detail:
-        print(f"[xiryu] Detail: {res.detail}")
-    print(agent_output.scope_line(*agent_output.domain_result_scope(res)))
-    return runner.CHECK_EXIT_CODES[res.status]
+        lines.append(f"[xiryu] Detail: {res.detail}")
+    lines.append(agent_output.scope_line(*agent_output.domain_result_scope(res)))
+    code = runner.CHECK_EXIT_CODES[res.status]
+    print("\n".join(lines))
+    return code
 
 
 # ---------------------------------------------------------------------------
@@ -4807,8 +4825,7 @@ def _verify_specs_batch_parallel(
 
     try:
         if need_tools:
-            runner.find_cadical()
-            runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
+            _require_verification_tools()
 
         # Reserve cores for concurrent reference processes so reference BFS is not starved on low-CPU hosts.
         valid_entries = [e for e in entries if e["fatal_err"] is None]
@@ -5137,8 +5154,6 @@ _ENV_FINGERPRINT_KEYS = frozenset(
     {
         "XIRYU_CADICAL",
         "XIRYU_FORGE",
-        "XIRYU_NO_RUST_FORGE",
-        "XIRYU_REQUIRE_RUST_FORGE",
         "LC_ALL",
         "LC_CTYPE",
         "LANG",
@@ -5163,7 +5178,15 @@ def _curated_fingerprint_env() -> dict[str, str]:
 def _resolve_gate_cache_dir() -> Path:
     env_dir = os.environ.get("XIRYU_CACHE_DIR", "").strip()
     if env_dir:
-        return Path(env_dir)
+        # `~` / `~user` is expanded; one that cannot be is a configuration error naming the variable, never a
+        # directory named `~user` under the working directory (Issue #137).
+        try:
+            return Path(env_dir).expanduser()
+        except RuntimeError:
+            raise XiryuError(
+                f"XIRYU_CACHE_DIR={env_dir!r}: cannot expand its `~user` prefix (no such user or home directory); "
+                "set XIRYU_CACHE_DIR to an absolute path"
+            ) from None
     xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
     if xdg_cache:
         return Path(xdg_cache) / "xiryu" / "gate_cache"
