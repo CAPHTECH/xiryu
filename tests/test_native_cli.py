@@ -826,7 +826,7 @@ class XryQuantifierCliTest(unittest.TestCase):
         # Codex review of 1b01e89, the native binary limited to 1 GiB of address space (Linux):
         # - `count` terms share their copies: each lowered `unchanged(...)` body copied into all 48,620 terms
         #   aborted the native binary before the clause estimate rejected the action;
-        # - a `forbid` with such a count (no estimate) is expanded only after every line is checked;
+        # - properties within the aggregate estimate are expanded only after every line is checked;
         # - folded nested counts are charged their work for the whole formula (17 keys over the cap, 16 within);
         # - error precedence: the depth error comes before a bad key inside a quantifier body, after one outside.
         # The limit makes a regression fail fast; it is applied on Linux only (macOS does not enforce RLIMIT_AS and
@@ -846,10 +846,12 @@ class XryQuantifierCliTest(unittest.TestCase):
              "(counted before stopping: S=228978 value exclusivity, F=0 frames, A=1 action exclusivity, B=21022 "),
             (_map_bmc("set m : 1..18\naction a: true => count(k in m: unchanged(m)) >= 9\nforbid false\n", 1),
              "(counted before stopping: S=0 value exclusivity, F=0 frames, A=1 action exclusivity, B=250000 "),
-            # Eight `forbid`s at the largest size under the native property limit (#136: 3,991,417 clauses each;
-            # expanded at once they need more than 1 GiB); the #136 report itself (18 keys of 0..159) is now
-            # rejected on its own line, see tests/test_native_property_limit.py.
+            # #141 counts each forbid at both states. The third large formula crosses the aggregate
+            # limit before the final syntax error. Eight smaller formulas still reach that error.
             (_map_bmc("map m : 1..14 -> 0..54\nint n 0..54\n" + "forbid count(k in m: m[k] == n) >= 7\n" * 8
+                      + "forbid unknown\n", 1),
+             "7: `forbid` takes the total over 16000000 estimated CNF clauses (expression cost 3991417 x 2)"),
+            (_map_bmc("map m : 1..14 -> 0..12\nint n 0..12\n" + "forbid count(k in m: m[k] == n) >= 7\n" * 8
                       + "forbid unknown\n", 1),
              "13: Undeclared variable 'unknown'"),
             (_map_bmc("set s : a | b\nforbid " + "not " * 99 + "forall(i in s: s[z])\n", 1),

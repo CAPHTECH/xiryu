@@ -4163,11 +4163,12 @@ impl SqlMigrationExtractor {
                             .and_then(|s| s.to_str())
                             .unwrap_or("");
                         let has_sep = target_file.contains('/') || target_file.contains('\\');
+                        let normalized = target_file.replace('\\', "/");
                         let matches: Vec<usize> = self
                             .file_end_step
                             .iter()
                             .filter(|(unit, _)| {
-                                unit.match_names.iter().any(|n| n == target_file)
+                                unit.match_names.iter().any(|n| n.replace('\\', "/") == normalized)
                                     || (!has_sep && target_base == unit.label)
                             })
                             .map(|(_, idx)| *idx)

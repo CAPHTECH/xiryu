@@ -306,6 +306,21 @@ def _run_main(cli, argv, *patches):
     raise AssertionError(f"main() returned without exiting (exit 0) for {argv}: {out.getvalue()}{err.getvalue()}")
 
 
+class InterleavedDomainSpecsTest(unittest.TestCase):
+    def test_flags_between_specs_keep_order(self):
+        cli = _load_cli()
+        for cmd in (["domain", "verify", "approval_flow"], ["check", "--domain", "approval_flow"]):
+            with self.subTest(cmd=cmd):
+                dispatch = mock.Mock(side_effect=SystemExit(0))
+                code, out, err = _run_main(cli, [*cmd, "a", "--verbose", "b", "--auto-steps", "c"],
+                                           mock.patch.object(cli, "_dispatch", dispatch))
+                self.assertEqual((code, out, err), (0, "", ""))
+                args = dispatch.call_args.args[0]
+                self.assertEqual(args.specs, list(map(Path, "abc")))
+                self.assertTrue(args.verbose)
+                self.assertEqual(args.auto_steps, 32)
+
+
 class DispatchFailClosedTest(unittest.TestCase):
     """Issue #64: a command that argparse accepts but `_dispatch` has no branch for is an ERROR (exit 2), not exit 0."""
 
@@ -343,7 +358,7 @@ class DispatchFailClosedTest(unittest.TestCase):
                           (argparse.Namespace(cmd="domain", domain_cmd="bogus"), "'domain bogus'")):
             with self.subTest(ns=ns):
                 code, out, err = _run_main(cli, ["check", "x.xry"],
-                                           mock.patch.object(argparse.ArgumentParser, "parse_args", return_value=ns))
+                                           mock.patch.object(argparse.ArgumentParser, "parse_known_args", return_value=(ns, [])))
                 self.assertEqual((code, out), (2, ""), err)
                 self.assertEqual(err, f"[xiryu] ERROR: internal error: no handler for command {shown}; no verdict\n")
 

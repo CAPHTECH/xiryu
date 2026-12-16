@@ -30,14 +30,20 @@ pub(crate) const MAX_CLAUSES_PER_TRANSITION: u64 = 250_000;
 /// over large lowered bodies exhausted memory. Calibrated on Linux: a property at about 3M clauses
 /// checks in about 0.3 GiB RSS and 1 s per step; the largest property in the test corpus is about 2M.
 pub(crate) const MAX_PROPERTY_CLAUSES: u64 = 4_000_000;
+/// Aggregate expansion limits (#141). Keep a full-size property at steps 1 within budget.
+const MAX_SPEC_PROPERTY_CLAUSES: u64 = 16_000_000;
+const MAX_OPTION_CLAUSES: u64 = 8_000_000;
+const MAX_GENERATED_CLAUSES: u64 = 8_000_000;
+const MAX_MAP_CELLS: usize = 250_000;
+
 /// Expression nodes (`RawBool` / `BoolAst` values) the expression parser may build for one
 /// specification, all of its formulas together (Issue #136). Every node is charged before it is built,
 /// where it is built: literals and connectives, lowered comparisons (an `int` equality is one
 /// implication per value), `unchanged(...)`, quantifier joins, `count` terms and their references to the
 /// shared copies, and the copies a `count` folds away. Parsing therefore stops before memory fills,
 /// however the nodes are spread over formulas and copies. The budget covers parsing only: the expansion
-/// of shared `count` copies, one-hot and frame constraints, map cells and the CNF are bounded per formula
-/// by the clause limits and in total by the process memory cap (`mem_cap`). A `StateExpr` (`structure` / `refine`
+/// of shared `count` copies, one-hot and frame constraints and map cells have separate estimates.
+/// The process memory cap (`mem_cap`) also covers the resulting CNF. A `StateExpr` (`structure` / `refine`
 /// options, a mapping file) has a budget of its own. Calibrated on Linux (release build): specs stopped at
 /// the budget peak at 136 to 413 MiB RSS over six input shapes (about 50 bytes per node at most); the
 /// largest spec of the `--fast` suite builds 29,795 nodes.
@@ -764,9 +770,7 @@ fn make_unchanged(
     Ok(RawBool::And(parts))
 }
 
-/// The frame `unchanged(...)` of an action instance. Not charged to a `NodeBudget`: with maps the
-/// frames are in the clause estimate (F) before they are built, and without maps there are no
-/// quantifiers, so their size is that of the declarations times the actions.
+/// Automatic frames are estimated before construction, separately from the parser node budget.
 fn make_unchanged_bool_ast(
     names: &[String],
     decls: &[Decl],
@@ -2396,6 +2400,7 @@ pub(crate) struct StateExpr<'a> {
     file: Option<&'a str>,
     /// The `MAX_SPEC_NODES` budget of the expressions this parser builds.
     nodes: NodeBudget,
+    properties: PropertyBudget,
 }
 impl<'a> StateExpr<'a> {
     pub(crate) fn new(spec: &'a Spec, context: &'a str, file: Option<&'a str>) -> Self {
@@ -2412,8 +2417,16 @@ impl<'a> StateExpr<'a> {
             context,
             file,
             nodes: NodeBudget::new(),
+            properties: PropertyBudget::new(1, MAX_OPTION_CLAUSES),
         }
     }
+    /// Both a replay recipe and an atom predicate retain each Boolean mapping condition.
+    pub(crate) fn mapping_rhs(spec: &'a Spec, file: &'a str) -> Self {
+        let mut parser = Self::new(spec, "mapping", Some(file));
+        parser.properties.copies = 2;
+        parser
+    }
+
     fn scope(&self) -> Scope<'_> {
         Scope {
             decls: self.decls,
@@ -2423,6 +2436,7 @@ impl<'a> StateExpr<'a> {
                 by_name: &self.map_names,
             },
             binding: None,
+            properties: &self.properties,
             nodes: &self.nodes,
         }
     }
@@ -2614,6 +2628,7 @@ struct Scope<'a> {
     decl_by_name: &'a HashMap<String, usize>,
     maps: Maps<'a>,
     binding: Binding<'a>,
+    properties: &'a PropertyBudget,
     nodes: &'a NodeBudget,
 }
 
@@ -2725,6 +2740,37 @@ fn parse_deferred(
     Ok(parse_raw_with_next(expr, scope, allow_next, next_ctx, loc, false)?.0)
 }
 
+/// Charge init once and state properties at every declared state, including step zero.
+/// Option expressions are counted once, Boolean mapping conditions twice.
+struct PropertyBudget {
+    used: std::cell::Cell<u64>,
+    copies: u64,
+    limit: u64,
+}
+
+impl PropertyBudget {
+    fn new(copies: u64, limit: u64) -> Self {
+        Self { used: std::cell::Cell::new(0), copies, limit }
+    }
+
+    fn charge(&self, cost: u64, ctx: &str, loc: Loc<'_>) -> Result<(), String> {
+        let copies = if ctx == "init" { 1 } else { self.copies };
+        let total = self.used.get().saturating_add(cost.saturating_mul(copies));
+        if total > self.limit {
+            return Err(spec_err(
+                format!(
+                    "`{ctx}` takes the total over {} estimated CNF clauses (expression cost {cost} x {copies}), \
+                     the limit for one specification or expression group",
+                    self.limit
+                ),
+                Some(loc),
+            ));
+        }
+        self.used.set(total);
+        Ok(())
+    }
+}
+
 /// `parse_deferred` of a property, checked against `MAX_PROPERTY_CLAUSES` before it is expanded.
 fn parse_property(
     expr: &str,
@@ -2734,22 +2780,18 @@ fn parse_property(
     loc: Loc<'_>,
 ) -> Result<RawBool, String> {
     let raw = parse_deferred(expr, scope, allow_next, next_ctx, loc)?;
-    check_property_cost(&raw, next_ctx, loc)?;
-    Ok(raw)
-}
-
-/// A property whose estimate (`raw_cost`) is over `MAX_PROPERTY_CLAUSES` is a SPEC ERROR (Issue #136).
-fn check_property_cost(raw: &RawBool, ctx: &str, loc: Loc<'_>) -> Result<(), String> {
-    if raw_cost(raw, MAX_PROPERTY_CLAUSES) > MAX_PROPERTY_CLAUSES {
+    let cost = raw_cost(&raw, MAX_PROPERTY_CLAUSES);
+    if cost > MAX_PROPERTY_CLAUSES {
         return Err(spec_err(
             format!(
-                "`{ctx}` needs more than {MAX_PROPERTY_CLAUSES} CNF clauses with every quantifier expanded, the \
+                "`{next_ctx}` needs more than {MAX_PROPERTY_CLAUSES} CNF clauses with every quantifier expanded, the \
                  limit for one property; use smaller maps or split the formula"
             ),
             Some(loc),
         ));
     }
-    Ok(())
+    scope.properties.charge(cost, next_ctx, loc)?;
+    Ok(raw)
 }
 
 /// Nodes `neg_bool_ast(node)` adds: a `Not`, unless it flips a literal or removes a negation.
@@ -3011,12 +3053,34 @@ fn parse_labels(text: &str, what: &str, line: &str, loc: Loc<'_>) -> Result<Vec<
     Ok(vals.into_iter().map(str::to_string).collect())
 }
 
+/// Count before copying a map's value table into every cell. Boolean sets need a
+/// cell limit too: they contribute no one-hot clauses, even with a default.
+#[derive(Default)]
+struct GeneratedBudget {
+    cells: usize,
+    clauses: u64,
+}
+
+impl GeneratedBudget {
+    fn add(&mut self, cost: u64, loc: Loc<'_>) -> Result<(), String> {
+        self.clauses = self.clauses.saturating_add(cost);
+        if self.clauses > MAX_GENERATED_CLAUSES {
+            return Err(spec_err(
+                format!("one-hot constraints and automatic frames exceed {MAX_GENERATED_CLAUSES} estimated CNF clauses"),
+                Some(loc),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Parse `map <name> : <keys> -> <values> [= <default>]` or `set <name> : <keys> [= {..}]`
 /// (`_parse_map_decl`). Returns the map and its default text.
 fn parse_map_decl(
     line: &str,
     kw: &str,
     decl_index: usize,
+    generated: &mut GeneratedBudget,
     decl_by_name: &HashMap<String, usize>,
     map_by_name: &HashMap<String, usize>,
     loc: Loc<'_>,
@@ -3088,6 +3152,13 @@ fn parse_map_decl(
                 Some(loc),
             ));
         }
+    }
+    generated.cells += keys.len();
+    if generated.cells > MAX_MAP_CELLS {
+        return Err(spec_err(format!("maps and sets exceed {MAX_MAP_CELLS} cells in total"), Some(loc)));
+    }
+    if value_kind != DeclKind::Bool {
+        generated.add(keys.len() as u64 * exclusivity_cost(values.len()), loc)?;
     }
     let cells = (0..keys.len()).map(|j| format!("@{decl_index}.{j}")).collect();
     Ok((
@@ -3458,6 +3529,7 @@ fn parse_resolved_inner(
     // Indices of enum/int variables and non-bool cells, in declaration order; their exactly-one
     // constraints are built after the size estimate has accepted S and A.
     let mut one_hot_decls: Vec<usize> = Vec::new();
+    let mut generated = GeneratedBudget::default();
     // Finite maps (Issue #119): declaration order, name index, and `= <default>` texts.
     let mut maps: Vec<MapInfo> = Vec::new();
     let mut map_by_name: HashMap<String, usize> = HashMap::new();
@@ -3548,7 +3620,7 @@ fn parse_resolved_inner(
         } else if line.starts_with("map ") || line.starts_with("set ") {
             let kw = &line[..3];
             let (mi, default) =
-                parse_map_decl(line, kw, decl_count, &decl_by_name, &map_by_name, loc)?;
+                parse_map_decl(line, kw, decl_count, &mut generated, &decl_by_name, &map_by_name, loc)?;
             decl_count += 1;
             for (j, cell) in mi.cells.iter().enumerate() {
                 let n_slots = if mi.value_kind == DeclKind::Bool { 1 } else { mi.values.len() };
@@ -3615,6 +3687,7 @@ fn parse_resolved_inner(
                 values: val_objs,
                 atom_slots,
             };
+            generated.add(exclusivity_cost(d.values.len()), loc)?;
             one_hot_decls.push(decls.len());
             let di = decls.len();
             decl_by_name.insert(name, di);
@@ -3655,6 +3728,7 @@ fn parse_resolved_inner(
                 values: val_objs,
                 atom_slots,
             };
+            generated.add(exclusivity_cost(d.values.len()), loc)?;
             one_hot_decls.push(decls.len());
             let di = decls.len();
             decl_by_name.insert(name, di);
@@ -3896,16 +3970,14 @@ fn parse_resolved_inner(
                     .map_or(1, |(_, m)| maps[map_by_name[m]].keys.len() as u64)
             })
             .sum();
-        b.add(
-            BUDGET_S,
-            one_hot_decls.iter().map(|&di| exclusivity_cost(decls[di].values.len())).sum(),
-        )?;
+        b.add(BUDGET_S, generated.clauses)?;
         b.add(BUDGET_A, action_exclusivity_cost(n_instances))?;
     }
     let one_hot: Vec<BoolAst> = one_hot_decls.iter().flat_map(|&di| exactly_one(&decls[di])).collect();
 
     // Every expression of the spec is built within one node budget (Issue #136).
     let node_budget = NodeBudget::new();
+    let properties = PropertyBudget::new((steps as u64).saturating_add(1), MAX_SPEC_PROPERTY_CLAUSES);
     let scope = Scope {
         decls: &decls,
         decl_by_name: &decl_by_name,
@@ -3915,6 +3987,7 @@ fn parse_resolved_inner(
         },
         binding: None,
         nodes: &node_budget,
+        properties: &properties,
     };
     let mut inits = Vec::with_capacity(init_raw.len());
     for (loc, e) in &init_raw {
@@ -3923,6 +3996,7 @@ fn parse_resolved_inner(
     let mut init_origins: Vec<Option<InitOrigin>> = vec![None; inits.len()];
     for (mi_idx, default, dline, loc) in &map_defaults {
         let mi = &maps[*mi_idx];
+        properties.charge(mi.cells.len() as u64, "init", *loc)?;
         let cell_inits = map_default_inits(mi, default, dline, &decls, &decl_by_name, *loc)?;
         init_origins.extend(cell_inits.iter().map(|_| {
             Some(InitOrigin {
@@ -4034,7 +4108,7 @@ fn parse_resolved_inner(
         ));
     }
 
-    let all_frame: u64 = if budget.is_some() { decls.iter().map(frame_cost).sum() } else { 0 };
+    let all_frame: u64 = decls.iter().map(frame_cost).sum();
     let mut parsed: Vec<(BoolAst, BoolAst, HashSet<String>)> = Vec::with_capacity(instances.len());
     for inst in &instances {
         let ar = inst.raw;
@@ -4047,11 +4121,13 @@ fn parse_resolved_inner(
         let (guard, _) = parse_raw_with_next(&ar.guard_str, inst_scope, false, &g_ctx, ar.loc, false)?;
         let (effect, modified) =
             parse_raw_with_next(&ar.effect_str, inst_scope, true, &e_ctx, ar.loc, true)?;
+        let kept: u64 = modified.iter().map(|v| frame_cost(&decls[decl_by_name[v]])).sum();
         if let Some(b) = budget.as_mut() {
-            let kept: u64 = modified.iter().map(|v| frame_cost(&decls[decl_by_name[v]])).sum();
             b.add(BUDGET_F, all_frame - kept)?;
             b.add_raw(&guard)?;
             b.add_raw(&effect)?;
+        } else {
+            generated.add(all_frame - kept, ar.loc)?;
         }
         parsed.push((raw_to_bool_ast(guard), raw_to_bool_ast(effect), modified));
     }
@@ -4111,6 +4187,7 @@ fn parse_resolved_inner(
         reject_indexed_fairness("fair", arg, *loc)?;
         if is_name(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
+                properties.charge(1, "fair", *loc)?;
                 node_budget.charge(1, "fair", *loc)?;
                 justices.push(Deferred::Ast(BoolAst::ActionTaken {
                     positive: true,
@@ -4130,6 +4207,7 @@ fn parse_resolved_inner(
                 // The guard clone, the `Not` its negation may add, the `Or` and the `ActionTaken`.
                 let guard_nodes = ast_nodes(&actions[ai].guard);
                 node_budget.charge(guard_nodes + neg_ast_adds(&actions[ai].guard) + 2, "weak_fair", *loc)?;
+                properties.charge(ast_cost(&actions[ai].guard, properties.limit).saturating_add(2), "weak_fair", *loc)?;
                 let guard = actions[ai].guard.clone();
                 justices.push(Deferred::Ast(BoolAst::Or(vec![
                     neg_bool_ast(guard),
@@ -4170,6 +4248,7 @@ fn parse_resolved_inner(
             if let Some(&ai) = act_idx_by_name.get(arg) {
                 // The guard clone and the `ActionTaken`.
                 node_budget.charge(ast_nodes(&actions[ai].guard) + 1, "strong_fair", *loc)?;
+                properties.charge(ast_cost(&actions[ai].guard, properties.limit).saturating_add(1), "strong_fair", *loc)?;
                 let guard = actions[ai].guard.clone();
                 compassions.push((
                     Deferred::Ast(guard),
@@ -5018,6 +5097,26 @@ mod tests {
             "line {line}: `{kw}` needs more than 4000000 CNF clauses with every quantifier expanded, the limit for \
              one property; use smaller maps or split the formula"
         )
+    }
+
+    #[test]
+    fn aggregate_property_boundaries() {
+        // One init and one literal per state. Parsing alone does not unroll the bound.
+        let text = |k: u64| format!("steps {k}\nvar x\ninit x\nforbid x\n");
+        assert!(parse_xry_spec(&text(MAX_SPEC_PROPERTY_CLAUSES - 2)).is_ok());
+        for k in [MAX_SPEC_PROPERTY_CLAUSES - 1, usize::MAX as u64] {
+            assert!(err(&text(k)).contains("line 4: `forbid` takes the total over 16000000"));
+        }
+        let spec = parse_xry_spec(&bmc("var x\nforbid x\n")).unwrap();
+        let mut p = StateExpr::mapping_rhs(&spec, "map.txt");
+        p.properties.limit = 4;
+        p.boolean("x", 1).unwrap();
+        p.boolean("x", 2).unwrap();
+        assert!(p.boolean("x", 3).unwrap_err().starts_with("map.txt:3: `mapping` takes the total over 4"));
+        let mut generated = GeneratedBudget::default();
+        let loc = Loc { file: None, line_no: 2 };
+        generated.add(MAX_GENERATED_CLAUSES, loc).unwrap();
+        assert!(generated.add(1, loc).unwrap_err().starts_with("line 2: one-hot"));
     }
 
     #[test]

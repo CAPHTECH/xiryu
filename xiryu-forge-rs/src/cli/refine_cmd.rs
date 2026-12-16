@@ -25,7 +25,7 @@ fn mapping(
     dd: Option<Domain>,
     rd: Option<Domain>,
 ) -> Result<(Mapping, Vec<BoolAst>), String> {
-    let parser = StateExpr::new(design, "mapping", Some(file));
+    let parser = StateExpr::mapping_rhs(design, file);
     let req_parser = StateExpr::new(req, "mapping", Some(file));
     // Right sides are design expressions: their messages show the design's map cells by public
     // names. (An internal name written in the mapping is rejected first and shown as written.)
