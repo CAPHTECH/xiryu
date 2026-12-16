@@ -188,7 +188,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [help, a, b]
+        include:
+          - {part: help, jobs: 1}
+          - {part: a, jobs: 4}
+          - {part: b, jobs: 4}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -232,7 +235,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$(mktemp)"
-          python3 tests/run_tests.py --smoke --smoke-part ${{ matrix.part }} | tee "$out"
+          python3 tests/run_tests.py --smoke --smoke-part ${{ matrix.part }} -j ${{ matrix.jobs }} | tee "$out"
           grep -Fq "skipped=0" "$out"
 
   pr-light:

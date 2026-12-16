@@ -319,7 +319,9 @@ class WorkflowWiringTest(unittest.TestCase):
         smoke = jobs["pr-smoke"]
         self.assertCountEqual(smoke["needs"], ["pr-kernel", "pr-forge"])
         self.assertFalse(smoke["strategy"]["fail-fast"])
-        self.assertCountEqual(smoke["strategy"]["matrix"]["part"], ["help", "a", "b"])
+        self.assertCountEqual(smoke["strategy"]["matrix"]["include"], [
+            {"part": "help", "jobs": 1}, {"part": "a", "jobs": 4}, {"part": "b", "jobs": 4},
+        ])
         job = jobs["verify-suite"]
         self.assertEqual(job["timeout-minutes"], 45)
         # Issue #137: the Rust forge is mandatory, so there is one mode and no forge-selection variable.
@@ -338,7 +340,9 @@ class WorkflowWiringTest(unittest.TestCase):
                     self.assertEqual(step["env"], {"PYTHONDONTWRITEBYTECODE": "1"})
                     yield step.get("if"), line.split("tests/run_tests.py ")[1]
 
-        self.assertEqual(list(suites(smoke)), [(None, '--smoke --smoke-part ${{ matrix.part }} | tee "$out"')])
+        self.assertEqual(list(suites(smoke)), [
+            (None, '--smoke --smoke-part ${{ matrix.part }} -j ${{ matrix.jobs }} | tee "$out"')
+        ])
         fast = '--fast | tee "$out"'
         self.assertCountEqual(suites(job), [(None, fast)])
         linux = jobs["full-suite"]

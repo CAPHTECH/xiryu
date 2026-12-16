@@ -26,9 +26,9 @@ An entry that matches no test is an error, so a rename cannot drop a test from t
 silently. A new test module is not in the subset until it is added there; it still runs in `--fast` / the full
 suite at QA.
 
-Run `python3 tests/run_tests.py --smoke` for the entire subset. Add `--smoke-part help` to run the CLI
+Run `python3 tests/run_tests.py --smoke` for the entire subset. Add `--smoke-part help -j 1` to run the CLI
 help matrix with one worker so its subprocess pool can use all available CPUs. Parts `a` and `b` take
-alternating entries from the remaining sorted test IDs and keep the default CPU partitioning.
+alternating entries from the remaining sorted test IDs and use four workers each in CI (`-j 4`).
 The release and debug caches use separate exact keys for each workspace.
 
 The subset includes the TCB line-count budget in `tests/test_tcb_budget.py` (#55). The limits match the

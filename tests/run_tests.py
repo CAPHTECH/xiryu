@@ -469,9 +469,6 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.smoke_part:
         selected = _smoke_part(selected, args.smoke_part)
-        if args.smoke_part == "help":
-            # One case with its own thread pool. Leave the full CPU set available.
-            args.jobs = 1
 
     if not selected:
         print("[run_tests] no tests matched the selection filters", file=sys.stderr)
