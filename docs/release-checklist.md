@@ -53,6 +53,9 @@ Files this page is based on: `.github/workflows/release.yml`, `packaging/package
 
 ## 1. Before tagging
 
+The [xiryu-release skill](../skills/xiryu-release/SKILL.md) gives the commands for manual QA,
+archive verification, tagging and checking the published downloads.
+
 ### 1.1 Version bump
 
 `release.yml` checks the version that the built `xiryu` prints, so the tag, the sources and the

@@ -51,6 +51,10 @@ Tests that need CaDiCaL find it on `PATH` or through `XIRYU_CADICAL` (path to a 
 When CI on `main` fails (a push run or the QA run), restore green first (fix forward or revert) before merging
 anything else. Releases (`v*` tags) are cut only from a `main` commit whose QA run is green. Procedure: [docs/ci.en.md](docs/ci.en.md#red-main).
 
+For release checks, tagging, publication and download verification, follow
+[the xiryu-release skill](skills/xiryu-release/SKILL.md). Both manual QA and the four-platform
+Release dry run must pass on the same `main` commit before tagging.
+
 ## Invariants not to break
 
 * Kernel verdicts, exit codes and output contracts (`[xiryu] Result:` lines, `--json` schemas, the skill's
