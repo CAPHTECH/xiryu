@@ -106,13 +106,12 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
 
 ## Native `xiryu check --json`
 
-Decision: keep delegation. The native binary hands `check --json` / `--json-out` (with or without `--domain`) to
-`xiryu.py`, which is the only producer of `xiryu-check/v1` and `xiryu-domain-check/v1`.
+The native CLI currently hands `check --json` / `--json-out` (with or without `--domain`) to
+`xiryu.py`, which produces the public `xiryu-check/v1` and `xiryu-domain-check/v1` reports.
 
-- Why: `xiryu-check/v1` attributes a violation to the violated properties with their `#:` annotations
-  (`violated`) by replaying the trace through the pure-Python trace checker and annotation reader. The native
-  binary has neither. A native JSON would have to drop or mark that field, so the two CLIs would print different
-  JSON for the same spec. With one producer the output is the same by construction.
+- Core reports attribute violations to properties and their `#:` annotations by replaying the trace.
+  The native trace checker and annotation reader are available since Issue #137 P4. During P5,
+  the Rust core report tests exercise that replay against the stored JSON before CLI dispatch changes.
 - Because the whole command line goes to `xiryu.py`, an argparse refusal of `check --json-out PATH ...` removes
   a stale report at PATH also through the native binary. The native binary does not accept argparse's abbreviations (except those of `--help`), so
   `check --json-o PATH ...` is refused by the native parser (exit 2) and PATH is not touched.

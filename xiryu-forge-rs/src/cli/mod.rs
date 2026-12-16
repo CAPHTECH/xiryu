@@ -9,6 +9,7 @@ mod refine_cmd;
 mod structure_audit;
 mod trace_cmd;
 pub mod agent;
+pub mod check_json;
 pub mod domain_init;
 pub mod forge;
 mod help_scan;
@@ -495,11 +496,8 @@ fn check_decl_specs(
 }
 
 fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
-    // `--json` / `--json-out` (compact xiryu-check/v1, Issue #26; with --domain
-    // xiryu-domain-check/v1, Issue #36) have one producer, xiryu.py: core results attribute
-    // violations with `#:` annotations through the Python trace checker, which the native binary
-    // does not have. Delegating keeps both CLIs' JSON byte-identical; without Python this is the
-    // documented exit 2 (`delegate_to_python`), never a partial native JSON.
+    // Both public JSON schemas still use xiryu.py. P5 tests the Rust core renderer separately
+    // until the CLI also handles report files, argument errors and domain reports.
     let json = args.iter().any(|a| {
         let head = split_flag(a).0;
         head == "--json" || head == "--json-out"
