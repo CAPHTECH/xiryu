@@ -550,8 +550,17 @@ def read_xry_annotations(
     base_dir: Path | None = None,
     source_name: str | None = None,
 ) -> SpecAnnotations:
-    """Parse `#:` annotations from an `.xry` spec (after validating via `bmc_compiler.parse_spec`)."""
-    spec = bc.parse_spec(text, base_dir=base_dir, source_name=source_name)
+    """Parse `#:` annotations after native validation of the .xry spec."""
+    import rust_bridge
+
+    spec = rust_bridge.parse_spec_rust(text, base_dir, source_name)
+    return _read_validated_xry_annotations(spec, text, base_dir, source_name)
+
+
+def _read_validated_xry_annotations(
+    spec: bc.Spec, text: str, base_dir: Path | None, source_name: str | None,
+) -> SpecAnnotations:
+    """Use the caller's parsed spec to resolve annotation targets."""
 
     root_base = base_dir.resolve() if base_dir is not None else None
     active: list[Path] = []

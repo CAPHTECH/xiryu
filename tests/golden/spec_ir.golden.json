@@ -1,0 +1,118 @@
+{
+ "cases": {
+  "contracts": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-contracts/v1\",\n  \"spec\": \"booking.xry\",\n  \"assurance\": \"the spec's own action relations, exported without verification; run `xiryu check` (DRAT) on the spec and `xiryu refine` against the requirements first -- an external verifier proving these contracts for code inherits only what was proved about the spec\",\n  \"semantics\": \"post relates the pre-state (next=false) and post-state (next=true) and already includes the frame (every `frame` variable unchanged); every `trans` must also hold on each step and every `assume` in every state; each `forbid` ast is the bad-state predicate (an `invariant` text is negated); int comparisons are lowered to value literals ({var, eq})\",\n  \"mode\": \"bmc\",\n  \"steps\": 6,\n  \"variables\": [\n    {\n      \"name\": \"seats\",\n      \"type\": \"int\",\n      \"range\": [\n        0,\n        3\n      ]\n    },\n    {\n      \"name\": \"open\",\n      \"type\": \"bool\"\n    }\n  ],\n  \"init\": [\n    {\n      \"text\": \"seats == 3 and open\",\n      \"file\": \"booking.xry\",\n      \"line\": 9,\n      \"ast\": {\n        \"and\": [\n          {\n            \"var\": \"seats\",\n            \"next\": false,\n            \"eq\": 3\n          },\n          {\n            \"var\": \"open\",\n            \"next\": false\n          }\n        ]\n      }\n    }\n  ],\n  \"assume\": [],\n  \"trans\": [],\n  \"forbid\": [\n    {\n      \"text\": \"seats <= 3\",\n      \"kind\": \"invariant\",\n      \"file\": \"booking.xry\",\n      \"line\": 24,\n      \"ast\": {\n        \"const\": false\n      }\n    }\n  ],\n  \"actions\": [\n    {\n      \"name\": \"book\",\n      \"role\": \"input\",\n      \"file\": \"booking.xry\",\n      \"line\": 13,\n      \"pre\": {\n        \"text\": \"open and seats > 0\",\n        \"ast\": {\n          \"and\": [\n            {\n              \"var\": \"open\",\n              \"next\": false\n            },\n            {\n              \"not\": {\n                \"var\": \"seats\",\n                \"next\": false,\n                \"eq\": 0\n              }\n            }\n          ]\n        }\n      },\n      \"post\": {\n        \"text\": \"next.seats == seats - 1\",\n        \"ast\": {\n          \"and\": [\n            {\n              \"and\": [\n                {\n                  \"not\": {\n                    \"var\": \"seats\",\n                    \"next\": false,\n                    \"eq\": 0\n                  }\n                },\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"seats\",\n                      \"next\": false,\n                      \"eq\": 1\n                    },\n                    {\n                      \"var\": \"seats\",\n                      \"next\": true,\n                      \"eq\": 0\n                    }\n                  ]\n                },\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"seats\",\n                      \"next\": false,\n                      \"eq\": 2\n                    },\n                    {\n                      \"var\": \"seats\",\n                      \"next\": true,\n                      \"eq\": 1\n                    }\n                  ]\n                },\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"seats\",\n                      \"next\": false,\n                      \"eq\": 3\n                    },\n                    {\n                      \"var\": \"seats\",\n                      \"next\": true,\n                      \"eq\": 2\n                    }\n                  ]\n                }\n              ]\n            },\n            {\n              \"and\": [\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"open\",\n                      \"next\": false\n                    },\n                    {\n                      \"var\": \"open\",\n                      \"next\": true\n                    }\n                  ]\n                },\n                {\n                  \"implies\": [\n                    {\n                      \"not\": {\n                        \"var\": \"open\",\n                        \"next\": false\n                      }\n                    },\n                    {\n                      \"not\": {\n                        \"var\": \"open\",\n                        \"next\": true\n                      }\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        }\n      },\n      \"writes\": [\n        \"seats\"\n      ],\n      \"reads\": [\n        \"seats\",\n        \"open\"\n      ],\n      \"frame\": [\n        \"open\"\n      ]\n    },\n    {\n      \"name\": \"cancel\",\n      \"role\": \"input\",\n      \"file\": \"booking.xry\",\n      \"line\": 16,\n      \"pre\": {\n        \"text\": \"open and seats < 3\",\n        \"ast\": {\n          \"and\": [\n            {\n              \"var\": \"open\",\n              \"next\": false\n            },\n            {\n              \"not\": {\n                \"var\": \"seats\",\n                \"next\": false,\n                \"eq\": 3\n              }\n            }\n          ]\n        }\n      },\n      \"post\": {\n        \"text\": \"next.seats == seats + 1\",\n        \"ast\": {\n          \"and\": [\n            {\n              \"and\": [\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"seats\",\n                      \"next\": false,\n                      \"eq\": 0\n                    },\n                    {\n                      \"var\": \"seats\",\n                      \"next\": true,\n                      \"eq\": 1\n                    }\n                  ]\n                },\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"seats\",\n                      \"next\": false,\n                      \"eq\": 1\n                    },\n                    {\n                      \"var\": \"seats\",\n                      \"next\": true,\n                      \"eq\": 2\n                    }\n                  ]\n                },\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"seats\",\n                      \"next\": false,\n                      \"eq\": 2\n                    },\n                    {\n                      \"var\": \"seats\",\n                      \"next\": true,\n                      \"eq\": 3\n                    }\n                  ]\n                },\n                {\n                  \"not\": {\n                    \"var\": \"seats\",\n                    \"next\": false,\n                    \"eq\": 3\n                  }\n                }\n              ]\n            },\n            {\n              \"and\": [\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"open\",\n                      \"next\": false\n                    },\n                    {\n                      \"var\": \"open\",\n                      \"next\": true\n                    }\n                  ]\n                },\n                {\n                  \"implies\": [\n                    {\n                      \"not\": {\n                        \"var\": \"open\",\n                        \"next\": false\n                      }\n                    },\n                    {\n                      \"not\": {\n                        \"var\": \"open\",\n                        \"next\": true\n                      }\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        }\n      },\n      \"writes\": [\n        \"seats\"\n      ],\n      \"reads\": [\n        \"seats\",\n        \"open\"\n      ],\n      \"frame\": [\n        \"open\"\n      ]\n    },\n    {\n      \"name\": \"close\",\n      \"role\": \"env\",\n      \"file\": \"booking.xry\",\n      \"line\": 21,\n      \"pre\": {\n        \"text\": \"open\",\n        \"ast\": {\n          \"var\": \"open\",\n          \"next\": false\n        }\n      },\n      \"post\": {\n        \"text\": \"not next.open\",\n        \"ast\": {\n          \"and\": [\n            {\n              \"not\": {\n                \"var\": \"open\",\n                \"next\": true\n              }\n            },\n            {\n              \"and\": [\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"seats\",\n                      \"next\": false,\n                      \"eq\": 0\n                    },\n                    {\n                      \"var\": \"seats\",\n                      \"next\": true,\n                      \"eq\": 0\n                    }\n                  ]\n                },\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"seats\",\n                      \"next\": false,\n                      \"eq\": 1\n                    },\n                    {\n                      \"var\": \"seats\",\n                      \"next\": true,\n                      \"eq\": 1\n                    }\n                  ]\n                },\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"seats\",\n                      \"next\": false,\n                      \"eq\": 2\n                    },\n                    {\n                      \"var\": \"seats\",\n                      \"next\": true,\n                      \"eq\": 2\n                    }\n                  ]\n                },\n                {\n                  \"implies\": [\n                    {\n                      \"var\": \"seats\",\n                      \"next\": false,\n                      \"eq\": 3\n                    },\n                    {\n                      \"var\": \"seats\",\n                      \"next\": true,\n                      \"eq\": 3\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        }\n      },\n      \"writes\": [\n        \"open\"\n      ],\n      \"reads\": [\n        \"open\"\n      ],\n      \"frame\": [\n        \"seats\"\n      ]\n    }\n  ]\n}\n"
+  },
+  "counter_linearizable": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[trace] Result: CONFORMS (linearized)\n[trace] Detail: concurrent trace refinement (linearizability; 1 history; dynamic conformance, not a proof), check_init=true, hidden=-\n[trace] Action coverage: 2/2, applied=3, rejected=1\n[trace] Overlapping action pairs: close || inc, inc || inc\n[trace] Premise: not checked by trace refine: the spec's forbid/invariant carry over to the implementation only if `xiryu check` on this spec returns VERIFIED (refinement transitivity) (mode bmc, steps 6; linearizable histories apply <= 3 operations)\n[trace] counter_linearizable.jsonl: CONFORMS (linearized; 4 operations, 3 snapshots, max concurrency 2): b < a < c < d\n",
+   "verdict": [
+    "[trace] Result: CONFORMS (linearized)"
+   ]
+  },
+  "counter_lost_update": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[trace] Result: NON_LINEARIZABLE\n[trace] Detail: concurrent trace refinement (linearizability; 1 history; dynamic conformance, not a proof), check_init=true, hidden=-\n[trace] Action coverage: 0/2 (uncovered: inc, close), applied=0, rejected=0\n[trace] Overlapping action pairs: none\n[trace] Premise: not checked by trace refine: the spec's forbid/invariant carry over to the implementation only if `xiryu check` on this spec returns VERIFIED (refinement transitivity) (mode bmc, steps 6; linearizable histories apply <= 0 operations)\n[trace] counter_lost_update.jsonl: NON_LINEARIZABLE (NO_LINEARIZATION) at segment seq 1..4: no order of the 2 operation(s) in this segment that respects real time is admissible for the spec (actions, outcomes and projected arguments/responses)\n[trace]   longest admissible prefix: a; not placeable after it: b\n",
+   "verdict": [
+    "[trace] Result: NON_LINEARIZABLE"
+   ]
+  },
+  "coverage": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[trace] Result: COVERAGE_INSUFFICIENT\n[trace] Detail: trace refinement (1 trace; dynamic conformance, not a proof), check_init=true, hidden=audited, ghosts=was_rejected, rank=true\n[trace] Action coverage: 5/6 (uncovered: audit), stutter_steps=0, abstract_transitions=6\n[trace] Transition coverage: 6/35 reachable abstract transitions (17.1%)\n[trace] Premise: not checked by trace refine: the spec's forbid/invariant carry over to the implementation only if `xiryu check` on this spec returns VERIFIED (refinement transitivity) (mode bmc, steps 8; refining traces take <= 8 abstract steps)\n[trace] good.json: CONFORMS (9 steps)\n",
+   "verdict": [
+    "[trace] Result: COVERAGE_INSUFFICIENT"
+   ]
+  },
+  "include_error": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: defs.xry:2: Undeclared variable 'typo' in 'typo'\n",
+   "stdout": ""
+  },
+  "invalid": {
+   "level": "exact",
+   "rc": 5,
+   "stderr": "",
+   "stdout": "[trace] Result: INVALID_TRACE\n[trace] Detail: trace refinement (1 trace; dynamic conformance, not a proof), check_init=true, hidden=audited, ghosts=was_rejected, rank=true\n[trace] Action coverage: 0/6 (uncovered: add_line, submit, reject, approve, audit, pay), stutter_steps=0, abstract_transitions=0\n[trace] Transition coverage: 0/35 reachable abstract transitions (0.0%)\n[trace] Premise: not checked by trace refine: the spec's forbid/invariant carry over to the implementation only if `xiryu check` on this spec returns VERIFIED (refinement transitivity) (mode bmc, steps 8; refining traces take <= 0 abstract steps)\n[trace] unknown_status.jsonl: INVALID_TRACE (MAP_NOT_TOTAL) at step 2: map st: no case branch holds and there is no `else` branch (not exhaustive)\n",
+   "verdict": [
+    "[trace] Result: INVALID_TRACE"
+   ]
+  },
+  "mock": {
+   "level": "exact",
+   "rc": 4,
+   "stderr": "",
+   "stdout": "[trace] Result: UNATTESTED_SOURCE_EXECUTION (UNATTESTED_ACTION)\n[trace] Detail: source-execution attestation (1 trace, 1 LCOV input; dynamic evidence, not a proof), refinement=CONFORMS, check_init=true, fired_actions=3, unattested=3\n[trace]   submit: UNATTESTED (certain, 1 step; SRC_NOT_EXECUTED)\n[trace]     app/orders.py#@submit -> app/orders.py:22 hits=0 NOT_EXECUTED\n[trace]   approve: UNATTESTED (certain, 1 step; SRC_NOT_EXECUTED)\n[trace]     app/orders.py#@approve -> app/orders.py:30 hits=0 NOT_EXECUTED\n[trace]   pay: UNATTESTED (certain, 1 step; SRC_NOT_EXECUTED)\n[trace]     app/orders.py#fn:OrderService.pay -> app/orders.py:33 hits=0 NOT_EXECUTED\n[xiryu] Scope: not a proof (not attested): 3 fired action(s) lack executed source evidence, so this trace is not shown to exercise the annotated production code; unmodeled: whether the hits come from these traces (LCOV hits are cumulative over all --lcov inputs, not per trace or per action), branch outcomes within a line (BRDA), unchecked src entries (URLs, paths without a line or anchor), runs other than these traces, anything not declared in the spec\n",
+   "verdict": [
+    "[trace] Result: UNATTESTED_SOURCE_EXECUTION (UNATTESTED_ACTION)"
+   ]
+  },
+  "real": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[trace] Result: ATTESTED\n[trace] Detail: source-execution attestation (1 trace, 1 LCOV input; dynamic evidence, not a proof), refinement=CONFORMS, check_init=true, fired_actions=3, unattested=0\n[trace]   submit: ATTESTED (certain, 1 step)\n[trace]     app/orders.py#@submit -> app/orders.py:22 hits=1 HIT\n[trace]   approve: ATTESTED (certain, 1 step)\n[trace]     app/orders.py#@approve -> app/orders.py:30 hits=1 HIT\n[trace]   pay: ATTESTED (certain, 1 step)\n[trace]     app/orders.py#fn:OrderService.pay -> app/orders.py:33 hits=1 HIT\n[xiryu] Scope: every spec action explaining a step of this trace (conforming) has each checked `#: src:` location executed (LCOV hits > 0) in the supplied coverage, not a proof; unmodeled: whether the hits come from these traces (LCOV hits are cumulative over all --lcov inputs, not per trace or per action), branch outcomes within a line (BRDA), unchecked src entries (URLs, paths without a line or anchor), runs other than these traces, anything not declared in the spec\n",
+   "verdict": [
+    "[trace] Result: ATTESTED"
+   ]
+  },
+  "serial": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[trace] Result: CONFORMS\n[trace] Detail: trace refinement (1 trace; dynamic conformance, not a proof), check_init=true, hidden=audited, ghosts=was_rejected, rank=true\n[trace] Action coverage: 5/6 (uncovered: audit), stutter_steps=0, abstract_transitions=6\n[trace] Transition coverage: 6/35 reachable abstract transitions (17.1%)\n[trace] Premise: not checked by trace refine: the spec's forbid/invariant carry over to the implementation only if `xiryu check` on this spec returns VERIFIED (refinement transitivity) (mode bmc, steps 8; refining traces take <= 8 abstract steps)\n[trace] good.json: CONFORMS (9 steps)\n",
+   "verdict": [
+    "[trace] Result: CONFORMS"
+   ]
+  },
+  "violation": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-trace-refine/v1\",\"status\":\"REFINEMENT_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the observed traces only; not a proof\",\"check_init\":true,\"hidden\":[\"audited\"],\"ghosts\":[\"was_rejected\"],\"rank\":true,\"require_action_coverage\":false,\"assurance_warnings\":[],\"premises\":{\"spec_mode\":\"bmc\",\"spec_steps\":8,\"spec_properties\":\"not checked by trace refine: the spec's forbid/invariant carry over to the implementation only if `xiryu check` on this spec returns VERIFIED (refinement transitivity)\",\"max_abstract_depth_upper_bound\":0,\"properties_checked_on_traces\":false},\"obs_audit\":{\"findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): audited\"}],\"leaf_values\":{\"read\":43,\"ignored\":12,\"unmapped\":0},\"strict\":false},\"partition_by\":null,\"coverage\":{\"actions_total\":6,\"actions_covered\":[],\"actions_possibly_covered\":[],\"actions_uncovered\":[\"add_line\",\"submit\",\"reject\",\"approve\",\"audit\",\"pay\"],\"stutter_steps\":0,\"rejected_steps\":0,\"actions_rejected\":[],\"distinct_abstract_states\":0,\"distinct_abstract_transitions\":0,\"reachable_abstract_states\":31,\"reachable_transitions\":35,\"transitions_covered\":0,\"transition_coverage_ratio\":0.0,\"transitions_outside_reachable\":0,\"reachable_transitions_note\":\"denominator: distinct (s, s') action/`trans` steps from abstract states reachable from `init` under `assume`/`rule` (unbounded, not limited to `steps`); numerator: those that are the certain explanation of a step between uniquely determined states\",\"counted_over\":\"traces that refine the spec (CONFORMS, or PROPERTY_VIOLATED under --check-properties); an action counts as covered only where it is the unique explanation of a step; rejected steps count only as negative coverage\"},\"traces\":[{\"trace\":\"self_approval.json\",\"partition\":null,\"status\":\"REFINEMENT_VIOLATED\",\"reason_code\":\"EFFECT_MISMATCH\",\"failed_step\":5,\"failing_prefix_length\":6,\"diagnostic\":{\"detail\":\"step 4 -> 5 does not match `approve` effect, auto-frame, or `trans`\",\"item\":null,\"action\":\"approve\",\"observed\":{\"st\":\"approved\",\"sod_ok\":false,\"ever_rejected\":true,\"lines\":1},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"st\":\"submitted\",\"sod_ok\":false,\"ever_rejected\":true,\"lines\":1,\"audited\":false}],\"outcome\":\"applied\",\"diff\":{\"st\":[\"submitted\",\"approved\"]},\"near_miss\":{\"action\":\"approve\",\"mismatches\":1,\"from\":{\"st\":\"submitted\",\"sod_ok\":false,\"ever_rejected\":true,\"lines\":1,\"audited\":false},\"to\":{\"st\":\"approved\",\"sod_ok\":false,\"ever_rejected\":true,\"lines\":1,\"audited\":false},\"failing_guard\":[],\"failing_effect\":[\"next.sod_ok\"],\"frame_violations\":[],\"failing_trans\":[],\"stutter_without_rank_decrease\":false,\"searched\":\"complete over the reported belief sample\"}},\"steps\":[{\"index\":0,\"action\":null,\"outcome\":\"applied\",\"observed\":{\"st\":\"draft\",\"sod_ok\":false,\"ever_rejected\":false,\"lines\":0},\"ghost\":{\"was_rejected\":false},\"rank\":0,\"belief_size\":1,\"internal\":{\"action\":null}},{\"index\":1,\"action\":\"add_line\",\"outcome\":\"applied\",\"observed\":{\"st\":\"draft\",\"sod_ok\":false,\"ever_rejected\":false,\"lines\":1},\"ghost\":{\"was_rejected\":false},\"rank\":0,\"belief_size\":1,\"internal\":{\"action\":\"add_line\"}},{\"index\":2,\"action\":null,\"outcome\":\"applied\",\"observed\":{\"st\":\"submitted\",\"sod_ok\":false,\"ever_rejected\":false,\"lines\":1},\"ghost\":{\"was_rejected\":false},\"rank\":0,\"belief_size\":1,\"internal\":{\"action\":null}},{\"index\":3,\"action\":\"reject\",\"outcome\":\"applied\",\"observed\":{\"st\":\"draft\",\"sod_ok\":false,\"ever_rejected\":true,\"lines\":1},\"ghost\":{\"was_rejected\":true},\"rank\":0,\"belief_size\":1,\"internal\":{\"action\":\"reject\"}},{\"index\":4,\"action\":\"submit\",\"outcome\":\"applied\",\"observed\":{\"st\":\"submitted\",\"sod_ok\":false,\"ever_rejected\":true,\"lines\":1},\"ghost\":{\"was_rejected\":true},\"rank\":0,\"belief_size\":1,\"internal\":{\"action\":\"submit\"}}]}],\"scope\":\"1 observed trace(s) (5 explained steps) through the obs.toml projection, not a proof about other runs\",\"unmodeled\":\"runs other than these traces, implementation state not read by obs.toml, interleavings between partitions, the spec's own properties (see premises)\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"REFINEMENT_VIOLATED\"",
+    "json:/traces[0]/status=\"REFINEMENT_VIOLATED\""
+   ]
+  }
+ },
+ "corpus": "spec_ir",
+ "updates": [
+  {
+   "added": [
+    "contracts",
+    "counter_linearizable",
+    "counter_lost_update",
+    "coverage",
+    "include_error",
+    "invalid",
+    "mock",
+    "real",
+    "serial",
+    "violation"
+   ],
+   "changed": [],
+   "reason": "Issue #137 P7 pre-bridge trace and contract outputs",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "include_error"
+   ],
+   "reason": "Exercise an error inside the included file before P7",
+   "removed": []
+  }
+ ]
+}

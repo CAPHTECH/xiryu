@@ -532,7 +532,7 @@ def _main() -> None:
         "refine",
         help=(
             "Check raw-JSON implementation traces refine a `.xry` spec through an obs.toml projection "
-            "(pure Python; dynamic conformance, not a proof; exits 0 CONFORMS, 1 REFINEMENT_VIOLATED, "
+            "(Rust spec parser, Python replay; dynamic conformance, not a proof; exits 0 CONFORMS, 1 REFINEMENT_VIOLATED, "
             "2 ERROR, 3 COVERAGE_INSUFFICIENT, 5 INVALID_TRACE)"
         ),
     )
@@ -615,7 +615,7 @@ def _main() -> None:
         "attest",
         help=(
             "Refine raw-JSON implementation traces like `trace refine`, then require every fired action's "
-            "`#: src:` location to be executed in LCOV coverage (pure Python; dynamic evidence, not a proof; "
+            "`#: src:` location to be executed in LCOV coverage (Rust spec parser, Python replay; dynamic evidence, not a proof; "
             "exits 0 ATTESTED, 1 REFINEMENT_VIOLATED, 2 ERROR, 4 UNATTESTED_SOURCE_EXECUTION, 5 INVALID_TRACE)"
         ),
     )
@@ -674,7 +674,7 @@ def _main() -> None:
         help=(
             "Drive an implementation command over the xiryu-stdio/v1 JSON-lines protocol against a `.xry` spec "
             "through an obs.toml projection, or export the spec's action contracts as JSON "
-            "(pure Python; dynamic conformance, not a proof; exits 0 CONFORMS, 1 CONFORMANCE_VIOLATED, 2 ERROR, "
+            "(Rust spec parser, Python replay; dynamic conformance, not a proof; exits 0 CONFORMS, 1 CONFORMANCE_VIOLATED, 2 ERROR, "
             "3 COVERAGE_INSUFFICIENT, 5 INVALID_TRACE)"
         ),
     )

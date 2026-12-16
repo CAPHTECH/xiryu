@@ -708,6 +708,75 @@ def _invoke_forge(
     return data
 
 
+def _decode_spec_ir(data: dict[str, Any]) -> bc.Spec:
+    """Reconstruct trace data classes from the forge's postorder expression table."""
+    if data["schema"] != "xiryu-spec-ir/v1":
+        raise ToolError(STALE_FORGE_MSG)
+    decls = tuple(bc.Decl(name, kind, tuple(values)) for name, kind, values in data["decls"])
+    atoms = tuple((d.name, v) for d in decls for v in ((None,) if d.kind == "bool" else d.values))
+    nodes: list[Any] = []
+
+    def lookup(table: Sequence[Any], i: int) -> Any:
+        if type(i) is not int or i < 0 or i >= len(table):
+            raise ToolError("invalid index in xiryu-forge spec IR")
+        return table[i]
+
+    def node(i: int) -> Any:
+        return lookup(nodes, i)
+
+    action_names = [a[0] for a in data["actions"]]
+    for row in data["ast_nodes"]:
+        match row:
+            case ["const", value]:
+                nodes.append(bc.BoolConst(value))
+            case ["lit", positive, is_next, idx]:
+                nodes.append(bc.LitNode(positive, is_next, lookup(atoms, idx)))
+            case ["act", positive, name, idx] if lookup(action_names, idx) == name:
+                nodes.append(bc.ActionTaken(positive, name))
+            case ["not", sub]:
+                nodes.append(bc.NotNode(node(sub)))
+            case ["and" | "or" as op, items]:
+                ctor = bc.AndNode if op == "and" else bc.OrNode
+                nodes.append(ctor(tuple(node(i) for i in items)))
+            case ["imp", lhs, rhs]:
+                nodes.append(bc.ImpNode(node(lhs), node(rhs)))
+            case ["iff", lhs, rhs, negated]:
+                nodes.append(bc.IffNode(node(lhs), node(rhs), negated))
+            case _:
+                raise ToolError("invalid expression in xiryu-forge spec IR")
+
+    actions = tuple(bc.Action(name, node(g), node(e), tuple(frame), line, file)
+                    for name, g, e, frame, line, file in data["actions"])
+    maps = tuple(bc.MapInfo(name, index, is_set, key_kind, tuple(keys), kind, tuple(values), tuple(cells), line, file)
+                 for name, index, is_set, key_kind, keys, kind, values, cells, line, file in data["maps"])
+    return bc.Spec(
+        mode=data["mode"], steps=data["steps"], decls=decls, atoms=atoms, actions=actions, maps=maps,
+        public_names=data["public_names"],
+        action_origins={k: tuple(v) for k, v in data["action_origins"].items()},
+        init_origins=[None if x is None else tuple(x) for x in data["init_origins"]],
+        inits=[node(i) for i in data["inits"]],
+        rules=[node(i) for i in data["rules"]],
+        transitions=[node(i) for i in data["transitions"]],
+        forbids=[node(i) for i in data["forbids"]],
+        eventuallies=[node(i) for i in data["eventuallies"]],
+        always_eventuallies=[(node(a), node(b)) for a, b in data["always_eventuallies"]],
+        justices=[node(i) for i in data["justices"]],
+        compassions=[(node(a), node(b)) for a, b in data["compassions"]],
+    )
+
+
+def parse_spec_rust(text: str, base_dir: Path | None = None, source_name: str | None = None) -> bc.Spec:
+    """Parse .xry including its includes in the native worker, without a solver or a Python fallback."""
+    # A reused worker retains the directory in which it started.
+    payload = {"spec_text": text, "base_dir": str(base_dir.absolute()) if base_dir is not None else None,
+               "source_name": source_name}
+    data = _invoke_forge("spec-ir", payload, forge_bin_path=active_forge_bin())
+    try:
+        return _decode_spec_ir(data)
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+        raise ToolError(f"invalid xiryu-forge spec IR: {exc}") from exc
+
+
 def verify_spec_rust(
     spec: bc.Spec,
     cadical_path: str,

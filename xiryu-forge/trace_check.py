@@ -1309,7 +1309,7 @@ def _check_trace(
     check_init: bool,
 ) -> dict[str, Any]:
     prop_meta = _extract_xry_properties(resolved_lines)
-    annotations = annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
+    annotations = annotation_reader._read_validated_xry_annotations(spec, spec_text, base_dir, source_name)
 
     if fmt == "json":
         parsed = _parse_json_trace(trace_text)

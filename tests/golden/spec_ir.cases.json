@@ -1,0 +1,253 @@
+{
+ "cases": [
+  {
+   "args": [
+    "trace",
+    "refine",
+    "approval.xry",
+    "obs.toml",
+    "good.json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "approval.xry": {
+     "text": "# Abstract approval workflow that implementation traces must refine (`xiryu.py trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 8\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n"
+    },
+    "good.json": {
+     "text": "{\n \"steps\": [\n  {\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"DRAFT\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:00:00Z\"\n   }\n  },\n  {\n   \"action\": \"add_line\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"DRAFT\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:01:00Z\"\n   }\n  },\n  {\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"PENDING\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:02:00Z\"\n   }\n  },\n  {\n   \"action\": \"reject\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"DRAFT\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:03:00Z\"\n   }\n  },\n  {\n   \"action\": \"submit\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"PENDING\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:04:00Z\"\n   }\n  },\n  {\n   \"action\": \"approve\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"APPROVED\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": \"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [\n     {\n      \"kind\": \"audit\",\n      \"done\": false\n     },\n     {\n      \"kind\": \"notify\",\n      \"done\": false\n     }\n    ],\n    \"updated_at\": \"2026-12-01T09:05:00Z\"\n   }\n  },\n  {\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"APPROVED\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": \"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [\n     {\n      \"kind\": \"audit\",\n      \"done\": true\n     },\n     {\n      \"kind\": \"notify\",\n      \"done\": false\n     }\n    ],\n    \"updated_at\": \"2026-12-01T09:06:00Z\"\n   }\n  },\n  {\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"APPROVED\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": \"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [\n     {\n      \"kind\": \"audit\",\n      \"done\": true\n     },\n     {\n      \"kind\": \"notify\",\n      \"done\": true\n     }\n    ],\n    \"updated_at\": \"2026-12-01T09:07:00Z\"\n   }\n  },\n  {\n   \"action\": \"pay\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"PAID\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": \"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [\n     {\n      \"kind\": \"audit\",\n      \"done\": true\n     },\n     {\n      \"kind\": \"notify\",\n      \"done\": true\n     }\n    ],\n    \"updated_at\": \"2026-12-01T09:08:00Z\"\n   }\n  }\n ]\n}\n"
+    },
+    "obs.toml": {
+     "text": "# Observation projection: raw implementation JSON snapshot -> abstract state of approval.xry.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.id\", \"$.updated_at\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n"
+    }
+   },
+   "id": "serial",
+   "stdin": null
+  },
+  {
+   "args": [
+    "trace",
+    "refine",
+    "--json",
+    "approval.xry",
+    "obs.toml",
+    "self_approval.json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "approval.xry": {
+     "text": "# Abstract approval workflow that implementation traces must refine (`xiryu.py trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 8\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n"
+    },
+    "obs.toml": {
+     "text": "# Observation projection: raw implementation JSON snapshot -> abstract state of approval.xry.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.id\", \"$.updated_at\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n"
+    },
+    "self_approval.json": {
+     "text": "{\n \"steps\": [\n  {\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"DRAFT\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:00:00Z\"\n   }\n  },\n  {\n   \"action\": \"add_line\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"DRAFT\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:01:00Z\"\n   }\n  },\n  {\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"PENDING\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:02:00Z\"\n   }\n  },\n  {\n   \"action\": \"reject\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"DRAFT\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:03:00Z\"\n   }\n  },\n  {\n   \"action\": \"submit\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"PENDING\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:04:00Z\"\n   }\n  },\n  {\n   \"action\": \"approve\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"APPROVED\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [\n     {\n      \"kind\": \"audit\",\n      \"done\": false\n     },\n     {\n      \"kind\": \"notify\",\n      \"done\": false\n     }\n    ],\n    \"updated_at\": \"2026-12-01T09:05:00Z\"\n   }\n  }\n ]\n}\n"
+    }
+   },
+   "id": "violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "trace",
+    "refine",
+    "--require-action-coverage",
+    "approval.xry",
+    "obs.toml",
+    "good.json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "approval.xry": {
+     "text": "# Abstract approval workflow that implementation traces must refine (`xiryu.py trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 8\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n"
+    },
+    "good.json": {
+     "text": "{\n \"steps\": [\n  {\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"DRAFT\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:00:00Z\"\n   }\n  },\n  {\n   \"action\": \"add_line\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"DRAFT\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:01:00Z\"\n   }\n  },\n  {\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"PENDING\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:02:00Z\"\n   }\n  },\n  {\n   \"action\": \"reject\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"DRAFT\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:03:00Z\"\n   }\n  },\n  {\n   \"action\": \"submit\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"PENDING\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": null,\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [],\n    \"updated_at\": \"2026-12-01T09:04:00Z\"\n   }\n  },\n  {\n   \"action\": \"approve\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"APPROVED\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": \"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [\n     {\n      \"kind\": \"audit\",\n      \"done\": false\n     },\n     {\n      \"kind\": \"notify\",\n      \"done\": false\n     }\n    ],\n    \"updated_at\": \"2026-12-01T09:05:00Z\"\n   }\n  },\n  {\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"APPROVED\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": \"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [\n     {\n      \"kind\": \"audit\",\n      \"done\": true\n     },\n     {\n      \"kind\": \"notify\",\n      \"done\": false\n     }\n    ],\n    \"updated_at\": \"2026-12-01T09:06:00Z\"\n   }\n  },\n  {\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"APPROVED\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": \"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [\n     {\n      \"kind\": \"audit\",\n      \"done\": true\n     },\n     {\n      \"kind\": \"notify\",\n      \"done\": true\n     }\n    ],\n    \"updated_at\": \"2026-12-01T09:07:00Z\"\n   }\n  },\n  {\n   \"action\": \"pay\",\n   \"state\": {\n    \"id\": \"REQ-1001\",\n    \"status\": \"PAID\",\n    \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\n    \"approved_by\": \"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\n    \"lines\": [\n     {\n      \"sku\": \"A-100\",\n      \"qty\": 2,\n      \"unit_price\": 12.5\n     }\n    ],\n    \"jobs\": [\n     {\n      \"kind\": \"audit\",\n      \"done\": true\n     },\n     {\n      \"kind\": \"notify\",\n      \"done\": true\n     }\n    ],\n    \"updated_at\": \"2026-12-01T09:08:00Z\"\n   }\n  }\n ]\n}\n"
+    },
+    "obs.toml": {
+     "text": "# Observation projection: raw implementation JSON snapshot -> abstract state of approval.xry.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.id\", \"$.updated_at\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n"
+    }
+   },
+   "id": "coverage",
+   "stdin": null
+  },
+  {
+   "args": [
+    "trace",
+    "refine",
+    "--jsonl",
+    "approval.xry",
+    "obs.toml",
+    "unknown_status.jsonl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "approval.xry": {
+     "text": "# Abstract approval workflow that implementation traces must refine (`xiryu.py trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 8\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n"
+    },
+    "obs.toml": {
+     "text": "# Observation projection: raw implementation JSON snapshot -> abstract state of approval.xry.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.id\", \"$.updated_at\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n"
+    },
+    "unknown_status.jsonl": {
+     "text": "{\"state\": {\"id\": \"REQ-1001\", \"status\": \"DRAFT\", \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\", \"approved_by\": null, \"lines\": [], \"jobs\": [], \"updated_at\": \"2026-12-01T09:00:00Z\"}}\n{\"action\": \"add_line\", \"state\": {\"id\": \"REQ-1001\", \"status\": \"DRAFT\", \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\", \"approved_by\": null, \"lines\": [{\"sku\": \"A-100\", \"qty\": 2, \"unit_price\": 12.5}], \"jobs\": [], \"updated_at\": \"2026-12-01T09:01:00Z\"}}\n{\"action\": null, \"state\": {\"id\": \"REQ-1001\", \"status\": \"CANCELLED\", \"requester_id\": \"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\", \"approved_by\": null, \"lines\": [{\"sku\": \"A-100\", \"qty\": 2, \"unit_price\": 12.5}], \"jobs\": [], \"updated_at\": \"2026-12-01T09:02:00Z\"}}\n"
+    }
+   },
+   "id": "invalid",
+   "stdin": null
+  },
+  {
+   "args": [
+    "trace",
+    "refine",
+    "--concurrent",
+    "--jsonl",
+    "counter.xry",
+    "obs_counter.toml",
+    "counter_linearizable.jsonl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "counter.xry": {
+     "text": "# Abstract shared counter with a close switch: concurrent histories of an implementation must be\n# linearizable to it (`xiryu.py trace refine --concurrent`, see obs_counter.toml).\nmode bmc\nsteps 6\nint ctr 0..3\nvar closed\n\ninit ctr == 0 and not closed\n\naction inc: not closed and ctr < 3 => next.ctr == ctr + 1\naction close: not closed => next.closed\n\nforbid closed and ctr > 3\n"
+    },
+    "counter_linearizable.jsonl": {
+     "text": "{\"seq\": 0, \"state\": {\"counter\": 0, \"closed\": false}}\n{\"id\": \"a\", \"action\": \"inc\", \"start_seq\": 1, \"end_seq\": 4, \"response\": {\"value\": 2}}\n{\"id\": \"b\", \"action\": \"inc\", \"start_seq\": 2, \"end_seq\": 3, \"response\": {\"value\": 1}}\n{\"seq\": 5, \"state\": {\"counter\": 2, \"closed\": false}}\n{\"id\": \"c\", \"action\": \"close\", \"start_seq\": 6, \"end_seq\": 8}\n{\"id\": \"d\", \"action\": \"inc\", \"start_seq\": 7, \"end_seq\": 9, \"outcome\": \"rejected\", \"response\": {\"error\": \"closed\"}}\n{\"seq\": 10, \"state\": {\"counter\": 2, \"closed\": true}}\n"
+    },
+    "obs_counter.toml": {
+     "text": "# Projection for concurrent histories of the counter service (`trace refine --concurrent`).\nschema = \"xiryu-obs/v1\"\n\n# Quiescent snapshots of the service state.\n[map]\nctr = \"$.counter\"\nclosed = \"$.closed\"\n\n# An applied `inc` returns the counter value right after its own increment: it fixes `ctr` in the\n# abstract state right after the operation's linearization point.\n[op.inc]\npost = { ctr = \"$.response.value\" }\n# A rejected `inc` answers {\"error\": \"closed\"}: the counter was closed at its linearization point.\nrejected = { closed = '$.response.error == \"closed\"' }\n\n# `close` has no arguments and no response body.\n[op.close]\n"
+    }
+   },
+   "id": "counter_linearizable",
+   "stdin": null
+  },
+  {
+   "args": [
+    "trace",
+    "refine",
+    "--concurrent",
+    "--jsonl",
+    "counter.xry",
+    "obs_counter.toml",
+    "counter_lost_update.jsonl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "counter.xry": {
+     "text": "# Abstract shared counter with a close switch: concurrent histories of an implementation must be\n# linearizable to it (`xiryu.py trace refine --concurrent`, see obs_counter.toml).\nmode bmc\nsteps 6\nint ctr 0..3\nvar closed\n\ninit ctr == 0 and not closed\n\naction inc: not closed and ctr < 3 => next.ctr == ctr + 1\naction close: not closed => next.closed\n\nforbid closed and ctr > 3\n"
+    },
+    "counter_lost_update.jsonl": {
+     "text": "{\"seq\": 0, \"state\": {\"counter\": 0, \"closed\": false}}\n{\"id\": \"a\", \"action\": \"inc\", \"start_seq\": 1, \"end_seq\": 4, \"response\": {\"value\": 1}}\n{\"id\": \"b\", \"action\": \"inc\", \"start_seq\": 2, \"end_seq\": 3, \"response\": {\"value\": 1}}\n{\"seq\": 5, \"state\": {\"counter\": 1, \"closed\": false}}\n"
+    },
+    "obs_counter.toml": {
+     "text": "# Projection for concurrent histories of the counter service (`trace refine --concurrent`).\nschema = \"xiryu-obs/v1\"\n\n# Quiescent snapshots of the service state.\n[map]\nctr = \"$.counter\"\nclosed = \"$.closed\"\n\n# An applied `inc` returns the counter value right after its own increment: it fixes `ctr` in the\n# abstract state right after the operation's linearization point.\n[op.inc]\npost = { ctr = \"$.response.value\" }\n# A rejected `inc` answers {\"error\": \"closed\"}: the counter was closed at its linearization point.\nrejected = { closed = '$.response.error == \"closed\"' }\n\n# `close` has no arguments and no response body.\n[op.close]\n"
+    }
+   },
+   "id": "counter_lost_update",
+   "stdin": null
+  },
+  {
+   "args": [
+    "trace",
+    "attest",
+    "--src-root",
+    ".",
+    "order.xry",
+    "obs.toml",
+    "trace.json",
+    "--lcov",
+    "mock.lcov"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "app/orders.py": {
+     "text": "\"\"\"Production order service: the code an E2E harness must really execute.\n\n`order.xry` links each spec action to this file with `#: src:` annotations; `xiryu trace attest`\nchecks those locations against LCOV coverage of the harness run.\n\"\"\"\n\nSTATUSES = (\"DRAFT\", \"PENDING\", \"APPROVED\", \"PAID\")\n\n\nclass OrderService:\n    def __init__(self):\n        self._orders = {}\n\n    def create(self, order_id, requester):\n        self._orders[order_id] = {\"id\": order_id, \"status\": \"DRAFT\", \"requester\": requester, \"approver\": None}\n        return self.snapshot(order_id)\n\n    def submit(self, order_id):\n        order = self._orders[order_id]\n        if order[\"status\"] != \"DRAFT\":\n            raise ValueError(\"only a draft can be submitted\")\n        order[\"status\"] = \"PENDING\"  # xiryu-anchor: submit\n        return self.snapshot(order_id)\n\n    def approve(self, order_id, approver):\n        order = self._orders[order_id]\n        if order[\"status\"] != \"PENDING\" or approver == order[\"requester\"]:\n            raise PermissionError(\"approval refused\")\n        order[\"approver\"] = approver\n        order[\"status\"] = \"APPROVED\"  # xiryu-anchor: approve\n        return self.snapshot(order_id)\n\n    def pay(self, order_id):\n        order = self._orders[order_id]\n        if order[\"status\"] != \"APPROVED\":\n            raise ValueError(\"only an approved order can be paid\")\n        order[\"status\"] = \"PAID\"\n        return self.snapshot(order_id)\n\n    def snapshot(self, order_id):\n        return dict(self._orders[order_id])\n"
+    },
+    "mock.lcov": {
+     "text": "TN:\nSF:app/orders.py\nFN:10,OrderService\nFN:11,OrderService.__init__\nFN:14,OrderService.create\nFN:18,OrderService.submit\nFN:25,OrderService.approve\nFN:33,OrderService.pay\nFN:40,OrderService.snapshot\nFNDA:1,OrderService\nFNDA:0,OrderService.__init__\nFNDA:0,OrderService.create\nFNDA:0,OrderService.submit\nFNDA:0,OrderService.approve\nFNDA:0,OrderService.pay\nFNDA:0,OrderService.snapshot\nFNF:7\nFNH:1\nDA:1,1\nDA:7,1\nDA:10,2\nDA:11,1\nDA:12,0\nDA:14,1\nDA:15,0\nDA:16,0\nDA:18,1\nDA:19,0\nDA:20,0\nDA:21,0\nDA:22,0\nDA:23,0\nDA:25,1\nDA:26,0\nDA:27,0\nDA:28,0\nDA:29,0\nDA:30,0\nDA:31,0\nDA:33,1\nDA:34,0\nDA:35,0\nDA:36,0\nDA:37,0\nDA:38,0\nDA:40,1\nDA:41,0\nLF:29\nLH:9\nend_of_record\n"
+    },
+    "obs.toml": {
+     "text": "# Observation projection: OrderService.snapshot() JSON -> abstract state of order.xry.\nschema = \"xiryu-obs/v1\"\nignore = [\"$.id\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approver) and $.approver != $.requester'\n"
+    },
+    "order.xry": {
+     "text": "# Abstract order workflow whose actions are linked to production code with `#: src:`.\n# `xiryu trace attest` refines a harness trace against this spec (like `trace refine`) and then\n# requires each fired action's src location to be executed in the LCOV coverage of that run.\nmode bmc\nsteps 4\nenum st = draft | submitted | approved | paid\nvar sod_ok   # approver is not the requester\n\ninit st == draft and not sod_ok\n\n#: Submit a draft for approval.\n#: src: app/orders.py#@submit\naction submit: st == draft => next.st == submitted\n\n#: Approve as someone other than the requester.\n#: src: app/orders.py#@approve\naction approve: st == submitted => next.st == approved and next.sod_ok\n\n#: Pay an approved order (anchored by the LCOV function record, no marker needed).\n#: src: app/orders.py#fn:OrderService.pay\naction pay: st == approved => next.st == paid\n\nforbid st == paid and not sod_ok\n"
+    },
+    "trace.json": {
+     "text": "{\n \"steps\": [\n  {\n   \"state\": {\n    \"id\": \"ORD-1\",\n    \"status\": \"DRAFT\",\n    \"requester\": \"alice\",\n    \"approver\": null\n   }\n  },\n  {\n   \"action\": \"submit\",\n   \"state\": {\n    \"id\": \"ORD-1\",\n    \"status\": \"PENDING\",\n    \"requester\": \"alice\",\n    \"approver\": null\n   }\n  },\n  {\n   \"action\": \"approve\",\n   \"state\": {\n    \"id\": \"ORD-1\",\n    \"status\": \"APPROVED\",\n    \"requester\": \"alice\",\n    \"approver\": \"bob\"\n   }\n  },\n  {\n   \"action\": \"pay\",\n   \"state\": {\n    \"id\": \"ORD-1\",\n    \"status\": \"PAID\",\n    \"requester\": \"alice\",\n    \"approver\": \"bob\"\n   }\n  }\n ]\n}\n"
+    }
+   },
+   "id": "mock",
+   "stdin": null
+  },
+  {
+   "args": [
+    "trace",
+    "attest",
+    "--src-root",
+    ".",
+    "order.xry",
+    "obs.toml",
+    "trace.json",
+    "--lcov",
+    "real.lcov"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "app/orders.py": {
+     "text": "\"\"\"Production order service: the code an E2E harness must really execute.\n\n`order.xry` links each spec action to this file with `#: src:` annotations; `xiryu trace attest`\nchecks those locations against LCOV coverage of the harness run.\n\"\"\"\n\nSTATUSES = (\"DRAFT\", \"PENDING\", \"APPROVED\", \"PAID\")\n\n\nclass OrderService:\n    def __init__(self):\n        self._orders = {}\n\n    def create(self, order_id, requester):\n        self._orders[order_id] = {\"id\": order_id, \"status\": \"DRAFT\", \"requester\": requester, \"approver\": None}\n        return self.snapshot(order_id)\n\n    def submit(self, order_id):\n        order = self._orders[order_id]\n        if order[\"status\"] != \"DRAFT\":\n            raise ValueError(\"only a draft can be submitted\")\n        order[\"status\"] = \"PENDING\"  # xiryu-anchor: submit\n        return self.snapshot(order_id)\n\n    def approve(self, order_id, approver):\n        order = self._orders[order_id]\n        if order[\"status\"] != \"PENDING\" or approver == order[\"requester\"]:\n            raise PermissionError(\"approval refused\")\n        order[\"approver\"] = approver\n        order[\"status\"] = \"APPROVED\"  # xiryu-anchor: approve\n        return self.snapshot(order_id)\n\n    def pay(self, order_id):\n        order = self._orders[order_id]\n        if order[\"status\"] != \"APPROVED\":\n            raise ValueError(\"only an approved order can be paid\")\n        order[\"status\"] = \"PAID\"\n        return self.snapshot(order_id)\n\n    def snapshot(self, order_id):\n        return dict(self._orders[order_id])\n"
+    },
+    "obs.toml": {
+     "text": "# Observation projection: OrderService.snapshot() JSON -> abstract state of order.xry.\nschema = \"xiryu-obs/v1\"\nignore = [\"$.id\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approver) and $.approver != $.requester'\n"
+    },
+    "order.xry": {
+     "text": "# Abstract order workflow whose actions are linked to production code with `#: src:`.\n# `xiryu trace attest` refines a harness trace against this spec (like `trace refine`) and then\n# requires each fired action's src location to be executed in the LCOV coverage of that run.\nmode bmc\nsteps 4\nenum st = draft | submitted | approved | paid\nvar sod_ok   # approver is not the requester\n\ninit st == draft and not sod_ok\n\n#: Submit a draft for approval.\n#: src: app/orders.py#@submit\naction submit: st == draft => next.st == submitted\n\n#: Approve as someone other than the requester.\n#: src: app/orders.py#@approve\naction approve: st == submitted => next.st == approved and next.sod_ok\n\n#: Pay an approved order (anchored by the LCOV function record, no marker needed).\n#: src: app/orders.py#fn:OrderService.pay\naction pay: st == approved => next.st == paid\n\nforbid st == paid and not sod_ok\n"
+    },
+    "real.lcov": {
+     "text": "TN:\nSF:app/orders.py\nFN:10,OrderService\nFN:11,OrderService.__init__\nFN:14,OrderService.create\nFN:18,OrderService.submit\nFN:25,OrderService.approve\nFN:33,OrderService.pay\nFN:40,OrderService.snapshot\nFNDA:1,OrderService\nFNDA:1,OrderService.__init__\nFNDA:1,OrderService.create\nFNDA:1,OrderService.submit\nFNDA:1,OrderService.approve\nFNDA:1,OrderService.pay\nFNDA:4,OrderService.snapshot\nFNF:7\nFNH:7\nDA:1,1\nDA:7,1\nDA:10,2\nDA:11,1\nDA:12,1\nDA:14,1\nDA:15,1\nDA:16,1\nDA:18,1\nDA:19,1\nDA:20,1\nDA:21,0\nDA:22,1\nDA:23,1\nDA:25,1\nDA:26,1\nDA:27,1\nDA:28,0\nDA:29,1\nDA:30,1\nDA:31,1\nDA:33,1\nDA:34,1\nDA:35,1\nDA:36,0\nDA:37,1\nDA:38,1\nDA:40,1\nDA:41,4\nLF:29\nLH:26\nend_of_record\n"
+    },
+    "trace.json": {
+     "text": "{\n \"steps\": [\n  {\n   \"state\": {\n    \"id\": \"ORD-1\",\n    \"status\": \"DRAFT\",\n    \"requester\": \"alice\",\n    \"approver\": null\n   }\n  },\n  {\n   \"action\": \"submit\",\n   \"state\": {\n    \"id\": \"ORD-1\",\n    \"status\": \"PENDING\",\n    \"requester\": \"alice\",\n    \"approver\": null\n   }\n  },\n  {\n   \"action\": \"approve\",\n   \"state\": {\n    \"id\": \"ORD-1\",\n    \"status\": \"APPROVED\",\n    \"requester\": \"alice\",\n    \"approver\": \"bob\"\n   }\n  },\n  {\n   \"action\": \"pay\",\n   \"state\": {\n    \"id\": \"ORD-1\",\n    \"status\": \"PAID\",\n    \"requester\": \"alice\",\n    \"approver\": \"bob\"\n   }\n  }\n ]\n}\n"
+    }
+   },
+   "id": "real",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "booking.xry",
+    "--export-contracts",
+    "-"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "booking.xry": {
+     "text": "# Abstract seat booking that an implementation is driven against (`xiryu.py conformance`).\n# booking_impl.py is the reference implementation (and its deliberately broken variants);\n# obs.toml projects its raw JSON state onto these variables.\nmode bmc\nsteps 6\nint seats 0..3      # free seats\nvar open            # sales are open\n\ninit seats == 3 and open\n\n#: Customer books one seat.\n#: x.conformance.role: input\naction book: open and seats > 0 => next.seats == seats - 1\n#: Customer cancels a booking.\n#: x.conformance.role: input\naction cancel: open and seats < 3 => next.seats == seats + 1\n# Sales close at a deadline: an environment event the driver triggers only if the\n# implementation declares it in the handshake (`env`); otherwise it is reported as UNDRIVEN_ENV.\n#: Sales close.\n#: x.conformance.role: env\naction close: open => not next.open\n\n# Sanity property for `check`; the driver's job is the action contracts above.\ninvariant seats <= 3\n"
+    }
+   },
+   "id": "contracts",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "main.xry",
+    "--export-contracts",
+    "-"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "defs.xry": {
+     "text": "var x\ninit typo\n"
+    },
+    "main.xry": {
+     "text": "mode bmc\nsteps 2\ninclude defs.xry\nforbid x\n"
+    }
+   },
+   "id": "include_error",
+   "stdin": null
+  }
+ ],
+ "corpus": "spec_ir",
+ "excluded": {},
+ "source": "Issue #137 P7 before the Rust parser bridge"
+}

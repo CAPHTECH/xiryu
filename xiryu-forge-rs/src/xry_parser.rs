@@ -3497,12 +3497,28 @@ pub(crate) fn parse_xry_resolved_with_limit(
     resolved_lines: &[XryLine<'_>],
     clause_limit: u64,
 ) -> Result<Spec, String> {
+    parse_with_metadata(resolved_lines, clause_limit, None)
+}
+
+/// Source and frame data needed by trace replay and contract export, omitted from the SAT model.
+pub(crate) struct ActionMetadata {
+    pub frame: Vec<String>,
+    pub line_no: usize,
+    pub file: Option<String>,
+    pub parameter: Option<String>,
+}
+
+pub(crate) fn parse_with_metadata(
+    resolved_lines: &[XryLine<'_>],
+    clause_limit: u64,
+    metadata: Option<&mut Vec<ActionMetadata>>,
+) -> Result<Spec, String> {
     let mut public_names = BTreeMap::new();
     let mut as_written = false;
     // Messages are written in terms of the variables the parser sees; show map cells and action
     // instances by their public names (`m[alice]`, `lock(alice)`), like `parse_resolved` — except an
     // internal name written in the spec, which is reported as written.
-    parse_resolved_inner(resolved_lines, &mut public_names, clause_limit, &mut as_written).map_err(|e| {
+    parse_resolved_inner(resolved_lines, &mut public_names, clause_limit, &mut as_written, metadata).map_err(|e| {
         if as_written {
             e
         } else {
@@ -3516,6 +3532,7 @@ fn parse_resolved_inner(
     public_names: &mut BTreeMap<String, String>,
     clause_limit: u64,
     as_written: &mut bool,
+    mut metadata: Option<&mut Vec<ActionMetadata>>,
 ) -> Result<Spec, String> {
     let lines = validate_resolved_lines(resolved_lines)?;
     let mut steps: usize = 0;
@@ -4149,6 +4166,14 @@ fn parse_resolved_inner(
         if !frame_vars.is_empty() {
             let frame_ast = make_unchanged_bool_ast(&frame_vars, &decls, &decl_by_name);
             effect = BoolAst::And(vec![effect, frame_ast]);
+        }
+        if let Some(out) = &mut metadata {
+            out.push(ActionMetadata {
+                frame: frame_vars,
+                line_no: inst.raw.loc.line_no,
+                file: inst.raw.loc.file.map(str::to_owned),
+                parameter: inst.binding.map(|(name, _, _)| name.to_owned()),
+            });
         }
         act_idx_by_name.insert(inst.name.clone(), ai);
         actions.push(ActionSpec {
