@@ -1,4 +1,7 @@
-"""Tests for pure-Python `.xry` trace conformance checker (`xiryu.py trace check`)."""
+"""Tests for the `.xry` trace conformance checker: `xiryu trace check` (native since Issue #137 P4b; the command
+line tests run the native binary) and the pure-Python `trace_check` module that `check --json` still replays
+counterexamples with (the in-process tests). tests/golden/trace.*.json pins the native output to what the Python
+implementation printed."""
 from __future__ import annotations
 
 import json
@@ -15,7 +18,8 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import CLI, REPO
+from helpers import REPO
+from native_cli import native_xiryu
 
 FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
@@ -57,7 +61,7 @@ def _run_trace_cli(
             trace_arg = str(tp)
 
         return subprocess.run(
-            [sys.executable, str(CLI), "trace", "check", spec_arg, trace_arg, *extra_args],
+            [str(native_xiryu()), "trace", "check", spec_arg, trace_arg, *extra_args],
             cwd=str(REPO),
             input=stdin_bytes,
             capture_output=True,
@@ -915,7 +919,7 @@ class PrivateApiAndFaultInjectionTest(unittest.TestCase):
 
 
 class AnnotationIntegrationTest(unittest.TestCase):
-    """Acceptance tests for Issue #13: integrating `annotation_reader` into `xiryu.py trace check`."""
+    """Acceptance tests for Issue #13: integrating `annotation_reader` into `xiryu trace check`."""
 
     def test_included_property_annotations_appear_in_json_and_text_output(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1110,6 +1114,204 @@ forbid not x
         self.assertEqual(p_both.returncode, 2)
         self.assertIn(b"[xiryu] SPEC ERROR:", p_both.stderr)
         self.assertNotIn(b"[xiryu] ANNOTATION ERROR:", p_both.stderr)
+
+
+_REVIEW_SPEC = "mode bmc\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid x\n"
+_REVIEW_INT_SPEC = "mode bmc\nsteps 1\nint x 0..2\ninit x == 0\ntrans next.x == 1\nforbid x == 1\n"
+_REVIEW_DIFF_LEGEND = "[diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]"
+# (spec, trace, extra args) of the Codex review of PR #148 and its neighbours.
+_REVIEW_CASES = {
+ "top_empty_key": (_REVIEW_SPEC, '{"":0,"steps":[{"state":{"x":false}}]}', []),
+ "step_empty_key": (_REVIEW_SPEC, '{"steps":[{"state":{"x":false},"":1}]}', []),
+ "jsonl_step_empty_key": (_REVIEW_SPEC, '{"state":{"x":false},"":1}\n', ["--jsonl"]),
+ "jsonl_meta_empty_key": (_REVIEW_SPEC, '{"meta":{"":1}}\n{"state":{"x":false}}\n', ["--jsonl"]),
+ "state_empty_key": (_REVIEW_SPEC, '{"steps":[{"state":{"x":false,"":0}}]}', []),
+ "state_only_empty_key": (_REVIEW_SPEC, '{"steps":[{"state":{"":0}}]}', []),
+ "surr_pair_vs_lone": (_REVIEW_SPEC, '{"\\ud800":1,"\\udb80\\udc00":2}', []),
+ "valid_f0000_key": (_REVIEW_SPEC, '{"\\udb80\\udc00":1}', []),
+ "literal_backslash_U": (_REVIEW_SPEC, '{"\\\\U000f0000":1}', []),
+ "surr_dup": (_REVIEW_SPEC, '{"\\ud800":1,"\\ud800":2}', []),
+ "surr_state_key": (_REVIEW_SPEC, '{"steps":[{"state":{"x":false,"\\udfff":0}}]}', []),
+ "surr_enum": ("mode bmc\nsteps 1\nenum s = a | b\ninit s == a\nforbid s == b\n", '{"steps":[{"state":{"s":"\\ud800\\udb80\\udc00x"}}]}', []),
+ "surr_action": (_REVIEW_SPEC, '{"steps":[{"state":{"x":false}},{"state":{"x":false},"action":"\\ud800"}]}', []),
+ "cex_long_value": (_REVIEW_INT_SPEC, "Counterexample Trace:\nStep 0: x==" + "9"*4301 + "\n", ["--from-cex"]),
+ "cex_4300_value": (_REVIEW_INT_SPEC, "Counterexample Trace:\nStep 0: x==" + "9"*4300 + "\n", ["--from-cex"]),
+ "cex_long_step": (_REVIEW_INT_SPEC, "Counterexample Trace:\nStep " + "1"*4301 + ": x==0\n", ["--from-cex"]),
+ "cex_4300_step": (_REVIEW_INT_SPEC, "Counterexample Trace:\nStep " + "1"*4300 + ": x==0\n", ["--from-cex"]),
+ "cex_neg_long_value": (_REVIEW_INT_SPEC, "Counterexample Trace:\nStep 0: x==-" + "9"*4301 + "\n", ["--from-cex"]),
+ "cex_raw_f0000_enum": ("mode bmc\nsteps 1\nenum s = a | b\ninit s == a\nforbid s == b\n", "Counterexample Trace:\nStep 0: s==\U000f0000\n", ["--from-cex"]),
+ "cex_raw_f0000_title": (_REVIEW_SPEC, "Counterexample Trace: \U000f0000\U000f0800\nStep 0: (none)\n", ["--from-cex"]),
+ "cex_diff_long_value": (_REVIEW_INT_SPEC, "Counterexample Trace: " + _REVIEW_DIFF_LEGEND + "\nStep 0: x==0\nStep 1: x==" + "9"*4301 + "\n", ["--from-cex"]),
+ "cex_lasso_long": ("mode ltl\nsteps 2\nvar x\ninit not x\ntrans next.x == x\neventually x\n", "Counterexample Trace:\n[LOOP START] Step 0: (none)\n  ---> Step " + "1"*4301 + " equals Step 0: Steps 0..0 repeat forever (Liveness violated)\n", ["--from-cex"]),
+ "jsonl_surr_keys": (_REVIEW_SPEC, '{"state":{"x":false},"\\udfff":1,"\\ud800":2,"\\ud83d\\ude00":3}\n', ["--jsonl"]),
+ "surr_enum_value": ("mode bmc\nsteps 1\nenum s = a | b\ninit s == a\nforbid s == b\n", '{"steps":[{"state":{"s":"\\ud800\\udb80\\udc00\\u0027x"}}]}', []),
+ "dup_after_many": (_REVIEW_SPEC, '{"steps":[{"state":{"x":{' + ",".join(f'"{i}":0' for i in range(40000)) + ',"7":1}}}]}', []),
+}
+# (exit code, stderr) that `xiryu.py trace check` printed for each case at 9a4743a (the Python implementation,
+# run on CPython 3.13.5); stdout was empty for all. {N9} / {N1}: 4300 nines / ones.
+_REVIEW_PYTHON = {
+    'top_empty_key': (2, '[xiryu] ERROR: trace JSON: unknown top-level key(s)\n'),
+    'step_empty_key': (2, '[xiryu] ERROR: trace JSON: step 0 unknown key(s)\n'),
+    'jsonl_step_empty_key': (2, '[xiryu] ERROR: trace JSONL line 1: unknown key(s)\n'),
+    'jsonl_meta_empty_key': (2, '[xiryu] ERROR: trace JSONL line 1: unknown `meta` key(s)\n'),
+    'state_empty_key': (2, '[xiryu] ERROR: step 0 state keys mismatch (undeclared: )\n'),
+    'state_only_empty_key': (2, '[xiryu] ERROR: step 0 state keys mismatch (missing: x; undeclared: )\n'),
+    'surr_pair_vs_lone': (2, '[xiryu] ERROR: trace JSON: unknown top-level key(s) \\u{d800}, \\u{f0000}\n'),
+    'valid_f0000_key': (2, '[xiryu] ERROR: trace JSON: unknown top-level key(s) \\u{f0000}\n'),
+    'literal_backslash_U': (2, '[xiryu] ERROR: trace JSON: unknown top-level key(s) \\U000f0000\n'),
+    'surr_dup': (2, "[xiryu] ERROR: trace JSON: invalid JSON (duplicate JSON key '\\ud800')\n"),
+    'surr_state_key': (2, '[xiryu] ERROR: step 0 state keys mismatch (undeclared: \\u{dfff})\n'),
+    'surr_enum': (2, "[xiryu] ERROR: step 0 variable 's': invalid enum value '\\ud800\\U000f0000x'\n"),
+    'surr_action': (2, "[xiryu] ERROR: step 1: trace specifies `action` '\\ud800', but spec has no actions\n"),
+    'cex_long_value': (2, '[xiryu] ERROR: trace check: internal error (ValueError): Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use sys.set_int_max_str_digits() to increase the limit; no verdict\n'),
+    'cex_4300_value': (2, "[xiryu] ERROR: --from-cex line 2: out-of-range int {N9} for 'x'\n"),
+    'cex_long_step': (2, '[xiryu] ERROR: trace check: internal error (ValueError): Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use sys.set_int_max_str_digits() to increase the limit; no verdict\n'),
+    'cex_4300_step': (2, '[xiryu] ERROR: --from-cex line 2: expected Step 0, got Step {N1}\n'),
+    'cex_neg_long_value': (2, '[xiryu] ERROR: trace check: internal error (ValueError): Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use sys.set_int_max_str_digits() to increase the limit; no verdict\n'),
+    'cex_raw_f0000_enum': (2, "[xiryu] ERROR: --from-cex line 2: invalid value '\\U000f0000' for enum 's'\n"),
+    'cex_raw_f0000_title': (2, "[xiryu] ERROR: --from-cex line 1: expected `Counterexample Trace:`, got 'Counterexample Trace: \\U000f0000\\U000f0800'\n"),
+    'cex_diff_long_value': (2, '[xiryu] ERROR: trace check: internal error (ValueError): Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use sys.set_int_max_str_digits() to increase the limit; no verdict\n'),
+    'cex_lasso_long': (2, '[xiryu] ERROR: trace check: internal error (ValueError): Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use sys.set_int_max_str_digits() to increase the limit; no verdict\n'),
+    'jsonl_surr_keys': (2, '[xiryu] ERROR: trace JSONL line 1: unknown key(s) \\u{d800}, \\u{dfff}, 😀\n'),
+    'surr_enum_value': (2, '[xiryu] ERROR: step 0 variable \'s\': invalid enum value "\\ud800\\U000f0000\'x"\n'),
+    'dup_after_many': (2, "[xiryu] ERROR: trace JSON: invalid JSON (duplicate JSON key '7')\n"),
+}
+
+
+class ReviewReproTest(unittest.TestCase):
+    """Codex review of PR #148: empty keys, lone surrogates, the 4300-digit limit of `--from-cex` and the
+    duplicate-key scan, each as the Python implementation answered (exit 2, its message, nothing on stdout)."""
+
+    def test_native_matches_python(self):
+        self.assertEqual(set(_REVIEW_CASES), set(_REVIEW_PYTHON))
+        for name, (spec, trace, extra) in _REVIEW_CASES.items():
+            with self.subTest(case=name):
+                proc = _run_trace_cli(spec, trace.encode("utf-8"), *extra)
+                rc, err = _REVIEW_PYTHON[name]
+                want = err.replace("{N9}", "9" * 4300).replace("{N1}", "1" * 4300)
+                self.assertEqual((proc.returncode, proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")),
+                                 (rc, "", want))
+
+
+class OutputFailureTest(unittest.TestCase):
+    """Codex review of PR #148: a failed write of the report is Python's `aborted (...)` error, exit 2 and no
+    verdict (never the report's exit 0 / 1), and an unwritable stderr never turns an error into a crash (exit
+    101). Linux: stdout / stderr on /dev/full, as `xiryu.py trace check` printed at 9a4743a. Every OS: the
+    reduced form through a pipe whose reader is closed."""
+
+    OK = '{"steps": [{"state": {"x": false}}]}'
+
+    def _run(self, args, *, stdout=None, stderr=subprocess.PIPE, trace=OK, spec=_REVIEW_SPEC):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "s.xry").write_text(spec, encoding="utf-8")
+            (Path(tmp) / "t.json").write_text(trace, encoding="utf-8")
+            return subprocess.run([str(native_xiryu()), "trace", "check", *args], cwd=tmp, stdout=stdout,
+                                  stderr=stderr, stdin=subprocess.DEVNULL, timeout=60)
+
+    def _closed_pipe(self):
+        r, w = os.pipe()
+        os.close(r)
+        return w
+
+    def test_report_to_a_full_stdout_is_no_verdict(self):
+        if not sys.platform.startswith("linux"):
+            return self.test_report_to_a_closed_pipe_is_no_verdict()
+        want = b"[xiryu] ERROR: aborted (OSError: [Errno 28] No space left on device); no verdict\n"
+        violating = "mode bmc\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid not x\n"
+        for args, spec in ((["s.xry", "t.json"], _REVIEW_SPEC), (["s.xry", "t.json"], violating),
+                           (["--json", "s.xry", "t.json"], _REVIEW_SPEC), (["--json-out", "-", "s.xry", "t.json"], violating),
+                           (["--help"], _REVIEW_SPEC)):
+            with self.subTest(args=args, violating=spec is violating), open("/dev/full", "wb") as full:
+                proc = self._run(args, stdout=full, spec=spec)
+                self.assertEqual((proc.returncode, proc.stderr), (2, want))
+
+    def test_report_to_a_closed_pipe_is_no_verdict(self):
+        w = self._closed_pipe()
+        try:
+            proc = self._run(["s.xry", "t.json"], stdout=w)
+        finally:
+            os.close(w)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        err = proc.stderr.decode("utf-8")
+        self.assertTrue(err.startswith("[xiryu] ERROR: aborted (") and err.endswith("); no verdict\n"), err)
+        if sys.platform.startswith("linux"):
+            self.assertEqual(err, "[xiryu] ERROR: aborted (BrokenPipeError: [Errno 32] Broken pipe); no verdict\n")
+
+    def test_unwritable_stderr_still_exits_2(self):
+        targets = [self._closed_pipe]
+        if sys.platform.startswith("linux"):
+            targets.append(lambda: os.open("/dev/full", os.O_WRONLY))
+        for make in targets:
+            for args, trace in ((["s.xry", "t.json"], "{}"), (["--bogus"], self.OK), (["s.xry", "missing.json"], self.OK)):
+                fd = make()
+                try:
+                    with self.subTest(target=make, args=args):
+                        proc = self._run(args, stdout=subprocess.PIPE, stderr=fd, trace=trace)
+                        self.assertEqual((proc.returncode, proc.stdout), (2, b""))
+                finally:
+                    os.close(fd)
+
+
+_RECURSION = "[xiryu] ERROR: trace check: resource limit (RecursionError); no verdict\n"
+
+
+class StackDepthTest(unittest.TestCase):
+    """The native binary at the accepted nesting limits and one past them, on the stack it really runs on
+    (its main thread: 8 MiB on Linux and macOS, `/STACK:8388608` on Windows). Expected values: xiryu.py at
+    9a4743a. A stack overflow would abort (no exit 2), which no handler in the binary can turn into an error."""
+
+    def test_trace_json_at_and_past_the_depth_limit(self):
+        spec = "mode bmc\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid x\n"
+        for depth, fmt, want in (
+            (9994, "json", "[xiryu] ERROR: step 0 variable 'x': expected bool, got list\n"),
+            (9995, "json", "[xiryu] ERROR: trace JSON: JSON nesting depth exceeded\n"),
+            (9996, "jsonl", "[xiryu] ERROR: step 0 variable 'x': expected bool, got list\n"),
+            (9997, "jsonl", "[xiryu] ERROR: trace JSONL line 1: JSON nesting depth exceeded\n"),
+        ):
+            value = "[" * depth + "]" * depth
+            if fmt == "json":
+                trace, extra = '{"steps":[{"state":{"x":' + value + "}}]}", ()
+            else:
+                trace, extra = '{"state":{"x":' + value + "}}\n", ("--jsonl",)
+            with self.subTest(depth=depth, fmt=fmt):
+                proc = _run_trace_cli(spec, trace, *extra)
+                self.assertEqual((proc.returncode, proc.stdout, proc.stderr.decode("utf-8")), (2, b"", want))
+
+    def test_include_chain_at_and_past_the_annotation_reader_limit(self):
+        self._chains(((980, "var y", 0, ""), (981, "var y", 2, _RECURSION)))
+
+    def test_include_chain_at_and_past_the_spec_resolver_limit(self):
+        # The spec resolver runs first (before the annotation reader) and alone could overflow the stack:
+        # a file 983 levels deep is read; its `include` of a file not yet included is xiryu.py's RecursionError
+        # (here: missing, and 12,000 levels), while a malformed `include` line there is still a spec error.
+        self._chains((
+            (983, "bogus x", 2, "[xiryu] SPEC ERROR: f982.xry:1: Unsupported syntax: bogus x\n"),
+            (983, "include", 2, "[xiryu] SPEC ERROR: f982.xry:1: `include` needs a file path: `include <path>`\n"),
+            (982, "include missing.xry", 2,
+             "[xiryu] SPEC ERROR: f981.xry:1: cannot include 'missing.xry': No such file or directory\n"),
+            (983, "include missing.xry", 2, _RECURSION),
+            (984, "bogus x", 2, _RECURSION),
+            (12000, "", 2, _RECURSION),
+        ))
+
+    def _chains(self, cases):
+        for n, last, rc, err in cases:
+            with self.subTest(levels=n, last=last), tempfile.TemporaryDirectory() as tmp:
+                d = Path(tmp)
+                for i in range(n):
+                    (d / f"f{i}.xry").write_text(f"include f{i + 1}.xry\n" if i + 1 < n else last + "\n", encoding="utf-8")
+                (d / "main.xry").write_text("mode bmc\nsteps 1\nvar x\ninclude f0.xry\ninit not x\ntrans not next.x\nforbid x\n",
+                                            encoding="utf-8")
+                (d / "t.json").write_text('{"steps":[{"state":{"x":false,"y":false}}]}', encoding="utf-8")
+                proc = subprocess.run([str(native_xiryu()), "trace", "check", "main.xry", "t.json"], cwd=d,
+                                      capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+                got = proc.stderr.decode("utf-8")
+                if sys.platform == "win32" and "No such file" in err:
+                    # Reduced form on Windows, whose OS error text may differ: the message up to the reason.
+                    got, err = got.split("': ")[0], err.split("': ")[0]
+                self.assertEqual((proc.returncode, got), (rc, err))
+                if rc == 0:
+                    self.assertIn(b"[trace] Result: CONFORMS", proc.stdout)
 
 
 if __name__ == "__main__":

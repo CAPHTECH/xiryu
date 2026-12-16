@@ -102,6 +102,12 @@ def native_cases(llm) -> dict[str, list[Case]]:
             Case(["prove", "--equiv", "a or b", "b and a"], 1, ("[xiryu-tt] Result: REJECTED", "Counterexample:")),
         ],
         "`refine`": [Case(["refine", "s.xry", "s.xry", "map.txt"], 0, ("REFINES",))],
+        # Native since Issue #137 P4b (it was delegated: its golden corpus is the Python output).
+        "`trace check`": [
+            Case(["trace", "check", "s.xry", "t_ok.json"], 0, ("[trace] Result: CONFORMS",)),
+            Case(["trace", "check", "--json", "s.xry", "t_bad.json"], 5,
+                 ('"status":"INVALID_TRACE"', '"reason_code":"INIT_VIOLATED"')),
+        ],
         "`structure`": [
             Case(["structure", "s.xry"], 0, ("[structure] Result: PASS",)),
             # A Python DSFL is rejected natively, without a checkout too (Issue #137 P2c).
@@ -138,7 +144,6 @@ def _unknown_domain(*argv: str) -> Case:
 FAIL_CLOSED: dict[str, Case | str] = {
     "`check --domain <Python DSFL>`": _unknown_domain("check", "--domain", "sql_migration", "x.sqlm"),
     "`check --json` / `check --json-out`": _no_checkout("check", "--json", "s.xry"),
-    "`trace check`": _no_checkout("trace", "check", "s.xry", "t_ok.json"),
     "`trace refine`": _no_checkout("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
     "`domain list` (checkout has Python DSFLs)": Case(["domain", "list"], 0, ("workflow: READY",)),
     "`domain check <Python DSFL>`": _unknown_domain("domain", "check", "sql_migration"),
@@ -157,10 +162,6 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
         Case(["check", "--json", "v.xry"], 1, ('"schema":"xiryu-check/v1"', '"status":"VIOLATION"'), compare=True),
         Case(["check", "--json-out", "o.json", "s.xry"], 0, ("[xiryu] Result: VERIFIED",), creates="o.json",
              compare=True),
-    ],
-    "`trace check`": [
-        Case(["trace", "check", "s.xry", "t_ok.json"], 0, ("CONFORMS",), compare=True),
-        Case(["trace", "check", "--json", "s.xry", "t_bad.json"], 5, ('"status":"INVALID_TRACE"',), compare=True),
     ],
     "`trace refine`": [
         Case(["trace", "refine", "tr_approval.xry", "obs.toml", "self_approval.json"], 1, ("REFINEMENT_VIOLATED",),
@@ -365,6 +366,7 @@ def phase_b(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
     work = root / "work_b"
     work.mkdir()
     (work / "s.xry").write_text(cov._SPEC, encoding="utf-8")
+    (work / "t.json").write_text(cov._TRACE_OK, encoding="utf-8")
     (work / "map.txt").write_text("x := x\n", encoding="utf-8")
     (work / "w.dsl").write_text(cov._DSL, encoding="utf-8")
     (work / "req.md").write_text("# Requirements\nA door opens and closes.\n", encoding="utf-8")

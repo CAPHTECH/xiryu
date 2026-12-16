@@ -195,6 +195,8 @@ class NativeCliTest(unittest.TestCase):
             dsl_file.write_text("mode bmc\nhorizon 2\nstates a, b\ninitial a\nroles u\ntransition go: a -> b by u\nforbid state == b\n", encoding="utf-8")
 
             (work / "map.txt").write_text("x := x\n", encoding="utf-8")
+            (work / "ok.json").write_text('{"steps": [{"state": {"x": false}}, {"state": {"x": false}}]}', encoding="utf-8")
+            (work / "bad.json").write_text('{"steps": [{"state": {"x": true}}]}', encoding="utf-8")
             # Empty PATH and no XIRYU_HOME / XIRYU_KERNEL / XIRYU_TT -> proves sibling discovery & zero Python!
             env_zero_py = {
                 "PATH": "",
@@ -216,6 +218,9 @@ class NativeCliTest(unittest.TestCase):
                 (["domain", "init", str(work / "my.toml")], 0),
                 (["domain", "extract", "auto", "-"], 0),
                 (["domain", "sql-extract", "-"], 0),
+                # Native since Issue #137 P4b: CONFORMS, and INVALID_TRACE keeps exit 5.
+                (["trace", "check", "s.xry", "ok.json"], 0),
+                (["trace", "check", "--json", "s.xry", "bad.json"], 5),
             ):
                 stdin_data = None
                 if args[-2:] == ["auto", "-"]:
@@ -226,7 +231,7 @@ class NativeCliTest(unittest.TestCase):
                 self.assertEqual(p.returncode, exp_rc, f"standalone zero-py failed on {args!r}: out={p.stdout}\nerr={p.stderr}")
 
             # Escape hatch when Python/checkout missing must fail closed with clear exit 2
-            esc = _run_rs(solo_xiryu, ["trace", "check", str(xry_file)], cwd=work, env=env_zero_py)
+            esc = _run_rs(solo_xiryu, ["trace", "refine", str(xry_file), "o.toml", "t.json"], cwd=work, env=env_zero_py)
             self.assertEqual(esc.returncode, 2)
             self.assertIn("[xiryu] ERROR:", esc.stderr)
 
@@ -291,7 +296,7 @@ class NativeCliTest(unittest.TestCase):
             # Escape hatch must NOT execute cwd/xiryu.py
             esc = _run_rs(
                 solo_xiryu,
-                ["trace", "check", "b", "c"],
+                ["trace", "refine", "b", "c", "d"],
                 cwd=evil_cwd,
                 env=env_clean,
             )

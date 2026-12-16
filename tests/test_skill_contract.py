@@ -158,7 +158,8 @@ def schema_problems(block: str, check_doc: dict, trace_doc: dict, domain_doc: di
 def flag_problems(block: str, help_texts: dict[str, str]) -> list[str]:
     problems = []
     for ln in block.splitlines():
-        m = re.match(r"^\| .*? \| `python3 \"\$XIRYU/xiryu.py\" (trace check|check|guard)([^`]*)`", ln)
+        m = re.match(r'^\| .*? \| `(?:python3 "\$XIRYU/xiryu.py"|"\$XIRYU/xiryu-forge-rs/target/release/xiryu") '
+                     r"(trace check|check|guard)([^`]*)`", ln)
         if not m:
             continue
         cmd, rest = m.groups()
@@ -182,9 +183,10 @@ NATIVE_ONLY_OPTION_GROUPS = {
     "refine": [("--domain",), ("--design-domain",), ("--req-domain",), ("--check-deadlock-free", "--check-enabledness"),
                ("--terminal",), ("--max-states",), ("--check-liveness",), ("--liveness-steps",)],
 }
-# Commands section 1 must spell with the native binary: the native-only ones above, and `structure` (left xiryu.py in
-# P2c; the native binary prints its full argparse-style `--help`, so its flags are read from that).
-NATIVE_ROWS = (*NATIVE_ONLY_OPTION_GROUPS, "structure")
+# Commands section 1 must spell with the native binary: the native-only ones above, `structure` (left xiryu.py in
+# P2c) and `trace check` (native in P4b); the native binary prints their full argparse-style `--help`, so their
+# flags are read from that.
+NATIVE_ROWS = (*NATIVE_ONLY_OPTION_GROUPS, "structure", "trace check")
 _FLAG = re.compile(r"(?<![\w-])(--?[A-Za-z][\w-]*)")
 
 
@@ -316,7 +318,7 @@ def _observe_trace_check_codes(tmp: Path) -> dict[str, int]:
     for status, tr in traces.items():
         p = tmp / f"{status}.json"
         p.write_text(json.dumps(tr), encoding="utf-8")
-        proc = run_cli("trace", "check", "--json", str(spec), str(p))
+        proc = run_xiryu("trace", "check", "--json", str(spec), str(p))
         rep = json.loads(proc.stdout)
         assert rep["status"] == status, (status, rep)
         seen[status] = proc.returncode
@@ -343,11 +345,11 @@ class SkillContractTest(unittest.TestCase):
             run_cli("guard", "--json", "compose", "examples/guard/compose_unsafe", "examples/guard/compose_safe").stdout
         )
         cls.trace_doc = json.loads(
-            run_cli("trace", "check", "--json", str(spec), str(cls.tmp_path / "PROPERTY_VIOLATED.json")).stdout
+            run_xiryu("trace", "check", "--json", str(spec), str(cls.tmp_path / "PROPERTY_VIOLATED.json")).stdout
         )
         cls.help = {
             "check": run_cli("check", "--help").stdout,
-            "trace check": run_cli("trace", "check", "--help").stdout,
+            "trace check": run_xiryu("trace", "check", "--help").stdout,
             "guard": run_cli("guard", "--help").stdout,
         }
         wide = {**os.environ, "COLUMNS": "1000"}
@@ -443,6 +445,10 @@ class SkillContractTest(unittest.TestCase):
                 self.block.replace("guard [--json] [--json-out PATH]", "guard [--json] [--full-trace]"),
                 lambda b: flag_problems(b, self.help),
             ),
+            "nonexistent trace check flag": (
+                self.block.replace("trace check [--json] [--jsonl", "trace check [--json] [--compact] [--jsonl"),
+                lambda b: flag_problems(b, self.help),
+            ),
             "nonexistent flag": (
                 self.block.replace("check [--json] [--json-out PATH] [--full-trace]", "check [--json] [--compact] [--full-trace]"),
                 lambda b: flag_problems(b, self.help),
@@ -463,6 +469,10 @@ class SkillContractTest(unittest.TestCase):
             "dropped forge row": self.text.replace('| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" forge ', "| `forge ", 1),
             "forge row through xiryu.py": self.text.replace(
                 '| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" forge ', '| `python3 "$XIRYU/xiryu.py" forge ', 1
+            ),
+            "trace check row through xiryu.py": self.text.replace(
+                '\n| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" trace check [--jsonl',
+                '\n| `python3 "$XIRYU/xiryu.py" trace check [--jsonl', 1
             ),
         }
         for label, mutated in section1_mutations.items():

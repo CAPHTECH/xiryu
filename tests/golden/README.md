@@ -47,8 +47,11 @@ CRLF, the temporary directory and the checkout in every spelling; on Windows, ba
 only (`<TMP>` / `<REPO>` paths, drive and UNC paths, the relative paths of the case's argv), so a JSON
 value `a\\b` stays distinct from `a/b`; and the OS error text, which keeps its class:
 `<OS-ERROR:ENOENT>`, `<OS-ERROR:EACCES>`, ...), so the same goldens hold on Linux, macOS and Windows.
-Windows reports reading a directory as "Access is denied." (EACCES) where POSIX says EISDIR: a case
-that reads a directory is `posix_only`.
+Windows reports opening a directory as "Access is denied." (EACCES) where POSIX says EISDIR (CPython does
+the same: `test_directory_open_error_per_platform`). That is not normalized away: a case that opens a
+directory carries `"nt_os_error": {"EISDIR": "EACCES"}`, and check mode on Windows expects exactly
+`<OS-ERROR:EACCES>` where the golden has `<OS-ERROR:EISDIR>` (`regen.platform_golden`; such a case keeps
+running on every OS).
 
 Review rule: a golden diff in a pull request is a behaviour change. Each changed case must be
 explained by the `reason`; an unexplained change is a regression, not something to regenerate.
@@ -58,7 +61,7 @@ required `xiryu.py`, with the Rust and with the pure-Python forge, to print the 
 ## Adding cases
 
 Add the case to `<corpus>.cases.json` (ids must be unique; `posix_only: true` for cases that cannot
-run on Windows) and run `--update` for that corpus with the reason. Inputs over 4 KB are stored
+run on Windows; `nt_os_error` for a case whose OS error class differs there, see above) and run `--update` for that corpus with the reason. Inputs over 4 KB are stored
 compressed (`z64`); see `encode_file` in `regen.py`.
 
 ## `help_detection.json` (not a corpus)

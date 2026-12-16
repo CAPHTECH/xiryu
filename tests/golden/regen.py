@@ -84,6 +84,7 @@ CORPORA = {
     "extract": True,
     "examples": False,
     "declarative": False,
+    "trace": True,
 }
 LEVELS = ("exact", "tagged", "rc")
 TIMEOUT = 300
@@ -124,8 +125,10 @@ def _spellings(path: Path | str, nt: bool | None = None) -> list[str]:
 # with Rust's " (os error N)" suffix or without, becomes `<OS-ERROR:CLASS>` (a POSIX errno name) on every
 # OS: which error it was is still compared (ENOENT is not EACCES), only its spelling is not. A message
 # with an unknown text and a " (os error N)" suffix is classified by N (Windows codes with the Windows
-# rules, this system's errno numbers otherwise). One known difference stays: Windows reports reading a
-# directory as "Access is denied." (EACCES) where POSIX says EISDIR.
+# rules, this system's errno numbers otherwise). One known difference stays: Windows reports opening a
+# directory as "Access is denied." (EACCES) where POSIX says EISDIR. It is not normalized away: a case that
+# opens a directory names the class Windows gives in its `nt_os_error` field, and check mode expects exactly
+# that class there (`platform_golden`).
 _OS_ERRORS = {
     # POSIX (glibc, macOS)
     "No such file or directory": "ENOENT", "Permission denied": "EACCES", "Is a directory": "EISDIR",
@@ -206,6 +209,26 @@ def normalize(text: str, tmp: Path | str | None, nt: bool | None = None, paths: 
     text = _OS_ERROR.sub(lambda m: _os_error_class(m, nt), text)
     text = _OS_ERROR_CODE.sub(lambda m: _os_error_class(m, nt), text)
     return _TIMING.sub("<T>s", text)
+
+
+def platform_golden(case: dict, want: dict, nt: bool | None = None) -> dict:
+    """The golden `want` of `case` as expected on this OS (`nt`: Windows; default: this OS). On Windows, every
+    `<OS-ERROR:A>` of a case with `"nt_os_error": {A: B}` is `<OS-ERROR:B>` (opening a directory: EISDIR on
+    POSIX, EACCES on Windows, in CPython and Rust alike). The class is replaced, not dropped, so Windows is
+    still held to one exact error; a case whose golden does not show `A` is an error in the corpus."""
+    nt = os.name == "nt" if nt is None else nt
+    swaps = case.get("nt_os_error") or {}
+    if not nt or not swaps:
+        return want
+    if "sha256" in want:
+        raise ValueError(f"{case['id']}: `nt_os_error` needs a golden stored as text (it has a digest)")
+    blob = json.dumps(want)
+    for posix_cls, nt_cls in swaps.items():
+        old, new = f"<OS-ERROR:{posix_cls}>", f"<OS-ERROR:{nt_cls}>"
+        if old not in blob:
+            raise ValueError(f"{case['id']}: `nt_os_error` names {posix_cls}, which its golden does not show")
+        blob = blob.replace(old, new)
+    return json.loads(blob)
 
 
 def case_paths(case: dict) -> list[str]:
@@ -459,7 +482,7 @@ def _describe(case_id: str, want: dict, got: dict, names: tuple[str, str] = ("go
 
 
 def check_corpus(corpus: str, native: Path | None = None, jobs: int | None = None,
-                 env_extra: dict[str, str] | None = None) -> list[str]:
+                 env_extra: dict[str, str] | None = None, nt: bool | None = None) -> list[str]:
     """Run every case of `corpus` natively (with `env_extra`, e.g. another CaDiCaL) and compare with its
     golden. Returns the mismatches."""
     native = native or find_native_xiryu()
@@ -472,7 +495,7 @@ def check_corpus(corpus: str, native: Path | None = None, jobs: int | None = Non
     ids = sorted(set(cases) & set(golden))
 
     def one(cid: str) -> str | None:
-        want = golden[cid]
+        want = platform_golden(cases[cid], golden[cid], nt)
         got = project(run_case(cases[cid], [str(native)], env_extra), want["level"], text)
         return None if got == want else _describe(cid, want, got)
 

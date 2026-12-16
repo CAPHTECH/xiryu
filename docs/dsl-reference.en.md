@@ -31,7 +31,10 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   error (`v == <expr of one other variable>` and `!=` use a direct encoding without that cap). There is no wrap-around: a
   comparison whose arithmetic leaves the declared range of the variable it constrains is simply false, so
   `next.c == c + 1` with `c == hi` makes that step impossible (in `ltl` a run that cannot step further is a deadlock,
-  never a counterexample). Any direct comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between a bare `int` variable (`n` or `next.n`, including parenthesized forms such as `(n) < 5` or `(-1) == n`) and an out-of-range integer constant literal (including negative constants like `-1`) raises `SPEC ERROR` **symmetrically** whether the variable is on the LHS or RHS, whereas multi-term arithmetic (`n + 1 == 5`, `n == 4 + 1`, `n + m < 0`) and two-variable comparisons (`n == m`, `n < m`) remain valid (evaluating to false when outside the declared range).
+  never a counterexample). In the native binary (`check`, `prove`, `refine`, `structure` and, since Issue #137 P4b,
+  `trace check`) both bounds must fit in signed 64 bits; a wider bound is the spec error `` `int` needs the form
+  `int <name> lo..hi` with lo <= hi `` (xiryu.py accepted them, so `int x 9223372036854775808..9223372036854775809`
+  was checked there). Any direct comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between a bare `int` variable (`n` or `next.n`, including parenthesized forms such as `(n) < 5` or `(-1) == n`) and an out-of-range integer constant literal (including negative constants like `-1`) raises `SPEC ERROR` **symmetrically** whether the variable is on the LHS or RHS, whereas multi-term arithmetic (`n + 1 == 5`, `n == 4 + 1`, `n + m < 0`) and two-variable comparisons (`n == m`, `n < m`) remain valid (evaluating to false when outside the declared range).
 * `map <name> : <keys> -> <values> [= <default>]` / `set <name> : <keys> [= {k1, k2}]` — A finite map (a set is a
   map to `bool`), expanded into one ordinary variable (cell) per key. Keys are a signed range `lo..hi` (both ends
   within signed 64 bits, 1..1024 keys; a reversed range is a spec error) or labels `a | b | c`; values are `bool`,
@@ -105,7 +108,9 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
     transition instead (250,000, above). The estimate grows with the number of `count` terms times the size of
     each copy: `count(k in m: m[k] == n) >= 7` over 14 keys of `0..54` is 3,991,417 (accepted), over `0..55`
     4,063,489 (rejected). It is an upper bound computed before simplification, not the clauses emitted, so a
-    formula that simplifies (`true or ...`) can still be rejected.
+    formula that simplifies (`true or ...`) can still be rejected. Since Issue #137 P4b `trace check` is native
+    and reads the spec with the same limits, so a property over this estimate is a `SPEC ERROR` (exit 2) there too
+    (the Python `trace check` evaluated it, e.g. `forbid` over 21 variables joined by `<->`).
   * The memory cap: the native `xiryu` and `xiryu-forge` binaries (not the kernel, not `xiryu-tt`) count the bytes
     they have allocated, and an allocation over `XIRYU_MAX_MEMORY_MB` MiB (default 4096; `0` turns the cap off)
     ends the run at once with exit 2 and `[xiryu] ERROR: memory limit of 4096 MiB exceeded; no verdict`; one the

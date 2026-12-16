@@ -140,7 +140,8 @@ class Outcome:
 
 
 class Agent:
-    """Deterministic agent: every branch is taken on a JSON field. `cli` is the command prefix."""
+    """Deterministic agent: every branch is taken on a JSON field. `cli` is the command prefix of `check --json`;
+    `trace check` always runs on the native binary (the only one that runs it since Issue #137 P4b)."""
 
     def __init__(self, cli: list[str], work: Path, *, filter_check=None, patch_impl: bool = True):
         self.cli, self.work = cli, work
@@ -150,8 +151,8 @@ class Agent:
         self.impl = Implementation()
         self.n = 0
 
-    def _json(self, *argv: str) -> dict:
-        p = subprocess.run([*self.cli, *argv], cwd=str(self.work), capture_output=True, text=True,
+    def _json(self, *argv: str, cli: list[str] | None = None) -> dict:
+        p = subprocess.run([*(cli or self.cli), *argv], cwd=str(self.work), capture_output=True, text=True,
                            encoding="utf-8", timeout=300)
         lines = p.stdout.splitlines()
         if len(lines) != 1:
@@ -167,7 +168,8 @@ class Agent:
 
     def trace_check(self, spec: str, states: list[dict], actions: list[str]) -> dict:
         self.n += 1
-        doc = self._json("trace", "check", "--json", spec, self._write(f"t{self.n}.json", json.dumps(trace_json(states, actions))))
+        doc = self._json("trace", "check", "--json", spec, self._write(f"t{self.n}.json", json.dumps(trace_json(states, actions))),
+                         cli=[str(native_xiryu())])
         if doc.get("schema") != "xiryu-trace-check/v1":
             raise LoopError(f"unexpected trace check schema {doc.get('schema')}")
         return doc
@@ -248,7 +250,8 @@ class AgentLoopE2ETest(unittest.TestCase):
         return Agent(cli or [sys.executable, str(CLI)], Path(td), **kw)
 
     def test_loop_converges_from_json_only(self):
-        # xiryu.py, and the native binary (which hands `--json` and `trace` to xiryu.py of this checkout).
+        # `check --json` through xiryu.py, and through the native binary (which hands `--json` to xiryu.py of this
+        # checkout); `trace check` is native in both.
         for label, cli in (("xiryu.py", None), ("native", [str(native_xiryu())])):
             with self.subTest(cli=label), tempfile.TemporaryDirectory() as td:
                 agent = self._agent(td, cli)

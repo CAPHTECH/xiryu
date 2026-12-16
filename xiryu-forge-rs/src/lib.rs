@@ -1,5 +1,6 @@
 //! Zero-dependency library crates and modules backing both `xiryu` and `xiryu-forge`.
 
+pub mod annotations;
 pub mod cli;
 pub mod cnf;
 pub mod config_extract;
@@ -14,6 +15,9 @@ pub mod refine;
 pub mod solver;
 pub mod sql_extract;
 pub mod structure;
+pub mod trace_check;
+pub mod trace_input;
+pub mod trace_json;
 pub mod tt_bridge;
 pub mod tv;
 pub mod verify;

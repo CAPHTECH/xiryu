@@ -240,7 +240,7 @@ class DelegationHandsArchiveKernelsTest(unittest.TestCase):
             env.update({"XIRYU_HOME": str(home), "XIRYU_PYTHON": sys.executable})
 
             def ran(exe=bindir / "xiryu", **extra):
-                p = subprocess.run([str(exe), "trace", "check", "b", "c"], env={**env, **extra}, cwd=root,
+                p = subprocess.run([str(exe), "trace", "refine", "b", "c", "d"], env={**env, **extra}, cwd=root,
                                    capture_output=True, text=True, timeout=60)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 return p.stdout.splitlines()

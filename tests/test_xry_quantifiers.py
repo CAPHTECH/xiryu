@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import requires_cadical, requires_kernel, result_line, run_cli
+from helpers import requires_cadical, requires_kernel, result_line, run_cli, run_xiryu
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "xiryu-forge"))
 import bmc_compiler as bc  # noqa: E402
@@ -440,7 +440,7 @@ class EndToEndTest(unittest.TestCase):
             spec.write_text(bad)
             cex = Path(tmp) / "cex.txt"
             cex.write_text(run_cli("check", str(spec)).stdout)
-            r = run_cli("trace", "check", str(spec), "--from-cex", str(cex))
+            r = run_xiryu("trace", "check", str(spec), "--from-cex", str(cex))
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("PROPERTY_VIOLATED", r.stdout)
 
@@ -451,12 +451,12 @@ class EndToEndTest(unittest.TestCase):
                      {"state": state("bob", "carol")}]
             tj = Path(tmp) / "t.json"
             tj.write_text(json.dumps({"steps": steps}))
-            rep = json.loads(run_cli("trace", "check", "--json", str(spec), str(tj)).stdout)
+            rep = json.loads(run_xiryu("trace", "check", "--json", str(spec), str(tj)).stdout)
             self.assertEqual(rep["status"], "PROPERTY_VIOLATED")
             self.assertEqual([s["action"] for s in rep["steps"]], [None, "lock(bob)", "lock(carol)"])
             # With the guard `count <= 0`, the second lock is not a step of the spec.
             spec.write_text(self.LOCKS.format(cap=0))
-            r = run_cli("trace", "check", str(spec), str(tj))
+            r = run_xiryu("trace", "check", str(spec), str(tj))
             self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
             self.assertNotIn("@", r.stdout + r.stderr)
 

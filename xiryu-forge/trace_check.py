@@ -1,4 +1,8 @@
-"""Pure-Python runtime trace conformance checker (`xiryu.py trace check`) for `.xry` specs."""
+"""Pure-Python runtime trace conformance checker for `.xry` specs.
+
+`xiryu trace check` runs natively (xiryu-forge-rs `trace_check.rs`, Issue #137 P4b). This module stays as the
+independent replay that `check --json` uses to attribute a counterexample's violated properties
+(`agent_output`), and for the stdin / strict-JSON helpers `trace refine` / `attest` / `conformance` share."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -1608,62 +1612,6 @@ def _check_trace(
     }
 
 
-def _fmt_opt_bool(v: bool | None) -> str:
-    if v is None:
-        return "null"
-    return "true" if v else "false"
-
-
-def format_text_report(report: dict[str, Any]) -> str:
-    """Format trace check report into human-readable CLI output lines."""
-    status = report["status"]
-    reason = report["reason_code"]
-    header = f"[trace] Result: {status} ({reason})" if reason else f"[trace] Result: {status}"
-    n_states = len(report["steps"])
-    n_trans = max(0, n_states - 1)
-    s_word = "state" if n_states == 1 else "states"
-    t_word = "transition" if n_trans == 1 else "transitions"
-    lines = [
-        header,
-        "[trace] Detail: trace conformance "
-        f"({n_states} {s_word}, {n_trans} {t_word}; not a proof), "
-        f"check_init={'true' if report['check_init'] else 'false'}, "
-        f"action_inference_used={'true' if report['action_inference_used'] else 'false'}, "
-        f"liveness={report['liveness']}",
-    ]
-
-    if status == "INVALID_TRACE":
-        diag = report["diagnostic"]
-        lines.append(
-            f"[trace] Invalid at step {report['invalid_step']} "
-            f"({reason}, guard_holds={_fmt_opt_bool(diag['guard_holds'])}, "
-            f"fireable={_fmt_opt_bool(diag['fireable'])}): {domain_tv.printable(diag['detail'])}"
-        )
-    elif status == "PROPERTY_VIOLATED":
-        if report["first_bad_step"] is not None:
-            lines.append(f"[trace] Violated at step {report['first_bad_step']}:")
-        else:
-            lines.append(
-                f"[trace] Violated on fair lasso "
-                f"(loop_start={report['lasso_loop_start']}, closure_step={report['lasso_closure_step']}):"
-            )
-        for p in report["violated_properties"]:
-            parts = [p["positional_id"]]
-            if p.get("id"):
-                parts.append(f"[{domain_tv.printable(p['id'])}]")
-            if p.get("doc_label"):
-                parts.append(domain_tv.printable(p["doc_label"]))
-            meta: list[str] = []
-            if p.get("ref"):
-                meta.append("ref: " + ", ".join(domain_tv.printable(r) for r in p["ref"]))
-            if p.get("src"):
-                meta.append("src: " + ", ".join(domain_tv.printable(s) for s in p["src"]))
-            if meta:
-                parts.append(f"({'; '.join(meta)})")
-            lines.append(f"  {' '.join(parts)} -- {p['kind']} {domain_tv.printable(p['expr'])}")
-    return "\n".join(lines) + "\n"
-
-
 def run_fail_closed(command: str, fn, /, *args: Any, **kwargs: Any) -> int:
     """Run the CLI handler `fn` of `command`; an unexpected exception is an ERROR (exit 2, no verdict).
 
@@ -1678,60 +1626,6 @@ def run_fail_closed(command: str, fn, /, *args: Any, **kwargs: Any) -> int:
         raise runner.XiryuError(f"{command}: resource limit ({type(e).__name__}); no verdict") from e
     except Exception as e:  # noqa: BLE001 - deliberately fail closed
         raise runner.XiryuError(f"{command}: internal error ({type(e).__name__}): {e}; no verdict") from e
-
-
-def run_trace_check_cli(*args: Any, **kwargs: Any) -> int:
-    """CLI handler for `xiryu.py trace check`; returns the exit code of the report (errors raise -> 2)."""
-    return run_fail_closed("trace check", _run_trace_check_cli, *args, **kwargs)
-
-
-def _run_trace_check_cli(
-    spec_arg: str,
-    trace_arg: str,
-    *,
-    fmt: str = "json",
-    json_out: str | None = None,
-    expect_violation: bool = False,
-    check_init: bool = True,
-    json_compact: bool = False,
-) -> int:
-    """CLI handler for `xiryu.py trace check`; returns integer exit code (`0` | `1` | `2` | `5`)."""
-    if _is_stdin_target(spec_arg) and _is_stdin_target(trace_arg):
-        raise runner.XiryuError("SPEC and TRACE cannot both point to stdin")
-
-    spec_path = Path(spec_arg)
-    spec_text = runner._read_input(spec_path)
-    base_dir, source_name = runner.include_base(spec_path)
-
-    if trace_arg == "-":
-        trace_text = _read_stdin_utf8("trace")
-    else:
-        trace_text = runner._read_input(Path(trace_arg))
-
-    report = check_trace(
-        spec_text,
-        trace_text,
-        base_dir=base_dir,
-        source_name=source_name,
-        fmt=fmt,
-        expect_violation=expect_violation,
-        check_init=check_init,
-    )
-
-    report = agent_output.with_trace_scope(report)
-    json_payload = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
-    if json_compact:
-        # `--json`: single-line compact JSON on stdout only (`--json-out PATH` still writes indented JSON).
-        if json_out not in (None, "-"):
-            _write_json_out(json_out, json_payload)
-        sys.stdout.write(agent_output.dumps_compact(report) + "\n")
-    elif json_out == "-":
-        sys.stdout.write(json_payload)
-    else:
-        if json_out is not None:
-            _write_json_out(json_out, json_payload)
-        sys.stdout.write(format_text_report(report))
-    return int(report["exit_code"])
 
 
 def _write_json_out(json_out: str, json_payload: str) -> None:

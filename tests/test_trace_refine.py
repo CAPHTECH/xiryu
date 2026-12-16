@@ -674,13 +674,16 @@ class CliTest(unittest.TestCase):
             self.assertNotIn("Traceback", proc.stderr)
 
     def test_trace_check_cli_unchanged(self):
-        """`trace check` still parses the same arguments next to the new `refine` subcommand."""
-        proc = subprocess.run(
-            [sys.executable, str(CLI), "trace", "check", "--help"], cwd=str(REPO), capture_output=True, text=True, timeout=30
-        )
-        self.assertEqual(proc.returncode, 0)
-        for flag in ("--jsonl", "--from-cex", "--json-out", "--expect-violation", "--no-check-init"):
-            self.assertIn(flag, proc.stdout)
+        """`trace check` still parses the same arguments next to the new `refine` subcommand (native since Issue #137
+        P4b; xiryu.py keeps the same usage for the delegated `trace` lines)."""
+        from native_cli import native_xiryu
+
+        for cmd in ([str(native_xiryu())], [sys.executable, str(CLI)]):
+            proc = subprocess.run([*cmd, "trace", "check", "--help"], cwd=str(REPO), capture_output=True, text=True,
+                                  timeout=30)
+            self.assertEqual(proc.returncode, 0)
+            for flag in ("--jsonl", "--from-cex", "--json-out", "--expect-violation", "--no-check-init"):
+                self.assertIn(flag, proc.stdout)
 
 
 # ---------------------------------------------------------------------------- #35 follow-ups
