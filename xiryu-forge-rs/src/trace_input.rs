@@ -85,8 +85,19 @@ fn dict_items(v: &PyVal) -> Option<&Vec<(String, PyVal)>> {
     }
 }
 
+/// Move the `state` object out of a step record that was checked to have one (instead of a clone: a
+/// derived clone recurses once per nesting level of the values, and the state is never needed twice).
+fn take_state(record: &mut PyVal) -> Vec<(String, PyVal)> {
+    if let PyVal::Dict(items) = record {
+        if let Some((_, PyVal::Dict(state))) = items.iter_mut().find(|(k, _)| k == "state") {
+            return std::mem::take(state);
+        }
+    }
+    Vec::new()
+}
+
 pub fn parse_json_trace(text: &str) -> R<ParsedTrace> {
-    let doc = parse_strict_json(text, "trace JSON")?;
+    let mut doc = parse_strict_json(text, "trace JSON")?;
     let Some(top) = dict_items(&doc) else {
         return msg("trace JSON: top-level value must be an object");
     };
@@ -111,11 +122,19 @@ pub fn parse_json_trace(text: &str) -> R<ParsedTrace> {
         if let Some(extra) = extra_keys(obj, &["state", "action"]) {
             return msg(format!("trace JSON: step {idx} unknown key(s) {extra}"));
         }
-        let Some(PyVal::Dict(state)) = item.get("state") else {
+        let Some(PyVal::Dict(_)) = item.get("state") else {
             return msg(format!("trace JSON: step {idx} must include a `state` object"));
         };
         let action = parse_action_field(item, idx, "trace JSON")?;
-        steps.push(RawStep { state: state.clone(), action });
+        steps.push(RawStep { state: Vec::new(), action });
+    }
+    // Every step was checked above to be an object with a `state` object.
+    if let PyVal::Dict(items) = &mut doc {
+        if let Some((_, PyVal::List(raw_steps))) = items.iter_mut().find(|(k, _)| k == "steps") {
+            for (step, item) in steps.iter_mut().zip(raw_steps.iter_mut()) {
+                step.state = take_state(item);
+            }
+        }
     }
     Ok(ParsedTrace { steps, loop_start })
 }
@@ -135,7 +154,7 @@ pub fn parse_jsonl_trace(text: &str) -> R<ParsedTrace> {
     let mut steps: Vec<RawStep> = Vec::new();
     for (pos, (ln_no, raw)) in non_empty.iter().enumerate() {
         let ctx = format!("trace JSONL line {ln_no}");
-        let obj = parse_strict_json(raw, &ctx)?;
+        let mut obj = parse_strict_json(raw, &ctx)?;
         let Some(items) = dict_items(&obj) else {
             return msg(format!("{ctx}: line must be a JSON object"));
         };
@@ -158,7 +177,7 @@ pub fn parse_jsonl_trace(text: &str) -> R<ParsedTrace> {
         if let Some(extra) = extra_keys(items, &["state", "action", "loop_start"]) {
             return msg(format!("{ctx}: unknown key(s) {extra}"));
         }
-        let Some(PyVal::Dict(state)) = obj.get("state") else {
+        let Some(PyVal::Dict(_)) = obj.get("state") else {
             return msg(format!("{ctx}: step record must include a `state` object"));
         };
         let step_idx = steps.len();
@@ -177,7 +196,7 @@ pub fn parse_jsonl_trace(text: &str) -> R<ParsedTrace> {
                 step_loop = Some(step_idx);
             }
         }
-        steps.push(RawStep { state: state.clone(), action });
+        steps.push(RawStep { state: take_state(&mut obj), action });
     }
     if steps.is_empty() {
         return msg("trace JSONL: trace must contain at least 1 step");
@@ -727,6 +746,21 @@ mod tests {
         assert_eq!(e, Some(E::Msg("trace JSONL line 2: `meta` is only allowed as the sole key on the first record".into())));
         let e = parse_json_trace("{\"steps\": [{\"state\": {}, \"action\": 1}]}").err();
         assert_eq!(e, Some(E::Msg("trace JSON: step 0 `action` must be a string or null".into())));
+    }
+
+    /// A state value as deep as the JSON accepts is moved, not cloned, and dropped without recursion: the
+    /// trace is read in a constant stack (here a 256 KiB thread; the product runs on an 8 MiB one).
+    #[test]
+    fn deep_values_take_a_constant_stack() {
+        let run = || {
+            let arr = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+            let p = parse_json_trace(&format!("{{\"steps\": [{{\"state\": {{\"x\": {}}}}}]}}", arr(9994))).unwrap();
+            assert_eq!(p.steps[0].state.len(), 1);
+            drop(p);
+            let p = parse_jsonl_trace(&format!("{{\"state\": {{\"x\": {}}}}}\n", arr(9996))).unwrap();
+            assert_eq!(p.steps[0].state.len(), 1);
+        };
+        std::thread::Builder::new().stack_size(256 * 1024).spawn(run).unwrap().join().unwrap();
     }
 
     /// Codex review of #148: an empty key is a key (emptiness is decided on the collection).

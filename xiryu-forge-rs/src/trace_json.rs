@@ -140,6 +140,28 @@ pub enum PyVal {
     Dict(Vec<(String, PyVal)>),
 }
 
+/// Dropped without recursion: a value nests as deep as the JSON accepts (9,998 levels), and the derived drop
+/// glue would recurse once per level (about 190 bytes a level in release, more unoptimized), so the stack it
+/// needs would grow with the input. The children are moved to a heap worklist instead, so dropping takes a
+/// constant stack at any depth (the reader is iterative too, see `scan_value`).
+impl Drop for PyVal {
+    fn drop(&mut self) {
+        fn take_children(v: &mut PyVal, out: &mut Vec<PyVal>) {
+            match v {
+                PyVal::List(xs) => out.append(xs),
+                PyVal::Dict(ps) => out.extend(std::mem::take(ps).into_iter().map(|(_, x)| x)),
+                _ => {}
+            }
+        }
+        let mut work = Vec::new();
+        take_children(self, &mut work);
+        while let Some(mut v) = work.pop() {
+            take_children(&mut v, &mut work);
+            // `v` is dropped here with no children left, so this `drop` returns at once.
+        }
+    }
+}
+
 impl PyVal {
     /// `type(v).__name__`.
     pub fn type_name(&self) -> &'static str {
@@ -689,28 +711,40 @@ mod tests {
 
     #[test]
     fn nesting_limit_is_the_measured_one() {
-        let arr = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
-        let obj = |n: usize| format!("{}1{}", "{\"a\":".repeat(n), "}".repeat(n));
-        assert!(loads(&arr(9998)).is_ok());
-        assert_eq!(loads(&arr(9999)), Err(JsonError::Depth));
-        assert!(loads(&obj(9996)).is_ok());
-        assert_eq!(loads(&obj(9997)), Err(JsonError::Depth));
-        assert_eq!(loads(&arr(200_000)), Err(JsonError::Depth));
+        // On its own 256 KiB thread, in every build: reading and dropping a value at the accepted depth takes
+        // a constant stack (both are iterative), so this holds on the product's 8 MiB main thread a fortiori,
+        // and does not depend on the test harness's thread size (`RUST_MIN_STACK`). The recursive drop glue
+        // this replaces needed about 1.9 MiB (release) and 8.6 MiB (debug) at 9,998 levels.
+        let run = || {
+            let arr = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+            let obj = |n: usize| format!("{}1{}", "{\"a\":".repeat(n), "}".repeat(n));
+            assert!(loads(&arr(9998)).is_ok());
+            assert_eq!(loads(&arr(9999)), Err(JsonError::Depth));
+            assert!(loads(&obj(9996)).is_ok());
+            assert_eq!(loads(&obj(9997)), Err(JsonError::Depth));
+            assert_eq!(loads(&arr(200_000)), Err(JsonError::Depth));
+            let deep = format!("{{\"steps\": [{{\"state\": {{\"x\": {}}}}}]}}", arr(9994));
+            let v = loads(&deep).expect("accepted depth");
+            assert!(matches!(v, PyVal::Dict(_)));
+            drop(v);
+        };
+        std::thread::Builder::new().stack_size(256 * 1024).spawn(run).unwrap().join().unwrap();
     }
 
     #[test]
     fn surrogates_round_trip_in_messages() {
-        let PyVal::Str(s) = loads("\"\\ud800x\\udfff\"").unwrap() else { panic!() };
+        let str_of = |j: &str| match &loads(j).unwrap() {
+            PyVal::Str(s) => s.clone(),
+            _ => panic!(),
+        };
+        let s = str_of("\"\\ud800x\\udfff\"");
         assert_eq!(jrepr(&s), "'\\ud800x\\udfff'");
         assert_eq!(jprintable(&s), "\\u{d800}x\\u{dfff}");
-        let PyVal::Str(pair) = loads("\"\\ud83d\\ude00\"").unwrap() else { panic!() };
+        let pair = str_of("\"\\ud83d\\ude00\"");
         assert_eq!(pair, "\u{1f600}");
         // Codex review of #148: a lone surrogate, the real U+F0000 (escaped or raw) and the text `\U000f0000`
         // are four different strings, shown and ordered as Python shows and orders them.
-        let key = |j: &str| match loads(j).unwrap() {
-            PyVal::Str(s) => s,
-            _ => panic!(),
-        };
+        let key = str_of;
         let lone = key("\"\\ud800\"");
         let pair = key("\"\\udb80\\udc00\"");
         let raw = key("\"\u{f0000}\"");

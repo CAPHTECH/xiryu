@@ -27,6 +27,9 @@ pub struct AnnotationError {
     pub file: Option<String>,
     pub line: usize,
     pub message: String,
+    /// The `include`s nest deeper than [`MAX_INCLUDE_DEPTH`]: Python's `RecursionError`, which `trace
+    /// check` reports as a resource limit rather than as an annotation error.
+    pub recursion_limit: bool,
 }
 
 impl AnnotationError {
@@ -35,6 +38,16 @@ impl AnnotationError {
             file: file.map(str::to_owned),
             line,
             message: message.into(),
+            recursion_limit: false,
+        }
+    }
+
+    fn recursion_limit() -> Self {
+        Self {
+            file: None,
+            line: 0,
+            message: "maximum recursion depth exceeded".into(),
+            recursion_limit: true,
         }
     }
 }
@@ -849,6 +862,21 @@ struct IncludeState {
     root_base: Option<PathBuf>,
     active: Vec<PathBuf>,
     seen_done: HashSet<PathBuf>,
+    /// Nesting of the `include` being walked (0: the root file).
+    depth: usize,
+}
+
+/// How deep `include`s may nest while annotations are read. The Python reader recursed once per level and
+/// ended in `RecursionError` from 981 levels on (measured with xiryu.py at 9a4743a and its default recursion
+/// limit of 1000); the walk here fails the same way there, so its stack use is bounded too.
+pub const MAX_INCLUDE_DEPTH: usize = 980;
+
+/// An `include` the walk enters next: the resolved target, its text and how it is shown.
+struct IncludeReq {
+    target: PathBuf,
+    text: String,
+    disp: String,
+    parent: Option<PathBuf>,
 }
 
 impl IncludeState {
@@ -862,7 +890,25 @@ impl IncludeState {
             root_base,
             active,
             seen_done: HashSet::new(),
+            depth: 0,
         }
+    }
+
+    fn enter(&mut self, req: &IncludeReq) -> AResult<()> {
+        if self.depth >= MAX_INCLUDE_DEPTH {
+            return Err(AnnotationError::recursion_limit());
+        }
+        self.depth += 1;
+        self.active.push(req.target.clone());
+        Ok(())
+    }
+
+    fn leave(&mut self, target: PathBuf, res: AResult<()>) -> AResult<()> {
+        self.depth -= 1;
+        self.active.pop();
+        res?;
+        self.seen_done.insert(target);
+        Ok(())
     }
 }
 
@@ -942,7 +988,34 @@ fn xry_walk(
 ) -> AResult<()> {
     let mut pending: Vec<(usize, String)> = Vec::new();
     for (i, raw) in file_lines(text, cur_file)?.iter().enumerate() {
-        let line_no = i + 1;
+        let Some(req) = xry_line(i + 1, raw, cur_dir, cur_file, ctx, inc, counters, out, &mut pending)? else {
+            continue;
+        };
+        inc.enter(&req)?;
+        let res = xry_walk(&req.text, req.parent.as_deref(), Some(&req.disp), ctx, inc, counters, out);
+        inc.leave(req.target, res)?;
+    }
+    if let Some(&(first, _)) = pending.first() {
+        return Err(AnnotationError::new(cur_file, first, "orphan `#:` annotation block at end of file"));
+    }
+    Ok(())
+}
+
+/// One line of an `.xry` file for [`xry_walk`]: an `include` to enter next, or `None`. Kept out of the
+/// walk's frame (`inline(never)`), so a nested `include` holds only the walk's small frame.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn xry_line(
+    line_no: usize,
+    raw: &str,
+    cur_dir: Option<&Path>,
+    cur_file: Option<&str>,
+    ctx: &XryCtx<'_>,
+    inc: &mut IncludeState,
+    counters: &mut HashMap<&'static str, usize>,
+    out: &mut SpecAnnotations,
+    pending: &mut Vec<(usize, String)>,
+) -> AResult<Option<IncludeReq>> {
         let stripped = raw.trim_start_matches(py_isspace);
         if let Some(body) = stripped.strip_prefix("#:") {
             let body = py_strip(body);
@@ -950,10 +1023,10 @@ fn xry_walk(
                 return Err(AnnotationError::new(cur_file, line_no, "empty `#:` annotation line"));
             }
             pending.push((line_no, body.to_owned()));
-            continue;
+            return Ok(None);
         }
         if stripped.starts_with('#') {
-            continue;
+            return Ok(None);
         }
         if stripped.is_empty() {
             if let Some(&(first, _)) = pending.first() {
@@ -963,7 +1036,7 @@ fn xry_walk(
                     "orphan `#:` annotation block (followed by blank line)",
                 ));
             }
-            continue;
+            return Ok(None);
         }
         check_trailing_annotation(raw, cur_file, line_no)?;
         let code = py_strip(strip_line_comment(raw));
@@ -982,17 +1055,12 @@ fn xry_walk(
             };
             let target = py_resolve(&cd.join(arg));
             if inc.active.contains(&target) || inc.seen_done.contains(&target) {
-                continue;
+                return Ok(None);
             }
-            let inc_text = read_include(&target, cur_file, line_no)?;
+            let text = read_include(&target, cur_file, line_no)?;
             let disp = display_path(&target, inc.root_base.as_deref());
             let parent = target.parent().map(Path::to_path_buf);
-            inc.active.push(target.clone());
-            let res = xry_walk(&inc_text, parent.as_deref(), Some(&disp), ctx, inc, counters, out);
-            inc.active.pop();
-            res?;
-            inc.seen_done.insert(target);
-            continue;
+            return Ok(Some(IncludeReq { target, text, disp, parent }));
         }
         let Some(target_kind) = xry_annotatable(head) else {
             if let Some(&(first, _)) = pending.first() {
@@ -1002,7 +1070,7 @@ fn xry_walk(
                     format!("orphan `#:` annotation block (`{head}` cannot be annotated)"),
                 ));
             }
-            continue;
+            return Ok(None);
         };
         let after = py_strip(&code[head.len()..]);
         let mut target_name: Option<String> = None;
@@ -1042,7 +1110,7 @@ fn xry_walk(
             _ => {}
         }
         if pending.is_empty() {
-            continue;
+            return Ok(None);
         }
         let b = parse_block(&pending, cur_dir, inc.root_base.as_deref(), cur_file)?;
         pending.clear();
@@ -1109,12 +1177,9 @@ fn xry_walk(
         if let Some(id) = b.id {
             out.by_id.insert(id, ann);
         }
-    }
-    if let Some(&(first, _)) = pending.first() {
-        return Err(AnnotationError::new(cur_file, first, "orphan `#:` annotation block at end of file"));
-    }
-    Ok(())
+        Ok(None)
 }
+
 
 // ------------------------------------------------------------------ declarative `.dsl`
 
@@ -1310,10 +1375,33 @@ fn dsl_walk(w: &mut DslWalk<'_>, text: &str, cur_dir: Option<&Path>, cur_file: O
     let mut pending: Vec<(usize, String)> = Vec::new();
     let mut in_pool = false;
     for (i, raw) in file_lines(text, cur_file)?.iter().enumerate() {
-        let line_no = i + 1;
+        let Some(req) = dsl_line(w, i + 1, raw, cur_dir, cur_file, &mut pending, &mut in_pool)? else {
+            continue;
+        };
+        w.inc.enter(&req)?;
+        let res = dsl_walk(w, &req.text, req.parent.as_deref(), Some(&req.disp));
+        w.inc.leave(req.target, res)?;
+    }
+    if let Some(&(first, _)) = pending.first() {
+        return Err(AnnotationError::new(cur_file, first, "orphan `#:` annotation block at end of file"));
+    }
+    Ok(())
+}
+
+/// One line of a `.dsl` file for [`dsl_walk`] (see [`xry_line`]).
+#[inline(never)]
+fn dsl_line(
+    w: &mut DslWalk<'_>,
+    line_no: usize,
+    raw: &str,
+    cur_dir: Option<&Path>,
+    cur_file: Option<&str>,
+    pending: &mut Vec<(usize, String)>,
+    in_pool: &mut bool,
+) -> AResult<Option<IncludeReq>> {
         let stripped = raw.trim_start_matches(py_isspace);
         if let Some(body) = stripped.strip_prefix("#:") {
-            if in_pool {
+            if *in_pool {
                 return Err(AnnotationError::new(
                     cur_file,
                     line_no,
@@ -1325,13 +1413,13 @@ fn dsl_walk(w: &mut DslWalk<'_>, text: &str, cur_dir: Option<&Path>, cur_file: O
                 return Err(AnnotationError::new(cur_file, line_no, "empty `#:` annotation line"));
             }
             pending.push((line_no, body.to_owned()));
-            continue;
+            return Ok(None);
         }
         if stripped.starts_with('#') {
-            continue;
+            return Ok(None);
         }
         if stripped.is_empty() {
-            if !in_pool {
+            if !*in_pool {
                 if let Some(&(first, _)) = pending.first() {
                     return Err(AnnotationError::new(
                         cur_file,
@@ -1340,15 +1428,15 @@ fn dsl_walk(w: &mut DslWalk<'_>, text: &str, cur_dir: Option<&Path>, cur_file: O
                     ));
                 }
             }
-            continue;
+            return Ok(None);
         }
         check_trailing_annotation(raw, cur_file, line_no)?;
         let code = py_strip(strip_line_comment(raw));
-        if in_pool {
+        if *in_pool {
             if code.contains('}') {
-                in_pool = false;
+                *in_pool = false;
             }
-            continue;
+            return Ok(None);
         }
         let head = first_word(code);
         let rest = py_strip(&code[head.len()..]);
@@ -1365,17 +1453,12 @@ fn dsl_walk(w: &mut DslWalk<'_>, text: &str, cur_dir: Option<&Path>, cur_file: O
             };
             let target = py_resolve(&cd.join(rest));
             if w.inc.active.contains(&target) || w.inc.seen_done.contains(&target) {
-                continue;
+                return Ok(None);
             }
-            let inc_text = read_include(&target, cur_file, line_no)?;
+            let text = read_include(&target, cur_file, line_no)?;
             let disp = display_path(&target, w.inc.root_base.as_deref());
             let parent = target.parent().map(Path::to_path_buf);
-            w.inc.active.push(target.clone());
-            let res = dsl_walk(w, &inc_text, parent.as_deref(), Some(&disp));
-            w.inc.active.pop();
-            res?;
-            w.inc.seen_done.insert(target);
-            continue;
+            return Ok(Some(IncludeReq { target, text, disp, parent }));
         }
         let canon = w.schema.surface_to_canonical.get(head).map(String::as_str);
         if canon.is_none() {
@@ -1405,11 +1488,11 @@ fn dsl_walk(w: &mut DslWalk<'_>, text: &str, cur_dir: Option<&Path>, cur_file: O
                 if let Some(g) = group {
                     w.macro_props.push((g, entry_idx));
                 }
-                continue;
+                return Ok(None);
             }
         }
         if canon == Some("pool") && !code.contains('}') {
-            in_pool = true;
+            *in_pool = true;
         }
         let Some(target_kind) = canon.and_then(dsl_annotatable) else {
             if let Some(&(first, _)) = pending.first() {
@@ -1419,7 +1502,7 @@ fn dsl_walk(w: &mut DslWalk<'_>, text: &str, cur_dir: Option<&Path>, cur_file: O
                     format!("orphan `#:` annotation block (`{head}` cannot be annotated)"),
                 ));
             }
-            continue;
+            return Ok(None);
         };
         let canon = canon.unwrap_or_default();
         let mut target_name: Option<String> = None;
@@ -1480,7 +1563,7 @@ fn dsl_walk(w: &mut DslWalk<'_>, text: &str, cur_dir: Option<&Path>, cur_file: O
             _ => {}
         }
         if pending.is_empty() {
-            continue;
+            return Ok(None);
         }
         let block = parse_block(&pending, cur_dir, w.inc.root_base.as_deref(), cur_file)?;
         pending.clear();
@@ -1496,12 +1579,9 @@ fn dsl_walk(w: &mut DslWalk<'_>, text: &str, cur_dir: Option<&Path>, cur_file: O
             allow_values,
             block,
         });
-    }
-    if let Some(&(first, _)) = pending.first() {
-        return Err(AnnotationError::new(cur_file, first, "orphan `#:` annotation block at end of file"));
-    }
-    Ok(())
+        Ok(None)
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -1548,6 +1628,33 @@ mod tests {
 
     fn read(text: &str, base: Option<&Path>, name: Option<&str>) -> AResult<SpecAnnotations> {
         read_xry_annotations(text, base, name, &parse(text, base, name))
+    }
+
+    /// `include`s nest at most [`MAX_INCLUDE_DEPTH`] levels, as deep as the Python reader went before its
+    /// `RecursionError`; the walk keeps only a small frame per level. On an 8 MiB thread (the product's main
+    /// thread), whatever stack the test harness gives its threads.
+    #[test]
+    fn include_depth_is_bounded() {
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(|| {
+                for (n, ok) in [(MAX_INCLUDE_DEPTH, true), (MAX_INCLUDE_DEPTH + 1, false)] {
+                    let t = TmpDir::new();
+                    for i in 0..n {
+                        t.write(&format!("f{i}.xry"), &if i + 1 < n { format!("include f{}.xry\n", i + 1) } else { "var y\n".into() });
+                    }
+                    let main = "mode bmc\nsteps 1\nvar x\ninclude f0.xry\n#: id: P1\nforbid x\n";
+                    let res = read(main, Some(&t.0), Some("main.xry"));
+                    match (ok, res) {
+                        (true, Ok(a)) => assert!(a.by_id.contains_key("P1")),
+                        (false, Err(e)) => assert!(e.recursion_limit, "{e:?}"),
+                        (_, other) => panic!("{n} levels: {other:?}"),
+                    }
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     fn s(v: &[&str]) -> Vec<String> {

@@ -800,6 +800,11 @@ pub fn check_trace(
             }
             Ok(report)
         }
+        // Python's reader recursed once per `include` level and failed with `RecursionError` past the
+        // limit, which `run_fail_closed` reports as a resource limit (exit 2, no verdict).
+        Err(E::Annotation(a)) if a.recursion_limit => {
+            Err(TraceError::Error("trace check: resource limit (RecursionError); no verdict".into()))
+        }
         Err(E::Annotation(a)) => Err(TraceError::Annotation(a)),
         Err(E::InternalName(m) | E::Fail(m)) => Err(TraceError::Error(m)),
         Err(E::Msg(m)) if publicize => Err(TraceError::Error(publicize_text(&m, &spec.public_names))),

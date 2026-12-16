@@ -1252,5 +1252,43 @@ class OutputFailureTest(unittest.TestCase):
                     os.close(fd)
 
 
+class StackDepthTest(unittest.TestCase):
+    """The native binary at the accepted nesting limits and one past them, on the stack it really runs on
+    (its main thread: 8 MiB on Linux and macOS, `/STACK:8388608` on Windows). Expected values: xiryu.py at
+    9a4743a. A stack overflow would abort (no exit 2), which no handler in the binary can turn into an error."""
+
+    def test_trace_json_at_and_past_the_depth_limit(self):
+        spec = "mode bmc\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid x\n"
+        for depth, fmt, want in (
+            (9994, "json", "[xiryu] ERROR: step 0 variable 'x': expected bool, got list\n"),
+            (9995, "json", "[xiryu] ERROR: trace JSON: JSON nesting depth exceeded\n"),
+            (9996, "jsonl", "[xiryu] ERROR: step 0 variable 'x': expected bool, got list\n"),
+            (9997, "jsonl", "[xiryu] ERROR: trace JSONL line 1: JSON nesting depth exceeded\n"),
+        ):
+            value = "[" * depth + "]" * depth
+            if fmt == "json":
+                trace, extra = '{"steps":[{"state":{"x":' + value + "}}]}", ()
+            else:
+                trace, extra = '{"state":{"x":' + value + "}}\n", ("--jsonl",)
+            with self.subTest(depth=depth, fmt=fmt):
+                proc = _run_trace_cli(spec, trace, *extra)
+                self.assertEqual((proc.returncode, proc.stdout, proc.stderr.decode("utf-8")), (2, b"", want))
+
+    def test_include_chain_at_and_past_the_annotation_reader_limit(self):
+        for n, rc, err in ((980, 0, ""), (981, 2, "[xiryu] ERROR: trace check: resource limit (RecursionError); no verdict\n")):
+            with self.subTest(levels=n), tempfile.TemporaryDirectory() as tmp:
+                d = Path(tmp)
+                for i in range(n):
+                    (d / f"f{i}.xry").write_text(f"include f{i + 1}.xry\n" if i + 1 < n else "var y\n", encoding="utf-8")
+                (d / "main.xry").write_text("mode bmc\nsteps 1\nvar x\ninclude f0.xry\ninit not x\ntrans not next.x\nforbid x\n",
+                                            encoding="utf-8")
+                (d / "t.json").write_text('{"steps":[{"state":{"x":false,"y":false}}]}', encoding="utf-8")
+                proc = subprocess.run([str(native_xiryu()), "trace", "check", "main.xry", "t.json"], cwd=d,
+                                      capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+                self.assertEqual((proc.returncode, proc.stderr.decode("utf-8")), (rc, err))
+                if rc == 0:
+                    self.assertIn(b"[trace] Result: CONFORMS", proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
