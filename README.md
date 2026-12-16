@@ -537,12 +537,15 @@ CI enforces the kernel line budgets in [tests/test_tcb_budget.py](tests/test_tcb
 1. **Architecture Self-Check:** `python3 xiryu.py check examples/self_verify/xiryu_arch.xry` (VERIFIED UP TO 2 STEPS; an abstract model of the trust chain, and `meta` on it catches every `rule`/`trans` line)
 2. **Bounded checks of the RUP core (Kani):** `cd xiryu-kernel && cargo kani`
    (tested with Kani 0.68.0 / CBMC 6.11.0; install with `cargo install --locked kani-verifier && cargo kani setup`).
-   Three harnesses check only `is_rup` (the unit-propagation check of one proof step), at small bounds:
+   Two watched literals select active clauses. A fresh RUP check on the selected clauses decides acceptance.
+   Four harnesses exercise that check at small bounds. Watch selection is covered by differential tests
+   (see [model gaps](xiryu-proof/MODEL_GAP.md)).
    * `prove_is_rup_safety_and_bounded_soundness`: 3 variables, 2 clauses of 2 literals, a 2-literal target;
      if `is_rup` accepts, the target holds in every assignment that satisfies the clauses.
    * `prove_is_rup_sound_3v_3c_2l`: the same property for 3 variables, 3 clauses of up to 2 literals and a target of up to 2 literals.
    * `prove_is_rup_no_panic_arbitrary_literals`: arbitrary `i32` literals (including 0 and `i32::MIN`) with 3 variables;
      no panic or out-of-bounds access, and a target with an out-of-range literal is never accepted.
+   * `prove_is_rup_reset`: two successive checks on a three-literal clause with one symbolic literal in the first target.
 
    Nine further harnesses (`kani_proofs` in `xiryu-kernel/src/bin/xiryu-tt.rs`) check small, mostly local properties of
    `xiryu-tt`: the fresh-name counter never wraps (on overflow the run stops with exit 2, an error with no verdict); `Type u` infers
@@ -569,12 +572,12 @@ CI enforces the kernel line budgets in [tests/test_tcb_budget.py](tests/test_tcb
    (the add/delete loop), the CNF/DRAT parsers, `main`, or `infer`/`check`/`def_eq` of `xiryu-tt` beyond the cases
    above; those are covered by tests only (`cargo test`).
    Memory: plain `cargo kani` runs the harnesses one at a time; keep it that way (do not pass `-j`). Running them in
-   parallel used up to about 82 GB of RAM; a sequential run of all 12 harnesses took about 14 minutes under a 25 GB
+   parallel used up to about 82 GB of RAM; a sequential run of the previous 12 harnesses took about 14 minutes under a 25 GB
    virtual-memory limit.
 3. **Mathematical Soundness Proof (Lean 4, zero `sorry`):** `cd xiryu-proof && lean XiryuSoundness.lean`
    (the toolchain is pinned in `xiryu-proof/lean-toolchain` to `leanprover/lean4:v4.36.0`; with elan, run it from that directory so the pin applies).
    It proves soundness of the abstract DRAT/RUP checker (a valid proof implies the CNF is UNSAT) and of a Lean model of the
-   implementation-level algorithm. It does not cover the CNF/DRAT parsers or the `.xry` compiler, and the link between the Lean
+   original full-sweep algorithm. It also proves that RUP on any selection of active clauses implies RUP on the full database. It does not cover the CNF/DRAT parsers or the `.xry` compiler, and the link between the Lean
    model and the Rust code is informal (see [`xiryu-proof/MODEL_GAP.md`](xiryu-proof/MODEL_GAP.md)).
 4. **Dependent-type checker `xiryu-tt` (Lean 4, zero `sorry`):** `cd xiryu-proof && lean XiryuTTSoundness.lean`
    (same toolchain pin). For a de Bruijn model of the type theory (`Type u`, `Pi`, `Lam`, `App`, `Nat`, `Zero`, `Succ`,

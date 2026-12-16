@@ -432,12 +432,14 @@ CI で [tests/test_tcb_budget.py](tests/test_tcb_budget.py) を実行し、カ�
 1. **アーキテクチャの自己検証:** `python3 xiryu.py check examples/self_verify/xiryu_arch.xry`（VERIFIED UP TO 2 STEPS。信頼の連鎖を抽象化したモデルで、`meta` はすべての `rule`/`trans` 行の欠損を検出する）
 2. **RUP 検査の中核の有界検査（Kani）:** `cd xiryu-kernel && cargo kani`
    （Kani 0.68.0 / CBMC 6.11.0 で実行。導入は `cargo install --locked kani-verifier && cargo kani setup`）。
-   3つのハーネスが検査するのは `is_rup`（証明の1ステップを単位伝播で確かめる関数）だけで、範囲も小さく限っています。
+   監視リテラルを使って有効な節を選び、変数の割当を初期化してから、選んだ節だけで矛盾を導けるか検査します。
+   この RUP 検査を4つのハーネスで調べます。節の選択は差分テストで確認します（[検証範囲](xiryu-proof/MODEL_GAP.md)）。
    * `prove_is_rup_safety_and_bounded_soundness`: 変数3個、2リテラルの節2個、2リテラルの目標節。
      `is_rup` が受理したら、節をすべて満たすどの割り当てでも目標節が成り立つ。
    * `prove_is_rup_sound_3v_3c_2l`: 同じ性質を、変数3個、2リテラル以下の節3個、2リテラル以下の目標節で確かめる。
    * `prove_is_rup_no_panic_arbitrary_literals`: 変数3個で、リテラルは任意の `i32`（0 と `i32::MIN` を含む）。
      パニックや範囲外アクセスが起きず、範囲外のリテラルを含む目標節は受理されない。
+   * `prove_is_rup_reset`: 3リテラルの節に対して2回続けて検査し、前回の割当が次の判定に影響しないことを確かめる。
 
    さらに9つのハーネス（`xiryu-kernel/src/bin/xiryu-tt.rs` の `kani_proofs`）が、`xiryu-tt` の小さな、主に局所的な性質を
    検査します。新しい名前を作るカウンタは桁あふれしない（あふれそうになったら終了コード2、つまり判定なしのエラーで止まる）。記号的な `u`
@@ -463,11 +465,11 @@ CI で [tests/test_tcb_budget.py](tests/test_tcb_budget.py) を実行し、カ�
    CNF/DRAT のパーサ、`main`、上記以外の `xiryu-tt` の `infer`/`check`/`def_eq` は**対象外**で、これらはテスト
    （`cargo test`）だけで確かめています。
    メモリ: 何も付けない `cargo kani` はハーネスを1つずつ実行します。そのまま使ってください（`-j` を付けない）。
-   並列に実行したときは最大で約82 GBのメモリを使いました。12個すべてを1つずつ実行すると、仮想メモリ25 GBの制限の下で約14分でした。
+   並列に実行したときは最大で約82 GBのメモリを使いました。旧版の12個を1つずつ実行すると、仮想メモリ25 GBの制限の下で約14分でした。
 3. **健全性の数学的証明（Lean 4 / sorry なし）:** `cd xiryu-proof && lean XiryuSoundness.lean`
    （ツールチェーンは `xiryu-proof/lean-toolchain` で `leanprover/lean4:v4.36.0` に固定。elan を使う場合は、固定が効くようにこのディレクトリで実行する）。
-   証明しているのは、抽象的な DRAT/RUP チェッカの健全性（正しい証明があれば CNF は UNSAT）と、実装レベルのアルゴリズムを
-   Lean で書いたモデルの健全性です。CNF/DRAT のパーサと `.xry` コンパイラは対象外で、Lean のモデルと Rust のコードの対応は
+   証明しているのは、抽象的な DRAT/RUP チェッカの健全性（正しい証明があれば CNF は UNSAT）と、従来の全節走査モデルの健全性です。
+   有効な節の一部で RUP が成立すれば、節全体でも成立することも証明しています。CNF/DRAT のパーサと `.xry` コンパイラは対象外で、Lean のモデルと Rust のコードの対応は
    形式化されていません（[`xiryu-proof/MODEL_GAP.md`](xiryu-proof/MODEL_GAP.md) を参照）。
 4. **依存型チェッカ `xiryu-tt`（Lean 4 / sorry なし）:** `cd xiryu-proof && lean XiryuTTSoundness.lean`
    （ツールチェーンの固定は同じ）。型理論（`Type u`、`Pi`、`Lam`、`App`、`Nat`、`Zero`、`Succ`、`NatRec`、`Eq`、`Refl`、

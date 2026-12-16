@@ -1,317 +1,316 @@
-use std::env;
-use std::fs;
-use std::io::{self, Read};
-use std::process;
-
+use std::{collections::HashMap, env, fs, io::{self, BufRead, Read}, process};
 type Lit = i32;
 type Clause = Vec<Lit>;
 
-/// Canonical decimal digits: `0`, or a nonzero digit followed by digits (no sign, no
-/// leading zero).
-fn is_canonical_digits(s: &str) -> bool {
-    match s.as_bytes() {
-        [b'0'] => true,
-        [b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
-        _ => false,
-    }
+fn digits(s: &str) -> bool {
+    s == "0" || (!s.is_empty() && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit()))
 }
-
-/// Parse one DIMACS literal, canonical spelling only: exactly `0` (the terminator), or
-/// `-?[1-9][0-9]*`. `-0`, `+0`, `00`, `+1`, `01`, `-01` are rejected, so the terminator is a
-/// token, not any text that happens to denote zero. `i32::MIN` is rejected: its variable
-/// (2^31) has no positive literal in `i32`, and negating it overflows.
-fn parse_lit(tok: &str) -> Option<Lit> {
-    let digits = tok.strip_prefix('-').unwrap_or(tok);
-    if !is_canonical_digits(digits) || tok == "-0" {
-        return None;
-    }
-    tok.parse::<Lit>().ok().filter(|&l| l != Lit::MIN)
+fn literal(s: &str) -> Option<Lit> {
+    if s == "-0" || !digits(s.strip_prefix('-').unwrap_or(s)) { return None; }
+    s.parse().ok().filter(|&l| l != Lit::MIN)
 }
-
-/// A header count: canonical non-negative decimal.
-fn parse_count(tok: &str) -> Option<usize> {
-    if !is_canonical_digits(tok) {
-        return None;
-    }
-    tok.parse().ok()
-}
-
-#[derive(Debug)]
-enum ProofStep {
-    Add(Clause),
-    Delete(Clause),
-}
-
-fn parse_cnf(content: &str) -> Result<(usize, Vec<Clause>), String> {
-    let mut num_vars = 0;
-    let mut clauses = Vec::new();
-    let mut current = Vec::new();
-    let mut header_clauses: Option<usize> = None;
-
-    for line in content.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('c') {
-            continue;
-        }
-        if line.split_whitespace().next() == Some("p") {
-            // A header is any line whose first token is `p`; it must then be exactly
-            // `p cnf <nvars> <nclauses>` (any whitespace between the four tokens).
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() != 4 || parts[1] != "cnf" {
-                return Err("Invalid DIMACS header".into());
-            }
-            if header_clauses.is_some() {
-                return Err("Duplicate DIMACS header".into());
-            }
-            num_vars = parse_count(parts[2]).ok_or("Invalid var count")?;
-            header_clauses = Some(parse_count(parts[3]).ok_or("Invalid clause count")?);
-            continue;
-        }
-        for tok in line.split_whitespace() {
-            let lit: Lit = parse_lit(tok).ok_or_else(|| format!("Invalid literal: {}", tok))?;
-            if lit == 0 {
-                clauses.push(std::mem::take(&mut current));
-            } else {
-                let var = lit.unsigned_abs() as usize;
-                if var > num_vars {
-                    num_vars = var;
-                }
-                current.push(lit);
-            }
-        }
-    }
-    if !current.is_empty() {
-        // A clause must be terminated by 0. Accepting an unterminated (e.g. truncated) last
-        // clause would certify a *stronger* formula than the one written.
-        return Err("Last clause is not terminated by 0".into());
-    }
-    if let Some(n) = header_clauses {
-        // A file contradicting its own header (e.g. a stray "0" line = an extra empty clause)
-        // is malformed; it must not be certified as some other formula.
-        if clauses.len() != n {
-            return Err(format!("Clause count mismatch: header says {}, found {}", n, clauses.len()));
-        }
-    }
-    Ok((num_vars, clauses))
-}
-
-/// Text DRAT, one strict grammar: every non-empty, non-comment line is `[d] lit* 0`, i.e. an
-/// optional `d`, then literals, then exactly one terminating `0` as the last token. Every token
-/// after the optional `d` goes through `parse_lit`. A line without its `0` (e.g. a truncated
-/// certificate) or with anything after the `0` is a parse error, never a proof step.
-fn parse_drat(content: &str) -> Result<Vec<ProofStep>, String> {
-    let mut steps = Vec::new();
-    for (lineno, line) in content.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('c') {
-            continue;
-        }
+fn parse_cnf(text: &str) -> Result<(usize, Vec<Clause>), String> {
+    let (mut n, mut count) = (0, None);
+    let (mut clauses, mut c) = (vec![], vec![]);
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('c') { continue; }
         let mut tokens = line.split_whitespace().peekable();
-        let is_delete = tokens.peek() == Some(&"d");
-        if is_delete {
-            tokens.next();
+        if tokens.peek() == Some(&"p") {
+            let fields = tokens.collect::<Vec<_>>();
+            let ["p", "cnf", vars, size] = fields[..] else { return Err("Invalid DIMACS header".into()) };
+            if count.is_some() { return Err("Duplicate DIMACS header".into()); }
+            let number = |s: &str| s.parse::<usize>().ok().filter(|_| digits(s));
+            n = number(vars).ok_or("Invalid var count")?;
+            count = Some(number(size).ok_or("Invalid clause count")?);
+            continue;
         }
-        let mut clause = Vec::new();
-        let mut terminated = false;
-        for (i, tok) in tokens.enumerate() {
-            let what = if i == 0 && !is_delete { "token" } else { "literal" };
-            let lit: Lit = parse_lit(tok).ok_or_else(|| format!("Invalid proof {}: {}", what, tok))?;
-            if terminated {
-                return Err(format!("Line {}: token after terminating 0: {}", lineno + 1, tok));
-            }
-            if lit == 0 {
-                terminated = true;
+        for tok in tokens {
+            let l = literal(tok).ok_or_else(|| format!("Invalid literal: {tok}"))?;
+            if l == 0 {
+                clauses.push(std::mem::take(&mut c));
             } else {
-                clause.push(lit);
+                n = n.max(l.unsigned_abs() as usize);
+                c.push(l);
             }
-        }
-        if !terminated {
-            return Err(format!("Line {}: proof line is not terminated by 0", lineno + 1));
-        }
-
-        if is_delete {
-            steps.push(ProofStep::Delete(clause));
-        } else {
-            steps.push(ProofStep::Add(clause));
         }
     }
-    Ok(steps)
+    if !c.is_empty() { return Err("Last clause is not terminated by 0".into()); }
+    if let Some(m) = count.filter(|&m| m != clauses.len()) {
+        return Err(format!("Clause count mismatch: header says {m}, found {}", clauses.len()));
+    }
+    Ok((n, clauses))
 }
 
-/// Reverse Unit Propagation (RUP) check.
-fn is_rup(num_vars: usize, clauses: &[Clause], target: &[Lit]) -> bool {
-    let mut assign = vec![0i8; num_vars + 1];
+// Text DRAT: [d] lit* 0, exactly one terminator at end of line.
+fn parse_step(line: &str, row: usize) -> Result<(bool, Clause), String> {
+    let mut tokens = line.split_whitespace().peekable();
+    let delete = tokens.next_if_eq(&"d").is_some();
+    let mut c = vec![];
+    let mut end = false;
+    for (i, tok) in tokens.enumerate() {
+        let what = if i == 0 && !delete { "token" } else { "literal" };
+        let l = literal(tok).ok_or_else(|| format!("Invalid proof {what}: {tok}"))?;
+        if end { return Err(format!("Line {row}: token after terminating 0: {tok}")); }
+        end = l == 0;
+        if !end { c.push(l); }
+    }
+    if !end { return Err(format!("Line {row}: proof line is not terminated by 0")); }
+    Ok((delete, c))
+}
 
-    // Outcome of assigning a literal. Out-of-range is kept distinct from a conflict so that
-    // a malformed literal can never be mistaken for a derived conflict (i.e. "accept").
-    enum Assigned { Ok, Conflict, OutOfRange }
-    let assign_lit = |assign: &mut [i8], lit: Lit| -> Assigned {
-        let var = lit.unsigned_abs() as usize;
-        if var == 0 || var >= assign.len() {
-            return Assigned::OutOfRange;
-        }
-        let val = if lit > 0 { 1 } else { -1 };
-        if assign[var] == -val {
-            return Assigned::Conflict;
-        }
-        assign[var] = val;
-        Assigned::Ok
-    };
-
-    // Validate the whole target before any shortcut: a complementary pair (tautology) or any
-    // later conflict must not let an out-of-range literal further on go unseen.
-    if target.iter().any(|&lit| {
-        let var = lit.unsigned_abs() as usize;
-        var == 0 || var >= assign.len()
-    }) {
+// A proposed derivation can only select active clauses. Recheck each implication
+// from the negated target independently of watch positions and previous RUPs.
+fn is_rup(values: &mut [i8], clauses: &[&[Lit]], target: &[Lit]) -> bool {
+    values.fill(0);
+    if target.iter().any(|l| *l == 0 || l.unsigned_abs() as usize >= values.len()) {
         return false;
     }
-    for &lit in target {
-        match assign_lit(&mut assign, -lit) {
-            Assigned::Ok => {}
-            Assigned::Conflict => return true,
-            Assigned::OutOfRange => return false,
-        }
+    for &l in target {
+        let v = &mut values[l.unsigned_abs() as usize];
+        if *v == l.signum() as i8 { return true; }
+        *v = -l.signum() as i8;
     }
-
     loop {
-        let mut propagated = false;
-        for clause in clauses {
-            let mut unassigned_lit = None;
-            let mut unassigned_count = 0;
-            let mut satisfied = false;
-
-            for &lit in clause {
-                let var = lit.unsigned_abs() as usize;
-                if var == 0 || var >= assign.len() {
-                    return false;
-                }
-                let val = if lit > 0 { 1 } else { -1 };
-                if assign[var] == val {
-                    satisfied = true;
-                    break;
-                } else if assign[var] == 0 {
-                    unassigned_count += 1;
-                    unassigned_lit = Some(lit);
+        let mut progress = false;
+        'scan: for &c in clauses {
+            let mut unit = None;
+            for &l in c {
+                let i = l.unsigned_abs() as usize;
+                if i == 0 || i >= values.len() { return false; }
+                match values[i] * l.signum() as i8 {
+                    1 => continue 'scan,
+                    0 => unit = Some(if unit.is_none() { l } else { 0 }),
+                    _ => {}
                 }
             }
+            match unit {
+                None => return true,
+                Some(0) => {}
+                Some(l) => {
+                    values[l.unsigned_abs() as usize] = l.signum() as i8;
+                    progress = true;
+                }
+            }
+        }
+        if !progress { return false; }
+    }
+}
+#[derive(Default)]
+struct Database {
+    clauses: Vec<Clause>,
+    // Each watch stores a clause offset and its slot in the literal's list.
+    // Bucket zero holds unit clauses. Keep literal order for exact deletion.
+    links: Vec<[(usize, usize); 2]>,
+    lists: Vec<Vec<(usize, usize)>>,
+    values: Vec<i8>,
+    trail: Vec<Lit>,
+    reasons: Vec<usize>,
+}
 
-            if satisfied {
+fn key(l: Lit) -> usize { 2 * l.unsigned_abs() as usize + usize::from(l < 0) }
+
+impl Database {
+    fn link(&mut self, id: usize, side: usize, pos: usize) {
+        let c = &self.clauses[id];
+        let list = &mut self.lists[if c.len() == 1 { 0 } else { key(c[pos]) }];
+        self.links[id][side] = (pos, list.len());
+        list.push((id, side));
+    }
+    fn unlink(&mut self, k: usize, slot: usize) {
+        let list = &mut self.lists[k];
+        list.swap_remove(slot);
+        if let Some(&(id, side)) = list.get(slot) {
+            self.links[id][side].1 = slot;
+        }
+    }
+    fn add(&mut self, c: Clause) {
+        let id = self.clauses.len();
+        let size = if c.len() == 1 { 1 } else { c.iter().map(|&l| key(l) + 1).max().unwrap() };
+        if self.lists.len() < size { self.lists.resize_with(size, Vec::new); }
+        self.links.push([(0, 0); 2]);
+        self.clauses.push(c);
+        for side in 0..self.clauses[id].len().min(2) { self.link(id, side, side); }
+    }
+    fn delete(&mut self, c: &[Lit]) {
+        let Some(id) = self.clauses.iter().position(|x| x == c) else { return };
+        for side in 0..c.len().min(2) {
+            let (pos, slot) = self.links[id][side];
+            self.unlink(if c.len() == 1 { 0 } else { key(c[pos]) }, slot);
+        }
+        self.clauses.swap_remove(id);
+        self.links.swap_remove(id);
+        if let Some(moved) = self.clauses.get(id) {
+            for &(pos, slot) in &self.links[id][..moved.len().min(2)] {
+                self.lists[if moved.len() == 1 { 0 } else { key(moved[pos]) }][slot].0 = id;
+            }
+        }
+    }
+    fn enqueue(&mut self, l: Lit) -> bool {
+        let v = &mut self.values[l.unsigned_abs() as usize];
+        if *v == 0 {
+            *v = l.signum() as i8;
+            self.trail.push(l);
+        }
+        *v == l.signum() as i8
+    }
+    fn propose(&mut self, target: &[Lit]) {
+        self.values.fill(0);
+        self.reasons.clear();
+        self.trail.clear();
+        for &l in target {
+            if !self.enqueue(-l) { return; }
+        }
+        if self.lists.is_empty() { return; }
+        for i in 0..self.lists[0].len() {
+            let id = self.lists[0][i].0;
+            self.reasons.push(id);
+            if !self.enqueue(self.clauses[id][0]) { return; }
+        }
+        let mut head = 0;
+        while head < self.trail.len() {
+            let k = key(-self.trail[head]);
+            head += 1;
+            let mut i = 0;
+            while let Some(&(id, side)) = self.lists.get(k).and_then(|list| list.get(i)) {
+                let c = &self.clauses[id];
+                let start = self.links[id][side].0;
+                let other = self.links[id][1 - side].0;
+                let value = |l: Lit| self.values[l.unsigned_abs() as usize] * l.signum() as i8;
+                // Resume after the old position, wrapping once for a new assignment.
+                if value(c[other]) != 1 {
+                    if let Some(p) = (start + 1..c.len()).chain(0..start)
+                        .find(|&p| p != other && value(c[p]) != -1) {
+                        self.unlink(k, i);
+                        self.link(id, side, p);
+                        continue;
+                    }
+                    self.reasons.push(id);
+                    if !self.enqueue(c[other]) { return; }
+                }
+                i += 1;
+            }
+        }
+    }
+    fn check(&mut self, n: usize, target: &[Lit]) -> bool {
+        self.values.resize(n + 1, 0);
+        self.propose(target);
+        let selected: Vec<_> = self.reasons.iter().map(|&i| self.clauses[i].as_slice()).collect();
+        is_rup(&mut self.values, &selected, target)
+    }
+}
+// Dense numbering preserves signs and order. Deleting an unknown literal is a no-op.
+fn number(vars: &mut HashMap<Lit, Lit>, c: &mut Clause, delete: bool) -> bool {
+    for l in c {
+        let id = if delete {
+            let Some(&id) = vars.get(&l.abs()) else { return false };
+            id
+        } else {
+            let next = vars.len() + 1;
+            *vars.entry(l.abs()).or_insert(next as Lit)
+        };
+        *l = l.signum() * id;
+    }
+    true
+}
+
+type Verdict = Result<(), String>;
+fn verify(cnf: &str, mut proof: impl BufRead) -> Result<Verdict, String> {
+    let parsed = parse_cnf(cnf);
+    let mut error = parsed.as_ref().err().map(|e| format!("CNF Parse Error: {e}"));
+    let (mut n, mut clauses) = parsed.unwrap_or_default();
+    let mut result = clauses.iter().any(Vec::is_empty).then_some(Ok(()));
+    // A late header can shrink n below an existing variable. Only then are
+    // the proof-wide bound and the original order of range checks observable.
+    let late = clauses.iter().flatten().any(|l| l.unsigned_abs() as usize > n);
+    let mut deferred = vec![];
+    let mut vars = HashMap::new();
+    let mut db = Database::default();
+    if !late && result.is_none() {
+        for mut c in std::mem::take(&mut clauses) {
+            number(&mut vars, &mut c, false);
+            db.add(c);
+        }
+    }
+    let mut line = String::new();
+    let mut step = 0;
+    for row in 1.. {
+        line.clear();
+        if proof.read_line(&mut line).map_err(|e| format!("Error reading DRAT: {e}"))? == 0 { break; }
+        let line = line.trim();
+        if error.is_some() || line.is_empty() || line.starts_with('c') { continue; }
+        let (delete, mut c) = match parse_step(line, row) {
+            Ok(action) => action,
+            Err(e) => {
+                error = Some(format!("DRAT Parse Error: {e}"));
                 continue;
             }
-            if unassigned_count == 0 {
-                return true;
-            }
-            if unassigned_count == 1 {
-                let unit = unassigned_lit.unwrap();
-                match assign_lit(&mut assign, unit) {
-                    Assigned::Ok => {}
-                    Assigned::Conflict => return true,
-                    Assigned::OutOfRange => return false,
-                }
-                propagated = true;
-            }
-        }
-        if !propagated {
-            return false;
-        }
-    }
-}
-
-fn verify(mut num_vars: usize, mut clauses: Vec<Clause>, steps: Vec<ProofStep>) -> Result<(), String> {
-    if clauses.iter().any(|c| c.is_empty()) {
-        return Ok(());
-    }
-
-    for step in &steps {
-        let c = match step {
-            ProofStep::Add(c) | ProofStep::Delete(c) => c,
         };
-        for &lit in c {
-            let v = lit.unsigned_abs() as usize;
-            if v > num_vars {
-                num_vars = v;
+        // Syntax and read errors take precedence even after an empty clause.
+        if result.is_some() { continue; }
+        step += 1;
+        if late {
+            for l in &c { n = n.max(l.unsigned_abs() as usize); }
+            deferred.push((delete, c));
+        } else if delete {
+            if number(&mut vars, &mut c, true) { db.delete(&c); }
+        } else {
+            let mut target = c.clone();
+            number(&mut vars, &mut target, false);
+            if !db.check(vars.len(), &target) {
+                result = Some(Err(format!("Step {step} failed RUP check: {c:?}")));
+            } else if c.is_empty() {
+                result = Some(Ok(()));
+            } else {
+                db.add(target);
             }
         }
     }
-
-    for (idx, step) in steps.into_iter().enumerate() {
-        match step {
-            ProofStep::Add(clause) => {
-                if !is_rup(num_vars, &clauses, &clause) {
-                    return Err(format!("Step {} failed RUP check: {:?}", idx + 1, clause));
-                }
-                if clause.is_empty() {
-                    return Ok(());
-                }
-                clauses.push(clause);
+    if let Some(e) = error { return Err(e); }
+    for (i, (delete, c)) in deferred.into_iter().enumerate() {
+        if delete {
+            if let Some(j) = clauses.iter().position(|x| x == &c) { clauses.swap_remove(j); }
+        } else {
+            let all: Vec<_> = clauses.iter().map(Vec::as_slice).collect();
+            db.values.resize(n + 1, 0);
+            if !is_rup(&mut db.values, &all, &c) {
+                return Ok(Err(format!("Step {} failed RUP check: {c:?}", i + 1)));
             }
-            ProofStep::Delete(clause) => {
-                if let Some(pos) = clauses.iter().position(|c| c == &clause) {
-                    clauses.swap_remove(pos);
-                }
-            }
+            if c.is_empty() { return Ok(Ok(())); }
+            clauses.push(c);
         }
     }
-    Err("Proof ended without deriving empty clause".into())
+    Ok(result.unwrap_or_else(|| Err("Proof ended without deriving empty clause".into())))
 }
 
-/// The caller-facing protocol: 2 = `<formula.cnf | -> <proof.drat>` with `-` reading the CNF
-/// from stdin (protocol 1, path-only, opened a file named `-` instead). A caller that hands
-/// over the CNF on stdin must first see exactly this line from `xiryu-kernel --protocol`; an
-/// older binary prints its usage and exits 2 for a single argument.
-const PROTOCOL: &str = "xiryu-kernel protocol 2";
-
+fn input_error(e: impl std::fmt::Display) -> ! {
+    eprintln!("{e}");
+    process::exit(2)
+}
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let args: Vec<_> = env::args().collect();
     if args.len() == 2 && args[1] == "--protocol" {
-        println!("{}", PROTOCOL);
-        process::exit(0);
+        println!("xiryu-kernel protocol 2");
+        return;
     }
     if args.len() != 3 {
         eprintln!("Usage: xiryu-kernel <formula.cnf | -> <proof.drat>   (`-`: read the CNF from stdin)");
-        eprintln!("       xiryu-kernel --protocol");
-        process::exit(2);
+        input_error("       xiryu-kernel --protocol");
     }
-
-    // `-` reads the CNF from stdin, so a caller can pass the exact bytes it holds instead of
-    // a path that is opened again later. The proof is always a path (it is untrusted input).
-    let cnf_read = if args[1] == "-" {
+    let cnf = if args[1] == "-" {
         let mut s = String::new();
         io::stdin().read_to_string(&mut s).map(|_| s)
     } else {
         fs::read_to_string(&args[1])
-    };
-    let cnf_str = cnf_read.unwrap_or_else(|e| {
-        eprintln!("Error reading CNF: {}", e);
-        process::exit(2);
-    });
-    let drat_str = fs::read_to_string(&args[2]).unwrap_or_else(|e| {
-        eprintln!("Error reading DRAT: {}", e);
-        process::exit(2);
-    });
-
-    let (num_vars, clauses) = parse_cnf(&cnf_str).unwrap_or_else(|e| {
-        eprintln!("CNF Parse Error: {}", e);
-        process::exit(2);
-    });
-    let steps = parse_drat(&drat_str).unwrap_or_else(|e| {
-        eprintln!("DRAT Parse Error: {}", e);
-        process::exit(2);
-    });
-
-    match verify(num_vars, clauses, steps) {
-        Ok(()) => {
-            println!("VERIFIED (UNSAT)");
-            process::exit(0);
-        }
+    }.unwrap_or_else(|e| input_error(format!("Error reading CNF: {e}")));
+    let proof = fs::File::open(&args[2]).unwrap_or_else(|e| input_error(format!("Error reading DRAT: {e}")));
+    match verify(&cnf, io::BufReader::new(proof)).unwrap_or_else(|e| input_error(e)) {
+        Ok(()) => println!("VERIFIED (UNSAT)"),
         Err(reason) => {
-            eprintln!("REJECTED: {}", reason);
+            eprintln!("REJECTED: {reason}");
             process::exit(1);
         }
     }
 }
-
 #[cfg(kani)]
 mod verification {
     use super::*;
@@ -319,21 +318,9 @@ mod verification {
     #[kani::proof]
     #[kani::unwind(5)]
     fn prove_is_rup_safety_and_bounded_soundness() {
-        let num_vars: usize = 3;
-
-        let mut gen_lit = || -> Lit {
-            let l: Lit = kani::any();
-            kani::assume(l >= -3 && l <= 3 && l != 0);
-            l
-        };
-
-        let clauses = vec![
-            vec![gen_lit(), gen_lit()],
-            vec![gen_lit(), gen_lit()],
-        ];
-        let target = vec![gen_lit(), gen_lit()];
-
-        let rup = is_rup(num_vars, &clauses, &target);
+        let clauses = [[any_lit(3), any_lit(3)], [any_lit(3), any_lit(3)]];
+        let target = [any_lit(3), any_lit(3)];
+        let rup = is_rup(&mut [0; 4], &[&clauses[0], &clauses[1]], &target);
 
         if rup {
             let v1: bool = kani::any();
@@ -365,17 +352,11 @@ mod verification {
         l
     }
 
-    /// A clause of nondeterministic length 0..=max_len (duplicates and tautologies allowed).
-    fn any_clause(max_len: usize, max_var: i32) -> Clause {
+    // Symbolic length including zero. Unused array elements are never read.
+    fn prefix(c: &[Lit]) -> &[Lit] {
         let len: usize = kani::any();
-        kani::assume(len <= max_len);
-        let mut c = Vec::with_capacity(max_len);
-        for i in 0..max_len {
-            if i < len {
-                c.push(any_lit(max_var));
-            }
-        }
-        c
+        kani::assume(len <= c.len());
+        &c[..len]
     }
 
     fn eval_clause(a: &[bool], c: &[Lit]) -> bool {
@@ -394,9 +375,11 @@ mod verification {
     #[kani::proof]
     #[kani::unwind(5)]
     fn prove_is_rup_sound_3v_3c_2l() {
-        let clauses = vec![any_clause(2, 3), any_clause(2, 3), any_clause(2, 3)];
-        let target = any_clause(2, 3);
-        let rup = is_rup(3, &clauses, &target);
+        let pair = || [any_lit(3), any_lit(3)];
+        let (x, y, z, t) = (pair(), pair(), pair(), pair());
+        let clauses = [prefix(&x), prefix(&y), prefix(&z)];
+        let target = prefix(&t);
+        let rup = is_rup(&mut [0; 4], &clauses, target);
         let a: [bool; 3] = kani::any();
         let f_sat = clauses.iter().all(|c| eval_clause(&a, c));
         if rup && f_sat {
@@ -414,25 +397,24 @@ mod verification {
     #[kani::unwind(6)]
     fn prove_is_rup_no_panic_arbitrary_literals() {
         let num_vars: usize = 3;
-        let mut mk = |n: usize| -> Clause {
-            let len: usize = kani::any();
-            kani::assume(len <= n);
-            let mut c = Vec::new();
-            for i in 0..n {
-                if i < len {
-                    c.push(kani::any::<Lit>());
-                }
-            }
-            c
-        };
-        let clauses = vec![mk(2), mk(2)];
-        // Length 3 so that a complementary pair can precede an out-of-range literal.
-        let target = mk(3);
-        let rup = is_rup(num_vars, &clauses, &target);
+        let x: [Lit; 2] = kani::any();
+        let y: [Lit; 2] = kani::any();
+        let t: [Lit; 3] = kani::any();
+        let target = prefix(&t);
+        let rup = is_rup(&mut [0; 4], &[prefix(&x), prefix(&y)], target);
         let bad_target = target.iter().any(|&l| l == 0 || l.unsigned_abs() as usize > num_vars);
         if bad_target {
             assert!(!rup, "out-of-range target literal accepted");
         }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn prove_is_rup_reset() {
+        let mut values = [0; 4];
+        let c = &[1, 2, 3][..];
+        is_rup(&mut values, &[c], &[1, any_lit(3)]);
+        assert!(!is_rup(&mut values, &[c], &[1, 2]));
     }
 
     // ---------------------------------------------------------------- verify (add + delete)
@@ -448,179 +430,180 @@ mod verification {
 
 #[cfg(test)]
 mod tests {
-    //! In-process brute-force oracle tests (std only, fixed seeds, tiny inline PRNG).
     use super::*;
-
     struct Rng(u64);
     impl Rng {
-        fn next(&mut self) -> u64 {
-            // SplitMix64
+        fn below(&mut self, n: u64) -> u64 {
             self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
             let mut z = self.0;
             z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
             z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^ (z >> 31)
-        }
-        fn below(&mut self, n: u64) -> u64 {
-            self.next() % n
+            (z ^ (z >> 31)) % n
         }
         fn lit(&mut self, n: usize) -> Lit {
             let v = (self.below(n as u64) + 1) as Lit;
             if self.below(2) == 0 { v } else { -v }
         }
-        fn clause(&mut self, n: usize, max_len: u64) -> Clause {
-            let len = self.below(max_len + 1) as usize; // may be empty
-            (0..len).map(|_| self.lit(n)).collect() // may contain duplicates / tautologies
+        fn clause(&mut self, n: usize, max: u64) -> Clause {
+            (0..self.below(max + 1)).map(|_| self.lit(n)).collect()
+        }
+        fn formula(&mut self, n: usize, m: usize) -> Vec<Clause> {
+            (0..m).map(|_| {
+                let mut c = self.clause(n, 3);
+                if c.is_empty() { c.push(self.lit(n)); }
+                c
+            }).collect()
         }
     }
-
     fn sat_by(m: u32, c: &[Lit]) -> bool {
-        c.iter().any(|&l| {
-            let b = (m >> (l.unsigned_abs() - 1)) & 1 == 1;
-            if l > 0 { b } else { !b }
-        })
+        c.iter().any(|&l| ((m >> (l.unsigned_abs() - 1)) & 1 == 1) == (l > 0))
     }
-
     fn models(n: usize, f: &[Clause]) -> impl Iterator<Item = u32> + '_ {
-        (0u32..(1u32 << n)).filter(move |&m| f.iter().all(|c| sat_by(m, c)))
+        (0..1 << n).filter(move |&m| f.iter().all(|c| sat_by(m, c)))
     }
-
-    fn nonempty_formula(rng: &mut Rng, n: usize, m: usize) -> Vec<Clause> {
-        (0..m)
-            .map(|_| {
-                let mut c = rng.clause(n, 3);
-                if c.is_empty() {
-                    c.push(rng.lit(n));
+    fn sweep(n: usize, f: &[Clause], c: &[Lit]) -> bool {
+        let all: Vec<_> = f.iter().map(Vec::as_slice).collect();
+        is_rup(&mut vec![0; n + 1], &all, c)
+    }
+    #[test]
+    fn watched_steps_match_sweep_after_updates() {
+        let mut rng = Rng(152);
+        for _ in 0..2000 {
+            let mut db = Database::default();
+            let mut f = rng.formula(5, 8);
+            for c in &f { db.add(c.clone()); }
+            for _ in 0..40 {
+                if !f.is_empty() && rng.below(4) == 0 {
+                    let c = &f[rng.below(f.len() as u64) as usize];
+                    db.delete(c);
+                    f.swap_remove(f.iter().position(|x| x == c).unwrap());
+                } else {
+                    let c = rng.clause(5, 5);
+                    let expected = sweep(5, &f, &c);
+                    assert_eq!(db.check(5, &c), expected, "F={f:?} C={c:?}");
+                    if expected && !c.is_empty() {
+                        db.add(c.clone());
+                        f.push(c);
+                    }
                 }
-                c
-            })
-            .collect()
+                assert_eq!(db.clauses, f);
+            }
+        }
     }
-
-    /// Soundness of the RUP primitive: is_rup(F, C) implies F |= C, checked by brute force.
+    #[test]
+    fn move_then_delete_duplicate_and_reuse_after_conflict() {
+        let mut db = Database::default();
+        db.add(vec![1, 2, 3]);
+        assert!(!db.check(4, &[1]));
+        for c in [vec![-3], vec![1, 2, 3], vec![4, 4]] { db.add(c); }
+        assert!(db.check(4, &[1, 2]));
+        assert!(db.links[0].iter().any(|&(p, _)| p == 2));
+        db.delete(&[3, 2, 1]);
+        db.delete(&[1, 2, 3]);
+        assert!(db.check(4, &[1, 2]));
+        db.delete(&[1, 2, 3]);
+        assert!(!db.check(4, &[1, 2]));
+        db.add(vec![1, 2, 3]);
+        assert!(db.check(4, &[1, 2]));
+        db.delete(&[-3]);
+        assert!(!db.check(4, &[1, 2]));
+    }
     #[test]
     fn rup_oracle_fuzz_is_rup_implies_entailment() {
         let mut rng = Rng(0xA11CE);
-        let mut rup_true_nontrivial = 0;
+        let mut hits = 0;
         for _ in 0..30_000 {
             let n = 1 + rng.below(8) as usize;
             let m = rng.below(3 * n as u64 + 2) as usize;
-            let f = nonempty_formula(&mut rng, n, m);
-            let target = rng.clause(n, 3);
-            if is_rup(n, &f, &target) {
+            let f = rng.formula(n, m);
+            let c = rng.clause(n, 3);
+            if sweep(n, &f, &c) {
                 for mdl in models(n, &f) {
-                    assert!(sat_by(mdl, &target),
-                        "UNSOUND is_rup: F={:?} C={:?} countermodel={:b}", f, target, mdl);
+                    assert!(sat_by(mdl, &c), "F={f:?} C={c:?} model={mdl:b}");
                 }
-                if models(n, &f).next().is_some() {
-                    rup_true_nontrivial += 1;
-                }
+                if models(n, &f).next().is_some() { hits += 1; }
             }
         }
-        // Calibration guard: many accepted RUP clauses over *satisfiable* formulas were checked.
-        assert!(rup_true_nontrivial > 1000, "only {} non-trivial RUP hits", rup_true_nontrivial);
+        assert!(hits > 1000, "only {hits} non-trivial RUP hits");
     }
-
-    fn push_clause(s: &mut String, prefix: &str, c: &[Lit]) {
-        s.push_str(prefix);
-        for l in c {
-            s.push_str(&format!("{} ", l));
-        }
+    fn push(s: &mut String, c: &[Lit]) {
+        for l in c { s.push_str(&format!("{l} ")); }
         s.push_str("0\n");
     }
-
-    fn random_proof_text(rng: &mut Rng, n: usize, f: &[Clause]) -> String {
+    fn proof(rng: &mut Rng, n: usize, f: &[Clause]) -> String {
         let mut s = String::new();
-        for _ in 0..(1 + rng.below(10)) {
+        for _ in 0..1 + rng.below(10) {
             let pick = &f[rng.below(f.len() as u64) as usize];
-            match rng.below(7) {
+            let c = match rng.below(7) {
                 0 | 1 => {
-                    // resolvent with another clause (frequently RUP-valid)
                     let other = &f[rng.below(f.len() as u64) as usize];
-                    let mut r: Clause = Vec::new();
+                    let mut r = vec![];
                     if let Some(&p) = pick.iter().find(|&&l| other.contains(&-l)) {
                         r.extend(pick.iter().filter(|&&l| l != p));
                         r.extend(other.iter().filter(|&&l| l != -p));
                     }
-                    push_clause(&mut s, "", &r);
+                    r
                 }
-                2 => push_clause(&mut s, "d ", pick),
+                2 => { s.push_str("d "); pick.clone() }
                 3 => {
-                    // mutated copy of a formula clause: drop / flip a literal
                     let mut c = pick.clone();
                     let i = rng.below(c.len() as u64) as usize;
                     if rng.below(2) == 0 { c.remove(i); } else { c[i] = -c[i]; }
-                    push_clause(&mut s, "", &c);
+                    c
                 }
-                4 => {
-                    let c = rng.clause(n + 1, 3);
-                    push_clause(&mut s, "", &c);
-                }
-                _ => s.push_str("0\n"),
-            }
+                4 => rng.clause(n + 1, 3),
+                _ => vec![],
+            };
+            push(&mut s, &c);
         }
-        s.push_str("0\n");
-        s
+        s + "0\n"
     }
-
-    /// End-to-end (parse + verify) oracle: a satisfiable formula is never VERIFIED.
     #[test]
     fn verify_oracle_fuzz_never_accepts_satisfiable_formula() {
         let mut rng = Rng(0xB0B);
-        let (mut sat_cases, mut deep) = (0, 0);
+        let (mut sat, mut deep) = (0, 0);
         for _ in 0..60_000 {
             let n = 1 + rng.below(10) as usize;
             let m = 1 + rng.below(4 * n as u64 + 2) as usize;
-            let f = nonempty_formula(&mut rng, n, m);
-            if models(n, &f).next().is_none() {
-                continue;
-            }
-            sat_cases += 1;
-            let mut cnf = format!("p cnf {} {}\n", n, f.len());
-            for c in &f {
-                push_clause(&mut cnf, "", c);
-            }
-            let proof = random_proof_text(&mut rng, n, &f);
-            let (nv, clauses) = parse_cnf(&cnf).expect("generated CNF parses");
-            let steps = parse_drat(&proof).expect("generated DRAT parses");
-            let res = verify(nv, clauses, steps);
-            assert!(res.is_err(), "UNSOUND: verified SAT formula\n{}---\n{}", cnf, proof);
-            if !res.unwrap_err().starts_with("Step 1 ") {
-                deep += 1;
-            }
+            let f = rng.formula(n, m);
+            if models(n, &f).next().is_none() { continue; }
+            sat += 1;
+            let mut cnf = format!("p cnf {n} {m}\n");
+            for c in &f { push(&mut cnf, c); }
+            let p = proof(&mut rng, n, &f);
+            let reason = verify(&cnf, p.as_bytes()).unwrap().expect_err("verified SAT");
+            if !reason.starts_with("Step 1 ") { deep += 1; }
         }
-        assert!(sat_cases > 15_000 && deep > 4_000, "weak fuzz: sat={} deep={}", sat_cases, deep);
+        assert!(sat > 15_000 && deep > 4_000, "sat={sat} deep={deep}");
     }
-
-    /// Contract: any out-of-range target literal (0, |lit| > num_vars, i32::MIN) => false,
-    /// whatever its position, even after a complementary pair that alone would be a tautology.
     #[test]
     fn is_rup_rejects_out_of_range_target_literal_in_any_position() {
-        let f: Vec<Clause> = vec![vec![1, 2]];
+        let f = &[vec![1, 2]];
         for bad in [0, 3, -3, Lit::MAX, Lit::MIN] {
-            for target in [
-                vec![1, -1, bad],
-                vec![2, 1, -1, bad],
-                vec![1, bad, -1],
-                vec![bad, 1, -1],
-                vec![1, 2, bad], // in-range prefix is entailed by F (non-tautological)
-            ] {
-                assert!(!is_rup(2, &f, &target), "accepted out-of-range target {:?}", target);
+            for c in [vec![1, -1, bad], vec![2, 1, -1, bad], vec![1, bad, -1], vec![bad, 1, -1], vec![1, 2, bad]] {
+                assert!(!sweep(2, f, &c), "accepted {c:?}");
             }
         }
-        // Controls: the in-range prefixes are accepted (tautologies), so only `bad` decides.
-        assert!(is_rup(2, &f, &[1, -1]));
-        assert!(is_rup(2, &f, &[2, 1, -1]));
-        assert!(is_rup(2, &f, &[1, 2]));
+        for c in [vec![1, -1], vec![2, 1, -1], vec![1, 2]] { assert!(sweep(2, f, &c)); }
     }
-
-    /// Completeness smoke: complementary units are verified by the one-line proof "0".
     #[test]
     fn complementary_units_are_verified() {
         for v in 1..=5 {
-            let cnf = format!("p cnf 5 2\n{} 0\n-{} 0\n", v, v);
-            let (nv, cl) = parse_cnf(&cnf).unwrap();
-            assert!(verify(nv, cl, parse_drat("0\n").unwrap()).is_ok());
+            let cnf = format!("p cnf 5 2\n{v} 0\n-{v} 0\n");
+            assert_eq!(verify(&cnf, &b"0\n"[..]), Ok(Ok(())));
+        }
+    }
+    #[test]
+    fn absent_deletions_do_not_allocate_ids() {
+        let mut vars = HashMap::from([(1, 1)]);
+        assert!(!number(&mut vars, &mut vec![1, -7], true));
+        assert_eq!(vars, HashMap::from([(1, 1)]));
+    }
+    #[test]
+    fn read_error_overrides_syntax_error_and_verdict() {
+        for proof in [&b"0\n\xff"[..], &b"junk\n\xff"[..]] {
+            let e = verify("1 0\n-1 0\n", proof).unwrap_err();
+            assert!(e.starts_with("Error reading DRAT:"), "{e}");
         }
     }
 }

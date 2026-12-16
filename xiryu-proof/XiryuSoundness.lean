@@ -164,11 +164,11 @@ theorem xiryu_kernel_sound {f : CNF} {steps : List ProofStep}
 
 
 /-!
-## Part 2: executable model of the Rust algorithm (`xiryu-kernel/src/main.rs`)
+## Part 2: executable reference model of the original sweep algorithm (`xiryu-kernel/src/main.rs`)
 
 Part 1 proves soundness of the *relation* `ValidProof`. Nothing there says the
 Rust checker only accepts proofs for which such a derivation exists. Part 2
-models the concrete algorithm of `is_rup` / `verify` as Lean functions, with
+models the original algorithm of `is_rup` / `verify` as Lean functions, with
 the same clause-scan, in-sweep assignment, repeat-until-no-progress loop,
 `push` for additions, `position` + `swap_remove` for deletions, and the
 empty-clause exits. It then proves that whenever this model returns `true`
@@ -338,6 +338,21 @@ theorem rupCheck_sound {fuel : Nat} {f : CNF} {c : Clause}
     exact DerivesContra.contra_lit l hl (of_decide_eq_true hneg)
   · exact propagate_sound f fuel _ h
 
+/-- The watch scheduler can supply any sequence of active clauses, including
+    repetitions. Only a fresh RUP check on that sequence authorizes acceptance.
+    Missing reasons can prevent acceptance but cannot justify an unsound step. -/
+theorem watchedRup_sound {fuel : Nat} {db selected : CNF} {c : Clause}
+    (active : ∀ d ∈ selected, d ∈ db)
+    (checked : rupCheck fuel selected c = true) : IsRUP db c := by
+  have lift : ∀ p, DerivesContra selected p → DerivesContra db p := by
+    intro p h
+    induction h with
+    | contra_lit l a b => exact .contra_lit l a b
+    | falsified_clause d hd hf => exact .falsified_clause d (active d hd) hf
+    | unit_prop d u hd hu rest _ ih =>
+      exact .unit_prop d u (active d hd) hu rest ih
+  exact lift _ (rupCheck_sound checked)
+
 /-- `Vec::swap_remove(i)` for `i < len`: the last element moves to slot `i`. -/
 def swapRemove {α : Type} (l : List α) (i : Nat) : List α :=
   match l.getLast? with
@@ -492,5 +507,6 @@ elab "#assert_std_axioms " id:ident : command => do
 #assert_std_axioms derivesContra_sound
 #assert_std_axioms isRUP_sound
 #assert_std_axioms xiryu_kernel_sound
+#assert_std_axioms watchedRup_sound
 #assert_std_axioms rupCheck_sound
 #assert_std_axioms verifyImpl_sound
