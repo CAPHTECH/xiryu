@@ -1,5 +1,41 @@
 {
  "cases": {
+  "include.check.cycle": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: f1.xry:1: circular include: f0.xry -> f1.xry -> f0.xry\n",
+   "stdout": ""
+  },
+  "include.check.empty": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: f1.xry:1: `include` needs a file path: `include <path>`\n",
+   "stdout": ""
+  },
+  "include.check.hash": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: f1.xry:1: invalid '#' in include path; separate trailing comments with whitespace\n",
+   "stdout": ""
+  },
+  "include.trace-check.cycle": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: f1.xry:1: circular include: f0.xry -> f1.xry -> f0.xry\n",
+   "stdout": ""
+  },
+  "include.trace-check.empty": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: f1.xry:1: `include` needs a file path: `include <path>`\n",
+   "stdout": ""
+  },
+  "include.trace-check.hash": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: f1.xry:1: invalid '#' in include path; separate trailing comments with whitespace\n",
+   "stdout": ""
+  },
   "test_agent_output.NativeHumanParityTest.test_parity#0": {
    "level": "exact",
    "rc": 0,
@@ -5199,6 +5235,19 @@
     "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_prove_extract_sql_extract_and_init_parity#12"
    ],
    "reason": "Issue #137 P2b review (m6): the config extractor header names the native command, 'xiryu domain extract', not 'xiryu.py domain extract'",
+   "removed": []
+  },
+  {
+   "added": [
+    "include.check.cycle",
+    "include.check.empty",
+    "include.check.hash",
+    "include.trace-check.cycle",
+    "include.trace-check.empty",
+    "include.trace-check.hash"
+   ],
+   "changed": [],
+   "reason": "Issue #151: pin cycle-only paths and distinguish include#x from missing paths in check and trace check",
    "removed": []
   }
  ]

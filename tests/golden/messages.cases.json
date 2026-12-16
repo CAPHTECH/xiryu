@@ -8848,6 +8848,141 @@
    },
    "id": "test_rust_meta_parity.RustDeclMetaParityTest.test_existing_peterson_examples#3#abs-domain",
    "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "main.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "f0.xry": {
+     "text": "include f1.xry\n"
+    },
+    "f1.xry": {
+     "text": "include f0.xry\n"
+    },
+    "main.xry": {
+     "text": "include f0.xry\n"
+    }
+   },
+   "id": "include.check.cycle",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "main.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "f0.xry": {
+     "text": "include f1.xry\n"
+    },
+    "f1.xry": {
+     "text": "  include#x\n"
+    },
+    "main.xry": {
+     "text": "include f0.xry\n"
+    }
+   },
+   "id": "include.check.hash",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "main.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "f0.xry": {
+     "text": "include f1.xry\n"
+    },
+    "f1.xry": {
+     "text": "include # comment\n"
+    },
+    "main.xry": {
+     "text": "include f0.xry\n"
+    }
+   },
+   "id": "include.check.empty",
+   "stdin": null
+  },
+  {
+   "args": [
+    "trace",
+    "check",
+    "main.xry",
+    "t.json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "f0.xry": {
+     "text": "include f1.xry\n"
+    },
+    "f1.xry": {
+     "text": "include f0.xry\n"
+    },
+    "main.xry": {
+     "text": "include f0.xry\n"
+    },
+    "t.json": {
+     "text": "{\"steps\":[]}"
+    }
+   },
+   "id": "include.trace-check.cycle",
+   "stdin": null
+  },
+  {
+   "args": [
+    "trace",
+    "check",
+    "main.xry",
+    "t.json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "f0.xry": {
+     "text": "include f1.xry\n"
+    },
+    "f1.xry": {
+     "text": "  include#x\n"
+    },
+    "main.xry": {
+     "text": "include f0.xry\n"
+    },
+    "t.json": {
+     "text": "{\"steps\":[]}"
+    }
+   },
+   "id": "include.trace-check.hash",
+   "stdin": null
+  },
+  {
+   "args": [
+    "trace",
+    "check",
+    "main.xry",
+    "t.json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "f0.xry": {
+     "text": "include f1.xry\n"
+    },
+    "f1.xry": {
+     "text": "include # comment\n"
+    },
+    "main.xry": {
+     "text": "include f0.xry\n"
+    },
+    "t.json": {
+     "text": "{\"steps\":[]}"
+    }
+   },
+   "id": "include.trace-check.empty",
+   "stdin": null
   }
  ],
  "corpus": "messages",
