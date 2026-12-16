@@ -509,10 +509,8 @@ GitHub Actions CI is tiered ([docs/ci.en.md](docs/ci.en.md) is the reference: jo
     one runs the fast tests and differential tests, and one runs translation validation and Rust tests.
   * QA also runs the Lean proofs, the `xiryu-tt` differential test and native Windows checks
     (`verify-windows` and `full-suite-windows`).
-* **Every push to `main`** also runs `.github/workflows/release.yml`: the 4-platform release build with its archive
-  checks (build only; publishing needs a `v*` tag).
-* A release build on a pull request branch runs only when started by hand (**Actions → Release → Run workflow** with
-  the tag left empty: the four builds run and nothing is published).
+* **Before tagging**, select `main` under **Actions → Release → Run workflow** and leave the tag
+  empty to verify all four archives without publishing. Pull requests and pushes to `main` skip this workflow.
 
 ---
 
@@ -618,9 +616,8 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
 * **Release archives**: `.github/workflows/release.yml` builds one archive per platform with
   `packaging/package_release.py`, a pinned static CaDiCaL with `packaging/build_cadical.sh`, verifies the exact member
   set, smoke-tests the extracted archive with only the bundled solver (plus a fault-injection run without it), runs
-  the Linux archives in Alpine and Ubuntu 16.04 containers, and publishes them with `SHA256SUMS.txt`. Every push to
-  `main` runs the same build and checks without publishing; pull requests do not run it, so to check a packaging change
-  before merge start **Actions → Release → Run workflow** on the branch with the tag left empty ([docs/ci.en.md](docs/ci.en.md)).
+  the Linux archives in Alpine and Ubuntu 16.04 containers, and publishes them with `SHA256SUMS.txt`. A `v*` tag
+  push or a manual run with a tag builds and publishes the archives ([docs/ci.en.md](docs/ci.en.md)).
 * **`mise use github:CAPHTECH/xiryu`** works directly with these archives (mise picks the asset by OS/arch name).
 * **`mise use xiryu` / aqua**: `packaging/aqua/registry.yaml` is the package definition to submit to
   [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) (as `pkgs/CAPHTECH/xiryu/registry.yaml`, with a
