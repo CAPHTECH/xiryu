@@ -1027,6 +1027,7 @@ def decl_compile_rust(
     disabled_macros: frozenset[str] = frozenset(),
     expr_macro_overrides: dict[str, bool] | None = None,
     disabled_effect_macros: frozenset[str] = frozenset(),
+    include_metadata: bool = False,
     forge_bin_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run `decl-compile` via `xiryu-forge`, returning Rust Path A `.xry` and Path B `semantics`."""
@@ -1034,15 +1035,17 @@ def decl_compile_rust(
 
     tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
     payload: dict[str, Any] = {
-        "schema_source": str(schema_source),
+        "schema_source": str(schema_source.absolute() if isinstance(schema_source, Path) else schema_source),
         "spec_text": spec_text,
-        "base_dir": str(base_dir) if base_dir is not None else None,
+        "base_dir": str(base_dir.absolute()) if base_dir is not None else None,
         "source_name": source_name,
         "templates_dir": str(tdir),
         "disabled_macros": sorted(disabled_macros),
         "expr_macro_overrides": dict(expr_macro_overrides) if expr_macro_overrides else None,
         "disabled_effect_macros": sorted(disabled_effect_macros),
     }
+    if include_metadata:
+        payload["include_metadata"] = True
     return _invoke_forge("decl-compile", payload, forge_bin_path=forge_bin_path)
 
 
@@ -1078,9 +1081,9 @@ def decl_check_rust(
         runner_timeout_val = float(reference_timeout_s)
 
     payload: dict[str, Any] = {
-        "schema_source": str(schema_source),
+        "schema_source": str(schema_source.absolute() if isinstance(schema_source, Path) else schema_source),
         "spec_text": spec_text,
-        "base_dir": str(base_dir) if base_dir is not None else None,
+        "base_dir": str(base_dir.absolute()) if base_dir is not None else None,
         "source_name": source_name,
         "templates_dir": str(tdir),
         "auto_steps": auto_steps,

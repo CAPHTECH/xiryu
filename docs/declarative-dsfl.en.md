@@ -2,13 +2,12 @@
 
 Declarative Domain-Specific Formal Languages let any project define a custom verification language in a **single zero-dependency `.toml` file** (typically 30–100 lines) with **no untrusted Python code** to write or sandbox.
 
-Every spec verified against a declarative schema runs through a modular, strictly acyclic declarative engine (re-exported via the `69`-line `xiryu-forge/declarative_domain.py` backward-compatible facade):
-- **Frontend DAG**: `declarative_schema.py` (constants, schema/AST dataclasses, template discovery, TOML schema loader & capture-avoiding macro α-renaming) → `declarative_expr.py` (`include` resolution, macro argument validation, `count(...)` desugaring, `_ExprParser`) → `declarative_parser.py` (`parse_declarative_spec`, transition/action/directive parsing, `user`/`deny`/`inc`/`dec` saturation guards, `apply` conflict checks, and `defaults`).
-- **Dual Backends & Verification Orchestrator**:
-  1. **Path A (`declarative_xry.py` — `emit_xry`)** → `.xry` IR → `bmc_compiler` → CaDiCaL → `xiryu-kernel` (DRAT), with zero dependency on `declarative_semantics.py` or `domain_tv.py`.
-  2. **Path B & Orchestrator (`declarative_semantics.py` — `build_semantics`, `verify_declarative_specs`)** → builds symbolic `domain_tv.BSemantics` data + explicit BFS/induction/LTL explorer (`explore_reachability`, `_cross_check_explicit`), and houses the dual-path verification orchestrator (`verify_declarative_specs`, which lazily invokes `declarative_xry.emit_xry` to cross-check Path A against Path B via `domain_tv`), orchestrated for `domain check`/`init`/`new --declarative` by the native gate (`xiryu-forge-rs/src/decl.rs`).
+The Rust frontend (`xiryu-decl-ir`) loads TOML, resolves includes, expands macros and parses the spec. Two separate crates consume that shared representation.
 
-At runtime, every invocation runs **kernel-certified 1-step DRAT translation validation** (`domain_tv.validate_translation`) between Path A and Path B plus a **budgeted explicit-state cross-check** (`explore`, `explore_induction`, or fair-SCC `explore_ltl`) over Path B's semantics, supporting all four `.xry` verification modes: `bmc`, `induction`, `ltl`, and `ltl_complete`.
+1. **Path A** uses `xiryu-decl-xry` to emit `.xry` for the Rust compiler, CaDiCaL and the DRAT kernel.
+2. **Path B** uses `xiryu-decl-semantics` to build symbolic semantics for translation validation and explicit exploration.
+
+The native verifier (`xiryu-forge-rs/src/decl.rs`) checks one-step equivalence with kernel-certified DRAT and performs a budgeted explicit-state cross-check for `bmc`, `induction`, `ltl` and `ltl_complete`. Both paths share the frontend, so inline examples remain important for testing macro expansion and parsing. Python clients use the built `xiryu-forge` worker for schema metadata, compilation and verification.
 
 ---
 

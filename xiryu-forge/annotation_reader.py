@@ -14,11 +14,10 @@ import re
 from typing import Any
 
 import bmc_compiler as bc
-from declarative_expr import _strip_line_comment as _decl_strip_comment
-from declarative_parser import parse_declarative_spec
+from bmc_compiler import strip_inline_comment as _decl_strip_comment
+from declarative_domain import DeclarativeSpec, parse_declarative_spec
 from declarative_schema import (
     DeclarativeSchema,
-    DeclarativeSpec,
     RENAMEABLE_KEYWORDS,
     _IDENT_RE,
     _NON_RENAMEABLE_KEYWORDS,

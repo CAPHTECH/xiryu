@@ -23,10 +23,8 @@ if str(FORGE_DIR) not in sys.path:
 
 import annotation_reader as ar
 import bmc_compiler as bc
-import declarative_parser
+import declarative_domain as dd
 import declarative_schema
-import declarative_semantics
-import declarative_xry
 import rust_bridge
 import trace_check
 
@@ -444,7 +442,7 @@ forbids = ["false", "false"]
             ]) + "\n"
             (root / "main.dsl").write_text(main_dsl, encoding="utf-8")
 
-            decl_spec = declarative_parser.parse_declarative_spec(
+            decl_spec = dd.parse_declarative_spec(
                 schema, main_dsl, base_dir=root, source_name="main.dsl"
             )
             ann = ar.read_dsl_annotations(main_dsl, schema, base_dir=root, source_name="main.dsl")
@@ -470,9 +468,9 @@ forbids = ["false", "false"]
             self.assertEqual(ann.by_loc[("main.dsl", usr_ln)].target_kind, "user")
             self.assertEqual(ann.by_loc[("main.dsl", usr_ln)].target_name, "alice")
 
-            # Verify property indexing matches declarative_parser layout:
+            # Verify property indexing matches the native declarative parser layout:
             # defaults (2) -> raw bans (2: raw_ban_0 @ 2, raw_ban_1 @ 3) -> macro forbids (2: inc @ 4, main @ 5)
-            self.assertEqual(len(decl_spec.forbids), 6)
+            self.assertEqual(decl_spec.forbid_count, 6)
             self.assertEqual(ann.by_property[("forbid", 2)].id, "raw_ban_0")
             self.assertEqual(ann.by_property[("forbid", 3)].id, "raw_ban_1")
             self.assertEqual(ann.by_property[("forbid", 4)].id, "inc_macro_forbid")
@@ -510,10 +508,10 @@ always_eventually req -> ack
 #: id: ae_macro
 leads_to req -> ack
 """
-        decl_spec = declarative_parser.parse_declarative_spec(proto_schema, spec_text)
+        decl_spec = dd.parse_declarative_spec(proto_schema, spec_text)
         ann = ar.read_dsl_annotations(spec_text, proto_schema)
-        self.assertEqual(len(decl_spec.eventuallies), 2)
-        self.assertEqual(len(decl_spec.always_eventuallies), 2)
+        self.assertEqual(decl_spec.eventually_count, 2)
+        self.assertEqual(decl_spec.always_eventually_count, 2)
         self.assertEqual(ann.by_property[("eventually", 0)].id, "ev_raw")
         self.assertEqual(ann.by_property[("eventually", 1)].id, "ev_macro")
         self.assertEqual(ann.by_property[("always_eventually", 0)].id, "ae_raw")
@@ -744,11 +742,11 @@ class ZeroImpactAndShippedSchemasTest(unittest.TestCase):
                 ann = ar.read_dsl_annotations(annotated, schema, base_dir=bdir, source_name=f"{label}.dsl")
                 self.assertGreater(len(ann.by_loc), 0)
 
-                spec1 = declarative_parser.parse_declarative_spec(schema, clean_text, base_dir=bdir)
-                spec2 = declarative_parser.parse_declarative_spec(schema, annotated, base_dir=bdir)
-                self.assertEqual(declarative_xry.emit_xry(spec1), declarative_xry.emit_xry(spec2))
-                sem1 = declarative_semantics.build_semantics(spec1)
-                sem2 = declarative_semantics.build_semantics(spec2)
+                spec1 = dd.parse_declarative_spec(schema, clean_text, base_dir=bdir)
+                spec2 = dd.parse_declarative_spec(schema, annotated, base_dir=bdir)
+                self.assertEqual(dd.emit_xry(spec1), dd.emit_xry(spec2))
+                sem1 = dd.build_semantics(spec1)
+                sem2 = dd.build_semantics(spec2)
                 self.assertEqual(sem1, sem2)
 
                 if use_rust:
@@ -756,7 +754,7 @@ class ZeroImpactAndShippedSchemasTest(unittest.TestCase):
                     r2 = rust_bridge.decl_compile_rust(spath, annotated, base_dir=bdir)
                     self.assertEqual(r1["xry"], r2["xry"])
                     self.assertEqual(r1["semantics"], r2["semantics"])
-                    self.assertEqual(r1["xry"], declarative_xry.emit_xry(spec1))
+                    self.assertEqual(r1["xry"], dd.emit_xry(spec1))
                     self.assertEqual(r1["semantics"], sem1)
 
 

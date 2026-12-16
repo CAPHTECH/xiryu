@@ -164,7 +164,7 @@ class HavocClauseParserAndValidationTest(unittest.TestCase):
                 (base_hdr + "transition t: s0 -> s1 by r havoc q__len\nforbid_state s1\n", "'__'"),
                 (base_hdr + "transition t: s0 -> s1 by r havoc set f\nforbid_state s1\n", "cannot be empty"),
                 (base_hdr + "transition t: s0 -> s1 by r havoc b havoc f\nforbid_state s1\n", "duplicate `havoc`"),
-                (base_hdr + "transition t: s0 -> s1 by r havoc owner_typo\nforbid_state s1\n", "did you mean 'owner'"),
+                (base_hdr + "transition t: s0 -> s1 by r havoc owner_typo\nforbid_state s1\n", 'did you mean "owner"'),
             ]
             for sp_txt, expected_sub in bad_targets:
                 with self.assertRaises(bc.XrySpecError) as ctx:
@@ -690,7 +690,7 @@ class RuleDirectiveAndFlagsInitFalseTest(unittest.TestCase):
                     sch_fact,
                     spec_txt.replace("rule state == b -> ok", "assume state == b -> ok"),
                 )
-            self.assertIn("unknown directive 'assume'", str(ctx_old_assume.exception))
+            self.assertIn('unknown directive "assume"', str(ctx_old_assume.exception))
 
             # Non-allowlisted `rule` key or renaming to structural `"rule"` / `"havoc"` raises XiryuError
             for bad_name, kw_block in [
@@ -728,7 +728,7 @@ class RuleDirectiveAndFlagsInitFalseTest(unittest.TestCase):
             self.assertIn("`rule` is not enabled", str(ctx_dis.exception))
 
     def test_flags_init_false_feature(self):
-        self.assertTrue(dd.DEFAULT_FEATURES["flags_init_false"])
+        self.assertTrue(dd.resolve_declarative_schema("workflow").features["flags_init_false"])
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
 

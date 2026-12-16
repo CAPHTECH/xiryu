@@ -260,6 +260,7 @@ fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
             Ok(ir) => ir,
             Err((kind, msg)) => err_obj(kind, &msg),
         },
+        "decl-schema" => decl::handle_decl_schema(payload),
         "decl-compile" => decl::handle_decl_compile(payload).1,
         "decl-check" => match solver_config_from_json(&j, cancel) {
             Ok(cfg) => decl::handle_decl_check(&cfg, payload).1,

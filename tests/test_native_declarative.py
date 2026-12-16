@@ -181,11 +181,17 @@ class DeclCompileTest(unittest.TestCase):
                                                           source_name=sname, forge_bin_path=forge_bin())
                         if ex.expect_error:
                             self.assertIn(ex.expect_error, str(cm.exception))
+                        with self.assertRaises(bc.XrySpecError) as wrapped:
+                            dd.parse_declarative_spec(schema, ex.spec, base_dir=schema_path.parent, source_name=sname)
+                        self.assertEqual(str(wrapped.exception), str(cm.exception))
                         got[sname] = "SPEC ERROR"
                         continue
                     res = rust_bridge.decl_compile_rust(schema_path, ex.spec, base_dir=schema_path.parent,
                                                         source_name=sname, forge_bin_path=forge_bin())
+                    self.assertNotIn("metadata", res)
                     got[sname] = _digest(res)
+                    spec = dd.parse_declarative_spec(schema, ex.spec, base_dir=schema_path.parent, source_name=sname)
+                    self.assertEqual(_digest(vars(spec)), got[sname])
         self.assertEqual(got, EXPECTED_DECL_COMPILE)
 
 
