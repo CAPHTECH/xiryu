@@ -342,10 +342,6 @@ def _write_inputs(case: dict, tmp: Path) -> dict[str, bytes]:
     written = {}
     for rel, spec in case.get("files", {}).items():
         data = decode_file(spec)
-        if b"{TOML_SEP}" in data:
-            # A path written with this OS's separator inside a TOML string, as the original test wrote it
-            # with `os.path.join` (`mig\\002_expand.sql` on Windows, `mig/002_expand.sql` elsewhere).
-            data = data.replace(b"{TOML_SEP}", b"\\\\" if os.name == "nt" else b"/")
         p = tmp / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
