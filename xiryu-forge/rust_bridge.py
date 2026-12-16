@@ -783,7 +783,7 @@ def verify_spec_rust(
     kernel_path: str,
     *,
     forge_bin_path: Path | None = None,
-) -> VerifyResult | None:
+) -> VerifyResult:
     """Run `verify-spec` via `xiryu-forge` (a spec it cannot serialize is a `ToolError`)."""
     try:
         spec_json = serialize_spec(spec)
@@ -817,7 +817,7 @@ def validate_translation_rust(
     t_start: float,
     *,
     forge_bin_path: Path | None = None,
-) -> Any | None:
+) -> Any:
     """Run `tv` via `xiryu-forge`; returns a TVResult (an input it cannot serialize is a `ToolError`)."""
     import domain_tv
 
@@ -985,7 +985,7 @@ def explore_rust(
     deadline: float | None,
     *,
     forge_bin_path: Path | None = None,
-) -> Any | None:
+) -> Any:
     """Run `explore` / `explore_induction` / `explore_ltl` via `xiryu-forge`."""
     import domain_tv
 

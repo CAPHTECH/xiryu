@@ -16,6 +16,7 @@ import tempfile
 import time
 import types
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -525,12 +526,12 @@ class TVCorrespondenceTest(unittest.TestCase):
 @requires_cadical
 @requires_kernel
 class SideBEncoderDifferentialTest(unittest.TestCase):
-    """The Side B CNF encoder against bmc_compiler's emitter on random formulas: equal formulas
+    """The two independent Rust TV encoders on random formulas: equal formulas
     must give a kernel-certified UNSAT obligation, a perturbed one a re-checked SAT witness."""
 
     def test_random_formulas(self):
         rng = random.Random(2026)
-        xry = "mode bmc\nsteps 1\nvar p\nvar q\nenum e = a | b | c\nint n 0..2\ninit true\nforbid p\n"
+        xry = "mode bmc\nsteps 1\nvar p\nvar q\nenum e = a | b | c\nint n 0..2\ninit true\nforbid true\n"
         spec = runner._parse(xry)
         sem = domain_tv.parse_semantics({
             "mode": "bmc", "horizon": 1,
@@ -567,17 +568,24 @@ class SideBEncoderDifferentialTest(unittest.TestCase):
         for i in range(60):
             a_ast, b_raw = gen(4)
             b_expr = reader.read(b_raw, True, "t")
-            ob, _ = domain_tv._solve_obligation(f"eq{i}", spec, 2, a_ast, b_expr)
-            self.assertEqual(ob.status, "UNSAT", f"{i}: {b_raw}")
+            # A synthetic action exercises both layers through the production Rust TV path.
+            side_a = replace(spec, actions=(bc.Action("probe", bc.BoolConst(True), a_ast, (), 1),))
+            side_b = replace(sem, transitions=(domain_tv.BTransition("probe", "probe", b_expr),))
+            eq = domain_tv.validate_translation(side_b, side_a)
+            self.assertEqual(eq.status, domain_tv.TV_PASS, f"{i}: {b_raw}: {eq.reason}")
+            self.assertIn(("Trans(probe)", "UNSAT"), [(o.name, o.status) for o in eq.obligations])
             unsat += 1
             # Perturb Side B by xor-ing a random literal: equivalent only if that literal is
             # constant under the domain constraints (never, for these atoms) -> must be SAT.
             (name, val) = rng.choice(atoms)
             lit = ["cur", name, True if val is None else val]
             pert = reader.read(["or", ["and", b_raw, ["not", lit]], ["and", ["not", b_raw], lit]], True, "t")
-            ob2, trace = domain_tv._solve_obligation(f"neq{i}", spec, 2, a_ast, pert)
-            self.assertEqual(ob2.status, "SAT", f"{i}: perturbed {b_raw}")
-            self.assertNotEqual(domain_tv._eval_a(a_ast, trace[0], trace[1]), domain_tv.eval_b(pert, trace[0], trace[1]))
+            changed = replace(sem, transitions=(domain_tv.BTransition("probe", "probe", pert),))
+            neq = domain_tv.validate_translation(changed, side_a)
+            # The bridge re-evaluates both sides of the SAT witness, returning TV_ERROR on disagreement
+            # with the worker. Only a confirmed difference can yield TV_FAIL here.
+            self.assertEqual(neq.status, domain_tv.TV_FAIL, f"{i}: perturbed {b_raw}: {neq.reason}")
+            self.assertEqual((neq.obligations[-1].name, neq.obligations[-1].status), ("Trans(probe)", "SAT"))
             sat += 1
         self.assertEqual((unsat, sat), (60, 60))
 

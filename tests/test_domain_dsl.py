@@ -2231,6 +2231,49 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             )
             self.assertEqual(pttl.returncode, 0, pttl.stdout + pttl.stderr)
 
+    def test_native_verify_and_tv_for_each_spec(self):
+        snap = _snapshot(tv_required=True)
+        paths = [EX_DIR / "safe_workflow.aflow", EX_DIR / "repro_A_horizon_7.aflow"]
+        invoke = rust_bridge._invoke_forge
+        with tempfile.TemporaryDirectory() as tmp:
+            # Each fork has its own Python memory. Record actual worker requests across processes.
+            log = Path(tmp) / "requests"
+
+            def record(cmd, *args, **kwargs):
+                with log.open("a", encoding="ascii") as f:
+                    f.write(cmd + "\n")
+                return invoke(cmd, *args, **kwargs)
+
+            for cpus in ((1, 2, 8) if hasattr(os, "fork") else (1,)):
+                with self.subTest(cpus=cpus), mock.patch.object(domain_engine, "_effective_cpu_count", return_value=cpus), \
+                     mock.patch.object(rust_bridge, "_invoke_forge", record), \
+                     mock.patch.object(runner.compiler, "iter_phases", side_effect=AssertionError("Python CNF")):
+                    log.write_text("", encoding="ascii")
+                    rows = domain_engine._verify_specs_with_snapshot(snap, paths)
+                    self.assertEqual([path for path, _, _ in rows], paths)
+                    self.assertEqual([err for _, _, err in rows], [None, None])
+                    self.assertEqual([res.status for _, res, _ in rows], ["VERIFIED", "VIOLATION"])
+                    self.assertEqual(rows[1][1].steps, 7)
+                    self.assertEqual(len(rows[1][1].translator_trace), 8)  # initial state through s7
+                    requests = log.read_text(encoding="ascii").splitlines()
+                    self.assertEqual(requests.count("verify-spec"), len(paths))
+                    self.assertEqual(requests.count("tv"), len(paths))
+
+    def test_native_rejection_prevents_domain_verdict_and_emit(self):
+        snap = _snapshot(tv_required=True)
+        path = EX_DIR / "safe_workflow.aflow"
+        rejected = runner.VerifyResult(status="REJECTED", mode="bmc", phase="bmc", detail="bad proof")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.xry"
+            for cpus in ((1, 4) if hasattr(os, "fork") else (1,)):
+                with self.subTest(cpus=cpus), mock.patch.object(domain_engine, "_effective_cpu_count", return_value=cpus), \
+                     mock.patch.object(rust_bridge, "verify_spec_rust", return_value=rejected):
+                    [(src, res, err)] = domain_engine._verify_specs_with_snapshot(snap, [path], emit_xry=out)
+                    self.assertEqual(src, path)
+                    self.assertIsNone(err)
+                    self.assertEqual((res.status, res.phase, res.detail), ("REJECTED", "bmc", "bad proof"))
+                    self.assertFalse(out.exists())
+
     def test_c2_parallel_path_parity_cleanup_and_child_safety(self):
         # 1. Parallel-path vs sequential parity + zero TMPDIR leaks on early shallow violation.
         snap = _snapshot()
@@ -2239,7 +2282,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             EX_DIR / "repro_A_horizon_7.aflow",
             EX_DIR / "vacuous_assumption.aflow",
         ]
-        # Force horizon=10 shallow violation at step 1 to trigger early-kill of steps 2..10 children.
+        # The chain reaches s7 after seven transitions, before the extended bound of ten.
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             early = td_p / "early.aflow"
@@ -2257,9 +2300,10 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             for (_, pr, pe), (_, sr, se) in zip(par_res, seq_res):
                 self.assertIsNone(pe)
                 self.assertIsNone(se)
-                self.assertEqual((pr.status, pr.assurance, pr.reference_witness), (sr.status, sr.assurance, sr.reference_witness))
+                self.assertEqual((pr.status, pr.phase, pr.steps, pr.assurance, pr.reference_witness, pr.translator_trace),
+                                 (sr.status, sr.phase, sr.steps, sr.assurance, sr.reference_witness, sr.translator_trace))
 
-            # Verify zero xiryu-* tempdirs leak when early shallow violation kills deeper phase children.
+            # Verify zero xiryu-* tempdirs leak after an early violation.
             iso_tmp = td_p / "iso_tmp"
             iso_tmp.mkdir()
             with mock.patch.dict(os.environ, {"TMPDIR": str(iso_tmp)}), mock.patch.object(tempfile, "tempdir", str(iso_tmp)):
@@ -2630,7 +2674,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
         with mock.patch.object(os, "waitpid", side_effect=AssertionError("waitpid must not be called")) as m_wp:
             for bad_t in (None, (-1, -1, "")):
                 with self.assertRaises(XiryuError):
-                    domain_engine._take_task_result(bad_t, (0, "sanity"), {})
+                    domain_engine._take_task_result(bad_t, (0, "pipe"), {})
             m_wp.assert_not_called()
 
         # 3. M2: _effective_cpu_count honors process_cpu_count / sched_getaffinity and solo retry waits for Pass 1.

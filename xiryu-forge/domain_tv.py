@@ -1,13 +1,9 @@
 """Per-instance 1-step translation validation (TV) for DSFLs across all 4 `.xry` modes.
 
-For one user spec, the lowered `.xry` (Side A, parsed and Tseitin-encoded by `bmc_compiler`,
-the same code that unrolls it for solving) is compared with symbolic 1-step semantics of the
-same domain text (Side B: plain data produced by a Python DSFL's `reference.py` `semantics()`
-or by `declarative_domain.build_semantics()`, encoded to CNF by `_BEncoder` below, which shares
-no code with `bmc_compiler`'s emitter). Each obligation is one CNF "A xor B" under the domain
-constraints (plus a synthetic one-hot action enum `__tv_action` when fairness references actions);
-UNSAT is certified by `xiryu-kernel` through `runner._solve_and_certify`, while SAT yields a
-concrete witness that is re-evaluated on both sides.
+The Rust worker compares the translated .xry with the independent symbolic semantics
+provided by the domain. It encodes one XOR obligation per correspondence and checks
+UNSAT certificates with xiryu-kernel. Python checks the returned obligation sequence
+and re-evaluates SAT witnesses on both sides.
 
 Obligations (premise: every enum/int variable has exactly one value in s and s'):
   Init:                        Init_A(s)                            <-> Init_B(s)
@@ -47,7 +43,6 @@ from typing import Any
 import bmc_compiler as bc
 import py_text
 import runner
-from runner import XiryuError
 
 TV_PASS = "PASS"
 TV_FAIL = "FAIL"
@@ -412,67 +407,6 @@ def parse_semantics(obj: Any, *, allowed_modes: tuple[str, ...] = bc.MODES) -> B
     )
 
 
-# ------------------------------------------------------------- Side B CNF encoder
-class _BEncoder:
-    """Independent Tseitin encoder for Side B expressions (shares no code with bmc_compiler).
-
-    `leaf(op, var, value)` returns the DIMACS literal of the shared state atom. `lit(e)` returns
-    a literal equivalent to `e` (full equivalence, both directions)."""
-
-    def __init__(self, next_id: int, leaf, clauses: list[list[int]], action_leaf=None):
-        self.next_id = next_id
-        self.leaf = leaf
-        self.clauses = clauses
-        self.action_leaf = action_leaf
-        self._true: int | None = None
-
-    def _fresh(self) -> int:
-        v = self.next_id
-        self.next_id += 1
-        return v
-
-    def _const(self, value: bool) -> int:
-        if self._true is None:
-            self._true = self._fresh()
-            self.clauses.append([self._true])
-        return self._true if value else -self._true
-
-    def lit(self, e: tuple) -> int:
-        op = e[0]
-        if op == "const":
-            return self._const(e[1])
-        if op in ("cur", "next"):
-            return self.leaf(op, e[1], e[2])
-        if op == "action":
-            if self.action_leaf is None:
-                raise SemanticsError(f"unexpected `action` reference {e[1]!r}")
-            return self.action_leaf(e[1])
-        if op == "not":
-            return -self.lit(e[1])
-        items = [self.lit(x) for x in e[1]]
-        if op == "and":
-            if not items:
-                return self._const(True)
-            if len(items) == 1:
-                return items[0]
-            z = self._fresh()
-            for a in items:
-                self.clauses.append([-z, a])
-            self.clauses.append([z] + [-a for a in items])
-            return z
-        if op == "or":
-            if not items:
-                return self._const(False)
-            if len(items) == 1:
-                return items[0]
-            z = self._fresh()
-            for a in items:
-                self.clauses.append([z, -a])
-            self.clauses.append([-z] + items)
-            return z
-        raise SemanticsError(f"unknown operator {op!r}")
-
-
 # ------------------------------------------------------------- Concrete evaluators
 def eval_b(e: tuple, s: dict, s2: dict | None, action: str | None = None) -> bool:
     op = e[0]
@@ -650,95 +584,6 @@ def domain_state(sem: BSemantics, s: dict) -> dict:
 
 
 # ------------------------------------------------------------------- Obligations
-def _solve_obligation_ex(
-    name: str, spec: bc.Spec, layers: int, a_ast, b_expr: tuple, *, include_actions: bool = False
-) -> tuple[Obligation, list[dict] | None, str | None]:
-    syn_name: str | None = None
-    ext_decls = spec.decls
-    ext_atoms = spec.atoms
-    if include_actions and spec.actions:
-        existing = {d.name for d in spec.decls}
-        syn_name = "__tv_action"
-        idx = 0
-        while syn_name in existing:
-            syn_name = f"__tv_action_{idx}"
-            idx += 1
-        act_decl = bc.Decl(syn_name, "enum", tuple(a.name for a in spec.actions))
-        ext_decls = spec.decls + (act_decl,)
-        ext_atoms = spec.atoms + tuple((syn_name, a.name) for a in spec.actions)
-
-    width = len(ext_atoms)
-    slot = {a: i for i, a in enumerate(ext_atoms)}
-    clauses: list[list[int]] = []
-    # Premises: exactly one value per enum/int variable in every layer (domain constraints).
-    for t in range(layers):
-        for d in ext_decls:
-            if d.kind == "bool":
-                continue
-            ids = [t * width + slot[(d.name, v)] + 1 for v in d.values]
-            clauses.append(list(ids))
-            for i in range(len(ids)):
-                for j in range(i + 1, len(ids)):
-                    clauses.append([-ids[i], -ids[j]])
-
-    def lit_id(t: int, lit) -> int:
-        vid = (t + 1 if lit.is_next else t) * width + slot[lit.atom] + 1
-        return vid if lit.positive else -vid
-
-    def act_id(t: int, node) -> int:
-        if syn_name is None:
-            raise XiryuError("translation validation: unexpected action reference")
-        vid = t * width + slot[(syn_name, node.name)] + 1
-        return vid if node.positive else -vid
-
-    emitter = bc._CNFEmitter(layers * width + 1, lit_id, act_id, clauses)
-    z_a = emitter._tseitin_bool(a_ast, 0)
-
-    decl_kind = {d.name: d.kind for d in spec.decls}
-
-    def leaf(op: str, var: str, val) -> int:
-        t = 1 if op == "next" else 0
-        if t >= layers:
-            raise XiryuError("translation validation: next-state reference in a 1-state obligation")
-        if decl_kind[var] == "bool":
-            vid = t * width + slot[(var, None)] + 1
-            return vid if val else -vid
-        return t * width + slot[(var, val)] + 1
-
-    def action_leaf(aname: str) -> int:
-        if syn_name is None:
-            raise XiryuError("translation validation: unexpected action reference")
-        return slot[(syn_name, aname)] + 1
-
-    enc = _BEncoder(emitter.next_id, leaf, clauses, action_leaf=action_leaf if syn_name is not None else None)
-    z_b = enc.lit(b_expr)
-    clauses.append([z_a, z_b])
-    clauses.append([-z_a, -z_b])
-    compiled = bc.CompiledCNF(
-        steps=layers - 1,
-        decls=ext_decls,
-        atoms=ext_atoms,
-        num_vars=enc.next_id - 1,
-        clauses=clauses,
-    )
-    t0 = time.monotonic()
-    status, trace, _loop, _detail = runner._solve_and_certify(compiled)
-    chosen_action: str | None = None
-    if trace is not None and syn_name is not None:
-        chosen_action = trace[0].pop(syn_name)
-        for st in trace[1:]:
-            st.pop(syn_name, None)
-    ob = Obligation(name, status, compiled.num_vars, len(clauses), time.monotonic() - t0)
-    return ob, trace, chosen_action
-
-
-def _solve_obligation(
-    name: str, spec: bc.Spec, layers: int, a_ast, b_expr: tuple
-) -> tuple[Obligation, list[dict] | None]:
-    ob, trace, _action = _solve_obligation_ex(name, spec, layers, a_ast, b_expr)
-    return ob, trace
-
-
 def validate_translation(sem: BSemantics, spec: bc.Spec) -> TVResult:
     """Run the structural check and every 1-step obligation; stop at the first failure."""
     t_start = time.monotonic()
@@ -785,57 +630,13 @@ def validate_translation(sem: BSemantics, spec: bc.Spec) -> TVResult:
             jobs.append((f"Compassion({i}).enabled", f"strong_fair #{i} enabled", 2, a_en, b_en, has_acts))
             jobs.append((f"Compassion({i}).taken", f"strong_fair #{i} taken", 2, a_tk, b_tk, has_acts))
 
-    if _solve_obligation_ex is _REAL_SOLVE_OBLIGATION_EX and runner._forge_hooks_unpatched():
-        import rust_bridge
+    import rust_bridge
 
-        forge_bin = rust_bridge.active_forge_bin()
-        if forge_bin is not None:
-            cadical_path = runner.find_cadical()
-            kernel_path = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
-            rust_tv = rust_bridge.validate_translation_rust(
-                sem, spec, jobs, cadical_path, kernel_path, t_start, forge_bin_path=forge_bin
-            )
-            if rust_tv is not None:
-                return rust_tv
-
-    obligations: list[Obligation] = []
-    for name, a_desc, layers, a_ast, b_expr, include_actions in jobs:
-        ob, trace, chosen_action = _solve_obligation_ex(
-            name, spec, layers, a_ast, b_expr, include_actions=include_actions
-        )
-        obligations.append(ob)
-        if ob.status == "UNSAT":
-            continue
-        elapsed = time.monotonic() - t_start
-        if ob.status == "REJECTED":
-            return TVResult(TV_ERROR, f"xiryu-kernel rejected the DRAT certificate of obligation {name}",
-                            obligations, elapsed, sem)
-        # SAT: re-evaluate the witness concretely on both sides (guards against encoder bugs).
-        s = trace[0]
-        s2 = trace[1] if layers == 2 else None
-        val_a = _eval_a(a_ast, s, s2, action=chosen_action)
-        val_b = eval_b(b_expr, s, s2, action=chosen_action)
-        if val_a == val_b:
-            return TVResult(
-                TV_ERROR,
-                f"internal inconsistency: obligation {name} has a SAT model on which both sides "
-                f"evaluate to {val_a} (encoder disagreement); refusing to decide",
-                obligations, elapsed, sem,
-            )
-        where = f"s = {format_state(sem, s)}"
-        if s2 is not None:
-            where += f", s' = {format_state(sem, s2, base=s)}"
-        if chosen_action is not None:
-            where += f", action = {chosen_action}"
-        side_a = f"the translator's .xry ({a_desc}) {'holds' if val_a else 'does not hold'}"
-        side_b = f"the independent semantics {'holds' if val_b else 'does not hold'}"
-        return TVResult(
-            TV_FAIL,
-            f"obligation {name} is satisfiable (sides differ; the model was re-evaluated on both "
-            f"sides): for {where}: {side_a}, {side_b}",
-            obligations, elapsed, sem,
-        )
-    return TVResult(TV_PASS, "", obligations, time.monotonic() - t_start, sem)
+    forge_bin = rust_bridge.active_forge_bin()
+    return rust_bridge.validate_translation_rust(
+        sem, spec, jobs, runner.find_cadical(), runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel"),
+        t_start, forge_bin_path=forge_bin,
+    )
 
 
 # ---------------------------------------------------------------- Trace replay
@@ -1010,170 +811,13 @@ def format_domain_trace(sem: BSemantics, trace: list[dict], loop_start: int | No
 # A generic explicit-state reading of the Side B data, used by the acceptance gate to check
 # `semantics()` against the reference's own `evaluate()` on every corpus program (verdict and
 # shallowest violating depth). It shares no code with any domain's reference.py and does not use
-# the CNF encoders above. Semantics (the bounded reading that TV equates with the `.xry`, see
+# the SAT encoders. Semantics (the bounded reading that TV equates with the `.xry`, see
 # docs/domain-dsl.en.md section 3.1): a violation at depth d is a sequence s_0..s_d of domain
 # states with Init(s_0), Assume(s_i) for every i <= d, for each step one transition t with
 # T_t(s_i, s_i+1), and Bad(s_d); VACUOUS if no state satisfies Init and Assume; VERIFIED if no
 # violation exists at any depth 0..horizon.
 class ExploreBudget(Exception):
     """The explicit-state interpreter exceeded its state budget."""
-
-
-def _subst(e: tuple, layer: str, s: dict) -> tuple:
-    """Replace the `layer` atoms of `e` by their values in `s`, folding constants."""
-    op = e[0]
-    if op == "const":
-        return e
-    if op == layer:
-        return _TRUE if s[e[1]] == e[2] else _FALSE
-    if op in ("cur", "next"):
-        return e
-    if op == "not":
-        x = _subst(e[1], layer, s)
-        if x[0] == "const":
-            return _FALSE if x[1] else _TRUE
-        return ("not", x)
-    is_and = op == "and"
-    items: list[tuple] = []
-    for sub in e[1]:
-        y = _subst(sub, layer, s)
-        if y[0] == "const":
-            if y[1] != is_and:  # False in an and / True in an or decides
-                return y
-            continue
-        if y[0] == op:
-            items.extend(y[1])
-        else:
-            items.append(y)
-    if not items:
-        return _TRUE if is_and else _FALSE
-    if len(items) == 1:
-        return items[0]
-    return (op, tuple(items))
-
-
-def _eval3(e: tuple, layer: str, asg: dict):
-    """Three-valued value of `e` (atoms of `layer` only) under the partial assignment `asg`."""
-    op = e[0]
-    if op == "const":
-        return e[1]
-    if op == layer:
-        v = asg.get(e[1], _UNSET)
-        return None if v is _UNSET else v == e[2]
-    if op in ("cur", "next"):
-        raise ValueError(f"unexpected {op} atom")
-    if op == "not":
-        x = _eval3(e[1], layer, asg)
-        return None if x is None else not x
-    unknown = False
-    for sub in e[1]:
-        y = _eval3(sub, layer, asg)
-        if y is None:
-            unknown = True
-        elif y == (op == "or"):
-            return y
-    return None if unknown else (op == "and")
-
-
-_UNSET = object()
-
-
-def _atom_vars(e: tuple, layer: str, out: set) -> set:
-    op = e[0]
-    if op == layer:
-        out.add(e[1])
-    elif op == "not":
-        _atom_vars(e[1], layer, out)
-    elif op in ("and", "or"):
-        for sub in e[1]:
-            _atom_vars(sub, layer, out)
-    return out
-
-
-def _models(
-    sem: BSemantics, e: tuple, layer: str, cap: int, deadline: float | None = None
-) -> list[dict]:
-    """All assignments of the domain variables (layer `layer`) satisfying `e` (no other atoms)."""
-    _check_deadline(deadline)
-    if e[0] == "const" and not e[1]:
-        return []
-    dom = {v.name: list(v.values) for v in sem.vars}
-    conj = e[1] if e[0] == "and" else (() if e[0] == "const" else (e,))
-    rest: list[tuple] = []
-    for c in conj:
-        if c[0] == layer:
-            dom[c[1]] = [c[2]] if c[2] in dom[c[1]] else []
-        elif c[0] == "not" and c[1][0] == layer:
-            dom[c[1][1]] = [x for x in dom[c[1][1]] if x != c[1][2]]
-        else:
-            rest.append(c)
-    if any(not d for d in dom.values()):
-        return []
-    # Group the remaining conjuncts into components over shared variables.
-    parent: dict[str, str] = {}
-
-    def find(x: str) -> str:
-        while parent.get(x, x) != x:
-            x = parent[x]
-        return x
-
-    cvars = []
-    for c in rest:
-        vs = sorted(_atom_vars(c, layer, set()))
-        cvars.append(vs)
-        for a in vs[1:]:
-            ra, rb = find(vs[0]), find(a)
-            if ra != rb:
-                parent[rb] = ra
-    groups: dict[str, list[int]] = {}
-    for i, vs in enumerate(cvars):
-        if not vs:
-            if not _eval3(rest[i], layer, {}):
-                return []
-            continue
-        groups.setdefault(find(vs[0]), []).append(i)
-    constrained: set[str] = set()
-    parts: list[list[dict]] = []
-    search_ticks = [0]
-    for idxs in groups.values():
-        gvars = sorted({v for i in idxs for v in cvars[i]})
-        constrained.update(gvars)
-        gcon = [rest[i] for i in idxs]
-        sols: list[dict] = []
-        asg: dict = {}
-
-        def search(k: int) -> None:
-            search_ticks[0] += 1
-            if (search_ticks[0] & 255) == 0:
-                _check_deadline(deadline)
-            if k == len(gvars):
-                sols.append(dict(asg))
-                if len(sols) > cap:
-                    raise ExploreBudget(f"more than {cap} assignments")
-                return
-            name = gvars[k]
-            for val in dom[name]:
-                asg[name] = val
-                if all(_eval3(c, layer, asg) is not False for c in gcon):
-                    search(k + 1)
-                del asg[name]
-
-        search(0)
-        if not sols:
-            return []
-        parts.append(sols)
-    for v in sem.vars:
-        if v.name not in constrained:
-            parts.append([{v.name: x} for x in dom[v.name]])
-    total = 1
-    for p_ in parts:
-        total *= len(p_)
-        if total > cap:
-            raise ExploreBudget(f"more than {cap} assignments")
-    out: list[dict] = [{}]
-    for p_ in parts:
-        out = [{**a, **b} for a in out for b in p_]
-    return out
 
 
 @dataclass
@@ -1183,265 +827,35 @@ class ExploreResult:
     states: int
 
 
-def _check_deadline(deadline: float | None) -> None:
-    if deadline is not None and time.monotonic() > deadline:
-        raise ExploreBudget("explicit search timed out")
-
-
-def _explore_safety_bfs(
-    sem: BSemantics, max_states: int, max_depth: int | None, deadline: float | None
-) -> ExploreResult:
-    names = [v.name for v in sem.vars]
-    key = lambda st: tuple(st[n] for n in names)  # noqa: E731
-    _check_deadline(deadline)
-    init_expr = _fold(("and", (sem.init, sem.assume)))
-    init_states = _models(sem, init_expr, "cur", max_states, deadline=deadline)
-    if not init_states:
-        return ExploreResult("VACUOUS", None, 0)
-    seen = set()
-    frontier = []
-    for st in init_states:
-        k = key(st)
-        if k in seen:
-            continue
-        seen.add(k)
-        if eval_b(sem.bad, st, None):
-            return ExploreResult("VIOLATION", 0, len(seen))
-        frontier.append(st)
-    depth = 0
-    while frontier and (max_depth is None or depth < max_depth):
-        depth += 1
-        _check_deadline(deadline)
-        nxt = []
-        for st in frontier:
-            _check_deadline(deadline)
-            for t in sem.transitions:
-                res = _subst(t.rel, "cur", st)
-                for st2 in _models(sem, res, "next", max_states, deadline=deadline):
-                    k = key(st2)
-                    if k in seen or not eval_b(sem.assume, st2, None):
-                        continue
-                    seen.add(k)
-                    if len(seen) > max_states:
-                        raise ExploreBudget(f"more than {max_states} states")
-                    if eval_b(sem.bad, st2, None):
-                        return ExploreResult("VIOLATION", depth, len(seen))
-                    nxt.append(st2)
-        frontier = nxt
-    return ExploreResult("VERIFIED", None, len(seen))
-
-
 def explore(sem: BSemantics, max_states: int = 200_000, deadline: float | None = None) -> ExploreResult:
     """Breadth-first explicit-state reading of the Side B data (see the comment above)."""
-    if _explore_safety_bfs is _REAL_EXPLORE_SAFETY_BFS and runner._forge_hooks_unpatched():
-        import rust_bridge
+    import rust_bridge
 
-        forge_bin = rust_bridge.active_forge_bin()
-        if forge_bin is not None:
-            res = rust_bridge.explore_rust(
-                sem, "explore", max_states, deadline, forge_bin_path=forge_bin
-            )
-            if res is not None:
-                return res
-    return _explore_safety_bfs(sem, max_states=max_states, max_depth=sem.horizon, deadline=deadline)
+    return rust_bridge.explore_rust(
+        sem, "explore", max_states, deadline, forge_bin_path=rust_bridge.active_forge_bin()
+    )
 
 
 def explore_induction(
     sem: BSemantics, max_states: int = 200_000, deadline: float | None = None
 ) -> ExploreResult:
     """Exact unbounded reachability over Side B states (no horizon cutoff)."""
-    if _explore_safety_bfs is _REAL_EXPLORE_SAFETY_BFS and runner._forge_hooks_unpatched():
-        import rust_bridge
+    import rust_bridge
 
-        forge_bin = rust_bridge.active_forge_bin()
-        if forge_bin is not None:
-            res = rust_bridge.explore_rust(
-                sem, "explore_induction", max_states, deadline, forge_bin_path=forge_bin
-            )
-            if res is not None:
-                return res
-    return _explore_safety_bfs(sem, max_states=max_states, max_depth=None, deadline=deadline)
+    return rust_bridge.explore_rust(
+        sem, "explore_induction", max_states, deadline, forge_bin_path=rust_bridge.active_forge_bin()
+    )
 
 
 def explore_ltl(
     sem: BSemantics, max_states: int = 200_000, deadline: float | None = None
 ) -> ExploreResult:
     """Exact explicit-state fair-SCC LTL verification over the Side B data."""
-    if runner._forge_hooks_unpatched():
-        import rust_bridge
+    import rust_bridge
 
-        forge_bin = rust_bridge.active_forge_bin()
-        if forge_bin is not None:
-            res = rust_bridge.explore_rust(
-                sem, "explore_ltl", max_states, deadline, forge_bin_path=forge_bin
-            )
-            if res is not None:
-                return res
-    names = [v.name for v in sem.vars]
-    key = lambda st: tuple(st[n] for n in names)  # noqa: E731
-    _check_deadline(deadline)
-    init_expr = _fold(("and", (sem.init, sem.assume)))
-    init_states = _models(sem, init_expr, "cur", max_states, deadline=deadline)
-    if not init_states:
-        return ExploreResult("VACUOUS", None, 0)
-
-    states: list[dict] = []
-    idx_by_key: dict[tuple, int] = {}
-    init_nodes: set[int] = set()
-    queue: list[int] = []
-    for st in init_states:
-        k = key(st)
-        idx = idx_by_key.get(k)
-        if idx is None:
-            idx = len(states)
-            idx_by_key[k] = idx
-            states.append(st)
-            queue.append(idx)
-            if len(states) > max_states:
-                raise ExploreBudget(f"more than {max_states} states")
-        init_nodes.add(idx)
-
-    adj: dict[int, list[tuple[str, int]]] = {}
-    qpos = 0
-    while qpos < len(queue):
-        u = queue[qpos]
-        qpos += 1
-        _check_deadline(deadline)
-        st = states[u]
-        out_edges: list[tuple[str, int]] = []
-        seen_edges: set[tuple[str, int]] = set()
-        for t in sem.transitions:
-            res = _subst(t.rel, "cur", st)
-            for st2 in _models(sem, res, "next", max_states, deadline=deadline):
-                k2 = key(st2)
-                v = idx_by_key.get(k2)
-                if v is None:
-                    if not eval_b(sem.assume, st2, None):
-                        continue
-                    v = len(states)
-                    idx_by_key[k2] = v
-                    states.append(st2)
-                    queue.append(v)
-                    if len(states) > max_states:
-                        raise ExploreBudget(f"more than {max_states} states")
-                ek = (t.name, v)
-                if ek not in seen_edges:
-                    seen_edges.add(ek)
-                    out_edges.append(ek)
-        adj[u] = out_edges
-
-    def _tarjan(nodes: list[int], cur_adj: dict[int, list[tuple[str, int]]]) -> list[list[int]]:
-        index = 0
-        indices: dict[int, int] = {}
-        lowlink: dict[int, int] = {}
-        stack: list[int] = []
-        on_stack: set[int] = set()
-        sccs: list[list[int]] = []
-        ticks = 0
-        for start in nodes:
-            if start in indices:
-                continue
-            call_stack: list[tuple[int, int, bool]] = [(start, 0, True)]
-            while call_stack:
-                ticks += 1
-                if (ticks & 255) == 0:
-                    _check_deadline(deadline)
-                v, ei, entering = call_stack.pop()
-                if entering:
-                    indices[v] = lowlink[v] = index
-                    index += 1
-                    stack.append(v)
-                    on_stack.add(v)
-                else:
-                    _, w = cur_adj[v][ei - 1]
-                    if lowlink[w] < lowlink[v]:
-                        lowlink[v] = lowlink[w]
-                edges_v = cur_adj[v]
-                while ei < len(edges_v):
-                    _, w = edges_v[ei]
-                    ei += 1
-                    if w not in indices:
-                        call_stack.append((v, ei, False))
-                        call_stack.append((w, 0, True))
-                        break
-                    elif w in on_stack and indices[w] < lowlink[v]:
-                        lowlink[v] = indices[w]
-                else:
-                    if lowlink[v] == indices[v]:
-                        comp: list[int] = []
-                        while True:
-                            w = stack.pop()
-                            on_stack.remove(w)
-                            comp.append(w)
-                            if w == v:
-                                break
-                        sccs.append(comp)
-        return sccs
-
-    def _has_fair_scc(subset: set[int], starts: set[int]) -> bool:
-        seeds = [u for u in starts if u in subset]
-        if not seeds:
-            return False
-        reach: set[int] = set(seeds)
-        rqueue = list(seeds)
-        rpos = 0
-        while rpos < len(rqueue):
-            u = rqueue[rpos]
-            rpos += 1
-            for _act, v in adj.get(u, ()):
-                if v in subset and v not in reach:
-                    reach.add(v)
-                    rqueue.append(v)
-        rlist = sorted(reach)
-        s_adj = {u: [(act, v) for act, v in adj.get(u, ()) if v in reach] for u in rlist}
-
-        def check_scc(comp: list[int], cur_adj: dict[int, list[tuple[str, int]]]) -> bool:
-            _check_deadline(deadline)
-            cset = set(comp)
-            sub_adj = {u: [(act, v) for act, v in cur_adj[u] if v in cset] for u in comp}
-            if len(comp) == 1 and not sub_adj[comp[0]]:
-                return False
-            for jexpr in sem.justices:
-                if not any(eval_b(jexpr, states[u], states[v], action=act) for u in comp for act, v in sub_adj[u]):
-                    return False
-            for en_expr, tk_expr in sem.compassions:
-                if any(eval_b(tk_expr, states[u], states[v], action=act) for u in comp for act, v in sub_adj[u]):
-                    continue
-                if any(eval_b(en_expr, states[u], states[v], action=act) for u in comp for act, v in sub_adj[u]):
-                    pruned = {
-                        u: [
-                            (act, v)
-                            for act, v in sub_adj[u]
-                            if not eval_b(en_expr, states[u], states[v], action=act)
-                        ]
-                        for u in comp
-                    }
-                    return any(check_scc(sub, pruned) for sub in _tarjan(comp, pruned))
-            return True
-
-        return any(check_scc(scc, s_adj) for scc in _tarjan(rlist, s_adj))
-
-    all_nodes = set(range(len(states)))
-    if not _has_fair_scc(all_nodes, init_nodes):
-        return ExploreResult("VACUOUS", None, len(states))
-
-    for goal in sem.eventuallies:
-        sub = {u for u in all_nodes if not eval_b(goal, states[u], None)}
-        if _has_fair_scc(sub, init_nodes & sub):
-            return ExploreResult("VIOLATION", None, len(states))
-
-    for trig, goal in sem.always_eventuallies:
-        sub = {u for u in all_nodes if not eval_b(goal, states[u], None)}
-        starts = {u for u in sub if eval_b(trig, states[u], None)}
-        if _has_fair_scc(sub, starts):
-            return ExploreResult("VIOLATION", None, len(states))
-
-    return ExploreResult("VERIFIED", None, len(states))
-
-
-def _fold(e: tuple) -> tuple:
-    """Constant-fold `e` (no substitution)."""
-    return _subst(e, "_none_", {})
+    return rust_bridge.explore_rust(
+        sem, "explore_ltl", max_states, deadline, forge_bin_path=rust_bridge.active_forge_bin()
+    )
 
 
 # ------------------------------------------------ Size metrics and position mutants
@@ -1450,6 +864,7 @@ def _fold(e: tuple) -> tuple:
 # at that position must change the interpreted verdict (or shallowest depth) on some corpus
 # programs, so that position-dependent slips (e.g. "the 13th flag is not initialised") in
 # semantics() or in the translator cannot hide in positions the corpus never exercises.
+_UNSET = object()
 COVERAGE_KEYS = ("bool_vars", "int_vars", "int_max", "enum_vars", "enum_values", "horizon", "transitions")
 POSITION_MUTANT_KINDS = (
     # (kind, coverage key giving the number of positions, description)
@@ -1581,7 +996,3 @@ def mutate_semantics(sem: BSemantics, kind: str, pos: int) -> BSemantics | None:
         trs[pos] = _replace(trs[pos], rel=_FALSE)
         return _replace(sem, transitions=tuple(trs))
     raise ValueError(f"unknown position mutant {kind!r}")
-
-
-_REAL_SOLVE_OBLIGATION_EX = _solve_obligation_ex
-_REAL_EXPLORE_SAFETY_BFS = _explore_safety_bfs

@@ -1,4 +1,4 @@
-"""Phases are built lazily: validate once, sanity first, then build / solve / discard one
+"""The test-only Python CNF driver builds phases lazily: validate once, sanity first, then build / solve / discard one
 depth at a time, stopping at the first terminal result. Deeper formulas must not be
 constructed after an early VIOLATION, VACUOUS or REJECTED."""
 import tempfile
@@ -16,6 +16,7 @@ class LazyPhaseTest(unittest.TestCase):
         """Run the pipeline and return (result, depths of every per-step CNF built)."""
         import bmc_compiler
         import runner
+        from differential import cnf_runner
 
         built = []
         real = bmc_compiler._build_base_system
@@ -27,7 +28,8 @@ class LazyPhaseTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "s.xry"
             p.write_text(text)
-            with mock.patch.object(bmc_compiler, "_build_base_system", counting):
+            with mock.patch.object(bmc_compiler, "_build_base_system", counting), \
+                 mock.patch.object(runner, "verify_spec", cnf_runner.verify_spec):
                 res = runner.run_pipeline(p)
         return res, built
 

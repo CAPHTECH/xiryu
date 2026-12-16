@@ -200,7 +200,7 @@ class TempIoErrorTest(ErrorAssertions):
         spec.loader.exec_module(cli)
         out, err = io.StringIO(), io.StringIO()
         full = OSError(28, "No space left on device")
-        with mock.patch.object(runner.tempfile, "TemporaryDirectory", side_effect=full), \
+        with mock.patch.object(runner.tempfile, "gettempdir", side_effect=full), \
              mock.patch.object(sys, "argv", ["xiryu", *argv]), \
              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             with self.assertRaises(SystemExit) as cm:

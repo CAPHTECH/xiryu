@@ -106,7 +106,7 @@ FAULTS = {
         [("        return s_bools + extra_bools[t], s_onehots + extra_onehots[t]",
           "        return s_bools, s_onehots")],
     ),
-    # The fair-run (non-vacuity) phase is driven by runner.verify_text, which calibration
+    # The fair-run (non-vacuity) phase is driven by cnf_runner.verify_spec, which calibration
     # does not copy; its CNF comes from the compiler. Returning the init+rule CNF (already
     # known SAT) makes the phase pass unconditionally, the same observable behaviour as a
     # runner that skips it.
