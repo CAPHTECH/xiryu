@@ -1,8 +1,7 @@
 """Expression nesting limit (Issue #126).
 
-Every `.xry` expression is measured on its tokens (`bmc_compiler._expr_depth`, mirrored by
-`xry_parser::expr_depth` in Rust) before any recursive code runs; deeper than `MAX_EXPR_DEPTH` is a
-SPEC ERROR with the same message in both frontends, never a RecursionError (Python, exit 1) or a
+Every `.xry` expression is measured on its tokens (`xry_parser::expr_depth` in Rust) before any recursive code runs; deeper than `MAX_EXPR_DEPTH` is a
+SPEC ERROR with the same message in both CLIs, never a RecursionError (Python, exit 1) or a
 stack overflow (Rust, exit 134). These tests pin the measure, both sides of the limit for each kind
 of nesting and each place an expression is written, and the native CLI end to end (Issue #137 P1b:
 the byte-exact outputs it shared with xiryu.py are golden corpus `messages`).
@@ -25,42 +24,7 @@ import declarative_schema as ds  # noqa: E402
 
 LIMIT = bc.MAX_EXPR_DEPTH
 
-# (expression, depth); `xry_parser.rs` (`expr_depth_matches_bmc_compiler`) holds the same table.
-EXPR_DEPTHS = [
-    ("x", 1),
-    ("(x)", 2),
-    ("x -> x -> x", 3),
-    ("not not x", 3),
-    ("not a and not b and not c", 2),
-    ("((x -> x -> x) <-> a) <-> a", 7),
-    ("n + n + 1 > 2 and m + 1 > 2", 3),
-    ("((x", 3),
-    ("x))", 1),
-    (") (x", 2),
-    ("not (not (x))", 5),
-    ("a <-> (b", 3),
-    ("(a) and ((b) or (c))", 3),
-    ("- - n == 0", 3),
-    ("unchanged(a, b) and havoc(c)", 2),
-    ("m[k] -> next.m[-1] == 2", 2),
-    ("x <-> y -> z or not w", 4),
-    ("(n - 1) + 1 == (n)", 4),
-    ("not (a -> b) or c -> d", 5),
-    ("n >= -1", 1),
-    ("(-1) < n and n + -1 == 0", 2),
-    ("not -1 < n", 2),
-    ("- - 3 == n", 2),
-    ("x - 1 == n -1", 3),
-    # Quantifiers (#119 Phase 1b): the header's `(` is the only level; the keyword adds none.
-    ("forall(k in m: x)", 2),
-    ("count(k in m: m[k] and not x) >= 1", 3),
-    ("not exists(k in m: forall(j in m: x -> y))", 5),
-    ("count(k in m: (x)) >= -1", 3),
-    ("forall(k in m: count(j in m: m[j]) == 2) <-> x", 4),
-    ("exists(k in m: not m[k]) and (forall(j in m: m[j]))", 3),
-    ("forall(k in m: x", 2),
-]
-
+# The native tokenizer depth table runs in xry_parser.rs.
 _H = "mode bmc\nsteps 2\nvar x\nvar y\nint n 0..3\n"
 
 
@@ -132,26 +96,9 @@ ISSUE_INPUTS = [
 ]
 
 
-class DepthMeasureTest(unittest.TestCase):
-    def test_table(self):
-        for expr, want in EXPR_DEPTHS:
-            with self.subTest(expr=expr):
-                self.assertEqual(bc._expr_depth(bc._tokenize_expr(expr, 1)), want)
-
-    def test_generated_specs_have_the_requested_depth(self):
-        for d in (LIMIT, LIMIT + 1):
-            for name, (text, line, _) in depth_specs(d).items():
-                with self.subTest(name=name, d=d):
-                    expr = text.splitlines()[line - 1].split(" ", 1)[1]
-                    if expr.startswith(("go:", "go(k in m):")):
-                        expr = expr.split(":", 1)[1]
-                    got = max(bc._expr_depth(bc._tokenize_expr(e, line)) for e in expr.split("=>"))
-                    self.assertEqual(got, d)
-
-
 class LimitTest(unittest.TestCase):
     def test_at_the_limit_parses_and_compiles(self):
-        # The pure-Python parser and CNF builder at the limit, under the interpreter's own recursion limit.
+        # The Rust parser and Python CNF builder at the limit, under the interpreter's own recursion limit.
         for name, (text, _, cnf) in depth_specs(LIMIT).items():
             with self.subTest(name=name):
                 spec = bc.parse_spec(text)

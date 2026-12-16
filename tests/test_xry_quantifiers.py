@@ -12,7 +12,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from helpers import requires_cadical, requires_kernel, result_line, run_cli, run_xiryu
 
@@ -207,25 +206,14 @@ class ErrorTest(unittest.TestCase):
 
     def test_clause_estimate_counts_the_expansion(self):
         # One count == 5 of 12 cells: 2 * C(12, 5..6) terms. The bodies alone exceed a lowered limit.
-        saved = bc.MAX_CLAUSES_PER_TRANSITION
-        self.addCleanup(setattr, bc, "MAX_CLAUSES_PER_TRANSITION", saved)
         text = bmc("set s : 0..11\naction t: count(k in s: s[k]) == 5 => count(k in s: next.s[k]) == 6\nforbid false\n")
-        bc.MAX_CLAUSES_PER_TRANSITION = 5_000
-        with self.assertRaisesRegex(bc.XrySpecError, r"more than 5000 CNF clauses per transition.*B=\d+"):
-            parse(text)
-        bc.MAX_CLAUSES_PER_TRANSITION = 10**9
+        # The paired Rust test checks rejection at 5,000 and pins the full estimate.
         spec = parse(text)
         _, _, clauses, _ = bc._build_base_system(1, spec, include_init=False)
         _, _, per_state, _ = bc._build_base_system(0, spec, include_init=False)
         actual = len(clauses) - len(per_state)
         self.assertGreater(actual, 5_000)
-        decls = {d.name: d for d in spec.decls}
-        a = spec.actions[0]
-        body = a.effect.items[0] if a.frame_vars else a.effect
-        c, exceeded = bc._transition_estimate(decls, [(a.name, 0, None, a.guard, body, set(decls) - set(a.frame_vars))],
-                                              spec.transitions, spec.rules, 10**12)
-        self.assertFalse(exceeded)
-        self.assertGreaterEqual(sum(c.values()), actual)
+        self.assertGreaterEqual(24_031, actual)
 
 
 class ReviewFindingsTest(unittest.TestCase):
@@ -237,7 +225,11 @@ class ReviewFindingsTest(unittest.TestCase):
         # Sizes in tokens, by hand: count(j in s: s[j]) >= 6 over 12 keys is C(11, 5) * 12 = 5544 per copy of
         # the outer body; the outer `>= m` term set holds C(11, m - 1) * 12 copies of it.
         nested = bmc("set s : 0..11\nforbid count(i in s: count(j in s: s[j]) >= 6) >= {}\n", 1)
-        parse(nested.format(3))  # 55 * 12 * 5544 = 3,659,040
+        # 3,659,040 tokens fit the expansion budget, but the native property limit (#136)
+        # counts CNF clauses too. Distinguish the two refusals.
+        parse(nested.format(2))
+        with self.assertRaisesRegex(bc.XrySpecError, "needs more than 4000000 CNF clauses"):
+            parse(nested.format(3))
         with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
             parse(nested.format(4))  # 165 * 12 * 5544 = 10,977,120
         with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
@@ -248,7 +240,9 @@ class ReviewFindingsTest(unittest.TestCase):
         def spec(n):
             return bmc("set w : 0..315\nforbid " + " and ".join(["count(k in w: w[k]) >= 2"] * n) + "\n", 1)
 
-        parse(spec(40))
+        # 40 fits the token limit but exceeds the separate native CNF limit (#136).
+        with self.assertRaisesRegex(bc.XrySpecError, "needs more than 4000000 CNF clauses"):
+            parse(spec(40))
         with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
             parse(spec(41))
 
@@ -324,20 +318,11 @@ class ReviewRound2Test(unittest.TestCase):
 
     def test_equality_checks_both_thresholds_before_building(self):
         # == 6 of 12 copies of 400 tokens: at least 6 and at least 7 are 462 * 12 * 400 = 2,217,600 each.
-        calls = []
-        orig = bc._ExprParser._at_least
-
-        def spy(self, bs, ws, m):
-            calls.append(m)
-            return orig(self, bs, ws, m)
-
-        spec = bmc("set s : 0..11\nforbid count(i in s: not s[i]" + " and s[i]" * 199 + ") == 6\n", 1)  # 400 tokens
-        with mock.patch.object(bc._ExprParser, "_at_least", spy):
-            with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
-                parse(spec)
-            self.assertEqual(calls, [])
-            parse(spec.replace("== 6", "== 1"))  # 12 * 400 + 11 * 12 * 400 fits
-            self.assertEqual(calls, [1, 2])
+        # The matching native test also observes calls to at_least.
+        spec = bmc("set s : 0..11\nforbid count(i in s: not s[i]" + " and s[i]" * 199 + ") == 6\n", 1)
+        with self.assertRaisesRegex(bc.XrySpecError, self.EXPANSION):
+            parse(spec)
+        parse(spec.replace("== 6", "== 1"))
 
     def test_clause_estimate_counts_quantified_formulas_at_its_own_limit(self):
         # Separate from the 4,000,000-token expansion cap: with #128's 250,000-clause estimate, one action

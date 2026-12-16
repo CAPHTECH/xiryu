@@ -737,6 +737,8 @@ fn make_unchanged(
     decl_by_name: &HashMap<String, usize>,
     charge: Charge<'_>,
 ) -> Result<RawBool, String> {
+    #[cfg(test)]
+    UNCHANGED_CALLS.with(|c| c.set(c.get() + 1));
     let mut parts = Vec::new();
     for name in names {
         let d = &decls[decl_by_name[name]];
@@ -1906,6 +1908,8 @@ impl<'a> ExprParser<'a> {
     /// Every node is charged before it is built: a term is `m` references to the shared copies and
     /// their conjunction.
     fn at_least(&mut self, bs: Vec<RawBool>, ws: &[i128], m: i128) -> Result<(RawBool, i128), String> {
+        #[cfg(test)]
+        THRESHOLDS.with(|c| c.borrow_mut().push(m));
         let n = bs.len() as i128;
         let sum: i128 = ws.iter().sum();
         if m <= 0 {
@@ -2821,6 +2825,8 @@ fn neg_bool_ast(node: BoolAst) -> BoolAst {
 }
 
 fn exactly_one(d: &Decl) -> Vec<BoolAst> {
+    #[cfg(test)]
+    ONE_HOT_CALLS.with(|c| c.set(c.get() + 1));
     let mut clauses = Vec::new();
     let pos_lits: Vec<BoolAst> = d
         .atom_slots
@@ -3480,7 +3486,9 @@ fn action_exclusivity_cost(n_actions: u64) -> u64 {
 
 #[cfg(test)]
 thread_local! {
-    /// The last finished estimate of this thread (tests compare it with `bmc_compiler.py`).
+    static ONE_HOT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static UNCHANGED_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static THRESHOLDS: std::cell::RefCell<Vec<i128>> = const { std::cell::RefCell::new(Vec::new()) };
     static LAST_ESTIMATE: std::cell::Cell<Option<[u64; 4]>> = const { std::cell::Cell::new(None) };
     /// The nodes the last accepted spec of this thread charged to its `NodeBudget`.
     static LAST_NODES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -5432,8 +5440,11 @@ mod tests {
     fn map_estimate_stops_before_building() {
         // S alone (8 cells of 1024 values) is over the limit: rejected before one-hot is built.
         let eight: String = (0..8).map(|i| format!("map m{i} : a -> 0..1023\n")).collect();
+        ONE_HOT_CALLS.with(|c| c.set(0));
         let e = err(&bmc(&format!("{eight}forbid false\n")));
         assert!(e.contains("counted before stopping: S=4190216 value exclusivity, F=0 frames, A=0 "), "{e}");
+        assert_eq!(ONE_HOT_CALLS.with(|c| c.get()), 0);
+        UNCHANGED_CALLS.with(|c| c.set(0));
         // Instances stop at the first one over the limit (A is 523777, each instance adds ~6000 to B).
         let e = parse_xry_resolved_with_limit(
             &lines(&bmc("set m : 0..1023\naction a(k in m): true => unchanged(m)\nforbid false\n")),
@@ -5441,6 +5452,26 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.starts_with("the spec needs more than 600000 CNF clauses"), "{e}");
+        assert!(UNCHANGED_CALLS.with(|c| c.get()) < 100);
+    }
+
+    #[test]
+    fn count_checks_both_thresholds_before_building() {
+        let text = bmc(&format!("set s : 0..11\nforbid count(i in s: not s[i]{}) == 6\n", " and s[i]".repeat(199)));
+        THRESHOLDS.with(|c| c.borrow_mut().clear());
+        assert!(err(&text).contains("expand to more than 4000000 terms"));
+        assert!(THRESHOLDS.with(|c| c.borrow().is_empty()));
+        parse_xry_spec(&text.replace("== 6", "== 1")).unwrap();
+        THRESHOLDS.with(|c| assert_eq!(*c.borrow(), [1, 2]));
+    }
+
+    #[test]
+    fn count_estimate_includes_expansion() {
+        let text = bmc("set s : 0..11\naction t: count(k in s: s[k]) == 5 => count(k in s: next.s[k]) == 6\nforbid false\n");
+        let e = parse_xry_resolved_with_limit(&lines(&text), 5_000).unwrap_err();
+        assert!(e.contains("more than 5000 CNF clauses per transition") && e.contains("B="));
+        parse_xry_spec(&text).unwrap();
+        assert_eq!(LAST_ESTIMATE.with(|c| c.get()), Some([0, 0, 1, 24030]));
     }
 
     #[test]

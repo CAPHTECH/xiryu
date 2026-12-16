@@ -1279,7 +1279,7 @@ def check_trace(
     """Check `trace_text` against `.xry` `spec_text` and return JSON-serializable report dict."""
     try:
         resolved_lines = bc.resolve_includes(spec_text, base_dir=base_dir, source_name=source_name)
-        spec = bc.parse_resolved(resolved_lines)
+        spec = bc.parse_spec(spec_text, base_dir, source_name)
     except bc.XrySpecError:
         raise
     except (ValueError, IndexError, KeyError) as e:
