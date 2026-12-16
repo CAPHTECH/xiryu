@@ -104,6 +104,26 @@ _DOMAIN_NEW_TOML = (
 )
 
 
+class IncludeDepthTest(unittest.TestCase):
+    def test_check_reads_past_trace_limit_without_overflow(self):
+        # Keep the declaration at the leaf: skipping any include would invalidate the spec.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "main.xry").write_text(
+                "mode bmc\nsteps 1\ninclude f1.xry\ninit not x\ntrans not next.x\nforbid x\n", encoding="utf-8")
+            start = 1
+            for depth in (983, 984, 12000):
+                with self.subTest(depth=depth):
+                    for i in range(start, depth):
+                        (root / f"f{i}.xry").write_text(f"include f{i + 1}.xry\n", encoding="utf-8")
+                    (root / f"f{depth}.xry").write_text("var x\n", encoding="utf-8")
+                    start = depth
+                    proc = subprocess.run([str(_find_native_xiryu()), "check", "main.xry"], cwd=root,
+                                          capture_output=True, timeout=120)
+                    self.assertEqual((proc.returncode, proc.stderr), (0, b""))
+                    self.assertIn(b"[xiryu] Result: VERIFIED", proc.stdout)
+
+
 class NativeCliTest(unittest.TestCase):
     """Generation commands whose output files were compared with xiryu.py's (not in the goldens: their argv
     names this Python, or their stdout differs by design), and the standalone / untrusted-cwd boundary."""
