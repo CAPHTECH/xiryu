@@ -744,6 +744,24 @@ class CliArgumentAlignmentTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 2, p.stderr)
                 self.assertIn("invalid int value", p.stderr)
 
+    def test_json_numeric_options_do_not_become_spec_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "ind.xry").write_text(_IND_XRY, encoding="utf-8")
+            for opts in (["--auto-steps", "1_0"], ["--auto-steps=４"], ["--auto-steps", str(2**63)]):
+                with self.subTest(opts=opts):
+                    args = ["check", "--json", *opts, "ind.xry"]
+                    py = self._run("py", args, cwd=td)
+                    native = self._run(self.native, args, cwd=td)
+                    self.assertEqual(py.returncode, 0, py.stderr)
+                    self.assertEqual((native.returncode, native.stdout, native.stderr), (0, py.stdout, py.stderr))
+            (Path(td) / "ind.dsl").write_text(_IND_DSL, encoding="utf-8")
+            args = ["check", "--json", "--domain", "workflow", "--reference-timeout=1_0",
+                    "--reference-memory", "１_０", "ind.dsl"]
+            for exe in ("py", self.native):
+                result = self._run(exe, args, cwd=td)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([r["spec"] for r in json.loads(result.stdout)["results"]], ["ind.dsl"])
+
     def test_normalize_auto_steps(self):
         import importlib.util
 

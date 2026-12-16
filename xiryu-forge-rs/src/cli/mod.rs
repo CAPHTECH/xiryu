@@ -602,25 +602,19 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
                 Err(e) => return refused(e),
             },
             "--auto-steps" => {
-                if let Some(v) = inline {
-                    match v.parse::<i64>() {
-                        Ok(n) => auto_steps = Some(n),
-                        Err(_) => {
-                            return refused(CliErr::msg(format!(
-                                "argument --auto-steps: invalid int value: {v:?}"
-                            )));
-                        }
-                    }
-                } else if let Some(next) = args.get(i + 1) {
-                    if next.parse::<i64>().is_ok() {
-                        i += 1;
-                        auto_steps = next.parse::<i64>().ok();
-                    } else {
-                        auto_steps = Some(32);
-                    }
+                auto_steps = if let Some(v) = inline {
+                    let Some(n) = help_scan::check_limit(v) else {
+                        return refused(CliErr::msg(format!(
+                            "argument --auto-steps: invalid int value: {}", crate::py_text::py_repr(v)
+                        )));
+                    };
+                    Some(n)
+                } else if let Some(n) = args.get(i + 1).and_then(|v| help_scan::check_limit(v)) {
+                    i += 1;
+                    Some(n)
                 } else {
-                    auto_steps = Some(32);
-                }
+                    Some(32)
+                };
             }
             "--domain" => match take_opt_val(args, &mut i, inline, "--domain") {
                 Ok(v) => domain = Some(v.to_string()),
@@ -634,16 +628,22 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             "--no-cache" => no_cache = true,
             "--full-trace" => full_trace = true,
             "--require-reference" => require_reference = true,
-            "--reference-timeout" => {
-                match take_opt_f64(args, &mut i, inline, "--reference-timeout") {
-                    Ok(v) => reference_timeout = Some(v),
+            "--reference-timeout" | "--reference-memory" => {
+                let raw = match take_opt_val(args, &mut i, inline, flag) {
+                    Ok(v) => v,
                     Err(e) => return refused(e),
-                }
-            }
-            "--reference-memory" => {
-                match take_opt_i64(args, &mut i, inline, "--reference-memory") {
-                    Ok(v) => reference_memory = Some(v),
-                    Err(e) => return refused(e),
+                };
+                let ty = if flag == "--reference-timeout" {
+                    reference_timeout = help_scan::py_float(raw);
+                    reference_timeout.is_none().then_some("float")
+                } else {
+                    reference_memory = help_scan::check_limit(raw);
+                    reference_memory.is_none().then_some("int")
+                };
+                if let Some(ty) = ty {
+                    return refused(CliErr::msg(format!(
+                        "argument {flag}: invalid {ty} value: {}", crate::py_text::py_repr(raw)
+                    )));
                 }
             }
             "--" => {

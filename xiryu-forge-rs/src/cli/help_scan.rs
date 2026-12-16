@@ -514,9 +514,21 @@ fn py_int(s: &str) -> bool {
             .all(|c| fold_digit(c).is_ascii_digit() || c == '_')
 }
 
+/// Check treats MAX as an inclusive search ceiling. A larger positive Python
+/// integer allows every representable step. A negative one still fails validation.
+/// Never reinterpret a valid integer as another input path.
+pub(super) fn check_limit(s: &str) -> Option<i64> {
+    if !py_int(s) {
+        return None;
+    }
+    let digits: String = s.trim().chars().filter(|&c| c != '_').map(fold_digit).collect();
+    let bound = if digits.starts_with('-') { i64::MIN } else { i64::MAX };
+    Some(digits.parse().unwrap_or(bound))
+}
+
 /// Python `float(s)` (argparse `type=float`), approximated: Rust's grammar plus surrounding whitespace and
 /// `_` between digits.
-fn py_float(s: &str) -> bool {
+pub(super) fn py_float(s: &str) -> Option<f64> {
     let t: String = s.trim().chars().map(fold_digit).collect();
     if t.contains('_') {
         let b = t.as_bytes();
@@ -528,10 +540,10 @@ fn py_float(s: &str) -> bool {
                     && b[k + 1].is_ascii_digit())
         });
         if !ok {
-            return false;
+            return None;
         }
     }
-    t.replace('_', "").parse::<f64>().is_ok()
+    t.replace('_', "").parse::<f64>().ok()
 }
 
 fn check_value(opt: &Opt, v: &str) -> Result<(), String> {
@@ -540,7 +552,7 @@ fn check_value(opt: &Opt, v: &str) -> Result<(), String> {
         Ty::Str => Ok(()),
         Ty::Int if py_int(v) => Ok(()),
         Ty::Int => Err(format!("argument {name}: invalid int value: {v:?}")),
-        Ty::Float if py_float(v) => Ok(()),
+        Ty::Float if py_float(v).is_some() => Ok(()),
         Ty::Float => Err(format!("argument {name}: invalid float value: {v:?}")),
         Ty::Choice(ch) if ch.contains(&v) => Ok(()),
         Ty::Choice(ch) => Err(format!(
