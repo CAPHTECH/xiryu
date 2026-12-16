@@ -1,7 +1,7 @@
 """DSFL runtime, live differential acceptance gate, and independence checks.
 
 A DSFL package under `domains/<name>/` lowers domain-specific specs into `.xry` IR,
-then verifies them via the existing trusted pipeline (`bmc_compiler` -> CaDiCaL -> `xiryu-kernel`).
+then verifies them via the existing trusted pipeline (Rust forge -> CaDiCaL -> `xiryu-kernel`).
 
 Security & trust boundary:
 - There is NO trusted persisted receipt (`.gate.json` is not used or trusted for authorization).
@@ -1604,15 +1604,14 @@ def _run_pipeline_full(
 
 def _require_verification_tools() -> None:
     """Preflight of the gate: every tool the pipeline needs (CaDiCaL, `xiryu-kernel`, and the mandatory Rust
-    forge when the verification hooks are the real ones). A missing tool is one `[xiryu] ERROR` (exit 2)
+    forge). A missing tool is one `[xiryu] ERROR` (exit 2)
     before any case runs; without it, each case's pipeline would answer ERROR, which the gate reports as a
     verdict mismatch against the oracle (exit 1)."""
     runner.find_cadical()
     runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
-    if runner._forge_hooks_unpatched():
-        import rust_bridge
+    import rust_bridge
 
-        rust_bridge.active_forge_bin()
+    rust_bridge.active_forge_bin()
 
 
 def _semantics_of(
@@ -3568,7 +3567,7 @@ def check_domain_case(
 # Per-instance dual verification ("N-version on the actual input").
 #
 # For every spec checked by `check --domain` / `domain verify`, verdict A comes from the
-# translator pipeline (translator.py -> .xry -> bmc_compiler -> CaDiCaL -> xiryu-kernel) and
+# translator pipeline (translator.py -> .xry -> Rust forge -> CaDiCaL -> xiryu-kernel) and
 # verdict B from reference.py's independent explicit-state semantics on the SAME text. A
 # result is printed only if A and B agree under `_judge_one` (the gate's agreement rule) and,
 # for VIOLATION in `bmc`/`induction` mode, on the shallowest violating step.
@@ -4660,55 +4659,6 @@ def _take_task_result(
     return _collect_fork_task(*task_tuple)
 
 
-def _verify_bmc_phases_collect(
-    entry_idx: int,
-    entry: dict[str, Any],
-    precollected: dict[tuple[int, str], tuple[str, Any]],
-) -> VerifyResult:
-    """Collect forked `bmc` phase tasks in exact order (sanity, then step 0..steps)."""
-    spec = entry["spec"]
-    sanity_task = entry["sanity_task"]
-    entry["sanity_task"] = None
-    phase_tasks: list[tuple[str, tuple[int, int, str] | None]] = entry["phase_tasks"]
-
-    def kill_remaining(start_idx: int = 0) -> None:
-        for i in range(start_idx, len(phase_tasks)):
-            pname, task = phase_tasks[i]
-            if task is not None:
-                _kill_fork_task(*task)
-                phase_tasks[i] = (pname, None)
-
-    sanity_status, _, _, sanity_detail = _take_task_result(sanity_task, (entry_idx, "sanity"), precollected)
-    if sanity_status == "REJECTED":
-        kill_remaining(0)
-        return VerifyResult(status="REJECTED", mode="bmc", phase="sanity", detail=sanity_detail, steps=spec.steps)
-    if sanity_status == "UNSAT":
-        kill_remaining(0)
-        return VerifyResult(
-            status="VACUOUS",
-            mode="bmc",
-            phase="sanity",
-            detail=(
-                "init + rule constraints are contradictory (no initial state exists; "
-                f"kernel-certified: {sanity_detail}), so VERIFIED would be meaningless"
-            ),
-            steps=spec.steps,
-        )
-    for idx, (phase_name, task) in enumerate(phase_tasks):
-        phase_tasks[idx] = (phase_name, None)
-        skey = (entry_idx, f"phase:{idx}")
-        status, trace, loop_start, detail = _take_task_result(task, skey, precollected)
-        if status == "UNSAT":
-            continue
-        kill_remaining(idx + 1)
-        if status == "REJECTED":
-            return VerifyResult(status="REJECTED", mode="bmc", phase=phase_name, detail=detail, steps=spec.steps)
-        return VerifyResult(
-            status="VIOLATION", mode="bmc", phase=phase_name, trace=trace, loop_start=loop_start, steps=spec.steps
-        )
-    return VerifyResult(status="VERIFIED", mode="bmc", detail=f"VERIFIED UP TO {spec.steps} STEPS (BMC)", steps=spec.steps)
-
-
 def _verify_specs_batch_parallel(
     snapshot: DomainSnapshot,
     batch: list[Path],
@@ -4717,7 +4667,7 @@ def _verify_specs_batch_parallel(
     reference_memory_mb: int | None,
     require_reference: bool,
 ) -> list[tuple[Path, VerifyResult | None, Exception | None]]:
-    """Verify a batch of domain specs with forked parallel BMC phases, TV, and references (zero threads)."""
+    """Verify a batch of domain specs with one native verification per spec alongside TV and references."""
     entries: list[dict[str, Any]] = []
     need_tools = False
     n_cpus = _effective_cpu_count()
@@ -4736,8 +4686,6 @@ def _verify_specs_batch_parallel(
             "eval_handle": None,
             "eval_outcome": None,
             "sem_handle": None,
-            "sanity_task": None,
-            "phase_tasks": [],
             "pipe_task": None,
             "tv_task": None,
             "sem": None,
@@ -4786,20 +4734,6 @@ def _verify_specs_batch_parallel(
     in_flight: list[tuple[tuple[int, str], tuple[int, int, str]]] = []
     precollected: dict[tuple[int, str], tuple[str, Any]] = {}
 
-    def _clear_slot_ref(skey: tuple[int, str]) -> None:
-        e_idx, tag = skey
-        e_obj = entries[e_idx]
-        if tag == "sanity":
-            e_obj["sanity_task"] = None
-        elif tag == "pipe":
-            e_obj["pipe_task"] = None
-        elif tag == "tv":
-            e_obj["tv_task"] = None
-        elif tag.startswith("phase:"):
-            p_i = int(tag.split(":", 1)[1])
-            pname = e_obj["phase_tasks"][p_i][0]
-            e_obj["phase_tasks"][p_i] = (pname, None)
-
     def _wait_if_busy(max_conc: int) -> None:
         while len(in_flight) >= max_conc:
             fds = [t[1] for _, t in in_flight]
@@ -4808,7 +4742,8 @@ def _verify_specs_batch_parallel(
             for pos, (skey, task_tuple) in enumerate(in_flight):
                 if task_tuple[1] == ready_fd:
                     in_flight.pop(pos)
-                    _clear_slot_ref(skey)
+                    e_idx, tag = skey
+                    entries[e_idx][tag + "_task"] = None
                     try:
                         precollected[skey] = ("ok", _collect_fork_task(*task_tuple))
                     except (KeyboardInterrupt, _TerminationSignal):
@@ -4855,26 +4790,10 @@ def _verify_specs_batch_parallel(
                         memory_mb=reference_memory_mb,
                         func="semantics",
                     )
-                    spec = entry["spec"]
-                    if spec.mode == "bmc" and spec.steps >= 2:
-                        entry["sanity_task"] = _spawn_throttled(
-                            idx, "sanity", runner._solve_and_certify, runner.compiler.sanity_cnf(spec),
-                            max_conc=max_fork_conc,
-                        )
-                        for p_i, (pname, compiled) in enumerate(runner.compiler.iter_phases(spec)):
-                            # Placeholder registered before spawn so iter_phases/fork failure cleans prior children.
-                            entry["phase_tasks"].append((pname, None))
-                            task_t = _spawn_throttled(
-                                idx, f"phase:{p_i}", runner._solve_and_certify, compiled,
-                                max_conc=max_fork_conc,
-                            )
-                            entry["phase_tasks"][p_i] = (pname, task_t)
-                            del compiled
-                    else:
-                        entry["pipe_task"] = _spawn_throttled(
-                            idx, "pipe", runner.verify_spec, spec,
-                            max_conc=max_fork_conc,
-                        )
+                    # Rust schedules phases and selects the earliest terminal result in depth order.
+                    entry["pipe_task"] = _spawn_throttled(
+                        idx, "pipe", runner.verify_spec, entry["spec"], max_conc=max_fork_conc
+                    )
                     active_with_spec.append((idx, entry))
                 else:
                     entry["tv"] = domain_tv.TVResult(
@@ -4951,18 +4870,12 @@ def _verify_specs_batch_parallel(
                         )
                     entry["tv"] = tv_res
                 pipe_skey = (idx, "pipe")
-                if entry["pipe_task"] is not None or pipe_skey in precollected:
-                    pipe_task = entry["pipe_task"]
-                    entry["pipe_task"] = None
-                    in_flight[:] = [(k, t) for k, t in in_flight if k != pipe_skey]
-                    pipe_res_raw = _take_task_result(pipe_task, pipe_skey, precollected)
-                    # runner.verify_spec does not record the bound; the Scope line needs it.
-                    if isinstance(pipe_res_raw, VerifyResult) and pipe_res_raw.steps is None:
-                        pipe_res_raw = _dc_replace(pipe_res_raw, steps=entry["spec"].steps)
-                    entry["pipe_res"] = pipe_res_raw
-                else:
-                    in_flight[:] = [(k, t) for k, t in in_flight if k[0] != idx]
-                    entry["pipe_res"] = _verify_bmc_phases_collect(idx, entry, precollected)
+                pipe_task = entry["pipe_task"]
+                entry["pipe_task"] = None
+                in_flight[:] = [(k, t) for k, t in in_flight if k != pipe_skey]
+                result = _take_task_result(pipe_task, pipe_skey, precollected)
+                # The Scope line needs the verification bound.
+                entry["pipe_res"] = _dc_replace(result, steps=entry["spec"].steps)
             except (KeyboardInterrupt, _TerminationSignal):
                 raise
             except (XiryuError, XrySpecError) as exc:
@@ -5046,14 +4959,10 @@ def _verify_specs_batch_parallel(
         return results
     finally:
         for entry in entries:
-            for tkey in ("sanity_task", "pipe_task", "tv_task"):
+            for tkey in ("pipe_task", "tv_task"):
                 if entry[tkey] is not None:
                     _kill_fork_task(*entry[tkey])
                     entry[tkey] = None
-            for idx_p, (pname, ptask) in enumerate(entry["phase_tasks"]):
-                if ptask is not None:
-                    _kill_fork_task(*ptask)
-                    entry["phase_tasks"][idx_p] = (pname, None)
             for hkey in ("eval_handle", "sem_handle"):
                 if entry[hkey] is not None:
                     try:

@@ -36,22 +36,29 @@ if str(FORGE) not in sys.path:
 
 import reference as ref  # noqa: E402
 
+import runner
+import cnf_runner
+
+_NATIVE_VERIFY = runner.verify_spec
+
+
 def setup_env(compiler_path: str | None = None):
     """Return the runner module, optionally with an alternative compiler module swapped in
     (fault-injection calibration). CaDiCaL is selected exactly as by the product
     (`runner.find_cadical`: XIRYU_CADICAL, then `cadical` on PATH); nothing here changes
     PATH or the environment."""
-    import runner  # noqa: WPS433
 
     if compiler_path:
         spec = importlib.util.spec_from_file_location("bmc_compiler_under_test", compiler_path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         runner.compiler = mod
+        runner.verify_spec = cnf_runner.verify_spec
     else:
         import bmc_compiler
 
         runner.compiler = bmc_compiler
+        runner.verify_spec = _NATIVE_VERIFY
     return runner
 
 

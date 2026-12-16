@@ -387,138 +387,14 @@ def _parse(text: str, base_dir: Path | None = None, source_name: str | None = No
         raise XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
 
 
-_REAL_DIMACS = None
-_REAL_RUN_TOOL = None
-_REAL_SOLVE_AND_CERTIFY = None
-_REAL_VALIDATED_MODEL = None
-_REAL_FIND_CADICAL = None
-_REAL_REQUIRE_KERNEL = None
-_REAL_COMPILER = compiler
-_REAL_BUILD_BASE_SYSTEM = compiler._build_base_system
-_REAL_ITER_PHASES = compiler.iter_phases
-_REAL_SANITY_CNF = compiler.sanity_cnf
-_REAL_TEMPDIR_CLS = tempfile.TemporaryDirectory
-
-
-def _forge_hooks_unpatched() -> bool:
-    return (
-        _solve_and_certify is _REAL_SOLVE_AND_CERTIFY
-        and _run_tool is _REAL_RUN_TOOL
-        and _dimacs is _REAL_DIMACS
-        and _validated_model is _REAL_VALIDATED_MODEL
-        and find_cadical is _REAL_FIND_CADICAL
-        and _require_kernel is _REAL_REQUIRE_KERNEL
-        and compiler is _REAL_COMPILER
-        and compiler._build_base_system is _REAL_BUILD_BASE_SYSTEM
-        and compiler.iter_phases is _REAL_ITER_PHASES
-        and compiler.sanity_cnf is _REAL_SANITY_CNF
-        and tempfile.TemporaryDirectory is _REAL_TEMPDIR_CLS
-    )
-
-
 def verify_spec(spec) -> VerifyResult:
-    """Verify an already-parsed Spec."""
-    if _forge_hooks_unpatched():
-        import rust_bridge
+    """Verify an already-parsed spec with the mandatory native worker."""
+    import rust_bridge
 
-        forge_bin = rust_bridge.active_forge_bin()
-        if forge_bin is not None:
-            cadical_path = find_cadical()
-            kernel_path = _require_kernel(KERNEL_BIN, "xiryu-kernel")
-            rust_res = rust_bridge.verify_spec_rust(
-                spec, cadical_path, kernel_path, forge_bin_path=forge_bin
-            )
-            if rust_res is not None:
-                return rust_res
-
-    mode, steps = spec.mode, spec.steps
-
-    # Vacuity check first: init + rules at step 0 must be satisfiable. SAT is the good
-    # outcome here; UNSAT means every verdict below would be vacuously VERIFIED. That
-    # UNSAT claim is certified by the kernel like every other one.
-    sanity_status, _, _, sanity_detail = _solve_and_certify(compiler.sanity_cnf(spec))
-    if sanity_status == "REJECTED":
-        return VerifyResult(status="REJECTED", mode=mode, phase="sanity", detail=sanity_detail)
-    if sanity_status == "UNSAT":
-        return VerifyResult(
-            status="VACUOUS",
-            mode=mode,
-            phase="sanity",
-            detail=(
-                "init + rule constraints are contradictory (no initial state exists; "
-                f"kernel-certified: {sanity_detail}), so VERIFIED would be meaningless"
-            ),
-        )
-
-    # ltl / ltl_complete: a fair infinite run must exist within the bound, otherwise "no
-    # fair lasso violates the property" is vacuous (contradictory or unreachable fairness,
-    # or every run deadlocks). SAT is the good outcome; UNSAT is kernel-certified.
-    if mode in ("ltl", "ltl_complete"):
-        fair_status, _, _, fair_detail = _solve_and_certify(compiler.fair_run_cnf(spec))
-        if fair_status == "REJECTED":
-            return VerifyResult(status="REJECTED", mode=mode, phase="fair_run", detail=fair_detail)
-        if fair_status == "UNSAT":
-            return VerifyResult(
-                status="VACUOUS",
-                mode=mode,
-                phase="fair_run",
-                detail=(
-                    f"no fair infinite run (lasso) with {steps} transitions exists from init "
-                    f"(kernel-certified: {fair_detail}), so nothing was checked against the property "
-                    "and VERIFIED would be meaningless. Causes: fairness that cannot hold on any "
-                    "loop, every run deadlocks, or `steps` too small for a fair loop. Check "
-                    "fair/weak_fair/strong_fair, rule and deadlocks, or increase `steps`."
-                ),
-            )
-
-    # Build, solve and discard one phase at a time; stop at the first terminal result
-    # (iter_phases is lazy, so deeper phases are never constructed after it).
-    for phase_name, compiled in compiler.iter_phases(spec):
-        status, trace, loop_start, detail = _solve_and_certify(compiled)
-        del compiled
-        if status == "UNSAT":
-            continue
-        if status == "REJECTED":
-            return VerifyResult(status="REJECTED", mode=mode, phase=phase_name, detail=detail)
-        if phase_name == "inductive_step":
-            # All base cases 0..steps were UNSAT (kernel-certified), so no forbidden state
-            # is reachable within `steps`; the model is only a counterexample to induction.
-            return VerifyResult(
-                status="INCONCLUSIVE",
-                mode=mode,
-                phase=phase_name,
-                trace=trace,
-                detail=(
-                    f"k-induction step failed (k={steps + 1}): no violation within {steps} steps "
-                    "from init (kernel-certified), but no unbounded proof either. The trace above "
-                    "is a counterexample to induction (CTI) and may start from an unreachable "
-                    "state. Add a helper `forbid` that excludes its Step 0, or increase `steps`."
-                ),
-            )
-        if phase_name == "ltl_completeness":
-            return VerifyResult(
-                status="INCONCLUSIVE",
-                mode=mode,
-                phase=phase_name,
-                trace=trace,
-                detail=(
-                    f"no fair lasso within {steps} steps (kernel-certified), but a simple product "
-                    f"path of length {steps} exists; increase `steps` (or pass `--auto-steps`) "
-                    "for an unbounded LTL proof."
-                ),
-            )
-        return VerifyResult(
-            status="VIOLATION", mode=mode, phase=phase_name, trace=trace, loop_start=loop_start
-        )
-    if mode == "induction":
-        msg = "INFINITE-STEP VERIFIED (k-Induction)"
-    elif mode == "ltl_complete":
-        msg = f"INFINITE-STEP VERIFIED (complete LTL, steps={steps})"
-    elif mode == "ltl":
-        msg = f"NO LASSO WITHIN {steps} STEPS (bounded LTL)"
-    else:
-        msg = f"VERIFIED UP TO {steps} STEPS (BMC)"
-    return VerifyResult(status="VERIFIED", mode=mode, detail=msg)
+    forge_bin = rust_bridge.active_forge_bin()
+    return rust_bridge.verify_spec_rust(
+        spec, find_cadical(), _require_kernel(KERNEL_BIN, "xiryu-kernel"), forge_bin_path=forge_bin
+    )
 
 
 def verify_text(
@@ -690,11 +566,3 @@ def print_check_result(res: VerifyResult, full_trace: bool = False) -> int:
     code = CHECK_EXIT_CODES[res.status]
     print("\n".join(lines))
     return code
-
-
-_REAL_DIMACS = _dimacs
-_REAL_RUN_TOOL = _run_tool
-_REAL_SOLVE_AND_CERTIFY = _solve_and_certify
-_REAL_VALIDATED_MODEL = _validated_model
-_REAL_FIND_CADICAL = find_cadical
-_REAL_REQUIRE_KERNEL = _require_kernel
