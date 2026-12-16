@@ -599,7 +599,7 @@ that needs RAT would be `REJECTED`), not soundness. CaDiCaL's proofs for xiryu's
 
 ### Encoder Trust Boundary & Differential Testing
 
-`xiryu-kernel` guarantees that a **compiled CNF** is UNSAT; it does not check that `.xry` was translated faithfully by the untrusted compiler. The canonical encoder is the Rust forge (`xiryu-forge-rs/`, run by the native binary and, as the `xiryu-forge` worker, by `xiryu.py`); `xiryu-forge/bmc_compiler.py` still parses `.xry` for `xiryu.py` and is the encoder that `tests/differential/calibrate.py` mutates. To test the encoder against an independent explicit-state oracle (`tests/differential/reference.py`, with Tarjan/Emerson-Lei fair-SCC checking; the harness parses with `bmc_compiler.py` and encodes and solves with the Rust forge):
+`xiryu-kernel` guarantees that a **compiled CNF** is UNSAT; it does not check that `.xry` was translated faithfully by the untrusted compiler. The canonical encoder is the Rust forge (`xiryu-forge-rs/`, run by the native binary and, as the `xiryu-forge` worker, by `xiryu.py`). The Python CLI obtains parsed specs from the Rust worker. `tests/differential/calibrate.py` injects faults into temporary copies of the Rust parser and the Python CNF encoder. It needs Cargo. To test the encoder against an independent explicit-state oracle (`tests/differential/reference.py`, with Tarjan/Emerson-Lei fair-SCC checking; the baseline uses the Rust forge for parsing, encoding and solving):
 
 ```bash
 # Differential-check a single .xry spec against the explicit-state oracle (requires CaDiCaL)

@@ -197,6 +197,13 @@ pub fn parse(payload: &Json) -> Result<Json, (&'static str, String)> {
         .collect::<Vec<_>>();
     let mut metadata = Vec::new();
     let spec = parse_with_metadata(&lines, MAX_CLAUSES_PER_TRANSITION, Some(&mut metadata))
-        .map_err(|e| ("spec", e))?;
+        .map_err(|e| {
+            let kind = if e.contains("Expression nesting depth ") {
+                "limit"
+            } else {
+                "spec"
+            };
+            (kind, e)
+        })?;
     Ok(encode(&spec, &metadata))
 }

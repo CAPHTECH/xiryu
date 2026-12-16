@@ -5,14 +5,12 @@ Fault: "drop the last key of every map" in the product's expansion. The oracle i
 directory is written without reading the product's expansion code, so this file cannot
 inject the fault by text substitution (as calibrate.py does for the old faults). Instead:
 
-  1. cp xiryu-forge/bmc_compiler.py /tmp/faulty_bmc_compiler.py
-  2. In the COPY, make the key domain of every `map` / `set` lose its last key where the
-     declaration's keys are turned into cells (e.g. `keys = keys[:-1]` right after the key
-     list / range is parsed). Do not edit the real compiler.
-  3. python3 tests/differential/calibrate_maps.py --compiler /tmp/faulty_bmc_compiler.py
-     -> must print `DETECTED` and exit 0 (at least one mismatch).
-  4. python3 tests/differential/calibrate_maps.py
-     -> the unmodified compiler must print `CLEAN` (no mismatch) and exit 0.
+  1. Make a temporary copy of the checkout. In that copy, change `parse_map_decl`
+     in xiryu-forge-rs/src/xry_parser.rs so the parsed keys lose the last element
+     before the cells are constructed. Build the copy's xiryu-forge worker.
+  2. Point XIRYU_FORGE at that worker and run this script with
+     --compiler xiryu-forge/bmc_compiler.py to expect DETECTED.
+  3. With the normal worker and no --compiler, expect CLEAN.
 
 Detection uses two independent paths, both counted:
   * `enum`: product_enum.compare(reference.explore(text), product_enum.explore_product(text))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Calibration: inject known faults into a temporary copy of bmc_compiler.py and
+"""Calibration: inject known faults into temporary copies of the Rust parser and Python CNF encoder and
 check that the differential runner detects each one. The real compiler is never
 modified.
 
@@ -18,6 +18,8 @@ import collections
 import multiprocessing as mp
 import os
 import sys
+import shutil
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -66,7 +68,7 @@ FAULTS = {
     ),
     "F7-enum-at-least-one": (
         "enum/int one-hot loses its at-least-one clause",
-        [("    clauses = [OrNode(tuple(LitNode(True, False, a) for a in atoms))]", "    clauses = []")],
+        None,
     ),
     "F8-base-depth-short": (
         "k-induction base case stops one step short (depths 0..steps-1)",
@@ -84,17 +86,15 @@ FAULTS = {
     ),
     "F10-duplicate-enum-value": (
         "duplicate enum members accepted",
-        [("                if v in vals[:i]:", "                if False:")],
+        None,
     ),
     "F11-redeclaration": (
         "a name may be declared twice (also across var/enum/int)",
-        [("    if name in decls:\n        raise _spec_error(", "    if False:\n        raise _spec_error(")],
+        None,
     ),
     "F12-drop-frame-condition": (
         "automatic frame conditions omitted for unmodified vars in action",
-        [("        if frame_vars:\n            frame_ast = _make_unchanged(list(frame_vars), decls)\n"
-          "            eff_ast = AndNode((eff_ast, frame_ast))",
-          "        if False:\n            pass")],
+        None,
     ),
     "F13-drop-fairness": (
         "justice and compassion constraints omitted in LTL lasso",
@@ -116,14 +116,11 @@ FAULTS = {
     ),
     "F16-splitlines": (
         "spec lines split with str.splitlines (\\v, \\f, U+2028, ... become line breaks)",
-        [('    lines = text.split("\\n")', "    lines = text.splitlines()")],
+        None,
     ),
     "F17-reserved-enum-value": (
         "reserved words accepted as enum values",
-        [("                if v in RESERVED:\n                    raise _spec_error(\n"
-          "                        f\"{v!r} is a reserved word and cannot be an enum value",
-          "                if False:\n                    raise _spec_error(\n"
-          "                        f\"{v!r} is a reserved word and cannot be an enum value")],
+        None,
     ),
     # Encoder faults from the independent encoder review (T1-T13 of its fault list).
     "T1-iff-negated-ignored": (
@@ -140,20 +137,11 @@ FAULTS = {
     ),
     "T6-and-or-swapped": (
         "`or` binds tighter than `and`",
-        [("        return items[0] if len(items) == 1 else OrNode(tuple(items))\n\n    def parse_conj",
-          "        return items[0] if len(items) == 1 else AndNode(tuple(items))\n\n    def parse_conj"),
-         ("        while self.peek() == \"or\":", "        while self.peek() == \"and\":"),
-         ("        while self.peek() == \"and\":\n            self.take()\n            items.append(self.parse_unary())\n"
-          "        return items[0] if len(items) == 1 else AndNode(tuple(items))",
-          "        while self.peek() == \"or\":\n            self.take()\n            items.append(self.parse_unary())\n"
-          "        return items[0] if len(items) == 1 else OrNode(tuple(items))")],
+        None,
     ),
     "T7-imp-left-assoc": (
         "`->` parsed left-associative",
-        [("            rhs = self.parse_imp()\n            return ImpNode(lhs, rhs)",
-          "            rhs = self.parse_disj()\n            node = ImpNode(lhs, rhs)\n"
-          "            while self.peek() == '->':\n                self.take()\n"
-          "                node = ImpNode(node, self.parse_disj())\n            return node")],
+        None,
     ),
     "T13-iff-neg-simple-wrong": (
         "wrong NNF for a negated `<->` of two literals",
@@ -162,49 +150,37 @@ FAULTS = {
     ),
     "F18-arith-wrong-op": (
         "integer addition `+` evaluated as subtraction `-`",
-        [("        return lv + rv if expr.op == \"+\" else lv - rv",
-          "        return lv - rv if expr.op == \"+\" else lv + rv")],
+        None,
     ),
     # Bounded-int lowering faults (G1, G2, G3, G6 of the integer-arithmetic review).
     "A1-fast-eq-out-of-range-ignored": (
         "`v == f(u)` shortcut: a value of u whose result leaves v's range is not excluded",
-        [("                    else:\n"
-          "                        clauses.append(LitNode(False, other_var[0], (other_var[1], ov)))",
-          "                    else:\n"
-          "                        pass")],
+        None,
     ),
     "A2-general-unsat-combo-skipped": (
         "general multi-variable lowering: combinations with no satisfying value are not excluded",
-        [("        if isinstance(conseq, BoolConst) and not conseq.value:\n            if len(ant_lits) == 1:",
-          "        if isinstance(conseq, BoolConst) and not conseq.value:\n            continue\n"
-          "            if len(ant_lits) == 1:")],
+        None,
     ),
     "A3-arith-next-not-modified": (
         "`next.v` inside an integer comparison does not exclude v from the action's automatic frame",
-        [("        if is_next:\n            self.next_vars.add(name)\n        return IntVar(is_next, name)",
-          "        return IntVar(is_next, name)")],
+        None,
     ),
     "A6-fast-ne-as-eq": (
         "`v != f(u)` shortcut encodes `v == f(u)`",
-        [("                        clauses.append(ImpNode(ant, LitNode(False, target_var[0], (target_var[1], tv))))",
-          "                        clauses.append(ImpNode(ant, LitNode(True, target_var[0], (target_var[1], tv))))")],
+        None,
     ),
     # `include` expansion faults.
     "I1-included-rules-dropped": (
         "`rule` lines of included files are ignored",
-        [("                    out.extend(walk_text(inc_text, target.parent, display_name(target)))",
-          "                    out.extend(sl for sl in walk_text(inc_text, target.parent, display_name(target))\n"
-          "                               if not sl.text.strip().startswith(\"rule \"))")],
+        None,
     ),
     "I2-diamond-not-deduplicated": (
         "a file included again after it was expanded is expanded twice (no diamond deduplication)",
-        [("                if target in seen_done:\n                    continue",
-          "                if False:\n                    continue")],
+        None,
     ),
     "I3-include-relative-to-root": (
         "nested `include` resolved relative to the top-level spec instead of the including file",
-        [("                target = (cur_dir / arg).resolve()",
-          "                target = ((root_base or cur_dir) / arg).resolve()")],
+        None,
     ),
     # LTL "too strong" faults (the encoding excludes real counterexamples or real product
     # paths -> false VERIFIED), from the LTL encoder review.
@@ -230,9 +206,94 @@ FAULTS = {
 }
 
 
+# Insert fault selectors only into a temporary source tree. Build once, then select
+# one mutation per worker by executable name. The shipped worker has no switches.
+RUST_FAULTS = {
+    "F7": [("clauses.push(BoolAst::Or(pos_lits));", "if !FAULT { clauses.push(BoolAst::Or(pos_lits)); }")],
+    "F10": [("if !seen_v.insert(v.clone())", "if !FAULT && !seen_v.insert(v.clone())")],
+    "F11": [("if decl_by.contains_key(name) {", "if !FAULT && decl_by.contains_key(name) {")],
+    "F12": [("if !frame_vars.is_empty() {", "if !FAULT && !frame_vars.is_empty() {")],
+    "F16": [(r"text.split('\n').enumerate()",
+             r"""text.split(|ch| ch == '\n' || (FAULT && matches!(ch, '\x0b'|'\x0c'|'\x1c'..='\x1e'|'\u{85}'|'\u{2028}'|'\u{2029}'))).enumerate()""")],
+    "F17": [("                if is_reserved(v) {", "                if !FAULT && is_reserved(v) {")],
+    "T6": [('while self.peek() == Some("or")', 'while self.peek() == Some(if FAULT {"and"} else {"or"})'),
+           ('while self.peek() == Some("and")', 'while self.peek() == Some(if FAULT {"or"} else {"and"})'),
+           ("Ok(RawBool::Or(items))\n    }\n\n    fn parse_conj",
+            "Ok(if FAULT {RawBool::And(items)} else {RawBool::Or(items)})\n    }\n\n    fn parse_conj"),
+           ("Ok(RawBool::And(items))\n    }\n\n    fn parse_unary",
+            "Ok(if FAULT {RawBool::Or(items)} else {RawBool::And(items)})\n    }\n\n    fn parse_unary")],
+    "T7": [("let lhs = self.parse_disj()?;", """let lhs = self.parse_disj()?;
+        if FAULT {
+            let mut node = lhs;
+            while self.peek() == Some("->") {
+                self.take(None)?;
+                node = RawBool::Imp(Box::new(node), Box::new(self.parse_disj()?));
+            }
+            return Ok(node);
+        }""")],
+    "F18": [("let res = if *op == '+'", "let res = if (*op == '+') != FAULT")],
+    "A1": [("} else {\n                        clauses.push(RawBool::Ast(BoolAst::Lit {\n                            positive: false,",
+            "} else if !FAULT {\n                        clauses.push(RawBool::Ast(BoolAst::Lit {\n                            positive: false,")],
+    "A2": [("if falsified {", "if falsified && FAULT {continue;} if falsified {")],
+    "A3": [("if is_next {\n            self.next_vars.insert(name.clone());\n        }\n        Ok(IntAst::Var",
+            "if !FAULT && is_next {\n            self.next_vars.insert(name.clone());\n        }\n        Ok(IntAst::Var")],
+    "A6": [("positive: false,\n                            is_next: t_next,",
+            "positive: FAULT,\n                            is_next: t_next,")],
+    "I1": [("if !is_inc {", 'if FAULT && depth > 0 && trimmed.starts_with("rule ") {continue;} if !is_inc {')],
+    "I2": [("if seen_done.contains(&target) {", "if !FAULT && seen_done.contains(&target) {")],
+    "I3": [("if depth == 0 { base_dir }", "if FAULT || depth == 0 { base_dir }")],
+}
+
+
+def build_mutants(outdir: Path) -> None:
+    root = COMPILER.parents[1]
+    forge = outdir / "xiryu-forge-rs"
+    shutil.copytree(root / forge.name, forge, ignore=shutil.ignore_patterns("target", ".git"))
+    for name in ("declarative_templates", "guard_packs", "prompts"):
+        shutil.copytree(COMPILER.parent / name, outdir / "xiryu-forge" / name)
+    for rel in ("src/xry_parser.rs", "crates/xiryu-decl-ir/src/expr.rs"):
+        path = forge / rel
+        src = path.read_text(encoding="utf-8")
+        for code, edits in RUST_FAULTS.items():
+            if (code.startswith("I") or code == "F16") != rel.startswith("crates"):
+                continue
+            for old, new in edits:
+                if src.count(old) != 1:
+                    raise SystemExit(f"{code}: expected exactly one match in {rel} for {old!r}")
+                src = src.replace(old, new.replace("FAULT", f'inject("{code}")'))
+        src += """
+fn inject(code: &str) -> bool {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| std::env::current_exe().unwrap().file_stem().unwrap().to_str().unwrap().to_owned()) == code
+}
+"""
+        path.write_text(src, encoding="utf-8")
+    target = forge / "target"
+    subprocess.run(["cargo", "build", "--offline", "--locked", "--bin", "xiryu-forge",
+                    "--target-dir", str(target.resolve())], cwd=forge, check=True)
+    exe = ".exe" if os.name == "nt" else ""
+    for code in RUST_FAULTS:
+        os.link(target / "debug" / ("xiryu-forge" + exe), outdir / (code + exe))
+
+
 def make_faulty(name: str, outdir: Path) -> Path:
-    src = COMPILER.read_text()
-    for old, new in FAULTS[name][1]:
+    src = COMPILER.read_text(encoding="utf-8")
+    edits = FAULTS[name][1]
+    if edits is None:
+        code = name.split("-")[0]
+        worker = outdir / (code + (".exe" if os.name == "nt" else ""))
+        if not worker.exists():
+            build_mutants(outdir)
+        src += f"""
+def parse_spec(xry_text, base_dir=None, source_name=None):
+    import rust_bridge
+    payload = dict(spec_text=xry_text, base_dir=str(base_dir.resolve()) if base_dir else None, source_name=source_name)
+    return rust_bridge._decode_spec_ir(rust_bridge._invoke_forge("spec-ir", payload,
+                                                                 forge_bin_path=Path({str(worker.resolve())!r})))
+"""
+    # IR instances belong to the shared model even when the CNF emitter is mutated.
+    src += "\nfrom bmc_compiler import (BoolConst, LitNode, ActionTaken, NotNode, AndNode, OrNode, ImpNode, IffNode)\n"
+    for old, new in edits or []:
         if src.count(old) != 1:
             raise SystemExit(f"{name}: pattern occurs {src.count(old)} times in the compiler, "
                              f"expected exactly once (update calibrate.py): {old!r}")

@@ -202,14 +202,14 @@ pub fn resolve_includes_bounded(
             ));
         }
         let arg = trimmed[include_kw.len()..].trim();
+        if code.len() < sl.text.len() && !code.ends_with(char::is_whitespace) {
+            return Err(spec_err(
+                &format!("invalid '#' in {include_kw} path; separate trailing comments with whitespace"),
+                Some(sl.line_no),
+                cur_file,
+            ));
+        }
         if arg.is_empty() {
-            if code.len() < sl.text.len() && !code.ends_with(char::is_whitespace) {
-                return Err(spec_err(
-                    &format!("invalid '#' in {include_kw} path; separate trailing comments with whitespace"),
-                    Some(sl.line_no),
-                    cur_file,
-                ));
-            }
             return Err(spec_err(
                 &format!("`{include_kw}` needs a file path: `{include_kw} <path>`"),
                 Some(sl.line_no),

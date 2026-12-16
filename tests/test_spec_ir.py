@@ -49,7 +49,7 @@ class SpecIRTest(unittest.TestCase):
         self.assertEqual(spec.compassions, [(spec.actions[0].guard, taken)])
 
     def test_trace_and_contract_readers_do_not_reparse_in_python(self):
-        with mock.patch.object(bc, "parse_resolved", side_effect=AssertionError("Python parser used")):
+        with mock.patch.object(bc, "parse_spec", side_effect=AssertionError("Python parser used")):
             d = helpers.EXAMPLES / "trace_refine"
             report = trace_refine.check_traces(
                 (d / "approval.xry").read_text(), (d / "obs.toml").read_text(),

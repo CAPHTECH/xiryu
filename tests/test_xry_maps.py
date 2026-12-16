@@ -238,36 +238,7 @@ class EstimateTest(unittest.TestCase):
         # per bool). Action exclusivity: C(cells, 2) + 1. Bodies are not counted: this is a lower bound.
         return cells * ((cells - 1) + idle_cells) * 2 + cells * (cells - 1) // 2 + 1
 
-    def setUp(self):
-        self.saved = bc.MAX_CLAUSES_PER_TRANSITION
-
-    def tearDown(self):
-        bc.MAX_CLAUSES_PER_TRANSITION = self.saved
-
-    def test_both_sides_of_the_limit(self):
-        cells, idle = 40, 80
-        limit = self.lower_bound(cells, 0) * 2
-        self.assertGreater(self.lower_bound(cells, idle), limit)  # the idle map alone crosses the limit
-        bc.MAX_CLAUSES_PER_TRANSITION = limit
-        parse(self.spec(cells, 0))
-        with self.assertRaisesRegex(bc.XrySpecError, r"more than \d+ CNF clauses per transition.*F="):
-            parse(self.spec(cells, idle))
-
-    def test_small_limits_match_the_shared_fixture(self):
-        # The same table is checked by xry_parser.rs (`map_estimate_small_limits_match_fixture`), so both
-        # frontends accept exactly at the estimate (157), reject one below it, and stop at the same part.
-        fixture = json.loads((Path(__file__).parent / "fixtures" / "map_clause_budget_limits.json").read_text())
-        self.assertEqual([c[0] for c in fixture["cases"]][:2], [157, 156])
-        for limit, message in fixture["cases"]:
-            with self.subTest(limit=limit):
-                bc.MAX_CLAUSES_PER_TRANSITION = limit
-                if message is None:
-                    parse(fixture["spec"])
-                else:
-                    with self.assertRaises(bc.XrySpecError) as cm:
-                        parse(fixture["spec"])
-                    self.assertEqual(str(cm.exception), message)
-
+    # Small limits and exact per-component counts run in xry_parser.rs.
     def test_real_limit_both_sides(self):
         # Fault 9 at the real limit (250,000, #128): 256 cells updated by 256 instances fit; an untouched
         # 256-cell map crosses the limit only through its frames F (without F, A + B is about 33,000).
@@ -296,7 +267,6 @@ class EstimateTest(unittest.TestCase):
             parse(self.spec(1024, 1024))
 
     def test_estimate_bounds_the_actual_clause_count(self):
-        bc.MAX_CLAUSES_PER_TRANSITION = 10**9
         texts = [
             bmc("map m : a | b | c -> p | q | r\nvar f\nint n 0..3\n"
                 "action t(k in m): m[k] == p or (f <-> (n >= 2)) => next.m[k] == q and (next.f <-> not f) "
@@ -304,65 +274,21 @@ class EstimateTest(unittest.TestCase):
             bmc("map m : 0..4 -> bool\naction t(k in m): (m[k] <-> m[0]) <-> (m[1] -> m[2]) => "
                 "(next.m[k] <-> not m[k]) and havoc(m[3])\nforbid false\n"),
         ]
-        for text in texts:
+        # Pinned S/F/A/B values for these specs in map_estimate_counts_match_bmc_compiler.
+        for text, est in zip(texts, [157, 183], strict=True):
             with self.subTest(text=text[:60]):
                 spec = parse(text)
                 _, _, clauses, _ = bc._build_base_system(1, spec, include_init=False)
                 # Per-transition part: steps=1 minus the second copy of the per-state rules (steps=0).
                 _, _, per_state, _ = bc._build_base_system(0, spec, include_init=False)
                 actual = len(clauses) - len(per_state)
-                est = self.estimate(spec)
                 self.assertGreaterEqual(est, actual)
-
-    @staticmethod
-    def estimate(spec) -> int:
-        decls = {d.name: d for d in spec.decls}
-        parsed = []
-        for a in spec.actions:
-            body = a.effect.items[0] if a.frame_vars else a.effect  # the effect before its frame
-            parsed.append((a.name, 0, None, a.guard, body, {d for d in decls if d not in a.frame_vars}))
-        n_one_hot = sum(1 + len(d.values) * (len(d.values) - 1) // 2 for d in spec.decls if d.kind != "bool")
-        c, exceeded = bc._transition_estimate(decls, parsed, spec.transitions, spec.rules[n_one_hot:], 10**12)
-        assert not exceeded
-        return sum(c.values())
 
 
 class ResourceAndNamingTest(unittest.TestCase):
     """Rejections that must happen before the expansion is built, and names written as given."""
 
-    def setUp(self):
-        self.saved = bc.MAX_CLAUSES_PER_TRANSITION
-
-    def tearDown(self):
-        bc.MAX_CLAUSES_PER_TRANSITION = self.saved
-
-    def counting(self, name: str):
-        real = getattr(bc, name)
-        calls = []
-
-        def wrapper(*args, **kwargs):
-            calls.append(1)
-            return real(*args, **kwargs)
-
-        setattr(bc, name, wrapper)
-        self.addCleanup(setattr, bc, name, real)
-        return calls
-
-    def test_value_exclusivity_is_counted_before_it_is_built(self):
-        calls = self.counting("_exactly_one")
-        text = bmc("".join(f"map m{i} : a -> 0..1023\n" for i in range(8)) + "forbid false\n")
-        with self.assertRaisesRegex(bc.XrySpecError, r"counted before stopping: S=4190216 "):
-            parse(text)
-        self.assertEqual(calls, [])
-
-    def test_instances_stop_at_the_limit(self):
-        bc.MAX_CLAUSES_PER_TRANSITION = 600_000
-        calls = self.counting("_make_unchanged")
-        text = bmc("set m : 0..1023\naction a(k in m): true => unchanged(m)\nforbid false\n")
-        with self.assertRaisesRegex(bc.XrySpecError, "more than 600000 CNF clauses"):
-            parse(text)
-        self.assertLess(len(calls), 100)  # A alone is 523777; each instance adds about 6000 to B
-
+    # Construction counters and reduced limits run in Rust (map_estimate_stops_before_building).
     def test_deep_formula_is_a_spec_error_not_a_crash(self):
         # At the nesting limit (Issue #126) the estimate still saturates; deeper is a depth error.
         chain = lambda n: bmc("set m : a\naction a: true => " + " <-> ".join(["next.m[a]"] * n) + "\nforbid false\n", 1)
