@@ -95,9 +95,12 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
     The expressions of `structure` and `refine` options and of a `refine` mapping file have budgets of their
     own. ``s.xry:6: `forbid` takes the expressions over 8000000 expression nodes (formulas before it
     included; quantifier copies, `count` terms and lowered comparisons counted as built), the limit for one
-    specification; ...``. The budget covers parsing only: the expansion of the shared `count` copies, the
-    one-hot and frame constraints, the cells of maps, and the CNF are bounded per formula by the clause limits
-    (below, and the 250,000-clause estimate above for specs with maps) and in total by the memory cap.
+    specification; ...``. This budget covers parsing. Separate estimates below cover expansion.
+  * The declarations of all maps and sets together may have at most 250,000 cells, including Boolean cells
+    without defaults. The parser counts keys and estimates one-hot clauses before copying values into cells.
+    Without maps or sets, one-hot clauses and automatic action frames together may contribute at most
+    8,000,000 estimated clauses per transition. A Boolean frame costs two clauses and an enum or integer frame
+    costs one per value. A spec with maps or sets still has the stricter 250,000-clause transition limit above.
   * After a property is parsed, and before its `count` terms are expanded (they refer to the copies rather than
     clone them), its CNF clauses are estimated with every quantifier expanded; the estimate may be at most
     4,000,000. This applies to each `init`, `forbid`, `invariant`, `eventually`, `always_eventually`, `fair`,
@@ -111,6 +114,15 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
     formula that simplifies (`true or ...`) can still be rejected. Since Issue #137 P4b `trace check` is native
     and reads the spec with the same limits, so a property over this estimate is a `SPEC ERROR` (exit 2) there too
     (the Python `trace check` evaluated it, e.g. `forbid` over 21 variables joined by `<->`).
+  * The combined property estimate may be at most 16,000,000 clauses per specification. Each `init` counts once,
+    including one literal per cell with a default. Other properties count at each state from 0 through the
+    declared `steps` inclusive. This is a parse-time estimate. It does not predict later increases by
+    `--auto-steps`. For example, three properties costing 3,991,417 each at `steps 1` exceed the limit on
+    the third line. Reducing the bound changes the scope of verification.
+  * Each group of Boolean option expressions (`structure --terminal`, `structure --monotone`, or
+    `refine --terminal`) and each refinement mapping has a separate 8,000,000-clause budget. Boolean mapping
+    expressions and enum case conditions count twice because both the predicate and the replay recipe
+    retain them. The parser reports the first expression over budget before expanding its shared copies.
   * The memory cap: the native `xiryu` and `xiryu-forge` binaries (not the kernel, not `xiryu-tt`) count the bytes
     they have allocated, and an allocation over `XIRYU_MAX_MEMORY_MB` MiB (default 4096; `0` turns the cap off)
     ends the run at once with exit 2 and `[xiryu] ERROR: memory limit of 4096 MiB exceeded; no verdict`; one the

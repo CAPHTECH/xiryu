@@ -30,7 +30,9 @@ ESTIMATE = ("the spec needs more than 250000 CNF clauses per transition, the lim
 # memory-cap tests.
 SPEC_CAP_MB = 1024
 LOW_CAP_MB = 512
-OVER_CAP = f"[xiryu] ERROR: memory limit of {LOW_CAP_MB} MiB exceeded; no verdict"
+TOTAL = "takes the total over 16000000 estimated CNF clauses"
+OPTIONS = "takes the total over 8000000 estimated CNF clauses"
+GENERATED = "one-hot constraints and automatic frames exceed 8000000 estimated CNF clauses"
 
 
 def cap_env(cap_mb: int | None, **extra: str) -> dict[str, str]:
@@ -153,22 +155,12 @@ SMALL_DESIGN = "mode bmc\nsteps 1\nmap m : 1..14 -> 0..54\nint n 0..54\naction a
 
 
 class NativeMemoryCapTest(unittest.TestCase):
-    """Codex final review of cbb3088: specs whose every formula fits the parse-time limits, and specs without maps,
-    still exhausted memory (exit 134 under 2 GiB). Under the cap each ends with exit 2: the memory-limit line, or a
-    SPEC ERROR when one comes first, and never a verdict."""
+    """The #141 reproducers must hit a located SPEC ERROR before the 512 MiB backstop."""
 
-    def assert_stopped(self, r: subprocess.CompletedProcess[str]) -> None:
-        out = r.stdout + r.stderr
-        self.assertEqual(r.returncode, 2, out[-2000:])
-        self.assertTrue(OVER_CAP in r.stderr or "[xiryu] SPEC ERROR:" in out, out[-2000:])
-        self.assertNotIn("Result:", r.stdout)
-        self.assertNotIn("VERIFIED", r.stdout)
-        self.assertNotIn("VIOLATION", r.stdout)
-
-    def capped(self, args: list[str], files: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    def capped(self, args: list[str], files: dict[str, str], expected: str = "") -> None:
         r = run_in(args, files, LOW_CAP_MB)
-        self.assert_stopped(r)
-        return r
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr[-2000:])
+        self.assertIn("[xiryu] SPEC ERROR: " + expected, r.stderr)
 
     def test_aggregate_expansion_of_properties(self):
         # Finding 1: twelve properties, each under the 4M-clause estimate, expanded together; also through `meta`
@@ -176,41 +168,45 @@ class NativeMemoryCapTest(unittest.TestCase):
         text = "mode bmc\nsteps 1\nmap m : 1..14 -> 0..54\nint n 0..54\n" + f"forbid {EXPR}\n" * 12
         for args in (["check", "s.xry"], ["meta", "s.xry"]):
             with self.subTest(args=args[0]):
-                self.assertIn(OVER_CAP, self.capped(args, {"s.xry": text}).stderr)
+                self.capped(args, {"s.xry": text}, f"s.xry:7: `forbid` {TOTAL}")
         design = text.replace("int n 0..54\n", "int n 0..54\naction a: true => true\n")
-        r = self.capped(["structure", "s.xry", "--checks", "none", "--terminal", "missing"], {"s.xry": design})
-        self.assertIn(OVER_CAP, r.stderr)
+        self.capped(["structure", "s.xry", "--checks", "none", "--terminal", "missing"], {"s.xry": design},
+                    f"s.xry:8: `forbid` {TOTAL}")
 
     def test_cnf_of_several_inits(self):
         # Finding 2: eight `init` lines of 3,991,417 clauses each, emitted into one CNF.
         text = "mode bmc\nsteps 1\nmap m : 1..14 -> 0..54\nint n 0..54\n" + f"init {EXPR}\n" * 8 + "forbid false\n"
-        self.assertIn(OVER_CAP, self.capped(["check", "s.xry"], {"s.xry": text}).stderr)
+        self.capped(["check", "s.xry"], {"s.xry": text}, f"s.xry:9: `init` {TOTAL}")
 
     def test_repeated_structure_and_refine_expressions(self):
         # Finding 3: twelve `--terminal` expressions, twelve mapping right sides, twelve `refine --terminal`.
-        self.capped(["structure", "d.xry", "--checks", "none", *["--terminal", EXPR] * 12], {"d.xry": SMALL_DESIGN})
+        for opt in ("--terminal", "--monotone"):
+            self.capped(["structure", "d.xry", "--checks", "none", *[opt, EXPR] * 12], {"d.xry": SMALL_DESIGN},
+                        f"line 1: `{opt}` {OPTIONS}")
         req = lambda n: ("mode bmc\nsteps 1\n" + "".join(f"var f{i}\n" for i in range(n))
                          + "action a: true => true\nforbid false\n")
         mapping = "".join(f"f{i} := {EXPR}\n" for i in range(12)) + "bad := missing\n"
-        self.capped(["refine", "d.xry", "q.xry", "map.txt"], {"d.xry": SMALL_DESIGN, "q.xry": req(12), "map.txt": mapping})
+        self.capped(["refine", "d.xry", "q.xry", "map.txt"], {"d.xry": SMALL_DESIGN, "q.xry": req(12), "map.txt": mapping},
+                    f"map.txt:2: `mapping` {OPTIONS}")
         files = {"d.xry": SMALL_DESIGN, "q.xry": req(1), "map.txt": "f0 := n == 0\n"}
-        self.capped(["refine", "d.xry", "q.xry", "map.txt", "--check-enabledness", *["--terminal", EXPR] * 12], files)
+        self.capped(["refine", "d.xry", "q.xry", "map.txt", "--check-enabledness", *["--terminal", EXPR] * 12], files,
+                    f"line 1: `--terminal` {OPTIONS}")
 
     def test_one_hot_and_frames_without_maps(self):
         # Finding 4: 35 integers of 1,024 values (18 million one-hot clauses); 4,200 booleans framed by 1,900 actions.
         ints = "mode bmc\nsteps 1\n" + "".join(f"int n{i} 0..1023\n" for i in range(35))
-        self.capped(["check", "s.xry"], {"s.xry": ints + "forbid missing\n"})
-        self.capped(["check", "s.xry"], {"s.xry": ints + "forbid false\n"})
+        self.capped(["check", "s.xry"], {"s.xry": ints + "forbid missing\n"}, f"s.xry:18: {GENERATED}")
+        self.capped(["check", "s.xry"], {"s.xry": ints + "forbid false\n"}, f"s.xry:18: {GENERATED}")
         frames = ("mode ltl\nsteps 1\n" + "".join(f"var x{i}\n" for i in range(4200))
                   + "".join(f"action a{i}: true => true\n" for i in range(1900)) + "weak_fair nonexistent\neventually true\n")
-        self.capped(["check", "s.xry"], {"s.xry": frames})
+        self.capped(["check", "s.xry"], {"s.xry": frames}, f"s.xry:5155: {GENERATED}")
 
     def test_many_map_declarations_and_defaults(self):
         # Finding 5: 3,400 maps of 1,024 cells; 3,000 sets of 1,024 cells with a default.
         maps = "mode bmc\nsteps 1\n" + "".join(f"map m{i}:1..1024 -> 0..30\n" for i in range(3400)) + "forbid false\n"
-        self.capped(["check", "s.xry"], {"s.xry": maps})
+        self.capped(["check", "s.xry"], {"s.xry": maps}, f"s.xry:19: {GENERATED}")
         sets = "mode bmc\nsteps 1\n" + "".join(f"set s{i}:1..1024={{}}\n" for i in range(3000)) + "forbid missing\n"
-        self.capped(["check", "s.xry"], {"s.xry": sets})
+        self.capped(["check", "s.xry"], {"s.xry": sets}, "s.xry:247: maps and sets exceed 250000 cells in total")
 
     def test_earlier_reviews_under_the_low_cap(self):
         # Codex reviews of eec40df and 57e66da: stopped by the parse-time limits before the cap.

@@ -545,12 +545,12 @@ impl Model {
             e
         })
     }
-    fn boolean(&self, s: &str, k: &str) -> Result<Ast> {
+    fn boolean(&self, s: &str, k: &str, parser: &StateExpr) -> Result<Ast> {
         // `structure_audit._parse_bool_cli_expr`.
         if crate::py_text::py_strip(s).is_empty() {
             return Err(CliErr::spec(format!("{k}: empty expression")).into());
         }
-        Ok(StateExpr::new(&self.spec, k, None)
+        Ok(parser
             .boolean(&self.expr(s, false, k)?, 1)
             .map_err(|e| self.public_err(e))?)
     }
@@ -2007,16 +2007,18 @@ fn audit(o: Options) -> Result<(u8, Vec<String>)> {
 fn audit_with(o: Options, tv: &TvFn<'_>) -> Result<(u8, Vec<String>)> {
     let m = Model::load(&o, tv)?;
     let actions = m.select(&o)?;
+    let terminals = std::cell::LazyCell::new(|| StateExpr::new(&m.spec, "--terminal", None));
     let terminal = make_or(
         o.terminals
             .iter()
-            .map(|t| m.boolean(t, "--terminal"))
+            .map(|t| m.boolean(t, "--terminal", &terminals))
             .collect::<Result<_>>()?,
     );
     let mut props = vec![];
     for s in &o.conserves {
         props.push((s, Property::Conserve(m.integer(s, "--conserve")?)))
     }
+    let monotones = std::cell::LazyCell::new(|| StateExpr::new(&m.spec, "--monotone", None));
     for s in &o.monotones {
         if crate::py_text::py_strip(s).is_empty() {
             return Err(CliErr::spec("--monotone: empty expression").into());
@@ -2035,7 +2037,7 @@ fn audit_with(o: Options, tv: &TvFn<'_>) -> Result<(u8, Vec<String>)> {
                 if next {
                     return Err(int_err);
                 }
-                match m.boolean(s, "--monotone") {
+                match m.boolean(s, "--monotone", &monotones) {
                     Ok(b) => Property::Latch(b),
                     Err(bool_err) => {
                         let arith = match &toks {
