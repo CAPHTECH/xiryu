@@ -8,10 +8,16 @@
 //! CPython 3.13.5: a container opened at depth 9999 (1-based), or an object closed at depth 9997 (its
 //! `object_pairs_hook` call adds 2), is a `RecursionError` there.
 //!
-//! A lone surrogate written as a `\uXXXX` escape is held as U+F0000 + (cp - 0xD800), a private-use
-//! character (Rust strings
-//! cannot hold surrogates); [`restore_surrogates`] turns its escapes in a message back into Python's.
+//! Strings of the trace ("J-text") are held so that Python's `str` values map one to one onto Rust ones,
+//! lone surrogates included (Rust strings cannot hold them): a lone surrogate from a `\uXXXX` escape is
+//! the private-use character U+F0000 + (cp - 0xD800), and a real character of U+F0000..=U+F0800 is
+//! held as [`ESC`] (U+F0800) followed by itself. The map is injective, so equality (duplicate keys,
+//! names) is Python's; [`code_points`] gives Python's order, and [`jrepr`] / [`jprintable`] Python's
+//! `repr` / `printable` of the original string. Every string read from the trace is J-text (the JSON
+//! reader encodes, and the `--from-cex` text is encoded with [`encode_text`] before it is read); `.xry`
+//! names are ASCII, so they are J-text as they are (Codex review of #148).
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use crate::json::write_json_str;
@@ -24,6 +30,102 @@ const HOOK_DEPTH: usize = 2;
 /// `sys.get_int_max_str_digits()` default.
 const INT_MAX_STR_DIGITS: usize = 4300;
 const SURROGATE_BASE: u32 = 0xF_0000;
+/// Marks a real character of U+F0000..=U+F0800 in J-text (see the module comment).
+pub const ESC: char = '\u{F0800}';
+
+fn needs_esc(c: char) -> bool {
+    (SURROGATE_BASE..=ESC as u32).contains(&(c as u32))
+}
+
+/// Append the real character `c` to J-text.
+fn push_char(out: &mut String, c: char) {
+    if needs_esc(c) {
+        out.push(ESC);
+    }
+    out.push(c);
+}
+
+/// UTF-8 text (no surrogates) as J-text.
+pub fn encode_text(s: &str) -> String {
+    if !s.chars().any(needs_esc) {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(s.len() + 4);
+    for c in s.chars() {
+        push_char(&mut out, c);
+    }
+    out
+}
+
+/// One code point of the Python string a J-text stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unit {
+    Char(char),
+    Surrogate(u32),
+}
+
+fn units(s: &str) -> impl Iterator<Item = Unit> + '_ {
+    let mut it = s.chars();
+    std::iter::from_fn(move || {
+        let c = it.next()?;
+        Some(if c == ESC {
+            Unit::Char(it.next().unwrap_or(ESC))
+        } else if needs_esc(c) {
+            Unit::Surrogate(0xD800 + (c as u32 - SURROGATE_BASE))
+        } else {
+            Unit::Char(c)
+        })
+    })
+}
+
+/// The code points of the Python string (its sort key: Python orders `str` by code point).
+pub fn code_points(s: &str) -> Vec<u32> {
+    units(s)
+        .map(|u| match u {
+            Unit::Char(c) => c as u32,
+            Unit::Surrogate(cp) => cp,
+        })
+        .collect()
+}
+
+/// Python `repr` of the string J-text `s` stands for.
+pub fn jrepr(s: &str) -> String {
+    let has = |q: char| units(s).any(|u| u == Unit::Char(q));
+    let quote = if has('\'') && !has('"') { '"' } else { '\'' };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for u in units(s) {
+        match u {
+            Unit::Surrogate(cp) => {
+                let _ = write!(out, "\\u{cp:04x}");
+            }
+            Unit::Char(c) if c == quote => {
+                out.push('\\');
+                out.push(quote);
+            }
+            Unit::Char(c) => {
+                let r = py_repr(c.encode_utf8(&mut [0; 4]));
+                out.push_str(&r[1..r.len() - 1]);
+            }
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// `printable` of the string J-text `s` stands for (a lone surrogate is shown as `\u{d800}`).
+pub fn jprintable(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for u in units(s) {
+        match u {
+            Unit::Surrogate(cp) => {
+                let _ = write!(out, "\\u{{{cp:x}}}");
+            }
+            Unit::Char(c) => out.push_str(&crate::meta_common::printable(c.encode_utf8(&mut [0; 4]))),
+        }
+    }
+    out
+}
 
 /// A decoded JSON value, as the Python types `trace check` tells apart.
 #[derive(Debug, Clone, PartialEq)]
@@ -165,7 +267,9 @@ impl Doc {
             if next == len {
                 return Err(self.err("Unterminated string starting at", begin));
             }
-            out.extend(&self.chars[end..next]);
+            for &ch in &self.chars[end..next] {
+                push_char(&mut out, ch);
+            }
             next += 1;
             if c == '"' {
                 end = next;
@@ -205,11 +309,11 @@ impl Doc {
                     end += 6;
                 }
             }
-            out.push(match cp {
-                0xD800..=0xDFFF => char::from_u32(SURROGATE_BASE + (cp - 0xD800)),
-                _ => char::from_u32(cp),
+            match cp {
+                0xD800..=0xDFFF => out.push(char::from_u32(SURROGATE_BASE + (cp - 0xD800)).unwrap_or(ESC)),
+                // A scalar value: `hex4` gives at most 0xFFFF, a pair at most 0x10FFFF, surrogates excluded above.
+                _ => push_char(&mut out, char::from_u32(cp).unwrap_or('\u{fffd}')),
             }
-            .unwrap_or('\u{fffd}'));
         }
         Ok((out, end))
     }
@@ -375,13 +479,11 @@ impl Doc {
                                 return Err(Scan::Err(JsonError::Depth));
                             }
                             let Some(Frame::Dict(pairs, _)) = stack.pop() else { unreachable!() };
-                            for (i, (k, _)) in pairs.iter().enumerate() {
-                                if pairs[..i].iter().any(|(k0, _)| k0 == k) {
-                                    return Err(Scan::Err(JsonError::Invalid(format!(
-                                        "duplicate JSON key {}",
-                                        py_repr(k)
-                                    ))));
-                                }
+                            // The first key seen twice, in encounter order (`_strict_object_pairs_hook`);
+                            // J-text equality is Python's (the encoding is injective).
+                            let mut seen: HashSet<&str> = HashSet::with_capacity(pairs.len());
+                            if let Some((k, _)) = pairs.iter().find(|(k, _)| !seen.insert(k.as_str())) {
+                                return Err(Scan::Err(JsonError::Invalid(format!("duplicate JSON key {}", jrepr(k)))));
                             }
                             v = PyVal::Dict(pairs);
                             idx += 1;
@@ -438,36 +540,6 @@ pub fn loads(text: &str) -> Result<PyVal, JsonError> {
     Ok(v)
 }
 
-/// Turn the escapes Python gives a lone surrogate back on: `\U000f0xxx` (`repr`) and `\u{f0xxx}`
-/// (`printable`) of the held character become `\ud8xx` / `\u{d8xx}`.
-pub fn restore_surrogates(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    loop {
-        let Some(i) = rest.find('\\') else {
-            out.push_str(rest);
-            return out;
-        };
-        out.push_str(&rest[..i]);
-        rest = &rest[i..];
-        let conv = |hex: &str| u32::from_str_radix(hex, 16).ok().filter(|&c| (SURROGATE_BASE..SURROGATE_BASE + 0x800).contains(&c));
-        if let Some(cp) = rest.get(2..10).filter(|_| rest.starts_with("\\U")).and_then(conv) {
-            let _ = write!(out, "\\u{:04x}", cp - SURROGATE_BASE + 0xD800);
-            rest = &rest[10..];
-        } else if let Some(cp) = rest
-            .strip_prefix("\\u{")
-            .and_then(|r| r.find('}').map(|e| &r[..e]))
-            .filter(|h| h.len() == 5)
-            .and_then(conv)
-        {
-            let _ = write!(out, "\\u{{{:x}}}", cp - SURROGATE_BASE + 0xD800);
-            rest = &rest[9..];
-        } else {
-            out.push('\\');
-            rest = &rest[1..];
-        }
-    }
-}
 
 /// A report value, in the key order it is built in.
 #[derive(Debug, Clone, PartialEq)]
@@ -629,10 +701,34 @@ mod tests {
     #[test]
     fn surrogates_round_trip_in_messages() {
         let PyVal::Str(s) = loads("\"\\ud800x\\udfff\"").unwrap() else { panic!() };
-        assert_eq!(restore_surrogates(&py_repr(&s)), "'\\ud800x\\udfff'");
-        assert_eq!(restore_surrogates(&crate::meta_common::printable(&s)), "\\u{d800}x\\u{dfff}");
+        assert_eq!(jrepr(&s), "'\\ud800x\\udfff'");
+        assert_eq!(jprintable(&s), "\\u{d800}x\\u{dfff}");
         let PyVal::Str(pair) = loads("\"\\ud83d\\ude00\"").unwrap() else { panic!() };
         assert_eq!(pair, "\u{1f600}");
+        // Codex review of #148: a lone surrogate, the real U+F0000 (escaped or raw) and the text `\U000f0000`
+        // are four different strings, shown and ordered as Python shows and orders them.
+        let key = |j: &str| match loads(j).unwrap() {
+            PyVal::Str(s) => s,
+            _ => panic!(),
+        };
+        let lone = key("\"\\ud800\"");
+        let pair = key("\"\\udb80\\udc00\"");
+        let raw = key("\"\u{f0000}\"");
+        let text = key("\"\\\\U000f0000\"");
+        assert_eq!(pair, raw);
+        assert_ne!(lone, pair);
+        assert_ne!(lone, text);
+        assert_eq!((jrepr(&lone), jrepr(&pair), jrepr(&text)), ("'\\ud800'".into(), "'\\U000f0000'".into(), "'\\\\U000f0000'".into()));
+        assert_eq!((jprintable(&lone), jprintable(&pair), jprintable(&text)), ("\\u{d800}".into(), "\\u{f0000}".into(), "\\U000f0000".into()));
+        assert!(code_points(&lone) < code_points(&pair));
+        assert_eq!(code_points(&key("\"\u{f0800}\\udfff\"")), vec![0xF0800, 0xDFFF]);
+        assert_eq!(encode_text("a\u{f07ff}"), "a\u{f0800}\u{f07ff}");
+        let d = loads("{\"\\ud800\": 1, \"\\udb80\\udc00\": 2}").unwrap();
+        assert!(matches!(d, PyVal::Dict(ref p) if p.len() == 2));
+        assert_eq!(
+            loads("{\"\\ud800\": 1, \"\\ud800\": 2}").unwrap_err().message("trace JSON"),
+            "trace JSON: invalid JSON (duplicate JSON key '\\ud800')"
+        );
     }
 
     #[test]

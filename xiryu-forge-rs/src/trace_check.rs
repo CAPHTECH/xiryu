@@ -17,12 +17,12 @@ use xiryu_decl_ir::SourceLine;
 use crate::annotations::{read_xry_annotations, AnnotationError, SpecAnnotations};
 use crate::cnf::{eval_ast, find_internal_name, publicize_text, BoolAst, DeclKind, Spec};
 use crate::meta_common::printable;
-use crate::py_text::{py_repr, py_strip};
+use crate::py_text::py_strip;
 use crate::trace_input::{
     is_ltl, msg, parse_cex_trace, parse_json_trace, parse_jsonl_trace, to_internal, validate_states_and_actions,
     State, TraceFault as E, ViewDecl, R,
 };
-use crate::trace_json::Out;
+use crate::trace_json::{encode_text, jrepr, Out};
 use crate::xry_parser::{parse_xry_resolved, XryLine};
 
 pub const SCHEMA_VERSION: &str = "xiryu-trace-check/v1";
@@ -916,11 +916,13 @@ fn check_parsed(
         Fmt::Json => parse_json_trace(trace_text)?,
         Fmt::Jsonl => parse_jsonl_trace(trace_text)?,
         Fmt::Cex => {
+            // The counterexample text as J-text, like every string read from the trace (trace_json).
+            let trace_text = &encode_text(trace_text);
             if !spec.public_names.is_empty() {
                 if let Some(internal) = find_internal_name(trace_text) {
                     return Err(E::InternalName(format!(
                         "{} is an internal name; a trace names map cells `m[key]` and indexed actions `a(key)`",
-                        py_repr(internal)
+                        jrepr(internal)
                     )));
                 }
             }

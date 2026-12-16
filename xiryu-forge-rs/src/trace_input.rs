@@ -9,8 +9,8 @@ use xiryu_decl_ir::expr::split_spec_lines;
 
 use crate::annotations::AnnotationError;
 use crate::cnf::{DeclKind, Mode, Spec, Val};
-use crate::py_text::{py_decimal, py_isspace, py_repr, py_strip, PyInt};
-use crate::trace_json::{int_str, loads, PyVal};
+use crate::py_text::{py_decimal, py_isspace, py_strip, PyInt};
+use crate::trace_json::{code_points, int_str, jrepr, loads, PyVal};
 
 /// `agent_output.DIFF_LEGEND` / `NO_CHANGE`: the diff form of `check` counterexamples.
 pub const DIFF_LEGEND: &str = crate::cli::agent::DIFF_LEGEND;
@@ -45,11 +45,16 @@ pub struct ParsedTrace {
     pub loop_start: Option<PyInt>,
 }
 
-fn sorted_names<'a>(names: impl Iterator<Item = &'a str>) -> String {
-    names.collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ")
+/// `", ".join(sorted(names))`, or `None` for no names. Emptiness is decided on the collection, never on the
+/// joined text: `{""}` joins to `""` but is one (empty) name, which Python reports (Codex review of #148).
+/// Sorted as Python sorts `str` (by code point of the string the J-text stands for).
+fn sorted_names<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut v: Vec<&str> = names.collect::<BTreeSet<_>>().into_iter().collect();
+    v.sort_by_cached_key(|n| code_points(n));
+    (!v.is_empty()).then(|| v.join(", "))
 }
 
-fn extra_keys(obj: &[(String, PyVal)], allowed: &[&str]) -> String {
+fn extra_keys(obj: &[(String, PyVal)], allowed: &[&str]) -> Option<String> {
     sorted_names(obj.iter().map(|(k, _)| k.as_str()).filter(|k| !allowed.contains(k)))
 }
 
@@ -85,8 +90,7 @@ pub fn parse_json_trace(text: &str) -> R<ParsedTrace> {
     let Some(top) = dict_items(&doc) else {
         return msg("trace JSON: top-level value must be an object");
     };
-    let extra = extra_keys(top, &["steps", "loop_start"]);
-    if !extra.is_empty() {
+    if let Some(extra) = extra_keys(top, &["steps", "loop_start"]) {
         return msg(format!("trace JSON: unknown top-level key(s) {extra}"));
     }
     let Some(PyVal::List(raw_steps)) = doc.get("steps") else {
@@ -104,8 +108,7 @@ pub fn parse_json_trace(text: &str) -> R<ParsedTrace> {
         let Some(obj) = dict_items(item) else {
             return msg(format!("trace JSON: step {idx} must be an object"));
         };
-        let extra = extra_keys(obj, &["state", "action"]);
-        if !extra.is_empty() {
+        if let Some(extra) = extra_keys(obj, &["state", "action"]) {
             return msg(format!("trace JSON: step {idx} unknown key(s) {extra}"));
         }
         let Some(PyVal::Dict(state)) = item.get("state") else {
@@ -143,8 +146,7 @@ pub fn parse_jsonl_trace(text: &str) -> R<ParsedTrace> {
             let Some(meta_items) = dict_items(meta) else {
                 return msg(format!("{ctx}: `meta` must be an object"));
             };
-            let extra = extra_keys(meta_items, &["loop_start"]);
-            if !extra.is_empty() {
+            if let Some(extra) = extra_keys(meta_items, &["loop_start"]) {
                 return msg(format!("{ctx}: unknown `meta` key(s) {extra}"));
             }
             match meta.get("loop_start") {
@@ -153,8 +155,7 @@ pub fn parse_jsonl_trace(text: &str) -> R<ParsedTrace> {
             }
             continue;
         }
-        let extra = extra_keys(items, &["state", "action", "loop_start"]);
-        if !extra.is_empty() {
+        if let Some(extra) = extra_keys(items, &["state", "action", "loop_start"]) {
             return msg(format!("{ctx}: unknown key(s) {extra}"));
         }
         let Some(PyVal::Dict(state)) = obj.get("state") else {
@@ -213,6 +214,23 @@ fn int_has(values: &[Val], v: &PyInt) -> bool {
     v.to_i64().is_some_and(|n| values.iter().any(|x| matches!(x, Val::Int(i) if *i == n)))
 }
 
+/// `sys.get_int_max_str_digits()` default: `int()` of a longer decimal string raises `ValueError`.
+const INT_MAX_STR_DIGITS: usize = 4300;
+
+/// `int(text)` of a decimal literal with `n_digits` digits, as far as its length goes: over the limit it is
+/// the `ValueError` that `run_fail_closed` reports (exit 2, no verdict), as for a JSON int (Codex review of
+/// #148: `--from-cex` values and step numbers skipped the limit).
+fn int_digit_limit(n_digits: usize) -> R<()> {
+    if n_digits > INT_MAX_STR_DIGITS {
+        return Err(E::Fail(format!(
+            "trace check: internal error (ValueError): Exceeds the limit ({INT_MAX_STR_DIGITS} digits) for integer \
+             string conversion: value has {n_digits} digits; use sys.set_int_max_str_digits() to increase the limit; \
+             no verdict"
+        )));
+    }
+    Ok(())
+}
+
 /// `_INT_LITERAL_RE.fullmatch` (`^(?:0|-?[1-9]\d*)$`, Unicode `\d`) and `int()` of it.
 fn int_literal(s: &str) -> Option<PyInt> {
     if s == "0" {
@@ -247,7 +265,7 @@ fn cex_state(body: &str, decls: &[ViewDecl<'_>], ln: usize) -> R<Vec<(String, Py
                 return msg(format!(
                     "--from-cex line {ln}: `(none)` is invalid with {} {}",
                     kind_str(d.kind),
-                    py_repr(&d.name)
+                    jrepr(&d.name)
                 ));
             }
             state.push((d.name.clone(), PyVal::Bool(false)));
@@ -257,27 +275,27 @@ fn cex_state(body: &str, decls: &[ViewDecl<'_>], ln: usize) -> R<Vec<(String, Py
     let mut seen: HashSet<&str> = HashSet::new();
     for tok in s.split(", ") {
         if tok.is_empty() || tok != py_strip(tok) {
-            return msg(format!("--from-cex line {ln}: malformed state token {}", py_repr(tok)));
+            return msg(format!("--from-cex line {ln}: malformed state token {}", jrepr(tok)));
         }
         if let Some((vname, raw_val)) = tok.split_once("==") {
             if vname.is_empty() || raw_val.contains("==") || raw_val.is_empty() {
-                return msg(format!("--from-cex line {ln}: malformed assignment {}", py_repr(tok)));
+                return msg(format!("--from-cex line {ln}: malformed assignment {}", jrepr(tok)));
             }
             let Some(d) = find(vname) else {
-                return msg(format!("--from-cex line {ln}: undeclared variable {}", py_repr(vname)));
+                return msg(format!("--from-cex line {ln}: undeclared variable {}", jrepr(vname)));
             };
             if d.kind == DeclKind::Bool {
-                return msg(format!("--from-cex line {ln}: bool variable {} must use bare name form", py_repr(vname)));
+                return msg(format!("--from-cex line {ln}: bool variable {} must use bare name form", jrepr(vname)));
             }
             if !seen.insert(vname) {
-                return msg(format!("--from-cex line {ln}: duplicate variable {}", py_repr(vname)));
+                return msg(format!("--from-cex line {ln}: duplicate variable {}", jrepr(vname)));
             }
             if d.kind == DeclKind::Enum {
                 if !enum_has(d.values, raw_val) {
                     return msg(format!(
                         "--from-cex line {ln}: invalid value {} for enum {}",
-                        py_repr(raw_val),
-                        py_repr(vname)
+                        jrepr(raw_val),
+                        jrepr(vname)
                     ));
                 }
                 state.push((vname.to_owned(), PyVal::Str(raw_val.to_owned())));
@@ -285,22 +303,23 @@ fn cex_state(body: &str, decls: &[ViewDecl<'_>], ln: usize) -> R<Vec<(String, Py
                 let Some(iv) = int_literal(raw_val) else {
                     return msg(format!(
                         "--from-cex line {ln}: invalid integer literal {} for {}",
-                        py_repr(raw_val),
-                        py_repr(vname)
+                        jrepr(raw_val),
+                        jrepr(vname)
                     ));
                 };
+                int_digit_limit(iv.digits.len())?;
                 if !int_has(d.values, &iv) {
-                    return msg(format!("--from-cex line {ln}: out-of-range int {} for {}", int_str(&iv), py_repr(vname)));
+                    return msg(format!("--from-cex line {ln}: out-of-range int {} for {}", int_str(&iv), jrepr(vname)));
                 }
                 state.push((vname.to_owned(), PyVal::Int(iv)));
             }
         } else {
             match find(tok) {
                 Some(d) if d.kind == DeclKind::Bool => {}
-                _ => return msg(format!("--from-cex line {ln}: invalid bare bool token {}", py_repr(tok))),
+                _ => return msg(format!("--from-cex line {ln}: invalid bare bool token {}", jrepr(tok))),
             }
             if !seen.insert(tok) {
-                return msg(format!("--from-cex line {ln}: duplicate bool variable {}", py_repr(tok)));
+                return msg(format!("--from-cex line {ln}: duplicate bool variable {}", jrepr(tok)));
             }
             state.push((tok.to_owned(), PyVal::Bool(true)));
         }
@@ -312,7 +331,7 @@ fn cex_state(body: &str, decls: &[ViewDecl<'_>], ln: usize) -> R<Vec<(String, Py
         if d.kind == DeclKind::Bool {
             state.push((d.name.clone(), PyVal::Bool(false)));
         } else {
-            return msg(format!("--from-cex line {ln}: missing {} variable {}", kind_str(d.kind), py_repr(&d.name)));
+            return msg(format!("--from-cex line {ln}: missing {} variable {}", kind_str(d.kind), jrepr(&d.name)));
         }
     }
     Ok(state)
@@ -331,30 +350,34 @@ fn cex_diff(prev: &[(String, PyVal)], body: &str, decls: &[ViewDecl<'_>], ln: us
     let mut seen: HashSet<&str> = HashSet::new();
     for tok in s.split(", ") {
         if tok.is_empty() || tok != py_strip(tok) {
-            return msg(format!("--from-cex line {ln}: malformed diff token {}", py_repr(tok)));
+            return msg(format!("--from-cex line {ln}: malformed diff token {}", jrepr(tok)));
         }
         let (vname, val) = if let Some((vname, raw_val)) = tok.split_once("==") {
             let d = match find(vname) {
                 Some(d) if d.kind != DeclKind::Bool && !raw_val.is_empty() && !raw_val.contains("==") => d,
-                _ => return msg(format!("--from-cex line {ln}: malformed diff assignment {}", py_repr(tok))),
+                _ => return msg(format!("--from-cex line {ln}: malformed diff assignment {}", jrepr(tok))),
             };
             if d.kind == DeclKind::Enum {
                 if !enum_has(d.values, raw_val) {
                     return msg(format!(
                         "--from-cex line {ln}: invalid value {} for enum {}",
-                        py_repr(raw_val),
-                        py_repr(vname)
+                        jrepr(raw_val),
+                        jrepr(vname)
                     ));
                 }
                 (vname, PyVal::Str(raw_val.to_owned()))
             } else {
-                match int_literal(raw_val).filter(|iv| int_has(d.values, iv)) {
+                let lit = int_literal(raw_val);
+                if let Some(iv) = &lit {
+                    int_digit_limit(iv.digits.len())?;
+                }
+                match lit.filter(|iv| int_has(d.values, iv)) {
                     Some(iv) => (vname, PyVal::Int(iv)),
                     None => {
                         return msg(format!(
                             "--from-cex line {ln}: invalid int value {} for {}",
-                            py_repr(raw_val),
-                            py_repr(vname)
+                            jrepr(raw_val),
+                            jrepr(vname)
                         ))
                     }
                 }
@@ -363,18 +386,18 @@ fn cex_diff(prev: &[(String, PyVal)], body: &str, decls: &[ViewDecl<'_>], ln: us
             let vname = tok.strip_prefix('!').unwrap_or(tok);
             match find(vname) {
                 Some(d) if d.kind == DeclKind::Bool => {}
-                _ => return msg(format!("--from-cex line {ln}: invalid diff bool token {}", py_repr(tok))),
+                _ => return msg(format!("--from-cex line {ln}: invalid diff bool token {}", jrepr(tok))),
             }
             (vname, PyVal::Bool(!tok.starts_with('!')))
         };
         if !seen.insert(vname) {
-            return msg(format!("--from-cex line {ln}: variable {} listed twice in one diff step", py_repr(vname)));
+            return msg(format!("--from-cex line {ln}: variable {} listed twice in one diff step", jrepr(vname)));
         }
         let slot = state.iter_mut().find(|(k, _)| k == vname).ok_or_else(|| {
-            E::Fail(format!("trace check: internal error (KeyError): {}; no verdict", py_repr(vname)))
+            E::Fail(format!("trace check: internal error (KeyError): {}; no verdict", jrepr(vname)))
         })?;
         if slot.1 == val {
-            return msg(format!("--from-cex line {ln}: diff token {} does not change {}", py_repr(tok), py_repr(vname)));
+            return msg(format!("--from-cex line {ln}: diff token {} does not change {}", jrepr(tok), jrepr(vname)));
         }
         slot.1 = val;
     }
@@ -444,7 +467,7 @@ pub fn parse_cex_trace(text: &str, decls: &[ViewDecl<'_>]) -> R<ParsedTrace> {
             return msg(format!(
                 "--from-cex line {}: expected `[xiryu] Result: VIOLATION`, got {}",
                 idx + 1,
-                py_repr(res)
+                jrepr(res)
             ));
         }
         idx += 1;
@@ -458,7 +481,7 @@ pub fn parse_cex_trace(text: &str, decls: &[ViewDecl<'_>]) -> R<ParsedTrace> {
         return msg(format!(
             "--from-cex line {}: expected `Counterexample Trace:`, got {}",
             (idx + 1).min(n.max(1)),
-            py_repr(title.unwrap_or("<EOF>"))
+            jrepr(title.unwrap_or("<EOF>"))
         ));
     }
     idx += 1;
@@ -470,6 +493,7 @@ pub fn parse_cex_trace(text: &str, decls: &[ViewDecl<'_>]) -> R<ParsedTrace> {
         let Some((tag, num, body)) = match_cex_step(&lines[idx]) else {
             break;
         };
+        int_digit_limit(num.len())?;
         if num != expected.to_string() {
             return msg(format!("--from-cex line {}: expected Step {expected}, got Step {num}", idx + 1));
         }
@@ -493,6 +517,9 @@ pub fn parse_cex_trace(text: &str, decls: &[ViewDecl<'_>]) -> R<ParsedTrace> {
     let mut saw_trailer = false;
     if idx < n {
         if let Some([t_last, t_ls1, t_ls2, t_prev]) = match_cex_lasso(&lines[idx]) {
+            for t in [&t_last, &t_ls1, &t_ls2, &t_prev] {
+                int_digit_limit(t.len())?;
+            }
             saw_trailer = true;
             let last = steps.len() - 1;
             let Some(ls) = seen_loop_start else {
@@ -526,7 +553,7 @@ pub fn parse_cex_trace(text: &str, decls: &[ViewDecl<'_>]) -> R<ParsedTrace> {
         return msg(format!(
             "--from-cex line {}: unexpected trailing line {}",
             idx + 1,
-            py_repr(py_strip(&lines[idx]))
+            jrepr(py_strip(&lines[idx]))
         ));
     }
     Ok(ParsedTrace { steps, loop_start: seen_loop_start.map(usize_int) })
@@ -538,7 +565,7 @@ pub fn to_internal(parsed: ParsedTrace, spec: &Spec) -> R<ParsedTrace> {
     let to_int: HashMap<&str, &str> = spec.public_names.iter().map(|(k, v)| (v.as_str(), k.as_str())).collect();
     let conv = |name: String, what: &str, t: usize| -> R<String> {
         if spec.public_names.contains_key(&name) {
-            return Err(E::InternalName(format!("step {t}: undeclared {what} {}", py_repr(&name))));
+            return Err(E::InternalName(format!("step {t}: undeclared {what} {}", jrepr(&name))));
         }
         Ok(to_int.get(name.as_str()).map_or(name, |s| (*s).to_owned()))
     };
@@ -598,21 +625,27 @@ pub fn validate_states_and_actions(parsed: &ParsedTrace, spec: &Spec, expect_vio
         let keys: HashSet<&str> = step.state.iter().map(|(k, _)| k.as_str()).collect();
         let missing = sorted_names(spec.decls.iter().map(|d| d.name.as_str()).filter(|n| !keys.contains(n)));
         let extra = sorted_names(keys.iter().copied().filter(|k| !decl_idx.contains_key(k)));
-        if !missing.is_empty() || !extra.is_empty() {
+        if missing.is_some() || extra.is_some() {
             let mut parts = Vec::new();
-            if !missing.is_empty() {
+            if let Some(missing) = missing {
                 parts.push(format!("missing: {missing}"));
             }
-            if !extra.is_empty() {
+            if let Some(extra) = extra {
                 parts.push(format!("undeclared: {extra}"));
             }
             return msg(format!("step {t} state keys mismatch ({})", parts.join("; ")));
         }
         let mut st: State = vec![0; spec.decls.len()];
         for (vname, val) in &step.state {
-            let di = decl_idx[vname.as_str()];
+            // Every key is declared (checked just above), but a key is trace input: never index with it.
+            let Some(&di) = decl_idx.get(vname.as_str()) else {
+                return Err(E::Fail(format!(
+                    "trace check: internal error (KeyError): {}; no verdict",
+                    jrepr(vname)
+                )));
+            };
             let d = &spec.decls[di];
-            let q = py_repr(vname);
+            let q = jrepr(vname);
             st[di] = match d.kind {
                 DeclKind::Bool => match val {
                     PyVal::Bool(b) => u32::from(*b),
@@ -621,7 +654,7 @@ pub fn validate_states_and_actions(parsed: &ParsedTrace, spec: &Spec, expect_vio
                 DeclKind::Enum => match val {
                     PyVal::Str(s) => match d.values.iter().position(|x| matches!(x, Val::Enum(e) if e == s)) {
                         Some(i) => i as u32,
-                        None => return msg(format!("step {t} variable {q}: invalid enum value {}", py_repr(s))),
+                        None => return msg(format!("step {t} variable {q}: invalid enum value {}", jrepr(s))),
                     },
                     other => {
                         return msg(format!("step {t} variable {q}: expected enum string, got {}", other.type_name()))
@@ -655,10 +688,10 @@ pub fn validate_states_and_actions(parsed: &ParsedTrace, spec: &Spec, expect_vio
         states.push(st);
         if let Some(a) = &step.action {
             if spec.actions.is_empty() {
-                return msg(format!("step {t}: trace specifies `action` {}, but spec has no actions", py_repr(a)));
+                return msg(format!("step {t}: trace specifies `action` {}, but spec has no actions", jrepr(a)));
             }
             if !action_names.contains(a.as_str()) {
-                return msg(format!("step {t}: undeclared action {}", py_repr(a)));
+                return msg(format!("step {t}: undeclared action {}", jrepr(a)));
             }
         }
         actions.push(step.action.clone());
@@ -694,5 +727,40 @@ mod tests {
         assert_eq!(e, Some(E::Msg("trace JSONL line 2: `meta` is only allowed as the sole key on the first record".into())));
         let e = parse_json_trace("{\"steps\": [{\"state\": {}, \"action\": 1}]}").err();
         assert_eq!(e, Some(E::Msg("trace JSON: step 0 `action` must be a string or null".into())));
+    }
+
+    /// Codex review of #148: an empty key is a key (emptiness is decided on the collection).
+    #[test]
+    fn empty_keys_are_reported() {
+        let m = |r: R<ParsedTrace>| match r.err() {
+            Some(E::Msg(m)) => m,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(m(parse_json_trace("{\"\": 0, \"steps\": []}")), "trace JSON: unknown top-level key(s) ");
+        assert_eq!(m(parse_json_trace("{\"steps\": [{\"state\": {}, \"\": 1}]}")), "trace JSON: step 0 unknown key(s) ");
+        assert_eq!(m(parse_jsonl_trace("{\"state\": {}, \"\": 1}\n")), "trace JSONL line 1: unknown key(s) ");
+        assert_eq!(m(parse_jsonl_trace("{\"meta\": {\"\": 1}}\n")), "trace JSONL line 1: unknown `meta` key(s) ");
+        assert_eq!(sorted_names(std::iter::once("")), Some(String::new()));
+        assert_eq!(sorted_names(std::iter::empty()), None);
+    }
+
+    /// Codex review of #148: `int()` of a `--from-cex` value or step number keeps Python's 4300-digit limit.
+    #[test]
+    fn cex_digit_limit() {
+        let vals = [Val::Int(0)];
+        let decls = [ViewDecl { name: "x".into(), kind: DeclKind::Int, values: &vals }];
+        let limit = |n: usize| {
+            format!(
+                "trace check: internal error (ValueError): Exceeds the limit (4300 digits) for integer string conversion: \
+                 value has {n} digits; use sys.set_int_max_str_digits() to increase the limit; no verdict"
+            )
+        };
+        let run = |t: String| parse_cex_trace(&t, &decls).err();
+        let nines = |n: usize| "9".repeat(n);
+        assert_eq!(run(format!("Counterexample Trace:\nStep 0: x=={}\n", nines(4301))), Some(E::Fail(limit(4301))));
+        assert_eq!(run(format!("Counterexample Trace:\nStep 0: x==-{}\n", nines(4301))), Some(E::Fail(limit(4301))));
+        assert_eq!(run(format!("Counterexample Trace:\nStep {}: x==0\n", nines(4301))), Some(E::Fail(limit(4301))));
+        assert!(matches!(run(format!("Counterexample Trace:\nStep 0: x=={}\n", nines(4300))), Some(E::Msg(_))));
+        assert!(matches!(run(format!("Counterexample Trace:\nStep {}: x==0\n", nines(4300))), Some(E::Msg(_))));
     }
 }

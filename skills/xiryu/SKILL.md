@@ -42,7 +42,7 @@ command from the tables, `$XIRYU` means this checkout too.
 This block is checked against the implementation in CI (`tests/test_skill_contract.py`).
 
 <!-- skill-contract:begin -->
-Pick the command by input (`python3 "$XIRYU/xiryu.py"`; the native `xiryu` binary runs `check` too and hands `--json` / `--json-out` (also with `--domain`), `trace` and `guard` to `xiryu.py`, which needs a checkout via `XIRYU_HOME`; without it they exit 2 and print no JSON):
+Pick the command by input (`python3 "$XIRYU/xiryu.py"`; the native `xiryu` binary runs `check` and `trace check` too and hands `--json` / `--json-out` (also with `--domain`), the other `trace` subcommands and `guard` to `xiryu.py`, which needs a checkout via `XIRYU_HOME`; without it they exit 2 and print no JSON):
 
 | Input | Command |
 | :--- | :--- |

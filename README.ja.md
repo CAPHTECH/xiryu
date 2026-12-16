@@ -159,7 +159,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ |
 | `refine` | ネイティブ | `.xry` と宣言的 DSFL。ランキング関数・デッドロック・活性の検査を含む |
 | `structure` | ネイティブ | `.xry` と宣言的 DSFL。Python DSFL は終了コード 2: `check --domain NAME --emit-xry` の `.xry` を監査 |
-| `trace check` | ネイティブ | トレース照合（Issue #13）。Issue #137 P4b からネイティブ。`xiryu trace --help` と、argparse が拒否する他の `trace` の行は引き続き `xiryu.py` 経由 |
+| `trace check` | ネイティブ | トレース照合（Issue #13）。Issue #137 P4b からネイティブ。`--help` と使い方の誤り（`trace check --bogus`）もネイティブ。`trace` の次の語が `check` でない行（`xiryu trace --help`、サブコマンドの欠落・不明、その前のオプション）は引き続き `xiryu.py` 経由 |
 | `trace refine` | 委譲 | 純 Python のトレース詳細化 |
 | `trace attest` | 委譲 | 純 Python の `#: src:` × LCOV によるソース実行証跡ゲート（Issue #29 Phase 2） |
 | `conformance` | 委譲 | 純 Python の stdio 適合ドライバとアクション契約の書き出し（Issue #29 Phase 4） |

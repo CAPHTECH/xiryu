@@ -217,7 +217,7 @@ compared with the native binary. Delegated rows are `xiryu.py` itself.
 | `prove` | native | `--domain` accepts declarative DSFLs only |
 | `refine` | native | `.xry` and declarative DSFLs, including ranking, deadlock freedom and liveness |
 | `structure` | native | `.xry` and declarative DSFLs. A Python DSFL exits 2: audit the `.xry` of `check --domain NAME --emit-xry` |
-| `trace check` | native | trace conformance (Issue #13), native since Issue #137 P4b; `xiryu trace --help` and other `trace` lines argparse rejects still go through `xiryu.py` |
+| `trace check` | native | trace conformance (Issue #13), native since Issue #137 P4b, including its `--help` and usage errors (`trace check --bogus`); a `trace` line whose first word is not `check` (`xiryu trace --help`, a missing or unknown subcommand, an option before it) still goes through `xiryu.py` |
 | `trace refine` | delegated | pure-Python trace refinement |
 | `trace attest` | delegated | pure-Python `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
 | `conformance` | delegated | pure-Python stdio conformance driver and action-contract export (Issue #29 Phase 4) |

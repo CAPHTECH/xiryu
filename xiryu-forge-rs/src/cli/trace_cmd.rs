@@ -14,7 +14,7 @@ use crate::annotations::posix_normpath;
 use crate::meta_common::printable;
 use crate::py_text::{py_decimal, py_isspace, py_repr, py_strerror, py_utf8_reason};
 use crate::trace_check::{check_trace, format_text_report, with_trace_scope, CheckOptions, Fmt, TraceError};
-use crate::trace_json::{restore_surrogates, Out};
+use crate::trace_json::{jprintable, Out};
 
 use super::{include_base_for_path, py_path_str};
 
@@ -397,13 +397,33 @@ fn parse_args(argv: &[String]) -> Parse {
     Parse::Run(args)
 }
 
-/// `_one_line`: whitespace runs collapsed, then `printable`.
-fn one_line(m: &str) -> String {
-    printable(&m.split(py_isspace).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "))
+/// Whitespace runs collapsed (`_one_line` before its `printable`).
+fn collapse(m: &str) -> String {
+    m.split(py_isspace).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// `_one_line`: whitespace runs collapsed, then `printable`.
+fn one_line(m: &str) -> String {
+    printable(&collapse(m))
+}
+
+/// A diagnostic on stderr, best effort: a failed write is ignored, never a panic (`eprintln!` panics), and
+/// the caller still exits 2 (Codex review of #148: stderr on `/dev/full` exited 101).
+fn diag(text: &str) {
+    let mut err = std::io::stderr().lock();
+    let _ = err.write_all(text.as_bytes()).and_then(|()| err.flush());
+}
+
+/// `[xiryu] PREFIX: message` (exit 2) for a message of plain text.
 fn fail(prefix: &str, m: &str) -> ExitCode {
-    eprintln!("[xiryu] {prefix}: {}", restore_surrogates(&one_line(m)));
+    diag(&format!("[xiryu] {prefix}: {}\n", one_line(m)));
+    ExitCode::from(2)
+}
+
+/// `[xiryu] ERROR: message` (exit 2) for a message of the check, which quotes the trace as J-text
+/// (trace_json): shown as Python shows the strings it stands for.
+fn fail_trace(m: &str) -> ExitCode {
+    diag(&format!("[xiryu] ERROR: {}\n", jprintable(&collapse(m))));
     ExitCode::from(2)
 }
 
@@ -468,26 +488,84 @@ fn write_json_out(json_out: &str, payload: &str) -> Result<(), String> {
     res.map_err(|e| format!("cannot write {json_out}: {}", py_strerror(&e)))
 }
 
-fn write_stdout(s: &str) {
+/// Python's exception class for an `OSError` with this errno (PEP 3151; the ones a write can raise).
+fn os_error_class(e: &std::io::Error) -> &'static str {
+    #[cfg(unix)]
+    {
+        // Linux and macOS numbers: EPERM 1, EINTR 4, EACCES 13, EAGAIN 11 / 35, EPIPE 32,
+        // ECONNRESET 104 / 54, ESHUTDOWN 108 / 58.
+        let (eagain, econnreset, eshutdown) = if cfg!(target_os = "linux") { (11, 104, 108) } else { (35, 54, 58) };
+        match e.raw_os_error() {
+            Some(32) => return "BrokenPipeError",
+            Some(n) if n == eshutdown => return "BrokenPipeError",
+            Some(n) if n == econnreset => return "ConnectionResetError",
+            Some(n) if n == eagain => return "BlockingIOError",
+            Some(4) => return "InterruptedError",
+            Some(1 | 13) => return "PermissionError",
+            _ => {}
+        }
+    }
+    let _ = e;
+    "OSError"
+}
+
+/// The verdict or the report on stdout. A failed write is Python's `aborted (...)` error: exit 2 and no
+/// verdict, never the report's exit code (Codex review of #148: stdout on `/dev/full` exited 0 / 1).
+fn write_stdout(s: &str) -> Result<(), ExitCode> {
+    // A stdout closed at start is /dev/null for a Rust program (the runtime reopens fds 0-2), so a write
+    // there succeeds; Python has no `sys.stdout` then and aborts (exit 2). That difference is accepted.
     let mut out = std::io::stdout().lock();
-    let _ = out.write_all(s.as_bytes());
-    let _ = out.flush();
+    let res = out.write_all(s.as_bytes()).and_then(|()| out.flush());
+    res.map_err(|e| {
+        let detail = match e.raw_os_error() {
+            Some(n) => format!("[Errno {n}] {}", py_strerror(&e)),
+            None => py_strerror(&e),
+        };
+        diag(&format!("[xiryu] ERROR: aborted ({}: {}); no verdict\n", os_error_class(&e), one_line(&detail)));
+        ExitCode::from(2)
+    })
+}
+
+/// The `trace check` command as one unit that cannot end in a panic: a panic (a bug) is reported as
+/// `[xiryu] ERROR: internal error in trace check (...); no verdict`, exit 2, with nothing on stdout (the
+/// output is written only after the whole report is built). Only this command; the default panic exit of
+/// the other native commands is unchanged.
+fn guarded(run: impl FnOnce() -> ExitCode) -> ExitCode {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+    std::panic::set_hook(prev);
+    res.unwrap_or_else(|payload| {
+        let m = payload
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "panic".to_owned());
+        diag(&format!("[xiryu] ERROR: internal error in trace check ({}); no verdict\n", one_line(&m)));
+        ExitCode::from(2)
+    })
 }
 
 /// `xiryu trace check ARGS` (`args`: the words after `check`).
 pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
+    guarded(|| run_trace_check(argv))
+}
+
+fn run_trace_check(argv: &[String]) -> ExitCode {
     let args = match parse_args(argv) {
         Parse::Run(a) => a,
         Parse::Help => {
-            write_stdout(&format!("{USAGE}{HELP_BODY}"));
-            return ExitCode::SUCCESS;
+            return match write_stdout(&format!("{USAGE}{HELP_BODY}")) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(code) => code,
+            };
         }
         Parse::Error(m) => {
-            eprintln!("{USAGE}xiryu trace check: error: {m}");
+            diag(&format!("{USAGE}xiryu trace check: error: {m}\n"));
             return ExitCode::from(2);
         }
         Parse::Unrecognized(m) => {
-            eprintln!("{TOP_USAGE}xiryu: error: unrecognized arguments: {m}");
+            diag(&format!("{TOP_USAGE}xiryu: error: unrecognized arguments: {m}\n"));
             return ExitCode::from(2);
         }
     };
@@ -518,26 +596,29 @@ pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
         Ok(r) => with_trace_scope(r),
         Err(TraceError::Spec(m)) => return fail("SPEC ERROR", &m),
         Err(TraceError::Annotation(a)) => return fail("ANNOTATION ERROR", &a.to_string()),
-        Err(TraceError::Error(m)) => return fail("ERROR", &m),
+        Err(TraceError::Error(m)) => return fail_trace(&m),
     };
     let payload = report.dumps_indented() + "\n";
     let json_out = args.json_out.as_deref();
-    if args.json {
+    let stdout_text = if args.json {
         if let Some(path) = json_out.filter(|p| *p != "-") {
             if let Err(m) = write_json_out(path, &payload) {
                 return fail("ERROR", &m);
             }
         }
-        write_stdout(&(report.dumps_compact() + "\n"));
+        report.dumps_compact() + "\n"
     } else if json_out == Some("-") {
-        write_stdout(&payload);
+        payload
     } else {
         if let Some(path) = json_out {
             if let Err(m) = write_json_out(path, &payload) {
                 return fail("ERROR", &m);
             }
         }
-        write_stdout(&format_text_report(&report));
+        format_text_report(&report)
+    };
+    if let Err(code) = write_stdout(&stdout_text) {
+        return code;
     }
     let code = match report.get("exit_code") {
         Some(Out::Int(c)) => *c as u8,
@@ -592,5 +673,14 @@ mod tests {
             assert!(!is_stdin_target("/proc/12a/fd/0"));
             assert!(!is_stdin_target("x.json"));
         }
+    }
+
+    /// Codex review of #148: a panic in the command is exit 2 with no verdict, and the panic hook is restored.
+    #[test]
+    fn panic_is_exit_2() {
+        let code = guarded(|| panic!("boom {}", 1));
+        assert_eq!(code, ExitCode::from(2));
+        assert_eq!(guarded(|| panic!("static")), ExitCode::from(2));
+        assert_eq!(guarded(|| ExitCode::from(1)), ExitCode::from(1));
     }
 }
