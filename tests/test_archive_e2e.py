@@ -269,6 +269,18 @@ class WorkflowWiringTest(unittest.TestCase):
     """release.yml runs the archive E2E natively on every release platform.
     ci.yml runs its full suites (macOS arm64 included) only when started by hand (QA). No workflow is scheduled."""
 
+    def test_smoke_partition(self):
+        from run_tests import HELP_TEST, SMOKE_TESTS, _discover_test_ids, _smoke_part
+
+        selected = [tid for tid in _discover_test_ids("test_*.py")
+                    if any(tid == p or tid.startswith(p + ".") for p in SMOKE_TESTS)]
+        self.assertEqual(_smoke_part(selected, "help"), [HELP_TEST])
+        parts = [_smoke_part(selected, part) for part in ("help", "a", "b")]
+        self.assertTrue(all(parts))
+        combined = [tid for part in parts for tid in part]
+        self.assertCountEqual(combined, selected)
+        self.assertEqual(len(combined), len(set(combined)))
+
     def test_wiring(self):
         wf = REPO / ".github" / "workflows"
         rel = (wf / "release.yml").read_text(encoding="utf-8")
@@ -297,7 +309,17 @@ class WorkflowWiringTest(unittest.TestCase):
         for name in ("verify-suite", "verify-gates", "full-suite", "full-suite-macos", "verify-windows",
                      "full-suite-windows"):
             self.assertEqual(jobs[name]["if"], "github.event_name == 'workflow_dispatch'", name)
-        self.assertEqual(jobs["pr-light"]["if"], "github.event_name != 'workflow_dispatch'")
+        light = jobs["pr-light"]
+        self.assertEqual(light["if"], "${{ !cancelled() && github.event_name != 'workflow_dispatch' }}")
+        self.assertCountEqual(light["needs"], ["pr-kernel", "pr-forge", "pr-rust", "pr-smoke"])
+        for name in light["needs"]:
+            self.assertEqual(jobs[name]["if"], "github.event_name != 'workflow_dispatch'")
+            self.assertIn('test "${{ needs.' + name + '.result }}" = success', light["steps"][0]["run"])
+        self.assertEqual(jobs["pr-rust"]["needs"], "pr-kernel")
+        smoke = jobs["pr-smoke"]
+        self.assertCountEqual(smoke["needs"], ["pr-kernel", "pr-forge"])
+        self.assertFalse(smoke["strategy"]["fail-fast"])
+        self.assertCountEqual(smoke["strategy"]["matrix"]["part"], ["help", "a", "b"])
         job = jobs["verify-suite"]
         self.assertEqual(job["timeout-minutes"], 45)
         # Issue #137: the Rust forge is mandatory, so there is one mode and no forge-selection variable.
@@ -316,6 +338,7 @@ class WorkflowWiringTest(unittest.TestCase):
                     self.assertEqual(step["env"], {"PYTHONDONTWRITEBYTECODE": "1"})
                     yield step.get("if"), line.split("tests/run_tests.py ")[1]
 
+        self.assertEqual(list(suites(smoke)), [(None, '--smoke --smoke-part ${{ matrix.part }} | tee "$out"')])
         fast = '--fast | tee "$out"'
         self.assertCountEqual(suites(job), [(None, fast)])
         linux = jobs["full-suite"]

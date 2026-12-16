@@ -1,11 +1,11 @@
 name: CI
 
 # Two tiers (docs/ci.en.md):
-#   * pull_request and push to main: light, fast checks only (pr-light, verify-lean, and verify-tcb; on a PR
+#   * pull_request and push to main: light, fast checks only (pr-*, verify-lean, and verify-tcb; on a PR
 #     verify-tcb runs only when the PR touches xiryu-kernel/, xiryu-proof/ or .github/workflows/; fail-safe: if
 #     the path filter fails, it runs).
 #   * workflow_dispatch (Actions → CI → Run workflow), started at QA time: the complete verification set
-#     (every job below except pr-light and the PR path filter), including the macOS full suite.
+#     (every job below except the pr-* jobs and the PR path filter), including the macOS full suite.
 #     Integration-only failures surface at QA, not on each merge.
 # No scheduled (cron) trigger, by policy.
 on:
@@ -60,10 +60,8 @@ jobs:
           fi
           echo "tcb=$tcb" | tee -a "$GITHUB_OUTPUT"
 
-  pr-light:
-    name: PR Light (Rust tests, Linux build, Python smoke)
-    # PRs and pushes to main. The full Python suites, DSFL gates and Windows run only at QA (workflow_dispatch),
-    # which runs the complete set instead of this job.
+  pr-kernel:
+    name: Build release kernels
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -79,31 +77,145 @@ jobs:
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            xiryu-kernel/target
-            xiryu-forge-rs/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
-
-      - name: Install CaDiCaL
-        run: sudo apt-get update && sudo apt-get install -y cadical
-
-      - name: Build and test Rust kernels and xiryu-forge (Linux release build)
+      - name: Check Rust dependency constraints
         run: |
           set -euo pipefail
           cargo metadata --manifest-path xiryu-kernel/Cargo.toml --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); k=next(p for p in m["packages"] if p["name"]=="xiryu-kernel"); assert k["dependencies"]==[], k["dependencies"]'
           cargo metadata --manifest-path xiryu-forge-rs/Cargo.toml --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); ws=set(m["workspace_members"]); pkgs={p["name"]: p for p in m["packages"] if p["id"] in ws}; ext=[p["name"] for p in m["packages"] if p["id"] not in ws]; assert not ext, f"unexpected external crates: {ext}"; assert {d["name"] for d in pkgs["xiryu-decl-xry"]["dependencies"]} == {"xiryu-decl-ir"}; assert {d["name"] for d in pkgs["xiryu-decl-semantics"]["dependencies"]} == {"xiryu-decl-ir"}'
-          cd xiryu-kernel
-          XIRYU_REQUIRE_CADICAL=1 cargo test
-          cargo build --release
-          cd ../xiryu-forge-rs
-          cargo test --workspace
-          cargo build --release
+
+      - name: Cache xiryu-kernel release build
+        uses: actions/cache@v4
+        with:
+          path: xiryu-kernel/target/release
+          key: ${{ runner.os }}-pr-xiryu-kernel-release-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**') }}
+
+      - name: Build release kernels
+        working-directory: xiryu-kernel
+        run: cargo build --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pr-kernel
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            xiryu-kernel/target/release/xiryu-kernel
+            xiryu-kernel/target/release/xiryu-tt
+
+  pr-forge:
+    name: Build release Forge and CLI
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache xiryu-forge-rs release build
+        uses: actions/cache@v4
+        with:
+          path: xiryu-forge-rs/target/release
+          key: ${{ runner.os }}-pr-xiryu-forge-rs-release-${{ hashFiles('xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+
+      - name: Build release Forge and CLI
+        working-directory: xiryu-forge-rs
+        run: cargo build --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pr-forge
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            xiryu-forge-rs/target/release/xiryu
+            xiryu-forge-rs/target/release/xiryu-forge
+
+  pr-rust:
+    name: Rust tests
+    if: github.event_name != 'workflow_dispatch'
+    needs: pr-kernel
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install CaDiCaL
+        run: sudo apt-get update && sudo apt-get install -y cadical
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: pr-kernel
+          path: xiryu-kernel/target/release
+
+      - run: chmod +x xiryu-kernel/target/release/xiryu*
+
+      - name: Cache xiryu-kernel debug build
+        uses: actions/cache@v4
+        with:
+          path: xiryu-kernel/target/debug
+          key: ${{ runner.os }}-pr-xiryu-kernel-debug-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**') }}
+
+      - name: Cache xiryu-forge-rs debug build
+        uses: actions/cache@v4
+        with:
+          path: xiryu-forge-rs/target/debug
+          key: ${{ runner.os }}-pr-xiryu-forge-rs-debug-${{ hashFiles('xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**', 'xiryu-forge-rs/tests/**') }}
+
+      - name: Test Rust kernels
+        working-directory: xiryu-kernel
+        run: XIRYU_REQUIRE_CADICAL=1 cargo test
+
+      - name: Test Forge workspace
+        working-directory: xiryu-forge-rs
+        run: cargo test --workspace
+
+  pr-smoke:
+    name: Python smoke (${{ matrix.part }})
+    if: github.event_name != 'workflow_dispatch'
+    needs: [pr-kernel, pr-forge]
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [help, a, b]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install CaDiCaL
+        run: sudo apt-get update && sudo apt-get install -y cadical
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: pr-kernel
+          path: xiryu-kernel/target/release
+
+      - run: chmod +x xiryu-kernel/target/release/xiryu*
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: pr-forge
+          path: xiryu-forge-rs/target/release
+
+      - run: chmod +x xiryu-forge-rs/target/release/xiryu*
 
       - name: Verify solver and native binaries
         run: |
@@ -120,8 +232,22 @@ jobs:
         run: |
           set -euo pipefail
           out="$(mktemp)"
-          python3 tests/run_tests.py --smoke | tee "$out"
+          python3 tests/run_tests.py --smoke --smoke-part ${{ matrix.part }} | tee "$out"
           grep -Fq "skipped=0" "$out"
+
+  pr-light:
+    name: PR Light (Rust tests, Linux build, Python smoke)
+    needs: [pr-kernel, pr-forge, pr-rust, pr-smoke]
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all light checks to pass
+        run: |
+          test "${{ needs.pr-kernel.result }}" = success
+          test "${{ needs.pr-forge.result }}" = success
+          test "${{ needs.pr-rust.result }}" = success
+          test "${{ needs.pr-smoke.result }}" = success
 
   verify-tcb:
     name: TCB extras (xiryu-tt vs Lean differential test)
@@ -169,7 +295,7 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      # `XIRYU_REQUIRE_CADICAL=1 cargo test` for the kernels runs in pr-light on every PR and main push, and in
+      # `XIRYU_REQUIRE_CADICAL=1 cargo test` for the kernels runs in pr-rust on every PR and main push, and in
       # verify-suite (rust) at QA, so this job only builds the release xiryu-tt it compares.
       - name: Build release xiryu-tt
         working-directory: xiryu-kernel
