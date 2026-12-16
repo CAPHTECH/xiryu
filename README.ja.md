@@ -406,8 +406,7 @@ GitHub Actions CI は段階に分かれています（ジョブ・手元で実�
   * Apple Silicon 搭載 Mac では `full-suite-macos` の3ジョブを並列実行できます。
     それぞれ、DSL テストとフルゲート、`--fast` と差分テスト、翻訳検証と Rust テストを担当します。
   * Lean の証明、`xiryu-tt` の差分テスト、ネイティブ Windows の検査（`verify-windows` と `full-suite-windows`）も実行します。
-* **`main` への push ごと**に `.github/workflows/release.yml` の 4 プラットフォームのリリースビルドとアーカイブ検査も実行します（ビルドのみ。公開には `v*` タグが必要）。
-* プルリクエストのブランチでのリリースビルドは、手動で起動したとき（**Actions → Release → Run workflow**、タグは空のまま。4 つのビルドを実行し、何も公開しません）だけ実行します。
+* **リリース前の検証**では、**Actions → Release → Run workflow** で対象のブランチを選び、タグ欄を空にして実行します。4 環境のアーカイブをビルドして検査し、公開はしません。プルリクエストや `main` への push では起動しません。
 
 ---
 
@@ -507,7 +506,7 @@ python3 tests/differential/calibrate.py --count 2000 --seed 3
 
 ## 配布チャネル（mise レジストリ / aqua / pre-commit）
 
-* **リリースアーカイブ**: `.github/workflows/release.yml` が `packaging/package_release.py` でプラットフォームごとのアーカイブを作り、`packaging/build_cadical.sh` で固定リビジョンの CaDiCaL を静的ビルドし、要素の集合が厳密に一致することを検査し、展開したアーカイブを同梱ソルバだけで動かすスモークテスト（同梱ソルバを消した故障注入を含む）と Linux 版の Alpine / Ubuntu 16.04 コンテナでの実行を行ってから、`SHA256SUMS.txt` とともに公開します。`main` への push ごとに、公開せずに同じビルドと検査を実行します。プルリクエストでは実行しないため、マージ前にパッケージングの変更を確かめるには、そのブランチで **Actions → Release → Run workflow** をタグを空のまま起動します（[docs/ci.en.md](docs/ci.en.md)）。
+* **リリースアーカイブ**: `.github/workflows/release.yml` が `packaging/package_release.py` でプラットフォームごとのアーカイブを作り、`packaging/build_cadical.sh` で固定リビジョンの CaDiCaL を静的ビルドし、要素の集合が厳密に一致することを検査し、展開したアーカイブを同梱ソルバだけで動かすスモークテスト（同梱ソルバを消した故障注入を含む）と Linux 版の Alpine / Ubuntu 16.04 コンテナでの実行を行ってから、`SHA256SUMS.txt` とともに公開します。`v*` タグを push するか、タグを指定して手動実行すると、ビルドから公開まで行います（[docs/ci.en.md](docs/ci.en.md)）。
 * **`mise use github:CAPHTECH/xiryu`** はこのアーカイブでそのまま動きます（mise は OS / アーキテクチャ名でアセットを選びます）。
 * **`mise use xiryu` / aqua**: `packaging/aqua/registry.yaml` が [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) に提出するパッケージ定義です（`pkgs/CAPHTECH/xiryu/registry.yaml` として、リリース版を書いた `pkg.yaml` と一緒に提出）。取り込まれたあと [jdx/mise](https://github.com/jdx/mise) の `registry.toml` に `xiryu`（`backends = ["aqua:CAPHTECH/xiryu", "github:CAPHTECH/xiryu"]`）を追加する PR を出すと、短縮名 `mise use xiryu` が使えます。両方の申請状況は[リリースチェックリスト](docs/release-checklist.md)に記載しています。
 * **pre-commit**: リポジトリに `.pre-commit-hooks.yaml`（フック `xiryu-check`: ステージされた `.xry` に `xiryu check`。`language: system` のため mise などで `xiryu` を `PATH` に置く必要があります）を同梱しています。

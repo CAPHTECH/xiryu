@@ -419,7 +419,9 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertIn("build_cadical.sh windows", text)
         self.assertIn("sha256sum xiryu-*.tar.gz xiryu-*.zip > SHA256SUMS.txt", text)
         self.assertNotIn("xiryu-kernels-", text, "legacy split archives must no longer be produced")
-        # Pushes to main only build and verify (docs/ci.en.md); publishing needs a tag push or a dispatch with a tag.
+        # Check the trigger even without PyYAML. A push without a tag must never start this matrix.
+        self.assertIn('\non:\n  push:\n    tags:\n      - "v*"\n  workflow_dispatch:', text)
+        self.assertNotIn("pull_request", text)
         self.assertIn(
             "if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))"
             " || (github.event_name == 'workflow_dispatch' && (inputs.tag != '' || github.ref_type == 'tag'))",
@@ -430,6 +432,9 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         except ImportError:
             return
         doc = yaml.safe_load(text)
+        triggers = doc.get("on", doc.get(True))  # YAML 1.1 treats "on" as a boolean.
+        self.assertEqual(set(triggers), {"push", "workflow_dispatch"})
+        self.assertEqual(triggers["push"], {"tags": ["v*"]})
         self.assertEqual({j for j in doc["jobs"]}, {"build", "release"})
         names = [s.get("name", "") for s in doc["jobs"]["build"]["steps"]]
         self.assertLess(names.index("Package single release archive"),

@@ -1,13 +1,9 @@
 name: Release
 
-# docs/ci.en.md: the 4-platform build + archive smoke tests run on every push to main (build only, no
-# publishing), on `v*` tags (build + publish) and on workflow_dispatch (publish only with a tag). Pull requests do
-# not run this workflow; to check a packaging change before merge, run it by hand on the branch (Actions → Release
-# → Run workflow, tag empty): the builds run and nothing is published. No scheduled trigger.
+# Run the four archive checks manually on a branch before tagging (docs/ci.en.md).
+# A v* tag push or a dispatch with a tag also publishes the verified archives.
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -20,12 +16,6 @@ on:
 
 permissions:
   contents: read
-
-# Only main pushes share a group, so a newer main push cancels the older build (batched verification); tag pushes
-# and dispatches get a group of their own (run_id) and are never cancelled by this.
-concurrency:
-  group: release-${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main' || github.run_id }}
-  cancel-in-progress: true
 
 jobs:
   build:
@@ -52,8 +42,7 @@ jobs:
       - name: Checkout tag (or the pushed / dispatched commit)
         uses: actions/checkout@v4
         with:
-          # tag input → that tag; tag push / dispatch on a tag → github.ref (as before); otherwise the exact
-          # commit of the run (a main push must not pick up a later main tip).
+          # A branch dispatch without a tag builds the exact commit selected for the run.
           ref: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref) || github.sha }}
 
       - name: Set up Python 3.12
@@ -207,8 +196,7 @@ jobs:
   release:
     name: Publish GitHub Release Assets
     needs: build
-    # Tag pushes and dispatches with a tag (input or tag ref) publish, as before. Main pushes and dispatches on a
-    # branch without a tag only build.
+    # A branch dispatch without a tag only builds and verifies the archives.
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && (inputs.tag != '' || github.ref_type == 'tag'))
     runs-on: ubuntu-latest
     permissions:

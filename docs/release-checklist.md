@@ -131,11 +131,10 @@ Re-check at release time:
 
 ### 1.3 Dry run before tagging
 
-`release.yml` does not run on pull requests ([docs/ci.en.md](ci.en.md)). It runs all four builds and their
-checks on every push to `main`, and by hand (**Actions → Release → Run workflow**, tag left empty) on any
-branch, e.g. a PR branch that touches `.github/workflows/release.yml` or `packaging/**`. In both cases the
-`release` job (it runs only for a `v*` tag push or a dispatch with a tag) does not publish anything. Before
-tagging, confirm that the Release run for `main`'s head is green for all four platforms.
+Pull requests and branch pushes do not trigger `release.yml` ([docs/ci.en.md](ci.en.md)).
+Before tagging, open **Actions → Release → Run workflow**, select `main` and leave the tag field empty.
+Confirm that all four builds and archive checks passed for the commit you intend to tag.
+This dry run does not publish anything. A manual run on a tag or with a tag input publishes the archives.
 
 ## 2. First release: what to verify per platform
 
@@ -408,7 +407,7 @@ strip the macOS `cadical`, because stripping would invalidate that ad-hoc signat
 (Alternative to the API key: `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` with `notarytool
 --apple-id/--password/--team-id`.) A temporary keychain password can be generated in the job
 and does not need to be a secret. [R] Put the secrets in a protected GitHub environment
-used only by tag builds. Untagged builds (pushes to `main`, dispatches without a tag) must not see them,
+used only by tag builds. Untagged builds (branch dispatches without a tag) must not see them,
 and they must keep working unsigned.
 
 ### 5.2 Steps (to add to `release.yml`, macOS matrix entry only; not implemented)

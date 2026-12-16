@@ -45,8 +45,7 @@ limits. Run `python3 tests/test_tcb_budget.py` for a local report. Changes to `T
 
 Neither pull requests nor pushes to `main` run: the full `--fast` suite, the DSFL gate and translation
 validation tests (`test_domain_dsl`, `test_domain_tv`), the 11 DSFL domain gates, any Windows job, or the full
-suites. Pull requests also do not run the 4-platform release build (`release.yml`); a push to `main` does (build
-only, no publishing).
+suites. Neither event starts the four-platform release build (`release.yml`).
 
 ## QA (`workflow_dispatch`)
 
@@ -90,17 +89,18 @@ previous single macOS job hit its 120-minute limit with 67 of 1,022 tests report
 `-j 1` (7 failures and 5 errors). The timeout cut off the final diagnostics. The Rust-required
 macOS selections now use `-v` to report failure and error details as each test finishes.
 
-`release.yml` (the 4-platform `Build` matrix with its archive checks) runs on every push to `main`; publishing
-still happens only for a `v*` tag push or a dispatch with a tag. To check a packaging change before merge, start
-**Actions → Release → Run workflow** on the branch with the tag left empty: the four builds run and nothing is
-published.
+## Pre-release verification
+
+Run **Actions → Release → Run workflow** on the candidate branch with the tag field empty.
+This builds and checks all four archives without publishing. A `v*` tag push or a manual run with a tag
+builds, checks and publishes the archives. The QA workflow and the Release workflow run independently.
 
 ### Consequences
 
 * Failures that only the QA tier can see (Windows, macOS, live DSFL gates, the slow Python tests) show up only at
   QA, possibly several merges after the change that caused them.
-* A newer run of the same event and ref cancels the older one (`concurrency` with `cancel-in-progress`, in both
-  workflows). A green run covers the state of its commit, not each commit in between.
+* In `ci.yml`, a newer run of the same event and ref cancels the older one. A green run covers its commit.
+  Manual Release runs and tag builds run independently.
 
 ## Red `main`
 
