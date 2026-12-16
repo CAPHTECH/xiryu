@@ -611,3 +611,19 @@ fn cadical_selection_with_unset_or_empty_path() {
     // the default is shutil.which's: os.confstr("CS_PATH") (= os.defpath) on Linux and macOS
     assert_eq!(DEFAULT_PATH, "/bin:/usr/bin");
 }
+
+#[test]
+fn trailing_syntax_error_overrides_verification() {
+    for (cnf, prefix) in [("0\n", ""), ("1 0\n-1 0\n", "0"), (XOR4, "0")] {
+        let o = kernel(cnf, &format!("{prefix}\r\nc comment\n2 0 1\n"));
+        assert_input_error(&o, "Line 3: token after terminating 0: 1");
+    }
+    assert_rejected(&kernel(XOR4, "c comment\n\nd 30 0\n-7 0\n"), "Step 2 failed RUP check: [-7]");
+}
+
+#[test]
+fn late_header_preserves_proof_wide_variable_bound() {
+    let cnf = "2 0\n-2 0\np cnf 1 2\n";
+    assert_rejected(&kernel(cnf, "0\n"), "Step 1 failed RUP check");
+    assert_verified(&kernel(cnf, "0\nd 2 0\n"));
+}

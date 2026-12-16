@@ -4,6 +4,52 @@ Scope: `xiryu-proof/XiryuSoundness.lean` (Lean) against `xiryu-kernel/src/main.r
 commit `6d4c9d7`). Labels: **[R]** = my inference (with the condition under which it would be wrong);
 **[U]** = not verified. Everything else was observed (command + exit code given).
 
+## Watched clause selection and streamed proof input (#152)
+
+Earlier versions below use a full database sweep. The current Rust checker
+uses two watched positions to propose a sequence of clause IDs. It looks up
+each ID in the current database and reruns `is_rup` on those clauses with a
+cleared assignment. The proposal supplies no literal values to this check.
+Only the replay can accept a step. Even a mistaken choice of active clauses
+must pass the same check. Missing reasons can cause a rejection.
+
+* **Lean.** `watchedRup_sound` lifts the result of `rupCheck` on any sequence
+  of active clauses to `IsRUP` on the full database by induction on
+  `DerivesContra`. The sequence may contain repetitions. This does not
+  require an assumption that the scheduler found every replacement. The
+  reference executable `verifyImpl` still runs on the full database.
+* **Rust.** Each watch records both the position in the original clause and
+  the slot in the watch list. On removal the displaced entry's slot is
+  repaired, then any moved clause's IDs are updated. Unit clauses use list
+  zero. Searching for a new watch resumes after the old position and wraps
+  once. The two positions can have equal literal values. An early conflict
+  leaves unvisited entries in place. Clause order within a literal list
+  has no role in the acceptance test.
+* **Bounds.** Kani calls the production `is_rup` on slices, including two
+  consecutive checks sharing assignment storage. Fixed-size input arrays
+  with symbolic prefix lengths represent every clause within the original
+  bounds. The arbitrary-literal harness still admits zero and `i32::MIN`.
+  These harnesses exclude watch selection, dense numbering, the parser,
+  and the add/delete loop. The correspondence between Rust and Lean is
+  informal. Neither proof establishes completeness or termination.
+* **Tests.** The unit tests in `src/main.rs` compare the active database and
+  the results of selection plus replay with a full sweep over 80,000 seeded
+  operations. Separate truth-table tests check accepted RUP steps and the
+  end-to-end rejection of proofs for satisfiable inputs.
+* **Input compatibility.** A DIMACS header following literals can lower the
+  variable bound below an already parsed variable. Only then do we retain
+  parsed proof steps and use the proof-wide maximum and original scan order.
+  In the usual case memory depends on CNF text, variables introduced by
+  the CNF or additions, active clauses, retained capacities and the longest
+  line. A deletion cannot register new variables. After a verdict the
+  checker still scans the rest of the proof for syntax and read errors.
+
+See [benchmark and reproduction commands](../xiryu-kernel/BENCHMARK.md).
+With Kani 0.68.0 and CBMC 6.11.0, all four RUP harnesses passed sequentially
+and the non-vacuity cover was reached (1/1). To reproduce from the repo root,
+run `(cd xiryu-kernel && ulimit -v 25000000 && cargo kani --bin xiryu-kernel --output-format terse)`
+on Linux. This result covers the replay function at the bounds above.
+
 ## Status update: Rust kernel at merge commit `cf689c7`
 
 The Rust kernel was changed after this analysis. Line numbers in §2–§4 still refer to `6d4c9d7`.
