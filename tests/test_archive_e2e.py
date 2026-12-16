@@ -9,6 +9,7 @@ table or demo drifted are all reported.
 from __future__ import annotations
 
 import io
+import json
 import os
 import platform
 import shutil
@@ -275,11 +276,39 @@ class WorkflowWiringTest(unittest.TestCase):
         selected = [tid for tid in _discover_test_ids("test_*.py")
                     if any(tid == p or tid.startswith(p + ".") for p in SMOKE_TESTS)]
         self.assertEqual(_smoke_part(selected, "help"), [HELP_TEST])
-        parts = [_smoke_part(selected, part) for part in ("help", "a", "b")]
+        ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        smoke = ci.split("\n  pr-smoke:\n", 1)[1].split("\n  pr-light:\n", 1)[0]
+        # Read the actual matrix even when the optional PyYAML package is absent.
+        matrix, = [json.loads(line.removeprefix("      matrix: ")) for line in smoke.splitlines()
+                   if line.startswith("      matrix: ")]
+        self.assertEqual(set(matrix), {"include"})
+        self.assertCountEqual(matrix["include"], [
+            {"part": "help", "jobs": 1}, {"part": "a", "jobs": 4}, {"part": "b", "jobs": 4},
+        ])
+        self.assertIn("tests/run_tests.py --smoke --smoke-part ${{ matrix.part }} -j ${{ matrix.jobs }}", smoke)
+        parts = [_smoke_part(selected, row["part"]) for row in matrix["include"]]
         self.assertTrue(all(parts))
         combined = [tid for part in parts for tid in part]
         self.assertCountEqual(combined, selected)
         self.assertEqual(len(combined), len(set(combined)))
+
+    def test_lost_worker_result_fails_run(self):
+        import run_tests
+
+        def run_one(tid, *args, **kwargs):
+            if tid == "missing":
+                raise OSError("worker could not start")
+            return {"id": tid, "status": "ok", "tests_run": 1, "duration": 0.0}
+
+        with mock.patch.object(run_tests, "_discover_test_ids", return_value=["missing", "ok"]), \
+                mock.patch.object(run_tests, "_run_one_subprocess", side_effect=run_one), \
+                mock.patch("threading.excepthook") as hook, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            self.assertEqual(run_tests.main(["-j", "2"]), 1)
+        hook.assert_called_once()
+        self.assertIn("ok=1", stdout.getvalue())
+        self.assertIn("missing", stderr.getvalue())
 
     def test_wiring(self):
         wf = REPO / ".github" / "workflows"
@@ -319,9 +348,6 @@ class WorkflowWiringTest(unittest.TestCase):
         smoke = jobs["pr-smoke"]
         self.assertCountEqual(smoke["needs"], ["pr-kernel", "pr-forge"])
         self.assertFalse(smoke["strategy"]["fail-fast"])
-        self.assertCountEqual(smoke["strategy"]["matrix"]["include"], [
-            {"part": "help", "jobs": 1}, {"part": "a", "jobs": 4}, {"part": "b", "jobs": 4},
-        ])
         job = jobs["verify-suite"]
         self.assertEqual(job["timeout-minutes"], 45)
         # Issue #137: the Rust forge is mandatory, so there is one mode and no forge-selection variable.

@@ -604,7 +604,14 @@ def main(argv: list[str] | None = None) -> int:
         f"\n[run_tests] Ran {total_cases} tests ({len(results)} items) in {wall_s:.2f}s "
         f"[ok={passed}, skipped={skipped}, fail={len(failures)}, error={len(errors)}]"
     )
-    return 0 if (not failures and not errors and total_cases > 0) else 1
+    if failures or errors or total_cases == 0:
+        return 1
+    if len(results) != total_to_run:
+        missing = sorted(set(selected) - {r["id"] for r in results})
+        print(f"[run_tests] incomplete run: {len(results)}/{total_to_run} results, missing: {', '.join(missing)}",
+              file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

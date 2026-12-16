@@ -8,7 +8,7 @@ workflow**). Nothing runs on a schedule.
 
 | Job (`.github/workflows/ci.yml`) | What it runs |
 |---|---|
-| `pr-kernel`, `pr-forge` | Build the Linux release binaries in parallel and upload them for the other jobs. The kernel job checks both workspaces’ dependency constraints. |
+| `pr-kernel`, `pr-forge` | Build the Linux release binaries in parallel and upload them for the other jobs. The kernel job checks both workspaces’ dependency constraints and runs the smoke coverage and runner regression tests. |
 | `pr-rust` | After `pr-kernel`, run `XIRYU_REQUIRE_CADICAL=1 cargo test` in `xiryu-kernel` and `cargo test --workspace` in `xiryu-forge-rs` with the release kernels available. |
 | `pr-smoke` | After both builds, check binary protocols and version, then run three parts of the Python smoke suite. Each requires `skipped=0`. |
 | `pr-light` | Keep the existing PR Light check name and require success from both builds, Rust tests and every smoke part. |
@@ -29,6 +29,8 @@ suite at QA.
 Run `python3 tests/run_tests.py --smoke` for the entire subset. Add `--smoke-part help -j 1` to run the CLI
 help matrix with one worker so its subprocess pool can use all available CPUs. Parts `a` and `b` take
 alternating entries from the remaining sorted test IDs and use four workers each in CI (`-j 4`).
+Before the smoke jobs start, the kernel job checks the workflow matrix against all selected smoke IDs
+for omissions and duplicates. A run fails if a worker exits without reporting a selected item.
 The release and debug caches use separate exact keys for each workspace.
 
 The subset includes the TCB line-count budget in `tests/test_tcb_budget.py` (#55). The limits match the

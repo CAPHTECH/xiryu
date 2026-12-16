@@ -77,6 +77,11 @@ jobs:
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Check smoke coverage and runner failure handling
+        env:
+          PYTHONPATH: tests
+        run: python3 -B -m unittest test_archive_e2e.WorkflowWiringTest
+
       - name: Check Rust dependency constraints
         run: |
           set -euo pipefail
@@ -187,11 +192,8 @@ jobs:
     needs: [pr-kernel, pr-forge]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {part: help, jobs: 1}
-          - {part: a, jobs: 4}
-          - {part: b, jobs: 4}
+      # Keep the matrix in JSON syntax for the stdlib-only coverage check.
+      matrix: {"include": [{"part": "help", "jobs": 1}, {"part": "a", "jobs": 4}, {"part": "b", "jobs": 4}]}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
