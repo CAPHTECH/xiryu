@@ -526,32 +526,8 @@ fn write_stdout(s: &str) -> Result<(), ExitCode> {
     })
 }
 
-/// The `trace check` command as one unit that cannot end in a panic: a panic (a bug) is reported as
-/// `[xiryu] ERROR: internal error in trace check (...); no verdict`, exit 2, with nothing on stdout (the
-/// output is written only after the whole report is built). Only this command; the default panic exit of
-/// the other native commands is unchanged.
-fn guarded(run: impl FnOnce() -> ExitCode) -> ExitCode {
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
-    std::panic::set_hook(prev);
-    res.unwrap_or_else(|payload| {
-        let m = payload
-            .downcast_ref::<&str>()
-            .map(|s| (*s).to_owned())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "panic".to_owned());
-        diag(&format!("[xiryu] ERROR: internal error in trace check ({}); no verdict\n", one_line(&m)));
-        ExitCode::from(2)
-    })
-}
-
 /// `xiryu trace check ARGS` (`args`: the words after `check`).
 pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
-    guarded(|| run_trace_check(argv))
-}
-
-fn run_trace_check(argv: &[String]) -> ExitCode {
     let args = match parse_args(argv) {
         Parse::Run(a) => a,
         Parse::Help => {
@@ -673,14 +649,5 @@ mod tests {
             assert!(!is_stdin_target("/proc/12a/fd/0"));
             assert!(!is_stdin_target("x.json"));
         }
-    }
-
-    /// Codex review of #148: a panic in the command is exit 2 with no verdict, and the panic hook is restored.
-    #[test]
-    fn panic_is_exit_2() {
-        let code = guarded(|| panic!("boom {}", 1));
-        assert_eq!(code, ExitCode::from(2));
-        assert_eq!(guarded(|| panic!("static")), ExitCode::from(2));
-        assert_eq!(guarded(|| ExitCode::from(1)), ExitCode::from(1));
     }
 }

@@ -104,6 +104,27 @@ _DOMAIN_NEW_TOML = (
 )
 
 
+class NativePanicTest(unittest.TestCase):
+    def test_broken_output_is_exit_two_across_commands(self):
+        # A closed pipe makes Rust's println! panic. trace check handles the write error directly.
+        r, w = os.pipe()
+        os.close(r)
+        with os.fdopen(w, "wb") as broken:
+            for command in ("check", "meta", "forge", "prove", "refine", "structure", "domain",
+                            "domain init", "domain extract", "domain sql-extract", "domain new",
+                            "domain list", "domain check", "domain verify", "trace check"):
+                with self.subTest(command=command):
+                    proc = subprocess.run([str(_find_native_xiryu()), *command.split(), "--help"],
+                                          stdout=broken, stderr=subprocess.PIPE, timeout=30)
+                    self.assertEqual(proc.returncode, 2, proc.stderr)
+                    prefix = b"aborted" if command == "trace check" else b"internal error"
+                    self.assertRegex(proc.stderr, rb"^\[xiryu\] ERROR: " + prefix + rb" \(.+\); no verdict\n\Z")
+
+            proc = subprocess.run([str(_find_native_xiryu()), "check"], stdout=subprocess.PIPE,
+                                  stderr=broken, timeout=30)
+            self.assertEqual((proc.returncode, proc.stdout), (2, b""))
+
+
 class IncludeDepthTest(unittest.TestCase):
     def test_check_reads_past_trace_limit_without_overflow(self):
         # Keep the declaration at the leaf: skipping any include would invalidate the spec.
