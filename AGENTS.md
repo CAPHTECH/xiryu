@@ -22,7 +22,7 @@ The Rust implementation is canonical (Issue #137). `meta`, `forge`, `prove`, `re
 `tests/test_import_closure.py` fails on a `xiryu-forge/*.py` module that xiryu.py no longer reaches. The verifying
 commands of `xiryu.py` (`check` incl. `--json` and `--domain <Python DSFL>`,
 `domain check` / `verify` of a Python DSFL, `guard`) need the built `xiryu-forge` and fail closed (`[xiryu] ERROR`,
-exit 2) without it; there is no pure-Python mode. `trace refine` / `attest` and `conformance` do not use it; `trace check`
+exit 2) without it; there is no pure-Python mode. `trace refine` / `attest` and `conformance` require it to parse `.xry` (Issue #137 P7). `trace check`
 runs in the native binary (Issue #137 P4b) and xiryu.py no longer runs it. The native binary's output is pinned by the
 goldens in `tests/golden/` (a deliberate output change is recorded with `regen.py --update --reason`, see
 [tests/golden/README.md](tests/golden/README.md)).

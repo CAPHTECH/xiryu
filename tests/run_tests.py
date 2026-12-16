@@ -73,6 +73,8 @@ SMOKE_TESTS = (
     "test_forge_robustness",
     "test_native_extract",
     "test_golden.GoldenTest.test_extract",
+    "test_golden.GoldenTest.test_spec_ir",
+    "test_spec_ir",
     # Native formula size limits and memory cap (Issue #136)
     "test_native_property_limit",
 )

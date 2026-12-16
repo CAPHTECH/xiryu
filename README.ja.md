@@ -87,7 +87,7 @@ $ echo $?
 ### 必要な環境
 * 対応 OS: Linux（`x86_64` / `aarch64`）・macOS（Apple Silicon、`arm64`）・ネイティブ Windows（`x86_64-pc-windows-msvc` — コアの `.xry`・宣言的 `.toml` DSFL・`tt_bridge`・上限付きのライブ Python DSFL に対応）。Windows で `apt install cadical`・`install.sh`・`fork` 並列の Python DSFL ゲート・HMAC ゲートキャッシュが必要な場合は、引き続き **WSL2（Ubuntu / Debian）** を推奨します
 * Windows x86_64 向け v0.3.3〜v0.3.5 アーカイブの Rust 製実行ファイル 4 本には、Microsoft Visual C++ ランタイムの `VCRUNTIME140.dll` が必要です。
-* Python 3.11+（標準ライブラリのみ・`pip` 依存なし）: `python3 xiryu.py`、ネイティブバイナリがそこへ委譲するコマンド、テストスイートにだけ必要です。リリースアーカイブのネイティブバイナリは Python を必要としません。`python3 xiryu.py` が持つのは委譲されるコマンドだけです（Issue #137）。そのうち検証するコマンド（`check`（`--json`・`--domain` を含む）、`domain check` / `verify`、`guard`）は、Rust の `xiryu-forge` バイナリ（`xiryu-forge-rs/` でビルドしたもの、またはリリースアーカイブのもの）も必要とします。純 Python のフォールバックはありません。`trace refine` / `attest`、`conformance`、`domain list`、`--help` はフォージなしで動きます（`trace check` はネイティブ）。
+* Python 3.11+（標準ライブラリのみ・`pip` 依存なし）: `python3 xiryu.py`、ネイティブバイナリがそこへ委譲するコマンド、テストスイートにだけ必要です。リリースアーカイブのネイティブバイナリは Python を必要としません。`python3 xiryu.py` が持つのは委譲されるコマンドだけです（Issue #137）。そのうち検証するコマンド（`check`（`--json`・`--domain` を含む）、`domain check` / `verify`、`guard`）は、Rust の `xiryu-forge` バイナリ（`xiryu-forge-rs/` でビルドしたもの、またはリリースアーカイブのもの）も必要とします。純 Python のフォールバックはありません。`trace refine`、`trace attest`、`conformance` も `.xry` の解析にフォージを使います。`domain list` と `--help` はフォージなしで動きます（`trace check` はネイティブ）。
 * CaDiCaL SATソルバ — 単一リリースアーカイブ（`mise`・`install.sh --prebuilt`・`install.ps1`）には、固定リビジョンからビルドした `cadical`（MIT、`THIRD_PARTY_LICENSES` 参照）が `xiryu` と同じディレクトリに**同梱**されるため、別途の導入は不要です。それ以外の場合は macOS では `brew install cadical`、Debian/Ubuntu では `sudo apt install cadical`
   * xiryu はソルバを、まず環境変数 `XIRYU_CADICAL` から、次に実行中のネイティブ `xiryu` / `xiryu-forge` と同じディレクトリの `cadical`（`cadical.exe`。Python ランナーは解決済み `xiryu-kernel` と同じディレクトリ）から、最後に `PATH` 上の `cadical` から探します
     （例: `export XIRYU_CADICAL=/opt/cadical/bin/cadical`）。見つからない場合は1行のエラーを出して終了コード2で終了します。
@@ -146,7 +146,8 @@ cd xiryu-kernel && cargo build --release && cd ..
 
 ## ネイティブ `xiryu` と `python3 xiryu.py`
 
-正となる実装は Rust です（Issue #137）。`python3 xiryu.py`（Python 3.11+、標準ライブラリのみ）は **委譲** の行を実行する内部のホストです。`check` では .xry と宣言的 DSFL も扱え、JSON 出力にも対応しています。`meta`、`forge`、`prove`、`refine`、`structure`、`domain init` / `extract` / `sql-extract` / `new` と宣言的 DSFL の受け入れゲート（`domain check <宣言的 DSFL>`）はネイティブバイナリだけで動きます。その検証の中核は Rust の `xiryu-forge` ワーカーで、検証するコマンドはこれを必須とします（trace 系・`conformance` は純 Python とカーネルだけで動き、フォージを使いません。「必要な環境」を参照）。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行ではネイティブバイナリが基準です。その終了コードと出力は `tests/golden/` のゴールデン（`tests/test_golden.py` が検査。[tests/golden/README.md](tests/golden/README.md) を参照）とネイティブ専用のテストで固定しています。`python3 xiryu.py` はゴールデンを記録した時点（Phase 1a）でそのコーパスについて同じ終了コードを返しましたが、現在も JSON を含む一部の `check` の出力を両 CLI で比較しています。委譲の行は `xiryu.py` そのものです。
+正となる実装は Rust です（Issue #137）。`python3 xiryu.py`（Python 3.11+、標準ライブラリのみ）は **委譲** の行を実行する内部のホストです。`check` では .xry と宣言的 DSFL も扱え、JSON 出力にも対応しています。`meta`、`forge`、`prove`、`refine`、`structure`、`domain init` / `extract` / `sql-extract` / `new` と宣言的 DSFL の受け入れゲート（`domain check <宣言的 DSFL>`）はネイティブバイナリだけで動きます。その検証の中核は Rust の `xiryu-forge` ワーカーで、検証するコマンドはこれを必須とします。
+`trace refine`、`trace attest`、`conformance` は、ワーカーが include を展開して仕様を解析し、Python がその結果（`xiryu-spec-ir/v1`）を使ってトレースの検査や契約の書き出しを行います。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行ではネイティブバイナリが基準です。その終了コードと出力は `tests/golden/` のゴールデン（`tests/test_golden.py` が検査。[tests/golden/README.md](tests/golden/README.md) を参照）とネイティブ専用のテストで固定しています。`python3 xiryu.py` はゴールデンを記録した時点（Phase 1a）でそのコーパスについて同じ終了コードを返しましたが、現在も JSON を含む一部の `check` の出力を両 CLI で比較しています。委譲の行は `xiryu.py` そのものです。
 
 <!-- cli-coverage:begin -->
 | コマンド | ネイティブ `xiryu` | 補足 |
@@ -160,9 +161,9 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `refine` | ネイティブ | `.xry` と宣言的 DSFL。ランキング関数・デッドロック・活性の検査を含む |
 | `structure` | ネイティブ | `.xry` と宣言的 DSFL。Python DSFL は終了コード 2: `check --domain NAME --emit-xry` の `.xry` を監査 |
 | `trace check` | ネイティブ | トレース照合（Issue #13）。Issue #137 P4b からネイティブ。`--help` と使い方の誤り（`trace check --bogus`）もネイティブ。`trace check` または `trace -- check` で始まらない `trace` の行（`xiryu trace --help`、サブコマンドの欠落・不明、その前のオプション）は引き続き `xiryu.py` 経由 |
-| `trace refine` | 委譲 | 純 Python のトレース詳細化 |
-| `trace attest` | 委譲 | 純 Python の `#: src:` × LCOV によるソース実行証跡ゲート（Issue #29 Phase 2） |
-| `conformance` | 委譲 | 純 Python の stdio 適合ドライバとアクション契約の書き出し（Issue #29 Phase 4） |
+| `trace refine` | 委譲 | Rust で仕様を解析し、Python で行うトレース詳細化 |
+| `trace attest` | 委譲 | Rust で仕様を解析し、Python で行う `#: src:` × LCOV によるソース実行証跡ゲート（Issue #29 Phase 2） |
+| `conformance` | 委譲 | Rust で仕様を解析し、Python で行う stdio 適合ドライバとアクション契約の書き出し（Issue #29 Phase 4） |
 | `guard` | ネイティブ | 組み込み・カスタムの `config_policy` パック（Compose、Kubernetes、Terraform）。JSON、SARIF、免除に対応。[guard](docs/guard.en.md) を参照。 |
 | `guard <SQL pack>` | 委譲 | `postgres`、`mysql` と `sql_migration` のカスタムパックは Python DSFL とその受け入れゲートを使用。 |
 | `domain list` | ネイティブ | 組み込みテンプレートと宣言的 `domains/*/domain.toml` |

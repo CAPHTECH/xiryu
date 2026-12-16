@@ -43,6 +43,7 @@ import bmc_compiler as bc
 import domain_engine
 import domain_tv
 import runner
+import rust_bridge
 import trace_check
 import trace_refine as tr
 
@@ -438,7 +439,7 @@ def _classify_pairs(model: _Model, pairs: list[list[str]], states: list[dict[str
 
 # ------------------------------------------------------------------ inputs
 def _read_roles(spec: bc.Spec, spec_text: str, base_dir: Path | None, source_name: str | None) -> dict[str, str]:
-    anns = annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
+    anns = annotation_reader._read_validated_xry_annotations(spec, spec_text, base_dir, source_name)
     roles: dict[str, str] = {}
     for a in spec.actions:
         ann = anns.by_action.get(a.name)
@@ -455,13 +456,7 @@ def _read_roles(spec: bc.Spec, spec_text: str, base_dir: Path | None, source_nam
 
 def _parse_spec(spec_text: str, base_dir: Path | None, source_name: str | None) -> bc.Spec:
     """Parse the `.xry` spec (maps and indexed actions included, Issue #119)."""
-    try:
-        resolved = bc.resolve_includes(spec_text, base_dir=base_dir, source_name=source_name)
-        return bc.parse_resolved(resolved)
-    except bc.XrySpecError:
-        raise
-    except (ValueError, IndexError, KeyError) as e:
-        raise bc.XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
+    return rust_bridge.parse_spec_rust(spec_text, base_dir, source_name)
 
 
 def _load(spec_arg: str) -> tuple[str, bc.Spec, Path | None, str | None]:

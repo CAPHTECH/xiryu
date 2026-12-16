@@ -805,6 +805,18 @@ class MandatoryForgeTest(ErrorAssertions):
                     p = run(argv, env=env)
                     self.assert_error(p, "XIRYU_FORGE points to missing or non-executable binary")
                     self.assertNotIn("[xiryu] Result:", p.stdout)
+            trace = EXAMPLES / "trace_refine"
+            attest = EXAMPLES / "source_attest"
+            for argv in (
+                ["trace", "refine", trace / "approval.xry", trace / "obs.toml", trace / "good.json"],
+                ["trace", "attest", attest / "order.xry", attest / "obs.toml", attest / "trace.json",
+                 "--src-root", attest, "--lcov", attest / "real.lcov"],
+                ["conformance", EXAMPLES / "conformance/booking.xry", "--export-contracts", "-"],
+            ):
+                with self.subTest(argv=argv[:2]):
+                    p = run(argv, env=env)
+                    self.assert_error(p, "XIRYU_FORGE points to missing or non-executable binary")
+                    self.assertEqual(p.stdout, "")
             # The Python DSFL gate preflights the forge like the kernel: without it every case's pipeline would
             # answer ERROR, which the gate scores as a verdict mismatch (`[domain] FAIL`, exit 1).
             p = run(["domain", "check", "approval_flow"], env=env)

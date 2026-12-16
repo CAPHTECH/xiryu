@@ -107,7 +107,7 @@ exit codes.
 ### Requirements
 * OS: Linux (`x86_64` / `aarch64`), macOS on Apple Silicon (`arm64`), or native Windows (`x86_64-pc-windows-msvc` — core `.xry`, declarative `.toml` DSFLs, `tt_bridge`, and bounded live Python DSFLs supported; on Windows, **WSL2 (Ubuntu/Debian)** remains recommended if you need `apt install cadical`, `install.sh`, `fork`-parallel Python DSFL gates, or HMAC gate caching)
 * On Windows, the four Rust executables in the v0.3.3 to v0.3.5 x86_64 archives require `VCRUNTIME140.dll` (Microsoft Visual C++ runtime).
-* Python 3.11+ (standard library only; no `pip` dependencies): only for `python3 xiryu.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python. `python3 xiryu.py` hosts only the delegated commands (Issue #137). Those that verify (`check` incl. `--json` and `--domain`, `domain check` / `verify`, `guard`) also need the Rust `xiryu-forge` binary (built in `xiryu-forge-rs/`, or the one in the release archive): there is no pure-Python fallback. `trace refine` / `attest`, `conformance`, `domain list` and `--help` run without it (`trace check` is native).
+* Python 3.11+ (standard library only; no `pip` dependencies): only for `python3 xiryu.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python. `python3 xiryu.py` hosts only the delegated commands (Issue #137). Those that verify (`check` incl. `--json` and `--domain`, `domain check` / `verify`, `guard`) also need the Rust `xiryu-forge` binary (built in `xiryu-forge-rs/`, or the one in the release archive): there is no pure-Python fallback. `trace refine`, `trace attest` and `conformance` use the forge to parse `.xry` specs. `domain list` and `--help` run without it (`trace check` is native).
 * CaDiCaL SAT solver — **bundled** in the single release archive (`mise`, `install.sh --prebuilt`, `install.ps1`): `cadical` (pinned revision, MIT, see `THIRD_PARTY_LICENSES`) ships next to `xiryu`, so nothing else to install. Otherwise: `brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows
   * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` (`cadical.exe`) in the same directory as the running native `xiryu` / `xiryu-forge` binary (the Python runner: next to the resolved `xiryu-kernel`), then for `cadical` on `PATH`
     (e.g. `export XIRYU_CADICAL=/opt/cadical/bin/cadical`). If it is not found, xiryu prints a one-line error and exits with code 2.
@@ -193,8 +193,9 @@ The Rust implementation is canonical (Issue #137). `python3 xiryu.py` (Python 3.
 host of the **delegated** rows. Its `check` command also accepts core and declarative specs, including JSON output.
 Only the native binary runs `meta`, `forge`, `prove`, `refine`, `structure`, `domain init` / `extract` /
 `sql-extract` / `new` and the declarative gate (`domain check <declarative DSFL>`). The Python CLI’s
-verification core is the Rust `xiryu-forge` worker, which the verifying commands require (the trace / conformance commands
-are pure Python plus the kernels and run without it; see Requirements).
+verification core is the Rust `xiryu-forge` worker, which the verifying commands require.
+For `trace refine`, `trace attest` and `conformance`, the worker resolves includes and parses the spec.
+Python consumes the resulting `xiryu-spec-ir/v1` data for replay, attestation and contract export.
 The native `xiryu` binary (Rust) runs the **native** rows itself and re-runs the **delegated** rows as `python3 xiryu.py <same arguments>`, passing
 stdout, stderr and the exit code through unchanged (on Unix, a child killed by signal N gives `128 + N`). It finds the checkout
 through `XIRYU_HOME` (set by the `install.sh` wrapper) or a directory above the binary that contains `xiryu.py`, and
@@ -218,9 +219,9 @@ tests. `python3 xiryu.py` gave the same exit codes on the golden corpus when it 
 | `refine` | native | `.xry` and declarative DSFLs, including ranking, deadlock freedom and liveness |
 | `structure` | native | `.xry` and declarative DSFLs. A Python DSFL exits 2: audit the `.xry` of `check --domain NAME --emit-xry` |
 | `trace check` | native | trace conformance (Issue #13), native since Issue #137 P4b, including its `--help` and usage errors (`trace check --bogus`); every other `trace` line, i.e. one that does not start `trace check` or `trace -- check` (`xiryu trace --help`, a missing or unknown subcommand, an option before it), still goes through `xiryu.py` |
-| `trace refine` | delegated | pure-Python trace refinement |
-| `trace attest` | delegated | pure-Python `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
-| `conformance` | delegated | pure-Python stdio conformance driver and action-contract export (Issue #29 Phase 4) |
+| `trace refine` | delegated | Python (Rust spec parser) trace refinement |
+| `trace attest` | delegated | Python (Rust spec parser) `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
+| `conformance` | delegated | Python (Rust spec parser) stdio conformance driver and action-contract export (Issue #29 Phase 4) |
 | `guard` | native | Built-in and custom `config_policy` packs (Compose, Kubernetes, Terraform), including JSON, SARIF and waivers. See [guard](docs/guard.en.md). |
 | `guard <SQL pack>` | delegated | `postgres`, `mysql` and custom `sql_migration` packs use the Python DSFL and its acceptance gate. |
 | `domain list` | native | built-in templates and declarative `domains/*/domain.toml` |

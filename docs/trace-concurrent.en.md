@@ -8,7 +8,7 @@ python3 xiryu.py trace refine --concurrent --jsonl --emit-certificate certs/ SPE
 
 This is Phase 3 of issue #29. [Serial `trace refine`](trace-refinement.en.md) needs one snapshot per step in one order. When an implementation serves requests concurrently, a log only shows overlapping operation intervals, and a full snapshot cannot be taken while requests are in flight. `--concurrent` checks such a history for **linearizability** against the `.xry` spec: is there one serial order of the operations that respects real time and that the spec explains?
 
-**Assurance.** A pass is `CONFORMS (linearized)`: the observed histories are linearizable. It is not a proof: other runs and other interleavings are not covered, and the spec's own properties must be proved with `check` (refinement transitivity, as for serial traces). The checker is pure Python; CaDiCaL and `xiryu-kernel` run only for `--emit-certificate`.
+**Assurance.** A pass is `CONFORMS (linearized)`: the observed histories are linearizable. It is not a proof: other runs and other interleavings are not covered, and the spec's own properties must be proved with `check` (refinement transitivity, as for serial traces). The Rust `xiryu-forge` worker parses the spec and Python checks the trace. CaDiCaL and `xiryu-kernel` run only for `--emit-certificate`.
 
 ## History input
 

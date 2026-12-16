@@ -27,6 +27,7 @@ import annotation_reader
 import bmc_compiler as bc
 import domain_tv
 import runner
+import rust_bridge
 import trace_check
 
 SCHEMA_VERSION = "xiryu-trace-refine/v1"
@@ -2237,13 +2238,7 @@ def _load_spec(spec_text: str, base_dir: Path | None, source_name: str | None,
                command: str | None = None) -> bc.Spec:
     """`command`: a caller that does not handle `map` / `set` yet (Issue #119) names itself here and
     such a spec is refused (exit 2).  Serial `trace refine` and `trace attest` pass None."""
-    try:
-        resolved = bc.resolve_includes(spec_text, base_dir=base_dir, source_name=source_name)
-        spec = bc.parse_resolved(resolved)
-    except bc.XrySpecError:
-        raise
-    except (ValueError, IndexError, KeyError) as e:
-        raise bc.XrySpecError(f"malformed spec ({type(e).__name__}: {e})") from e
+    spec = rust_bridge.parse_spec_rust(spec_text, base_dir, source_name)
     if command is not None:
         bc.reject_maps(spec, command)
     return spec
@@ -2260,7 +2255,7 @@ def _load_declarative_input(spec_path: Path, domain: str) -> tuple[bc.Spec, Any]
     base_dir, _ = runner.include_base(spec_path)
     decl_spec = dd.parse_declarative_spec(schema, text, base_dir=base_dir, source_name=str(spec_path))
     xry_text = dd.emit_xry(decl_spec)
-    parsed_xry = bc.parse_spec(xry_text, source_name=str(spec_path))
+    parsed_xry = rust_bridge.parse_spec_rust(xry_text, source_name=str(spec_path))
     sem_obj = dd.build_semantics(decl_spec)
     sem_b = domain_tv.parse_semantics(sem_obj)
     tv = domain_tv.validate_translation(sem_b, parsed_xry)
@@ -2333,7 +2328,7 @@ def check_traces(
     else:
         spec = _load_spec(spec_text, base_dir, source_name)
         # Same fail-closed `#:` annotation validation as `trace check` (malformed annotations exit 2).
-        annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
+        annotation_reader._read_validated_xry_annotations(spec, spec_text, base_dir, source_name)
     _assert_no_action_refs(spec)
     # Exit conversion of the report: `.dsl` names, or the public names of a `.xry` spec with maps.
     disp: _Naming | _PublicNames | None = naming if naming is not None else (

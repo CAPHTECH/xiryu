@@ -13,6 +13,7 @@ pub mod meta_common;
 pub mod py_text;
 pub mod refine;
 pub mod solver;
+pub mod spec_ir;
 pub mod sql_extract;
 pub mod structure;
 pub mod trace_check;

@@ -740,7 +740,7 @@ def attest(
         spec_text, obs_text, traces,
         base_dir=base_dir, source_name=source_name, obs_name=obs_name, jsonl=jsonl, check_init=check_init,
     )
-    anns = annotation_reader.read_xry_annotations(spec_text, base_dir=base_dir, source_name=source_name)
+    anns = annotation_reader._read_validated_xry_annotations(spec, spec_text, base_dir, source_name)
     action_names = [a.name for a in spec.actions]
     # Before any field of the report is used (Issue #119): shape, binding to the input, explanation rule.
     _check_refine_report(refine_report, spec, spec_text, obs_text, inputs, base_dir=base_dir, source_name=source_name,
