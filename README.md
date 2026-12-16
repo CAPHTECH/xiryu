@@ -221,7 +221,8 @@ tests. `python3 xiryu.py` gave the same exit codes on the golden corpus when it 
 | `trace refine` | delegated | pure-Python trace refinement |
 | `trace attest` | delegated | pure-Python `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
 | `conformance` | delegated | pure-Python stdio conformance driver and action-contract export (Issue #29 Phase 4) |
-| `guard` | delegated | data-driven extract + policy + check ([docs/guard.en.md](docs/guard.en.md)); its `postgres` / `mysql` packs need the `sql_migration` Python DSFL; Scope line and `--json` / `--json-out` (`xiryu-guard/v1`): [docs/guard.en.md](docs/guard.en.md#agent-output-scope-line-and---json) |
+| `guard` | native | Built-in and custom `config_policy` packs (Compose, Kubernetes, Terraform), including JSON, SARIF and waivers. See [guard](docs/guard.en.md). |
+| `guard <SQL pack>` | delegated | `postgres`, `mysql` and custom `sql_migration` packs use the Python DSFL and its acceptance gate. |
 | `domain list` | native | built-in templates and declarative `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | delegated | so their gate status is shown; native listing if Python is not found |
 | `domain check` | native | declarative DSFLs |
@@ -236,8 +237,7 @@ tests. `python3 xiryu.py` gave the same exit codes on the golden corpus when it 
 <!-- cli-coverage:end -->
 
 The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `conformance` and
-`guard` to `xiryu.py` (#79, following #27 and #35); `trace check` runs natively (Issue #137 P4b). A single implementation keeps the verdicts,
-exit codes, JSON and certificates consistent. Python DSFL gates, cache validation and determinism probes also
+SQL `guard` packs to `xiryu.py`. Both `trace check` and configuration `guard` run natively (#137). Python DSFL gates, cache validation and determinism probes also
 stay in Python (#54). The separate `refine` and `structure` commands run natively on .xry and declarative inputs (#53).
 
 The `sql_migration` Python DSFL (`.sqlm`) stays a Python DSFL (`domains/sql_migration/`: `translator.py`,

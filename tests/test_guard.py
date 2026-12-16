@@ -57,12 +57,15 @@ locate = "ports:"
 
 
 def run_guard(*args: str, cwd: Path | None = None, stdin: str | None = None, env: dict | None = None,
-              timeout: int = 300) -> subprocess.CompletedProcess:
+              timeout: int = 300, native: bool = True) -> subprocess.CompletedProcess:
+    from test_cli_coverage import find_native_xiryu
+
+    cli = [str(find_native_xiryu())] if native else [sys.executable, str(CLI)]
     e = dict(os.environ if env is None else env)
     if cadical_path():
         e.setdefault("XIRYU_CADICAL", cadical_path() or "")
     return subprocess.run(
-        [sys.executable, str(CLI), "guard", *args], cwd=str(cwd or REPO), env=e, input=stdin,
+        [*cli, "guard", *args], cwd=str(cwd or REPO), env=e, input=stdin,
         capture_output=True, text=True, encoding="utf-8", timeout=timeout,
     )
 

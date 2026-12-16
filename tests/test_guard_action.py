@@ -121,7 +121,13 @@ class ActionScriptTest(unittest.TestCase):
         (work / "bad").mkdir()
         (work / "ok" / "compose.yml").write_text(SAFE_COMPOSE)
         (work / "bad" / "compose.yml").write_text(UNSAFE_COMPOSE)
-        base = {"INPUT_XIRYU_PATH": str(native), "INPUT_PACK": "compose", "XIRYU_HOME": str(REPO)}
+        # Neither the action nor the native configuration path should invoke Python.
+        for name in ("python3", "python"):
+            stub = self.t / name
+            stub.write_text("#!/bin/sh\nexit 99\n")
+            stub.chmod(0o755)
+        base = {"INPUT_XIRYU_PATH": str(native), "INPUT_PACK": "compose", "XIRYU_HOME": str(REPO),
+                "PATH": str(self.t) + os.pathsep + os.environ["PATH"]}
         p = self.script("run", {**base, "INPUT_TARGETS": "ok\n", "INPUT_SARIF_FILE": "out/ok.sarif"}, cwd=work)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.outputs()["exit-code"], "0")

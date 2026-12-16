@@ -1,0 +1,242 @@
+{
+ "cases": {
+  "changed": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":0,\"result\":\"PASS\",\"pack\":{\"name\":\"compose\",\"source\":\"builtin:compose\",\"extractor\":\"config_policy\",\"format\":\"compose\",\"dialect\":null,\"unit\":\"file\",\"checks\":[\"compose.no-public-port\",\"compose.healthcheck\"]},\"scope\":\"not a proof (no unit has a verdict): guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 0 of 0 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); selection: only units touched by --changed-files\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":0,\"units_with_verdict\":0,\"units_without_verdict\":0,\"units_not_applicable\":0,\"files_skipped\":0,\"files_excluded\":0,\"nothing_checked\":false,\"results\":{}},\"waivers\":null,\"notes\":[],\"units\":[],\"skipped\":[],\"results\":[],\"error\":null}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/result=\"PASS\""
+   ]
+  },
+  "custom": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":1,\"result\":\"FAIL\",\"pack\":{\"name\":\"compose\",\"source\":\"p.toml\",\"extractor\":\"config_policy\",\"format\":\"compose\",\"dialect\":null,\"unit\":\"file\",\"checks\":[\"compose.no-public-port\",\"compose.healthcheck\"]},\"scope\":\"guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold)\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":1,\"units_with_verdict\":1,\"units_without_verdict\":0,\"units_not_applicable\":0,\"files_skipped\":0,\"files_excluded\":0,\"nothing_checked\":false,\"results\":{\"VIOLATION\":2}},\"waivers\":null,\"notes\":[],\"units\":[{\"unit\":\"compose.yml\",\"files\":[\"compose.yml\"],\"files_not_applicable\":[],\"files_skipped\":[],\"outcome\":\"verdict\",\"exit_code\":1}],\"skipped\":[],\"results\":[{\"unit\":\"compose.yml\",\"check\":\"compose.no-public-port\",\"entity\":null,\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"A port is published on all host interfaces (or a service uses network_mode: host)\",\"hint\":\"bind it to loopback (\\\"127.0.0.1:8080:8080\\\"), or use expose: for traffic between services\",\"location\":{\"path\":\"compose.yml\",\"line\":4},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\"compose.yml\",\"check\":\"compose.healthcheck\",\"entity\":\"svc_web_healthcheck\",\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"A service has no healthcheck\",\"hint\":\"add healthcheck: (test, interval, retries) to the service so depends_on/restart can see failures\",\"location\":{\"path\":\"compose.yml\",\"line\":1},\"waiver\":null,\"expired_waiver\":null}],\"error\":null}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/result=\"FAIL\"",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\"",
+    "json:/results[1]/exit_code=1",
+    "json:/results[1]/status=\"VIOLATION\"",
+    "json:/units[0]/exit_code=1"
+   ]
+  },
+  "empty": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":2,\"result\":\"ERROR\",\"pack\":{\"name\":\"compose\",\"source\":\"builtin:compose\",\"extractor\":\"config_policy\",\"format\":\"compose\",\"dialect\":null,\"unit\":\"file\",\"checks\":[\"compose.no-public-port\",\"compose.healthcheck\"]},\"scope\":\"not a proof (no unit has a verdict): guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 0 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 1 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold)\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":1,\"units_with_verdict\":0,\"units_without_verdict\":0,\"units_not_applicable\":1,\"files_skipped\":0,\"files_excluded\":0,\"nothing_checked\":true,\"results\":{\"NOT_APPLICABLE\":1}},\"waivers\":null,\"notes\":[],\"units\":[{\"unit\":\"compose.yml\",\"files\":[\"compose.yml\"],\"files_not_applicable\":[\"compose.yml\"],\"files_skipped\":[],\"outcome\":\"not_applicable\",\"exit_code\":0}],\"skipped\":[],\"results\":[{\"unit\":\"compose.yml\",\"check\":\"*\",\"entity\":null,\"status\":\"NOT_APPLICABLE\",\"exit_code\":0,\"message\":\"no compose documents\",\"hint\":null,\"location\":null,\"waiver\":null,\"expired_waiver\":null}],\"error\":null}\n",
+   "verdict": [
+    "json:/exit_code=2",
+    "json:/result=\"ERROR\"",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"NOT_APPLICABLE\"",
+    "json:/units[0]/exit_code=0"
+   ]
+  },
+  "fail": {
+   "files": {
+    "out.sarif": "0691a46505c072174102f24d8eb3076324bbea0656e41b021f65417819b0ffa6",
+    "report.json": "83837d3240696e4f3d61d699b8276036b97d41b1ba363f54656c87cddf5a5ad0"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[guard] Pack: compose (builtin:compose; extractor config_policy, format compose, unit file; 2 check(s): compose.no-public-port, compose.healthcheck)\n[guard] FAIL compose.yml: compose.no-public-port: A port is published on all host interfaces (or a service uses network_mode: host)\n[guard]   hint: bind it to loopback (\"127.0.0.1:8080:8080\"), or use expose: for traffic between services\n[guard] FAIL compose.yml: compose.healthcheck [svc_web_healthcheck]: A service has no healthcheck\n[guard]   hint: add healthcheck: (test, interval, retries) to the service so depends_on/restart can see failures\n[guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 2 VIOLATION\n[xiryu] Scope: guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); unmodeled: properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\n[guard] Result: FAIL\n",
+   "verdict": [
+    "[guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 2 VIOLATION",
+    "[guard] Result: FAIL",
+    "file:report.json:/exit_code=1",
+    "file:report.json:/result=\"FAIL\"",
+    "file:report.json:/results[0]/exit_code=1",
+    "file:report.json:/results[0]/status=\"VIOLATION\"",
+    "file:report.json:/results[1]/exit_code=1",
+    "file:report.json:/results[1]/status=\"VIOLATION\"",
+    "file:report.json:/units[0]/exit_code=1"
+   ]
+  },
+  "helm": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: no input matched the pack's include globs (2 skipped, 0 excluded); check the targets, --include/--exclude, or pick another pack\n",
+   "stdout": ""
+  },
+  "invalid": {
+   "files": {
+    "out.json": "68ca3e2c325e9284e5ec7ada4b3d1c65065fd8d2e09a83c599739181695ffb63"
+   },
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: --checks: unknown check id(s) ['unknown'] (pack compose: compose.no-public-port, compose.healthcheck)\n",
+   "stdout": "",
+   "verdict": [
+    "file:out.json:/exit_code=2",
+    "file:out.json:/result=\"ERROR\""
+   ]
+  },
+  "k8s": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":1,\"result\":\"FAIL\",\"pack\":{\"name\":\"k8s\",\"source\":\"builtin:k8s\",\"extractor\":\"config_policy\",\"format\":\"k8s\",\"dialect\":null,\"unit\":\"directory\",\"checks\":[\"k8s.no-nodeport\",\"k8s.default-deny-ingress\",\"k8s.pdb\"]},\"scope\":\"guard pack k8s (3 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold)\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":1,\"units_with_verdict\":1,\"units_without_verdict\":0,\"units_not_applicable\":0,\"files_skipped\":0,\"files_excluded\":0,\"nothing_checked\":false,\"results\":{\"VERIFIED\":1,\"VIOLATION\":2}},\"waivers\":null,\"notes\":[],\"units\":[{\"unit\":\".\",\"files\":[\"k8s_deploy_unsafe.yml\"],\"files_not_applicable\":[],\"files_skipped\":[],\"outcome\":\"verdict\",\"exit_code\":1}],\"skipped\":[],\"results\":[{\"unit\":\".\",\"check\":\"k8s.no-nodeport\",\"entity\":null,\"status\":\"VERIFIED\",\"exit_code\":0,\"message\":\"VERIFIED: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)\",\"hint\":null,\"location\":{\"path\":\"k8s_deploy_unsafe.yml\",\"line\":1},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\".\",\"check\":\"k8s.default-deny-ingress\",\"entity\":null,\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"No default-deny ingress NetworkPolicy covers the namespaces of the workloads\",\"hint\":\"add a NetworkPolicy with podSelector: {} and policyTypes: [Ingress] (no ingress rules) in each workload namespace\",\"location\":{\"path\":\"k8s_deploy_unsafe.yml\",\"line\":3},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\".\",\"check\":\"k8s.pdb\",\"entity\":\"cfg_web_api_has_pdb\",\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"A Deployment/StatefulSet has no effective PodDisruptionBudget\",\"hint\":\"add a PodDisruptionBudget selecting the workload with minAvailable >= 1 (or maxUnavailable below its replicas)\",\"location\":{\"path\":\"k8s_deploy_unsafe.yml\",\"line\":3},\"waiver\":null,\"expired_waiver\":null}],\"error\":null}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/result=\"FAIL\"",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\"",
+    "json:/results[1]/exit_code=1",
+    "json:/results[1]/status=\"VIOLATION\"",
+    "json:/results[2]/exit_code=1",
+    "json:/results[2]/status=\"VIOLATION\"",
+    "json:/units[0]/exit_code=1"
+   ]
+  },
+  "missing": {
+   "files": {
+    "a.json": "d3fa7736f26fb334fa34bce3f1fbb9310c782fada611f6bcf3ee05d74eba7842",
+    "b.sarif": "406fb852ef104c14176366586951a0421ee29bc0a51c36fc8568f5e33339b8f2"
+   },
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: target not found: absent\n",
+   "stdout": "",
+   "verdict": [
+    "file:a.json:/exit_code=2",
+    "file:a.json:/result=\"ERROR\""
+   ]
+  },
+  "mixed": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":1,\"result\":\"FAIL\",\"pack\":{\"name\":\"compose\",\"source\":\"builtin:compose\",\"extractor\":\"config_policy\",\"format\":\"compose\",\"dialect\":null,\"unit\":\"file\",\"checks\":[\"compose.no-public-port\",\"compose.healthcheck\"]},\"scope\":\"guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 2 of 2 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 1 file(s); waived: 0 violation(s) (those checks do not hold)\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":2,\"units_with_verdict\":2,\"units_without_verdict\":0,\"units_not_applicable\":0,\"files_skipped\":0,\"files_excluded\":1,\"nothing_checked\":false,\"results\":{\"VERIFIED\":2,\"VIOLATION\":2}},\"waivers\":null,\"notes\":[],\"units\":[{\"unit\":\"compose.yml\",\"files\":[\"compose.yml\"],\"files_not_applicable\":[],\"files_skipped\":[],\"outcome\":\"verdict\",\"exit_code\":1},{\"unit\":\"compose2.yml\",\"files\":[\"compose2.yml\"],\"files_not_applicable\":[],\"files_skipped\":[],\"outcome\":\"verdict\",\"exit_code\":0}],\"skipped\":[],\"results\":[{\"unit\":\"compose.yml\",\"check\":\"compose.no-public-port\",\"entity\":null,\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"A port is published on all host interfaces (or a service uses network_mode: host)\",\"hint\":\"bind it to loopback (\\\"127.0.0.1:8080:8080\\\"), or use expose: for traffic between services\",\"location\":{\"path\":\"compose.yml\",\"line\":4},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\"compose.yml\",\"check\":\"compose.healthcheck\",\"entity\":\"svc_web_healthcheck\",\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"A service has no healthcheck\",\"hint\":\"add healthcheck: (test, interval, retries) to the service so depends_on/restart can see failures\",\"location\":{\"path\":\"compose.yml\",\"line\":1},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\"compose2.yml\",\"check\":\"compose.no-public-port\",\"entity\":null,\"status\":\"VERIFIED\",\"exit_code\":0,\"message\":\"VERIFIED: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)\",\"hint\":null,\"location\":{\"path\":\"compose2.yml\",\"line\":1},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\"compose2.yml\",\"check\":\"compose.healthcheck\",\"entity\":\"svc_web_healthcheck\",\"status\":\"VERIFIED\",\"exit_code\":0,\"message\":\"VERIFIED: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)\",\"hint\":null,\"location\":{\"path\":\"compose2.yml\",\"line\":1},\"waiver\":null,\"expired_waiver\":null}],\"error\":null}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/result=\"FAIL\"",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\"",
+    "json:/results[1]/exit_code=1",
+    "json:/results[1]/status=\"VIOLATION\"",
+    "json:/results[2]/exit_code=0",
+    "json:/results[2]/status=\"VERIFIED\"",
+    "json:/results[3]/exit_code=0",
+    "json:/results[3]/status=\"VERIFIED\"",
+    "json:/units[0]/exit_code=1",
+    "json:/units[1]/exit_code=0"
+   ]
+  },
+  "safe": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":0,\"result\":\"PASS\",\"pack\":{\"name\":\"compose\",\"source\":\"builtin:compose\",\"extractor\":\"config_policy\",\"format\":\"compose\",\"dialect\":null,\"unit\":\"file\",\"checks\":[\"compose.no-public-port\",\"compose.healthcheck\"]},\"scope\":\"guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold)\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":1,\"units_with_verdict\":1,\"units_without_verdict\":0,\"units_not_applicable\":0,\"files_skipped\":0,\"files_excluded\":0,\"nothing_checked\":false,\"results\":{\"VERIFIED\":2}},\"waivers\":null,\"notes\":[],\"units\":[{\"unit\":\"compose.yml\",\"files\":[\"compose.yml\"],\"files_not_applicable\":[],\"files_skipped\":[],\"outcome\":\"verdict\",\"exit_code\":0}],\"skipped\":[],\"results\":[{\"unit\":\"compose.yml\",\"check\":\"compose.no-public-port\",\"entity\":null,\"status\":\"VERIFIED\",\"exit_code\":0,\"message\":\"VERIFIED: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)\",\"hint\":null,\"location\":{\"path\":\"compose.yml\",\"line\":1},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\"compose.yml\",\"check\":\"compose.healthcheck\",\"entity\":\"svc_web_healthcheck\",\"status\":\"VERIFIED\",\"exit_code\":0,\"message\":\"VERIFIED: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)\",\"hint\":null,\"location\":{\"path\":\"compose.yml\",\"line\":1},\"waiver\":null,\"expired_waiver\":null}],\"error\":null}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/result=\"PASS\"",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\"",
+    "json:/results[1]/exit_code=0",
+    "json:/results[1]/status=\"VERIFIED\"",
+    "json:/units[0]/exit_code=0"
+   ]
+  },
+  "stdin": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":1,\"result\":\"FAIL\",\"pack\":{\"name\":\"compose\",\"source\":\"builtin:compose\",\"extractor\":\"config_policy\",\"format\":\"compose\",\"dialect\":null,\"unit\":\"file\",\"checks\":[\"compose.healthcheck\"]},\"scope\":\"guard pack compose (1 check(s), --checks: 1 of 2), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); selection: one unit read from stdin\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":1,\"units_with_verdict\":1,\"units_without_verdict\":0,\"units_not_applicable\":0,\"files_skipped\":0,\"files_excluded\":0,\"nothing_checked\":false,\"results\":{\"VIOLATION\":1}},\"waivers\":null,\"notes\":[],\"units\":[{\"unit\":\"app.yml\",\"files\":[\"app.yml\"],\"files_not_applicable\":[],\"files_skipped\":[],\"outcome\":\"verdict\",\"exit_code\":1}],\"skipped\":[],\"results\":[{\"unit\":\"app.yml\",\"check\":\"compose.healthcheck\",\"entity\":\"svc_web_healthcheck\",\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"A service has no healthcheck\",\"hint\":\"add healthcheck: (test, interval, retries) to the service so depends_on/restart can see failures\",\"location\":{\"path\":\"app.yml\",\"line\":1},\"waiver\":null,\"expired_waiver\":null}],\"error\":null}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/result=\"FAIL\"",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\"",
+    "json:/units[0]/exit_code=1"
+   ]
+  },
+  "terraform": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":0,\"result\":\"PASS\",\"pack\":{\"name\":\"terraform\",\"source\":\"builtin:terraform\",\"extractor\":\"config_policy\",\"format\":\"terraform\",\"dialect\":null,\"unit\":\"file\",\"checks\":[\"tf.no-public-db\",\"tf.no-broad-public-db\",\"tf.db-not-publicly-accessible\",\"tf.encrypted-storage\"]},\"scope\":\"guard pack terraform (4 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold)\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":1,\"units_with_verdict\":1,\"units_without_verdict\":0,\"units_not_applicable\":0,\"files_skipped\":0,\"files_excluded\":0,\"nothing_checked\":false,\"results\":{\"VERIFIED\":4}},\"waivers\":null,\"notes\":[],\"units\":[{\"unit\":\"tf_plan_safe.json\",\"files\":[\"tf_plan_safe.json\"],\"files_not_applicable\":[],\"files_skipped\":[],\"outcome\":\"verdict\",\"exit_code\":0}],\"skipped\":[],\"results\":[{\"unit\":\"tf_plan_safe.json\",\"check\":\"tf.no-public-db\",\"entity\":null,\"status\":\"VERIFIED\",\"exit_code\":0,\"message\":\"VERIFIED: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)\",\"hint\":null,\"location\":{\"path\":\"tf_plan_safe.json\",\"line\":71},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\"tf_plan_safe.json\",\"check\":\"tf.no-broad-public-db\",\"entity\":null,\"status\":\"VERIFIED\",\"exit_code\":0,\"message\":\"VERIFIED: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)\",\"hint\":null,\"location\":{\"path\":\"tf_plan_safe.json\",\"line\":71},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\"tf_plan_safe.json\",\"check\":\"tf.db-not-publicly-accessible\",\"entity\":null,\"status\":\"VERIFIED\",\"exit_code\":0,\"message\":\"VERIFIED: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)\",\"hint\":null,\"location\":{\"path\":\"tf_plan_safe.json\",\"line\":16},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\"tf_plan_safe.json\",\"check\":\"tf.encrypted-storage\",\"entity\":null,\"status\":\"VERIFIED\",\"exit_code\":0,\"message\":\"VERIFIED: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)\",\"hint\":null,\"location\":{\"path\":\"tf_plan_safe.json\",\"line\":17},\"waiver\":null,\"expired_waiver\":null}],\"error\":null}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/result=\"PASS\"",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\"",
+    "json:/results[1]/exit_code=0",
+    "json:/results[1]/status=\"VERIFIED\"",
+    "json:/results[2]/exit_code=0",
+    "json:/results[2]/status=\"VERIFIED\"",
+    "json:/results[3]/exit_code=0",
+    "json:/results[3]/status=\"VERIFIED\"",
+    "json:/units[0]/exit_code=0"
+   ]
+  },
+  "waiver_2000": {
+   "files": {
+    "out.sarif": "c5e0219bcf1f9af60e880dd6c5b3ffe040f5f7d3d358c6e54dec1f3131a3f24b"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":1,\"result\":\"FAIL\",\"pack\":{\"name\":\"compose\",\"source\":\"builtin:compose\",\"extractor\":\"config_policy\",\"format\":\"compose\",\"dialect\":null,\"unit\":\"file\",\"checks\":[\"compose.no-public-port\",\"compose.healthcheck\"]},\"scope\":\"guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold)\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":1,\"units_with_verdict\":1,\"units_without_verdict\":0,\"units_not_applicable\":0,\"files_skipped\":0,\"files_excluded\":0,\"nothing_checked\":false,\"results\":{\"VIOLATION\":2,\"WAIVER EXPIRED\":1}},\"waivers\":{\"file\":\"w.toml\",\"total\":1,\"applied\":0,\"expired\":1,\"unused\":0},\"notes\":[],\"units\":[{\"unit\":\"compose.yml\",\"files\":[\"compose.yml\"],\"files_not_applicable\":[],\"files_skipped\":[],\"outcome\":\"verdict\",\"exit_code\":1}],\"skipped\":[],\"results\":[{\"unit\":\"compose.yml\",\"check\":\"compose.no-public-port\",\"entity\":null,\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"A port is published on all host interfaces (or a service uses network_mode: host)\",\"hint\":\"bind it to loopback (\\\"127.0.0.1:8080:8080\\\"), or use expose: for traffic between services\",\"location\":{\"path\":\"compose.yml\",\"line\":4},\"waiver\":null,\"expired_waiver\":{\"waiver\":1,\"target\":\"*.yml\",\"check\":\"*\",\"reason\":\"example\",\"expires\":\"2000-01-01\"}},{\"unit\":\"compose.yml\",\"check\":\"compose.healthcheck\",\"entity\":\"svc_web_healthcheck\",\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"A service has no healthcheck\",\"hint\":\"add healthcheck: (test, interval, retries) to the service so depends_on/restart can see failures\",\"location\":{\"path\":\"compose.yml\",\"line\":1},\"waiver\":null,\"expired_waiver\":{\"waiver\":1,\"target\":\"*.yml\",\"check\":\"*\",\"reason\":\"example\",\"expires\":\"2000-01-01\"}},{\"unit\":\"waiver #1\",\"check\":\"waiver\",\"entity\":null,\"status\":\"WAIVER EXPIRED\",\"exit_code\":1,\"message\":\"waiver #1 (*.yml, *) expired on 2000-01-01: example\",\"hint\":\"fix the finding or renew the waiver with a new reason and expiry date\",\"location\":{\"path\":\"w.toml\",\"line\":1},\"waiver\":null,\"expired_waiver\":null}],\"error\":null}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/result=\"FAIL\"",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\"",
+    "json:/results[1]/exit_code=1",
+    "json:/results[1]/status=\"VIOLATION\"",
+    "json:/results[2]/exit_code=1",
+    "json:/results[2]/status=\"WAIVER EXPIRED\"",
+    "json:/units[0]/exit_code=1"
+   ]
+  },
+  "waiver_2099": {
+   "files": {
+    "out.sarif": "cfafea2fbf9b045063defa5da1b014f522de483015de10d8314dcfdce4299f8c"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":0,\"result\":\"PASS\",\"pack\":{\"name\":\"compose\",\"source\":\"builtin:compose\",\"extractor\":\"config_policy\",\"format\":\"compose\",\"dialect\":null,\"unit\":\"file\",\"checks\":[\"compose.no-public-port\",\"compose.healthcheck\"]},\"scope\":\"guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 2 violation(s) (those checks do not hold)\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":1,\"units_with_verdict\":1,\"units_without_verdict\":0,\"units_not_applicable\":0,\"files_skipped\":0,\"files_excluded\":0,\"nothing_checked\":false,\"results\":{\"WAIVED\":2}},\"waivers\":{\"file\":\"w.toml\",\"total\":1,\"applied\":2,\"expired\":0,\"unused\":0},\"notes\":[],\"units\":[{\"unit\":\"compose.yml\",\"files\":[\"compose.yml\"],\"files_not_applicable\":[],\"files_skipped\":[],\"outcome\":\"verdict\",\"exit_code\":0}],\"skipped\":[],\"results\":[{\"unit\":\"compose.yml\",\"check\":\"compose.no-public-port\",\"entity\":null,\"status\":\"WAIVED\",\"exit_code\":0,\"message\":\"A port is published on all host interfaces (or a service uses network_mode: host)\",\"hint\":\"bind it to loopback (\\\"127.0.0.1:8080:8080\\\"), or use expose: for traffic between services\",\"location\":{\"path\":\"compose.yml\",\"line\":4},\"waiver\":{\"waiver\":1,\"target\":\"*.yml\",\"check\":\"*\",\"reason\":\"example\",\"expires\":\"2099-12-31\"},\"expired_waiver\":null},{\"unit\":\"compose.yml\",\"check\":\"compose.healthcheck\",\"entity\":\"svc_web_healthcheck\",\"status\":\"WAIVED\",\"exit_code\":0,\"message\":\"A service has no healthcheck\",\"hint\":\"add healthcheck: (test, interval, retries) to the service so depends_on/restart can see failures\",\"location\":{\"path\":\"compose.yml\",\"line\":1},\"waiver\":{\"waiver\":1,\"target\":\"*.yml\",\"check\":\"*\",\"reason\":\"example\",\"expires\":\"2099-12-31\"},\"expired_waiver\":null}],\"error\":null}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/result=\"PASS\"",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"WAIVED\"",
+    "json:/results[1]/exit_code=0",
+    "json:/results[1]/status=\"WAIVED\"",
+    "json:/units[0]/exit_code=0"
+   ]
+  }
+ },
+ "corpus": "guard",
+ "updates": [
+  {
+   "added": [
+    "changed",
+    "custom",
+    "empty",
+    "fail",
+    "helm",
+    "invalid",
+    "k8s",
+    "missing",
+    "mixed",
+    "safe",
+    "stdin",
+    "terraform",
+    "waiver_2000",
+    "waiver_2099"
+   ],
+   "changed": [],
+   "reason": "Issue #137 P6: preserve guard reports and exit codes before native dispatch",
+   "removed": []
+  }
+ ]
+}

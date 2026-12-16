@@ -1,0 +1,38 @@
+usage: xiryu guard [-h] [--from-stdin] [--stdin-name NAME] [--include GLOB]
+                   [--exclude GLOB] [--changed-files FILE] [--checks ID1,ID2]
+                   [--waivers FILE] [--strict] [--audit-log PATH]
+                   [--sarif PATH] [--releases PATH] [-v] [--json]
+                   [--json-out PATH]
+                   pack [target ...]
+
+positional arguments:
+  pack                  Built-in pack name (k8s, compose, terraform, postgres,
+                        mysql) or path to a .toml pack
+  target                Files or directories to check (default: .)
+
+options:
+  -h, --help            show this help message and exit
+  --from-stdin          Read one input from stdin (output of an external
+                        extractor/renderer you run yourself)
+  --stdin-name NAME     Path reported for stdin input (SARIF location,
+                        waivers); default: stdin
+  --include GLOB        Replace the pack's include globs (repeatable)
+  --exclude GLOB        Add an exclude glob (repeatable)
+  --changed-files FILE  Only check units containing a path listed in FILE (one
+                        path per line, relative to the working directory)
+  --checks ID1,ID2      Run only these check ids of the pack
+  --waivers FILE        Waivers file (xiryu-guard-waivers/v1): target, check,
+                        reason, optional expires
+  --strict              List every waiver decision, and write the waiver audit
+                        log (stderr unless --audit-log)
+  --audit-log PATH      Write waiver decisions as JSON Lines (xiryu-guard-
+                        audit/v1) to PATH
+  --sarif PATH          Write a SARIF 2.1.0 report to PATH
+  --releases PATH       With --from-stdin and a sql_migration pack: releases
+                        manifest (TOML/JSON)
+  -v, --verbose         Also print units that passed and checks that did not
+                        apply
+  --json                Print one compact single-line JSON document (schema
+                        xiryu-guard/v1) instead of the human output
+  --json-out PATH       Also write the compact JSON to PATH ('-' = stdout,
+                        same as --json)

@@ -42,7 +42,7 @@ command from the tables, `$XIRYU` means this checkout too.
 This block is checked against the implementation in CI (`tests/test_skill_contract.py`).
 
 <!-- skill-contract:begin -->
-Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Python DSFLs, other `trace` subcommands and `guard` use `xiryu.py` and require a checkout (set `XIRYU_HOME`). Without it they exit 2 and print no JSON.
+Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs run natively too. Python DSFLs, other `trace` subcommands and SQL `guard` packs use `xiryu.py` and require a checkout (set `XIRYU_HOME`). Without it they exit 2 and print no JSON.
 
 | Input | Command |
 | :--- | :--- |

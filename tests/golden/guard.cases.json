@@ -1,0 +1,260 @@
+{
+ "cases": [
+  {
+   "args": [
+    "guard",
+    "compose",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "compose.yml": {
+     "text": "services:\n  web:\n    image: nginx\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n"
+    }
+   },
+   "id": "safe",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "compose",
+    "-v",
+    "--sarif",
+    "out.sarif",
+    "--json-out",
+    "report.json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "compose.yml": {
+     "text": "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n"
+    }
+   },
+   "id": "fail",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "--json",
+    "compose",
+    "--from-stdin",
+    "--stdin-name",
+    "app.yml",
+    "--checks",
+    "compose.healthcheck"
+   ],
+   "cwd": "{TMP}",
+   "files": {},
+   "id": "stdin",
+   "stdin": "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n"
+  },
+  {
+   "args": [
+    "guard",
+    "compose",
+    "--changed-files",
+    "files.txt",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "compose.yml": {
+     "text": "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n"
+    },
+    "files.txt": {
+     "text": "other.yml\n"
+    }
+   },
+   "id": "changed",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "compose",
+    "--json-out",
+    "out.json",
+    "--checks",
+    "unknown"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "compose.yml": {
+     "text": "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n"
+    }
+   },
+   "id": "invalid",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "compose",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "compose.yml": {
+     "text": "abc: true\n"
+    }
+   },
+   "id": "empty",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "compose",
+    "--exclude",
+    "test/**",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "compose.yml": {
+     "text": "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n"
+    },
+    "compose2.yml": {
+     "text": "services:\n  web:\n    image: nginx\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n"
+    },
+    "test/compose.yml": {
+     "text": "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n"
+    }
+   },
+   "id": "mixed",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "compose",
+    "--waivers",
+    "w.toml",
+    "--json",
+    "--sarif",
+    "out.sarif"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "compose.yml": {
+     "text": "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n"
+    },
+    "w.toml": {
+     "text": "schema=\"xiryu-guard-waivers/v1\"\n[[waiver]]\ntarget=\"*.yml\"\ncheck=\"*\"\nreason=\"example\"\nexpires=2000-01-01\n"
+    }
+   },
+   "id": "waiver_2000",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "compose",
+    "--waivers",
+    "w.toml",
+    "--json",
+    "--sarif",
+    "out.sarif"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "compose.yml": {
+     "text": "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n"
+    },
+    "w.toml": {
+     "text": "schema=\"xiryu-guard-waivers/v1\"\n[[waiver]]\ntarget=\"*.yml\"\ncheck=\"*\"\nreason=\"example\"\nexpires=2099-12-31\n"
+    }
+   },
+   "id": "waiver_2099",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "k8s",
+    "--json",
+    "k8s_deploy_unsafe.yml"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "k8s_deploy_unsafe.yml": {
+     "text": "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web-api\n  labels:\n    app: web-api\nspec:\n  replicas: 1\n  strategy:\n    type: RollingUpdate\n    rollingUpdate:\n      maxUnavailable: 1\n  selector:\n    matchLabels:\n      app: web-api\n  template:\n    metadata:\n      labels:\n        app: web-api\n    spec:\n      containers:\n        - name: web-api\n          image: ghcr.io/example/web-api:1.4.2\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web-api\nspec:\n  type: LoadBalancer\n  selector:\n    app: web-api\n  ports:\n    - port: 80\n      targetPort: 8080\n"
+    }
+   },
+   "id": "k8s",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "terraform",
+    "--json",
+    "tf_plan_safe.json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "tf_plan_safe.json": {
+     "text": "{\n  \"format_version\": \"1.2\",\n  \"terraform_version\": \"1.7.5\",\n  \"planned_values\": {\n    \"root_module\": {\n      \"resources\": [\n        {\n          \"address\": \"aws_db_instance.primary\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_db_instance\",\n          \"name\": \"primary\",\n          \"values\": {\n            \"allocated_storage\": 100,\n            \"engine\": \"postgres\",\n            \"instance_class\": \"db.t4g.medium\",\n            \"publicly_accessible\": false,\n            \"storage_encrypted\": true,\n            \"vpc_security_group_ids\": [\"sg-private-db\"]\n          }\n        },\n        {\n          \"address\": \"aws_ebs_volume.data\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_ebs_volume\",\n          \"name\": \"data\",\n          \"values\": {\n            \"availability_zone\": \"us-east-1a\",\n            \"encrypted\": true,\n            \"size\": 50\n          }\n        },\n        {\n          \"address\": \"aws_instance.app[0]\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_instance\",\n          \"name\": \"app\",\n          \"index\": 0,\n          \"values\": {\n            \"associate_public_ip_address\": false,\n            \"instance_type\": \"t3.small\"\n          }\n        },\n        {\n          \"address\": \"aws_instance.app[1]\",\n          \"mode\": \"managed\",\n          \"type\": \"aws_instance\",\n          \"name\": \"app\",\n          \"index\": 1,\n          \"values\": {\n            \"associate_public_ip_address\": false,\n            \"instance_type\": \"t3.small\"\n          }\n        }\n      ],\n      \"child_modules\": [\n        {\n          \"address\": \"module.network\",\n          \"resources\": [\n            {\n              \"address\": \"module.network.aws_security_group.db_sg\",\n              \"mode\": \"managed\",\n              \"type\": \"aws_security_group\",\n              \"name\": \"db_sg\",\n              \"values\": {\n                \"id\": \"sg-private-db\",\n                \"ingress\": [\n                  {\n                    \"from_port\": 5432,\n                    \"to_port\": 5432,\n                    \"protocol\": \"tcp\",\n                    \"cidr_blocks\": [\"10.0.0.0/16\"]\n                  }\n                ]\n              }\n            }\n          ]\n        }\n      ]\n    }\n  }\n}\n"
+    }
+   },
+   "id": "terraform",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "k8s",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "Chart.yaml": {
+     "text": "apiVersion: v2"
+    },
+    "t.yml": {
+     "text": "kind: Service"
+    }
+   },
+   "id": "helm",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "p.toml",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "compose.yml": {
+     "text": "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n"
+    },
+    "p.toml": {
+     "text": "# Built-in `xiryu guard` pack: Docker Compose files (data only; schema xiryu-guard-pack/v1).\nschema = \"xiryu-guard-pack/v1\"\n\n[pack]\nname = \"compose\"\ndescription = \"Docker Compose: ports published on every host interface, services without a healthcheck\"\nextractor = \"config_policy\"\nformat = \"compose\"\nunit = \"file\"\n\n[target]\ninclude = [\"**/docker-compose*.yml\", \"**/docker-compose*.yaml\", \"**/compose*.yml\", \"**/compose*.yaml\"]\nexclude = [\"**/node_modules/**\"]\n\n[[check]]\nid = \"compose.no-public-port\"\nproperty = \"forbid_flag\"\nexpr = \"has_public_port\"\nmessage = \"A port is published on all host interfaces (or a service uses network_mode: host)\"\nhint = \"bind it to loopback (\\\"127.0.0.1:8080:8080\\\"), or use expose: for traffic between services\"\nlocate = \"ports:\"\n\n[[check]]\nid = \"compose.healthcheck\"\nproperty = \"require_healthy\"\neach = \"svc_*_healthcheck\"\nexpr = \"{var}\"\nmessage = \"A service has no healthcheck\"\nhint = \"add healthcheck: (test, interval, retries) to the service so depends_on/restart can see failures\"\nlocate = \"services:\"\n"
+    }
+   },
+   "id": "custom",
+   "stdin": null
+  },
+  {
+   "args": [
+    "guard",
+    "compose",
+    "absent",
+    "--json-out",
+    "a.json",
+    "--sarif",
+    "b.sarif"
+   ],
+   "cwd": "{TMP}",
+   "files": {},
+   "id": "missing",
+   "stdin": null
+  }
+ ],
+ "corpus": "guard",
+ "excluded": {},
+ "source": "Issue #137 P6: guard before Rust dispatch"
+}

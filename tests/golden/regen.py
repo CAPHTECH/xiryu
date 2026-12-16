@@ -78,6 +78,7 @@ _EXE = ".exe" if sys.platform == "win32" else ""
 
 # corpus name -> stores stdout/stderr verbatim (True) or as tagged lines plus a digest (False).
 CORPORA = {
+    "guard": True,
     "check_json": True,
     "messages": True,
     "maps": True,
@@ -395,7 +396,10 @@ def run_case(case: dict, cmd: list[str], env_extra: dict[str, str] | None = None
 def _file_text(rel: str, data: bytes, tmp: Path, paths: list[str] = ()) -> str:
     """A written file as compared: normalized text; a `.json` file as canonical JSON (sorted keys,
     no layout), since the JSON reports are compared as data, not as text."""
-    text = normalize(data.decode("utf-8", "surrogateescape"), tmp, paths=paths)
+    raw = data.decode("utf-8", "surrogateescape")
+    if rel.endswith(".sarif"):
+        raw = raw.replace(tmp.resolve().as_uri() + "/", "file:///<TMP>/")
+    text = normalize(raw, tmp, paths=paths)
     if rel.endswith(".json"):
         try:
             return json.dumps(json.loads(text), sort_keys=True, ensure_ascii=True)
