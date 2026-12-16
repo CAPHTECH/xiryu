@@ -286,13 +286,13 @@ fn render(res: Result<(u8, Vec<String>)>) -> (u8, String, String) {
     }
 }
 
-/// The 1-step translation validation gate of `structure --domain <declarative DSFL>`: a kernel-rejected obligation
-/// is `REJECTED` (exit 4, like every other kernel rejection of `structure`); any other outcome but PASS (FAIL,
-/// NOT_APPLICABLE, ...) is an error (exit 2) and nothing is audited. `check --domain` gives exit 2 for a TV rejection;
-/// the difference predates Issue #137 P2c and is open (issue draft `issue-structure-tv-exit.md`).
-fn tv_gate(tv: crate::tv::TvOutput, path: &str) -> Result<()> {
-    if tv.rejected() {
-        return Err(Error::Rejected(tv.reason));
+/// Translation validation precedes the audit. Only a rejected audit proof is exit 4.
+fn tv_gate(tv: crate::tv::TvOutput, path: &str, domain: &str) -> Result<()> {
+    if tv.status == "FAIL" {
+        return Err(format!(
+            "DOMAIN MISMATCH: 1-step translation validation failed on {path} (declarative domain '{domain}'): {}",
+            tv.reason
+        ).into());
     }
     if tv.status != "PASS" {
         return Err(format!("translation validation did not complete on {}: {}", path, tv.reason).into());
@@ -342,7 +342,7 @@ impl Model {
                 parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).map_err(CliErr::spec)?;
             let sem = xiryu_decl_semantics::build_semantics(&decl)
                 .map_err(|e| CliErr::spec(e.message))?;
-            tv_gate(tv(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path)?;
+            tv_gate(tv(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path, &schema.name)?;
             // Exclude the implicit stutter only after TV. A stutter-only domain has no user transitions.
             let mut labels = Vec::new();
             let mut actions = Vec::new();
@@ -2154,7 +2154,10 @@ mod tests {
         assert_eq!((code, stdout.as_str()), (2, ""), "{stderr}");
         assert_eq!(
             stderr,
-            format!("[xiryu] ERROR: translation validation did not complete on {path_s}: {}\n", reason.borrow())
+            format!(
+                "[xiryu] ERROR: DOMAIN MISMATCH: 1-step translation validation failed on {path_s} (declarative domain 'state_machine'): {}\n",
+                reason.borrow()
+            )
         );
 
         // The same path with the real `validate_translation` audits the spec (the stand-in is the only change).
