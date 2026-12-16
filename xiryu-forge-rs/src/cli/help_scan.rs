@@ -419,7 +419,7 @@ fn fold_digit(c: char) -> char {
     }
 }
 
-fn is_negative_number(s: &str) -> bool {
+pub(super) fn is_negative_number(s: &str) -> bool {
     // argparse `_negative_number_matcher`: `^-\d+$|^-\d*\.\d+$` (none of these parsers has a number-like option).
     let Some(rest) = s.strip_prefix('-') else {
         return false;
@@ -661,8 +661,8 @@ pub(crate) fn scan(args: &[String], cmd: &Cmd) -> Scan {
                 if !takes_one && !name.starts_with("--") && !ex.is_empty() {
                     if sep || ex.starts_with('-') {
                         return Scan::Error(format!(
-                            "argument {}: ignored explicit argument {ex:?}",
-                            arg_name(opt)
+                            "argument {}: ignored explicit argument {}",
+                            arg_name(opt), crate::py_text::py_repr(ex)
                         ));
                     }
                     actions.push((opt, Vec::new()));
@@ -689,8 +689,8 @@ pub(crate) fn scan(args: &[String], cmd: &Cmd) -> Scan {
                     break;
                 } else {
                     return Scan::Error(format!(
-                        "argument {}: ignored explicit argument {ex:?}",
-                        arg_name(opt)
+                        "argument {}: ignored explicit argument {}",
+                        arg_name(opt), crate::py_text::py_repr(ex)
                     ));
                 }
             }

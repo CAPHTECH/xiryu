@@ -92,6 +92,12 @@ def native_cases(llm) -> dict[str, list[Case]]:
             Case(["check", "--domain", "workflow", "w.dsl"], 1,
                  ("[xiryu] Result: VIOLATION", "Counterexample (confirmed in domain terms)")),
         ],
+        "`check --json` / `check --json-out`": [
+            Case(["check", "--json", "v.xry"], 1, ('"schema":"xiryu-check/v1"', '"status":"VIOLATION"')),
+            Case(["check", "--json-out", "o.json", "s.xry"], 0, ("[xiryu] Result: VERIFIED",), creates="o.json"),
+            Case(["check", "--json", "--domain", "workflow", "w.dsl"], 1,
+                 ('"schema":"xiryu-domain-check/v1"', '"status":"VIOLATION"')),
+        ],
         "`meta`": [Case(["meta", "s.xry"], 0, ("[meta] Base spec: VERIFIED", "[meta] PASS (caught)"))],
         "`forge`": [
             Case(["forge", "req.md", "-o", "forged.xry", "--llm-cmd", llm("llm_xry.txt")], 0,
@@ -143,7 +149,6 @@ def _unknown_domain(*argv: str) -> Case:
 # Phase A: delegated rows without a checkout. A str value: not runnable archive-only, and why.
 FAIL_CLOSED: dict[str, Case | str] = {
     "`check --domain <Python DSFL>`": _unknown_domain("check", "--domain", "sql_migration", "x.sqlm"),
-    "`check --json` / `check --json-out`": _no_checkout("check", "--json", "s.xry"),
     "`trace refine`": _no_checkout("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
     "`domain list` (checkout has Python DSFLs)": Case(["domain", "list"], 0, ("workflow: READY",)),
     "`domain check <Python DSFL>`": _unknown_domain("domain", "check", "sql_migration"),
@@ -157,11 +162,6 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
     "`check --domain <Python DSFL>`": [
         Case(["check", "--domain", "sql_migration", "soft_delete_fk_unsafe.sqlm"], 1, ("[xiryu] Result: VIOLATION",),
              heavy=True),
-    ],
-    "`check --json` / `check --json-out`": [
-        Case(["check", "--json", "v.xry"], 1, ('"schema":"xiryu-check/v1"', '"status":"VIOLATION"'), compare=True),
-        Case(["check", "--json-out", "o.json", "s.xry"], 0, ("[xiryu] Result: VERIFIED",), creates="o.json",
-             compare=True),
     ],
     "`trace refine`": [
         Case(["trace", "refine", "tr_approval.xry", "obs.toml", "self_approval.json"], 1, ("REFINEMENT_VIOLATED",),

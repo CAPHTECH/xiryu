@@ -501,7 +501,7 @@ class XryMapsCliTest(unittest.TestCase):
             self.assertIn("Counterexample-to-Induction", self._native_run(["check", str(Path(td) / "cti.xry")]).stdout)
             self.assertIn("[LOOP START]", self._native_run(["check", str(Path(td) / "lasso.xry")]).stdout)
             self.assertIn("m[9223372036854775807]", self._native_run(["check", str(Path(td) / "edge_keys.xry")]).stdout)
-            # `check --json` is produced by xiryu.py for both CLIs; its trace uses public names too.
+            # Native `check --json` traces use public names too.
             rs = self._native_run(["check", "--json", str(Path(td) / "violation.xry")])
             self.assertIn('"st[a]"', rs.stdout)
             self.assertNotIn("@", rs.stdout)

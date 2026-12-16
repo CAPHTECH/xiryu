@@ -450,7 +450,6 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
                 (["conformance", "a", "b", "--cmd", "c"], "`xiryu conformance`"),
                 (["guard", "k8s", "."], "`xiryu guard`"),
-                (["check", "--json", "a.xry"], "`xiryu check --json` / `--json-out`"),
             ):
                 with self.subTest(argv=argv):
                     p = self._run_native(argv, env=env, cwd=t, exe=solo)
@@ -819,14 +818,14 @@ class CliArgumentAlignmentTest(unittest.TestCase):
                 with self.subTest(exe="py", argv=argv):
                     self.assertEqual(py.returncode, code, py.stdout + py.stderr)
                     self.assertEqual(py.stdout.startswith("usage: xiryu check"), usage, py.stdout)
-                # With a checkout the native binary hands the line to xiryu.py unless it is a help request.
+                # Native check keeps the JSON and error output of the Python CLI.
                 nat = self._run(self.native, argv, cwd=t)
                 with self.subTest(exe=str(self.native), argv=argv):
                     self.assertEqual(nat.returncode, code, nat.stdout + nat.stderr)
                     self.assertEqual(nat.stdout.startswith("usage: xiryu check"), usage, nat.stdout)
                     if not usage:
                         self.assertEqual((nat.stdout, nat.stderr), (py.stdout, py.stderr))
-                # Without one, only a help request succeeds; anything else fails closed (exit 2).
+                # A standalone binary handles the same requests without a checkout.
                 sol = self._run(solo, argv, cwd=t, env=env)
                 with self.subTest(exe=str(solo), argv=argv):
                     self.assertEqual(sol.returncode, 0 if usage else 2, sol.stdout + sol.stderr)

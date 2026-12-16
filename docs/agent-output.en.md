@@ -106,22 +106,17 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
 
 ## Native `xiryu check --json`
 
-The native CLI currently hands `check --json` / `--json-out` (with or without `--domain`) to
-`xiryu.py`, which produces the public `xiryu-check/v1` and `xiryu-domain-check/v1` reports.
+The native CLI writes `xiryu-check/v1` for core specs and `xiryu-domain-check/v1` for declarative
+DSFLs without Python. Python DSFLs still use `xiryu.py`.
 
-- Core reports attribute violations to properties and their `#:` annotations by replaying the trace.
-  The native trace checker and annotation reader are available since Issue #137 P4. During P5,
-  the Rust core report tests exercise that replay against the stored JSON before CLI dispatch changes.
-- Because the whole command line goes to `xiryu.py`, an argparse refusal of `check --json-out PATH ...` removes
-  a stale report at PATH also through the native binary. The native binary does not accept argparse's abbreviations (except those of `--help`), so
-  `check --json-o PATH ...` is refused by the native parser (exit 2) and PATH is not touched.
-- Without Python or a checkout the native binary exits 2 with one line
-  `[xiryu] ERROR: `xiryu check --json` / `--json-out` is not implemented in the native binary and runs through
-  xiryu.py, which needs ...` and prints nothing on stdout (never a partial JSON).
+- Core reports attribute violations to properties and their `#:` annotations by replaying the trace
+  with the native checker. Both CLIs are tested against the same output contract.
+- An argument parsing error removes a stale check report at the last explicit `--json-out PATH`.
+  The native parser accepts exact option names, so `check --json-o PATH ...` exits 2 and leaves PATH alone.
 - The native human output (`check`, `check --domain` for declarative DSFLs, `domain verify`) is native and
   includes the Scope line and the diff witnesses.
 - Tests: `tests/test_domain_agent_output.py` compares native and `xiryu.py` human output (timings normalized),
-  native `--json` with `xiryu.py --json`, and the exit-2 path with no Python on `PATH`;
+  native `--json` with `xiryu.py --json`, and operation without Python on `PATH`;
   `tests/test_agent_output.py` does the same for core `.xry`.
 
 ## `xiryu guard`

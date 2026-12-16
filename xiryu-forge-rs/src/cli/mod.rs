@@ -1,7 +1,7 @@
 //! Native unified `xiryu` CLI entrypoint (Phase 6C).
 //! Executes core `.xry`, declarative `.toml` DSFL, `prove`, `meta`, `forge`, `domain init/list/extract/sql-extract`
 //! `refine` / `structure` and `trace check` natively, while delegating custom Python DSFLs, `trace refine` /
-//! `attest`, `conformance`, `guard` and `check --json`/`--json-out` to `xiryu.py` when present (coverage contract:
+//! `attest`, `conformance` and `guard` to `xiryu.py` when present (coverage contract:
 //! README.md "Native `xiryu` vs `python3 xiryu.py`", enforced by tests/test_cli_coverage.py).
 
 mod decl_expr;
@@ -214,20 +214,21 @@ fn refine_source(path: &Path) -> (Option<PathBuf>, Option<String>) {
     (Some(parent), Some(py_path_str(path)))
 }
 
-fn parse_xry_file(path: &Path) -> Result<Spec, CliErr> {
-    parse_xry_file_as(path, include_base_for_path(path))
+fn parse_xry_file_as(
+    path: &Path,
+    (base_dir, source_name): (Option<PathBuf>, Option<String>),
+) -> Result<Spec, CliErr> {
+    let text = read_utf8_file(path)?;
+    parse_xry_source(&check_json::Source {
+        text: &text,
+        base_dir: base_dir.as_deref(),
+        name: source_name.as_deref(),
+    })
 }
 
-fn parse_xry_file_as(path: &Path, (base_dir, source_name): (Option<PathBuf>, Option<String>)) -> Result<Spec, CliErr> {
-    let text = read_utf8_file(path)?;
-    let resolved = resolve_includes(
-        &text,
-        "include",
-        true,
-        base_dir.as_deref(),
-        source_name.as_deref(),
-    )
-    .map_err(|e| CliErr::spec(e.message))?;
+fn parse_xry_source(source: &check_json::Source<'_>) -> Result<Spec, CliErr> {
+    let resolved = resolve_includes(source.text, "include", true, source.base_dir, source.name)
+        .map_err(|e| CliErr::spec(e.message))?;
     let xry_lines: Vec<XryLine<'_>> = resolved
         .iter()
         .map(|sl| XryLine {
@@ -240,10 +241,10 @@ fn parse_xry_file_as(path: &Path, (base_dir, source_name): (Option<PathBuf>, Opt
 }
 
 fn run_single_xry_check(
-    spec_path: &Path,
+    source: &check_json::Source<'_>,
     auto_steps: Option<i64>,
 ) -> Result<(Spec, VerifyOutput), CliErr> {
-    let spec = parse_xry_file(spec_path)?;
+    let spec = parse_xry_source(source)?;
     if let Some(target_steps) = auto_steps {
         if target_steps < 0 {
             return Err(CliErr::msg("--auto-steps must be a non-negative integer"));
@@ -263,17 +264,7 @@ fn run_single_xry_check(
                 "--auto-steps ({target_steps}) must be >= starting steps ({start})"
             )));
         }
-        let cadical = find_cadical()?;
-        let kernel = find_kernel("XIRYU_KERNEL", "xiryu-kernel")?;
-        verify_kernel_protocol(&kernel).map_err(|e| CliErr::msg(e.message()))?;
-        let cfg = SolverConfig {
-            cadical,
-            kernel,
-            threads: 1,
-            skip_protocol_check: true,
-            cancel: None,
-            parent_cancel: None,
-        };
+        let cfg = check_solver()?;
         let end = target_steps as usize;
         for cur in start..=end {
             let mut cur_spec = spec.clone();
@@ -299,19 +290,23 @@ fn run_single_xry_check(
         unreachable!("loop range start..=end is non-empty");
     }
 
+    let cfg = check_solver()?;
+    let res = verify_spec(&cfg, &spec).map_err(|e| CliErr::msg(e.message()))?;
+    Ok((spec, res))
+}
+
+fn check_solver() -> Result<SolverConfig, CliErr> {
     let cadical = find_cadical()?;
     let kernel = find_kernel("XIRYU_KERNEL", "xiryu-kernel")?;
     verify_kernel_protocol(&kernel).map_err(|e| CliErr::msg(e.message()))?;
-    let cfg = SolverConfig {
+    Ok(SolverConfig {
         cadical,
         kernel,
         threads: 1,
         skip_protocol_check: true,
         cancel: None,
         parent_cancel: None,
-    };
-    let res = verify_spec(&cfg, &spec).map_err(|e| CliErr::msg(e.message()))?;
-    Ok((spec, res))
+    })
 }
 
 fn check_decl_specs(
@@ -325,12 +320,34 @@ fn check_decl_specs(
     reference_memory: Option<i64>,
     require_reference: bool,
     full_trace: bool,
+    mut output: check_json::Output,
     raw_args: &[String],
 ) -> ExitCode {
     if is_python_domain_dir(domain) {
         return delegate_to_python(raw_args, &format!("custom Python DSFL {domain:?}"));
     }
+    if let Err(e) = output.probe() {
+        return e.print_and_exit();
+    }
     if !is_declarative_domain_arg(domain) {
+        if output.enabled() {
+            if domain.ends_with(".toml") {
+                if let Err(e) = fs::metadata(domain) {
+                    return CliErr::msg(format!(
+                        "cannot read declarative schema {domain}: {}",
+                        crate::py_text::py_strerror(&e)
+                    ))
+                    .print_and_exit();
+                }
+            } else if let Some(dir) = domains_dir_if_present() {
+                return CliErr::msg(format!(
+                    "domain {} does not exist: {}",
+                    crate::py_text::py_repr(domain),
+                    dir.join(domain).display()
+                ))
+                .print_and_exit();
+            }
+        }
         return unknown_domain_err(domain).print_and_exit();
     }
 
@@ -350,25 +367,12 @@ fn check_decl_specs(
         eprintln!("[domain] Note: --no-cache has no effect on declarative (.toml) domains");
     }
 
-    let cadical = match find_cadical() {
-        Ok(p) => p,
-        Err(e) => return e.print_and_exit(),
-    };
-    let kernel = match find_kernel("XIRYU_KERNEL", "xiryu-kernel") {
-        Ok(p) => p,
-        Err(e) => return e.print_and_exit(),
-    };
-    if let Err(e) = verify_kernel_protocol(&kernel) {
-        return CliErr::msg(e.message()).print_and_exit();
+    let solver = check_solver();
+    if let Err(e) = &solver {
+        if !output.enabled() {
+            return e.print_and_exit();
+        }
     }
-    let cfg = SolverConfig {
-        cadical,
-        kernel,
-        threads: 1,
-        skip_protocol_check: true,
-        cancel: None,
-        parent_cancel: None,
-    };
 
     let schema_source = resolve_schema_source_arg(domain);
     let templates_dir = templates_dir_if_present().map(|p| p.to_string_lossy().into_owned());
@@ -378,17 +382,18 @@ fn check_decl_specs(
 
     for sp in specs {
         let safe_path = tools::printable_str(&sp.to_string_lossy());
-        if multi {
+        if multi && !output.stdout {
             println!("=== {safe_path} ===");
         }
-        let spec_text = match read_utf8_file(sp) {
-            Ok(t) => t,
+        let (spec_text, cfg) = match read_utf8_file(sp)
+            .and_then(|t| solver.as_ref().map(|cfg| (t, cfg)).map_err(Clone::clone))
+        {
+            Ok(pair) => pair,
             Err(e) => {
-                if multi {
-                    println!("[xiryu] ERROR: {}", tools::one_line(&match e { CliErr::Msg(m) | CliErr::Spec(m) => m }));
-                } else {
-                    let _ = e.print_and_exit();
-                }
+                let msg = tools::one_line(&match e {
+                    CliErr::Msg(m) | CliErr::Spec(m) => m,
+                });
+                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg);
                 worst = worst.max(2);
                 summary.push((safe_path, "ERROR".to_string(), 2));
                 continue;
@@ -401,7 +406,10 @@ fn check_decl_specs(
             Json::Null
         };
         let mut pvec = vec![
-            ("schema_source".to_string(), Json::Str(schema_source.clone())),
+            (
+                "schema_source".to_string(),
+                Json::Str(schema_source.clone()),
+            ),
             ("spec_text".to_string(), Json::Str(spec_text)),
             (
                 "base_dir".to_string(),
@@ -428,7 +436,7 @@ fn check_decl_specs(
             pvec.push(("templates_dir".to_string(), Json::Str(td.clone())));
         }
         let payload = Json::Object(pvec);
-        let (ok, resp) = handle_decl_check(&cfg, &payload);
+        let (ok, resp) = handle_decl_check(cfg, &payload);
         if !ok {
             let ekind = resp
                 .get("error_kind")
@@ -439,28 +447,15 @@ fn check_decl_specs(
                 .and_then(Json::as_str)
                 .unwrap_or("declarative check failed");
             let line = tools::one_line(msg);
-            let status_label = if ekind == "spec" {
-                if multi {
-                    println!("[xiryu] SPEC ERROR: {line}");
-                } else {
-                    eprintln!("[xiryu] SPEC ERROR: {line}");
-                }
-                "SPEC ERROR"
-            } else if ekind == "domain_mismatch" {
-                if multi {
-                    println!("[xiryu] ERROR: {line}");
-                } else {
-                    eprintln!("[xiryu] ERROR: {line}");
-                }
-                "DOMAIN MISMATCH"
-            } else {
-                if multi {
-                    println!("[xiryu] ERROR: {line}");
-                } else {
-                    eprintln!("[xiryu] ERROR: {line}");
-                }
-                "ERROR"
+            if output.enabled() && ekind == "schema" {
+                return CliErr::msg(line).print_and_exit();
+            }
+            let status_label = match ekind {
+                "spec" => "SPEC ERROR",
+                "domain_mismatch" => "DOMAIN MISMATCH",
+                _ => "ERROR",
             };
+            report_domain_error(&mut output, multi, &safe_path, status_label, &line);
             worst = worst.max(2);
             summary.push((safe_path, status_label.to_string(), 2));
             continue;
@@ -473,49 +468,91 @@ fn check_decl_specs(
                 }
             }
         }
-        if let (Some(ep), Some(xry)) = (emit_xry, resp.get("xry").and_then(Json::as_str)) {
-            if let Some(parent) = ep.parent().filter(|p| !p.as_os_str().is_empty()) {
-                let _ = fs::create_dir_all(parent);
-            }
-            if let Err(e) = fs::write(ep, xry.as_bytes()) {
-                return CliErr::msg(format!("cannot write {}: {e}", ep.display())).print_and_exit();
+        let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
+        let emit =
+            emit_xry.filter(|_| !output.enabled() || matches!(status, "VERIFIED" | "VIOLATION"));
+        if let (Some(ep), Some(xry)) = (emit, resp.get("xry").and_then(Json::as_str)) {
+            let write = ep
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| fs::write(ep, xry.as_bytes()));
+            if let Err(e) = write {
+                if !output.enabled() {
+                    return CliErr::msg(format!("cannot write {}: {e}", ep.display()))
+                        .print_and_exit();
+                }
+                let msg = tools::one_line(&format!(
+                    "cannot write --emit-xry {}: {}",
+                    ep.display(),
+                    crate::py_text::py_strerror(&e)
+                ));
+                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg);
+                worst = 2;
+                continue;
             }
         }
-        let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
-        let code = print_domain_check_response(&resp, verbose, full_trace);
+        if output.enabled() {
+            output.records.push(check_json::domain_record(
+                &safe_path, status, &resp, None, full_trace, verbose,
+            ));
+        }
+        let code = if output.stdout {
+            tools::check_exit_code(status)
+        } else {
+            print_domain_check_response(&resp, verbose, full_trace)
+        };
         worst = worst.max(code);
         summary.push((safe_path, status.to_string(), code));
     }
 
-    if multi {
+    if multi && !output.stdout {
         for (safe_path, status_label, code) in summary {
             println!("[xiryu] Summary: exit {code} {status_label}: {safe_path}");
         }
     }
-    ExitCode::from(worst.clamp(0, 255) as u8)
+    output.finish(Some(domain), worst)
+}
+
+fn report_domain_error(
+    output: &mut check_json::Output,
+    multi: bool,
+    path: &str,
+    status: &str,
+    msg: &str,
+) {
+    if output.enabled() {
+        output.records.push(check_json::domain_record(
+            path,
+            status,
+            &Json::Null,
+            Some(msg),
+            false,
+            false,
+        ));
+    }
+    let label = if status == "SPEC ERROR" {
+        status
+    } else {
+        "ERROR"
+    };
+    if !multi {
+        eprintln!("[xiryu] {label}: {msg}");
+    } else if !output.stdout {
+        println!("[xiryu] {label}: {msg}");
+    }
 }
 
 fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
-    // Both public JSON schemas still use xiryu.py. P5 tests the Rust core renderer separately
-    // until the CLI also handles report files, argument errors and domain reports.
-    let json = args.iter().any(|a| {
-        let head = split_flag(a).0;
-        head == "--json" || head == "--json-out"
-    });
-    // A help request is answered here, also for `--json` (not by the delegated xiryu.py), so it works without a
-    // checkout too. An argparse error in a `--json` line is left to xiryu.py, which also removes a stale
-    // `--json-out` report then.
+    let refused = |e| check_json::refused(args, e);
     match help_scan::scan(args, &help_scan::CHECK) {
         help_scan::Scan::Help => {
             println!("{}", help_scan::CHECK.usage);
             return ExitCode::SUCCESS;
         }
-        help_scan::Scan::Error(m) if !json => return CliErr::msg(m).print_and_exit(),
+        help_scan::Scan::Error(m) => return refused(CliErr::msg(m)),
         _ => {}
     }
-    if json {
-        return delegate_to_python(raw_args, "`xiryu check --json` / `--json-out`");
-    }
+    let mut output = check_json::Output::default();
     let mut specs: Vec<PathBuf> = Vec::new();
     let mut full_trace = false;
     let mut auto_steps: Option<i64> = None;
@@ -530,16 +567,48 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
     let mut i = 0usize;
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
+        if let Some(value) = inline.filter(|_| {
+            matches!(
+                flag,
+                "--json" | "--verbose" | "--full-trace" | "--no-cache" | "--require-reference"
+            )
+        }) {
+            return refused(CliErr::msg(format!(
+                "argument {flag}: ignored explicit argument {}",
+                crate::py_text::py_repr(value)
+            )));
+        }
+        if inline.is_none()
+            && matches!(
+                flag,
+                "--json-out"
+                    | "--domain"
+                    | "--emit-xry"
+                    | "--reference-timeout"
+                    | "--reference-memory"
+            )
+            && args.get(i + 1).is_some_and(|v| {
+                v.starts_with('-') && v != "-" && !help_scan::is_negative_number(v)
+            })
+        {
+            return refused(CliErr::msg(format!(
+                "argument {flag}: expected one argument"
+            )));
+        }
         match flag {
+            "--json" => output.stdout = true,
+            "--json-out" => match take_opt_val(args, &mut i, inline, flag) {
+                Ok(v) => output.file = Some(v),
+                Err(e) => return refused(e),
+            },
             "--auto-steps" => {
                 if let Some(v) = inline {
                     match v.parse::<i64>() {
                         Ok(n) => auto_steps = Some(n),
                         Err(_) => {
-                            return CliErr::msg(format!(
+                            return refused(CliErr::msg(format!(
                                 "argument --auto-steps: invalid int value: {v:?}"
-                            ))
-                            .print_and_exit();
+                            )));
                         }
                     }
                 } else if let Some(next) = args.get(i + 1) {
@@ -555,34 +624,36 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             }
             "--domain" => match take_opt_val(args, &mut i, inline, "--domain") {
                 Ok(v) => domain = Some(v.to_string()),
-                Err(e) => return e.print_and_exit(),
+                Err(e) => return refused(e),
             },
             "--emit-xry" => match take_opt_val(args, &mut i, inline, "--emit-xry") {
                 Ok(v) => emit_xry = Some(PathBuf::from(v)),
-                Err(e) => return e.print_and_exit(),
+                Err(e) => return refused(e),
             },
             "-v" | "--verbose" => verbose = true,
             "--no-cache" => no_cache = true,
             "--full-trace" => full_trace = true,
             "--require-reference" => require_reference = true,
-            "--reference-timeout" => match take_opt_f64(args, &mut i, inline, "--reference-timeout")
-            {
-                Ok(v) => reference_timeout = Some(v),
-                Err(e) => return e.print_and_exit(),
-            },
-            "--reference-memory" => match take_opt_i64(args, &mut i, inline, "--reference-memory")
-            {
-                Ok(v) => reference_memory = Some(v),
-                Err(e) => return e.print_and_exit(),
-            },
+            "--reference-timeout" => {
+                match take_opt_f64(args, &mut i, inline, "--reference-timeout") {
+                    Ok(v) => reference_timeout = Some(v),
+                    Err(e) => return refused(e),
+                }
+            }
+            "--reference-memory" => {
+                match take_opt_i64(args, &mut i, inline, "--reference-memory") {
+                    Ok(v) => reference_memory = Some(v),
+                    Err(e) => return refused(e),
+                }
+            }
             "--" => {
                 // End of options (argparse-compatible): everything after is a spec path, even
                 // `-x.xry` / `--help=x.xry` (the pre-commit hook passes filenames after `--`).
                 specs.extend(args[i + 1..].iter().map(PathBuf::from));
                 break;
             }
-            other if other.starts_with('-') => {
-                return CliErr::msg(format!("unrecognized arguments: {other}")).print_and_exit();
+            other if other.starts_with('-') && other != "-" => {
+                return refused(CliErr::msg(format!("unrecognized arguments: {other}")));
             }
             other => specs.push(PathBuf::from(other)),
         }
@@ -590,7 +661,16 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
     }
 
     if specs.is_empty() {
-        return CliErr::msg("the following arguments are required: spec").print_and_exit();
+        return refused(CliErr::msg("the following arguments are required: spec"));
+    }
+    if output.file == Some("-") {
+        output.stdout = true;
+        output.file = None;
+    }
+    if output.enabled() {
+        for spec in &mut specs {
+            *spec = PathBuf::from(py_path_str(spec));
+        }
     }
     if emit_xry.is_some() {
         if domain.is_none() {
@@ -625,44 +705,80 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             reference_memory,
             require_reference,
             full_trace,
+            output,
             raw_args,
         );
     }
 
-    if specs.len() == 1 {
-        return match run_single_xry_check(&specs[0], auto_steps) {
-            Ok((spec, out)) => ExitCode::from(print_check_result_opts(&spec, &out, full_trace) as u8),
-            Err(e) => e.print_and_exit(),
-        };
+    if let Err(e) = output.probe() {
+        return e.print_and_exit();
     }
-
-    let mut worst = 0i32;
+    let multi = specs.len() > 1;
+    let mut worst = 0;
     let mut summary = Vec::new();
+    let mut pending_error = None;
     for sp in &specs {
-        let safe_path = tools::printable_str(&sp.to_string_lossy());
-        println!("=== {safe_path} ===");
-        match run_single_xry_check(sp, auto_steps) {
+        let label = tools::printable_str(&sp.to_string_lossy());
+        if multi && !output.stdout {
+            println!("=== {label} ===");
+        }
+        let (base, name) = include_base_for_path(sp);
+        let text = read_utf8_file(sp);
+        let source = check_json::Source {
+            text: text.as_deref().unwrap_or_default(),
+            base_dir: base.as_deref(),
+            name: name.as_deref(),
+        };
+        let result = text
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|_| run_single_xry_check(&source, auto_steps));
+        if output.enabled() {
+            let (rec, warning) = check_json::record(
+                &label,
+                result.as_ref().map(|(s, v)| (s, v, source)),
+                full_trace,
+            );
+            if let Some(line) = warning {
+                eprintln!("{line}");
+            }
+            output.records.push(rec);
+        }
+        let status = match result {
             Ok((spec, out)) => {
-                let code = print_check_result_opts(&spec, &out, full_trace);
-                worst = worst.max(code);
-                summary.push((safe_path, out.status.to_string(), code));
+                if !output.stdout {
+                    print_check_result_opts(&spec, &out, full_trace);
+                }
+                out.status
             }
-            Err(CliErr::Spec(m)) => {
-                println!("[xiryu] SPEC ERROR: {}", tools::one_line(&m));
-                worst = worst.max(2);
-                summary.push((safe_path, "SPEC ERROR".to_string(), 2));
+            Err(e) => {
+                let status = if matches!(e, CliErr::Spec(_)) {
+                    "SPEC ERROR"
+                } else {
+                    "ERROR"
+                };
+                if !multi {
+                    pending_error = Some(e);
+                } else if !output.stdout {
+                    println!("{}", e.line());
+                }
+                status
             }
-            Err(CliErr::Msg(m)) => {
-                println!("[xiryu] ERROR: {}", tools::one_line(&m));
-                worst = worst.max(2);
-                summary.push((safe_path, "ERROR".to_string(), 2));
-            }
+        };
+        let code = tools::check_exit_code(status);
+        worst = worst.max(code);
+        if multi && !output.stdout {
+            summary.push((label, status, code));
         }
     }
-    for (safe_path, status_label, code) in summary {
-        println!("[xiryu] Summary: exit {code} {status_label}: {safe_path}");
+    for (label, status, code) in summary {
+        println!("[xiryu] Summary: exit {code} {status}: {label}");
     }
-    ExitCode::from(worst.clamp(0, 255) as u8)
+    let exit = output.finish(None, worst);
+    if let Some(e) = pending_error {
+        eprintln!("{}", e.line());
+    }
+    exit
 }
 
 fn cmd_meta(args: &[String]) -> ExitCode {
@@ -1420,6 +1536,7 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
         reference_memory,
         require_reference,
         full_trace,
+        check_json::Output::default(),
         raw_args,
     )
 }

@@ -190,8 +190,9 @@ usage), and xiryu stops with `[xiryu] ERROR: kernel binary is stale or incompati
 ## Native `xiryu` vs `python3 xiryu.py`
 
 The Rust implementation is canonical (Issue #137). `python3 xiryu.py` (Python 3.11+, standard library only) is the internal
-host of the **delegated** rows and has no other command: `meta`, `forge`, `prove`, `refine`, `structure`, `domain init` / `extract` /
-`sql-extract` / `new` and the declarative gate (`domain check <declarative DSFL>`) run only in the native binary. Its
+host of the **delegated** rows. Its `check` command also accepts core and declarative specs, including JSON output.
+Only the native binary runs `meta`, `forge`, `prove`, `refine`, `structure`, `domain init` / `extract` /
+`sql-extract` / `new` and the declarative gate (`domain check <declarative DSFL>`). The Python CLI’s
 verification core is the Rust `xiryu-forge` worker, which the verifying commands require (the trace / conformance commands
 are pure Python plus the kernels and run without it; see Requirements).
 The native `xiryu` binary (Rust) runs the **native** rows itself and re-runs the **delegated** rows as `python3 xiryu.py <same arguments>`, passing
@@ -203,15 +204,14 @@ exits 2, and a Python DSFL name such as `sql_migration` gives `[xiryu] ERROR: un
 checkout found: ...)` (exit 2). So the release archive alone (mise, `install.ps1`) runs only the native rows.
 For the native rows the native binary is the reference: its exit codes and output are pinned by the goldens in
 `tests/golden/` (checked by `tests/test_golden.py`; see [tests/golden/README.md](tests/golden/README.md)) and by native-only
-tests. `python3 xiryu.py` gave the same exit codes on the golden corpus when it was recorded (Phase 1a); it is no longer
-compared with the native binary. Delegated rows are `xiryu.py` itself.
+tests. `python3 xiryu.py` gave the same exit codes on the golden corpus when it was recorded (Phase 1a); current parity tests compare selected `check` outputs, including JSON. Delegated rows are `xiryu.py` itself.
 
 <!-- cli-coverage:begin -->
 | Command | Native `xiryu` | Notes |
 | :--- | :--- | :--- |
 | `check` | native | `.xry`, and declarative DSFLs (`--domain` built-in template or `.toml`) |
 | `check --domain <Python DSFL>` | delegated | `domains/<name>/` without `domain.toml`: the shipped `sql_migration` (`.sqlm`) and `approval_flow` (`.aflow`), and DSFLs from `domain new` |
-| `check --json` / `check --json-out` | delegated | agent JSON reports `xiryu-check/v1` and, with `--domain`, `xiryu-domain-check/v1`; `xiryu.py` is their only producer, so both CLIs print the same JSON ([docs/agent-output.en.md](docs/agent-output.en.md)) |
+| `check --json` / `check --json-out` | native | `xiryu-check/v1` for `.xry` and `xiryu-domain-check/v1` for declarative DSFLs. Python DSFLs still delegate ([JSON reports](docs/agent-output.en.md)) |
 | `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2 |
 | `forge` | native | |
 | `prove` | native | `--domain` accepts declarative DSFLs only |
