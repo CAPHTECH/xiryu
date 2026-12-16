@@ -8,7 +8,10 @@ workflow**). Nothing runs on a schedule.
 
 | Job (`.github/workflows/ci.yml`) | What it runs |
 |---|---|
-| `pr-light` | `xiryu-kernel`: `XIRYU_REQUIRE_CADICAL=1 cargo test`; `xiryu-forge-rs`: `cargo test --workspace`; one Linux `cargo build --release` of both, with the protocol / version of the binaries checked; then the Python smoke subset `python3 tests/run_tests.py --smoke` with `skipped=0`. |
+| `pr-kernel`, `pr-forge` | Build the Linux release binaries in parallel and upload them for the other jobs. The kernel job checks both workspaces’ dependency constraints and runs the smoke coverage and runner regression tests. |
+| `pr-rust` | After `pr-kernel`, run `XIRYU_REQUIRE_CADICAL=1 cargo test` in `xiryu-kernel` and `cargo test --workspace` in `xiryu-forge-rs` with the release kernels available. |
+| `pr-smoke` | After both builds, check binary protocols and version, then run three parts of the Python smoke suite. Each requires `skipped=0`. |
+| `pr-light` | Keep the existing PR Light check name and require success from both builds, Rust tests and every smoke part. |
 | `verify-lean` | `lean XiryuSoundness.lean` and `lean XiryuTTSoundness.lean` in `xiryu-proof/`. |
 | `changes` | Path filter: `git diff --name-only <base>...<head>`. |
 | `verify-tcb` | Only when the PR touches `xiryu-kernel/` (`xiryu-kernel` and `xiryu-tt`), `xiryu-proof/` or `.github/workflows/`, or when the path filter failed (fail-safe): the `xiryu-tt` vs Lean model differential test `python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000 --extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs` ([`xiryu-proof/TT_MODEL_GAP.md`](../xiryu-proof/TT_MODEL_GAP.md) section 3). |
@@ -18,10 +21,17 @@ On a push to `main`, `changes` does not run, so `verify-tcb` always runs there (
 composite action) runs on every pull request as well as on `main` pushes and dispatch.
 
 The smoke subset is the list `SMOKE_TESTS` in [`tests/run_tests.py`](../tests/run_tests.py): CLI, skill and
-output-contract tests and unit tests that are cheap on a CI runner. Entries are test-ID prefixes (`module` or
-`module.Class`); an entry that matches no test is an error, so a rename cannot drop a test from the subset
+output-contract tests and unit tests. Entries are test-ID prefixes (module, class or individual test).
+An entry that matches no test is an error, so a rename cannot drop a test from the subset
 silently. A new test module is not in the subset until it is added there; it still runs in `--fast` / the full
 suite at QA.
+
+Run `python3 tests/run_tests.py --smoke` for the entire subset. Add `--smoke-part help -j 1` to run the CLI
+help matrix with one worker so its subprocess pool can use all available CPUs. Parts `a` and `b` take
+alternating entries from the remaining sorted test IDs and use four workers each in CI (`-j 4`).
+Before the smoke jobs start, the kernel job checks the workflow matrix against all selected smoke IDs
+for omissions and duplicates. A run fails if a worker exits without reporting a selected item.
+The release and debug caches use separate exact keys for each workspace.
 
 The subset includes the TCB line-count budget in `tests/test_tcb_budget.py` (#55). The limits match the
 non-Kani counts at `4669772` under `xiryu-kernel/src/`, 493 for `main.rs` and 971 for `bin/xiryu-tt.rs`.
@@ -40,7 +50,7 @@ only, no publishing).
 
 ## QA (`workflow_dispatch`)
 
-Start **Actions → CI → Run workflow** on `main` or a branch. All jobs except `pr-light` and
+Start **Actions → CI → Run workflow** on `main` or a branch. All jobs except the `pr-*` jobs and
 `changes` run. The entire suite on each of Linux and macOS is the union of three
 selections from [`tests/run_tests.py`](../tests/run_tests.py). The `--fast` selection excludes
 exactly `test_domain_dsl.py` and `test_domain_tv.py`. Each of those modules runs in full with

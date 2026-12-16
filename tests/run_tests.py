@@ -36,10 +36,10 @@ REPO = TESTS_DIR.parent
 
 HEAVY_MODULES = frozenset({"test_domain_dsl", "test_domain_tv"})
 # PR-tier smoke subset (`--smoke`, docs/ci.en.md): CLI / skill / output-contract tests and unit tests that are
-# cheap on a CI runner. Entries are test-ID prefixes (`module` or `module.Class`). Everything else runs only in the
+# cheap on a CI runner. Entries are module, class or method prefixes. Everything else runs only in the
 # QA-tier jobs (`--fast`, the full suite; CI started by hand). Keep out: live DSFL gates and modules that trigger the
 # sql_migration gate pre-warm (SQL_MIGRATION_PREWARM_MODULES), showcase end-to-end, differential / randomized
-# tests and any single test that takes more than a few seconds. Every entry must match at least one test.
+# tests. CI runs the expensive help matrix separately. Every entry must match at least one test.
 SMOKE_TESTS = (
     # CLI, skill and output contracts
     "test_skill_contract",
@@ -76,6 +76,7 @@ SMOKE_TESTS = (
     # Native formula size limits and memory cap (Issue #136)
     "test_native_property_limit",
 )
+HELP_TEST = "test_cli_coverage.CliArgumentAlignmentTest.test_help_detection_matches_argparse"
 CPU0_PINNED_TESTS = frozenset({
     "test_domain_dsl.DomainSpeedAndMultiOutputTest.test_addr_b1_and_m2_regressions",
 })
@@ -168,6 +169,13 @@ def _discover_test_ids(pattern: str) -> list[str]:
             raise RuntimeError(f"Failed to load {case.id()}: {exc}")
         test_ids.append(case.id())
     return test_ids
+
+
+def _smoke_part(selected: list[str], part: str) -> list[str]:
+    if part == "help":
+        return [tid for tid in selected if tid == HELP_TEST]
+    others = sorted(tid for tid in selected if tid != HELP_TEST)
+    return others[::2] if part == "a" else others[1::2]
 
 
 def _sort_key(test_id: str) -> tuple[int, str]:
@@ -399,12 +407,16 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="run only the PR-tier smoke subset (SMOKE_TESTS prefixes; see docs/ci.en.md)",
     )
+    parser.add_argument("--smoke-part", choices=("help", "a", "b"), help="run one partition of --smoke")
     parser.add_argument("-v", "--verbose", action="store_true", help="print each test outcome and any failure details immediately")
     parser.add_argument("--failfast", action="store_true", help="stop scheduling new tests on first failure/error")
     parser.add_argument("--top-slow", type=int, default=10, help="show N slowest tests at the end (default: 10)")
     parser.add_argument("--_worker", nargs=2, metavar=("TEST_ID", "RESULT_JSON"), help=argparse.SUPPRESS)
     parser.add_argument("--_cpus", default="", help=argparse.SUPPRESS)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.smoke_part and not args.smoke:
+        parser.error("--smoke-part requires --smoke")
+    return args
 
 
 def _print_failure(bad: dict) -> None:
@@ -454,6 +466,9 @@ def main(argv: list[str] | None = None) -> int:
         if filters and not any(f in tid.lower() for f in filters):
             continue
         selected.append(tid)
+
+    if args.smoke_part:
+        selected = _smoke_part(selected, args.smoke_part)
 
     if not selected:
         print("[run_tests] no tests matched the selection filters", file=sys.stderr)
@@ -589,7 +604,14 @@ def main(argv: list[str] | None = None) -> int:
         f"\n[run_tests] Ran {total_cases} tests ({len(results)} items) in {wall_s:.2f}s "
         f"[ok={passed}, skipped={skipped}, fail={len(failures)}, error={len(errors)}]"
     )
-    return 0 if (not failures and not errors and total_cases > 0) else 1
+    if failures or errors or total_cases == 0:
+        return 1
+    if len(results) != total_to_run:
+        missing = sorted(set(selected) - {r["id"] for r in results})
+        print(f"[run_tests] incomplete run: {len(results)}/{total_to_run} results, missing: {', '.join(missing)}",
+              file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
