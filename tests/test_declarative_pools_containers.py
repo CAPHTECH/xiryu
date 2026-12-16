@@ -63,8 +63,8 @@ class PoolsAndContainersParserTest(unittest.TestCase):
                 never count > 3
                 """,
             )
-            self.assertIn("forall", spec.decl_by_domain)
-            self.assertIn("count", spec.decl_by_domain)
+            self.assertIn("forall", {d.domain_name for d in spec.decls})
+            self.assertIn("count", {d.domain_name for d in spec.decls})
 
             for bad_line in (
                 "pool p 2 { f: bool }\nnever true\n",
@@ -104,7 +104,7 @@ class PoolsAndContainersParserTest(unittest.TestCase):
             )
             for i in range(2):
                 for fld in ("ready", "phase", "epoch"):
-                    self.assertIn(f"workers__{i}__{fld}", spec.decl_by_domain)
+                    self.assertIn(f"workers__{i}__{fld}", {d.domain_name for d in spec.decls})
             sem = domain_tv.parse_semantics(dd.build_semantics(spec))
             self.assertEqual(len(sem.vars), 10)  # 2*3 + 2*2
 
@@ -867,7 +867,7 @@ never (q.len == 1 and q.head != ev)
                     cluster,
                     "mode bmc\nsteps 1\nqueue q cap 2 of (ev)\naction bad: enqueue q ev do next.q.len == 1\nnever false\n",
                 )
-            self.assertIn("modifies container 'q' in both container clause and `do`", str(ctx_conf.exception))
+            self.assertIn('modifies container "q" in both container clause and `do`', str(ctx_conf.exception))
 
     def test_constant_folded_count_passes_tv_and_explore(self):
         cluster = dd.load_declarative_schema(dd.TEMPLATES_DIR / "cluster.toml")

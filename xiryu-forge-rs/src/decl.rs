@@ -23,6 +23,8 @@ use crate::tv::{eval_b, validate_translation, BExpr, BSemantics, BTransition, BV
 use crate::verify::{verify_spec, VerifyOutput};
 use crate::xry_parser::parse_xry_spec;
 
+mod metadata;
+
 pub const DEFAULT_EXPLICIT_MAX_STATES: usize = 50_000;
 const CTI_TITLE: &str = "Counterexample-to-Induction (CTI) Trace (Step 0 may be unreachable):";
 const COMPLETENESS_TITLE: &str = "Simple Product Path Witness (completeness bound not yet reached):";
@@ -1310,6 +1312,15 @@ pub(crate) fn load_schema_from_payload(payload: &Json) -> Result<DeclarativeSche
         .map_err(DeclRunErr::from_decl)
 }
 
+pub fn handle_decl_schema(payload: &Json) -> Json {
+    match load_schema_from_payload(payload) {
+        Ok(s) => metadata::schema(&s),
+        // A malformed clause in a schema macro is a schema error at this boundary.
+        Err(DeclRunErr::Spec(m)) => DeclRunErr::Schema(m).to_json_pair().1,
+        Err(e) => e.to_json_pair().1,
+    }
+}
+
 /// Compile a declarative `.dsl` spec into Path A `.xry` and Path B Python `semantics` JSON.
 pub fn handle_decl_compile(payload: &Json) -> (bool, Json) {
     let res: Result<Json, DeclRunErr> = (|| {
@@ -1336,7 +1347,9 @@ pub fn handle_decl_compile(payload: &Json) -> (bool, Json) {
         let sem_obj = build_semantics(&decl_spec).map_err(DeclRunErr::from_decl)?;
         let sem_json = parse_json(&sem_obj.to_python_json()).map_err(DeclRunErr::Tool)?;
 
-        Ok(Json::Object(vec![
+        let metadata = (payload.get("include_metadata").and_then(Json::as_bool) == Some(true))
+            .then(|| metadata::spec(&decl_spec));
+        let mut fields = vec![
             ("ok".to_string(), Json::Bool(true)),
             ("xry".to_string(), Json::Str(xry)),
             ("semantics".to_string(), sem_json),
@@ -1366,10 +1379,21 @@ pub fn handle_decl_compile(payload: &Json) -> (bool, Json) {
                         .collect(),
                 ),
             ),
-        ]))
+        ];
+        if let Some(m) = metadata {
+            fields.push(("metadata".into(), m));
+        }
+        Ok(Json::Object(fields))
     })();
     match res {
         Ok(j) => (true, j),
+        // Preserve XryLimitError for the Python adapter, just as spec-ir does.
+        Err(DeclRunErr::Spec(m))
+            if payload.get("include_metadata").and_then(Json::as_bool) == Some(true)
+                && m.contains("Expression nesting depth ") =>
+        {
+            DeclRunErr::Limit(m).to_json_pair()
+        }
         Err(e) => e.to_json_pair(),
     }
 }

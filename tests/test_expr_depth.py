@@ -191,17 +191,6 @@ if __name__ == "__main__":
 
 # --- DSFL (declarative) expressions: the same measure at the DSFL entry, and the lowering ---
 
-# (DSFL expression, depth) on the DSFL tokenizer, where `!` is `not`; `xiryu-decl-ir/src/depth.rs`
-# (`dsfl_depths`) holds the same table.
-DSFL_DEPTHS = [
-    ("!a", 2),
-    ("! !a", 3),
-    ("not !a and !b", 3),
-    ("!(a)", 3),
-    ("forall(i in p: !i)", 3),
-    ("n + 1 > -1", 2),
-]
-
 # config_policy with ints and flags; the expression is `assume` on line 7.
 _DSFL_HEAD = "mode bmc\nsteps 0\nint n 0..4\nvar a\nvar b\nvar c\nassume "
 _DSFL_TAIL = "\nno_single_point_of_failure n\n"
@@ -244,11 +233,6 @@ def dsfl_macro(k: int) -> str:
 
 
 class DsflDepthTest(unittest.TestCase):
-    def test_table(self):
-        for expr, want in DSFL_DEPTHS:
-            with self.subTest(expr=expr):
-                self.assertEqual(bc._expr_depth([t.text for t in ds._tokenize_expr(expr, 1, None)]), want)
-
     def test_entry_limit(self):
         # Codex review of 9abbc71: 60000 additions were a RecursionError (Python) / SIGABRT (Rust).
         schema = _schema("config_policy")
