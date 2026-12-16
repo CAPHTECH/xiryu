@@ -694,6 +694,22 @@ class CliArgumentAlignmentTest(unittest.TestCase):
         cmd = [str(exe), *argv] if exe != "py" else [sys.executable, str(REPO / "xiryu.py"), *argv]
         return subprocess.run(cmd, cwd=str(cwd), env=run_env, capture_output=True, text=True, encoding="utf-8", timeout=300)
 
+    def test_delegated_interleaved_specs(self):
+        with tempfile.TemporaryDirectory() as td:
+            for name in ("a.xry", "b.xry", "--last.xry"):
+                (Path(td) / name).write_text(_IND_XRY, encoding="utf-8")
+            for exe in (self.native, "py"):
+                with self.subTest(exe=str(exe)):
+                    p = self._run(exe, ["check", "a.xry", "--json", "b.xry", "--", "--last.xry"], cwd=td)
+                    q = self._run(exe, ["check", "--json", "a.xry", "b.xry", "--", "--last.xry"], cwd=td)
+                    self.assertEqual((p.returncode, q.returncode), (0, 0), p.stderr + q.stderr)
+                    self.assertEqual(p.stdout, q.stdout)
+                    for name in ("a.xry", "b.xry", "--last.xry"):
+                        self.assertIn(name, p.stdout)
+                    bad = self._run(exe, ["check", "a.xry", "--json", "--bogus", "b.xry"], cwd=td)
+                    self.assertEqual((bad.returncode, bad.stdout), (2, ""))
+                    self.assertIn("--bogus", bad.stderr)
+
     def test_auto_steps_without_value_before_a_positional(self):
         """`--auto-steps SPEC` means `--auto-steps 32 SPEC` in both CLIs (xiryu.py used to read SPEC as MAX, exit 2)."""
         with tempfile.TemporaryDirectory() as td:

@@ -739,7 +739,16 @@ def _main() -> None:
     p_guard.error = _recording(p_guard.error)
     p_check.error = _recording(p_check.error)
     try:
-        args = parser.parse_args(_normalize_auto_steps(sys.argv[1:]))
+        args, rest = parser.parse_known_args(_normalize_auto_steps(sys.argv[1:]))
+        if rest and (args.cmd == "check" or (args.cmd == "domain" and args.domain_cmd == "verify")):
+            # argparse stops nargs="+" at the first option. Only specs can follow
+            # that positional. Keep unknown options as errors up to the first --.
+            end = rest.index("--") if "--" in rest else len(rest)
+            if not any(s.startswith("-") and s != "-" for s in rest[:end]):
+                args.specs.extend(map(Path, rest[:end] + rest[end + 1:]))
+                rest = []
+        if rest:
+            parser.error("unrecognized arguments: " + " ".join(rest))
     except SystemExit as e:
         if e.code == 2 and parse_errors:
             guard.write_argv_error_document(sys.argv[1:], parse_errors[-1])
