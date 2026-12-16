@@ -1252,6 +1252,9 @@ class OutputFailureTest(unittest.TestCase):
                     os.close(fd)
 
 
+_RECURSION = "[xiryu] ERROR: trace check: resource limit (RecursionError); no verdict\n"
+
+
 class StackDepthTest(unittest.TestCase):
     """The native binary at the accepted nesting limits and one past them, on the stack it really runs on
     (its main thread: 8 MiB on Linux and macOS, `/STACK:8388608` on Windows). Expected values: xiryu.py at
@@ -1275,17 +1278,38 @@ class StackDepthTest(unittest.TestCase):
                 self.assertEqual((proc.returncode, proc.stdout, proc.stderr.decode("utf-8")), (2, b"", want))
 
     def test_include_chain_at_and_past_the_annotation_reader_limit(self):
-        for n, rc, err in ((980, 0, ""), (981, 2, "[xiryu] ERROR: trace check: resource limit (RecursionError); no verdict\n")):
-            with self.subTest(levels=n), tempfile.TemporaryDirectory() as tmp:
+        self._chains(((980, "var y", 0, ""), (981, "var y", 2, _RECURSION)))
+
+    def test_include_chain_at_and_past_the_spec_resolver_limit(self):
+        # The spec resolver runs first (before the annotation reader) and alone could overflow the stack:
+        # a file 983 levels deep is read; its `include` of a file not yet included is xiryu.py's RecursionError
+        # (here: missing, and 12,000 levels), while a malformed `include` line there is still a spec error.
+        self._chains((
+            (983, "bogus x", 2, "[xiryu] SPEC ERROR: f982.xry:1: Unsupported syntax: bogus x\n"),
+            (983, "include", 2, "[xiryu] SPEC ERROR: f982.xry:1: `include` needs a file path: `include <path>`\n"),
+            (982, "include missing.xry", 2,
+             "[xiryu] SPEC ERROR: f981.xry:1: cannot include 'missing.xry': No such file or directory\n"),
+            (983, "include missing.xry", 2, _RECURSION),
+            (984, "bogus x", 2, _RECURSION),
+            (12000, "", 2, _RECURSION),
+        ))
+
+    def _chains(self, cases):
+        for n, last, rc, err in cases:
+            with self.subTest(levels=n, last=last), tempfile.TemporaryDirectory() as tmp:
                 d = Path(tmp)
                 for i in range(n):
-                    (d / f"f{i}.xry").write_text(f"include f{i + 1}.xry\n" if i + 1 < n else "var y\n", encoding="utf-8")
+                    (d / f"f{i}.xry").write_text(f"include f{i + 1}.xry\n" if i + 1 < n else last + "\n", encoding="utf-8")
                 (d / "main.xry").write_text("mode bmc\nsteps 1\nvar x\ninclude f0.xry\ninit not x\ntrans not next.x\nforbid x\n",
                                             encoding="utf-8")
                 (d / "t.json").write_text('{"steps":[{"state":{"x":false,"y":false}}]}', encoding="utf-8")
                 proc = subprocess.run([str(native_xiryu()), "trace", "check", "main.xry", "t.json"], cwd=d,
                                       capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
-                self.assertEqual((proc.returncode, proc.stderr.decode("utf-8")), (rc, err))
+                got = proc.stderr.decode("utf-8")
+                if sys.platform == "win32" and "No such file" in err:
+                    # Reduced form on Windows, whose OS error text may differ: the message up to the reason.
+                    got, err = got.split("': ")[0], err.split("': ")[0]
+                self.assertEqual((proc.returncode, got), (rc, err))
                 if rc == 0:
                     self.assertIn(b"[trace] Result: CONFORMS", proc.stdout)
 

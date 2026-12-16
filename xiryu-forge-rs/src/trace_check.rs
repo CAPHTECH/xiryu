@@ -11,7 +11,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use xiryu_decl_ir::expr::resolve_includes;
+use xiryu_decl_ir::expr::{resolve_includes_bounded, INCLUDE_DEPTH_EXCEEDED};
+use xiryu_decl_ir::DeclErrorKind;
 use xiryu_decl_ir::SourceLine;
 
 use crate::annotations::{read_xry_annotations, AnnotationError, SpecAnnotations};
@@ -26,6 +27,14 @@ use crate::trace_json::{encode_text, jrepr, Out};
 use crate::xry_parser::{parse_xry_resolved, XryLine};
 
 pub const SCHEMA_VERSION: &str = "xiryu-trace-check/v1";
+
+/// Python's `RecursionError` in `trace check`, which `run_fail_closed` reports as a resource limit.
+const RECURSION_LIMIT: &str = "trace check: resource limit (RecursionError); no verdict";
+
+/// How deep the spec's `include`s may nest for `trace check`: xiryu.py (9a4743a) resolved a file 983 levels
+/// deep but raised `RecursionError` when that file included any file not yet included (measured; its
+/// default recursion limit is 1000). The annotation reader stops earlier, at 980 (`MAX_INCLUDE_DEPTH`).
+const MAX_SPEC_INCLUDE_DEPTH: usize = 983;
 pub const FIREABLE_MAX_TICKS: i64 = 50_000;
 pub const FAIRNESS_MAX_NODES: usize = 50_000;
 
@@ -785,8 +794,13 @@ pub fn check_trace(
     source_name: Option<&str>,
     opts: CheckOptions,
 ) -> Result<Out, TraceError> {
-    let lines = resolve_includes(spec_text, "include", true, base_dir, source_name)
-        .map_err(|e| TraceError::Spec(e.message))?;
+    // Bounded where Python's recursive resolver ran out of stack (`RecursionError`, a resource limit), so a
+    // deep `include` chain ends in that error instead of overflowing the native stack (Codex review of #148).
+    let lines = resolve_includes_bounded(spec_text, "include", true, base_dir, source_name, Some(MAX_SPEC_INCLUDE_DEPTH))
+        .map_err(|e| match e.kind {
+            DeclErrorKind::Limit if e.message == INCLUDE_DEPTH_EXCEEDED => TraceError::Error(RECURSION_LIMIT.into()),
+            _ => TraceError::Spec(e.message),
+        })?;
     let xl: Vec<XryLine<'_>> = lines
         .iter()
         .map(|l| XryLine { text: &l.text, file: l.file.as_deref(), line_no: l.line_no })
@@ -803,7 +817,7 @@ pub fn check_trace(
         // Python's reader recursed once per `include` level and failed with `RecursionError` past the
         // limit, which `run_fail_closed` reports as a resource limit (exit 2, no verdict).
         Err(E::Annotation(a)) if a.recursion_limit => {
-            Err(TraceError::Error("trace check: resource limit (RecursionError); no verdict".into()))
+            Err(TraceError::Error(RECURSION_LIMIT.into()))
         }
         Err(E::Annotation(a)) => Err(TraceError::Annotation(a)),
         Err(E::InternalName(m) | E::Fail(m)) => Err(TraceError::Error(m)),

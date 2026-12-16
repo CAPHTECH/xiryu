@@ -131,6 +131,25 @@ pub fn resolve_includes(
     base_dir: Option<&Path>,
     source_name: Option<&str>,
 ) -> Result<Vec<SourceLine>, DeclError> {
+    resolve_includes_bounded(text, include_kw, allow_includes, base_dir, source_name, None)
+}
+
+/// The error of [`resolve_includes_bounded`] past its depth bound (`DeclErrorKind::Limit`).
+pub const INCLUDE_DEPTH_EXCEEDED: &str = "maximum recursion depth exceeded";
+
+/// [`resolve_includes`], optionally bounded: with `Some(max)`, a file `max` levels deep (the root file is 0)
+/// whose `include` names a file not yet included fails with [`INCLUDE_DEPTH_EXCEEDED`] (kind `Limit`), before
+/// that file is read or checked for a cycle. That is where the recursive Python resolver hit `RecursionError`
+/// (measured for `trace check`, which passes `Some(983)`), and it bounds the stack this walk uses. `None`
+/// keeps [`resolve_includes`] unbounded.
+pub fn resolve_includes_bounded(
+    text: &str,
+    include_kw: &str,
+    allow_includes: bool,
+    base_dir: Option<&Path>,
+    source_name: Option<&str>,
+    max_depth: Option<usize>,
+) -> Result<Vec<SourceLine>, DeclError> {
     let root_base = base_dir.map(|b| strip_verbatim_prefix(b.canonicalize().unwrap_or_else(|_| b.to_path_buf())));
     let mut active: Vec<PathBuf> = Vec::new();
     let mut seen_done: HashSet<PathBuf> = HashSet::new();
@@ -144,6 +163,7 @@ pub fn resolve_includes(
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         src_text: &str,
         cur_dir: Option<&Path>,
@@ -154,6 +174,8 @@ pub fn resolve_includes(
         active: &mut Vec<PathBuf>,
         seen_done: &mut HashSet<PathBuf>,
         out: &mut Vec<SourceLine>,
+        depth: usize,
+        max_depth: Option<usize>,
     ) -> Result<(), DeclError> {
         let lines = split_spec_lines(src_text, cur_file)?;
         for sl in lines {
@@ -192,6 +214,9 @@ pub fn resolve_includes(
             };
             let raw_target = cdir.join(arg);
             let target = strip_verbatim_prefix(raw_target.canonicalize().unwrap_or(raw_target));
+            if max_depth.is_some_and(|m| depth >= m) && !seen_done.contains(&target) {
+                return Err(DeclError { kind: DeclErrorKind::Limit, message: INCLUDE_DEPTH_EXCEEDED.to_owned() });
+            }
             if let Some(idx) = active.iter().position(|p| p == &target) {
                 let mut chain: Vec<String> = active[idx..]
                     .iter()
@@ -232,6 +257,8 @@ pub fn resolve_includes(
                 active,
                 seen_done,
                 out,
+                depth + 1,
+                max_depth,
             )?;
             active.pop();
             seen_done.insert(target);
@@ -250,6 +277,8 @@ pub fn resolve_includes(
         &mut active,
         &mut seen_done,
         &mut out,
+        0,
+        max_depth,
     )?;
     Ok(out)
 }
@@ -2856,6 +2885,30 @@ pub fn expand_alpha_template(
 #[cfg(test)]
 mod tests {
     use super::{strip_optional_when, strip_verbatim_str};
+
+    /// `Some(max)`: a file `max` levels deep may not include a new file (that is the `Limit` error), but may
+    /// repeat one already included; `None` (what `resolve_includes` passes) has no bound.
+    #[test]
+    fn bounded_include_depth() {
+        use super::{resolve_includes, resolve_includes_bounded, DeclErrorKind, INCLUDE_DEPTH_EXCEEDED};
+        let dir = std::env::temp_dir().join(format!("xiryu-inc-depth-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.xry"), "include b.xry\n").unwrap();
+        std::fs::write(dir.join("b.xry"), "include c.xry\n").unwrap();
+        std::fs::write(dir.join("c.xry"), "var y\n").unwrap();
+        std::fs::write(dir.join("d.xry"), "include c.xry\ninclude e.xry\n").unwrap();
+        std::fs::write(dir.join("e.xry"), "include c.xry\n").unwrap();
+        let run = |text: &str, max| resolve_includes_bounded(text, "include", true, Some(&dir), Some("m.xry"), max);
+        let main = "include a.xry\n";
+        assert!(run(main, None).is_ok());
+        assert!(resolve_includes(main, "include", true, Some(&dir), Some("m.xry")).is_ok());
+        assert!(run(main, Some(3)).is_ok());
+        let e = run(main, Some(2)).unwrap_err();
+        assert_eq!((e.kind, e.message.as_str()), (DeclErrorKind::Limit, INCLUDE_DEPTH_EXCEEDED));
+        // d (1) includes c (2) and then e (2), whose `include c.xry` is already done: allowed at the bound.
+        assert!(run("include d.xry\n", Some(2)).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn strip_optional_when_handles_non_ascii_safely() {
