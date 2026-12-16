@@ -358,7 +358,7 @@ class DispatchFailClosedTest(unittest.TestCase):
                           (argparse.Namespace(cmd="domain", domain_cmd="bogus"), "'domain bogus'")):
             with self.subTest(ns=ns):
                 code, out, err = _run_main(cli, ["check", "x.xry"],
-                                           mock.patch.object(argparse.ArgumentParser, "parse_args", return_value=ns))
+                                           mock.patch.object(argparse.ArgumentParser, "parse_known_args", return_value=(ns, [])))
                 self.assertEqual((code, out), (2, ""), err)
                 self.assertEqual(err, f"[xiryu] ERROR: internal error: no handler for command {shown}; no verdict\n")
 
