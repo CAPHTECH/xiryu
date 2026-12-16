@@ -104,6 +104,47 @@ _DOMAIN_NEW_TOML = (
 )
 
 
+class NativePanicTest(unittest.TestCase):
+    def test_broken_output_is_exit_two_across_commands(self):
+        # A closed pipe makes Rust's println! panic. trace check handles the write error directly.
+        r, w = os.pipe()
+        os.close(r)
+        with os.fdopen(w, "wb") as broken:
+            for command in ("check", "meta", "forge", "prove", "refine", "structure", "domain",
+                            "domain init", "domain extract", "domain sql-extract", "domain new",
+                            "domain list", "domain check", "domain verify", "trace check"):
+                with self.subTest(command=command):
+                    proc = subprocess.run([str(_find_native_xiryu()), *command.split(), "--help"],
+                                          stdout=broken, stderr=subprocess.PIPE, timeout=30)
+                    self.assertEqual(proc.returncode, 2, proc.stderr)
+                    prefix = b"aborted" if command == "trace check" else b"internal error"
+                    self.assertRegex(proc.stderr, rb"^\[xiryu\] ERROR: " + prefix + rb" \(.+\); no verdict\n\Z")
+
+            proc = subprocess.run([str(_find_native_xiryu()), "check"], stdout=subprocess.PIPE,
+                                  stderr=broken, timeout=30)
+            self.assertEqual((proc.returncode, proc.stdout), (2, b""))
+
+
+class IncludeDepthTest(unittest.TestCase):
+    def test_check_reads_past_trace_limit_without_overflow(self):
+        # Keep the declaration at the leaf: skipping any include would invalidate the spec.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "main.xry").write_text(
+                "mode bmc\nsteps 1\ninclude f1.xry\ninit not x\ntrans not next.x\nforbid x\n", encoding="utf-8")
+            start = 1
+            for depth in (983, 984, 12000):
+                with self.subTest(depth=depth):
+                    for i in range(start, depth):
+                        (root / f"f{i}.xry").write_text(f"include f{i + 1}.xry\n", encoding="utf-8")
+                    (root / f"f{depth}.xry").write_text("var x\n", encoding="utf-8")
+                    start = depth
+                    proc = subprocess.run([str(_find_native_xiryu()), "check", "main.xry"], cwd=root,
+                                          capture_output=True, timeout=120)
+                    self.assertEqual((proc.returncode, proc.stderr), (0, b""))
+                    self.assertIn(b"[xiryu] Result: VERIFIED", proc.stdout)
+
+
 class NativeCliTest(unittest.TestCase):
     """Generation commands whose output files were compared with xiryu.py's (not in the goldens: their argv
     names this Python, or their stdout differs by design), and the standalone / untrusted-cwd boundary."""

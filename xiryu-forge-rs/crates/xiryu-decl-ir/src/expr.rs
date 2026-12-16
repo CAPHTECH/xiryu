@@ -140,7 +140,7 @@ pub const INCLUDE_DEPTH_EXCEEDED: &str = "maximum recursion depth exceeded";
 /// [`resolve_includes`], optionally bounded: with `Some(max)`, a file `max` levels deep (the root file is 0)
 /// whose `include` names a file not yet included fails with [`INCLUDE_DEPTH_EXCEEDED`] (kind `Limit`), before
 /// that file is read or checked for a cycle. That is where the recursive Python resolver hit `RecursionError`
-/// (measured for `trace check`, which passes `Some(983)`), and it bounds the stack this walk uses. `None`
+/// (measured for `trace check`, which passes `Some(983)`). `None`
 /// keeps [`resolve_includes`] unbounded.
 pub fn resolve_includes_bounded(
     text: &str,
@@ -163,123 +163,103 @@ pub fn resolve_includes_bounded(
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn walk(
-        src_text: &str,
-        cur_dir: Option<&Path>,
-        cur_file: Option<&str>,
-        include_kw: &str,
-        allow_includes: bool,
-        root_base: Option<&Path>,
-        active: &mut Vec<PathBuf>,
-        seen_done: &mut HashSet<PathBuf>,
-        out: &mut Vec<SourceLine>,
-        depth: usize,
-        max_depth: Option<usize>,
-    ) -> Result<(), DeclError> {
-        let lines = split_spec_lines(src_text, cur_file)?;
-        for sl in lines {
-            let trimmed = strip_line_comment(&sl.text).trim();
-            let is_inc = trimmed == include_kw
-                || (trimmed.starts_with(include_kw)
-                    && trimmed[include_kw.len()..]
-                        .chars()
-                        .next()
-                        .map_or(false, char::is_whitespace));
-            if !is_inc {
-                out.push(sl);
-                continue;
-            }
-            if !allow_includes {
-                return Err(spec_err(
-                    &format!("`{include_kw}` is disabled in this domain"),
-                    Some(sl.line_no),
-                    cur_file,
-                ));
-            }
-            let arg = trimmed[include_kw.len()..].trim();
-            if arg.is_empty() {
-                return Err(spec_err(
-                    &format!("`{include_kw}` needs a file path: `{include_kw} <path>`"),
-                    Some(sl.line_no),
-                    cur_file,
-                ));
-            }
-            let Some(cdir) = cur_dir else {
-                return Err(spec_err(
-                    &format!("`{include_kw}` requires a file-backed spec"),
-                    Some(sl.line_no),
-                    cur_file,
-                ));
-            };
-            let raw_target = cdir.join(arg);
-            let target = strip_verbatim_prefix(raw_target.canonicalize().unwrap_or(raw_target));
-            if max_depth.is_some_and(|m| depth >= m) && !seen_done.contains(&target) {
-                return Err(DeclError { kind: DeclErrorKind::Limit, message: INCLUDE_DEPTH_EXCEEDED.to_owned() });
-            }
-            if let Some(idx) = active.iter().position(|p| p == &target) {
-                let mut chain: Vec<String> = active[idx..]
-                    .iter()
-                    .map(|p| root_base.map_or_else(|| p.display().to_string(), |rb| relpath_display(p, rb)))
-                    .collect();
-                chain.push(root_base.map_or_else(|| target.display().to_string(), |rb| relpath_display(&target, rb)));
-                return Err(spec_err(
-                    &format!("circular {include_kw}: {}", chain.join(" -> ")),
-                    Some(sl.line_no),
-                    cur_file,
-                ));
-            }
-            if seen_done.contains(&target) {
-                continue;
-            }
-            // Python's message: `cannot include {arg!r}: {e.strerror}` / `not UTF-8 text ({reason})`.
-            let cannot = |why: String| {
-                spec_err(
-                    &format!("cannot {include_kw} {}: {why}", crate::py_text::py_repr(arg)),
-                    Some(sl.line_no),
-                    cur_file,
-                )
-            };
-            let inc_bytes = std::fs::read(&target).map_err(|e| cannot(crate::py_text::py_strerror(&e)))?;
-            let inc_text = String::from_utf8(inc_bytes).map_err(|e| {
-                cannot(format!("not UTF-8 text ({})", crate::py_text::py_utf8_reason(e.as_bytes(), &e.utf8_error())))
-            })?;
-            let disp = root_base.map_or_else(|| target.display().to_string(), |rb| relpath_display(&target, rb));
-            let inc_dir = target.parent().map(Path::to_path_buf);
-            active.push(target.clone());
-            walk(
-                &inc_text,
-                inc_dir.as_deref(),
-                Some(&disp),
-                include_kw,
-                allow_includes,
-                root_base,
-                active,
-                seen_done,
-                out,
-                depth + 1,
-                max_depth,
-            )?;
-            active.pop();
-            seen_done.insert(target);
-        }
-        Ok(())
-    }
-
+    // Resume the parent after its child finishes, without a native stack frame per include.
+    // The root may have no backing file, so count depth from the iterators, not active paths.
+    let root_base = root_base.as_deref();
+    let mut positions: HashMap<PathBuf, usize> =
+        active.iter().cloned().enumerate().map(|(i, p)| (p, i)).collect();
+    let mut stack = vec![split_spec_lines(text, source_name)?.into_iter()];
     let mut out = Vec::new();
-    walk(
-        text,
-        base_dir,
-        source_name,
-        include_kw,
-        allow_includes,
-        root_base.as_deref(),
-        &mut active,
-        &mut seen_done,
-        &mut out,
-        0,
-        max_depth,
-    )?;
+    while let Some(lines) = stack.last_mut() {
+        let Some(sl) = lines.next() else {
+            stack.pop();
+            if !stack.is_empty() {
+                let path = active.pop().expect("every included file has a path");
+                positions.remove(&path);
+                seen_done.insert(path);
+            }
+            continue;
+        };
+        let depth = stack.len() - 1;
+        let cur_file = sl.file.as_deref();
+        let code = strip_line_comment(&sl.text);
+        let trimmed = code.trim();
+        let is_inc = trimmed == include_kw
+            || (trimmed.starts_with(include_kw)
+                && trimmed[include_kw.len()..]
+                    .chars()
+                    .next()
+                    .map_or(false, char::is_whitespace));
+        if !is_inc {
+            out.push(sl);
+            continue;
+        }
+        if !allow_includes {
+            return Err(spec_err(
+                &format!("`{include_kw}` is disabled in this domain"),
+                Some(sl.line_no),
+                cur_file,
+            ));
+        }
+        let arg = trimmed[include_kw.len()..].trim();
+        if arg.is_empty() {
+            if code.len() < sl.text.len() && !code.ends_with(char::is_whitespace) {
+                return Err(spec_err(
+                    &format!("invalid '#' in {include_kw} path; separate trailing comments with whitespace"),
+                    Some(sl.line_no),
+                    cur_file,
+                ));
+            }
+            return Err(spec_err(
+                &format!("`{include_kw}` needs a file path: `{include_kw} <path>`"),
+                Some(sl.line_no),
+                cur_file,
+            ));
+        }
+        let Some(cdir) = (if depth == 0 { base_dir } else { active.last().and_then(|p| p.parent()) }) else {
+            return Err(spec_err(
+                &format!("`{include_kw}` requires a file-backed spec"),
+                Some(sl.line_no),
+                cur_file,
+            ));
+        };
+        let raw_target = cdir.join(arg);
+        let target = strip_verbatim_prefix(raw_target.canonicalize().unwrap_or(raw_target));
+        if max_depth.is_some_and(|m| depth >= m) && !seen_done.contains(&target) {
+            return Err(DeclError { kind: DeclErrorKind::Limit, message: INCLUDE_DEPTH_EXCEEDED.to_owned() });
+        }
+        if let Some(&idx) = positions.get(&target) {
+            let mut chain: Vec<String> = active[idx..]
+                .iter()
+                .map(|p| root_base.map_or_else(|| p.display().to_string(), |rb| relpath_display(p, rb)))
+                .collect();
+            chain.push(root_base.map_or_else(|| target.display().to_string(), |rb| relpath_display(&target, rb)));
+            return Err(spec_err(
+                &format!("circular {include_kw}: {}", chain.join(" -> ")),
+                Some(sl.line_no),
+                cur_file,
+            ));
+        }
+        if seen_done.contains(&target) {
+            continue;
+        }
+        // Python's message: `cannot include {arg!r}: {e.strerror}` / `not UTF-8 text ({reason})`.
+        let cannot = |why: String| {
+            spec_err(
+                &format!("cannot {include_kw} {}: {why}", crate::py_text::py_repr(arg)),
+                Some(sl.line_no),
+                cur_file,
+            )
+        };
+        let inc_bytes = std::fs::read(&target).map_err(|e| cannot(crate::py_text::py_strerror(&e)))?;
+        let inc_text = String::from_utf8(inc_bytes).map_err(|e| {
+            cannot(format!("not UTF-8 text ({})", crate::py_text::py_utf8_reason(e.as_bytes(), &e.utf8_error())))
+        })?;
+        let disp = root_base.map_or_else(|| target.display().to_string(), |rb| relpath_display(&target, rb));
+        positions.insert(target.clone(), active.len());
+        active.push(target);
+        stack.push(split_spec_lines(&inc_text, Some(&disp))?.into_iter());
+    }
     Ok(out)
 }
 
