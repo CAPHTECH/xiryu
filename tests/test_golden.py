@@ -23,6 +23,9 @@ class GoldenTest(unittest.TestCase):
         problems = regen.check_corpus(corpus, native)
         self.assertEqual(problems, [], f"{len(problems)} golden mismatches in {corpus}:\n" + "\n".join(problems[:20]))
 
+    def test_spec_ir(self) -> None:
+        self.check("spec_ir")
+
     def test_guard(self) -> None:
         self.check("guard")
 
