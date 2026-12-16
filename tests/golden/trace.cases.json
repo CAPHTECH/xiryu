@@ -18556,6 +18556,9 @@
     }
    },
    "id": "cli#49",
+   "nt_os_error": {
+    "EISDIR": "EACCES"
+   },
    "stdin": null
   },
   {
@@ -18627,6 +18630,9 @@
     }
    },
    "id": "cli#51",
+   "nt_os_error": {
+    "EISDIR": "EACCES"
+   },
    "stdin": null
   },
   {
@@ -18869,6 +18875,9 @@
     }
    },
    "id": "cli#58",
+   "nt_os_error": {
+    "EISDIR": "EACCES"
+   },
    "stdin": null
   },
   {
@@ -18903,6 +18912,9 @@
     }
    },
    "id": "cli#59",
+   "nt_os_error": {
+    "EISDIR": "EACCES"
+   },
    "stdin": null
   },
   {
@@ -19005,6 +19017,9 @@
     }
    },
    "id": "cli#62",
+   "nt_os_error": {
+    "EISDIR": "EACCES"
+   },
    "stdin": null
   },
   {
@@ -19039,6 +19054,9 @@
     }
    },
    "id": "cli#63",
+   "nt_os_error": {
+    "EISDIR": "EACCES"
+   },
    "stdin": null
   },
   {

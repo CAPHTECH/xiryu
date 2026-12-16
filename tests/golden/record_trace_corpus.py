@@ -365,6 +365,32 @@ def add_examples(rec: Recorder) -> None:
                  "files": {"_empty.json": {"text": EMPTY_TRACE}}}, f"examples.{rel}")
 
 
+# The paths of `_cli` that name a directory: `d` (holds `d/keep`) and `""` (the working directory, as
+# `Path("")` is `.`). Opening one is EISDIR on POSIX but EACCES on Windows, in CPython as in Rust
+# (tests/test_golden.py `test_directory_open_error_per_platform`).
+_DIRECTORY_PATHS = ("{TMP}/d", "")
+# What such a case prints on Windows instead (`regen.platform_golden`).
+NT_DIRECTORY_OS_ERROR = {"EISDIR": "EACCES"}
+
+
+def opens_a_directory(argv: list[str]) -> bool:
+    """Whether a `trace check` command line reads (SPEC, TRACE) or writes (`--json-out`) a directory path."""
+    paths, i, positional = [], 2, False
+    while i < len(argv):
+        a = argv[i]
+        if positional or a == "-" or not a.startswith("-"):
+            paths.append(a)
+        elif a == "--":
+            positional = True
+        elif a == "--json-out" and i + 1 < len(argv):
+            i += 1
+            paths.append(argv[i])
+        elif a.startswith("--json-out="):
+            paths.append(a.split("=", 1)[1])
+        i += 1
+    return any(p in _DIRECTORY_PATHS for p in paths)
+
+
 def _cli(rec: Recorder) -> None:
     """Hand-written command lines: argument parsing, help, stdin, outputs and I/O errors."""
     spec = "mode bmc\nsteps 2\nvar x\ninit not x\naction go: not x => next.x\nforbid x\n"
@@ -413,7 +439,10 @@ def _cli(rec: Recorder) -> None:
             stdin = spec
         elif argv[-1] == "-" and argv[-2] != "--json-out":
             stdin = ok
-        rec.add({"args": argv, "cwd": "{TMP}", "stdin": stdin, "files": files}, "cli")
+        case = {"args": argv, "cwd": "{TMP}", "stdin": stdin, "files": files}
+        if opens_a_directory(argv):
+            case["nt_os_error"] = NT_DIRECTORY_OS_ERROR
+        rec.add(case, "cli")
     # stdin variants
     for text in ("", "﻿" + ok, ok + "\n", '{"steps": [{"state": {"x": false}}]', "\x00"):
         rec.add({"args": ["trace", "check", S, "-"], "cwd": "{TMP}", "stdin": text, "files": files}, "cli.stdin")

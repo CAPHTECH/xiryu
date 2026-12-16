@@ -49,7 +49,8 @@ class GoldenTest(unittest.TestCase):
                    "a_solver_dependent_verdict_is_never_stored", "verdict_lines_by_command_family",
                    "update_writes_nothing_unless_every_corpus_is_storable", "windows_normalization",
                    "stable_level", "a_swapped_meta_classification_is_never_stored", "os_errors_keep_their_class",
-                   "windows_backslashes_only_in_paths"}
+                   "windows_backslashes_only_in_paths", "directory_cases_expect_eacces_on_windows",
+                   "directory_open_error_per_platform"}
         tested = {n[len("test_"):] for n in dir(self) if n.startswith("test_")} - helpers
         self.assertEqual(tested, set(regen.CORPORA))
 
@@ -234,6 +235,63 @@ class GoldenTest(unittest.TestCase):
         # A text this table does not know is classified by its `os error N` (Windows codes with the Windows rules).
         self.assertEqual(regen.normalize("x: The pipe is busy. (os error 32)", None, nt=True), "x: <OS-ERROR:EBUSY>")
         self.assertEqual(regen.normalize("x: Odd text (os error 99999)", None, nt=True), "x: Odd text (os error 99999)")
+
+    def test_directory_cases_expect_eacces_on_windows(self) -> None:
+        # QA run 49685790980 (Native Windows Smoke, eabbdf5): these six cases printed `<OS-ERROR:EACCES>` where
+        # the golden (Linux) has EISDIR. Windows is held to exactly that, the other OSes to the golden.
+        import record_trace_corpus
+        cases = {c["id"]: c for c in regen.load_cases("trace", platform_only=False)}
+        golden = regen.load_golden("trace")["cases"]
+        marked = sorted(cid for cid, c in cases.items() if c.get("nt_os_error"))
+        self.assertEqual(marked, ["cli#49", "cli#51", "cli#58", "cli#59", "cli#62", "cli#63"])
+        self.assertEqual(marked, sorted(cid for cid, c in cases.items()
+                                        if cid.startswith("cli#") and record_trace_corpus.opens_a_directory(c["args"])))
+        seen_on_windows = {
+            "cli#49": "[xiryu] ERROR: cannot write <TMP>/d: <OS-ERROR:EACCES>\n",
+            "cli#51": "[xiryu] ERROR: cannot write : <OS-ERROR:EACCES>\n",
+            "cli#58": "[xiryu] ERROR: cannot read <TMP>/d: <OS-ERROR:EACCES>\n",
+            "cli#59": "[xiryu] ERROR: cannot read <TMP>/d: <OS-ERROR:EACCES>\n",
+            "cli#62": "[xiryu] ERROR: cannot read .: <OS-ERROR:EACCES>\n",
+            "cli#63": "[xiryu] ERROR: cannot read .: <OS-ERROR:EACCES>\n",
+        }
+        for cid in marked:
+            want = golden[cid]
+            self.assertIn("<OS-ERROR:EISDIR>", want["stderr"])
+            self.assertEqual(regen.platform_golden(cases[cid], want, nt=False), want)
+            on_nt = regen.platform_golden(cases[cid], want, nt=True)
+            self.assertEqual(on_nt, {**want, "stderr": seen_on_windows[cid]})
+            # A Windows run with any other class (here POSIX's own) still fails.
+            self.assertNotEqual(on_nt, want)
+        # How the Windows text becomes that class.
+        self.assertEqual(regen.normalize("cannot read <TMP>/d: Access is denied. (os error 5)", None, nt=True),
+                         "cannot read <TMP>/d: <OS-ERROR:EACCES>")
+        # Every other case is the same golden on every OS; a mark the golden does not bear is refused.
+        unmarked = next(cid for cid in golden if cid not in marked)
+        self.assertIs(regen.platform_golden(cases[unmarked], golden[unmarked], nt=True), golden[unmarked])
+        with self.assertRaises(ValueError):
+            regen.platform_golden({**cases["cli#49"], "id": "x", "nt_os_error": {"ENOENT": "EACCES"}},
+                                  golden["cli#49"], nt=True)
+
+    def test_directory_open_error_per_platform(self) -> None:
+        # The ground for `nt_os_error`: CPython itself (what xiryu.py printed through `e.strerror`) gets
+        # EACCES (PermissionError) for opening a directory on Windows and EISDIR (IsADirectoryError) elsewhere,
+        # for reading and for writing; `Path("")` is the working directory. Runs on every OS.
+        import errno
+        import os
+        import tempfile
+        import record_trace_corpus
+        nt = os.name == "nt"
+        want_cls, want_exc = ("EACCES", PermissionError) if nt else ("EISDIR", IsADirectoryError)
+        self.assertEqual(record_trace_corpus.NT_DIRECTORY_OS_ERROR, {"EISDIR": "EACCES"})
+        with tempfile.TemporaryDirectory() as td:
+            for path in (Path(td), Path("")):
+                for mode in ("rb", "wb"):
+                    with self.subTest(path=str(path), mode=mode):
+                        with self.assertRaises(OSError) as cm:
+                            with open(path, mode):
+                                pass
+                        self.assertIsInstance(cm.exception, want_exc)
+                        self.assertEqual(errno.errorcode[cm.exception.errno], want_cls)
 
     def test_windows_backslashes_only_in_paths(self) -> None:
         # Codex review of a0d6749: every JSON-escaped backslash between word characters became `/`, so a value
