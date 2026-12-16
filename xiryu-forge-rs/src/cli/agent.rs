@@ -178,10 +178,10 @@ pub fn scope_line(scope: &str, unmodeled: &str) -> String {
 // ------------------------------------------------------------------ check --domain (Issue #36)
 pub const DOMAIN_DIFF_LEGEND: &str =
     "[diff: Step 0 is the full state, later steps list only changed fields; --full-trace for full states]";
-const WITNESS_META_KEYS: [&str; 5] = ["step", "transition", "role", "user", "loop_start"];
+pub(super) const WITNESS_META_KEYS: [&str; 5] = ["step", "transition", "role", "user", "loop_start"];
 /// Printed as fields but describing the step (sql_migration's `action=...`): always shown in the
 /// diff form and never diffed (mirrors `WITNESS_DESCRIPTOR_KEYS`).
-const WITNESS_DESCRIPTOR_KEYS: [&str; 1] = ["action"];
+pub(super) const WITNESS_DESCRIPTOR_KEYS: [&str; 1] = ["action"];
 const DOMAIN_NOT_MODELED: &str = "anything not declared in the spec or not modeled by the DSFL";
 
 /// (what backs the verdict, the shared mistake it cannot catch); mirrors `_DOMAIN_EVIDENCE`.
@@ -256,7 +256,7 @@ pub fn domain_scope_contract(
     }
 }
 
-fn witness_state_items(step: &Json) -> Vec<(&str, &Json)> {
+pub(super) fn witness_state_items(step: &Json) -> Vec<(&str, &Json)> {
     match step {
         Json::Object(entries) => entries
             .iter()
@@ -269,7 +269,7 @@ fn witness_state_items(step: &Json) -> Vec<(&str, &Json)> {
     }
 }
 
-fn witness_diffable(witness: &[Json]) -> bool {
+pub(super) fn witness_diffable(witness: &[Json]) -> bool {
     if witness.len() < 2 || witness.iter().any(|s| !matches!(s, Json::Object(_))) {
         return false;
     }

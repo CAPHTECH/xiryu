@@ -486,7 +486,7 @@ class CompactJsonTest(unittest.TestCase):
             stdout_doc = run_cli("check", "--json-out", "-", spec).stdout
             self.assertEqual(_assert_compact(self, stdout_doc)["schema"], ao.CHECK_SCHEMA)
 
-    def test_native_check_json_delegates_with_identical_output(self):
+    def test_native_check_json_has_identical_output(self):
         rs = _native_xiryu()
         with tempfile.TemporaryDirectory() as tmp:
             spec = _write(tmp, "multi.xry", MULTI_SPEC)
@@ -662,12 +662,20 @@ class CheckJsonOutArgparseErrorTest(unittest.TestCase):
         rs = _native_xiryu()
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            for argv in (self.REFUSED[0], self.REFUSED[1]):
+            for argv in (self.REFUSED[0], self.REFUSED[1], self.REFUSED[3], self.REFUSED[4]):
                 with self.subTest(argv=argv):
                     stale = self._stale(root)
                     p = self._run([str(rs)], argv, root)
                     self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
                     self.assertFalse(stale.exists())
+
+            stale = self._stale(root)
+            for argv in (self.REFUSED[2], ["--bogus", "--", "--json-out", "st.json"]):
+                self.assertEqual(self._run([str(rs)], argv, root).returncode, 2)
+                self.assertTrue(stale.exists())
+            stale.write_text(VERIFIED_BMC, encoding="utf-8")
+            self.assertEqual(self._run([str(rs)], self.REFUSED[0], root).returncode, 2)
+            self.assertEqual(stale.read_text(encoding="utf-8"), VERIFIED_BMC)
 
     def test_json_out_from_argv(self):
         import guard

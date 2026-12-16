@@ -1,0 +1,411 @@
+{
+ "cases": [
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nvar a\ninit not a\ntrans not next.a\nforbid a\n"
+    }
+   },
+   "id": "verified_bmc",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode induction\nsteps 1\nint c 0..3\ninit c == 0\naction step: c < 2 => next.c == c + 1\ninvariant c <= 2\n"
+    }
+   },
+   "id": "verified_ind",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode ltl\nsteps 2\nvar done\ninit not done\naction finish: not done => next.done\naction stay: done => next.done\nweak_fair finish\neventually done\n"
+    }
+   },
+   "id": "verified_ltl",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode ltl_complete\nsteps 2\nvar done\ninit not done\naction finish: not done => next.done\naction stay: done => next.done\nweak_fair finish\neventually done\n"
+    }
+   },
+   "id": "verified_ltlc",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode bmc\nsteps 4\nenum st = idle | busy | done\nvar lock\nvar dirty\nint n 0..3\ninit st == idle and not lock and not dirty and n == 0\n#: id: R_1\n#: label: \"never done while dirty\"\n#: ref: REQ-7\nforbid st == done and dirty\naction take: st == idle => next.st == busy and next.lock and next.dirty == dirty and next.n == n + 1\naction work: st == busy => next.st == busy and next.lock == lock and next.dirty and next.n == n\naction finish: st == busy => next.st == done and not next.lock and next.dirty == dirty and next.n == n\n"
+    }
+   },
+   "id": "violation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode induction\nsteps 1\nint c 0..3\ninit c == 0\naction stay: c == 0 => next.c == 0\naction up: c == 1 or c == 2 => next.c == c + 1\nforbid c == 3\n"
+    }
+   },
+   "id": "inconclusive",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode ltl_complete\nsteps 3\nvar r\nvar g\ninit not r and not g\naction req_on:  not r and not g => next.r\naction req_off: r and not g => not next.r\naction grant:   r and not g => next.g\naction done:    g => true\nstrong_fair grant\neventually g\n"
+    }
+   },
+   "id": "incomplete_ltlc",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode bmc\nsteps 1\nvar a\ninit a\nrule not a\nforbid a\n"
+    }
+   },
+   "id": "vacuous",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode ltl\nsteps 2\nvar a\ninit not a\naction go: not a => next.a\neventually a\n"
+    }
+   },
+   "id": "vacuous_fair",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--full-trace",
+    "s.xry",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode bmc\nsteps 4\nenum st = idle | busy | done\nvar lock\nvar dirty\nint n 0..3\ninit st == idle and not lock and not dirty and n == 0\n#: id: R_1\n#: label: \"never done while dirty\"\n#: ref: REQ-7\nforbid st == done and dirty\naction take: st == idle => next.st == busy and next.lock and next.dirty == dirty and next.n == n + 1\naction work: st == busy => next.st == busy and next.lock == lock and next.dirty and next.n == n\naction finish: st == busy => next.st == done and not next.lock and next.dirty == dirty and next.n == n\n"
+    }
+   },
+   "id": "full",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode bmc\nsteps 4\nenum st = idle | busy | done\nvar lock\nvar dirty\nint n 0..3\ninit st == idle and not lock and not dirty and n == 0\n#: id: REQ-1\n#: label: \"never done while dirty\"\n#: ref: REQ-7\nforbid st == done and dirty\naction take: st == idle => next.st == busy and next.lock and next.dirty == dirty and next.n == n + 1\naction work: st == busy => next.st == busy and next.lock == lock and next.dirty and next.n == n\naction finish: st == busy => next.st == done and not next.lock and next.dirty == dirty and next.n == n\n"
+    }
+   },
+   "id": "bad_annotation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "model.xry": {
+     "text": "mode bmc\nsteps 4\nenum st = idle | busy | done\nvar lock\nvar dirty\nint n 0..3\ninit st == idle and not lock and not dirty and n == 0\n#: id: R_1\n#: label: \"never done while dirty\"\n#: ref: REQ-7\nforbid st == done and dirty\naction take: st == idle => next.st == busy and next.lock and next.dirty == dirty and next.n == n + 1\naction work: st == busy => next.st == busy and next.lock == lock and next.dirty and next.n == n\naction finish: st == busy => next.st == done and not next.lock and next.dirty == dirty and next.n == n\n"
+    },
+    "s.xry": {
+     "text": "include model.xry\n"
+    }
+   },
+   "id": "include",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode bmc\nsteps 1\nset s : a | b = {a}\nforbid s[a]\n"
+    }
+   },
+   "id": "map",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode ltl\nsteps 1\nvar x\ninit not x\naction stay: true => true\neventually x\n"
+    }
+   },
+   "id": "lasso",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "--auto-steps",
+    "4",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode induction\nsteps 1\nint c 0..3\ninit c == 0\naction stay: c == 0 => next.c == 0\naction up: c == 1 or c == 2 => next.c == c + 1\nforbid c == 3\n"
+    }
+   },
+   "id": "auto",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode bogus\n"
+    }
+   },
+   "id": "bad",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "a.xry",
+    "--json",
+    "b.xry",
+    "c.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "a.xry": {
+     "text": "mode induction\nsteps 1\nint c 0..3\ninit c == 0\naction stay: c == 0 => next.c == 0\naction up: c == 1 or c == 2 => next.c == c + 1\nforbid c == 3\n"
+    },
+    "b.xry": {
+     "text": "mode bogus\n"
+    },
+    "c.xry": {
+     "text": "mode bmc\nsteps 2\nvar a\ninit not a\ntrans not next.a\nforbid a\n"
+    }
+   },
+   "id": "multi",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json-out",
+    "sub/report.json",
+    "s.xry",
+    "ok.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "ok.xry": {
+     "text": "mode bmc\nsteps 2\nvar a\ninit not a\ntrans not next.a\nforbid a\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 4\nenum st = idle | busy | done\nvar lock\nvar dirty\nint n 0..3\ninit st == idle and not lock and not dirty and n == 0\n#: id: R_1\n#: label: \"never done while dirty\"\n#: ref: REQ-7\nforbid st == done and dirty\naction take: st == idle => next.st == busy and next.lock and next.dirty == dirty and next.n == n + 1\naction work: st == busy => next.st == busy and next.lock == lock and next.dirty and next.n == n\naction finish: st == busy => next.st == done and not next.lock and next.dirty == dirty and next.n == n\n"
+    }
+   },
+   "id": "human_file",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json",
+    "--json-out=both.json",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nvar a\ninit not a\ntrans not next.a\nforbid a\n"
+    }
+   },
+   "id": "stdout_file",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--json-out",
+    "-",
+    "s.xry"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nvar a\ninit not a\ntrans not next.a\nforbid a\n"
+    }
+   },
+   "id": "stdout_dash",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "order.toml",
+    "--json",
+    "s.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "order.toml": {
+     "text": "[domain]\nname = \"order_flow\"\nextends = \"workflow\"\ndescription = \"Order & payment workflow DSFL with bounded safety and fair LTL liveness\"\nallowed_modes = [\"bmc\", \"induction\", \"ltl\", \"ltl_complete\"]\n\n[properties.non_negative]\nkind = \"forbid\"\nparams = [{ name = \"v\", type = \"int\" }]\nexpr = \"{v} < 0\"\n\n[properties.must_settle]\nkind = \"always_eventually\"\nparams = [{ name = \"from_state\", type = \"state\" }, { name = \"to_state\", type = \"state\" }]\ntrigger = \"state == {from_state}\"\ngoal = \"state == {to_state}\"\n\n[[examples]]\nname = \"order_safe_bmc\"\nexpect = \"VERIFIED\"\nspec = \"\"\"\nmode bmc\nhorizon 5\nstates created, reserved, paid, settled\ninitial created\nroles customer, cashier\nflags inventory_ok\ncounter attempts 3\n\ntransition reserve: created -> reserved by customer set inventory_ok inc attempts\ntransition pay: reserved -> paid by customer when inventory_ok and attempts >= 1\ntransition settle: paid -> settled by cashier\n\nrequire_before paid inventory_ok\nforbid_state settled when attempts == 0\nnon_negative attempts\n\"\"\"\n\n[[examples]]\nname = \"order_negative_balance_violation\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode bmc\nhorizon 3\nstates open, overdrawn\ninitial open\nroles customer\nint balance -2..2\ninit balance == 1\n\ntransition withdraw: open -> open by customer dec balance\ntransition close_neg: open -> overdrawn by customer when balance < 0\n\nnon_negative balance\n\"\"\"\n\n[[examples]]\nname = \"order_unsafe_bmc\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode bmc\nhorizon 4\nstates created, reserved, paid\ninitial created\nroles customer\nflags inventory_ok\n\ntransition quick_pay: created -> paid by customer\nrequire_before paid inventory_ok\n\"\"\"\n\n[[examples]]\nname = \"order_liveness_ok\"\nexpect = \"VERIFIED\"\nauto_steps = 10\nspec = \"\"\"\nmode ltl_complete\nhorizon 1\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nweak_fair capture\nmust_settle reserved -> paid\n\"\"\"\n\n[[examples]]\nname = \"order_starvation_lasso\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode ltl\nhorizon 3\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition retry_hold: reserved -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nfair retry_hold\nmust_settle reserved -> paid\n\"\"\"\n"
+    },
+    "s.dsl": {
+     "text": "mode bmc\nhorizon 5\nstates created, reserved, paid, settled\ninitial created\nroles customer, cashier\nflags inventory_ok\ncounter attempts 3\n\ntransition reserve: created -> reserved by customer set inventory_ok inc attempts\ntransition pay: reserved -> paid by customer when inventory_ok\ntransition settle: paid -> settled by cashier\n\nrequire_before paid inventory_ok\nforbid_state settled when not inventory_ok\n"
+    }
+   },
+   "id": "domain_safe",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "order.toml",
+    "--json",
+    "s.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "order.toml": {
+     "text": "[domain]\nname = \"order_flow\"\nextends = \"workflow\"\ndescription = \"Order & payment workflow DSFL with bounded safety and fair LTL liveness\"\nallowed_modes = [\"bmc\", \"induction\", \"ltl\", \"ltl_complete\"]\n\n[properties.non_negative]\nkind = \"forbid\"\nparams = [{ name = \"v\", type = \"int\" }]\nexpr = \"{v} < 0\"\n\n[properties.must_settle]\nkind = \"always_eventually\"\nparams = [{ name = \"from_state\", type = \"state\" }, { name = \"to_state\", type = \"state\" }]\ntrigger = \"state == {from_state}\"\ngoal = \"state == {to_state}\"\n\n[[examples]]\nname = \"order_safe_bmc\"\nexpect = \"VERIFIED\"\nspec = \"\"\"\nmode bmc\nhorizon 5\nstates created, reserved, paid, settled\ninitial created\nroles customer, cashier\nflags inventory_ok\ncounter attempts 3\n\ntransition reserve: created -> reserved by customer set inventory_ok inc attempts\ntransition pay: reserved -> paid by customer when inventory_ok and attempts >= 1\ntransition settle: paid -> settled by cashier\n\nrequire_before paid inventory_ok\nforbid_state settled when attempts == 0\nnon_negative attempts\n\"\"\"\n\n[[examples]]\nname = \"order_negative_balance_violation\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode bmc\nhorizon 3\nstates open, overdrawn\ninitial open\nroles customer\nint balance -2..2\ninit balance == 1\n\ntransition withdraw: open -> open by customer dec balance\ntransition close_neg: open -> overdrawn by customer when balance < 0\n\nnon_negative balance\n\"\"\"\n\n[[examples]]\nname = \"order_unsafe_bmc\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode bmc\nhorizon 4\nstates created, reserved, paid\ninitial created\nroles customer\nflags inventory_ok\n\ntransition quick_pay: created -> paid by customer\nrequire_before paid inventory_ok\n\"\"\"\n\n[[examples]]\nname = \"order_liveness_ok\"\nexpect = \"VERIFIED\"\nauto_steps = 10\nspec = \"\"\"\nmode ltl_complete\nhorizon 1\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nweak_fair capture\nmust_settle reserved -> paid\n\"\"\"\n\n[[examples]]\nname = \"order_starvation_lasso\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode ltl\nhorizon 3\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition retry_hold: reserved -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nfair retry_hold\nmust_settle reserved -> paid\n\"\"\"\n"
+    },
+    "s.dsl": {
+     "text": "mode bmc\nhorizon 4\nstates created, reserved, paid\ninitial created\nroles customer\nflags inventory_ok\n\ntransition skip_reserve: created -> paid by customer\nrequire_before paid inventory_ok\n"
+    }
+   },
+   "id": "domain_unsafe",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "order.toml",
+    "--json",
+    "s.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "order.toml": {
+     "text": "[domain]\nname = \"order_flow\"\nextends = \"workflow\"\ndescription = \"Order & payment workflow DSFL with bounded safety and fair LTL liveness\"\nallowed_modes = [\"bmc\", \"induction\", \"ltl\", \"ltl_complete\"]\n\n[properties.non_negative]\nkind = \"forbid\"\nparams = [{ name = \"v\", type = \"int\" }]\nexpr = \"{v} < 0\"\n\n[properties.must_settle]\nkind = \"always_eventually\"\nparams = [{ name = \"from_state\", type = \"state\" }, { name = \"to_state\", type = \"state\" }]\ntrigger = \"state == {from_state}\"\ngoal = \"state == {to_state}\"\n\n[[examples]]\nname = \"order_safe_bmc\"\nexpect = \"VERIFIED\"\nspec = \"\"\"\nmode bmc\nhorizon 5\nstates created, reserved, paid, settled\ninitial created\nroles customer, cashier\nflags inventory_ok\ncounter attempts 3\n\ntransition reserve: created -> reserved by customer set inventory_ok inc attempts\ntransition pay: reserved -> paid by customer when inventory_ok and attempts >= 1\ntransition settle: paid -> settled by cashier\n\nrequire_before paid inventory_ok\nforbid_state settled when attempts == 0\nnon_negative attempts\n\"\"\"\n\n[[examples]]\nname = \"order_negative_balance_violation\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode bmc\nhorizon 3\nstates open, overdrawn\ninitial open\nroles customer\nint balance -2..2\ninit balance == 1\n\ntransition withdraw: open -> open by customer dec balance\ntransition close_neg: open -> overdrawn by customer when balance < 0\n\nnon_negative balance\n\"\"\"\n\n[[examples]]\nname = \"order_unsafe_bmc\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode bmc\nhorizon 4\nstates created, reserved, paid\ninitial created\nroles customer\nflags inventory_ok\n\ntransition quick_pay: created -> paid by customer\nrequire_before paid inventory_ok\n\"\"\"\n\n[[examples]]\nname = \"order_liveness_ok\"\nexpect = \"VERIFIED\"\nauto_steps = 10\nspec = \"\"\"\nmode ltl_complete\nhorizon 1\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nweak_fair capture\nmust_settle reserved -> paid\n\"\"\"\n\n[[examples]]\nname = \"order_starvation_lasso\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode ltl\nhorizon 3\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition retry_hold: reserved -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nfair retry_hold\nmust_settle reserved -> paid\n\"\"\"\n"
+    },
+    "s.dsl": {
+     "text": "mode ltl\nhorizon 3\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition retry_hold: reserved -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nfair retry_hold\nmust_settle reserved -> paid\n"
+    }
+   },
+   "id": "domain_starvation",
+   "stdin": null
+  },
+  {
+   "args": [
+    "check",
+    "--domain",
+    "order.toml",
+    "--full-trace",
+    "--json",
+    "--json-out",
+    "report.json",
+    "s.dsl"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "order.toml": {
+     "text": "[domain]\nname = \"order_flow\"\nextends = \"workflow\"\ndescription = \"Order & payment workflow DSFL with bounded safety and fair LTL liveness\"\nallowed_modes = [\"bmc\", \"induction\", \"ltl\", \"ltl_complete\"]\n\n[properties.non_negative]\nkind = \"forbid\"\nparams = [{ name = \"v\", type = \"int\" }]\nexpr = \"{v} < 0\"\n\n[properties.must_settle]\nkind = \"always_eventually\"\nparams = [{ name = \"from_state\", type = \"state\" }, { name = \"to_state\", type = \"state\" }]\ntrigger = \"state == {from_state}\"\ngoal = \"state == {to_state}\"\n\n[[examples]]\nname = \"order_safe_bmc\"\nexpect = \"VERIFIED\"\nspec = \"\"\"\nmode bmc\nhorizon 5\nstates created, reserved, paid, settled\ninitial created\nroles customer, cashier\nflags inventory_ok\ncounter attempts 3\n\ntransition reserve: created -> reserved by customer set inventory_ok inc attempts\ntransition pay: reserved -> paid by customer when inventory_ok and attempts >= 1\ntransition settle: paid -> settled by cashier\n\nrequire_before paid inventory_ok\nforbid_state settled when attempts == 0\nnon_negative attempts\n\"\"\"\n\n[[examples]]\nname = \"order_negative_balance_violation\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode bmc\nhorizon 3\nstates open, overdrawn\ninitial open\nroles customer\nint balance -2..2\ninit balance == 1\n\ntransition withdraw: open -> open by customer dec balance\ntransition close_neg: open -> overdrawn by customer when balance < 0\n\nnon_negative balance\n\"\"\"\n\n[[examples]]\nname = \"order_unsafe_bmc\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode bmc\nhorizon 4\nstates created, reserved, paid\ninitial created\nroles customer\nflags inventory_ok\n\ntransition quick_pay: created -> paid by customer\nrequire_before paid inventory_ok\n\"\"\"\n\n[[examples]]\nname = \"order_liveness_ok\"\nexpect = \"VERIFIED\"\nauto_steps = 10\nspec = \"\"\"\nmode ltl_complete\nhorizon 1\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nweak_fair capture\nmust_settle reserved -> paid\n\"\"\"\n\n[[examples]]\nname = \"order_starvation_lasso\"\nexpect = \"VIOLATION\"\nspec = \"\"\"\nmode ltl\nhorizon 3\nstates created, reserved, paid\ninitial created\nroles system\n\ntransition reserve: created -> reserved by system\ntransition retry_hold: reserved -> reserved by system\ntransition capture: reserved -> paid by system\ntransition done_loop: paid -> paid by system\n\nfair retry_hold\nmust_settle reserved -> paid\n\"\"\"\n"
+    },
+    "s.dsl": {
+     "text": "mode bmc\nhorizon 4\nstates created, reserved, paid\ninitial created\nroles customer\nflags inventory_ok\n\ntransition skip_reserve: created -> paid by customer\nrequire_before paid inventory_ok\n"
+    }
+   },
+   "id": "domain_full",
+   "stdin": null
+  }
+ ],
+ "corpus": "check_json",
+ "excluded": {},
+ "source": "Issue #137 P5: check JSON before native cutover (test_agent_output.py and test_domain_agent_output.py)"
+}

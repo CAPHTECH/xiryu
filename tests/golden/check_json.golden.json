@@ -1,0 +1,335 @@
+{
+ "cases": {
+  "auto": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "[xiryu] steps=1: INCONCLUSIVE (inductive_step), trying steps=2...\n",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":0,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VERIFIED\",\"exit_code\":0,\"mode\":\"induction\",\"steps\":2,\"phase\":null,\"detail\":\"INFINITE-STEP VERIFIED (k-Induction) at steps=2 (--auto-steps)\",\"scope\":\"unbounded: every reachable state (k-induction, k=3, kernel-certified)\",\"unmodeled\":\"anything not declared in the spec, rule/assume are assumed, not checked\",\"trace\":null,\"violated\":null,\"hint\":null,\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\""
+   ]
+  },
+  "bad": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] SPEC ERROR: s.xry:1: Unknown mode 'bogus' (expected one of: bmc, induction, ltl, ltl_complete)\n",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":2,\"results\":[{\"spec\":\"s.xry\",\"status\":\"SPEC ERROR\",\"exit_code\":2,\"mode\":null,\"steps\":null,\"phase\":null,\"detail\":\"\",\"scope\":\"not a proof (no verdict)\",\"unmodeled\":\"everything\",\"trace\":null,\"violated\":null,\"hint\":\"fix the spec at the reported file:line\",\"error\":\"s.xry:1: Unknown mode 'bogus' (expected one of: bmc, induction, ltl, ltl_complete)\"}]}\n",
+   "verdict": [
+    "json:/exit_code=2",
+    "json:/results[0]/exit_code=2",
+    "json:/results[0]/status=\"SPEC ERROR\""
+   ]
+  },
+  "bad_annotation": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "[xiryu] WARNING: s.xry: the violation is not attributed (`violated` is null): `#:` annotation error s.xry:8: invalid annotation `id` 'REQ-1' (expected [A-Za-z_][A-Za-z0-9_]*)\n",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":1,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"bmc\",\"steps\":4,\"phase\":\"bmc\",\"detail\":\"\",\"scope\":\"one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked)\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec\",\"trace\":{\"kind\":\"counterexample\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"st\":\"idle\",\"lock\":false,\"dirty\":false,\"n\":0},\"changes\":[{\"st\":\"busy\",\"lock\":true,\"n\":1},{\"dirty\":true},{\"st\":\"done\",\"lock\":false}]},\"violated\":null,\"hint\":\"fix the `#:` annotation first (s.xry:8: invalid annotation `id` 'REQ-1' (expected [A-Za-z_][A-Za-z0-9_]*)), else `trace check --from-cex` stops with ANNOTATION ERROR; then fix the guard/effect of the transition into the last step, or the property if the run is legitimate; replay with `trace check --from-cex`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "domain_full": {
+   "files": {
+    "report.json": "6b7ec00ba14085a8ccb01f734327af52b1bbaf6dd6e47984bd0bef7677b48c17"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-domain-check/v1\",\"exit_code\":1,\"domain\":\"order.toml\",\"results\":[{\"spec\":\"s.dsl\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"bmc\",\"steps\":4,\"phase\":\"bmc\",\"detail\":\"cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)\",\"assurance\":\"declarative+tv+explore\",\"scope\":\"one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)\",\"witness\":{\"title\":\"Counterexample (confirmed in domain terms):\",\"format\":\"full\",\"loop_start\":null,\"steps\":[{\"step\":0,\"state\":\"created\",\"true\":[]},{\"step\":1,\"transition\":\"skip_reserve\",\"state\":\"paid\",\"true\":[]}]},\"translator_trace\":null,\"hint\":\"read the witness (domain terms): fix the spec so its last transition is not allowed, or the property if the run is legitimate; rerun\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\"",
+    "file:report.json:/exit_code=1",
+    "file:report.json:/results[0]/exit_code=1",
+    "file:report.json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "domain_safe": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-domain-check/v1\",\"exit_code\":0,\"domain\":\"order.toml\",\"results\":[{\"spec\":\"s.dsl\",\"status\":\"VERIFIED\",\"exit_code\":0,\"mode\":\"bmc\",\"steps\":5,\"phase\":null,\"detail\":\"VERIFIED UP TO 5 STEPS (BMC); cross-checked by explicit search (4 states); 1-step TV passed (6 obligations kernel-checked in <T>s)\",\"assurance\":\"declarative+tv+explore\",\"scope\":\"bounded: runs of <= 5 steps from init (BMC, kernel-certified), not a proof beyond 5 steps; evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees\",\"unmodeled\":\"runs longer than 5 steps, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)\",\"witness\":null,\"translator_trace\":null,\"hint\":\"bounded result: raise the spec's step bound (the DSFL's `steps` keyword, e.g. `horizon`), or use an unbounded mode if the DSFL offers one\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\""
+   ]
+  },
+  "domain_starvation": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-domain-check/v1\",\"exit_code\":1,\"domain\":\"order.toml\",\"results\":[{\"spec\":\"s.dsl\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"ltl\",\"steps\":3,\"phase\":\"ltl_lasso\",\"detail\":\"cross-checked by explicit search (3 states); 1-step TV passed (9 obligations kernel-checked in <T>s)\",\"assurance\":\"declarative+tv+explore\",\"scope\":\"one fair 3-step lasso in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)\",\"witness\":{\"title\":\"Counterexample lasso (confirmed in domain terms):\",\"format\":\"diff\",\"loop_start\":2,\"initial\":{\"step\":0,\"state\":\"created\",\"true\":[]},\"changes\":[{\"step\":1,\"transition\":\"reserve\",\"set\":{\"state\":\"reserved\"}},{\"step\":2,\"transition\":\"retry_hold\",\"loop_start\":true,\"set\":{}},{\"step\":3,\"transition\":\"retry_hold\",\"set\":{}}]},\"translator_trace\":null,\"hint\":\"read the witness (domain terms): fix the spec so its last transition is not allowed, or the property if the run is legitimate; rerun\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "domain_unsafe": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-domain-check/v1\",\"exit_code\":1,\"domain\":\"order.toml\",\"results\":[{\"spec\":\"s.dsl\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"bmc\",\"steps\":4,\"phase\":\"bmc\",\"detail\":\"cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s)\",\"assurance\":\"declarative+tv+explore\",\"scope\":\"one 1-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)\",\"witness\":{\"title\":\"Counterexample (confirmed in domain terms):\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"step\":0,\"state\":\"created\",\"true\":[]},\"changes\":[{\"step\":1,\"transition\":\"skip_reserve\",\"set\":{\"state\":\"paid\"}}]},\"translator_trace\":null,\"hint\":\"read the witness (domain terms): fix the spec so its last transition is not allowed, or the property if the run is legitimate; rerun\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "full": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":1,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"bmc\",\"steps\":4,\"phase\":\"bmc\",\"detail\":\"\",\"scope\":\"one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked)\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec\",\"trace\":{\"kind\":\"counterexample\",\"format\":\"full\",\"loop_start\":null,\"states\":[{\"st\":\"idle\",\"lock\":false,\"dirty\":false,\"n\":0},{\"st\":\"busy\",\"lock\":true,\"dirty\":false,\"n\":1},{\"st\":\"busy\",\"lock\":true,\"dirty\":true,\"n\":1},{\"st\":\"done\",\"lock\":false,\"dirty\":true,\"n\":1}]},\"violated\":[{\"positional_id\":\"F1\",\"id\":\"R_1\",\"kind\":\"forbid\",\"index\":0,\"expr\":\"st == done and dirty\",\"doc_label\":\"never done while dirty\",\"ref\":[\"REQ-7\"],\"src\":[],\"file\":\"s.xry\",\"line\":11,\"witness_trigger_step\":null}],\"hint\":\"fix the guard/effect of the transition into the last step, or the property if the run is legitimate; replay with `trace check --from-cex`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "human_file": {
+   "files": {
+    "sub/report.json": "a432cd4310de9c9e0f5e6e4b5c9102b6969a85d592af140c3ed70b1b4a915881"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "=== s.xry ===\n[xiryu] Result: VIOLATION\nCounterexample Trace: [diff: Step 0 is the full state, later steps list only changed variables, !v = v became false; --full-trace for full states]\n               Step 0: st==idle, n==0\n               Step 1: st==busy, lock, n==1\n               Step 2: dirty\n               Step 3: st==done, !lock\n[xiryu] Scope: one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); unmodeled: whether the implementation can take this run, anything not declared in the spec\n=== ok.xry ===\n[xiryu] Result: VERIFIED\n[xiryu] Detail: VERIFIED UP TO 2 STEPS (BMC)\n[xiryu] Scope: bounded: runs of <= 2 steps from init (BMC, kernel-certified), not a proof beyond 2 steps; unmodeled: runs longer than 2 steps, anything not declared in the spec\n[xiryu] Summary: exit 1 VIOLATION: s.xry\n[xiryu] Summary: exit 0 VERIFIED: ok.xry\n",
+   "verdict": [
+    "[xiryu] Result: VIOLATION",
+    "[xiryu] Result: VERIFIED",
+    "[xiryu] Summary: exit 1 VIOLATION: s.xry",
+    "[xiryu] Summary: exit 0 VERIFIED: ok.xry",
+    "file:sub/report.json:/exit_code=1",
+    "file:sub/report.json:/results[0]/exit_code=1",
+    "file:sub/report.json:/results[0]/status=\"VIOLATION\"",
+    "file:sub/report.json:/results[1]/exit_code=0",
+    "file:sub/report.json:/results[1]/status=\"VERIFIED\""
+   ]
+  },
+  "include": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":1,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"bmc\",\"steps\":4,\"phase\":\"bmc\",\"detail\":\"\",\"scope\":\"one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked)\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec\",\"trace\":{\"kind\":\"counterexample\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"st\":\"idle\",\"lock\":false,\"dirty\":false,\"n\":0},\"changes\":[{\"st\":\"busy\",\"lock\":true,\"n\":1},{\"dirty\":true},{\"st\":\"done\",\"lock\":false}]},\"violated\":[{\"positional_id\":\"F1\",\"id\":\"R_1\",\"kind\":\"forbid\",\"index\":0,\"expr\":\"st == done and dirty\",\"doc_label\":\"never done while dirty\",\"ref\":[\"REQ-7\"],\"src\":[],\"file\":\"model.xry\",\"line\":11,\"witness_trigger_step\":null}],\"hint\":\"fix the guard/effect of the transition into the last step, or the property if the run is legitimate; replay with `trace check --from-cex`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "incomplete_ltlc": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":3,\"results\":[{\"spec\":\"s.xry\",\"status\":\"INCONCLUSIVE\",\"exit_code\":3,\"mode\":\"ltl_complete\",\"steps\":3,\"phase\":\"ltl_completeness\",\"detail\":\"no fair lasso within 3 steps (kernel-certified), but a simple product path of length 3 exists; increase `steps` (or pass `--auto-steps`) for an unbounded LTL proof.\",\"scope\":\"not a proof (bounded only): no fair lasso of 3 steps (kernel-certified), completeness bound not reached\",\"unmodeled\":\"fair runs needing more than 3 steps, anything not declared in the spec\",\"trace\":{\"kind\":\"completeness_witness\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"r\":false,\"g\":false},\"changes\":[{\"r\":true},{\"r\":false},{\"r\":true}]},\"violated\":null,\"hint\":\"raise `steps` or pass `--auto-steps`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/results[0]/exit_code=3",
+    "json:/results[0]/status=\"INCONCLUSIVE\""
+   ]
+  },
+  "inconclusive": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":3,\"results\":[{\"spec\":\"s.xry\",\"status\":\"INCONCLUSIVE\",\"exit_code\":3,\"mode\":\"induction\",\"steps\":1,\"phase\":\"inductive_step\",\"detail\":\"k-induction step failed (k=2): no violation within 1 steps from init (kernel-certified), but no unbounded proof either. The trace above is a counterexample to induction (CTI) and may start from an unreachable state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.\",\"scope\":\"not a proof (bounded only): no violation within 1 steps from init (kernel-certified), induction step failed\",\"unmodeled\":\"states first reachable after 1 steps, anything not declared in the spec\",\"trace\":{\"kind\":\"cti\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"c\":1},\"changes\":[{\"c\":2},{\"c\":3}]},\"violated\":[{\"positional_id\":\"F1\",\"id\":null,\"kind\":\"forbid\",\"index\":0,\"expr\":\"c == 3\",\"doc_label\":null,\"ref\":[],\"src\":[],\"file\":\"s.xry\",\"line\":7,\"witness_trigger_step\":null}],\"hint\":\"add a helper `invariant` excluding the CTI's Step 0 (never as rule/assume), or raise `steps` / `--auto-steps`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/results[0]/exit_code=3",
+    "json:/results[0]/status=\"INCONCLUSIVE\""
+   ]
+  },
+  "lasso": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":1,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"ltl\",\"steps\":1,\"phase\":\"ltl_lasso\",\"detail\":\"\",\"scope\":\"one fair 1-step lasso in the model (solver model checked against the CNF, not kernel-checked)\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec\",\"trace\":{\"kind\":\"counterexample\",\"format\":\"diff\",\"loop_start\":0,\"initial\":{\"x\":false},\"changes\":[{}]},\"violated\":[{\"positional_id\":\"E1\",\"id\":null,\"kind\":\"eventually\",\"index\":0,\"expr\":\"x\",\"doc_label\":null,\"ref\":[],\"src\":[],\"file\":\"s.xry\",\"line\":6,\"witness_trigger_step\":null}],\"hint\":\"the loop repeats forever without the goal: fix the actions so the goal is reached, or add fairness only if the environment guarantees it; replay with `trace check --from-cex`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "map": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":1,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"bmc\",\"steps\":1,\"phase\":\"bmc\",\"detail\":\"\",\"scope\":\"one 0-step run from init in the model (solver model checked against the CNF, not kernel-checked)\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec\",\"trace\":{\"kind\":\"counterexample\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"s[a]\":true,\"s[b]\":false},\"changes\":[]},\"violated\":[{\"positional_id\":\"F1\",\"id\":null,\"kind\":\"forbid\",\"index\":0,\"expr\":\"s[a]\",\"doc_label\":null,\"ref\":[],\"src\":[],\"file\":\"s.xry\",\"line\":4,\"witness_trigger_step\":null}],\"hint\":\"fix the guard/effect of the transition into the last step, or the property if the run is legitimate; replay with `trace check --from-cex`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  },
+  "multi": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":3,\"results\":[{\"spec\":\"a.xry\",\"status\":\"INCONCLUSIVE\",\"exit_code\":3,\"mode\":\"induction\",\"steps\":1,\"phase\":\"inductive_step\",\"detail\":\"k-induction step failed (k=2): no violation within 1 steps from init (kernel-certified), but no unbounded proof either. The trace above is a counterexample to induction (CTI) and may start from an unreachable state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.\",\"scope\":\"not a proof (bounded only): no violation within 1 steps from init (kernel-certified), induction step failed\",\"unmodeled\":\"states first reachable after 1 steps, anything not declared in the spec\",\"trace\":{\"kind\":\"cti\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"c\":1},\"changes\":[{\"c\":2},{\"c\":3}]},\"violated\":[{\"positional_id\":\"F1\",\"id\":null,\"kind\":\"forbid\",\"index\":0,\"expr\":\"c == 3\",\"doc_label\":null,\"ref\":[],\"src\":[],\"file\":\"a.xry\",\"line\":7,\"witness_trigger_step\":null}],\"hint\":\"add a helper `invariant` excluding the CTI's Step 0 (never as rule/assume), or raise `steps` / `--auto-steps`\",\"error\":null},{\"spec\":\"b.xry\",\"status\":\"SPEC ERROR\",\"exit_code\":2,\"mode\":null,\"steps\":null,\"phase\":null,\"detail\":\"\",\"scope\":\"not a proof (no verdict)\",\"unmodeled\":\"everything\",\"trace\":null,\"violated\":null,\"hint\":\"fix the spec at the reported file:line\",\"error\":\"b.xry:1: Unknown mode 'bogus' (expected one of: bmc, induction, ltl, ltl_complete)\"},{\"spec\":\"c.xry\",\"status\":\"VERIFIED\",\"exit_code\":0,\"mode\":\"bmc\",\"steps\":2,\"phase\":null,\"detail\":\"VERIFIED UP TO 2 STEPS (BMC)\",\"scope\":\"bounded: runs of <= 2 steps from init (BMC, kernel-certified), not a proof beyond 2 steps\",\"unmodeled\":\"runs longer than 2 steps, anything not declared in the spec\",\"trace\":null,\"violated\":null,\"hint\":\"bounded result: raise `steps`, or use `mode induction` for an unbounded proof\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/results[0]/exit_code=3",
+    "json:/results[0]/status=\"INCONCLUSIVE\"",
+    "json:/results[1]/exit_code=2",
+    "json:/results[1]/status=\"SPEC ERROR\"",
+    "json:/results[2]/exit_code=0",
+    "json:/results[2]/status=\"VERIFIED\""
+   ]
+  },
+  "stdout_dash": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":0,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VERIFIED\",\"exit_code\":0,\"mode\":\"bmc\",\"steps\":2,\"phase\":null,\"detail\":\"VERIFIED UP TO 2 STEPS (BMC)\",\"scope\":\"bounded: runs of <= 2 steps from init (BMC, kernel-certified), not a proof beyond 2 steps\",\"unmodeled\":\"runs longer than 2 steps, anything not declared in the spec\",\"trace\":null,\"violated\":null,\"hint\":\"bounded result: raise `steps`, or use `mode induction` for an unbounded proof\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\""
+   ]
+  },
+  "stdout_file": {
+   "files": {
+    "both.json": "34ba7ed0e1a44f2bd68e19f52b688d9264214fb54763066e3af13471bf0def6e"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":0,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VERIFIED\",\"exit_code\":0,\"mode\":\"bmc\",\"steps\":2,\"phase\":null,\"detail\":\"VERIFIED UP TO 2 STEPS (BMC)\",\"scope\":\"bounded: runs of <= 2 steps from init (BMC, kernel-certified), not a proof beyond 2 steps\",\"unmodeled\":\"runs longer than 2 steps, anything not declared in the spec\",\"trace\":null,\"violated\":null,\"hint\":\"bounded result: raise `steps`, or use `mode induction` for an unbounded proof\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\"",
+    "file:both.json:/exit_code=0",
+    "file:both.json:/results[0]/exit_code=0",
+    "file:both.json:/results[0]/status=\"VERIFIED\""
+   ]
+  },
+  "vacuous": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":3,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VACUOUS\",\"exit_code\":3,\"mode\":\"bmc\",\"steps\":1,\"phase\":\"sanity\",\"detail\":\"init + rule constraints are contradictory (no initial state exists; kernel-certified: VERIFIED (UNSAT)), so VERIFIED would be meaningless\",\"scope\":\"not a proof (nothing checked): init + rule/assume admit no initial state\",\"unmodeled\":\"everything: the properties were never evaluated\",\"trace\":null,\"violated\":null,\"hint\":\"fix the contradictory init / rule / assume lines: nothing was verified\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/results[0]/exit_code=3",
+    "json:/results[0]/status=\"VACUOUS\""
+   ]
+  },
+  "vacuous_fair": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":3,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VACUOUS\",\"exit_code\":3,\"mode\":\"ltl\",\"steps\":2,\"phase\":\"fair_run\",\"detail\":\"no fair infinite run (lasso) with 2 transitions exists from init (kernel-certified: VERIFIED (UNSAT)), so nothing was checked against the property and VERIFIED would be meaningless. Causes: fairness that cannot hold on any loop, every run deadlocks, or `steps` too small for a fair loop. Check fair/weak_fair/strong_fair, rule and deadlocks, or increase `steps`.\",\"scope\":\"not a proof (nothing checked): no fair infinite run of 2 steps exists\",\"unmodeled\":\"everything: the properties were never evaluated\",\"trace\":null,\"violated\":null,\"hint\":\"fix fairness / deadlocks or raise `steps`: no fair infinite run exists, nothing was verified\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/results[0]/exit_code=3",
+    "json:/results[0]/status=\"VACUOUS\""
+   ]
+  },
+  "verified_bmc": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":0,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VERIFIED\",\"exit_code\":0,\"mode\":\"bmc\",\"steps\":2,\"phase\":null,\"detail\":\"VERIFIED UP TO 2 STEPS (BMC)\",\"scope\":\"bounded: runs of <= 2 steps from init (BMC, kernel-certified), not a proof beyond 2 steps\",\"unmodeled\":\"runs longer than 2 steps, anything not declared in the spec\",\"trace\":null,\"violated\":null,\"hint\":\"bounded result: raise `steps`, or use `mode induction` for an unbounded proof\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\""
+   ]
+  },
+  "verified_ind": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":0,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VERIFIED\",\"exit_code\":0,\"mode\":\"induction\",\"steps\":1,\"phase\":null,\"detail\":\"INFINITE-STEP VERIFIED (k-Induction)\",\"scope\":\"unbounded: every reachable state (k-induction, k=2, kernel-certified)\",\"unmodeled\":\"anything not declared in the spec, rule/assume are assumed, not checked\",\"trace\":null,\"violated\":null,\"hint\":null,\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\""
+   ]
+  },
+  "verified_ltl": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":0,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VERIFIED\",\"exit_code\":0,\"mode\":\"ltl\",\"steps\":2,\"phase\":null,\"detail\":\"NO LASSO WITHIN 2 STEPS (bounded LTL)\",\"scope\":\"bounded: fair lassos of exactly 2 steps (bounded LTL, kernel-certified), not a proof for longer lassos\",\"unmodeled\":\"lassos longer than 2 steps, finite (deadlocking) runs, anything not declared in the spec\",\"trace\":null,\"violated\":null,\"hint\":\"bounded result: use `mode ltl_complete` (or raise `steps`) for an unbounded proof\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\""
+   ]
+  },
+  "verified_ltlc": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":0,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VERIFIED\",\"exit_code\":0,\"mode\":\"ltl_complete\",\"steps\":2,\"phase\":null,\"detail\":\"INFINITE-STEP VERIFIED (complete LTL, steps=2)\",\"scope\":\"unbounded: every fair run (complete LTL, completeness bound 2, kernel-certified)\",\"unmodeled\":\"finite (deadlocking) runs, anything not declared in the spec, rule/assume/fairness are assumed, not checked\",\"trace\":null,\"violated\":null,\"hint\":null,\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/results[0]/exit_code=0",
+    "json:/results[0]/status=\"VERIFIED\""
+   ]
+  },
+  "violation": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-check/v1\",\"exit_code\":1,\"results\":[{\"spec\":\"s.xry\",\"status\":\"VIOLATION\",\"exit_code\":1,\"mode\":\"bmc\",\"steps\":4,\"phase\":\"bmc\",\"detail\":\"\",\"scope\":\"one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked)\",\"unmodeled\":\"whether the implementation can take this run, anything not declared in the spec\",\"trace\":{\"kind\":\"counterexample\",\"format\":\"diff\",\"loop_start\":null,\"initial\":{\"st\":\"idle\",\"lock\":false,\"dirty\":false,\"n\":0},\"changes\":[{\"st\":\"busy\",\"lock\":true,\"n\":1},{\"dirty\":true},{\"st\":\"done\",\"lock\":false}]},\"violated\":[{\"positional_id\":\"F1\",\"id\":\"R_1\",\"kind\":\"forbid\",\"index\":0,\"expr\":\"st == done and dirty\",\"doc_label\":\"never done while dirty\",\"ref\":[\"REQ-7\"],\"src\":[],\"file\":\"s.xry\",\"line\":11,\"witness_trigger_step\":null}],\"hint\":\"fix the guard/effect of the transition into the last step, or the property if the run is legitimate; replay with `trace check --from-cex`\",\"error\":null}]}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/results[0]/exit_code=1",
+    "json:/results[0]/status=\"VIOLATION\""
+   ]
+  }
+ },
+ "corpus": "check_json",
+ "updates": [
+  {
+   "added": [
+    "auto",
+    "bad",
+    "bad_annotation",
+    "domain_full",
+    "domain_safe",
+    "domain_starvation",
+    "domain_unsafe",
+    "full",
+    "human_file",
+    "include",
+    "incomplete_ltlc",
+    "inconclusive",
+    "lasso",
+    "map",
+    "multi",
+    "stdout_dash",
+    "stdout_file",
+    "vacuous",
+    "vacuous_fair",
+    "verified_bmc",
+    "verified_ind",
+    "verified_ltl",
+    "verified_ltlc",
+    "violation"
+   ],
+   "changed": [],
+   "reason": "Issue #137 P5: capture core and declarative check JSON before replacing the Python producer",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "domain_full"
+   ],
+   "reason": "Issue #137 P5: use a deterministic domain witness to pin the complete full-trace report",
+   "removed": []
+  }
+ ]
+}

@@ -45,7 +45,7 @@ options:
 ";
 
 /// The top-level usage xiryu.py prints with `unrecognized arguments`.
-const TOP_USAGE: &str = "usage: xiryu [-h] [--version] {check,domain,trace,conformance,guard} ...\n";
+pub(super) const TOP_USAGE: &str = "usage: xiryu [-h] [--version] {check,domain,trace,conformance,guard} ...\n";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Act {

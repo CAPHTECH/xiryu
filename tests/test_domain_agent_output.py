@@ -6,7 +6,7 @@
 * diff-compressed domain-terms witnesses (lossless), `--full-trace` = the pre-#36 rendering;
 * compact `xiryu-domain-check/v1` JSON (`--json` / `--json-out`), deterministic up to timings;
 * native `xiryu check --domain` human output byte-identical to `xiryu.py` (timings normalized), and
-  native `--json` handed to `xiryu.py` (identical JSON; exit 2 and no JSON without Python).
+  native `--json` parity and execution without Python.
 """
 from __future__ import annotations
 
@@ -419,7 +419,7 @@ class PythonDsflContractTest(unittest.TestCase):
 @requires_kernel
 class NativeDomainParityTest(unittest.TestCase):
     """Native `xiryu check --domain` (declarative, native code) vs `xiryu.py` (timings normalized);
-    native `--json` is delegated to xiryu.py: same JSON, and exit 2 without Python."""
+    native JSON also works without Python for declarative domains."""
 
     def test_human_output_parity(self):
         arg_sets = []
@@ -440,9 +440,11 @@ class NativeDomainParityTest(unittest.TestCase):
         nat = _run_native(["domain", "verify", dom, "--full-trace", spec])
         self.assertEqual((nat.returncode, _norm(nat.stdout)), (py.returncode, _norm(py.stdout)))
 
-    def test_native_json_is_delegated_and_identical(self):
+    def test_native_json_is_identical(self):
         for args in (
             ["--json", "--domain", DECL["lasso"][0], DECL["lasso"][1]],
+            ["--json", "-v", "--domain", ORDER_TOML, DECL["violation"][1], "missing.dsl"],
+            ["--json", "--domain", ORDER_TOML, "missing.dsl"],
             ["--json", "--full-trace", "--domain", "cluster", DECL["violation_3node"][1]],
         ):
             with self.subTest(args=args):
@@ -485,17 +487,36 @@ class NativeDomainParityTest(unittest.TestCase):
             (r,) = _compact(self, run_cli("check", "--json", "--domain", dom, spec, env=env).stdout)["results"]
             self.assertEqual((r["status"], r["assurance"]), ("REJECTED", None))
 
-    def test_native_json_without_python_fails_closed(self):
+            native = _run_native(["check", "--json", "--domain", dom, spec], env=env)
+            self.assertEqual(native.returncode, 4, native.stderr)
+            self.assertEqual(_compact(self, native.stdout)["results"], [r])
+
+    def test_native_emit_error_is_a_json_result(self):
+        with tempfile.TemporaryDirectory() as td:
+            args = ["check", "--json", "--domain", ORDER_TOML, "--emit-xry", td, DECL["violation"][1]]
+            py = run_cli(*args)
+            native = _run_native(args)
+            self.assertEqual((native.returncode, native.stdout, native.stderr), (2, py.stdout, py.stderr))
+            self.assertIn("cannot write --emit-xry", _compact(self, native.stdout)["results"][0]["error"])
+
+    def test_native_json_without_python(self):
         with tempfile.TemporaryDirectory() as empty:
             env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_PYTHON",)}
             env["PATH"] = empty
-            for args in (["check", "--json", "x.xry"], ["check", "--json", "--domain", "workflow", "x.dsl"]):
+            for args, schema in ((["check", "--json", "x.xry"], ao.CHECK_SCHEMA),
+                                 (["check", "--json", "--domain", "workflow", "x.dsl"], ao.DOMAIN_CHECK_SCHEMA)):
                 with self.subTest(args=args):
                     nat = _run_native(args, env=env)
                     self.assertEqual(nat.returncode, 2)
-                    self.assertEqual(nat.stdout, "")
-                    self.assertIn("is not implemented in the native binary and runs through xiryu.py", nat.stderr)
-                    self.assertIn("needs Python 3.11+", nat.stderr)
+                    report = _compact(self, nat.stdout)
+                    self.assertEqual(report["schema"], schema)
+                    self.assertEqual(report["results"][0]["status"], "ERROR")
+                    self.assertIn("cannot read", nat.stderr)
+            nat = _run_native(["check", "--json", "--domain", "approval_flow", "x.aflow"], env=env)
+            self.assertEqual(nat.returncode, 2)
+            self.assertEqual(nat.stdout, "")
+            self.assertIn("is not implemented in the native binary and runs through xiryu.py", nat.stderr)
+            self.assertIn("needs Python 3.11+", nat.stderr)
 
 
 if __name__ == "__main__":

@@ -78,6 +78,7 @@ _EXE = ".exe" if sys.platform == "win32" else ""
 
 # corpus name -> stores stdout/stderr verbatim (True) or as tagged lines plus a digest (False).
 CORPORA = {
+    "check_json": True,
     "messages": True,
     "maps": True,
     "quantifiers": True,

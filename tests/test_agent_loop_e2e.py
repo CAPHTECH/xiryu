@@ -250,8 +250,7 @@ class AgentLoopE2ETest(unittest.TestCase):
         return Agent(cli or [sys.executable, str(CLI)], Path(td), **kw)
 
     def test_loop_converges_from_json_only(self):
-        # `check --json` through xiryu.py, and through the native binary (which hands `--json` to xiryu.py of this
-        # checkout); `trace check` is native in both.
+        # Exercise both JSON producers. `trace check` is native in both runs.
         for label, cli in (("xiryu.py", None), ("native", [str(native_xiryu())])):
             with self.subTest(cli=label), tempfile.TemporaryDirectory() as td:
                 agent = self._agent(td, cli)
