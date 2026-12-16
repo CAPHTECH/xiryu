@@ -23,3 +23,5 @@ pub mod tv;
 pub mod verify;
 pub mod xry_meta;
 pub mod xry_parser;
+
+mod sha256;

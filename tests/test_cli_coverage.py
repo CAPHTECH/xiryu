@@ -293,7 +293,8 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
             ["trace", "attest", spec, str(work / "obs.toml"), str(work / "t.json"), "--lcov", str(work / "c.lcov")]
         ),
         "`conformance`": Probe(["conformance", spec, str(work / "obs.toml"), "--cmd", "impl"]),
-        "`guard`": Probe(["guard", "compose", str(work)]),
+        "`guard`": Probe(["guard", "compose", "--from-stdin"], stdin="services:\n  web:\n    image: nginx\n"),
+        "`guard <SQL pack>`": Probe(["guard", "postgres", str(work)]),
         "`domain list`": Probe(["domain", "list"]),
         "`domain list` (checkout has Python DSFLs)": Probe(["domain", "list"], home="py"),
         "`domain check`": Probe(["domain", "check", "workflow"]),
@@ -449,7 +450,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "--jsonl", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
                 (["conformance", "a", "b", "--cmd", "c"], "`xiryu conformance`"),
-                (["guard", "k8s", "."], "`xiryu guard`"),
+                (["guard", "postgres", "."], "`xiryu guard` with a SQL pack"),
             ):
                 with self.subTest(argv=argv):
                     p = self._run_native(argv, env=env, cwd=t, exe=solo)

@@ -15,19 +15,11 @@ out() { if [ -n "${GITHUB_OUTPUT:-}" ]; then printf '%s=%s\n' "$1" "$2" >>"$GITH
 action_dir="$(cd "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 
-check_python() {
-  # `guard` runs in xiryu.py (the native binary delegates it), which needs Python 3.11+ (tomllib).
-  command -v python3 >/dev/null 2>&1 || die "python3 not found; add actions/setup-python (3.11+) before this action"
-  python3 -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null \
-    || die "Python 3.11+ is required (found $(python3 -V 2>&1)); add actions/setup-python"
-}
-
 cmd_install() {
   local version="${INPUT_VERSION:-}"
   [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
     || die "input 'version' must be a pinned release tag such as v0.4.0 (got '${version}'); ranges, branches and 'latest' are refused"
   case "$(uname -s)" in Linux|Darwin) ;; *) die "this action supports Linux and macOS runners" ;; esac
-  check_python
   local prefix="$tmp/xiryu-guard-$version"
   local installer="$tmp/xiryu-guard-install-$$.sh"
   # Copy the installer out of the action checkout so it runs in remote mode: it clones the tag
@@ -50,7 +42,6 @@ cmd_run() {
   [ -n "$bin" ] || die "no xiryu executable: run the install step or set input 'xiryu-path'"
   [ -x "$bin" ] || die "xiryu executable '$bin' not found or not executable"
   [ -n "${INPUT_PACK:-}" ] || die "input 'pack' is required"
-  check_python
 
   # Options first; the pack and the targets follow `--`, so an input that looks like an option
   # (`--help`, `--version`, `-v`) is a pack name / target, never an option of xiryu guard.

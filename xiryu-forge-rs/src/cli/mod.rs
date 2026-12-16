@@ -1,7 +1,7 @@
 //! Native unified `xiryu` CLI entrypoint (Phase 6C).
 //! Executes core `.xry`, declarative `.toml` DSFL, `prove`, `meta`, `forge`, `domain init/list/extract/sql-extract`
 //! `refine` / `structure` and `trace check` natively, while delegating custom Python DSFLs, `trace refine` /
-//! `attest`, `conformance` and `guard` to `xiryu.py` when present (coverage contract:
+//! `attest`, `conformance` and SQL `guard` packs to `xiryu.py` when present (coverage contract:
 //! README.md "Native `xiryu` vs `python3 xiryu.py`", enforced by tests/test_cli_coverage.py).
 
 mod decl_expr;
@@ -12,6 +12,7 @@ pub mod agent;
 pub mod check_json;
 pub mod domain_init;
 pub mod forge;
+mod guard;
 mod help_scan;
 pub mod tools;
 
@@ -2039,7 +2040,7 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "refine" => refine_cmd::cmd_refine(&raw_args[1..]),
         "structure" => structure_audit::cmd_structure(&raw_args[1..]),
         // `trace check` is native (Issue #137 P4b), also as `trace -- check` (argparse drops that `--` before
-        // the subcommand). `trace refine` / `attest`, `conformance`, `guard` and every other `trace` line (help,
+        // the subcommand). `trace refine` / `attest`, `conformance` and every other `trace` line (help,
         // a missing or unknown subcommand, options before it: argparse rejects or prints help for those before any
         // command runs) go to the Python checkout with the original argv; xiryu.py keeps the `trace check` usage
         // for them but no longer runs it.
@@ -2050,7 +2051,8 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         {
             trace_cmd::cmd_trace_check(&raw_args[3..])
         }
-        "trace" | "conformance" | "guard" => {
+        "guard" => guard::run(raw_args),
+        "trace" | "conformance" => {
             delegate_to_python(raw_args, &format!("`xiryu {first}`"))
         }
         "domain" => {

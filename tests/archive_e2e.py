@@ -98,6 +98,12 @@ def native_cases(llm) -> dict[str, list[Case]]:
             Case(["check", "--json", "--domain", "workflow", "w.dsl"], 1,
                  ('"schema":"xiryu-domain-check/v1"', '"status":"VIOLATION"')),
         ],
+        "`guard`": [
+            Case(["guard", "compose", "--from-stdin", "--sarif", "report.sarif"], 1,
+                 ("[guard] Result: FAIL",), stdin=COMPOSE, creates="report.sarif"),
+            Case(["guard", "--json", "compose", "--from-stdin"], 1,
+                 ('"schema":"xiryu-guard/v1"', '"result":"FAIL"'), stdin=COMPOSE),
+        ],
         "`meta`": [Case(["meta", "s.xry"], 0, ("[meta] Base spec: VERIFIED", "[meta] PASS (caught)"))],
         "`forge`": [
             Case(["forge", "req.md", "-o", "forged.xry", "--llm-cmd", llm("llm_xry.txt")], 0,
@@ -149,6 +155,7 @@ def _unknown_domain(*argv: str) -> Case:
 # Phase A: delegated rows without a checkout. A str value: not runnable archive-only, and why.
 FAIL_CLOSED: dict[str, Case | str] = {
     "`check --domain <Python DSFL>`": _unknown_domain("check", "--domain", "sql_migration", "x.sqlm"),
+    "`guard <SQL pack>`": _no_checkout("guard", "postgres", "."),
     "`trace refine`": _no_checkout("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
     "`domain list` (checkout has Python DSFLs)": Case(["domain", "list"], 0, ("workflow: READY",)),
     "`domain check <Python DSFL>`": _unknown_domain("domain", "check", "sql_migration"),
@@ -163,6 +170,8 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
         Case(["check", "--domain", "sql_migration", "soft_delete_fk_unsafe.sqlm"], 1, ("[xiryu] Result: VIOLATION",),
              heavy=True),
     ],
+    "`guard <SQL pack>`": [Case(["guard", "postgres", "absent.sql"], 2, err=("target not found: absent.sql",),
+                              empty_stdout=True, compare=True)],
     "`trace refine`": [
         Case(["trace", "refine", "tr_approval.xry", "obs.toml", "self_approval.json"], 1, ("REFINEMENT_VIOLATED",),
              compare=True),

@@ -163,7 +163,8 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `trace refine` | 委譲 | 純 Python のトレース詳細化 |
 | `trace attest` | 委譲 | 純 Python の `#: src:` × LCOV によるソース実行証跡ゲート（Issue #29 Phase 2） |
 | `conformance` | 委譲 | 純 Python の stdio 適合ドライバとアクション契約の書き出し（Issue #29 Phase 4） |
-| `guard` | 委譲 | データ駆動の抽出 + ポリシー + 検査（[docs/guard.en.md](docs/guard.en.md)）。`postgres` / `mysql` パックは Python DSFL `sql_migration` を使う。Scope 行と `--json` / `--json-out`（`xiryu-guard/v1`）: [docs/guard.en.md](docs/guard.en.md#agent-output-scope-line-and---json) |
+| `guard` | ネイティブ | 組み込み・カスタムの `config_policy` パック（Compose、Kubernetes、Terraform）。JSON、SARIF、免除に対応。[guard](docs/guard.en.md) を参照。 |
+| `guard <SQL pack>` | 委譲 | `postgres`、`mysql` と `sql_migration` のカスタムパックは Python DSFL とその受け入れゲートを使用。 |
 | `domain list` | ネイティブ | 組み込みテンプレートと宣言的 `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | 委譲 | Python DSFL のゲート状態を表示するため。Python が見つからなければネイティブで一覧 |
 | `domain check` | ネイティブ | 宣言的 DSFL |
@@ -177,7 +178,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 | `domain sql-extract` | ネイティブ | `.sqlm` を出力。その検査（`check --domain sql_migration`）は委譲 |
 <!-- cli-coverage:end -->
 
-ネイティブ CLI は `trace refine`（`--concurrent` を含む）、`trace attest`、`conformance`、`guard` を引き続き `xiryu.py` に委譲します（#27・#35 を引き継いだ #79）。`trace check` はネイティブで動きます（Issue #137 P4b）。判定、終了コード、JSON、証明書の実装を一本化するためです。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。
+ネイティブ CLI は `trace refine`（`--concurrent` を含む）、`trace attest`、`conformance`、SQL 用の `guard` を `xiryu.py` に委譲します。`trace check` と設定ファイル用の `guard` はネイティブで動きます（#137）。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。
 
 `sql_migration` Python DSFL（`.sqlm`）は Python DSFL（`domains/sql_migration/`: `translator.py`・`reference.py`・1-step DRAT 翻訳検証）のまま維持し、宣言的 `.toml` へは落としません。Python なしで動かすには、別途の完全なコンパイラ移植が必要です。`tests/test_cli_coverage.py` がこの表を両 CLI と照合します: ネイティブ `--help`（と `xiryu.py trace --help`）のサブコマンド、各行についてネイティブバイナリが本当に自分で実行するか `xiryu.py` に渡すか（引数と終了コードを記録するスタブ `xiryu.py` を使用）、`xiryu.py --help` のサブコマンドが委譲の行から渡されるものとちょうど一致すること、チェックアウトがないときの終了コード 2 のメッセージ。
 

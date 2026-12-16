@@ -553,9 +553,9 @@ class GuardScopeUnitTest(unittest.TestCase):
 @requires_cadical
 @requires_kernel
 class NativeGuardJsonTest(unittest.TestCase):
-    """The native binary delegates `guard` (incl. `--json`) to xiryu.py: the same JSON."""
+    """Native and Python configuration checks produce the same JSON."""
 
-    def test_native_guard_json_is_delegated(self):
+    def test_native_guard_json_parity(self):
         from test_domain_agent_output import _native_xiryu
 
         exe = _native_xiryu()
@@ -565,7 +565,7 @@ class NativeGuardJsonTest(unittest.TestCase):
             env.setdefault("XIRYU_CADICAL", cadical_path() or "")
         nat = subprocess.run([str(exe), *args], cwd=REPO, capture_output=True, text=True, encoding="utf-8",
                              timeout=300, env=env)
-        py = run_guard(*args[1:])
+        py = run_guard(*args[1:], native=False)
         self.assertEqual((nat.returncode, py.returncode), (1, 1), nat.stderr + py.stderr)
         norm = lambda s: TIMING.sub("in Xs", s)  # noqa: E731
         self.assertEqual(norm(nat.stdout), norm(py.stdout))

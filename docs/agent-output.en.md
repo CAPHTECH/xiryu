@@ -135,10 +135,10 @@ guard run aggregates many (unit, check) results under a pack). Details: [guard.e
   file and every (unit, check) result, including `VERIFIED` and `NOT_APPLICABLE`, which the human report
   shows only with `-v`.
 - guard prints no witness, so the diff form and `--full-trace` do not apply.
-- The native binary delegates `guard` (with `--json`) to `xiryu.py`, so both CLIs print the same JSON.
+- The native binary produces configuration reports directly. SQL packs use `xiryu.py` and the same JSON schema.
 - Unchanged: the `[guard]` lines, `[guard] Result:` (the GitHub Action looks for `[guard] Result: PASS`),
   verdicts, exit codes and SARIF. Only the text of the Scope line changed: it was a fixed sentence and now
   carries the counts above.
 - Tests: `tests/test_guard_agent_output.py` (JSON against the human report of the same run, the Scope counts,
-  documents with a dropped unit or result or an overclaiming scope are rejected, native delegation);
+  documents with a dropped unit or result or an overclaiming scope are rejected, native JSON parity);
   `tests/test_skill_contract.py` checks the `guard` rows of SKILL.md (exit codes, JSON keys, flags, examples).
