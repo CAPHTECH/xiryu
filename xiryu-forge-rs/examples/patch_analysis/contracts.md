@@ -68,12 +68,19 @@ or incomplete full search cannot yield a positive verdict. A false
 `safe()` alone does not establish a business violation. Use
 `counterexample(rule)` for a concrete prefix. Projected failures are extended
 with valid initial states for omitted owners and checked by full replay,
-including observations and violation labels. A witnessed failure survives
-later budget exhaustion. Static implication failures alone supply no trace.
+including observations and violation labels. The checker keeps a witness
+for each distinct rule failure it finds while discharging an obligation.
+If a lifted trace exposes an earlier business outage that later recovers,
+the prefix ending at the outage is also available. These witnesses survive
+a subsequent cutoff in the full search. Static implication failures alone
+supply no trace.
 
 After an environment failure, an additional enumeration can diagnose
 `ContradictoryAssumptions` if no declared tuple satisfies all assumptions.
-If that check exhausts its budget, the environment failure remains and no
+The diagnostic enumerates only owners whose observations appear in the
+assumptions. Every other owner has a nonempty domain, so any satisfying
+row can be extended arbitrarily. If this enumeration exhausts its budget,
+`AssumptionConsistencyLimit` accompanies the environment failure and no
 contradiction is inferred. The tuple limit applies separately to each
 obligation, diagnostic and fallback. The depth limit applies to each search.
 The cache retains only successful obligations from the preceding check.
@@ -120,16 +127,16 @@ projection, cache management, replay, diagnostics and any fallback.
 
 | Case | Verdict | Full states | Contract work | Checked / reused | Fallback | Full µs | Contract µs |
 | --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
-| Patch only | Safe | 3 | 21 | 5 / 0 | Yes | 22.672 | 45.786 |
-| Auth only | Safe | 2 | 16 | 5 / 0 | Yes | 7.284 | 26.169 |
-| Concurrent | Violation | 6 | 36 | 6 / 0 | Yes | 24.506 | 101.170 |
-| Ordered | Safe | 4 | 29 | 6 / 0 | Yes | 11.702 | 51.937 |
-| Cutover | Violation | 5 | 41 | 8 / 0 | Yes | 18.003 | 93.025 |
-| Backup | Safe | 5 | 43 | 8 / 0 | Yes | 16.061 | 88.577 |
-| Strengthened after backup | Safe | 5 | 13 | 2 / 7 | No | 17.082 | 45.014 |
-| Strengthened with empty cache | Safe | 5 | 45 | 9 / 0 | No | 16.439 | 91.332 |
-| Strengthened unchanged | Safe | 5 | 0 | 0 / 9 | No | 16.983 | 24.466 |
-| Lost route | Violation | 5 | 37 | 7 / 2 | Yes | 16.861 | 104.156 |
+| Patch only | Safe | 3 | 21 | 5 / 0 | Yes | 23.655 | 49.072 |
+| Auth only | Safe | 2 | 16 | 5 / 0 | Yes | 7.193 | 26.961 |
+| Concurrent | Violation | 6 | 36 | 6 / 0 | Yes | 25.618 | 109.326 |
+| Ordered | Safe | 4 | 29 | 6 / 0 | Yes | 11.722 | 52.499 |
+| Cutover | Violation | 5 | 41 | 8 / 0 | Yes | 18.264 | 93.896 |
+| Backup | Safe | 5 | 43 | 8 / 0 | Yes | 22.021 | 91.702 |
+| Strengthened after backup | Safe | 5 | 13 | 2 / 7 | No | 18.193 | 46.668 |
+| Strengthened with empty cache | Safe | 5 | 45 | 9 / 0 | No | 16.691 | 92.514 |
+| Strengthened unchanged | Safe | 5 | 0 | 0 / 9 | No | 16.911 | 25.828 |
+| Lost route | Violation | 5 | 37 | 7 / 2 | Yes | 16.701 | 107.182 |
 
 Full states count distinct reachable tuples. Contract work adds distinct
 states per fresh projection, rows inspected for implications and diagnostics,

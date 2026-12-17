@@ -298,3 +298,124 @@ fn a_limit_never_discards_a_concrete_violation_seen_before_the_cutoff() {
     assert!(!r.safe());
     p.replay(r.counterexample("a remains up").unwrap()).unwrap();
 }
+
+#[test]
+fn partial_fallback_keeps_each_failed_rule_of_the_same_owner() {
+    let mut a = unit("a");
+    a.states = 3;
+    a.public.insert(
+        "phase".into(),
+        vec![Value::Int(0), Value::Int(1), Value::Int(2)],
+    );
+    a.public.get_mut("up").unwrap().push(Bool(false));
+    a.actions[0].edges.push((1, 2));
+    let mut idle = unit("idle");
+    idle.initial = vec![0, 1];
+    let mut p = Product {
+        domains: vec![idle, a],
+        ..Default::default()
+    };
+    for phase in [1, 2] {
+        p.rules.push(Rule {
+            name: format!("phase {phase}"),
+            kind: Kind::Guarantee("a".into()),
+            forbidden: vec![("a.phase".into(), Value::Int(phase))],
+        });
+    }
+    let r = Cache::default()
+        .check(
+            &p,
+            Limits {
+                tuples: 3,
+                ..LIMITS
+            },
+        )
+        .unwrap();
+    assert_eq!(r.fallback.as_ref().unwrap().status, Status::TupleLimit);
+    for phase in [1, 2] {
+        let path = r
+            .counterexample(&format!("phase {phase}"))
+            .expect("missing local failure");
+        assert_eq!(path.len(), phase + 1);
+        p.replay(path).unwrap();
+    }
+}
+
+#[test]
+fn irrelevant_states_do_not_hide_contradictory_assumptions() {
+    let mut p = Product {
+        domains: vec![unit("idle"), unit("a")],
+        ..Default::default()
+    };
+    for value in [true, false] {
+        p.rules.push(Rule {
+            name: value.to_string(),
+            kind: Kind::Assumption("a".into()),
+            forbidden: vec![("a.up".into(), Bool(value))],
+        });
+    }
+    let mut cache = Cache::default();
+    let r = cache
+        .check(
+            &p,
+            Limits {
+                tuples: 2,
+                ..LIMITS
+            },
+        )
+        .unwrap();
+    assert!(r.failures.contains(&Failure::ContradictoryAssumptions));
+    assert!(!r.safe());
+    let partial = cache
+        .check(
+            &p,
+            Limits {
+                tuples: 1,
+                ..LIMITS
+            },
+        )
+        .unwrap();
+    assert!(partial
+        .failures
+        .contains(&Failure::AssumptionConsistencyLimit));
+    assert!(!partial
+        .failures
+        .contains(&Failure::ContradictoryAssumptions));
+}
+
+#[test]
+fn lift_keeps_a_transient_business_failure_before_the_failing_guarantee() {
+    let mut a = unit("a");
+    a.states = 3;
+    a.public.get_mut("up").unwrap().push(Bool(true));
+    a.public
+        .insert("end".into(), vec![Bool(false), Bool(false), Bool(true)]);
+    a.actions[0].edges.push((1, 2));
+    let mut idle = unit("idle");
+    idle.initial = vec![0, 1];
+    let p = Product {
+        domains: vec![idle, a],
+        rules: vec![
+            rule("service", Kind::Safety, "a"),
+            Rule {
+                name: "unexpected end".into(),
+                kind: Kind::Guarantee("a".into()),
+                forbidden: vec![("a.end".into(), Bool(true))],
+            },
+        ],
+        ..Default::default()
+    };
+    let r = Cache::default()
+        .check(
+            &p,
+            Limits {
+                tuples: 3,
+                ..LIMITS
+            },
+        )
+        .unwrap();
+    assert_eq!(r.fallback.as_ref().unwrap().status, Status::TupleLimit);
+    let path = r.counterexample("service").unwrap();
+    assert_eq!(path.len(), 2);
+    p.replay(path).unwrap();
+}

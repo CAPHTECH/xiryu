@@ -18,6 +18,7 @@ pub enum Obligation {
 pub enum Failure {
     EmptyInitial,
     ContradictoryAssumptions,
+    AssumptionConsistencyLimit,
     Blocked(Vec<String>),
     Local(String),
     Environment(String),
@@ -136,6 +137,13 @@ fn interface(full: &Product, target: &Rule) -> Product {
         .cloned()
         .collect();
     rules.push(target.clone());
+    table(full, rules)
+}
+
+// Only columns referenced by a rule can affect its truth. Other owners
+// have nonempty state domains and can extend every row of this table.
+fn table(full: &Product, rules: Vec<Rule>) -> Product {
+    let keep: BTreeSet<_> = rules.iter().flat_map(|r| reads(&r.forbidden)).collect();
     Product {
         domains: full
             .domains
@@ -298,6 +306,8 @@ fn discharge(
     result.states += report.states;
     // A finite failing prefix remains evidence even if later expansion
     // exhausts its budget. A cutoff can never establish a positive proof.
+    let mut failed = None;
+    let mut witnessed = BTreeSet::new();
     for path in &report.prefixes {
         let step = path.last().unwrap();
         let failure = match job {
@@ -315,8 +325,29 @@ fn discharge(
             }
             _ => continue,
         };
-        result.lifted.push(lift(full, initial, p, path)?);
-        return Ok(Some(failure));
+        failed = Some(failure);
+        if step
+            .violations
+            .iter()
+            .all(|(_, name)| witnessed.contains(name))
+        {
+            continue;
+        }
+        let trace = lift(full, initial, p, path)?;
+        // A lifted path can expose a different business violation that
+        // recovers before the local failure. Preserve that shorter prefix.
+        for (i, step) in trace.iter().enumerate() {
+            let mut new = false;
+            for (_, name) in &step.violations {
+                new |= witnessed.insert(name.clone());
+            }
+            if new {
+                result.lifted.push(trace[..=i].to_vec());
+            }
+        }
+    }
+    if failed.is_some() {
+        return Ok(failed);
     }
     match report.status {
         Status::Complete => (),
@@ -376,16 +407,24 @@ impl Cache {
                 .iter()
                 .any(|f| matches!(f, Failure::Environment(_)))
             {
-                let possible =
-                    valuations(&full.domains, limits.tuples, &mut result.states, |row| {
-                        !full
-                            .step(row.to_vec(), vec![])
-                            .violations
-                            .iter()
-                            .any(|(kind, _)| matches!(kind, Kind::Assumption(_)))
-                    });
-                if possible == Some(false) {
-                    result.failures.push(Failure::ContradictoryAssumptions);
+                let assumptions = table(
+                    full,
+                    full.rules
+                        .iter()
+                        .filter(|r| matches!(r.kind, Kind::Assumption(_)))
+                        .cloned()
+                        .collect(),
+                );
+                let possible = valuations(
+                    &assumptions.domains,
+                    limits.tuples,
+                    &mut result.states,
+                    |row| assumptions.step(row.to_vec(), vec![]).violations.is_empty(),
+                );
+                match possible {
+                    Some(false) => result.failures.push(Failure::ContradictoryAssumptions),
+                    None => result.failures.push(Failure::AssumptionConsistencyLimit),
+                    Some(true) => (),
                 }
             }
             result.fallback = Some(report);
