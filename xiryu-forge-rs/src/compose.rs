@@ -1,6 +1,7 @@
 //! Explicit finite products. See examples/patch_analysis/composition.md.
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod contracts;
 mod xry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -12,7 +13,7 @@ pub enum Value {
 /// A conjunction of equalities on qualified public names.
 pub type Pattern = Vec<(String, Value)>;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Domain {
     pub name: String,
     /// Private states are numbered 0..states. Each public column has one value per state.
@@ -22,7 +23,7 @@ pub struct Domain {
     pub actions: Vec<Action>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Action {
     pub name: String,
     pub edges: Vec<(usize, usize)>,
@@ -38,14 +39,14 @@ pub enum Kind {
     Safety,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub name: String,
     pub kind: Kind,
     pub forbidden: Pattern,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Product {
     pub domains: Vec<Domain>,
     pub initial: Pattern,
@@ -54,7 +55,7 @@ pub struct Product {
     pub rules: Vec<Rule>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub depth: usize,
     /// Includes candidate initial tuples rejected by the initial condition.

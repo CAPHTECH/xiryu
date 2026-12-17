@@ -134,6 +134,7 @@ and independent replay were outside the timer. These are sample timings.
 The last three rows use one mandatory one-shot action per owner and no
 safety rules. They check reachability counts against the power set and
 all partial permutations. The checker has no fixed domain count.
-It provides an explicit baseline for small systems. Kernel certification
-of the product, reuse of individual proofs (#183), and temporal progress
-and fairness (#184) remain outside its scope.
+It provides an explicit baseline for small systems. The separate
+[contract checker (#183)](contracts.md) reuses successful obligations and
+falls back to this baseline. Kernel certification of the product, temporal
+progress and fairness (#184) remain outside both checkers' scope.
