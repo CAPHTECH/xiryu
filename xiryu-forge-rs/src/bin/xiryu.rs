@@ -34,11 +34,14 @@ fn main() -> ExitCode {
 }
 
 fn run() -> ExitCode {
+    xiryu_forge_rs::solver::install_sigint_handler();
     if let Err(e) = mem_cap::init() {
         eprintln!("[xiryu] ERROR: {e}");
         return ExitCode::from(2);
     }
-    xiryu_forge_rs::cli::run_xiryu_cli()
+    let code = xiryu_forge_rs::cli::run_xiryu_cli();
+    xiryu_forge_rs::solver::exit_if_interrupted();
+    code
 }
 
 #[cfg(test)]
