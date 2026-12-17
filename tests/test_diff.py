@@ -484,14 +484,28 @@ class DiffTest(unittest.TestCase):
             'post = "x"\n',
         )
         counter_file = self.root / "kernel_calls.txt"
+        counter_helper = (
+            f"import time\n"
+            f"p = {str(counter_file)!r}\n"
+            "lock = p + '.lock'\n"
+            "while True:\n"
+            "    try:\n"
+            "        os.mkdir(lock)\n"
+            "        break\n"
+            "    except FileExistsError:\n"
+            "        time.sleep(0.001)\n"
+            "try:\n"
+            "    n = int(open(p).read()) if os.path.exists(p) else 0\n"
+            "    n += 1\n"
+            "    open(p, 'w').write(str(n))\n"
+            "finally:\n"
+            "    os.rmdir(lock)\n"
+        )
         selective = _write_fake_kernel(
             self.root,
             "reject_cert",
-            f"p = {str(counter_file)!r}\n"
-            "n = int(open(p).read()) if os.path.exists(p) else 0\n"
-            "n += 1\n"
-            "open(p, 'w').write(str(n))\n"
-            "if n >= 12:\n"
+            counter_helper
+            + "if n >= 12:\n"
             "    sys.stderr.write('REJECTED: selective cert rejection\\n')\n"
             "    sys.exit(1)\n"
             f"res = subprocess.run([{str(KERNEL_BIN)!r}] + sys.argv[1:])\n"
@@ -509,11 +523,8 @@ class DiffTest(unittest.TestCase):
         selective_bmc = _write_fake_kernel(
             self.root,
             "reject_bmc",
-            f"p = {str(counter_file)!r}\n"
-            "n = int(open(p).read()) if os.path.exists(p) else 0\n"
-            "n += 1\n"
-            "open(p, 'w').write(str(n))\n"
-            "if n >= 11:\n"
+            counter_helper
+            + "if n >= 11:\n"
             "    sys.stderr.write('REJECTED: selective bmc rejection\\n')\n"
             "    sys.exit(1)\n"
             f"res = subprocess.run([{str(KERNEL_BIN)!r}] + sys.argv[1:])\n"
