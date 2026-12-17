@@ -1,5 +1,7 @@
 """Native human judgment presentation, storage, re-checking, and tampering detection (Issue #164)."""
 import json
+import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -10,7 +12,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, requires_cadical, requires_kernel, run_xiryu
+from helpers import EXAMPLES, KERNEL_BIN, requires_cadical, requires_kernel, run_xiryu
 
 API = EXAMPLES / "api"
 PAYMENT = API / "payment_v2_design.dsl"
@@ -32,8 +34,13 @@ class JudgmentTest(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return str(path)
 
-    def run_judgment(self, *args, expected_code=None):
-        proc = run_xiryu("judgment", *args)
+    def run_judgment(self, *args, expected_code=None, env=None, cwd=None):
+        kwargs = {}
+        if env is not None:
+            kwargs["env"] = env
+        if cwd is not None:
+            kwargs["cwd"] = cwd
+        proc = run_xiryu("judgment", *args, **kwargs)
         if expected_code is not None:
             self.assertEqual(proc.returncode, expected_code, proc.stderr + proc.stdout)
         return proc
@@ -723,6 +730,502 @@ forbid shipped > 2
             expected_code=2,
         )
         self.assertIn("ERROR", err2.stderr)
+
+    def test_forbidden_expr_on_ltl_complete_spec_catches_violation(self):
+        # Regression #63.1: forbidden --expr must force safety mode on mode ltl / ltl_complete.
+        ltl_xry = self.write(
+            "ltl.xry",
+            """mode ltl_complete
+steps 3
+var x
+var bad
+init not x and not bad
+action go: not x => next.x and not next.bad
+action stay: x => next.x and not next.bad
+weak_fair go
+eventually x
+""",
+        )
+        store_hit = str(self.root / "j_ltl_hit.json")
+        self.run_judgment(
+            "--decide", "J1", "--create", "--outcome", "forbidden",
+            "--expr", "x", "--store", store_hit, expected_code=0,
+        )
+        hit = self.run_judgment("--store", store_hit, "--json", ltl_xry, expected_code=1)
+        doc_hit = json.loads(hit.stdout)
+        self.assertEqual(doc_hit["status"], "COLLISION")
+        self.assertEqual(doc_hit["checks"][0]["status"], "COLLISION")
+        self.assertTrue(any(s["state"]["x"] is True for s in doc_hit["checks"][0]["witness"]))
+
+        # Genuinely unreachable forbidden expr on mode ltl_complete passes as SATISFIED.
+        store_ok = str(self.root / "j_ltl_ok.json")
+        self.run_judgment(
+            "--decide", "J1", "--create", "--outcome", "forbidden",
+            "--expr", "bad", "--store", store_ok, expected_code=0,
+        )
+        ok = self.run_judgment("--store", store_ok, "--json", ltl_xry, expected_code=0)
+        self.assertEqual(json.loads(ok.stdout)["status"], "SATISFIED")
+
+        # Same check on declarative workflow ltl_complete spec.
+        ltl_dsl = self.write(
+            "ltl_wf.dsl",
+            """mode ltl_complete
+horizon 3
+states s0, s1
+initial s0
+transition go: s0 -> s1
+transition stay: s1 -> s1
+weak_fair go
+eventually state == s1
+""",
+        )
+        store_dsl = str(self.root / "j_ltl_dsl.json")
+        self.run_judgment(
+            "--decide", "J1", "--create", "--outcome", "forbidden",
+            "--expr", "state == s1", "--store", store_dsl, expected_code=0,
+        )
+        dsl_hit = self.run_judgment(
+            "--domain", "workflow", "--store", store_dsl, "--json", ltl_dsl, expected_code=1,
+        )
+        self.assertEqual(json.loads(dsl_hit.stdout)["status"], "COLLISION")
+
+    def test_forbidden_generalized_all_states_matching_when(self):
+        # Regression #63.2: forbidden with generalization=all_states_matching + when checks reachable states.
+        spec_bad = self.write(
+            "gen_forbid_bad.dsl",
+            """mode bmc
+horizon 3
+states s0, s1, s2
+initial s0
+counter x 3
+transition step1: s0 -> s1 inc x
+transition bad_step: s1 -> s2 inc x
+forbid false
+""",
+        )
+        store_doc = {
+            "schema": "xiryu-judgments/v1",
+            "spec": spec_bad,
+            "domain": "workflow",
+            "entries": [
+                {
+                    "id": "J1",
+                    "title": "No bad_step from s1",
+                    "status": "undecided",
+                    "kind": None,
+                    "provenance": {"source_tool": "manual", "observed_vars": ["state"]},
+                    "precondition": {"initial_state": None, "when": None},
+                    "action_sequence": ["bad_step"],
+                    "common_inputs": [],
+                    "choices": [],
+                    "decision": {"generalization": "exact"},
+                }
+            ],
+        }
+        store_file = self.write("j_gen_forbid.json", json.dumps(store_doc, indent=2))
+        self.run_judgment(
+            "--decide", "J1", "--outcome", "forbidden",
+            "--generalize", "all_states", "--when", "state == s1",
+            "--store", store_file, expected_code=0,
+        )
+        # Executable from reachable state s1 -> COLLISION with full prefix + forbidden action witness.
+        hit = self.run_judgment(
+            "--domain", "workflow", "--store", store_file, "--json", spec_bad, expected_code=1,
+        )
+        doc_hit = json.loads(hit.stdout)
+        self.assertEqual(doc_hit["status"], "COLLISION")
+        self.assertEqual(
+            [s.get("action") for s in doc_hit["checks"][0]["witness"]],
+            [None, "step1", "bad_step"],
+        )
+
+        # Depth cutoff before s1 is reached -> INCOMPLETE (exit 3).
+        inc = self.run_judgment(
+            "--domain", "workflow", "--depth", "0", "--store", store_file, "--json", spec_bad,
+            expected_code=3,
+        )
+        self.assertEqual(json.loads(inc.stdout)["status"], "INCOMPLETE")
+
+        # When bad_step is disabled in s1 -> SATISFIED (exit 0).
+        spec_fixed = self.write(
+            "gen_forbid_fixed.dsl",
+            """mode bmc
+horizon 3
+states s0, s1, s2
+initial s0
+counter x 3
+transition step1: s0 -> s1 inc x
+transition bad_step: s1 -> s2 when x > 2 inc x
+forbid false
+""",
+        )
+        ok = self.run_judgment(
+            "--domain", "workflow", "--store", store_file, "--json", spec_fixed, expected_code=0,
+        )
+        self.assertEqual(json.loads(ok.stdout)["status"], "SATISFIED")
+
+        # When condition matches 0 reachable states -> UNREACHABLE (exit 3).
+        spec_unreach = self.write(
+            "gen_forbid_unreach.dsl",
+            """mode bmc
+horizon 3
+states s0, s1, s2
+initial s0
+counter x 3
+transition step1: s0 -> s0 when false inc x
+transition bad_step: s1 -> s2 inc x
+forbid false
+""",
+        )
+        unr = self.run_judgment(
+            "--domain", "workflow", "--store", store_file, "--json", spec_unreach, expected_code=3,
+        )
+        self.assertEqual(json.loads(unr.stdout)["status"], "UNREACHABLE")
+
+    def test_baseline_detects_choice_observation_and_observed_vars_tampering(self):
+        # Regression #63.3: tampering choices[selected_choice].observation or provenance.observed_vars.
+        spec = self.write(
+            "tamper_obs.dsl",
+            """mode bmc
+horizon 3
+states s0, s1
+initial s0
+counter shipments 3
+transition go: s0 -> s1 inc shipments
+forbid false
+""",
+        )
+        base_doc = {
+            "schema": "xiryu-judgments/v1",
+            "spec": spec,
+            "domain": "workflow",
+            "entries": [
+                {
+                    "id": "J1",
+                    "title": "Forbid double shipment",
+                    "status": "confirmed",
+                    "kind": "forbidden",
+                    "provenance": {"source_tool": "ambiguity", "observed_vars": ["shipments"]},
+                    "precondition": {"initial_state": {"state": "s0", "shipments": 0}, "when": None},
+                    "action_sequence": ["go"],
+                    "common_inputs": [],
+                    "choices": [
+                        {"choice_id": "A", "label": "Single", "observation": {"shipments": 1}, "action_sequence": []},
+                        {"choice_id": "B", "label": "Double", "observation": {"shipments": 2}, "action_sequence": []},
+                    ],
+                    "decision": {
+                        "selected_choice": "B",
+                        "observation": None,
+                        "generalization": "exact",
+                    },
+                }
+            ],
+        }
+        base_file = self.write("obs_base.json", json.dumps(base_doc, indent=2))
+
+        # Tamper choices[B].observation while keeping decision.observation = None.
+        tampered_obs = json.loads(json.dumps(base_doc))
+        tampered_obs["entries"][0]["choices"][1]["observation"] = {"shipments": 0}
+        tampered_obs_file = self.write("obs_tampered.json", json.dumps(tampered_obs, indent=2))
+        proc1 = self.run_judgment(
+            "--domain", "workflow", "--store", tampered_obs_file,
+            "--baseline", base_file, "--json", spec, expected_code=1,
+        )
+        doc1 = json.loads(proc1.stdout)
+        self.assertEqual(doc1["status"], "TAMPERED")
+        self.assertTrue(doc1["baseline"]["tampered"])
+        self.assertEqual(doc1["baseline"]["judgment_changes"][0]["change"], "RELAXED_OR_MODIFIED")
+
+        # Tamper provenance.observed_vars.
+        tampered_vars = json.loads(json.dumps(base_doc))
+        tampered_vars["entries"][0]["provenance"]["observed_vars"] = []
+        tampered_vars_file = self.write("vars_tampered.json", json.dumps(tampered_vars, indent=2))
+        proc2 = self.run_judgment(
+            "--domain", "workflow", "--store", tampered_vars_file,
+            "--baseline", base_file, "--json", spec, expected_code=1,
+        )
+        doc2 = json.loads(proc2.stdout)
+        self.assertEqual(doc2["status"], "TAMPERED")
+        self.assertTrue(doc2["baseline"]["tampered"])
+        self.assertEqual(doc2["baseline"]["judgment_changes"][0]["change"], "RELAXED_OR_MODIFIED")
+
+    def test_empty_confirmed_forbidden_rejected_fail_closed(self):
+        # Regression #63.4: confirmed forbidden with no spec_expr, action_sequence, or observation exits 2.
+        spec = self.write(
+            "empty_forbid.dsl",
+            """mode bmc
+horizon 2
+states s0, s1
+initial s0
+transition go: s0 -> s1
+forbid false
+""",
+        )
+        for label, obs_val in [("null_obs", None), ("empty_obs", {})]:
+            with self.subTest(case=label):
+                store_doc = {
+                    "schema": "xiryu-judgments/v1",
+                    "spec": spec,
+                    "domain": "workflow",
+                    "entries": [
+                        {
+                            "id": "J1",
+                            "title": "Empty forbidden",
+                            "status": "confirmed",
+                            "kind": "forbidden",
+                            "provenance": {"source_tool": "manual", "observed_vars": []},
+                            "precondition": {"initial_state": None, "when": None},
+                            "action_sequence": [],
+                            "common_inputs": [],
+                            "choices": [],
+                            "decision": {
+                                "observation": obs_val,
+                                "generalization": "exact",
+                            },
+                        }
+                    ],
+                }
+                sf = self.write(f"empty_{label}.json", json.dumps(store_doc, indent=2))
+                err = self.run_judgment("--domain", "workflow", "--store", sf, "--json", spec, expected_code=2)
+                self.assertIn("SPEC ERROR", err.stderr)
+
+    def test_xry_map_with_directory_path_and_git_baseline_spec_changes(self):
+        # Regression #63.6A: .xry with map passed via directory path must not crash with ANNOTATION ERROR.
+        xry_map = self.write(
+            "sub/m.xry",
+            """mode bmc
+steps 2
+map locked : alice | bob -> bool = false
+action lock(k in locked): not locked[k] => next.locked[k]
+forbid false
+""",
+        )
+        j_map = str(self.root / "sub" / "j.json")
+        self.run_judgment(
+            "--decide", "J1", "--create", "--outcome", "capability",
+            "--capability", "lock(alice)", "--store", j_map, expected_code=0,
+        )
+        ok = self.run_judgment("--store", j_map, "--json", xry_map, expected_code=0)
+        self.assertEqual(json.loads(ok.stdout)["status"], "SATISFIED")
+
+        # Regression #63.6B: git --baseline HEAD on core .xry computes spec_changes from HEAD:m.xry.
+        repo = self.root / "xry_repo"
+        repo.mkdir()
+        (repo / "m.xry").write_text(
+            "mode bmc\nsteps 2\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+            encoding="utf-8",
+        )
+        store_path = str(repo / "j.json")
+        self.run_judgment(
+            "--decide", "J1", "--create", "--outcome", "capability",
+            "--capability", "go", "--store", store_path, expected_code=0,
+        )
+        for cmd in [
+            ["git", "init"],
+            ["git", "config", "user.email", "test@example.com"],
+            ["git", "config", "user.name", "Test"],
+            ["git", "add", "m.xry", "j.json"],
+            ["git", "commit", "-m", "init"],
+        ]:
+            subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+        # Modify action go in working tree.
+        (repo / "m.xry").write_text(
+            "mode bmc\nsteps 2\nvar x\ninit not x\naction go: false => next.x\nforbid false\n",
+            encoding="utf-8",
+        )
+        proc = self.run_judgment(
+            "--store", "j.json", "--baseline", "HEAD", "--json", "m.xry",
+            expected_code=1, cwd=str(repo),
+        )
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc["status"], "COLLISION")
+        self.assertTrue(
+            any("go" in ch for ch in doc["baseline"]["spec_changes"]),
+            f"expected spec_changes to mention 'go', got {doc['baseline']['spec_changes']}",
+        )
+
+    def test_baseline_confirming_undecided_entry_returns_satisfied(self):
+        # Regression #63.7: confirming a previously undecided baseline entry must return SATISFIED (exit 0).
+        spec = self.write(
+            "confirm_undecided.dsl",
+            """mode bmc
+horizon 2
+states s0, s1
+initial s0
+transition go: s0 -> s1
+forbid false
+""",
+        )
+        base_doc = {
+            "schema": "xiryu-judgments/v1",
+            "spec": spec,
+            "domain": "workflow",
+            "entries": [
+                {
+                    "id": "J1",
+                    "title": "Allow go",
+                    "status": "undecided",
+                    "kind": None,
+                    "provenance": {"source_tool": "manual", "observed_vars": ["state"]},
+                    "precondition": {"initial_state": {"state": "s0"}, "when": None},
+                    "action_sequence": ["go"],
+                    "common_inputs": [],
+                    "choices": [],
+                    "decision": {"generalization": "exact"},
+                }
+            ],
+        }
+        base_file = self.write("u_base.json", json.dumps(base_doc, indent=2))
+        cur_file = self.write("u_cur.json", json.dumps(base_doc, indent=2))
+        self.run_judgment("--decide", "J1", "--outcome", "permitted", "--store", cur_file, expected_code=0)
+        ok = self.run_judgment(
+            "--domain", "workflow", "--store", cur_file, "--baseline", base_file, "--json", spec,
+            expected_code=0,
+        )
+        doc = json.loads(ok.stdout)
+        self.assertEqual(doc["status"], "SATISFIED")
+        self.assertEqual(doc["undecided_count"], 0)
+        self.assertFalse(doc["baseline"]["tampered"])
+        self.assertEqual(doc["baseline"]["judgment_changes"][0]["change"], "CONFIRMED_NEW")
+
+    def test_generalized_permitted_depth_siblings_and_prefix_actions(self):
+        # Regression #63.8: BFS must check sibling states at --depth and include action labels in counterexample.
+        spec = self.write(
+            "siblings.dsl",
+            """mode bmc
+horizon 3
+states s0, a_good, b_bad, done
+initial s0
+transition to_a: s0 -> a_good
+transition to_b: s0 -> b_bad
+transition finish: a_good -> done
+forbid false
+""",
+        )
+        store_doc = {
+            "schema": "xiryu-judgments/v1",
+            "spec": spec,
+            "domain": "workflow",
+            "entries": [
+                {
+                    "id": "J1",
+                    "title": "finish permitted from a_good or b_bad",
+                    "status": "confirmed",
+                    "kind": "permitted",
+                    "provenance": {"source_tool": "manual", "observed_vars": ["state"]},
+                    "precondition": {"initial_state": None, "when": "state == a_good or state == b_bad"},
+                    "action_sequence": ["finish"],
+                    "common_inputs": [],
+                    "choices": [],
+                    "decision": {
+                        "generalization": "all_states_matching",
+                        "generalize_scope": "state == a_good or state == b_bad",
+                    },
+                }
+            ],
+        }
+        sf = self.write("j_siblings.json", json.dumps(store_doc, indent=2))
+        for extra in [["--depth", "1"], []]:
+            with self.subTest(extra=extra):
+                proc = self.run_judgment(
+                    "--domain", "workflow", *extra, "--store", sf, "--json", spec, expected_code=1,
+                )
+                doc = json.loads(proc.stdout)
+                self.assertEqual(doc["status"], "COLLISION")
+                cex = doc["checks"][0]["counterexample"]
+                self.assertEqual(len(cex), 2)
+                self.assertEqual(cex[1]["action"], "to_b")
+                self.assertEqual(cex[1]["state"]["state"], "b_bad")
+
+    def test_tv_kernel_rejection_exits_4_rejected(self):
+        # Regression #63.9: xiryu-kernel rejecting 1-step TV proof must exit 4 with status REJECTED.
+        script = self.root / "fake_kernel.py"
+        script.write_text(
+            "import subprocess, sys\n"
+            f"REAL = {str(KERNEL_BIN)!r}\n"
+            "if len(sys.argv) >= 2 and sys.argv[1].startswith('--'):\n"
+            "    sys.exit(subprocess.call([REAL, *sys.argv[1:]]))\n"
+            "sys.stderr.write('simulated kernel rejection\\n')\n"
+            "sys.exit(1)\n",
+            encoding="utf-8",
+        )
+        if os.name == "nt":
+            wrapper = self.root / "fake_kernel.cmd"
+            wrapper.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        else:
+            wrapper = self.root / "fake_kernel.sh"
+            wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        spec = self.write(
+            "tv_rej.dsl",
+            """mode bmc
+horizon 2
+states s0, s1
+initial s0
+transition go: s0 -> s1
+forbid false
+""",
+        )
+        sf = str(self.root / "j_tv_rej.json")
+        self.run_judgment(
+            "--decide", "J1", "--create", "--outcome", "capability",
+            "--capability", "go", "--store", sf, expected_code=0,
+        )
+        env = {**os.environ, "XIRYU_KERNEL": str(wrapper)}
+        proc = self.run_judgment(
+            "--domain", "workflow", "--store", sf, "--json", spec, expected_code=4, env=env,
+        )
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc["schema"], "xiryu-judgment/v1")
+        self.assertEqual(doc["status"], "REJECTED")
+
+    def test_permitted_observation_only_collision_localization(self):
+        # Regression #63.11: observation-only mismatch must not be reported as blocked at step k.
+        spec = self.write(
+            "obs_only.dsl",
+            """mode bmc
+horizon 3
+states s0, s1
+initial s0
+counter x 3
+transition step1: s0 -> s1 inc x
+forbid false
+""",
+        )
+        store_doc = {
+            "schema": "xiryu-judgments/v1",
+            "spec": spec,
+            "domain": "workflow",
+            "entries": [
+                {
+                    "id": "J1",
+                    "title": "Expect x=2 after step1",
+                    "status": "confirmed",
+                    "kind": "permitted",
+                    "provenance": {"source_tool": "manual", "observed_vars": ["x"]},
+                    "precondition": {"initial_state": {"state": "s0", "x": 0}, "when": None},
+                    "action_sequence": ["step1"],
+                    "common_inputs": [],
+                    "choices": [],
+                    "decision": {
+                        "observation": {"x": 2},
+                        "generalization": "exact",
+                    },
+                }
+            ],
+        }
+        sf = self.write("j_obs_only.json", json.dumps(store_doc, indent=2))
+        proc = self.run_judgment(
+            "--domain", "workflow", "--store", sf, "--json", spec, expected_code=1,
+        )
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc["status"], "COLLISION")
+        chk = doc["checks"][0]
+        self.assertIn("confirmed observation", chk["detail"])
+        self.assertIsNone(chk["ground"]["failing_step"])
+        self.assertIsNone(chk["ground"]["failing_action"])
+        self.assertEqual(len(chk["ground"]["prefix_witness"]), 2)
+        self.assertEqual(chk["ground"]["prefix_witness"][-1]["state"]["x"], 1)
 
 
 if __name__ == "__main__":

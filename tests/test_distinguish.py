@@ -669,6 +669,78 @@ class DistinguishTest(unittest.TestCase):
         self.assertIn("[distinguish] Conformance semantics:", proc.stdout)
         self.assertIn("[xiryu] Scope:", proc.stdout)
 
+    def test_dsl_role_qualified_conformance_roles_and_invalid_role_fail_closed(self):
+        # Regression #63.5: role-qualified DSL transitions inherit `#: x.conformance.role:` and
+        # invalid role values fail closed (exit 2).
+        wf1 = self.write(
+            "wf_env1.dsl",
+            """mode bmc
+horizon 2
+states open, closed
+initial open
+flags done
+roles ops
+user alice: ops
+user bob: ops
+#: x.conformance.role: env
+transition close: open -> closed by ops set done
+forbid false
+""",
+        )
+        wf2 = self.write(
+            "wf_env2.dsl",
+            """mode bmc
+horizon 2
+states open, closed
+initial open
+flags done
+roles ops
+user alice: ops
+user bob: ops
+#: x.conformance.role: env
+transition close: open -> closed by ops when false set done
+forbid false
+""",
+        )
+        obs = self.write(
+            "wf_env_obs.toml",
+            """schema = "xiryu-obs/v1"
+[map]
+state = "$.state"
+done = "$.done"
+""",
+        )
+        code, doc, raw = self.run_dist_json(
+            "--domain", "workflow", "--compare", str(wf2), str(wf1), str(obs),
+        )
+        self.assertEqual(code, 3, raw)
+        self.assertEqual(doc["status"], "NO_DIFFERENCE")
+        self.assertEqual(doc["roles"]["close by alice"], "env")
+        self.assertEqual(doc["roles"]["close by bob"], "env")
+        self.assertEqual(doc["model"]["reason_code"], "UNDRIVEN_ENV_ONLY")
+
+        # Invalid role annotation on a role-qualified transition must fail closed (exit 2).
+        wf_bogus = self.write(
+            "wf_bogus.dsl",
+            """mode bmc
+horizon 2
+states open, closed
+initial open
+flags done
+roles ops
+user alice: ops
+user bob: ops
+#: x.conformance.role: bogus_invalid_role
+transition close: open -> closed by ops set done
+forbid false
+""",
+        )
+        proc = run_xiryu(
+            "distinguish", "--domain", "workflow", "--compare", str(wf2), "--json", str(wf_bogus), str(obs),
+        )
+        self.assertEqual(proc.returncode, 2, proc.stderr + proc.stdout)
+        self.assertIn("bogus_invalid_role", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

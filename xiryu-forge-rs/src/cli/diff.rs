@@ -13,7 +13,7 @@ use allow::{load_allowances, matches_rule, Allowance, Direction};
 use certify::{
     certify_bounded_bmc, certify_inductive_closure, check_spec_atom_alignment, CertOutcome,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use xiryu_decl_ir::{BoolExpr, DeclarativeSpec, IntExpr, VarValues};
 
 type State = Vec<usize>;
@@ -554,24 +554,43 @@ fn search(
     })
 }
 
-fn format_int_expr(e: &IntExpr) -> String {
+fn decl_display_map(decl: &DeclarativeSpec) -> HashMap<String, String> {
+    let mut map = HashMap::with_capacity(decl.decls.len() * 2);
+    for d in &decl.decls {
+        let disp = decl_expr::display_name(d);
+        map.insert(d.domain_name.clone(), disp.clone());
+        map.insert(d.xry_name.clone(), disp);
+    }
+    map
+}
+
+fn resolve_display<'a>(names: &'a HashMap<String, String>, raw: &'a str) -> &'a str {
+    names.get(raw).map(String::as_str).unwrap_or(raw)
+}
+
+fn format_int_expr(e: &IntExpr, names: &HashMap<String, String>) -> String {
     match e {
         IntExpr::Const(n) => n.to_string(),
         IntExpr::Var { name, is_next } => {
+            let disp = resolve_display(names, name);
             if *is_next {
-                format!("next.{name}")
+                format!("next.{disp}")
             } else {
-                name.clone()
+                disp.to_string()
             }
         }
-        IntExpr::Neg(sub) => format!("(-{})", format_int_expr(sub)),
+        IntExpr::Neg(sub) => format!("(-{})", format_int_expr(sub, names)),
         IntExpr::Bin { op, lhs, rhs } => {
-            format!("({} {op} {})", format_int_expr(lhs), format_int_expr(rhs))
+            format!(
+                "({} {op} {})",
+                format_int_expr(lhs, names),
+                format_int_expr(rhs, names)
+            )
         }
     }
 }
 
-fn format_bool_expr(e: &BoolExpr) -> String {
+fn format_bool_expr(e: &BoolExpr, names: &HashMap<String, String>) -> String {
     let pfx = |is_next: bool| if is_next { "next." } else { "" };
     match e {
         BoolExpr::Const(b) => b.to_string(),
@@ -588,10 +607,11 @@ fn format_bool_expr(e: &BoolExpr) -> String {
             positive,
             is_next,
         } => {
+            let disp = resolve_display(names, name);
             if *positive {
-                format!("{}{name}", pfx(*is_next))
+                format!("{}{disp}", pfx(*is_next))
             } else {
-                format!("not {}{name}", pfx(*is_next))
+                format!("not {}{disp}", pfx(*is_next))
             }
         }
         BoolExpr::EnumEq {
@@ -600,8 +620,9 @@ fn format_bool_expr(e: &BoolExpr) -> String {
             positive,
             is_next,
         } => {
+            let disp = resolve_display(names, var);
             let op = if *positive { "==" } else { "!=" };
-            format!("{}{var} {op} {value}", pfx(*is_next))
+            format!("{}{disp} {op} {value}", pfx(*is_next))
         }
         BoolExpr::EnumEqEnum {
             var1,
@@ -610,8 +631,10 @@ fn format_bool_expr(e: &BoolExpr) -> String {
             is_next1,
             is_next2,
         } => {
+            let d1 = resolve_display(names, var1);
+            let d2 = resolve_display(names, var2);
             let op = if *positive { "==" } else { "!=" };
-            format!("{}{var1} {op} {}{var2}", pfx(*is_next1), pfx(*is_next2))
+            format!("{}{d1} {op} {}{d2}", pfx(*is_next1), pfx(*is_next2))
         }
         BoolExpr::RecEqUser {
             slot,
@@ -619,8 +642,9 @@ fn format_bool_expr(e: &BoolExpr) -> String {
             positive,
             is_next,
         } => {
+            let disp = resolve_display(names, slot);
             let op = if *positive { "==" } else { "!=" };
-            format!("{}{slot} {op} {user}", pfx(*is_next))
+            format!("{}{disp} {op} {user}", pfx(*is_next))
         }
         BoolExpr::RecEqRec {
             slot1,
@@ -629,8 +653,10 @@ fn format_bool_expr(e: &BoolExpr) -> String {
             is_next1,
             is_next2,
         } => {
+            let d1 = resolve_display(names, slot1);
+            let d2 = resolve_display(names, slot2);
             let op = if *positive { "==" } else { "!=" };
-            format!("{}{slot1} {op} {}{slot2}", pfx(*is_next1), pfx(*is_next2))
+            format!("{}{d1} {op} {}{d2}", pfx(*is_next1), pfx(*is_next2))
         }
         BoolExpr::RecHasRole {
             slot,
@@ -638,32 +664,52 @@ fn format_bool_expr(e: &BoolExpr) -> String {
             positive,
             is_next,
         } => {
-            let body = format!("{}{slot} has_role {role}", pfx(*is_next));
+            let disp = resolve_display(names, slot);
+            let body = format!("{}{disp} has_role {role}", pfx(*is_next));
             if *positive { body } else { format!("not ({body})") }
         }
         BoolExpr::ActorEqSlot { slot, positive } => {
+            let disp = resolve_display(names, slot);
             let op = if *positive { "==" } else { "!=" };
-            format!("actor {op} {slot}")
+            format!("actor {op} {disp}")
         }
         BoolExpr::IntCmp { op, lhs, rhs } => {
-            format!("{} {op} {}", format_int_expr(lhs), format_int_expr(rhs))
+            format!(
+                "{} {op} {}",
+                format_int_expr(lhs, names),
+                format_int_expr(rhs, names)
+            )
         }
-        BoolExpr::Unchanged(vs) => format!("unchanged({})", vs.join(", ")),
-        BoolExpr::Not(sub) => format!("not ({})", format_bool_expr(sub)),
+        BoolExpr::Unchanged(vs) => format!(
+            "unchanged({})",
+            vs.iter()
+                .map(|v| resolve_display(names, v))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        BoolExpr::Not(sub) => format!("not ({})", format_bool_expr(sub, names)),
         BoolExpr::And(xs) => xs
             .iter()
-            .map(format_bool_expr)
+            .map(|x| format_bool_expr(x, names))
             .collect::<Vec<_>>()
             .join(" and "),
         BoolExpr::Or(xs) => format!(
             "({})",
             xs.iter()
-                .map(format_bool_expr)
+                .map(|x| format_bool_expr(x, names))
                 .collect::<Vec<_>>()
                 .join(" or ")
         ),
-        BoolExpr::Imp(a, b) => format!("({} -> {})", format_bool_expr(a), format_bool_expr(b)),
-        BoolExpr::Iff(a, b) => format!("({} <-> {})", format_bool_expr(a), format_bool_expr(b)),
+        BoolExpr::Imp(a, b) => format!(
+            "({} -> {})",
+            format_bool_expr(a, names),
+            format_bool_expr(b, names)
+        ),
+        BoolExpr::Iff(a, b) => format!(
+            "({} <-> {})",
+            format_bool_expr(a, names),
+            format_bool_expr(b, names)
+        ),
     }
 }
 
@@ -939,8 +985,20 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         }
     };
 
-    let old_assumes: Vec<String> = old.decl.assumes.iter().map(format_bool_expr).collect();
-    let new_assumes: Vec<String> = new.decl.assumes.iter().map(format_bool_expr).collect();
+    let old_names = decl_display_map(&old.decl);
+    let new_names = decl_display_map(&new.decl);
+    let old_assumes: Vec<String> = old
+        .decl
+        .assumes
+        .iter()
+        .map(|e| format_bool_expr(e, &old_names))
+        .collect();
+    let new_assumes: Vec<String> = new
+        .decl
+        .assumes
+        .iter()
+        .map(|e| format_bool_expr(e, &new_names))
+        .collect();
     let assumes_changed = old.decl.assumes != new.decl.assumes;
     let complete = report.cutoff.is_none()
         && matches!(report.outcome.status, "MATCH" | "ALLOWED");

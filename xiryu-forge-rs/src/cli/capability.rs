@@ -30,15 +30,70 @@ pub(super) struct Model {
     pub(super) trans_by_name: HashMap<String, usize>,
 }
 
+enum LoadErr {
+    Cli(CliErr),
+    Rejected(String),
+}
+
+impl From<CliErr> for LoadErr {
+    fn from(e: CliErr) -> Self {
+        Self::Cli(e)
+    }
+}
+
+fn load_validated_for_capability(
+    cfg: &SolverConfig,
+    path: &Path,
+    schema: &DeclarativeSchema,
+) -> Result<(Spec, DeclarativeSpec, BSemantics), LoadErr> {
+    use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
+    let (base, _) = include_base_for_path(path);
+    let (_, source) = refine_source(path);
+    let opts = ParseOptions {
+        base_dir: base.as_deref(),
+        source_name: source.as_deref(),
+        ..Default::default()
+    };
+    let decl = parse_declarative_spec(schema, &read_utf8_file(path)?, &opts)
+        .map_err(|e| CliErr::spec(e.message))?;
+    let spec = crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl))
+        .map_err(CliErr::spec)?;
+    let sem = xiryu_decl_semantics::build_semantics(&decl).map_err(|e| CliErr::spec(e.message))?;
+    let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(CliErr::msg)?;
+    let tv = crate::tv::validate_translation_for(
+        cfg,
+        &sem,
+        &spec,
+        crate::tv::TvScope::IncludeTransitions,
+    )
+    .map_err(|e| CliErr::msg(e.message()))?;
+    if tv.status != "PASS" {
+        if tv.has_rejected() {
+            return Err(LoadErr::Rejected(format!(
+                "xiryu-kernel rejected 1-step translation validation proof on {} (declarative domain '{}'): {}",
+                path.display(),
+                schema.name,
+                tv.reason
+            )));
+        }
+        return Err(LoadErr::Cli(CliErr::msg(format!(
+            "DOMAIN MISMATCH: 1-step translation validation failed on {} (declarative domain '{}'): {}",
+            path.display(),
+            schema.name,
+            tv.reason
+        ))));
+    }
+    Ok((spec, decl, sem))
+}
+
 impl Model {
-    pub(super) fn load(
+    fn load(
         cfg: &SolverConfig,
         path: &Path,
         schema: &DeclarativeSchema,
-    ) -> Result<Self, CliErr> {
-        let (spec, decl, sem) =
-            refine_cmd::validated(cfg, path, schema, crate::tv::TvScope::IncludeTransitions)?;
-        Self::from_validated(spec, decl, sem, "capability")
+    ) -> Result<Self, LoadErr> {
+        let (spec, decl, sem) = load_validated_for_capability(cfg, path, schema)?;
+        Ok(Self::from_validated(spec, decl, sem, "capability")?)
     }
 
     pub(super) fn from_validated(
@@ -295,21 +350,78 @@ fn split_optional_name<'a>(
 }
 
 fn parse_action_label(raw: &str, loc: &str, context: &str) -> Result<String, CliErr> {
-    let tokens: Vec<&str> = raw.split_whitespace().collect();
-    match tokens.as_slice() {
-        [single] => Ok((*single).to_string()),
-        [action, "by", user] => Ok(format!("{action} by {user}")),
-        _ => Err(CliErr::spec(format!(
+    let err = || {
+        CliErr::spec(format!(
             "{loc}: invalid action {raw:?} in {context} (expected `<action>` or `<action> by <user>`)"
-        ))),
+        ))
+    };
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err(err());
+    }
+    let mut tokens: Vec<&str> = Vec::new();
+    let mut depth: i32 = 0;
+    let mut tok_start: Option<usize> = None;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '(' => {
+                if tok_start.is_none() {
+                    return Err(err());
+                }
+                depth += 1;
+            }
+            ')' => {
+                if depth == 0 {
+                    return Err(err());
+                }
+                depth -= 1;
+            }
+            c if c.is_whitespace() && depth == 0 => {
+                if let Some(st) = tok_start.take() {
+                    tokens.push(&s[st..idx]);
+                }
+            }
+            _ => {
+                if tok_start.is_none() {
+                    tok_start = Some(idx);
+                }
+            }
+        }
+    }
+    if depth != 0 {
+        return Err(err());
+    }
+    if let Some(st) = tok_start {
+        tokens.push(&s[st..]);
+    }
+    match tokens.as_slice() {
+        [single] if *single != "by" => Ok((*single).to_string()),
+        [action, "by", user]
+            if *action != "by" && *user != "by" && !user.contains('(') && !user.contains(')') =>
+        {
+            Ok(format!("{action} by {user}"))
+        }
+        _ => Err(err()),
     }
 }
 
 fn find_when_split(body: &str) -> Option<(&str, &str)> {
     let bytes = body.as_bytes();
     let mut i = 0;
+    let mut depth: i32 = 0;
     while i < bytes.len() {
-        if body[i..].starts_with("when") {
+        let ch = body[i..].chars().next().unwrap();
+        if ch == '(' {
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if ch == ')' {
+            depth = (depth - 1).max(0);
+            i += 1;
+            continue;
+        }
+        if depth == 0 && body[i..].starts_with("when") {
             let before_ws = i > 0 && body[..i].chars().next_back().is_some_and(char::is_whitespace);
             let after_idx = i + 4;
             let after_ws = after_idx < bytes.len()
@@ -321,7 +433,7 @@ fn find_when_split(body: &str) -> Option<(&str, &str)> {
                 return Some((body[..i].trim(), body[after_idx..].trim()));
             }
         }
-        i += body[i..].chars().next().map_or(1, char::len_utf8);
+        i += ch.len_utf8();
     }
     None
 }
@@ -1229,7 +1341,35 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     )
     .map_err(|e| CliErr::msg(format!("capability requires a declarative domain: {}", e.message)))?;
     let cfg = check_solver()?;
-    let model = Model::load(&cfg, Path::new(spec_path), &schema)?;
+    let model = match Model::load(&cfg, Path::new(spec_path), &schema) {
+        Ok(m) => m,
+        Err(LoadErr::Cli(e)) => return Err(e),
+        Err(LoadErr::Rejected(msg)) => {
+            let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
+            if json {
+                println!(
+                    "{}",
+                    Json::Object(vec![
+                        ("schema".into(), Json::Str("xiryu-capability/v1".into())),
+                        ("status".into(), Json::Str("REJECTED".into())),
+                        ("detail".into(), Json::Str(msg)),
+                        ("scope".into(), Json::Str(SCOPE.into())),
+                        ("evidence".into(), Json::Str(evidence.into())),
+                        ("explored_states".into(), Json::Null),
+                        ("complete".into(), Json::Null),
+                        ("checks".into(), Json::Array(vec![])),
+                    ])
+                    .to_json_string()
+                );
+            } else {
+                println!("[xiryu] Result: REJECTED");
+                println!("[xiryu] Detail: {msg}");
+                println!("[xiryu] Scope: {SCOPE}");
+                println!("[xiryu] Evidence: {evidence}");
+            }
+            return Ok(4);
+        }
+    };
 
     // Compile all requirements against the validated model.
     let mut compiled_caps = Vec::new();
@@ -1552,6 +1692,34 @@ mod tests {
             }
             _ => panic!("expected must_enable"),
         }
+        let c4 = parse_capability_body(
+            "grant(alice, doc1) -> grant(bob, doc2) by ops",
+            "t:7",
+            &mut cc,
+        )
+        .unwrap();
+        match c4 {
+            RawReq::Capability { actions, .. } => {
+                assert_eq!(
+                    actions,
+                    vec!["grant(alice, doc1)", "grant(bob, doc2) by ops"]
+                );
+            }
+            _ => panic!("expected capability"),
+        }
+        let m4 = parse_must_enable_body(
+            "grant(alice, doc1) by ops when not perm[alice, doc1]",
+            "t:8",
+            &mut mc,
+        )
+        .unwrap();
+        match m4 {
+            RawReq::MustEnable { action, cond, .. } => {
+                assert_eq!(action, "grant(alice, doc1) by ops");
+                assert_eq!(cond, "not perm[alice, doc1]");
+            }
+            _ => panic!("expected must_enable"),
+        }
     }
 
     #[test]
@@ -1562,6 +1730,9 @@ mod tests {
         assert!(parse_capability_body("a ->", "t:1", &mut cc).is_err());
         assert!(parse_capability_body("-> a", "t:1", &mut cc).is_err());
         assert!(parse_capability_body("a b", "t:1", &mut cc).is_err());
+        assert!(parse_capability_body("grant(alice, doc1", "t:1", &mut cc).is_err());
+        assert!(parse_capability_body("grant (alice, doc1)", "t:1", &mut cc).is_err());
+        assert!(parse_capability_body("grant(alice, doc1) extra", "t:1", &mut cc).is_err());
         assert!(parse_capability_body(": a", "t:1", &mut cc).is_err());
         assert!(parse_must_enable_body("a", "t:1", &mut mc).is_err());
         assert!(parse_must_enable_body("a when", "t:1", &mut mc).is_err());

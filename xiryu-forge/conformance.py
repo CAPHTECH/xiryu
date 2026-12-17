@@ -30,6 +30,7 @@ import json
 import os
 import queue
 import random
+import re
 import subprocess
 import sys
 import threading
@@ -470,6 +471,35 @@ def _read_roles(spec: bc.Spec, spec_text: str, base_dir: Path | None, source_nam
     return roles
 
 
+def _resolve_dsl_action_annotation(
+    label: str,
+    by_action: dict[str, Any],
+    base_labels: set[str],
+) -> Any:
+    """Resolve an expanded declarative action label (e.g. `close by alice`,
+    `grant(alice, doc1) by ops`, `step__0`) back to its source transition/action annotation."""
+    ann = by_action.get(label)
+    if ann is not None:
+        return ann
+    base = label.rsplit(" by ", 1)[0] if " by " in label else label
+    ann = by_action.get(base)
+    if ann is not None:
+        return ann
+    if "(" in base:
+        head = base.split("(", 1)[0]
+        ann = by_action.get(head)
+        if ann is not None:
+            return ann
+    m = re.match(r"^(.+?)(?:__k\d+(?:_\d+)*|(?:__\d+)+)$", base)
+    if m:
+        stem = m.group(1)
+        if stem not in base_labels:
+            ann = by_action.get(stem)
+            if ann is not None:
+                return ann
+    return None
+
+
 def _read_dsl_roles(
     spec: bc.Spec,
     naming: tr._Naming,
@@ -481,10 +511,14 @@ def _read_dsl_roles(
     anns = annotation_reader.read_dsl_annotations(
         spec_text, schema, base_dir=base_dir, source_name=source_name
     )
+    base_labels = {
+        lbl.rsplit(" by ", 1)[0] if " by " in lbl else lbl
+        for lbl in naming.action_display.values()
+    }
     roles: dict[str, str] = {}
     for a in spec.actions:
         label = naming.action_display[a.name]
-        ann = anns.by_action.get(label)
+        ann = _resolve_dsl_action_annotation(label, anns.by_action, base_labels)
         role = (ann.ext or {}).get(ROLE_KEY) if ann is not None else None
         if role is None:
             role = "input"

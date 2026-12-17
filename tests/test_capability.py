@@ -11,7 +11,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, cadical_path, requires_cadical, requires_kernel, run_xiryu
+from helpers import EXAMPLES, KERNEL_BIN, cadical_path, requires_cadical, requires_kernel, run_xiryu
 
 API = EXAMPLES / "api"
 PAYMENT = API / "payment_v2_design.dsl"
@@ -482,6 +482,106 @@ forbid false
         # Unknown directive in --req file
         bad_req = self.write("bad.txt", "forbid x\n")
         self.assertIn("unknown directive", self.check_cap(spec, "ERROR", "--req", bad_req))
+
+    def test_tv_kernel_rejection_exits_4_rejected(self):
+        # Regression #63.9: xiryu-kernel rejecting 1-step TV proof must exit 4 with status REJECTED.
+        script = self.root / "fake_kernel.py"
+        script.write_text(
+            "import subprocess, sys\n"
+            f"REAL = {str(KERNEL_BIN)!r}\n"
+            "if len(sys.argv) >= 2 and sys.argv[1].startswith('--'):\n"
+            "    sys.exit(subprocess.call([REAL, *sys.argv[1:]]))\n"
+            "sys.stderr.write('simulated kernel rejection\\n')\n"
+            "sys.exit(1)\n",
+            encoding="utf-8",
+        )
+        if os.name == "nt":
+            wrapper = self.root / "fake_kernel.cmd"
+            wrapper.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        else:
+            wrapper = self.root / "fake_kernel.sh"
+            wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        spec = self.write(
+            "tv_rej.dsl",
+            """mode bmc
+horizon 2
+states s0, s1
+initial s0
+transition go: s0 -> s1
+forbid false
+""",
+        )
+        env = {**os.environ, "XIRYU_KERNEL": str(wrapper)}
+        doc = self.check_cap(spec, "REJECTED", "--capability", "go", domain="workflow", env=env)
+        self.assertEqual(doc["status"], "REJECTED")
+
+    def test_phase2_multi_param_action_labels_with_spaces(self):
+        # Regression #64.4: Phase 2 multi-param labels like `grant(alice, doc1)` (and `... by ops`) are accepted.
+        schema = self.write(
+            "p2_maps.toml",
+            """[domain]
+name = "p2_maps_cap"
+extends = "workflow"
+
+[features]
+maps = true
+""",
+        )
+        spec = self.write(
+            "p2_mp.dsl",
+            """mode bmc
+horizon 3
+states s0, s1
+initial s0
+roles ops
+user u1: ops
+set users : alice | bob
+set docs : doc1 | doc2
+map perm : alice | bob, doc1 | doc2 -> bool = false
+transition grant(u in users, d in docs): s0 -> s0 by ops when not perm[u, d] set perm[u, d]
+forbid false
+""",
+        )
+        doc = self.check_cap(
+            spec,
+            "SATISFIED",
+            "--capability",
+            "grant(alice, doc1) by u1 -> grant(bob, doc2) by u1",
+            "--must-enable",
+            "grant(alice, doc1) by u1 when not perm[alice, doc1]",
+            domain=schema,
+        )
+        self.assertEqual([c["status"] for c in doc["checks"]], ["SATISFIED", "SATISFIED"])
+
+        # Also test non-role multi-param action label `grant(alice, doc1)` without `by <user>`.
+        spec_plain = self.write(
+            "p2_mp_plain.dsl",
+            """mode bmc
+horizon 3
+states s0, s1
+initial s0
+set users : alice | bob
+set docs : doc1 | doc2
+map perm : alice | bob, doc1 | doc2 -> bool = false
+transition grant(u in users, d in docs): s0 -> s0 when not perm[u, d] set perm[u, d]
+forbid false
+""",
+        )
+        doc2 = self.check_cap(
+            spec_plain,
+            "SATISFIED",
+            "--capability",
+            "grant(alice, doc1) -> grant(bob, doc2)",
+            "--must-enable",
+            "grant(alice, doc1) when not perm[alice, doc1]",
+            domain=schema,
+        )
+        self.assertEqual([c["status"] for c in doc2["checks"]], ["SATISFIED", "SATISFIED"])
+
+        # Arbitrary unparenthesized multi-word junk still fails closed (exit 2).
+        self.check_cap(spec_plain, "ERROR", "--capability", "grant (alice, doc1)", domain=schema)
+        self.check_cap(spec_plain, "ERROR", "--capability", "grant(alice, doc1) extra", domain=schema)
 
 
 if __name__ == "__main__":
