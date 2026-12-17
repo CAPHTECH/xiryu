@@ -116,6 +116,7 @@ pub(crate) const TOP: Cmd = Cmd {
         ("diff", &DIFF),
         ("capability", &CAPABILITY),
         ("ambiguity", &AMBIGUITY),
+        ("judgment", &JUDGMENT),
         ("structure", &STRUCTURE),
         ("domain", &DOMAIN),
     ],
@@ -252,6 +253,68 @@ Exit 0 no divergence within horizon, 1 observational divergence (decision materi
         Opt { names: &["--inputs"], nargs: Nargs::One, ty: Ty::Str, group: 1 },
         Opt { names: &["--depth"], nargs: Nargs::One, ty: Ty::Int, group: 1 },
         int(&["--max-internal-steps"]),
+        int(&["--max-states"]),
+        flag(&["--json"]),
+    ],
+);
+
+pub(crate) const JUDGMENT: Cmd = cmd(
+    r#"usage: xiryu judgment [-h] [--domain DOMAIN_OR_TOML] --store FILE [--from-ambiguity FILE | --from-diff FILE | --present | --decide ID] [--spec SPEC_PATH] [--outcome {permitted,forbidden,capability,must_enable,undecided}] [--choice ID] [--expr EXPR] [--expr-kind {forbid,invariant}] [--capability SPEC] [--must-enable SPEC] [--generalize {exact,all_states}] [--when EXPR] [--annotation-id ID] [--decided-by WHO] [--rationale TEXT] [--title TEXT] [--create] [--baseline FILE_OR_REF] [--spec-baseline FILE_OR_REF] [--allow-judgment-change] [--depth N] [--max-states N] [--json] [SPEC]
+
+Present concrete execution examples from diff/ambiguity to human stakeholders, store explicit decisions in a version-controlled artifact, and re-check them against spec changes (with baseline tampering detection).
+  --domain DOMAIN_OR_TOML         Declarative .toml DSFL (omit for core .xry)
+  --store FILE                    Version-controlled judgment store JSON file (required)
+  --from-ambiguity FILE           Import a DIVERGENT xiryu-ambiguity/v1 JSON as undecided
+  --from-diff FILE                Import a xiryu-diff/v1 JSON as undecided
+  --present                       Print stakeholder view of all entries in --store
+  --decide ID                     Record an explicit human decision for entry ID
+  --spec SPEC_PATH                Spec path provenance when importing diff or creating entry
+  --outcome OUTCOME               Decision outcome: permitted, forbidden, capability, must_enable, or undecided
+  --choice ID                     Select choice ID (e.g. A or B) from extracted options
+  --expr EXPR                     Spec expression (forbid/invariant) for forbidden decisions
+  --expr-kind KIND                Expression kind: forbid (default) or invariant
+  --capability SPEC               Capability sequence "[name:] a1 -> a2 -> ..."
+  --must-enable SPEC              Conditional enabledness "[name:] action when expr"
+  --generalize SCOPE              Generalization scope: exact (default) or all_states
+  --when EXPR                     Explicit precondition scope when --generalize all_states
+  --annotation-id ID              Optional #: id: annotation identifier in the spec
+  --decided-by WHO                Human stakeholder identifier
+  --rationale TEXT                Human business rationale
+  --title TEXT                    Human-readable title for the judgment entry
+  --create                        Allow --decide ID to create a new manual entry
+  --baseline FILE_OR_REF          Baseline judgment store file or git ref for regression and tampering checks
+  --spec-baseline FILE_OR_REF     Baseline spec file or git ref for change and annotation attribution
+  --allow-judgment-change         Explicitly acknowledge intentional baseline judgment modifications
+  --depth N                       Optional search depth bound
+  --max-states N                  State and per-enumeration budget (default: 50000)
+  --json                          Emit xiryu-judgment/v1 JSON
+  -h, --help                      Show this help
+Exit 0 satisfied/recorded/presented, 1 collision/contradictory/tampered, 2 error, 3 undecided/unreachable/incomplete, 4 proof rejected."#,
+    &[
+        val(&["--domain"]),
+        val(&["--store"]),
+        Opt { names: &["--from-ambiguity"], nargs: Nargs::One, ty: Ty::Str, group: 1 },
+        Opt { names: &["--from-diff"], nargs: Nargs::One, ty: Ty::Str, group: 1 },
+        Opt { names: &["--present"], nargs: Nargs::Zero, ty: Ty::Str, group: 1 },
+        Opt { names: &["--decide"], nargs: Nargs::One, ty: Ty::Str, group: 1 },
+        val(&["--spec"]),
+        opt(&["--outcome"], Nargs::One, Ty::Choice(&["permitted", "forbidden", "capability", "must_enable", "undecided"])),
+        val(&["--choice"]),
+        val(&["--expr"]),
+        opt(&["--expr-kind"], Nargs::One, Ty::Choice(&["forbid", "invariant"])),
+        val(&["--capability"]),
+        val(&["--must-enable"]),
+        opt(&["--generalize"], Nargs::One, Ty::Choice(&["exact", "all_states"])),
+        val(&["--when"]),
+        val(&["--annotation-id"]),
+        val(&["--decided-by"]),
+        val(&["--rationale"]),
+        val(&["--title"]),
+        flag(&["--create"]),
+        val(&["--baseline"]),
+        val(&["--spec-baseline"]),
+        flag(&["--allow-judgment-change"]),
+        int(&["--depth"]),
         int(&["--max-states"]),
         flag(&["--json"]),
     ],

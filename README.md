@@ -191,7 +191,7 @@ usage), and xiryu stops with `[xiryu] ERROR: kernel binary is stale or incompati
 
 Use `xiryu` for all commands. The root `xiryu.py` script was retired in Issue #137 P11. `python3 xiryu-forge/delegate.py` (Python 3.11+, standard library only) is the internal
 host of the **delegated** rows. Its `check` command also accepts core and declarative specs, including JSON output.
-Only the native binary runs `meta`, `forge`, `prove`, `refine`, `diff`, `capability`, `ambiguity`, `structure`, `domain init` / `extract` /
+Only the native binary runs `meta`, `forge`, `prove`, `refine`, `diff`, `capability`, `ambiguity`, `judgment`, `structure`, `domain init` / `extract` /
 `sql-extract` / `new` and the declarative gate (`domain check <declarative DSFL>`). The Python CLI’s
 verification core is the Rust `xiryu-forge` worker, which the verifying commands require.
 Python clients also use the worker to load declarative schemas (including local `domain.toml` files in `domain list`) and compile `.dsl` specs.
@@ -220,6 +220,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `diff` | native | Shortest distinguishing finite history for two declarative DSFL versions |
 | `capability` | native | Action-sequence reachability (`capability`) and conditional enabledness (`must_enable`) on a declarative DSFL |
 | `ambiguity` | native | Search one finite-state safety model (`.xry` or declarative DSFL) for observationally diverging execution pairs on identical initial state and external inputs |
+| `judgment` | native | Present `diff`/`ambiguity` examples to stakeholders, store explicit human decisions (`xiryu-judgments/v1`), re-check against future specs, and detect baseline tampering (`--baseline`) |
 | `refine` | native | `.xry` and declarative DSFLs, including ranking, deadlock freedom and liveness |
 | `structure` | native | `.xry` and declarative DSFLs. A Python DSFL exits 2: audit the `.xry` of `check --domain NAME --emit-xry` |
 | `trace check` | native | trace conformance (Issue #13), native since Issue #137 P4b, including its `--help` and usage errors (`trace check --bogus`); every other `trace` line, i.e. one that does not start `trace check` or `trace -- check` (`xiryu trace --help`, a missing or unknown subcommand, an option before it), still goes through `xiryu-forge/delegate.py` |
@@ -285,6 +286,7 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 | `diff` | `MATCH` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | | |
 | `capability` | `SATISFIED` | `UNSATISFIED` | `SPEC ERROR` / `ERROR` | `UNREACHABLE` / `INCOMPLETE` | `REJECTED` | |
 | `ambiguity` | `NO_DIVERGENCE` | `DIVERGENT` (decision material, not automatically a defect) | `SPEC ERROR` / `ERROR` (incl. `DOMAIN MISMATCH`) | `UNEXECUTABLE` / `INCOMPLETE` | | |
+| `judgment` | `SATISFIED` / `RECORDED` / `PRESENTED` | `COLLISION` / `CONTRADICTORY` / `TAMPERED` | `SPEC ERROR` / `ERROR` (incl. `DOMAIN MISMATCH`) | `UNDECIDED` / `UNREACHABLE` / `INCOMPLETE` | `REJECTED` | |
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |
 | `trace check` | `CONFORMS` | `PROPERTY_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | | `INVALID_TRACE` |
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` / `PROPERTY_VIOLATED` / `NON_LINEARIZABLE` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |

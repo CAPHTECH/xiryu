@@ -131,6 +131,7 @@ For an old and a new declarative model use [diff](diff.md) to find a lost retry
 even when both the guard and its requirement changed together; to pin positive
 requirements standalone without an older version use [capability](capability.md).
 For a single finite-state safety model use [ambiguity](ambiguity.md) to search for two requirement-satisfying executions with the same initial state and external inputs that diverge in observable outcomes (decision material for human review, not automatically a defect).
+To present concrete `diff` / `ambiguity` examples to stakeholders, store explicit human decisions (never treating `undecided` as approved), and re-check them against future spec changes and baseline tampering, use [judgment](judgment.md).
 
 ## `structure` output (native `xiryu structure`)
 

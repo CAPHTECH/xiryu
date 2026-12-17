@@ -20,28 +20,37 @@ const SCOPE: &str = "model-level finite executions and reachable states under de
 const EVIDENCE_BOTH: &str = "1-step DRAT translation validation (including transitions); SAT/DRAT kernel-certified capability and no-successor checks; Path A and Path B trace replay; explicit BFS closure for must_enable";
 const EVIDENCE_CAP_ONLY: &str = "1-step DRAT translation validation (including transitions); exact SAT/DRAT kernel-certified sequence checks; Path A and Path B trace replay";
 
-struct Model {
-    spec: Spec,
-    decl: DeclarativeSpec,
-    sem: BSemantics,
-    sem_by_label: BTreeMap<String, usize>,
-    spec_by_sem: Vec<usize>,
-    var_by_name: HashMap<String, usize>,
-    trans_by_name: HashMap<String, usize>,
+pub(super) struct Model {
+    pub(super) spec: Spec,
+    pub(super) decl: DeclarativeSpec,
+    pub(super) sem: BSemantics,
+    pub(super) sem_by_label: BTreeMap<String, usize>,
+    pub(super) spec_by_sem: Vec<usize>,
+    pub(super) var_by_name: HashMap<String, usize>,
+    pub(super) trans_by_name: HashMap<String, usize>,
 }
 
 impl Model {
-    fn load(
+    pub(super) fn load(
         cfg: &SolverConfig,
         path: &Path,
         schema: &DeclarativeSchema,
     ) -> Result<Self, CliErr> {
         let (spec, decl, sem) =
             refine_cmd::validated(cfg, path, schema, crate::tv::TvScope::IncludeTransitions)?;
+        Self::from_validated(spec, decl, sem, "capability")
+    }
+
+    pub(super) fn from_validated(
+        spec: Spec,
+        decl: DeclarativeSpec,
+        sem: BSemantics,
+        caller: &str,
+    ) -> Result<Self, CliErr> {
         if sem.transitions.is_empty() {
-            return Err(CliErr::msg(
-                "capability requires a model with named transitions/actions",
-            ));
+            return Err(CliErr::msg(format!(
+                "{caller} requires a model with named transitions/actions"
+            )));
         }
         if spec
             .decls
@@ -91,14 +100,14 @@ impl Model {
         })
     }
 
-    fn state_to_vals(&self, s: &[usize]) -> Vec<Val> {
+    pub(super) fn state_to_vals(&self, s: &[usize]) -> Vec<Val> {
         s.iter()
             .enumerate()
             .map(|(j, &v)| self.sem.vars[j].values[v].clone())
             .collect()
     }
 
-    fn vals_to_state(&self, vals: &[Val]) -> Result<State, String> {
+    pub(super) fn vals_to_state(&self, vals: &[Val]) -> Result<State, String> {
         if vals.len() != self.sem.vars.len() {
             return Err("decoded state length mismatch".into());
         }
@@ -116,7 +125,7 @@ impl Model {
             .collect()
     }
 
-    fn state_json(&self, s: &[usize]) -> Json {
+    pub(super) fn state_json(&self, s: &[usize]) -> Json {
         Json::Object(
             self.decl
                 .decls
@@ -139,7 +148,7 @@ impl Model {
         )
     }
 
-    fn trace_json(&self, steps: &[(Option<usize>, State)]) -> Json {
+    pub(super) fn trace_json(&self, steps: &[(Option<usize>, State)]) -> Json {
         Json::Array(
             steps
                 .iter()
@@ -158,7 +167,7 @@ impl Model {
     }
 
     /// Replay a trace from `init` against BOTH Path A (`.xry`) and Path B (`BSemantics`).
-    fn replay(&self, steps: &[(Option<usize>, State)]) -> Result<(), String> {
+    pub(super) fn replay(&self, steps: &[(Option<usize>, State)]) -> Result<(), String> {
         if steps.is_empty() || steps[0].0.is_some() {
             return Err("invalid trace shape".into());
         }
@@ -204,7 +213,7 @@ impl Model {
         Ok(())
     }
 
-    fn available_actions(&self) -> String {
+    pub(super) fn available_actions(&self) -> String {
         self.sem_by_label
             .keys()
             .cloned()
@@ -213,7 +222,7 @@ impl Model {
     }
 }
 
-enum RawReq {
+pub(super) enum RawReq {
     Capability {
         name: String,
         explicit_name: bool,
@@ -231,20 +240,20 @@ enum RawReq {
     },
 }
 
-struct CompiledCapability {
-    name: String,
-    spec_text: String,
-    sem_actions: Vec<usize>,
-    spec_actions: Vec<usize>,
+pub(super) struct CompiledCapability {
+    pub(super) name: String,
+    pub(super) spec_text: String,
+    pub(super) sem_actions: Vec<usize>,
+    pub(super) spec_actions: Vec<usize>,
 }
 
-struct CompiledMustEnable {
-    name: String,
-    spec_text: String,
-    action_sem: usize,
-    action_spec: usize,
-    cond_ast: BoolAst,
-    cond_b: BExpr,
+pub(super) struct CompiledMustEnable {
+    pub(super) name: String,
+    pub(super) spec_text: String,
+    pub(super) action_sem: usize,
+    pub(super) action_spec: usize,
+    pub(super) cond_ast: BoolAst,
+    pub(super) cond_b: BExpr,
 }
 
 enum ReqItem {
@@ -317,7 +326,7 @@ fn find_when_split(body: &str) -> Option<(&str, &str)> {
     None
 }
 
-fn parse_capability_body(
+pub(super) fn parse_capability_body(
     raw: &str,
     loc: &str,
     counter: &mut usize,
@@ -347,7 +356,7 @@ fn parse_capability_body(
     })
 }
 
-fn parse_must_enable_body(
+pub(super) fn parse_must_enable_body(
     raw: &str,
     loc: &str,
     counter: &mut usize,
@@ -404,7 +413,7 @@ fn parse_req_file(
     Ok(())
 }
 
-fn shift_cur_to_next(e: &BExpr) -> Result<BExpr, String> {
+pub(super) fn shift_cur_to_next(e: &BExpr) -> Result<BExpr, String> {
     Ok(match e {
         BExpr::Const(b) => BExpr::Const(*b),
         BExpr::Cur(vi, vali) => BExpr::Next(*vi, *vali),
@@ -458,13 +467,13 @@ fn check_action_prefix(
     }
 }
 
-enum StepSuccRes {
+pub(super) enum StepSuccRes {
     Sat(State),
     UnsatCertified,
     Rejected(String),
 }
 
-fn check_one_step_successor(
+pub(super) fn check_one_step_successor(
     cfg: &SolverConfig,
     model: &Model,
     state: &[usize],
@@ -513,20 +522,20 @@ fn check_one_step_successor(
     }
 }
 
-struct CheckReport {
-    kind: &'static str,
-    name: String,
-    spec_text: String,
-    status: &'static str,
-    detail: String,
-    matched_states: Option<usize>,
-    witness: Json,
-    counterexample: Json,
-    ground: Json,
+pub(super) struct CheckReport {
+    pub(super) kind: &'static str,
+    pub(super) name: String,
+    pub(super) spec_text: String,
+    pub(super) status: &'static str,
+    pub(super) detail: String,
+    pub(super) matched_states: Option<usize>,
+    pub(super) witness: Json,
+    pub(super) counterexample: Json,
+    pub(super) ground: Json,
 }
 
 impl CheckReport {
-    fn to_json(&self) -> Json {
+    pub(super) fn to_json(&self) -> Json {
         let mut fields = vec![
             ("kind".into(), Json::Str(self.kind.into())),
             ("name".into(), Json::Str(self.name.clone())),
@@ -544,7 +553,7 @@ impl CheckReport {
     }
 }
 
-fn evaluate_capability(
+pub(super) fn evaluate_capability(
     cfg: &SolverConfig,
     model: &Model,
     init_witness: &State,
@@ -699,13 +708,13 @@ struct MustEnableTracker {
     first_witness: Option<Vec<(Option<usize>, State)>>,
 }
 
-struct MustEnableRun {
-    reports: Vec<CheckReport>,
-    explored_states: usize,
-    complete: bool,
+pub(super) struct MustEnableRun {
+    pub(super) reports: Vec<CheckReport>,
+    pub(super) explored_states: usize,
+    pub(super) complete: bool,
 }
 
-fn evaluate_must_enables(
+pub(super) fn evaluate_must_enables(
     cfg: &SolverConfig,
     model: &Model,
     rules: &[CompiledMustEnable],

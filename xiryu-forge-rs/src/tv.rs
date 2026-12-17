@@ -39,7 +39,7 @@ pub struct BVar {
     pub values: Vec<Val>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BExpr {
     Const(bool),
     Cur(usize, usize),   // (var_idx, val_idx)

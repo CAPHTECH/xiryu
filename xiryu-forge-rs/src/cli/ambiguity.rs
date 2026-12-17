@@ -93,7 +93,7 @@ fn check_aliases<const N: usize>(
     Ok(())
 }
 
-fn ast_to_bexpr(
+pub(super) fn ast_to_bexpr(
     e: &BoolAst,
     vars: &[BVar],
     slots: &[(usize, usize)],
@@ -146,7 +146,7 @@ fn ast_to_bexpr(
     })
 }
 
-fn spec_to_bsemantics(spec: &Spec) -> Result<(BSemantics, Vec<(usize, usize)>), CliErr> {
+pub(super) fn spec_to_bsemantics(spec: &Spec) -> Result<(BSemantics, Vec<(usize, usize)>), CliErr> {
     let mut slots = vec![(0, 0); spec.num_atoms];
     let vars: Vec<BVar> = spec
         .decls

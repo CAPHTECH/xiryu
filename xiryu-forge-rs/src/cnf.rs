@@ -1357,6 +1357,60 @@ pub fn build_action_sequence_cnf(
     })
 }
 
+/// Assert that there exists a legal execution starting from `init` (if `include_init`)
+/// constrained by `initial_atoms` at `t = 0`, following `action_indices` at `0..k`,
+/// and satisfying `final_atoms` at `t = k`. When `enforce_safety` is true, every
+/// `spec.forbids` must be false at every step `0..=k`.
+pub fn build_concrete_sequence_cnf(
+    spec: &Spec,
+    include_init: bool,
+    initial_atoms: &[(usize, bool)],
+    action_indices: &[usize],
+    final_atoms: &[(usize, bool)],
+    enforce_safety: bool,
+) -> Result<CompiledCnf, String> {
+    let k = action_indices.len();
+    let env = make_base_env(spec, k)?;
+    let mut emitter = build_base_system(k, spec, include_init, &env)?;
+    for &(atom_idx, val) in initial_atoms {
+        if atom_idx >= spec.num_atoms {
+            return Err("initial atom index out of range".to_string());
+        }
+        emitter
+            .clauses
+            .push(vec![env.lit_id(0, val, false, atom_idx)?]);
+    }
+    for (t, &action_idx) in action_indices.iter().enumerate() {
+        if action_idx >= spec.actions.len() {
+            return Err("action index out of range".to_string());
+        }
+        emitter.clauses.push(vec![env.act_vid(t, action_idx)]);
+    }
+    for &(atom_idx, val) in final_atoms {
+        if atom_idx >= spec.num_atoms {
+            return Err("final atom index out of range".to_string());
+        }
+        emitter
+            .clauses
+            .push(vec![env.lit_id(k, val, false, atom_idx)?]);
+    }
+    if enforce_safety {
+        for forbid_expr in &spec.forbids {
+            let neg_forbid = to_nnf(forbid_expr, true);
+            for t in 0..=k {
+                emitter.emit_implies(&[], &neg_forbid, t)?;
+            }
+        }
+    }
+    Ok(CompiledCnf {
+        steps: k,
+        num_atoms: spec.num_atoms,
+        num_vars: (emitter.next_id - 1) as usize,
+        clauses: emitter.clauses,
+        loop_vars: Vec::new(),
+    })
+}
+
 /// Assert that concrete state `state_atoms` has at least one legal successor under `action_idx`
 /// (satisfying rules at both states, transitions, action guard, effect, and frames).
 pub fn build_state_action_successor_cnf(

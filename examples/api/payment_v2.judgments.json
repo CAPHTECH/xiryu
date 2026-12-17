@@ -1,0 +1,139 @@
+{
+  "schema": "xiryu-judgments/v1",
+  "spec": "examples/api/payment_v2_design.dsl",
+  "domain": "workflow",
+  "entries": [
+    {
+      "id": "J1",
+      "title": "Two gateway timeout retries remain possible",
+      "status": "confirmed",
+      "kind": "capability",
+      "provenance": {
+        "source_tool": "manual",
+        "source_spec": "examples/api/payment_v2_design.dsl",
+        "source_domain": "workflow",
+        "source_ref": "examples/api/payment_v2_capabilities.txt",
+        "comparison_point": null,
+        "diff_status": null,
+        "observed_vars": ["auth_retries"]
+      },
+      "precondition": {
+        "initial_state": {
+          "state": "received",
+          "risk_passed": false,
+          "gateway_authed": false,
+          "auth_retries": 0
+        },
+        "when": null
+      },
+      "action_sequence": [
+        "submit_payment",
+        "dispatch_async_checks",
+        "retry_gateway_timeout",
+        "retry_gateway_timeout"
+      ],
+      "common_inputs": [],
+      "choices": [],
+      "decision": {
+        "selected_choice": null,
+        "observation": null,
+        "generalization": "exact",
+        "generalize_scope": null,
+        "spec_expr": null,
+        "spec_expr_kind": null,
+        "capability_spec": "submit_payment -> dispatch_async_checks -> retry_gateway_timeout -> retry_gateway_timeout",
+        "must_enable_spec": null,
+        "annotation_id": null,
+        "decided_by": "payments-owner",
+        "rationale": "A payment must still be able to attempt a second gateway timeout retry."
+      }
+    },
+    {
+      "id": "J2",
+      "title": "Gateway retry stays enabled while retry budget remains",
+      "status": "confirmed",
+      "kind": "must_enable",
+      "provenance": {
+        "source_tool": "manual",
+        "source_spec": "examples/api/payment_v2_design.dsl",
+        "source_domain": "workflow",
+        "source_ref": "examples/api/payment_v2_capabilities.txt",
+        "comparison_point": null,
+        "diff_status": null,
+        "observed_vars": ["state", "auth_retries"]
+      },
+      "precondition": {
+        "initial_state": null,
+        "when": "state == gateway_retry and auth_retries < 2"
+      },
+      "action_sequence": [],
+      "common_inputs": [],
+      "choices": [],
+      "decision": {
+        "selected_choice": null,
+        "observation": null,
+        "generalization": "all_states_matching",
+        "generalize_scope": "state == gateway_retry and auth_retries < 2",
+        "spec_expr": null,
+        "spec_expr_kind": null,
+        "capability_spec": null,
+        "must_enable_spec": "retry_gateway_timeout when state == gateway_retry and auth_retries < 2",
+        "annotation_id": null,
+        "decided_by": "payments-owner",
+        "rationale": "Whenever a payment is in gateway_retry with fewer than 2 retries, retry_gateway_timeout must be enabled."
+      }
+    },
+    {
+      "id": "J3",
+      "title": "Concrete authorized payment settles cleanly",
+      "status": "confirmed",
+      "kind": "permitted",
+      "provenance": {
+        "source_tool": "manual",
+        "source_spec": "examples/api/payment_v2_design.dsl",
+        "source_domain": "workflow",
+        "source_ref": null,
+        "comparison_point": null,
+        "diff_status": null,
+        "observed_vars": ["state", "risk_passed", "gateway_authed"]
+      },
+      "precondition": {
+        "initial_state": {
+          "state": "received",
+          "risk_passed": false,
+          "gateway_authed": false,
+          "auth_retries": 0
+        },
+        "when": null
+      },
+      "action_sequence": [
+        "submit_payment",
+        "dispatch_async_checks",
+        "pass_fraud_check",
+        "receive_auth_webhook",
+        "complete_authorization",
+        "enqueue_settlement",
+        "settle_capture"
+      ],
+      "common_inputs": [],
+      "choices": [],
+      "decision": {
+        "selected_choice": null,
+        "observation": {
+          "state": "settled",
+          "risk_passed": true,
+          "gateway_authed": true
+        },
+        "generalization": "exact",
+        "generalize_scope": null,
+        "spec_expr": null,
+        "spec_expr_kind": null,
+        "capability_spec": null,
+        "must_enable_spec": null,
+        "annotation_id": null,
+        "decided_by": "payments-owner",
+        "rationale": "A payment passing fraud check and gateway authorization must settle."
+      }
+    }
+  ]
+}

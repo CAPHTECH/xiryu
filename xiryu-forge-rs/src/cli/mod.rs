@@ -8,6 +8,7 @@ mod ambiguity;
 mod capability;
 mod decl_expr;
 mod diff;
+mod judgment;
 mod refine_cmd;
 mod structure_audit;
 mod trace_cmd;
@@ -1987,13 +1988,13 @@ fn cmd_domain_new(args: &[String]) -> ExitCode {
 }
 
 fn print_top_help() {
-    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,structure,domain,trace,conformance,guard}} ...");
+    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,guard}} ...");
     println!();
     println!("xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)");
 }
 
 fn print_top_help_err() {
-    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,structure,domain,trace,conformance,guard}} ...");
+    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,guard}} ...");
 }
 
 pub fn run_xiryu_cli() -> ExitCode {
@@ -2043,6 +2044,7 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "diff" => diff::cmd_diff(&raw_args[1..]),
         "capability" => capability::cmd_capability(&raw_args[1..]),
         "ambiguity" => ambiguity::cmd_ambiguity(&raw_args[1..]),
+        "judgment" => judgment::cmd_judgment(&raw_args[1..]),
         "refine" => refine_cmd::cmd_refine(&raw_args[1..]),
         "structure" => structure_audit::cmd_structure(&raw_args[1..]),
         // `trace check` is native (Issue #137 P4b), also as `trace -- check` (argparse drops that `--` before

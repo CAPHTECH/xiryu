@@ -145,6 +145,7 @@ DECLARATIVE_EXAMPLES = {
     "api/payment_v1_v2_map.txt",
     "api/payment_diff_obs.toml",  # exercised by test_diff.DiffTest via trace refine
     "api/payment_v2_capabilities.txt",  # exercised by test_capability.CapabilityTest
+    "api/payment_v2.judgments.json",  # exercised by test_judgment.JudgmentTest
     "api/payment_webhook_ambiguity.dsl",  # exercised by test_ambiguity.AmbiguityTest
     "mobile/offline_sync_safe.dsl",
     "mobile/offline_sync_unsafe.dsl",
