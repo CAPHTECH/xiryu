@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod contracts;
+pub mod progress;
 mod xry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -109,6 +110,10 @@ fn identifier(name: &str) -> bool {
 
 impl Product {
     fn plan(&self) -> Result<Plan<'_>, String> {
+        self.plan_with(&[])
+    }
+
+    fn plan_with(&self, patterns: &[(&str, &Pattern)]) -> Result<Plan<'_>, String> {
         if self.domains.is_empty() {
             return Err("no domains".into());
         }
@@ -162,6 +167,9 @@ impl Product {
             Ok(())
         };
         validate("initial", &self.initial)?;
+        for (site, pattern) in patterns {
+            validate(site, pattern)?;
+        }
         for (key, (_, a)) in &actions {
             validate(key, &a.guard)?;
         }
