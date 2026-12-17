@@ -493,7 +493,7 @@ pub fn build_semantics(spec: &DeclarativeSpec) -> Result<SemObject, DeclError> {
                 name: d.xry_name.clone(),
                 kind: "bool".to_string(),
                 values: Vec::new(),
-                label: d.domain_name.clone(),
+                label: d.display_name.clone().unwrap_or_else(|| d.domain_name.clone()),
                 value_labels: Vec::new(),
             }),
             VarKind::Counter | VarKind::Int => {
@@ -504,7 +504,7 @@ pub fn build_semantics(spec: &DeclarativeSpec) -> Result<SemObject, DeclError> {
                     name: d.xry_name.clone(),
                     kind: "int".to_string(),
                     values: ivals.iter().map(|&n| SemVal::Int(n)).collect(),
-                    label: d.domain_name.clone(),
+                    label: d.display_name.clone().unwrap_or_else(|| d.domain_name.clone()),
                     value_labels: Vec::new(),
                 });
             }
@@ -519,7 +519,7 @@ pub fn build_semantics(spec: &DeclarativeSpec) -> Result<SemObject, DeclError> {
                     name: d.xry_name.clone(),
                     kind: "enum".to_string(),
                     values: xvals.iter().cloned().map(SemVal::Str).collect(),
-                    label: d.domain_name.clone(),
+                    label: d.display_name.clone().unwrap_or_else(|| d.domain_name.clone()),
                     value_labels: labels.clone(),
                 });
             }

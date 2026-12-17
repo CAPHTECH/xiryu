@@ -120,7 +120,7 @@ fn dsl_annotatable(canon: &str) -> Option<&'static str> {
     Some(match canon {
         "states" | "flags" | "records" | "var" | "counter" | "int" | "enum" => "var",
         "user" => "user",
-        "pool" | "queue" | "bag" => "container",
+        "pool" | "queue" | "bag" | "map" | "set" | "rel" | "struct" => "container",
         "init" => "init",
         "assume" | "rule" => "assume",
         "deny" => "deny",
@@ -1491,7 +1491,9 @@ fn dsl_line(
                 return Ok(None);
             }
         }
-        if canon == Some("pool") && !code.contains('}') {
+        if matches!(canon, Some("pool" | "struct" | "map" | "type"))
+            && code.matches('{').count() > code.matches('}').count()
+        {
             *in_pool = true;
         }
         let Some(target_kind) = canon.and_then(dsl_annotatable) else {
@@ -1537,6 +1539,22 @@ fn dsl_line(
             "user" => target_name = Some(py_strip(rest.split_once(':').map_or(rest, |(l, _)| l)).to_owned()),
             "pool" => {
                 let t = first_word(rest.split_once('{').map_or(rest, |(l, _)| l)).to_owned();
+                w.extra_forbidden.insert(t.clone());
+                var_names = vec![t.clone()];
+                target_name = Some(t);
+            }
+            "struct" => {
+                let t = first_word(
+                    rest.split_once('{')
+                        .map_or_else(|| rest.split_once(':').map_or(rest, |(l, _)| l), |(l, _)| l),
+                )
+                .to_owned();
+                w.extra_forbidden.insert(t.clone());
+                var_names = vec![t.clone()];
+                target_name = Some(t);
+            }
+            "map" | "rel" | "set" => {
+                let t = first_word(rest.split_once(':').map_or(rest, |(l, _)| l)).to_owned();
                 w.extra_forbidden.insert(t.clone());
                 var_names = vec![t.clone()];
                 target_name = Some(t);
@@ -2093,9 +2111,10 @@ forbids = ["false", "false"]
         let py_non_renameable = [
             "action", "actor", "always_eventually", "and", "apply", "bag", "by", "clear", "clear_record", "count",
             "counter", "dec", "deny", "dequeue", "do", "drop", "duplicate", "enqueue", "enum", "eventually", "exists",
-            "fair", "false", "flags", "forall", "has_role", "havoc", "in", "inc", "include", "init", "int", "mode",
-            "next", "none", "not", "or", "pool", "queue", "record", "records", "reset", "roles", "rule", "set",
-            "state", "strong_fair", "trans", "true", "unchanged", "user", "var", "weak_fair", "when",
+            "fair", "false", "flags", "forall", "has_role", "havoc", "in", "inc", "include", "init", "insert", "int",
+            "map", "mode", "next", "none", "not", "or", "pool", "queue", "record", "records", "rel", "remove", "reset",
+            "roles", "rule", "set", "state", "strong_fair", "struct", "trans", "true", "type", "unchanged", "user",
+            "var", "weak_fair", "when",
         ];
         for w in py_non_renameable {
             assert!(is_non_renameable_keyword(w), "{w}");
@@ -2142,5 +2161,27 @@ forbids = ["false", "false"]
             read_dsl_annotations("mode bmc\nsteps 1\nbogus x\n", &schema, None, None),
             Err(DslAnnotationError::Spec(_))
         ));
+    }
+
+    #[test]
+    fn dsl_phase2_maps_sets_rels_and_structs_annotations() {
+        let t = TmpDir::new();
+        t.write(
+            "maps.toml",
+            "[domain]\nname = \"maps_ann\"\nextends = \"cluster\"\ndefault_mode = \"induction\"\n\
+             allowed_modes = [\"bmc\", \"induction\"]\ndefault_steps = 1\n[features]\nmaps = true\npools = true\n",
+        );
+        let schema = schema_at(&t.0.join("maps.toml"));
+        let text = "mode induction\nsteps 1\n\
+            #: TLS config\nstruct cfg {\n  tls: bool = true\n}\n\
+            #: Active members\nset members of (alice, bob) = {alice}\n\
+            #: User records\nmap u : alice | bob -> {\n  active: bool = true\n}\n\
+            #: Permissions\nrel perm : alice | bob, doc1 | doc2 = false\n\
+            #: Generalized pool\npool workers {alice, bob} {\n  ready: bool = false\n}\n\
+            forbid not cfg.tls and members.empty and not u[alice].active and perm[alice, doc1] and workers[alice].ready\n";
+        let ann = read_dsl_annotations(text, &schema, Some(&t.0), Some("m.dsl")).unwrap();
+        for cname in ["cfg", "members", "u", "perm", "workers"] {
+            assert_eq!(ann.by_var[cname].target_kind, "container", "{cname}");
+        }
     }
 }
