@@ -97,13 +97,11 @@ ISSUE_INPUTS = [
 
 
 class LimitTest(unittest.TestCase):
-    def test_at_the_limit_parses_and_compiles(self):
-        # The Rust parser and Python CNF builder at the limit, under the interpreter's own recursion limit.
-        for name, (text, _, cnf) in depth_specs(LIMIT).items():
+    def test_at_the_limit_parses(self):
+        # Native CNF construction is covered by expr_depth_limit_admits_parse_cnf_and_drop_on_a_small_stack.
+        for name, (text, _, _) in depth_specs(LIMIT).items():
             with self.subTest(name=name):
-                spec = bc.parse_spec(text)
-                if cnf:
-                    self.assertTrue(list(bc.iter_phases(spec)))
+                bc.parse_spec(text)
 
     def test_above_the_limit_is_a_spec_error(self):
         for name, (text, line, _) in depth_specs(LIMIT + 1).items():

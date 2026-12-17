@@ -8,7 +8,7 @@ import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-import bmc_compiler as compiler  # module attribute so tests can swap in a fault-injected copy
+import bmc_compiler as compiler
 from bmc_compiler import CompiledCNF, XrySpecError
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent

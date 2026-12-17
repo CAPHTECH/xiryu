@@ -1,6 +1,6 @@
 # Interpreting xiryu results
 
-Source of truth: `xiryu-forge/runner.py`, `bmc_compiler.py`, `xiryu.py` (delegated commands), and `xiryu-forge-rs/src/` (native: `xry_meta.rs` for `meta`, `refine.rs`, `structure.rs`).
+Both CLIs use `xiryu-forge-rs/src/verify.rs` and `cnf.rs` for verification. See also `xry_meta.rs`, `refine.rs` and `structure.rs` for native commands and `xiryu-forge/runner.py` and `xiryu.py` for delegated commands.
 
 ## What each mode actually checks
 

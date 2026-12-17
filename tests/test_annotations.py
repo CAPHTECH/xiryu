@@ -720,15 +720,7 @@ class ZeroImpactAndShippedSchemasTest(unittest.TestCase):
 
                 s1 = bc.parse_spec(clean)
                 s2 = bc.parse_spec(annotated)
-                self.assertEqual(bc.sanity_cnf(s1).clauses, bc.sanity_cnf(s2).clauses)
-                self.assertEqual(bc.sanity_cnf(s1).num_vars, bc.sanity_cnf(s2).num_vars)
-                p1 = [(name, c.num_vars, c.clauses, c.loop_vars) for name, c in bc.iter_phases(s1)]
-                p2 = [(name, c.num_vars, c.clauses, c.loop_vars) for name, c in bc.iter_phases(s2)]
-                self.assertEqual(p1, p2)
-                if s1.mode in ("ltl", "ltl_complete"):
-                    f1 = bc.fair_run_cnf(s1)
-                    f2 = bc.fair_run_cnf(s2)
-                    self.assertEqual((f1.num_vars, f1.clauses, f1.loop_vars), (f2.num_vars, f2.clauses, f2.loop_vars))
+                self.assertEqual(rust_bridge.serialize_spec(s1), rust_bridge.serialize_spec(s2))
 
     def test_all_9_shipped_schemas_zero_impact_python_and_rust(self):
         items = _shipped_schemas_and_specs()

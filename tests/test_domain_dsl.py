@@ -2247,7 +2247,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             for cpus in ((1, 2, 8) if hasattr(os, "fork") else (1,)):
                 with self.subTest(cpus=cpus), mock.patch.object(domain_engine, "_effective_cpu_count", return_value=cpus), \
                      mock.patch.object(rust_bridge, "_invoke_forge", record), \
-                     mock.patch.object(runner.compiler, "iter_phases", side_effect=AssertionError("Python CNF")):
+                     mock.patch.object(runner, "_solve_and_certify", side_effect=AssertionError("Python solver")):
                     log.write_text("", encoding="ascii")
                     rows = domain_engine._verify_specs_with_snapshot(snap, paths)
                     self.assertEqual([path for path, _, _ in rows], paths)

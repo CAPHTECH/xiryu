@@ -143,8 +143,9 @@ class AllocationTest(unittest.TestCase):
         import bmc_compiler as bc
 
         spec = bc.parse_spec(text)
-        yield "sanity", bc.sanity_cnf(spec)
-        yield from bc.iter_phases(spec)
+        # Exercise the shared trace-refinement representation. Native phases are tested in cnf/phase_tests.rs.
+        for depth in range(spec.steps + 1):
+            yield depth, bc.CompiledCNF(depth, spec.decls, spec.atoms, (depth + 1) * len(spec.atoms), [])
 
     def test_injective(self):
         for text in self.SPECS:
@@ -155,8 +156,6 @@ class AllocationTest(unittest.TestCase):
                     ids = [cnf.atom_id(t, a) for t in range(cnf.steps + 1) for a in atoms]
                     self.assertEqual(len(set(ids)), len(ids), "two (step, atom) keys share a CNF variable")
                     self.assertTrue(all(1 <= i <= cnf.num_vars for i in ids))
-                    aux = set(cnf.loop_vars.values())
-                    self.assertFalse(aux & set(ids), "auxiliary loop variable aliases a state atom")
                     expected = sum(1 if d.kind == "bool" else len(d.values) for d in cnf.decls)
                     self.assertEqual(len(atoms), expected)
 
@@ -186,7 +185,7 @@ class AllocationTest(unittest.TestCase):
         spec = bc.parse_spec("int n -2..1\nforbid n==-2\n")
         (decl,) = spec.decls
         self.assertEqual(decl.values, (-2, -1, 0, 1))
-        self.assertEqual([a for a in bc.sanity_cnf(spec).atoms], [("n", v) for v in (-2, -1, 0, 1)])
+        self.assertEqual(list(spec.atoms), [("n", v) for v in (-2, -1, 0, 1)])
 
 
 class DomainWidthLimitTest(unittest.TestCase):

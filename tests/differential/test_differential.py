@@ -138,13 +138,9 @@ class CompilerFrontEnd(unittest.TestCase):
         import runner
 
         def sat(text, base_dir=None):
-            cnf = self.bc.sanity_cnf(self.bc.parse_spec(text, base_dir=base_dir))
-            with tempfile.TemporaryDirectory() as d:
-                p = Path(d) / "s.cnf"
-                p.write_text(f"p cnf {cnf.num_vars} {len(cnf.clauses)}\n" +
-                             "".join(" ".join(map(str, c)) + " 0\n" for c in cnf.clauses))
-                # same solver selection as the product (XIRYU_CADICAL, then PATH)
-                return subprocess.run([runner.find_cadical(), "-q", str(p)], capture_output=True).returncode == 10
+            result = runner.verify_text(text, base_dir=base_dir)
+            self.assertNotEqual(result.status, "REJECTED", result)
+            return (result.status, result.phase) != ("VACUOUS", "sanity")
 
         self.assertFalse(sat("var a\nrule a\nrule not a\nforbid a\n"))
         self.assertFalse(sat("var a\ninit a\nrule not a\nforbid a\n"))

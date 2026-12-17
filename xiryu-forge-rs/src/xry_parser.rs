@@ -1,5 +1,5 @@
 //! Standalone `.xry` parser lowering `.xry` source text directly into `cnf::Spec`.
-//! Aligned with `xiryu-forge/bmc_compiler.py` (`parse_spec`, `_ExprParser`, `_lower_int_cmp`).
+//! Also serves Python callers through the forge worker.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -15,7 +15,7 @@ const MAX_XRY_DEPTH: usize = 256;
 /// checked on the tokens before any recursive parsing. It also bounds the parser's own `depth`
 /// counter far below `MAX_XRY_DEPTH`, which is no longer reachable from an expression.
 pub(crate) const MAX_EXPR_DEPTH: usize = xiryu_decl_ir::depth::EXPR_NESTING_LIMIT;
-// Finite maps / sets (Issue #119, Phase 1; mirrors `bmc_compiler.py`). Map keys and int endpoints of
+// Finite maps / sets (Issue #119, Phase 1). Map keys and int endpoints of
 // map declarations must fit in an i64.
 /// Value-exclusivity clauses of one map (|K| * C(|V|, 2)) may not exceed one 1024-value enum.
 const MAX_MAP_EXCLUSIVITY: u128 = (MAX_DOMAIN_VALUES as u128) * (MAX_DOMAIN_VALUES as u128 - 1) / 2;
@@ -94,14 +94,14 @@ impl NodeBudget {
     }
 }
 
-// Quantifiers over a map's keys (Issue #119, Phase 1b; mirrors `bmc_compiler.py`).
+// Quantifiers over a map's keys (Issue #119, Phase 1b).
 const QUANT_KWS: [&str; 3] = ["forall", "exists", "count"];
 /// Nested quantifiers: product of the key counts along one nesting chain.
 const MAX_QUANT_PRODUCT: usize = 4096;
 /// `count(...)`: terms of one combinatorial expansion (as DSFL).
 const MAX_COUNT_TERMS: u64 = 50_000;
-/// Size of an expression with every quantifier expanded, in tokens (`MAX_QUANT_EXPANSION` in
-/// `bmc_compiler.py`); checked before each copy and each `count` expansion is built.
+/// Size of an expression with every quantifier expanded, in tokens.
+/// Checked before each copy and each `count` expansion is built.
 const MAX_QUANT_EXPANSION: u64 = 4_000_000;
 /// Quantifiers nested inside one another (checked before the body is parsed).
 const MAX_QUANT_DEPTH: usize = 16;
@@ -588,8 +588,8 @@ enum RawBool {
     Or(Vec<RawBool>),
     Imp(Box<RawBool>, Box<RawBool>),
     Iff { lhs: Box<RawBool>, rhs: Box<RawBool>, negated: bool },
-    /// A body copy shared by the terms of a `count(...)` expansion (`at_least`), as
-    /// `bmc_compiler.py` shares the body objects: it is expanded only by `raw_to_bool_ast`, after
+    /// A body copy shared by the terms of a `count(...)` expansion (`at_least`).
+    /// It is expanded only by `raw_to_bool_ast`, after
     /// the clause estimate (`raw_cost`) has accepted the expression.
     Shared(std::rc::Rc<RawBool>),
 }
@@ -2697,9 +2697,8 @@ fn parse_raw_with_next(
     Ok((raw, parser.next_vars))
 }
 
-/// A parsed expression whose `raw_to_bool_ast` expansion waits until the whole spec has parsed, as
-/// `bmc_compiler.py` expands shared `count(...)` copies only when it emits CNF: a later SPEC ERROR is
-/// reported before a large expansion is built.
+/// Delay `raw_to_bool_ast` until the whole spec has parsed so later spec errors are
+/// reported before building a large `count(...)` expansion.
 enum Deferred {
     Ast(BoolAst),
     Raw(RawBool),
@@ -4033,7 +4032,7 @@ fn parse_resolved_inner(
         inits.extend(cell_inits.into_iter().map(Deferred::Ast));
     }
     let mut rules = one_hot;
-    // The estimate adds every `trans`, then every rule (`bmc_compiler.py`). Each is estimated as soon
+    // The estimate adds every `trans`, then every rule. Each is estimated as soon
     // as it is parsed, so the first one over the limit stops the parse: a rule's estimate is kept until
     // the `trans` lines are added, but the rules already parsed are checked against the room left.
     let mut user_rules = Vec::with_capacity(rules_raw.len());
@@ -4595,7 +4594,7 @@ mod tests {
     }
 
     // ---- Finite maps / sets (Issue #119): mirrors tests/test_xry_maps.py; messages are the
-    // exact `bmc_compiler.py` texts (the CLI parity test compares them end to end).
+    // original Python diagnostics.
 
     fn bmc(body: &str) -> String {
         format!("mode bmc\nsteps 2\n{body}")
@@ -5334,7 +5333,7 @@ mod tests {
                      trans forall(j in t: true)\ntrans missing\nset t : 1..450\nforbid false\n";
         assert_eq!(err(mixed), "line 8: Undeclared variable 'missing' in 'missing'");
         assert!(err(&mixed.replace("trans missing\n", "")).contains("S=249502 value exclusivity"));
-        // Rules are still added after the `trans` lines (as `bmc_compiler.py`), so the stop points and messages of
+        // Rules are still added after the `trans` lines, so the stop points and messages of
         // specs that fit are unchanged: `map_estimate_small_limits_match_fixture` (limit 42 stops at the `trans`
         // with B = 20, not at the rule before it).
     }
@@ -5396,8 +5395,8 @@ mod tests {
     }
 
     #[test]
-    fn map_estimate_counts_match_bmc_compiler() {
-        // (S, F, A, B) from `bmc_compiler._transition_estimate` for the same texts (limit 10**12).
+    fn map_estimates_bound_native_clause_counts() {
+        // (S, F, A, B) from the former Python estimator for the same texts (limit 10**12).
         let cases: [(&str, [u64; 4]); 5] = [
             (
                 "map m : a | b | c -> p | q | r\nvar f\nint n 0..3\naction t(k in m): m[k] == p or (f <-> (n >= 2)) => \
@@ -5431,7 +5430,8 @@ mod tests {
         ];
         for (body, want) in cases {
             LAST_ESTIMATE.with(|l| l.set(None));
-            parse_xry_resolved_with_limit(&lines(&bmc(body)), 1_000_000_000_000).unwrap();
+            let spec = parse_xry_resolved_with_limit(&lines(&bmc(body)), 1_000_000_000_000).unwrap();
+            assert!(crate::cnf::transition_clauses(&spec) <= want.iter().sum::<u64>(), "{body}");
             assert_eq!(LAST_ESTIMATE.with(|l| l.get()), Some(want), "{body}");
         }
     }
@@ -5470,8 +5470,9 @@ mod tests {
         let text = bmc("set s : 0..11\naction t: count(k in s: s[k]) == 5 => count(k in s: next.s[k]) == 6\nforbid false\n");
         let e = parse_xry_resolved_with_limit(&lines(&text), 5_000).unwrap_err();
         assert!(e.contains("more than 5000 CNF clauses per transition") && e.contains("B="));
-        parse_xry_spec(&text).unwrap();
+        let spec = parse_xry_spec(&text).unwrap();
         assert_eq!(LAST_ESTIMATE.with(|c| c.get()), Some([0, 0, 1, 24030]));
+        assert!((5_001..=24_031).contains(&crate::cnf::transition_clauses(&spec)));
     }
 
     #[test]

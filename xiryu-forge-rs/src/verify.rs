@@ -307,3 +307,29 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
         detail,
     })
 }
+
+#[test]
+fn serial_verification_stops_building_at_the_first_terminal_phase() {
+    let cfg = SolverConfig {
+        cadical: Default::default(),
+        kernel: Default::default(),
+        threads: 1,
+        skip_protocol_check: false,
+        cancel: None,
+        parent_cancel: None,
+    };
+    let built = Mutex::new(Vec::new());
+    let result = run_phases_parallel(&cfg, 32, |depth| {
+        built.lock().unwrap().push(depth);
+        Ok((depth == 2).then(|| VerifyOutput {
+            status: "VIOLATION",
+            mode: "induction",
+            phase: "base_case".into(),
+            trace: None,
+            loop_start: None,
+            detail: String::new(),
+        }))
+    });
+    assert!(matches!(result, Ok(Some(_))));
+    assert_eq!(built.into_inner().unwrap(), [0, 1, 2]);
+}

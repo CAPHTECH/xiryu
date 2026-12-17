@@ -1,5 +1,5 @@
 //! NNF, Tseitin CNF emitter, DIMACS serializer, and BMC/k-Induction/LTL CNF builders.
-//! Exact semantic mirror of `xiryu-forge/bmc_compiler.py` (untrusted frontend).
+//! Canonical encoding for native and worker verification (untrusted frontend).
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -1720,6 +1720,18 @@ pub fn eval_ast(
             Ok((l == r) != *negated)
         }
     }
+}
+
+#[cfg(test)]
+mod phase_tests;
+
+#[cfg(test)]
+pub(crate) fn transition_clauses(spec: &Spec) -> u64 {
+    let count = |steps| {
+        let env = make_base_env(spec, steps).unwrap();
+        build_base_system(steps, spec, false, &env).unwrap().clauses.len()
+    };
+    (count(1) - count(0)) as u64
 }
 
 #[cfg(test)]

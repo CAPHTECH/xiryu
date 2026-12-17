@@ -8,8 +8,7 @@ inject the fault by text substitution (as calibrate.py does for the old faults).
   1. Make a temporary copy of the checkout. In that copy, change `parse_map_decl`
      in xiryu-forge-rs/src/xry_parser.rs so the parsed keys lose the last element
      before the cells are constructed. Build the copy's xiryu-forge worker.
-  2. Point XIRYU_FORGE at that worker and run this script with
-     --compiler xiryu-forge/bmc_compiler.py to expect DETECTED.
+  2. Run this script with --compiler /path/to/modified/xiryu-forge to expect DETECTED.
   3. With the normal worker and no --compiler, expect CLEAN.
 
 Detection uses two independent paths, both counted:
@@ -72,7 +71,7 @@ def check(compiler_path: str | None = None, seed: int = 11, count: int = 120, ru
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--compiler", default=None, help="altered copy of bmc_compiler.py (see module docstring)")
+    ap.add_argument("--compiler", default=None, help="modified xiryu-forge worker (see module docstring)")
     ap.add_argument("--seed", type=int, default=11)
     ap.add_argument("--count", type=int, default=120)
     ap.add_argument("--no-pipeline", action="store_true", help="only the explicit-state enumeration comparison")

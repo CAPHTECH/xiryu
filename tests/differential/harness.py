@@ -1,4 +1,4 @@
-"""Differential harness: pipeline (bmc_compiler + CaDiCaL + kernel) vs reference.
+"""Differential harness: pipeline (Rust forge + CaDiCaL + kernel) vs reference.
 
 Categories
   match                      verdicts agree (and VIOLATION traces validate)
@@ -18,7 +18,6 @@ from __future__ import annotations
 import contextlib
 import copy
 import hashlib
-import importlib.util
 import os
 import sys
 import tempfile
@@ -36,29 +35,21 @@ if str(FORGE) not in sys.path:
 
 import reference as ref  # noqa: E402
 
-import runner
-import cnf_runner
-
-_NATIVE_VERIFY = runner.verify_spec
+_ORIGINAL_FORGE = os.environ.get("XIRYU_FORGE")
 
 
 def setup_env(compiler_path: str | None = None):
-    """Return the runner module, optionally with an alternative compiler module swapped in
-    (fault-injection calibration). CaDiCaL is selected exactly as by the product
-    (`runner.find_cadical`: XIRYU_CADICAL, then `cadical` on PATH); nothing here changes
-    PATH or the environment."""
+    """Select a temporary mutant worker or restore the original worker for this process."""
+    import runner
+    import rust_bridge
 
-    if compiler_path:
-        spec = importlib.util.spec_from_file_location("bmc_compiler_under_test", compiler_path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        runner.compiler = mod
-        runner.verify_spec = cnf_runner.verify_spec
-    else:
-        import bmc_compiler
-
-        runner.compiler = bmc_compiler
-        runner.verify_spec = _NATIVE_VERIFY
+    selected = compiler_path if compiler_path is not None else _ORIGINAL_FORGE
+    if os.environ.get("XIRYU_FORGE") != selected:
+        rust_bridge.close_worker()
+        if selected is None:
+            os.environ.pop("XIRYU_FORGE", None)
+        else:
+            os.environ["XIRYU_FORGE"] = selected
     return runner
 
 
