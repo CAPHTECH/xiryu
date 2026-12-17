@@ -55,6 +55,23 @@ class DiffTest(unittest.TestCase):
             self.assertIsNone(doc["new_trace"])
         return doc
 
+    def test_replay_aliases_must_be_unambiguous(self):
+        for kind, model, alias in [
+            ("action", MODEL.replace("alt:", "act_go:"), "act_go"),
+            ("variable", MODEL.replace("init not x", "var var_x\ninit not var_x\ninit not x"), "var_x"),
+            ("enum value", MODEL.replace("init not x", "enum color = red | ev_red\ninit color == red\ninit not x"), "ev_red"),
+        ]:
+            with self.subTest(kind=kind):
+                error = self.compare(model, model, "ERROR")
+                self.assertIn(f"ambiguous {kind}", error)
+                self.assertIn(alias, error)
+
+    def test_zero_bmc_horizon_does_not_bound_diff(self):
+        old = MODEL.replace("steps 3", "steps 0")
+        new = old.replace("go: not x", "go: false")
+        self.compare(old, new, "INCOMPLETE", "--depth", "0")
+        self.assertEqual(self.compare(old, new, "REMOVED")["step"], 1)
+
     def test_payment_both_directions_and_limits(self):
         old = PAYMENT.read_text(encoding="utf-8")
         new = old.replace("auth_retries < 2", "auth_retries < 1")

@@ -17,32 +17,76 @@ struct Model {
     actions: BTreeMap<String, usize>,
 }
 
+// Mirror trace refine's name resolution. An alias may repeat for the same
+// item, but must never refer to two different items in its namespace.
+fn check_aliases<const N: usize>(
+    kind: &str,
+    groups: impl Iterator<Item = [String; N]>,
+) -> Result<(), CliErr> {
+    let mut seen = BTreeMap::new();
+    for (i, names) in groups.enumerate() {
+        for name in names {
+            if seen.insert(name.clone(), i).is_some_and(|prev| prev != i) {
+                return Err(CliErr::msg(format!(
+                    "ambiguous {kind} name {name:?} for trace replay"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Model {
     fn load(
         cfg: &SolverConfig,
         path: &Path,
         schema: &xiryu_decl_ir::DeclarativeSchema,
     ) -> Result<Self, CliErr> {
-        let (spec, decl, sem) = refine_cmd::validated(cfg, path, schema)?;
+        let (spec, decl, sem) =
+            refine_cmd::validated(cfg, path, schema, crate::tv::TvScope::IncludeTransitions)?;
         if sem.transitions.is_empty() {
             return Err(CliErr::msg("diff requires named operations"));
         }
-        let mut actions = BTreeMap::new();
-        for (i, t) in sem.transitions.iter().enumerate() {
-            if actions.insert(t.label.clone(), i).is_some() {
-                return Err(CliErr::msg(format!(
-                    "ambiguous operation label {}",
-                    t.label
-                )));
+        check_aliases(
+            "action",
+            sem.transitions
+                .iter()
+                .map(|t| [t.label.clone(), t.name.clone()]),
+        )?;
+        let actions = sem
+            .transitions
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.label.clone(), i))
+            .collect();
+        check_aliases(
+            "variable",
+            decl.decls.iter().map(|d| {
+                [
+                    decl_expr::display_name(d),
+                    d.domain_name.clone(),
+                    d.xry_name.clone(),
+                ]
+            }),
+        )?;
+        for d in &decl.decls {
+            if let (VarValues::Strings(labels), VarValues::Strings(names)) =
+                (&d.values, &d.xry_values)
+            {
+                check_aliases(
+                    "enum value",
+                    labels
+                        .iter()
+                        .zip(names)
+                        .map(|(l, n)| [l.clone(), n.clone()]),
+                )?;
             }
         }
-        let names: BTreeSet<_> = decl.decls.iter().map(decl_expr::display_name).collect();
-        if names.len() != decl.decls.len()
-            || spec
-                .decls
-                .iter()
-                .map(|d| &d.name)
-                .ne(sem.vars.iter().map(|d| &d.name))
+        if spec
+            .decls
+            .iter()
+            .map(|d| &d.name)
+            .ne(sem.vars.iter().map(|d| &d.name))
         {
             return Err(CliErr::msg("ambiguous state correspondence"));
         }
@@ -420,5 +464,43 @@ pub(super) fn cmd_diff(args: &[String]) -> ExitCode {
     match run(args) {
         Ok(code) => ExitCode::from(code),
         Err(e) => e.print_and_exit(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tv::{validate_translation, validate_translation_for, TvScope};
+
+    #[test]
+    fn zero_horizon_still_checks_the_transition_for_diff() {
+        let Ok(cfg) = check_solver() else {
+            eprintln!("requires CaDiCaL and the kernel");
+            return;
+        };
+        let sem = BSemantics::from_json(
+            &crate::json::parse_json(
+                r#"{
+            "mode":"bmc","horizon":0,"vars":[{"name":"x","kind":"bool"}],
+            "eventuallies":[],"always_eventuallies":[],"justices":[],"compassions":[],
+            "init":["cur","x",false],"assume":["const",true],"bad":["const",false],
+            "transitions":[{"name":"go","label":"go","rel":["next","x",true]}]
+        }"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        // Only the effect differs. Ordinary BMC at depth zero never uses it.
+        let spec = crate::xry_parser::parse_xry_spec(
+            "mode bmc\nsteps 0\nvar x\ninit not x\naction go: true => not next.x\nforbid false\n",
+        )
+        .unwrap();
+        assert_eq!(
+            validate_translation(&cfg, &sem, &spec).unwrap().status,
+            "PASS"
+        );
+        let diff =
+            validate_translation_for(&cfg, &sem, &spec, TvScope::IncludeTransitions).unwrap();
+        assert_eq!(diff.status, "FAIL", "{}", diff.reason);
     }
 }

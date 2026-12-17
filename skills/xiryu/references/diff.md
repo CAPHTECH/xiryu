@@ -53,7 +53,13 @@ models, empty legal initial sets, or multiple legal successors encountered
 for one state and label give an error. A witness or cutoff may precede a
 nondeterministic branch. Neither certifies global determinism.
 
-The checker validates each translation using one-step DRAT obligations.
+Trace replay accepts both domain and internal names. Avoid collisions such
+as actions `go` and `act_go` in the protocol domain. The checker rejects
+ambiguous action names, variable names and values within a single enum
+before exploration (exit 2).
+
+The checker validates each translation using one-step DRAT obligations,
+including transitions even when a model declares `steps 0`.
 It enumerates all initial states satisfying assumptions and compares the
 sets at step 0. Then it explores common reachable states breadth first,
 comparing enabled labels and full successor valuations, including frames,

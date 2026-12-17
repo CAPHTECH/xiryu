@@ -146,7 +146,8 @@ For `diff`, read [Version comparison and payment replay](references/diff.md).
 Exit 0 (`MATCH`) covers reachable finite executions only. Exit 1 gives a shortest
 `REMOVED`, `ADDED` or `CHANGED` witness. Exit 2 means error or unsupported input,
 3 (`INCOMPLETE`) means the search stopped early. Inspect `changes` even on a match.
-`--json` emits `xiryu-diff/v1`. Translation validation covers each side separately.
+`--json` emits `xiryu-diff/v1`. Translation validation checks each side's transitions
+even at `steps 0`. Use unambiguous names for trace replay (see the guide above).
 
 ```bash
 # expect-exit: 1
