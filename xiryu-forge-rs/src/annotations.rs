@@ -1373,9 +1373,9 @@ fn ident_prefix(s: &str) -> Option<&str> {
 
 fn dsl_walk(w: &mut DslWalk<'_>, text: &str, cur_dir: Option<&Path>, cur_file: Option<&str>) -> AResult<()> {
     let mut pending: Vec<(usize, String)> = Vec::new();
-    let mut in_pool = false;
+    let mut block_depth: isize = 0;
     for (i, raw) in file_lines(text, cur_file)?.iter().enumerate() {
-        let Some(req) = dsl_line(w, i + 1, raw, cur_dir, cur_file, &mut pending, &mut in_pool)? else {
+        let Some(req) = dsl_line(w, i + 1, raw, cur_dir, cur_file, &mut pending, &mut block_depth)? else {
             continue;
         };
         w.inc.enter(&req)?;
@@ -1397,11 +1397,11 @@ fn dsl_line(
     cur_dir: Option<&Path>,
     cur_file: Option<&str>,
     pending: &mut Vec<(usize, String)>,
-    in_pool: &mut bool,
+    block_depth: &mut isize,
 ) -> AResult<Option<IncludeReq>> {
         let stripped = raw.trim_start_matches(py_isspace);
         if let Some(body) = stripped.strip_prefix("#:") {
-            if *in_pool {
+            if *block_depth > 0 {
                 return Err(AnnotationError::new(
                     cur_file,
                     line_no,
@@ -1419,7 +1419,7 @@ fn dsl_line(
             return Ok(None);
         }
         if stripped.is_empty() {
-            if !*in_pool {
+            if *block_depth == 0 {
                 if let Some(&(first, _)) = pending.first() {
                     return Err(AnnotationError::new(
                         cur_file,
@@ -1432,10 +1432,10 @@ fn dsl_line(
         }
         check_trailing_annotation(raw, cur_file, line_no)?;
         let code = py_strip(strip_line_comment(raw));
-        if *in_pool {
-            if code.contains('}') {
-                *in_pool = false;
-            }
+        if *block_depth > 0 {
+            let opens = code.matches('{').count() as isize;
+            let closes = code.matches('}').count() as isize;
+            *block_depth = (*block_depth + opens - closes).max(0);
             return Ok(None);
         }
         let head = first_word(code);
@@ -1491,10 +1491,12 @@ fn dsl_line(
                 return Ok(None);
             }
         }
-        if matches!(canon, Some("pool" | "struct" | "map" | "type"))
-            && code.matches('{').count() > code.matches('}').count()
-        {
-            *in_pool = true;
+        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+            let opens = code.matches('{').count() as isize;
+            let closes = code.matches('}').count() as isize;
+            if opens > closes {
+                *block_depth = opens - closes;
+            }
         }
         let Some(target_kind) = canon.and_then(dsl_annotatable) else {
             if let Some(&(first, _)) = pending.first() {
@@ -2183,5 +2185,44 @@ forbids = ["false", "false"]
         for cname in ["cfg", "members", "u", "perm", "workers"] {
             assert_eq!(ann.by_var[cname].target_kind, "container", "{cname}");
         }
+    }
+
+    #[test]
+    fn dsl_multiline_map_brace_depth_annotations() {
+        let t = TmpDir::new();
+        t.write(
+            "maps.toml",
+            "[domain]\nname = \"maps_ann\"\nextends = \"cluster\"\ndefault_mode = \"bmc\"\n\
+             allowed_modes = [\"bmc\"]\ndefault_steps = 1\n[features]\nmaps = true\npools = true\n",
+        );
+        let schema = schema_at(&t.0.join("maps.toml"));
+        let text = "mode bmc\nsteps 1\n\
+            #: User map\n\
+            map u : {\n\
+              alice, bob # } comment brace must be ignored\n\
+            } -> {\n\
+              forbid : bool = false\n\
+              ok : bool = true\n\
+            }\n\
+            action flip(k in u): when not u[k].forbid set u[k].forbid\n\
+            #: Real forbid\n\
+            forbid u[alice].forbid and not u[alice].ok\n";
+        let ann = read_dsl_annotations(text, &schema, Some(&t.0), Some("ml.dsl")).unwrap();
+        assert_eq!(ann.by_var["u"].doc_label.as_deref(), Some("User map"));
+        assert_eq!(ann.by_property[&("forbid".to_owned(), 0)].doc_label.as_deref(), Some("Real forbid"));
+        assert!(!ann.by_property.contains_key(&("forbid".to_owned(), 1)));
+
+        let bad = "mode bmc\nsteps 1\n\
+            map u : {\n\
+              alice, bob\n\
+            } -> {\n\
+              #: illegal inside record body\n\
+              forbid : bool = false\n\
+            }\n\
+            forbid u[alice].forbid\n";
+        assert!(matches!(
+            read_dsl_annotations(bad, &schema, Some(&t.0), Some("bad.dsl")),
+            Err(DslAnnotationError::Annotation(_))
+        ));
     }
 }

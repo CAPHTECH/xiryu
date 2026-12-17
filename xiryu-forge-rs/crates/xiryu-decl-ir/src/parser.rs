@@ -798,7 +798,18 @@ pub fn parse_declarative_spec(
         if !is_ident(tname) || tname.contains("__") {
             return Err(spec_err(&format!("invalid type name {tname:?}"), Some(ln), fn_opt));
         }
-        if RESERVED_BASE.contains(&tname) {
+        const RESERVED_TYPE_NAMES: &[&str] = &[
+            "bool", "int", "enum", "struct", "map", "set", "rel", "pool", "type",
+            "queue", "bag", "var", "flag", "flags", "counter", "record", "records",
+            "state", "states", "user", "role", "roles", "action", "transition",
+            "init", "forbid", "eventually", "always_eventually", "fair", "weak_fair",
+            "strong_fair", "assume", "deny", "mode", "steps", "trans",
+            "forall", "exists", "count", "in", "none", "actor", "has_role",
+        ];
+        if RESERVED_BASE.contains(&tname)
+            || RESERVED_TYPE_NAMES.contains(&tname)
+            || schema.surface_to_canonical.contains_key(tname)
+        {
             return Err(spec_err(&format!("type name {tname:?} is reserved"), Some(ln), fn_opt));
         }
         if types.contains_key(tname) {
@@ -852,8 +863,25 @@ pub fn parse_declarative_spec(
                 PoolFieldKind::Enum(vs) => TypeDef::Enum(vs),
                 PoolFieldKind::Int(lo, hi) => TypeDef::Int(lo, hi),
             }
-        } else if is_ident(rhs) && types.contains_key(rhs) {
-            types[rhs].clone()
+        } else if is_ident(rhs) {
+            if rhs == tname {
+                return Err(spec_err(
+                    &format!("type {tname:?} cannot reference itself"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            if let Some(existing) = types.get(rhs) {
+                existing.clone()
+            } else {
+                return Err(spec_err(
+                    &format!(
+                        "unknown type {rhs:?} in `type {tname} = {rhs}` (for a 1-element key domain, wrap in `{{{rhs}}}`)"
+                    ),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
         } else {
             let ks = parse_key_domain(rhs, types, &format!("type {tname:?}"), ln, fn_opt)?;
             TypeDef::KeyDomain(ks)
@@ -2118,6 +2146,27 @@ pub fn parse_declarative_spec(
             return Err(spec_err(&format!("duplicate variable/container name {:?}", st.name), None, opts.source_name));
         }
     }
+    let mut type_names: Vec<&String> = types.keys().collect();
+    type_names.sort();
+    for tname in type_names {
+        if reserved_vars.contains(tname) {
+            return Err(spec_err(&format!("type name {tname:?} is reserved"), None, opts.source_name));
+        }
+        if schema.expr_macros.contains_key(tname) {
+            return Err(spec_err(
+                &format!("identifier {tname:?} collides with expression macro `{tname}`"),
+                None,
+                opts.source_name,
+            ));
+        }
+        if !all_names.insert(tname.clone()) {
+            return Err(spec_err(
+                &format!("type name {tname:?} collides with declared variable/container name"),
+                None,
+                opts.source_name,
+            ));
+        }
+    }
     for (uname, _) in &users {
         if all_names.contains(uname) {
             return Err(spec_err(&format!("user {uname:?} collides with variable name"), None, opts.source_name));
@@ -3169,7 +3218,26 @@ pub fn parse_declarative_spec(
                 }
             }
         }
-        let mut overlap_b: Vec<&str> = set_bools.intersection(&clr_bools).map(String::as_str).collect();
+        let display_for_domain = |dname: &str| -> String {
+            decl_idx_by_domain
+                .get(dname)
+                .map(|&i| decls[i].display_name.as_deref().unwrap_or(decls[i].domain_name.as_str()))
+                .unwrap_or(dname)
+                .to_string()
+        };
+        let display_for_xry = |xn: &str| -> String {
+            decls
+                .iter()
+                .find(|d| d.xry_name == xn)
+                .map(|d| d.display_name.as_deref().unwrap_or(d.domain_name.as_str()))
+                .unwrap_or(xn)
+                .to_string()
+        };
+
+        let mut overlap_b: Vec<String> = set_bools
+            .intersection(&clr_bools)
+            .map(|s| display_for_domain(s))
+            .collect();
         overlap_b.sort_unstable();
         if !overlap_b.is_empty() {
             return Err(spec_err(
@@ -3186,7 +3254,8 @@ pub fn parse_declarative_spec(
             };
             let bd = &decls[didx];
             if !matches!(bd.kind, VarKind::Flag | VarKind::Var) {
-                return Err(spec_err(&format!("{who_label}: unknown boolean {bname:?}"), Some(ln), fn_opt));
+                let bdisp = bd.display_name.as_deref().unwrap_or(&bname);
+                return Err(spec_err(&format!("{who_label}: unknown boolean {bdisp:?}"), Some(ln), fn_opt));
             }
             mod_xry.insert(bd.xry_name.clone());
             eff_parts.push(BoolExpr::BoolRef {
@@ -3212,8 +3281,9 @@ pub fn parse_declarative_spec(
         for (kind_op, lst) in [("inc", inc_ints), ("dec", dec_ints), ("reset", rst_ints)] {
             for iname in lst {
                 if !seen_int_ops.insert(iname.clone()) {
+                    let idisp = display_for_domain(&iname);
                     return Err(spec_err(
-                        &format!("{who_label} modifies counter/int {iname:?} multiple times"),
+                        &format!("{who_label} modifies counter/int {idisp:?} multiple times"),
                         Some(ln),
                         fn_opt,
                     ));
@@ -3223,7 +3293,8 @@ pub fn parse_declarative_spec(
                 };
                 let id_decl = &decls[didx];
                 if !matches!(id_decl.kind, VarKind::Counter | VarKind::Int) {
-                    return Err(spec_err(&format!("{who_label}: unknown counter/int {iname:?}"), Some(ln), fn_opt));
+                    let idisp = id_decl.display_name.as_deref().unwrap_or(&iname);
+                    return Err(spec_err(&format!("{who_label}: unknown counter/int {idisp:?}"), Some(ln), fn_opt));
                 }
                 let VarValues::Ints(ref vals) = id_decl.values else { unreachable!() };
                 let (lo, hi) = (*vals.first().unwrap(), *vals.last().unwrap());
@@ -3618,7 +3689,11 @@ pub fn parse_declarative_spec(
                     existing_syms_hs,
                     used_expr_macros,
                 )?;
-                let overlap_do_s: Vec<&str> = do_mods.intersection(&structured_mod_xry).map(String::as_str).collect();
+                let mut overlap_do_s: Vec<String> = do_mods
+                    .intersection(&structured_mod_xry)
+                    .map(|xn| display_for_xry(xn))
+                    .collect();
+                overlap_do_s.sort_unstable();
                 if !overlap_do_s.is_empty() {
                     return Err(spec_err(
                         &format!("{who_label}: `do` updates variable(s) already updated by structured clauses: {overlap_do_s:?}"),
@@ -3679,16 +3754,17 @@ pub fn parse_declarative_spec(
                         ));
                     };
                     let hd = &decls[didx];
+                    let hdisp = hd.display_name.as_deref().unwrap_or(&hname);
                     if hd.is_container_internal || !matches!(hd.kind, VarKind::Flag | VarKind::Var | VarKind::Counter | VarKind::Int | VarKind::Enum | VarKind::Record) {
                         return Err(spec_err(
-                            &format!("{who_label}: {hname:?} is not a mutable state variable for `{havoc_surf}`"),
+                            &format!("{who_label}: {hdisp:?} is not a mutable state variable for `{havoc_surf}`"),
                             Some(ln),
                             fn_opt,
                         ));
                     }
                     if explicit_mod_xry.contains(&hd.xry_name) {
                         return Err(spec_err(
-                            &format!("{who_label}: variable {hname:?} cannot be both explicitly updated and in `{havoc_surf}`"),
+                            &format!("{who_label}: variable {hdisp:?} cannot be both explicitly updated and in `{havoc_surf}`"),
                             Some(ln),
                             fn_opt,
                         ));
@@ -3728,7 +3804,8 @@ pub fn parse_declarative_spec(
     let mut parsed_tr_entries: Vec<ParsedTrEntry> = Vec::new();
     let mut parsed_arrow_actions: Vec<ParsedArrowAct> = Vec::new();
     let mut seen_tr_names: HashSet<String> = HashSet::new();
-    let mut param_tr_instances: HashMap<String, Vec<String>> = HashMap::new();
+    let mut param_tr_instances: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut planned_actions: usize = 0;
 
     for tr in &tr_raw {
         let Some((hdr_r, rest_r)) = tr.rest.split_once(':') else {
@@ -3845,8 +3922,33 @@ pub fn parse_declarative_spec(
             ));
         }
 
-        // Cartesian product of parameter key domains
+        // Cartesian product of parameter key domains (checked against max_transitions before allocation)
         let all_legacy = pdefs.iter().all(|pd| pd.is_legacy_pool);
+        let mut total_combos: usize = 1;
+        for pd in &pdefs {
+            match total_combos.checked_mul(pd.keys.len()) {
+                Some(n) if n <= schema.limits.max_transitions => total_combos = n,
+                Some(n) => {
+                    return Err(DeclError::limit(format!(
+                        "{n} expanded actions exceeds `max_transitions`={}",
+                        schema.limits.max_transitions
+                    )));
+                }
+                None => {
+                    return Err(DeclError::limit(format!(
+                        "expanded actions exceed `max_transitions`={}",
+                        schema.limits.max_transitions
+                    )));
+                }
+            }
+        }
+        planned_actions = planned_actions.saturating_add(total_combos);
+        if planned_actions > schema.limits.max_transitions {
+            return Err(DeclError::limit(format!(
+                "{planned_actions} expanded actions exceeds `max_transitions`={}",
+                schema.limits.max_transitions
+            )));
+        }
         let mut combos: Vec<Vec<usize>> = vec![Vec::new()];
         for pd in &pdefs {
             let psize = pd.keys.len();
@@ -3890,7 +3992,7 @@ pub fn parse_declarative_spec(
                     (iname, ilabel, m)
                 }
             };
-            inst_names.push(inst_name.clone());
+            inst_names.push((inst_name.clone(), inst_label.clone()));
             let pre_mods: &[&str] = if dst != "*" { &["wf_state"] } else { &[] };
             let cc = compile_clauses_fn(
                 &format!("transition {inst_label:?}"),
@@ -3956,6 +4058,31 @@ pub fn parse_declarative_spec(
         }
         let body = rest_r.trim();
         let all_legacy = pdefs.iter().all(|pd| pd.is_legacy_pool);
+        let mut total_combos: usize = 1;
+        for pd in &pdefs {
+            match total_combos.checked_mul(pd.keys.len()) {
+                Some(n) if n <= schema.limits.max_transitions => total_combos = n,
+                Some(n) => {
+                    return Err(DeclError::limit(format!(
+                        "{n} expanded actions exceeds `max_transitions`={}",
+                        schema.limits.max_transitions
+                    )));
+                }
+                None => {
+                    return Err(DeclError::limit(format!(
+                        "expanded actions exceed `max_transitions`={}",
+                        schema.limits.max_transitions
+                    )));
+                }
+            }
+        }
+        planned_actions = planned_actions.saturating_add(total_combos);
+        if planned_actions > schema.limits.max_transitions {
+            return Err(DeclError::limit(format!(
+                "{planned_actions} expanded actions exceeds `max_transitions`={}",
+                schema.limits.max_transitions
+            )));
+        }
         let mut combos: Vec<Vec<usize>> = vec![Vec::new()];
         for pd in &pdefs {
             let psize = pd.keys.len();
@@ -3999,7 +4126,7 @@ pub fn parse_declarative_spec(
                     (iname, ilabel, m)
                 }
             };
-            inst_names.push(inst_name.clone());
+            inst_names.push((inst_name.clone(), inst_label.clone()));
             if let Some((g_str, e_str)) = body.split_once("=>") {
                 let g_trim = g_str.trim();
                 let e_trim = e_str.trim();
@@ -4107,6 +4234,7 @@ pub fn parse_declarative_spec(
     let mut actions: Vec<ActionDef> = Vec::new();
     let mut action_xry_set: HashSet<String> = HashSet::new();
     let mut transition_meta: HashMap<String, TransitionMeta> = HashMap::new();
+    let mut internal_tr_names: HashSet<String> = HashSet::new();
     let mut param_children_actions: HashMap<String, Vec<String>> = HashMap::new();
 
     for pe in parsed_tr_entries {
@@ -4129,22 +4257,31 @@ pub fn parse_declarative_spec(
                 }
                 actions.push(ActionDef {
                     xry_name: xname,
-                    label: pe.inst_name.clone(),
+                    label: pe.inst_label.clone(),
                     guard: BoolExpr::Const(false),
                     effect: BoolExpr::Const(true),
                     modified: Vec::new(),
                     is_stutter: false,
                 });
-                transition_meta.insert(
-                    pe.inst_name.clone(),
-                    TransitionMeta {
-                        name: pe.inst_name,
-                        roles: pe.tr_roles,
-                        raw_guard: pe.raw_guard,
-                        action_names: Vec::new(),
-                    },
-                );
+                let tm = TransitionMeta {
+                    name: pe.inst_name.clone(),
+                    roles: pe.tr_roles,
+                    raw_guard: pe.raw_guard,
+                    action_names: Vec::new(),
+                };
+                if pe.inst_label != pe.inst_name {
+                    internal_tr_names.insert(pe.inst_name.clone());
+                    transition_meta.insert(pe.inst_label.clone(), tm.clone());
+                }
+                transition_meta.insert(pe.inst_name.clone(), tm);
             } else {
+                if actions.len().saturating_add(elig_users.len()) > schema.limits.max_transitions {
+                    return Err(DeclError::limit(format!(
+                        "{} expanded actions exceeds `max_transitions`={}",
+                        actions.len().saturating_add(elig_users.len()),
+                        schema.limits.max_transitions
+                    )));
+                }
                 let mut act_list = Vec::new();
                 for uname in elig_users {
                     let xname = format!("act_{}_{}__{uname}", pe.inst_name.len(), pe.inst_name);
@@ -4179,6 +4316,7 @@ pub fn parse_declarative_spec(
                     action_names: act_list,
                 };
                 if pe.inst_label != pe.inst_name {
+                    internal_tr_names.insert(pe.inst_name.clone());
                     transition_meta.insert(pe.inst_label.clone(), tm.clone());
                 }
                 transition_meta.insert(pe.inst_name.clone(), tm);
@@ -4216,6 +4354,7 @@ pub fn parse_declarative_spec(
                 action_names: act_list,
             };
             if pe.inst_label != pe.inst_name {
+                internal_tr_names.insert(pe.inst_name.clone());
                 transition_meta.insert(pe.inst_label.clone(), tm.clone());
             }
             transition_meta.insert(pe.inst_name.clone(), tm);
@@ -4244,6 +4383,7 @@ pub fn parse_declarative_spec(
             action_names: vec![xname],
         };
         if pa.inst_label != pa.inst_name {
+            internal_tr_names.insert(pa.inst_name.clone());
             transition_meta.insert(pa.inst_label.clone(), tm.clone());
         }
         transition_meta.insert(pa.inst_name.clone(), tm);
@@ -4251,7 +4391,7 @@ pub fn parse_declarative_spec(
 
     for (pname, inst_names) in &param_tr_instances {
         let mut agg_acts = Vec::new();
-        for inst in inst_names {
+        for (inst, _) in inst_names {
             if let Some(tm) = transition_meta.get(inst) {
                 agg_acts.extend(tm.action_names.iter().cloned());
             }
@@ -4600,24 +4740,33 @@ pub fn parse_declarative_spec(
     if matches!(final_mode.as_str(), "ltl" | "ltl_complete") {
         let resolve_fair_actions = |arg: &str, fkw: &str, ln: Option<usize>, fn_opt: Option<&str>| -> Result<Option<Vec<String>>, DeclError> {
             if let Some((tn, un)) = arg.split_once('@') {
-                if !is_ident(tn) || !is_ident(un) {
+                let tn_valid = is_ident(tn)
+                    || (tn.ends_with(')')
+                        && tn
+                            .split_once('(')
+                            .map_or(false, |(head, inner)| is_ident(head) && !inner.trim().is_empty()));
+                if !tn_valid || !is_ident(un) {
                     return Err(spec_err(&format!("invalid `{fkw}` target {arg:?}"), ln, fn_opt));
                 }
                 if let Some(insts) = param_tr_instances.get(tn) {
-                    let samp = insts.first().map(|s| format!("{s}@{un}")).unwrap_or_default();
+                    let samp = insts.first().map(|(_, lbl)| format!("{lbl}@{un}")).unwrap_or_default();
                     return Err(spec_err(
                         &format!("cannot target parameterized transition {tn:?} with `@{un}` directly; target a concrete instance like `{samp}`"),
                         ln,
                         fn_opt,
                     ));
                 }
-                if !transition_meta.contains_key(tn) {
+                let Some(tm) = transition_meta.get(tn).filter(|_| !internal_tr_names.contains(tn)) else {
+                    let pub_cands = transition_meta
+                        .keys()
+                        .filter(|k| !internal_tr_names.contains(*k))
+                        .map(String::as_str);
                     return Err(spec_err(
-                        &format!("`{fkw}`: unknown transition {tn:?}{}", did_you_mean(tn, transition_meta.keys().map(String::as_str))),
+                        &format!("`{fkw}`: unknown transition {tn:?}{}", did_you_mean(tn, pub_cands)),
                         ln,
                         fn_opt,
                     ));
-                }
+                };
                 if !user_set.contains(un) {
                     return Err(spec_err(
                         &format!("`{fkw}`: unknown user {un:?}{}", did_you_mean(un, user_set.iter().map(String::as_str))),
@@ -4625,14 +4774,16 @@ pub fn parse_declarative_spec(
                         fn_opt,
                     ));
                 }
-                let xact = format!("act_{}_{}__{un}", tn.len(), tn);
+                let xact = format!("act_{}_{}__{un}", tm.name.len(), tm.name);
                 if action_xry_set.contains(&xact) {
                     return Ok(Some(vec![xact]));
                 }
                 return Ok(Some(Vec::new()));
             }
-            if let Some(tm) = transition_meta.get(arg) {
-                return Ok(Some(tm.action_names.clone()));
+            if !internal_tr_names.contains(arg) {
+                if let Some(tm) = transition_meta.get(arg) {
+                    return Ok(Some(tm.action_names.clone()));
+                }
             }
             if action_xry_set.contains(arg) {
                 return Ok(Some(vec![arg.to_string()]));
@@ -4701,8 +4852,12 @@ pub fn parse_declarative_spec(
                 fairs.push(FairItem::Expr(e));
             } else {
                 if is_ident(rest) && !RESERVED_BASE.contains(&rest.as_str()) {
+                    let pub_cands = transition_meta
+                        .keys()
+                        .filter(|k| !internal_tr_names.contains(*k))
+                        .map(String::as_str);
                     return Err(spec_err(
-                        &format!("`{fkw}`: unknown transition/action {rest:?}{}", did_you_mean(rest, transition_meta.keys().map(String::as_str))),
+                        &format!("`{fkw}`: unknown transition/action {rest:?}{}", did_you_mean(rest, pub_cands)),
                         Some(*ln),
                         fn_opt,
                     ));

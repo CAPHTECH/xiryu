@@ -709,6 +709,417 @@ forbid not cfg.tls and members.empty and not u[alice].active and perm[alice, doc
             combined = (res.stdout + res.stderr).lower()
             self.assertIn(expected_substr.lower(), combined, f"missing {expected_substr!r} in:\n{combined}")
 
+    def test_count_i64_extreme_bounds_no_wraparound(self) -> None:
+        # Regression for #64.1 (P0 soundness): count(...) > i64::MAX must not wrap k + 1 to i64::MIN.
+        spec_gt_max = """
+mode bmc
+steps 1
+map m : a | b -> bool = false
+forbid count(k in m: m[k]) > 9223372036854775807
+"""
+        rc, data = self._check_json(spec_gt_max)
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["status"], "VERIFIED")
+        self.assertEqual(data["assurance"], "declarative+tv+explore")
+
+        # Negated guard with reachable `bad` MUST report VIOLATION (not false VERIFIED!).
+        spec_bad_reachable = """
+mode bmc
+steps 1
+var bad
+init not bad
+map m : a | b -> bool = false
+action trigger: when not bad set bad
+forbid bad and not (count(k in m: m[k]) > 9223372036854775807)
+"""
+        rc, data = self._check_json(spec_bad_reachable)
+        self.assertEqual(rc, 1)
+        self.assertEqual(data["status"], "VIOLATION")
+        self.assertEqual(data["assurance"], "declarative+tv+explore")
+
+        # Extreme i64::MIN / flipped comparisons as well.
+        spec_extremes = """
+mode bmc
+steps 1
+map m : a | b -> bool = false
+forbid count(k in m: m[k]) < -9223372036854775808
+forbid not (count(k in m: m[k]) >= -9223372036854775808)
+forbid 9223372036854775807 < count(k in m: m[k])
+forbid -9223372036854775808 > count(k in m: m[k])
+"""
+        rc, data = self._check_json(spec_extremes)
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["status"], "VERIFIED")
+
+    def test_param_cartesian_and_nested_quantifier_dos_limits(self) -> None:
+        # Regression for #64.2 (P1 DoS/Overflow): huge Cartesian product / nested quantifiers fail immediately.
+        big_schema = """
+[domain]
+name = "maps_big_limit_schema"
+extends = "cluster"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction"]
+default_steps = 1
+
+[features]
+maps = true
+pools = true
+stutter = false
+
+[limits]
+max_steps = 4
+max_maps = 8
+max_map_cells = 256
+max_transitions = 128
+"""
+        big_schema_path = _write(self.tmp, "big_maps_schema.toml", big_schema)
+
+        dos_action = """
+mode bmc
+steps 1
+map m : 0..255 -> bool = false
+action boom(a in m, b in m, c in m): true => true
+forbid m[0]
+"""
+        sp_act = _write(self.tmp, "dos_action.dsl", dos_action)
+        res_act = _run_xiryu(["check", "--domain", str(big_schema_path), str(sp_act)])
+        self.assertEqual(res_act.returncode, 2, res_act.stdout + res_act.stderr)
+        self.assertIn("max_transitions", (res_act.stdout + res_act.stderr).lower())
+
+        wf_big_schema = """
+[domain]
+name = "wf_big_limit_schema"
+extends = "workflow"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[features]
+maps = true
+users = false
+roles = false
+
+[limits]
+max_steps = 4
+max_maps = 8
+max_map_cells = 256
+max_transitions = 128
+"""
+        wf_big_path = _write(self.tmp, "wf_big_schema.toml", wf_big_schema)
+        dos_tr = """
+mode bmc
+horizon 1
+states s0, s1
+initial s0
+map m : 0..255 -> bool = false
+transition boom(a in m, b in m, c in m): s0 -> s1
+forbid state == s1
+"""
+        sp_tr = _write(self.tmp, "dos_tr.dsl", dos_tr)
+        res_tr = _run_xiryu(["check", "--domain", str(wf_big_path), str(sp_tr)])
+        self.assertEqual(res_tr.returncode, 2, res_tr.stdout + res_tr.stderr)
+        self.assertIn("max_transitions", (res_tr.stdout + res_tr.stderr).lower())
+
+        dos_quant = """
+mode bmc
+steps 1
+map m : 0..255 -> bool = false
+forbid forall(a in m: forall(b in m: forall(c in m: m[a] or m[b] or m[c])))
+"""
+        sp_quant = _write(self.tmp, "dos_quant.dsl", dos_quant)
+        res_quant = _run_xiryu(["check", "--domain", str(big_schema_path), str(sp_quant)])
+        self.assertEqual(res_quant.returncode, 2, res_quant.stdout + res_quant.stderr)
+        self.assertIn("key combinations", (res_quant.stdout + res_quant.stderr).lower())
+
+        # Deep nesting (> 16) over a 1-key map must also fail immediately with LIMIT ERROR.
+        nested = "m[0]"
+        for i in range(17):
+            nested = f"forall(v{i} in m: {nested})"
+        dos_depth = f"mode bmc\nsteps 1\nmap m : 0..0 -> bool = false\nforbid {nested}\n"
+        sp_depth = _write(self.tmp, "dos_depth.dsl", dos_depth)
+        res_depth = _run_xiryu(["check", "--domain", str(big_schema_path), str(sp_depth)])
+        self.assertEqual(res_depth.returncode, 2, res_depth.stdout + res_depth.stderr)
+        self.assertIn("16 deep", (res_depth.stdout + res_depth.stderr).lower())
+
+    def test_multiline_map_key_domain_and_record_body_scanners(self) -> None:
+        # Regression for #64.3 (P1): multi-line `{ ... } -> { ... }` map must not close on first `}`
+        # in decl_meta.rs, annotations.rs, or annotation_reader.py (including comment braces).
+        spec_text = """
+mode bmc
+steps 1
+#: user map
+map u : {
+    alice, bob # } comment brace must be ignored
+} -> {
+    forbid : bool = false
+    ok : bool = true
+}
+action flip(k in u): when not u[k].ok set u[k].forbid
+#: real forbid
+forbid u[alice].forbid
+"""
+        sp = _write(self.tmp, "multiline_map.dsl", spec_text)
+        res_chk = _run_xiryu(["check", "--domain", str(self.schema_path), "--json", str(sp)])
+        self.assertEqual(res_chk.returncode, 0, res_chk.stdout + res_chk.stderr)
+        payload = json.loads(res_chk.stdout)["results"][0]
+        self.assertEqual(payload["status"], "VERIFIED")
+
+        # `xiryu meta --check-properties --traceability` must see only the real `forbid` (F1),
+        # NOT `forbid : bool = false`!
+        res_meta = _run_xiryu(
+            ["meta", "--domain", str(self.schema_path), "--check-properties", "--traceability", str(sp)]
+        )
+        self.assertEqual(res_meta.returncode, 0, res_meta.stdout + res_meta.stderr)
+        self.assertNotIn("forbid : bool = false", res_meta.stdout)
+        self.assertNotIn("F2", res_meta.stdout)
+        self.assertIn("F1 (forbid: forbid u[alice].forbid)", res_meta.stdout)
+
+        # Also verify Rust `annotations.rs` attaches `"real forbid"` to F1 (index 0) on violation in `--json`!
+        viol_ann_text = """
+mode bmc
+steps 1
+#: user map
+map u : {
+    alice, bob # } comment brace must be ignored
+} -> {
+    forbid : bool = false
+    ok : bool = true
+}
+action flip(k in u): when u[k].ok set u[k].forbid
+#: real forbid
+forbid u[alice].forbid
+"""
+        sp_va = _write(self.tmp, "multiline_map_viol.dsl", viol_ann_text)
+        res_va = _run_xiryu(["check", "--domain", str(self.schema_path), "--json", str(sp_va)])
+        self.assertEqual(res_va.returncode, 1, res_va.stdout + res_va.stderr)
+        va_payload = json.loads(res_va.stdout)["results"][0]
+        self.assertEqual(va_payload["status"], "VIOLATION")
+
+        # Python annotation reader must map the real forbid to index 0 and `u` to container.
+        schema_obj = ds.load_declarative_schema(self.schema_path)
+        py_ann = ar.read_dsl_annotations(spec_text, schema_obj, base_dir=self.tmp, source_name="multiline_map.dsl")
+        self.assertIn("u", py_ann.by_var)
+        self.assertEqual(py_ann.by_var["u"].doc_label, "user map")
+        self.assertIn(("forbid", 0), py_ann.by_property)
+        self.assertNotIn(("forbid", 1), py_ann.by_property)
+        self.assertEqual(py_ann.by_property[("forbid", 0)].doc_label, "real forbid")
+
+        # `#:` inside the record body after `} -> {` MUST be rejected in both Rust (`annotations.rs`
+        # via `xiryu judgment`) and Python (`annotation_reader.py`).
+        bad_ann_text = """
+mode bmc
+steps 1
+map u : {
+    alice, bob
+} -> {
+    #: illegal inside record body
+    forbid : bool = false
+    ok : bool = true
+}
+forbid u[alice].forbid
+"""
+        sp_bad = _write(self.tmp, "bad_multiline_ann.dsl", bad_ann_text)
+        j_store = self.tmp / "judgments.json"
+        res_dec = _run_xiryu(
+            [
+                "judgment",
+                "--store",
+                str(j_store),
+                "--decide",
+                "j1",
+                "--create",
+                "--outcome",
+                "forbidden",
+                "--expr",
+                "u[alice].forbid",
+                "--decided-by",
+                "alice",
+                "--rationale",
+                "regression test",
+            ]
+        )
+        self.assertEqual(res_dec.returncode, 0, res_dec.stdout + res_dec.stderr)
+        res_good_j = _run_xiryu(
+            ["judgment", "--domain", str(self.schema_path), "--store", str(j_store), str(sp)]
+        )
+        self.assertEqual(res_good_j.returncode, 0, res_good_j.stdout + res_good_j.stderr)
+        res_bad = _run_xiryu(
+            ["judgment", "--domain", str(self.schema_path), "--store", str(j_store), str(sp_bad)]
+        )
+        self.assertEqual(res_bad.returncode, 2, res_bad.stdout + res_bad.stderr)
+        self.assertIn("not allowed inside", (res_bad.stdout + res_bad.stderr).lower())
+        with self.assertRaises(ar.AnnotationError):
+            ar.read_dsl_annotations(bad_ann_text, schema_obj, base_dir=self.tmp, source_name="bad_multiline_ann.dsl")
+
+    def test_next_paren_whole_map_equality(self) -> None:
+        # Regression for #64.5 (P2): `next(m1) == m2` and `next(m1) != m2` must parse like `next.m1 == m2`.
+        spec_eq = """
+mode induction
+steps 1
+map m1 : a | b -> bool = false
+map m2 : a | b -> bool = false
+action sync: true => next(m1) == m2
+forbid m1 != m2
+"""
+        rc, data = self._check_json(spec_eq)
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["status"], "VERIFIED")
+        self.assertEqual(data["assurance"], "declarative+tv+explore")
+
+        spec_neq = """
+mode bmc
+steps 1
+map m1 : a | b -> bool = false
+map m2 : a | b -> bool = false
+action diverge: true => next(m1) != m2
+forbid m1 != m2
+"""
+        rc, data = self._check_json(spec_neq)
+        self.assertEqual(rc, 1)
+        self.assertEqual(data["status"], "VIOLATION")
+        self.assertEqual(data["assurance"], "declarative+tv+explore")
+
+    def test_i64_min_keys_and_constants(self) -> None:
+        # Regression for #64.6 (P2): `-9223372036854775808` (i64::MIN) keys and int constants.
+        spec_viol = """
+mode bmc
+steps 1
+map m : -9223372036854775808..-9223372036854775807 -> bool = false
+int x -9223372036854775808..-9223372036854775807
+init x == -9223372036854775808
+action flip: when not m[-9223372036854775808] and x == -9223372036854775808 set m[-9223372036854775808]
+forbid m[-9223372036854775808]
+"""
+        rc, data = self._check_json(spec_viol)
+        self.assertEqual(rc, 1)
+        self.assertEqual(data["status"], "VIOLATION")
+        self.assertEqual(data["assurance"], "declarative+tv+explore")
+
+        spec_safe = """
+mode bmc
+steps 1
+map m : -9223372036854775808..-9223372036854775807 -> bool = false
+action flip: when not m[-9223372036854775808] set m[-9223372036854775808]
+forbid m[-9223372036854775807]
+"""
+        rc, data = self._check_json(spec_safe)
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["status"], "VERIFIED")
+        self.assertEqual(data["assurance"], "declarative+tv+explore")
+
+    def test_type_decl_rejects_cycles_unknown_reserved_and_collisions(self) -> None:
+        # Regression for #64.7 (P2): type decl validation.
+        bad_cases = [
+            ("cannot reference itself", "mode bmc\nsteps 1\ntype A = A\nvar x\nforbid x\n"),
+            ("unknown type", "mode bmc\nsteps 1\ntype A = Missing\nvar x\nforbid x\n"),
+            ("reserved", "mode bmc\nsteps 1\ntype bool = a | b\nvar x\nforbid x\n"),
+            ("reserved", "mode bmc\nsteps 1\ntype map = a | b\nvar x\nforbid x\n"),
+            ("collides", "mode bmc\nsteps 1\ntype foo = a | b\nvar foo\nforbid foo\n"),
+        ]
+        for expected_substr, spec in bad_cases:
+            sp = _write(self.tmp, "bad_type.dsl", spec)
+            res = _run_xiryu(["check", "--domain", str(self.schema_path), str(sp)])
+            self.assertEqual(res.returncode, 2, f"expected exit 2 for:\n{spec}\ngot:\n{res.stdout}\n{res.stderr}")
+            self.assertIn(expected_substr, (res.stdout + res.stderr).lower())
+
+        # Positive check: wrapped single-key domain `{only}` and valid alias `type B = A`.
+        good_spec = """
+mode induction
+steps 1
+type Only = {only}
+type Alias = Only
+map m : Alias -> bool = false
+forbid m[only]
+"""
+        rc, data = self._check_json(good_spec)
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["status"], "VERIFIED")
+
+    def test_param_transition_at_user_fairness_and_no_internal_name_leaks(self) -> None:
+        # Regression for #64.8 (P2): `weak_fair go(a)@bob`, no `go__k0` / `__st_0__f0` / `__mp_0__k0` / `mp_0_k0` leaks.
+        wf_schema = """
+[domain]
+name = "wf_fair_maps"
+extends = "workflow"
+default_mode = "ltl_complete"
+allowed_modes = ["bmc", "ltl", "ltl_complete"]
+default_steps = 4
+
+[features]
+maps = true
+users = true
+roles = true
+stutter = true
+"""
+        wf_path = _write(self.tmp, "wf_fair_maps.toml", wf_schema)
+        spec_fair_ok = """
+mode ltl_complete
+horizon 4
+states s0, s1
+initial s0
+roles r1
+user bob: r1
+map m : a | b -> bool = false
+transition go(k in m) : s0 -> s1 by r1 set m[k]
+weak_fair go(a)@bob
+eventually state == s1
+"""
+        rc, data = self._check_json(spec_fair_ok, schema_path=wf_path)
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["status"], "VERIFIED")
+        self.assertEqual(data["assurance"], "declarative+tv+explore")
+
+        # `weak_fair go@bob` must suggest `go(a)@bob` and NEVER leak `go__k0@bob`.
+        spec_fair_err = """
+mode ltl_complete
+horizon 4
+states s0, s1
+initial s0
+roles r1
+user bob: r1
+map m : a | b -> bool = false
+transition go(k in m) : s0 -> s1 by r1 set m[k]
+weak_fair go@bob
+eventually state == s1
+"""
+        sp_fe = _write(self.tmp, "fair_err.dsl", spec_fair_err)
+        res_fe = _run_xiryu(["check", "--domain", str(wf_path), str(sp_fe)])
+        self.assertEqual(res_fe.returncode, 2, res_fe.stdout + res_fe.stderr)
+        combined_fe = res_fe.stdout + res_fe.stderr
+        self.assertIn("go(a)@bob", combined_fe)
+        self.assertNotIn("go__k0", combined_fe)
+
+        # DSFL error messages must print public display names, never `__st_0__f0`, `__mp_0__k0`, `mp_0_k0`.
+        leak_cases = [
+            (
+                "cfg.tls",
+                "__st_",
+                "mode bmc\nsteps 1\nstruct cfg {\n    tls: bool = true\n}\naction flip: true => next.cfg.tls == false\nforbid cfg.tls\n",
+            ),
+            (
+                "s[k]",
+                "mp_0_",
+                "mode bmc\nsteps 1\nset s of (k, m)\naction bad: insert s k do next.s[k]\nforbid s.has(k)\n",
+            ),
+            (
+                "s[k]",
+                "__mp_",
+                "mode bmc\nsteps 1\nset s of (k, m)\naction bad: insert s k havoc s[k]\nforbid s.has(k)\n",
+            ),
+            (
+                "cfg.tls",
+                "__st_",
+                "mode bmc\nsteps 1\nstruct cfg {\n    tls: bool = true\n}\nforbid 1 + cfg.tls == 2\n",
+            ),
+        ]
+        for expected_pub, forbidden_priv, bad_spec in leak_cases:
+            sp_l = _write(self.tmp, "leak_case.dsl", bad_spec)
+            res_l = _run_xiryu(["check", "--domain", str(self.schema_path), str(sp_l)])
+            self.assertEqual(res_l.returncode, 2, f"expected exit 2 for:\n{bad_spec}\ngot:\n{res_l.stdout}\n{res_l.stderr}")
+            combined_l = res_l.stdout + res_l.stderr
+            self.assertIn(expected_pub, combined_l)
+            self.assertNotIn(forbidden_priv, combined_l)
+
 
 if __name__ == "__main__":
     unittest.main()
