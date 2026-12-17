@@ -10,6 +10,8 @@ enum Model {
     AlwaysLag,
     #[cfg(test)]
     OrderDependent,
+    #[cfg(test)]
+    FirstActivationOnly,
 }
 
 #[derive(Default)]
@@ -51,6 +53,8 @@ impl Progress {
             }
             #[cfg(test)]
             Model::OrderDependent => self.active,
+            #[cfg(test)]
+            Model::FirstActivationOnly => self.active & !(activate & activate.wrapping_sub(1)),
         };
         Some((versions, system.available(versions)))
     }
@@ -110,9 +114,23 @@ fn replay(case: Case, model: Model) -> Outcome {
             "{} tick {tick}: unexpected completion or activation state",
             case.0
         );
-        let Some((_, predicted)) = predicted else {
+        let Some((versions, predicted)) = predicted else {
             return first.unwrap_or(Outcome::Outside(tick));
         };
+        let (completed, active) = expected.unwrap();
+        let expected_versions = match model {
+            Model::OnCompletion => completed,
+            Model::OnActivation => active,
+            #[cfg(test)]
+            Model::AlwaysLag => completed,
+            #[cfg(test)]
+            Model::OrderDependent | Model::FirstActivationOnly => active,
+        };
+        assert_eq!(
+            versions, expected_versions,
+            "{} tick {tick}: unexpected prediction versions for {model:?}",
+            case.0
+        );
         if first.is_none() {
             first = match observed {
                 None => Some(Outcome::Missing(tick)),
@@ -206,6 +224,16 @@ mod tests {
         replay(
             ("atomic", &[((3, 1), Some((3, 3)), Some(true))]),
             Model::OnActivation,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "atomic tick 1: unexpected prediction versions")]
+    fn correct_progress_and_availability_cannot_hide_wrong_prediction_versions() {
+        // Both masks reach 3, but using only the API update (1) also predicts up.
+        replay(
+            ("atomic", &[((3, 3), Some((3, 3)), Some(true))]),
+            Model::FirstActivationOnly,
         );
     }
 

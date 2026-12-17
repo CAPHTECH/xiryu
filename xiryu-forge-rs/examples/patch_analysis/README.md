@@ -154,9 +154,12 @@ cannot be distinguished from delayed activation.
 
 Both versions consume the same input. V1 (`OnCompletion`) uses completed
 devices for compatibility. V2 (`OnActivation`) uses activated devices.
-The probe supplies only the comparison label. Each trace counts once at its
-first disagreement or gap. A miss predicts up during downtime, a false alarm
-predicts down during uptime. A missing probe or an unsupported operation
+At each supported tick, replay compares the versions used for prediction
+with the corresponding expected mask, even when both versions predict the
+same availability. The probe supplies only the comparison label.
+Each trace counts once at its first disagreement or gap. A miss predicts
+up during downtime. A false alarm predicts down during uptime.
+A missing probe or an unsupported operation
 makes the trace inconclusive. A match requires agreement through recovery
 when recovery is recorded.
 
