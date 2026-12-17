@@ -828,12 +828,29 @@ def _decode_spec_ir(data: dict[str, Any]) -> bc.Spec:
 
     actions = tuple(bc.Action(name, node(g), node(e), tuple(frame), line, file)
                     for name, g, e, frame, line, file in data["actions"])
-    maps = tuple(bc.MapInfo(name, index, is_set, key_kind, tuple(keys), kind, tuple(values), tuple(cells), line, file)
-                 for name, index, is_set, key_kind, keys, kind, values, cells, line, file in data["maps"])
+
+    def _decode_map(row):
+        name, index, is_set, key_kind, keys, kind, values, cells, line, file, *rest = row
+        norm_keys = tuple(tuple(k) if isinstance(k, list) else k for k in keys)
+        domains = tuple((ak, tuple(aks)) for ak, aks in rest[0]) if rest else ((key_kind, norm_keys),)
+        return bc.MapInfo(name, index, is_set, key_kind, norm_keys, kind, tuple(values), tuple(cells),
+                          line, file, domains)
+
+    def _decode_origin(row):
+        template, key, line, file, param = row
+        return (
+            template,
+            tuple(key) if isinstance(key, list) else key,
+            line,
+            file,
+            tuple(param) if isinstance(param, list) else param,
+        )
+
+    maps = tuple(_decode_map(row) for row in data["maps"])
     return bc.Spec(
         mode=data["mode"], steps=data["steps"], decls=decls, atoms=atoms, actions=actions, maps=maps,
         public_names=data["public_names"],
-        action_origins={k: tuple(v) for k, v in data["action_origins"].items()},
+        action_origins={k: _decode_origin(v) for k, v in data["action_origins"].items()},
         init_origins=[None if x is None else tuple(x) for x in data["init_origins"]],
         inits=[node(i) for i in data["inits"]],
         rules=[node(i) for i in data["rules"]],

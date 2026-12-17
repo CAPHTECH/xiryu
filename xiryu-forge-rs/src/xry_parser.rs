@@ -328,24 +328,29 @@ fn tokenize_expr(expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
                             Some(loc),
                         ));
                     }
-                    // Map cell `m[k]` / `next.m[k]` (Issue #119): one token `m[k]`, spaces inside
-                    // the brackets dropped. The key is resolved by `resolve_map_tokens`.
+                    // Map cell `m[k]` / `m[k1,k2]` / `next.m[k1,k2]` (Issue #119): one token with
+                    // spaces inside the brackets dropped around keys and commas. Resolved by
+                    // `resolve_map_tokens`.
                     let close = expr[i..].find(']').map(|k| i + k);
-                    let key = close.map_or("", |c| crate::py_text::py_strip(&expr[i + 1..c]));
-                    if close.is_none() || !is_map_key_token(key) {
+                    let parsed_keys: Option<Vec<&str>> = close.and_then(|c| {
+                        let inner = &expr[i + 1..c];
+                        let parts: Vec<&str> = inner.split(',').map(crate::py_text::py_strip).collect();
+                        (!parts.is_empty() && parts.iter().all(|k| is_map_key_token(k))).then_some(parts)
+                    });
+                    let Some(keys) = parsed_keys else {
                         let shown = match close {
                             Some(c) => &expr[start..=c],
                             None => &expr[start..],
                         };
                         return Err(spec_err(
                             format!(
-                                "Invalid map key in {}: write `m[k]` with one constant key or the action's parameter",
+                                "Invalid map key in {}: write `m[k]` (or `m[k1,k2]`) with constant keys or bound parameters",
                                 py_repr(shown)
                             ),
                             Some(loc),
                         ));
-                    }
-                    let tok = format!("{}[{key}]", &expr[start..i]);
+                    };
+                    let tok = format!("{}[{}]", &expr[start..i], keys.join(","));
                     i = close.unwrap() + 1;
                     if let Some(nc) = expr[i..].chars().next() {
                         if is_name_char(nc) || nc == '[' {
@@ -415,20 +420,21 @@ impl<'a> Maps<'a> {
     }
 }
 
-/// The parameter of the indexed-action instance being parsed: `(param, map, key index)`.
-type Binding<'a> = Option<(&'a str, &'a MapInfo, usize)>;
-/// The bound keys in scope: the action parameter and the enclosing quantifiers' variables.
+/// The parameters of the indexed-action instance being parsed: `(param, map, key index)`.
+type ActionBindings<'a> = &'a [(&'a str, &'a MapInfo, usize)];
+/// The bound keys in scope: the action parameters and the enclosing quantifiers' variables.
 type Bound<'a> = Vec<(String, &'a MapInfo, usize)>;
 
-fn bound_of<'a>(binding: Binding<'a>) -> Bound<'a> {
-    binding.map(|(p, mi, j)| vec![(p.to_string(), mi, j)]).unwrap_or_default()
+fn bound_of<'a>(bindings: ActionBindings<'a>) -> Bound<'a> {
+    bindings.iter().map(|&(p, mi, j)| (p.to_string(), mi, j)).collect()
 }
 
-/// Index of the cell of `mi` named by the key text `key` (a constant, or the bound parameter).
-/// `names` is `(declared variables, maps)` for the label-key ambiguity check; `None` skips it
-/// (`set` defaults, like `_resolve_map_key(..., {}, {}, {}, ...)`).
-fn resolve_map_key(
+/// Index of a key on axis `axis` of `mi`, named by the key text `key` (a constant or a bound
+/// parameter/variable). `names` is `(declared variables, maps)` for the label-key ambiguity check;
+/// `None` skips it (`set` defaults and `fair a(k)` instance names).
+fn resolve_axis_key(
     mi: &MapInfo,
+    axis: usize,
     key: &str,
     bindings: &[(String, &MapInfo, usize)],
     names: Option<(&HashMap<String, usize>, Maps<'_>)>,
@@ -436,25 +442,24 @@ fn resolve_map_key(
     loc: Loc<'_>,
     what: &str,
 ) -> Result<usize, String> {
+    let dom = &mi.key_domains[axis];
     if let Some((_, bmi, idx)) = bindings.iter().find(|(p, _, _)| p == key) {
         let (bmi, idx) = (*bmi, *idx);
-        {
-            if bmi.keys != mi.keys {
-                return Err(spec_err(
-                    format!(
-                        "{what} {} ranges over the keys of map {}; map {} has different keys, so {} is not allowed",
-                        py_repr(key),
-                        py_repr(&bmi.name),
-                        py_repr(&mi.name),
-                        py_repr(shown)
-                    ),
-                    Some(loc),
-                ));
-            }
-            return Ok(idx);
+        if &bmi.key_domains[0] != dom {
+            return Err(spec_err(
+                format!(
+                    "{what} {} ranges over the keys of map {}; map {} has different keys, so {} is not allowed",
+                    py_repr(key),
+                    py_repr(&bmi.name),
+                    py_repr(&mi.name),
+                    py_repr(shown)
+                ),
+                Some(loc),
+            ));
         }
+        return Ok(idx);
     }
-    if mi.int_keys() {
+    if mi.axis_int_keys(axis) {
         if !is_signed_digits(key) {
             return Err(spec_err(
                 format!(
@@ -466,7 +471,7 @@ fn resolve_map_key(
                 Some(loc),
             ));
         }
-        let (MapKey::Int(lo), MapKey::Int(hi)) = (&mi.keys[0], &mi.keys[mi.keys.len() - 1]) else {
+        let (MapKey::Int(lo), MapKey::Int(hi)) = (&dom[0], &dom[dom.len() - 1]) else {
             unreachable!("int map with label keys")
         };
         // `_norm_int`: no parse of unbounded text; more than 19 digits never fits in an i64.
@@ -497,8 +502,7 @@ fn resolve_map_key(
             ));
         }
     }
-    mi.keys
-        .iter()
+    dom.iter()
         .position(|k| matches!(k, MapKey::Label(l) if l == key))
         .ok_or_else(|| {
             spec_err(
@@ -513,9 +517,9 @@ fn resolve_map_key(
         })
 }
 
-/// Replace each `m[k]` / `next.m[k]` token by the internal cell name (`_resolve_map_tokens`).
-/// Quantifier bodies are kept as written (the parser resolves them once per key); `qvars` are the
-/// enclosing quantifiers' bound variables (name, keyword), which may only appear as a map key.
+/// Replace each `m[k]` / `m[k1,k2]` / `next.m[...]` token by the internal cell name.
+/// Quantifier bodies are kept as written (the parser resolves them once per key); bare bound
+/// variables stay as tokens so `ExprParser` can handle `u == v` / `u != v` and reject other uses.
 fn resolve_map_tokens(
     tokens: Vec<String>,
     decl_by_name: &HashMap<String, usize>,
@@ -534,24 +538,12 @@ fn resolve_map_tokens(
         }
         let tok = tokens[i].clone();
         i += 1;
-        if !qvars.is_empty() {
-            let bare = tok.strip_prefix("next.").unwrap_or(&tok);
-            if let Some((_, kw)) = qvars.iter().find(|(v, _)| v == bare) {
-                return Err(spec_err(
-                    format!(
-                        "Bound variable {} of `{kw}` can only be used as a map key (`m[{bare}]`); using it as a value or comparing bound variables is not supported yet",
-                        py_repr(bare)
-                    ),
-                    Some(loc),
-                ));
-            }
-        }
         if !tok.ends_with(']') || !tok.contains('[') {
             out.push(tok);
             continue;
         }
         let prefix = if tok.starts_with("next.") { "next." } else { "" };
-        let (name, key) = tok[prefix.len()..tok.len() - 1].split_once('[').unwrap();
+        let (name, keys_str) = tok[prefix.len()..tok.len() - 1].split_once('[').unwrap();
         let Some(mi) = maps.get(name) else {
             if decl_by_name.contains_key(name) {
                 return Err(spec_err(
@@ -564,9 +556,27 @@ fn resolve_map_tokens(
                 Some(loc),
             ));
         };
-        let what = if qvars.iter().any(|(v, _)| v == key) { "Bound variable" } else { "Parameter" };
-        let idx = resolve_map_key(mi, key, bindings, Some((decl_by_name, maps)), &tok, loc, what)?;
-        out.push(format!("{prefix}{}", mi.cells[idx]));
+        let key_parts: Vec<&str> = keys_str.split(',').collect();
+        if key_parts.len() != mi.arity() {
+            return Err(spec_err(
+                format!(
+                    "Map {} expects {} key(s), got {} in {}",
+                    py_repr(name),
+                    mi.arity(),
+                    key_parts.len(),
+                    py_repr(&tok)
+                ),
+                Some(loc),
+            ));
+        }
+        let mut indices = Vec::with_capacity(mi.arity());
+        for (axis, key) in key_parts.iter().enumerate() {
+            let what = if qvars.iter().any(|(v, _)| v == key) { "Bound variable" } else { "Parameter" };
+            let idx = resolve_axis_key(mi, axis, key, bindings, Some((decl_by_name, maps)), &tok, loc, what)?;
+            indices.push(idx);
+        }
+        let flat = mi.cell_index(&indices);
+        out.push(format!("{prefix}{}", mi.cells[flat]));
     }
     Ok(out)
 }
@@ -1156,6 +1166,139 @@ impl<'a> ExprParser<'a> {
         Ok(())
     }
 
+    fn find_bound(&self, name: &str) -> Option<(&'a MapInfo, usize)> {
+        self.bindings.iter().find(|(p, _, _)| p == name).map(|(_, mi, idx)| (*mi, *idx))
+    }
+
+    fn bound_err(&self, bare: &str) -> String {
+        if let Some((_, kw)) = self.qvars.iter().find(|(v, _)| v == bare) {
+            spec_err(
+                format!(
+                    "Bound variable {} of `{kw}` can only be used as a map key (`m[{bare}]`) or compared with `==` / `!=` against another bound variable",
+                    py_repr(bare)
+                ),
+                Some(self.loc),
+            )
+        } else {
+            spec_err(
+                format!(
+                    "Parameter {} can only be used as a map key (`m[{bare}]`) or compared with `==` / `!=` against another bound variable",
+                    py_repr(bare)
+                ),
+                Some(self.loc),
+            )
+        }
+    }
+
+    /// Lower `m == n` / `m != n` (including `next.m` / `next.n`) into a per-cell conjunction
+    /// (negated for `!=`). Both maps must have identical key domains and value domains.
+    fn parse_whole_map_cmp(
+        &mut self,
+        is_next: bool,
+        lmap: &'a MapInfo,
+        op: &str,
+        rhs_is_next: bool,
+        rmap: &'a MapInfo,
+        orig: &str,
+    ) -> Result<RawBool, String> {
+        if lmap.key_domains != rmap.key_domains {
+            return Err(spec_err(
+                format!(
+                    "Cannot compare map {} with map {}: key domains do not match in {}",
+                    py_repr(&lmap.name),
+                    py_repr(&rmap.name),
+                    py_repr(orig)
+                ),
+                Some(self.loc),
+            ));
+        }
+        if lmap.value_kind != rmap.value_kind || lmap.values != rmap.values {
+            return Err(spec_err(
+                format!(
+                    "Cannot compare map {} with map {}: value domains do not match in {}",
+                    py_repr(&lmap.name),
+                    py_repr(&rmap.name),
+                    py_repr(orig)
+                ),
+                Some(self.loc),
+            ));
+        }
+        if is_next {
+            for c in &lmap.cells {
+                self.next_vars.insert(c.clone());
+            }
+        }
+        if rhs_is_next {
+            for c in &rmap.cells {
+                self.next_vars.insert(c.clone());
+            }
+        }
+        let mut cell_eqs = Vec::with_capacity(lmap.cells.len());
+        for (lc, rc) in lmap.cells.iter().zip(&rmap.cells) {
+            let ldecl = &self.decls[self.decl_by_name[lc]];
+            let rdecl = &self.decls[self.decl_by_name[rc]];
+            let eq = match ldecl.kind {
+                DeclKind::Bool => {
+                    self.charge(3)?;
+                    RawBool::Iff {
+                        lhs: Box::new(RawBool::Ast(BoolAst::Lit {
+                            positive: true,
+                            is_next,
+                            atom_idx: ldecl.atom_slots[0],
+                        })),
+                        rhs: Box::new(RawBool::Ast(BoolAst::Lit {
+                            positive: true,
+                            is_next: rhs_is_next,
+                            atom_idx: rdecl.atom_slots[0],
+                        })),
+                        negated: false,
+                    }
+                }
+                DeclKind::Enum | DeclKind::Int => {
+                    let k = ldecl.atom_slots.len() as u64;
+                    self.charge(3 * k + u64::from(k > 1))?;
+                    let imps: Vec<RawBool> = ldecl
+                        .atom_slots
+                        .iter()
+                        .zip(&rdecl.atom_slots)
+                        .map(|(&s1, &s2)| {
+                            RawBool::Imp(
+                                Box::new(RawBool::Ast(BoolAst::Lit {
+                                    positive: true,
+                                    is_next,
+                                    atom_idx: s1,
+                                })),
+                                Box::new(RawBool::Ast(BoolAst::Lit {
+                                    positive: true,
+                                    is_next: rhs_is_next,
+                                    atom_idx: s2,
+                                })),
+                            )
+                        })
+                        .collect();
+                    if imps.len() == 1 {
+                        imps.into_iter().next().unwrap()
+                    } else {
+                        RawBool::And(imps)
+                    }
+                }
+            };
+            cell_eqs.push(eq);
+        }
+        let eq_ast = if cell_eqs.len() == 1 {
+            cell_eqs.into_iter().next().unwrap()
+        } else {
+            self.charge(1)?;
+            RawBool::And(cell_eqs)
+        };
+        if op == "==" {
+            Ok(eq_ast)
+        } else {
+            self.charge(1)?;
+            Ok(RawBool::Not(Box::new(eq_ast)))
+        }
+    }
+
     fn peek(&self) -> Option<&str> {
         self.tokens.get(self.pos).map(String::as_str)
     }
@@ -1436,6 +1579,9 @@ impl<'a> ExprParser<'a> {
             ));
         }
         let Some(&di) = self.decl_by_name.get(&name) else {
+            if self.find_bound(&name).is_some() {
+                return Err(self.bound_err(&name));
+            }
             self.reject_bare_map(&name, &tok)?;
             return Err(spec_err(
                 format!("Undeclared variable '{}' in '{}'", name, tok),
@@ -1618,6 +1764,10 @@ impl<'a> ExprParser<'a> {
         let mut names = Vec::new();
         loop {
             let name_tok = self.take(None)?;
+            let bare_check = name_tok.strip_prefix("next.").unwrap_or(&name_tok);
+            if self.find_bound(bare_check).is_some() {
+                return Err(self.bound_err(bare_check));
+            }
             if name_tok.starts_with("next.") {
                 return Err(spec_err(
                     format!("Write variable name without `next.` inside `{fn_name}(...)`: {}", py_repr(&name_tok)),
@@ -1753,11 +1903,21 @@ impl<'a> ExprParser<'a> {
                 Some(self.loc),
             ));
         };
+        if mi.arity() != 1 {
+            return Err(spec_err(
+                format!(
+                    "`{shown}` ranges over multi-argument map {} ({} key domains); quantify over a 1-key map or set for each axis",
+                    py_repr(&mname),
+                    mi.arity()
+                ),
+                Some(self.loc),
+            ));
+        }
         let clash = if is_reserved(&var) {
             Some("a reserved word".to_string())
         } else if self.decl_by_name.contains_key(&var) || self.maps.contains(&var) {
             Some("a declared variable or map".to_string())
-        } else if mi.keys.iter().any(|k| matches!(k, MapKey::Label(l) if *l == var)) {
+        } else if mi.single_keys().iter().any(|k| matches!(k, MapKey::Label(l) if *l == var)) {
             Some(format!("a key of map {}", py_repr(&mname)))
         } else if self
             .decls
@@ -1798,7 +1958,8 @@ impl<'a> ExprParser<'a> {
                 Some(self.loc),
             ));
         }
-        let product = self.quant_product.saturating_mul(mi.keys.len());
+        let n_keys = mi.single_keys().len();
+        let product = self.quant_product.saturating_mul(n_keys);
         if product > MAX_QUANT_PRODUCT {
             return Err(spec_err(
                 format!("Nested quantifiers range over more than {MAX_QUANT_PRODUCT} key combinations (at `{shown}`)"),
@@ -1841,10 +2002,10 @@ impl<'a> ExprParser<'a> {
         }
         let mut qvars = self.qvars.clone();
         qvars.push((var.clone(), kw));
-        let mut bodies: Vec<RawBool> = Vec::with_capacity(mi.keys.len());
-        let mut sizes: Vec<i128> = Vec::with_capacity(mi.keys.len());
-        let mut works: Vec<i128> = Vec::with_capacity(mi.keys.len());
-        for j in 0..mi.keys.len() {
+        let mut bodies: Vec<RawBool> = Vec::with_capacity(n_keys);
+        let mut sizes: Vec<i128> = Vec::with_capacity(n_keys);
+        let mut works: Vec<i128> = Vec::with_capacity(n_keys);
+        for j in 0..n_keys {
             let mut bindings = self.bindings.clone();
             bindings.push((var.clone(), mi, j));
             let toks = resolve_map_tokens(body.clone(), self.decl_by_name, self.maps, &bindings, &qvars, self.loc)?;
@@ -2066,7 +2227,57 @@ impl<'a> ExprParser<'a> {
                 Some(self.loc),
             ));
         }
-        let (is_next, name) = self.split_var_tok(&tok)?;
+        let (is_next, name) = if let Some(bare) = tok.strip_prefix("next.") {
+            if self.find_bound(bare).is_some() {
+                return Err(self.bound_err(bare));
+            }
+            self.split_var_tok(&tok)?
+        } else {
+            self.split_var_tok(&tok)?
+        };
+        if let Some((mi_l, idx_l)) = self.find_bound(&name) {
+            if is_next {
+                return Err(self.bound_err(&name));
+            }
+            if matches!(self.peek(), Some("==") | Some("!=")) {
+                let op = self.take(None)?;
+                let Some(nxt) = self.peek().map(str::to_string) else {
+                    return Err(spec_err(
+                        format!("Expected value after `{tok}{op}`"),
+                        Some(self.loc),
+                    ));
+                };
+                if nxt == "-" || is_non_value_tok(&nxt) {
+                    return Err(self.bound_err(&name));
+                }
+                let rhs_tok = self.take(None)?;
+                if let Some(bare) = rhs_tok.strip_prefix("next.") {
+                    if self.find_bound(bare).is_some() {
+                        return Err(self.bound_err(bare));
+                    }
+                    return Err(self.bound_err(&name));
+                }
+                let Some((mi_r, idx_r)) = self.find_bound(&rhs_tok) else {
+                    return Err(self.bound_err(&name));
+                };
+                if mi_l.key_domains[0] != mi_r.key_domains[0] {
+                    return Err(spec_err(
+                        format!(
+                            "Cannot compare bound variables {} (keys of map {}) and {} (keys of map {}): key domains do not match",
+                            py_repr(&name),
+                            py_repr(&mi_l.name),
+                            py_repr(&rhs_tok),
+                            py_repr(&mi_r.name)
+                        ),
+                        Some(self.loc),
+                    ));
+                }
+                self.charge(1)?;
+                let eq = idx_l == idx_r;
+                return Ok(RawBool::Ast(BoolAst::Const(if op == "==" { eq } else { !eq })));
+            }
+            return Err(self.bound_err(&name));
+        }
         if is_reserved(&name) {
             return Err(spec_err(
                 format!("Reserved word {} cannot be used as a variable in {}", py_repr(&name), py_repr(&tok)),
@@ -2086,7 +2297,7 @@ impl<'a> ExprParser<'a> {
                 .decl_by_name
                 .get(&name)
                 .map(|&di| kind_str(self.decls[di].kind))
-                .unwrap_or("undeclared");
+                .unwrap_or(if self.maps.contains(&name) { "map" } else { "undeclared" });
             return Err(spec_err(
                 format!("Ordered comparison `{op}` is only supported on `int` variables, not {kind} {}", py_repr(&name)),
                 Some(self.loc),
@@ -2117,8 +2328,57 @@ impl<'a> ExprParser<'a> {
                 val_tok = format!("-{val_tok}");
             }
             let orig = format!("{tok}{op}{val_tok}");
+            if !neg_val {
+                let rhs_bare = val_tok.strip_prefix("next.").unwrap_or(&val_tok);
+                if self.find_bound(rhs_bare).is_some() {
+                    return Err(self.bound_err(rhs_bare));
+                }
+            }
+            if let Some(lmap) = self.maps.get(&name) {
+                if neg_val {
+                    return Err(spec_err(
+                        format!(
+                            "Cannot compare map {} with {} in {}: whole-map comparison requires another map with matching keys and values",
+                            py_repr(&name),
+                            py_repr(&val_tok),
+                            py_repr(&orig)
+                        ),
+                        Some(self.loc),
+                    ));
+                }
+                let (rhs_is_next, rhs_name) = self.split_var_tok(&val_tok)?;
+                if is_reserved(&rhs_name) {
+                    return Err(spec_err(
+                        format!("Reserved word {} cannot be used as a variable in {}", py_repr(&rhs_name), py_repr(&orig)),
+                        Some(self.loc),
+                    ));
+                }
+                if let Some(rmap) = self.maps.get(&rhs_name) {
+                    return self.parse_whole_map_cmp(is_next, lmap, &op, rhs_is_next, rmap, &orig);
+                }
+                if let Some(&rdi) = self.decl_by_name.get(&rhs_name) {
+                    return Err(spec_err(
+                        format!(
+                            "Cannot compare map {} with {} {} in {}",
+                            py_repr(&name),
+                            kind_str(self.decls[rdi].kind),
+                            py_repr(&rhs_name),
+                            py_repr(&orig)
+                        ),
+                        Some(self.loc),
+                    ));
+                }
+                return Err(spec_err(
+                    format!(
+                        "Cannot compare map {} with {} in {}: whole-map comparison requires another map with matching keys and values",
+                        py_repr(&name),
+                        py_repr(&val_tok),
+                        py_repr(&orig)
+                    ),
+                    Some(self.loc),
+                ));
+            }
             let Some(&di) = self.decl_by_name.get(&name) else {
-                self.reject_bare_map(&name, &orig)?;
                 return Err(spec_err(
                     format!("Undeclared variable '{name}' in '{orig}'"),
                     Some(self.loc),
@@ -2439,7 +2699,7 @@ impl<'a> StateExpr<'a> {
                 list: self.maps,
                 by_name: &self.map_names,
             },
-            binding: None,
+            bindings: &[],
             properties: &self.properties,
             nodes: &self.nodes,
         }
@@ -2625,24 +2885,24 @@ impl IntAst {
 }
 
 /// What an expression can name: the declared variables, the maps, and (inside an indexed-action
-/// instance) the bound parameter.
+/// instance) the bound parameters.
 #[derive(Clone, Copy)]
 struct Scope<'a> {
     decls: &'a [Decl],
     decl_by_name: &'a HashMap<String, usize>,
     maps: Maps<'a>,
-    binding: Binding<'a>,
+    bindings: ActionBindings<'a>,
     properties: &'a PropertyBudget,
     nodes: &'a NodeBudget,
 }
 
 impl<'a> Scope<'a> {
-    /// Tokens of `expr` with every `m[k]` replaced by its cell (`_parse_expr_with_next`), checked
+    /// Tokens of `expr` with every `m[k]` / `m[k1,k2]` replaced by its cell, checked
     /// against `MAX_EXPR_DEPTH` (`_ExprParser.__init__`): every `ExprParser` is built from these.
     fn tokens(&self, expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
         let mut tokens = tokenize_expr(expr, loc)?;
         if tokens.iter().any(|t| t.ends_with(']')) {
-            tokens = resolve_map_tokens(tokens, self.decl_by_name, self.maps, &bound_of(self.binding), &[], loc)?;
+            tokens = resolve_map_tokens(tokens, self.decl_by_name, self.maps, &bound_of(self.bindings), &[], loc)?;
         }
         let depth = expr_depth(&tokens);
         if depth > MAX_EXPR_DEPTH {
@@ -2683,7 +2943,7 @@ fn parse_raw_with_next(
         next_vars: HashSet::new(),
         unchanged_vars: HashSet::new(),
         havoc_vars: HashSet::new(),
-        bindings: bound_of(scope.binding),
+        bindings: bound_of(scope.bindings),
         qvars: Vec::new(),
         quant_product: 1,
         quant_kw: None,
@@ -3087,8 +3347,8 @@ impl GeneratedBudget {
     }
 }
 
-/// Parse `map <name> : <keys> -> <values> [= <default>]` or `set <name> : <keys> [= {..}]`
-/// (`_parse_map_decl`). Returns the map and its default text.
+/// Parse `map <name> : <keys> -> <values> [= <default>]`, `set <name> : <keys> [= {..}]`, or
+/// `rel <name> : <keys> [= true|false]` (Issue #119 Phase 1 + 1c). Returns the map and its default text.
 fn parse_map_decl(
     line: &str,
     kw: &str,
@@ -3099,10 +3359,10 @@ fn parse_map_decl(
     loc: Loc<'_>,
 ) -> Result<(MapInfo, Option<String>), String> {
     let body = &line[kw.len() + 1..];
-    let form = if kw == "map" {
-        "`map` needs the form `map <name> : <keys> -> <values> [= <default>]`"
-    } else {
-        "`set` needs the form `set <name> : <keys> [= {k1, k2}]`"
+    let form = match kw {
+        "map" => "`map` needs the form `map <name> : <keys> -> <values> [= <default>]`",
+        "set" => "`set` needs the form `set <name> : <keys> [= {k1, k2}]`",
+        _ => "`rel` needs the form `rel <name> : <k1>, <k2>, ... [= true|false]`",
     };
     let form_err = || spec_err(format!("{form}: {}", py_repr(line)), Some(loc));
     let Some((name_raw, rest)) = body.split_once(':') else {
@@ -3125,22 +3385,44 @@ fn parse_map_decl(
         };
         (k.trim(), v.trim())
     } else {
+        if rest.contains("->") {
+            return Err(form_err());
+        }
         (rest.trim(), "bool")
     };
     if keys_text.is_empty() || vals_text.is_empty() {
         return Err(form_err());
     }
-    let keys: Vec<MapKey> = if keys_text.contains("..") {
-        parse_int_range(keys_text, "key range", line, loc)?
-            .into_iter()
-            .map(MapKey::Int)
-            .collect()
-    } else {
-        parse_labels(keys_text, "key", line, loc)?
-            .into_iter()
-            .map(MapKey::Label)
-            .collect()
-    };
+    let axis_texts: Vec<&str> = keys_text.split(',').map(str::trim).collect();
+    if kw == "set" && axis_texts.len() != 1 {
+        return Err(spec_err(
+            format!(
+                "`set` takes a single key domain; use `rel` or `map` for multi-argument keys: {}",
+                py_repr(line)
+            ),
+            Some(loc),
+        ));
+    }
+    let mut key_domains: Vec<Vec<MapKey>> = Vec::with_capacity(axis_texts.len());
+    let mut total_cells: u128 = 1;
+    for axis_text in &axis_texts {
+        if axis_text.is_empty() {
+            return Err(form_err());
+        }
+        let axis_keys: Vec<MapKey> = if axis_text.contains("..") {
+            parse_int_range(axis_text, "key range", line, loc)?
+                .into_iter()
+                .map(MapKey::Int)
+                .collect()
+        } else {
+            parse_labels(axis_text, "key", line, loc)?
+                .into_iter()
+                .map(MapKey::Label)
+                .collect()
+        };
+        total_cells = total_cells.saturating_mul(axis_keys.len() as u128);
+        key_domains.push(axis_keys);
+    }
     let (value_kind, values): (DeclKind, Vec<Val>) = if vals_text == "bool" {
         (DeclKind::Bool, Vec::new())
     } else if vals_text.contains("..") {
@@ -3152,13 +3434,12 @@ fn parse_map_decl(
     };
     if value_kind != DeclKind::Bool {
         let nv = values.len() as u128;
-        let excl = keys.len() as u128 * (nv * (nv - 1) / 2);
+        let excl = total_cells.saturating_mul(nv * (nv - 1) / 2);
         if excl > MAX_MAP_EXCLUSIVITY {
             return Err(spec_err(
                 format!(
-                    "map {} needs {excl} value-exclusivity clauses per step ({} keys x {} values); at most {MAX_MAP_EXCLUSIVITY} are allowed: {}",
+                    "map {} needs {excl} value-exclusivity clauses per step ({total_cells} keys x {} values); at most {MAX_MAP_EXCLUSIVITY} are allowed: {}",
                     py_repr(&name),
-                    keys.len(),
                     values.len(),
                     py_repr(line)
                 ),
@@ -3166,20 +3447,47 @@ fn parse_map_decl(
             ));
         }
     }
-    generated.cells += keys.len();
-    if generated.cells > MAX_MAP_CELLS {
+    if total_cells > MAX_MAP_CELLS as u128 || generated.cells.saturating_add(total_cells as usize) > MAX_MAP_CELLS {
         return Err(spec_err(format!("maps and sets exceed {MAX_MAP_CELLS} cells in total"), Some(loc)));
     }
+    let n_cells = total_cells as usize;
+    generated.cells += n_cells;
     if value_kind != DeclKind::Bool {
-        generated.add(keys.len() as u64 * exclusivity_cost(values.len()), loc)?;
+        generated.add(n_cells as u64 * exclusivity_cost(values.len()), loc)?;
     }
-    let cells = (0..keys.len()).map(|j| format!("@{decl_index}.{j}")).collect();
+    let mut cells = Vec::with_capacity(n_cells);
+    let arity = key_domains.len();
+    let mut idx = vec![0usize; arity];
+    loop {
+        let mut cell = format!("@{decl_index}");
+        for &j in &idx {
+            use std::fmt::Write as _;
+            let _ = write!(cell, ".{j}");
+        }
+        cells.push(cell);
+        let mut pos = arity;
+        while pos > 0 {
+            pos -= 1;
+            idx[pos] += 1;
+            if idx[pos] < key_domains[pos].len() {
+                break;
+            }
+            idx[pos] = 0;
+            if pos == 0 {
+                pos = usize::MAX;
+                break;
+            }
+        }
+        if pos == usize::MAX {
+            break;
+        }
+    }
     Ok((
         MapInfo {
             name,
             decl_index,
             is_set: kw == "set",
-            keys,
+            key_domains,
             value_kind,
             values,
             cells,
@@ -3228,7 +3536,7 @@ fn map_default_inits(
                         Some(loc),
                     ));
                 }
-                let idx = resolve_map_key(mi, raw, &[], None, &shown, loc, "Parameter")?;
+                let idx = resolve_axis_key(mi, 0, raw, &[], None, &shown, loc, "Parameter")?;
                 if members.contains(&idx) {
                     return Err(spec_err(
                         format!("duplicate element {} in `set` default: {}", py_repr(raw), py_repr(line)),
@@ -3520,7 +3828,7 @@ pub(crate) struct ActionMetadata {
     pub frame: Vec<String>,
     pub line_no: usize,
     pub file: Option<String>,
-    pub parameter: Option<String>,
+    pub parameters: Vec<String>,
 }
 
 pub(crate) fn parse_with_metadata(
@@ -3568,8 +3876,8 @@ fn parse_resolved_inner(
     let mut map_defaults: Vec<(usize, String, String, Loc<'_>)> = Vec::new();
     // var / enum / int / map / set declarations, in order (internal cell names).
     let mut decl_count: usize = 0;
-    // action name -> (parameter, map name) for indexed actions `action a(k in m): ...`
-    let mut action_params: HashMap<String, (String, String)> = HashMap::new();
+    // action name -> [(parameter, map name), ...] for indexed actions `action a(k in m, ...): ...`
+    let mut action_params: HashMap<String, Vec<(String, String)>> = HashMap::new();
 
     struct ActionRaw<'a> {
         loc: Loc<'a>,
@@ -3649,12 +3957,14 @@ fn parse_resolved_inner(
             });
             num_atoms += 1;
             decl_count += 1;
-        } else if line.starts_with("map ") || line.starts_with("set ") {
+        } else if line.starts_with("map ") || line.starts_with("set ") || line.starts_with("rel ") {
             let kw = &line[..3];
             let (mi, default) =
                 parse_map_decl(line, kw, decl_count, &mut generated, &decl_by_name, &map_by_name, loc)?;
             decl_count += 1;
-            for (j, cell) in mi.cells.iter().enumerate() {
+            let arity = mi.arity();
+            let mut idx = vec![0usize; arity];
+            for cell in &mi.cells {
                 let n_slots = if mi.value_kind == DeclKind::Bool { 1 } else { mi.values.len() };
                 let d = Decl {
                     name: cell.clone(),
@@ -3663,12 +3973,21 @@ fn parse_resolved_inner(
                     atom_slots: (num_atoms..num_atoms + n_slots).collect(),
                 };
                 num_atoms += n_slots;
-                public_names.insert(cell.clone(), mi.public(j));
+                public_names.insert(cell.clone(), mi.public_tuple(&idx));
                 if d.kind != DeclKind::Bool {
                     one_hot_decls.push(decls.len());
                 }
                 decl_by_name.insert(cell.clone(), decls.len());
                 decls.push(d);
+                let mut pos = arity;
+                while pos > 0 {
+                    pos -= 1;
+                    idx[pos] += 1;
+                    if idx[pos] < mi.key_domains[pos].len() {
+                        break;
+                    }
+                    idx[pos] = 0;
+                }
             }
             if let Some(default) = default {
                 map_defaults.push((maps.len(), default, line.to_string(), loc));
@@ -3795,23 +4114,34 @@ fn parse_resolved_inner(
             };
             let mut aname = aname_raw.trim();
             if let Some((iname, inner)) = split_indexed_action(aname) {
-                let params: Vec<&str> = inner.split(',').map(str::trim).collect();
-                if params.len() != 1 {
-                    return Err(spec_err(
-                        format!(
-                            "Indexed action {} must have exactly one parameter `(k in m)`: {}",
-                            py_repr(iname),
-                            py_repr(line)
-                        ),
-                        Some(loc),
-                    ));
-                }
-                let Some((param, mname)) = split_action_param(params[0]) else {
+                let raw_params: Vec<&str> = inner.split(',').map(str::trim).collect();
+                if raw_params.is_empty() {
                     return Err(spec_err(
                         format!("Indexed action parameter must have the form `k in m`: {}", py_repr(line)),
                         Some(loc),
                     ));
-                };
+                }
+                let mut parsed_params: Vec<(String, String)> = Vec::with_capacity(raw_params.len());
+                for p in raw_params {
+                    let Some((param, mname)) = split_action_param(p) else {
+                        return Err(spec_err(
+                            format!("Indexed action parameter must have the form `k in m`: {}", py_repr(line)),
+                            Some(loc),
+                        ));
+                    };
+                    if parsed_params.iter().any(|(prev, _)| prev == param) {
+                        return Err(spec_err(
+                            format!(
+                                "Duplicate parameter {} in indexed action {}: {}",
+                                py_repr(param),
+                                py_repr(iname),
+                                py_repr(line)
+                            ),
+                            Some(loc),
+                        ));
+                    }
+                    parsed_params.push((param.to_string(), mname.to_string()));
+                }
                 aname = iname;
                 if action_params.contains_key(aname) || actions_raw.iter().any(|a| a.name == aname) {
                     return Err(spec_err(
@@ -3819,7 +4149,7 @@ fn parse_resolved_inner(
                         Some(loc),
                     ));
                 }
-                action_params.insert(aname.to_string(), (param.to_string(), mname.to_string()));
+                action_params.insert(aname.to_string(), parsed_params);
             }
             if !is_name(aname) {
                 return Err(spec_err(
@@ -3918,38 +4248,65 @@ fn parse_resolved_inner(
             })
             .collect();
         for ar in &actions_raw {
-            let Some((param, mname)) = action_params.get(&ar.name) else {
+            let Some(params) = action_params.get(&ar.name) else {
                 continue;
             };
-            let Some(&mi_idx) = map_by_name.get(mname) else {
+            let mut decl_instances: u128 = 1;
+            for (param, mname) in params {
+                let Some(&mi_idx) = map_by_name.get(mname) else {
+                    return Err(spec_err(
+                        format!(
+                            "Indexed action {} ranges over {}, which is not a declared map or set",
+                            py_repr(&ar.name),
+                            py_repr(mname)
+                        ),
+                        Some(ar.loc),
+                    ));
+                };
+                let mi = &maps[mi_idx];
+                if mi.arity() != 1 {
+                    return Err(spec_err(
+                        format!(
+                            "Indexed action {} parameter {} ranges over multi-argument map {} ({} key domains); range over a 1-key map or set",
+                            py_repr(&ar.name),
+                            py_repr(param),
+                            py_repr(mname),
+                            mi.arity()
+                        ),
+                        Some(ar.loc),
+                    ));
+                }
+                let clash = if is_reserved(param) {
+                    Some("a reserved word".to_string())
+                } else if decl_by_name.contains_key(param) || map_by_name.contains_key(param) {
+                    Some("a declared variable or map".to_string())
+                } else if seen_actions.contains(param) {
+                    Some("an action name".to_string())
+                } else if !mi.axis_int_keys(0)
+                    && mi.single_keys().iter().any(|k| matches!(k, MapKey::Label(l) if l == param))
+                {
+                    Some(format!("a key of map {}", py_repr(mname)))
+                } else if enum_values.contains(param.as_str()) {
+                    Some("an enum value".to_string())
+                } else {
+                    None
+                };
+                if let Some(clash) = clash {
+                    return Err(spec_err(
+                        format!(
+                            "Parameter {} of action {} is {clash}; choose another name",
+                            py_repr(param),
+                            py_repr(&ar.name)
+                        ),
+                        Some(ar.loc),
+                    ));
+                }
+                decl_instances = decl_instances.saturating_mul(mi.single_keys().len() as u128);
+            }
+            if decl_instances > MAX_DOMAIN_VALUES as u128 {
                 return Err(spec_err(
                     format!(
-                        "Indexed action {} ranges over {}, which is not a declared map or set",
-                        py_repr(&ar.name),
-                        py_repr(mname)
-                    ),
-                    Some(ar.loc),
-                ));
-            };
-            let mi = &maps[mi_idx];
-            let clash = if is_reserved(param) {
-                Some("a reserved word".to_string())
-            } else if decl_by_name.contains_key(param) || map_by_name.contains_key(param) {
-                Some("a declared variable or map".to_string())
-            } else if seen_actions.contains(param) {
-                Some("an action name".to_string())
-            } else if !mi.int_keys() && mi.keys.iter().any(|k| matches!(k, MapKey::Label(l) if l == param)) {
-                Some(format!("a key of map {}", py_repr(mname)))
-            } else if enum_values.contains(param.as_str()) {
-                Some("an enum value".to_string())
-            } else {
-                None
-            };
-            if let Some(clash) = clash {
-                return Err(spec_err(
-                    format!(
-                        "Parameter {} of action {} is {clash}; choose another name",
-                        py_repr(param),
+                        "Indexed action {} expands to {decl_instances} instances; at most {MAX_DOMAIN_VALUES} are allowed per declaration",
                         py_repr(&ar.name)
                     ),
                     Some(ar.loc),
@@ -4016,11 +4373,13 @@ fn parse_resolved_inner(
         let n_instances: u64 = actions_raw
             .iter()
             .map(|ar| {
-                action_params
-                    .get(&ar.name)
-                    .map_or(1, |(_, m)| maps[map_by_name[m]].keys.len() as u64)
+                action_params.get(&ar.name).map_or(1u64, |params| {
+                    params.iter().fold(1u64, |acc, (_, m)| {
+                        acc.saturating_mul(maps[map_by_name[m]].single_keys().len() as u64)
+                    })
+                })
             })
-            .sum();
+            .fold(0u64, |a, c| a.saturating_add(c));
         b.add(BUDGET_S, generated.clauses)?;
         b.add(BUDGET_A, action_exclusivity_cost(n_instances))?;
     }
@@ -4036,7 +4395,7 @@ fn parse_resolved_inner(
             list: &maps,
             by_name: &map_by_name,
         },
-        binding: None,
+        bindings: &[],
         nodes: &node_budget,
         properties: &properties,
     };
@@ -4109,48 +4468,86 @@ fn parse_resolved_inner(
         always_eventuallies.push((Deferred::Raw(lhs), Deferred::Raw(rhs)));
     }
 
-    // Actions: an indexed action `a(k in m)` becomes one instance per key of `m`, named
-    // `@a<action index>.<key index>` (public name `a(<key>)`); its guard and effect are parsed with
-    // `k` bound to that key, so `m[k]` is a constant cell in each instance.
+    // Actions: an indexed action `a(k1 in m1, ...)` becomes one instance per key tuple, named
+    // `@a<action index>.<j0>[.<j1>...]` (public name `a(<k0>[,<k1>...])`); its guard and effect
+    // are parsed with all parameters bound to those keys.
     struct Instance<'r> {
         name: String,
         shown: String,
         raw: &'r ActionRaw<'r>,
-        binding: Option<(&'r str, usize, usize)>,
+        bindings: Vec<(&'r str, usize, usize)>,
     }
     let mut instances: Vec<Instance<'_>> = Vec::new();
     let mut action_origins: BTreeMap<String, ActionOrigin> = BTreeMap::new();
+    let mut template_a_index: HashMap<String, usize> = HashMap::new();
+    let mut template_instances: HashMap<String, Vec<usize>> = HashMap::new();
     for (a_index, ar) in actions_raw.iter().enumerate() {
-        let Some((param, mname)) = action_params.get(&ar.name) else {
+        let Some(params) = action_params.get(&ar.name) else {
             instances.push(Instance {
                 name: ar.name.clone(),
                 shown: ar.name.clone(),
                 raw: ar,
-                binding: None,
+                bindings: Vec::new(),
             });
             continue;
         };
-        let mi_idx = map_by_name[mname];
-        for (j, key) in maps[mi_idx].keys.iter().enumerate() {
-            let iname = format!("@a{a_index}.{j}");
-            let shown = format!("{}({key})", ar.name);
+        template_a_index.insert(ar.name.clone(), a_index);
+        let mi_indices: Vec<usize> = params.iter().map(|(_, m)| map_by_name[m]).collect();
+        let arity = params.len();
+        let mut idx = vec![0usize; arity];
+        let mut inst_ids = Vec::new();
+        loop {
+            let mut iname = format!("@a{a_index}");
+            let mut shown = format!("{}(", ar.name);
+            let mut keys = Vec::with_capacity(arity);
+            let mut bindings = Vec::with_capacity(arity);
+            for (p, (&mi_idx, &j)) in mi_indices.iter().zip(&idx).enumerate() {
+                use std::fmt::Write as _;
+                let _ = write!(iname, ".{j}");
+                let key = &maps[mi_idx].single_keys()[j];
+                if p > 0 {
+                    shown.push(',');
+                }
+                let _ = write!(shown, "{key}");
+                keys.push(key.clone());
+                bindings.push((params[p].0.as_str(), mi_idx, j));
+            }
+            shown.push(')');
             public_names.insert(iname.clone(), shown.clone());
             action_origins.insert(
                 iname.clone(),
                 ActionOrigin {
                     template: ar.name.clone(),
-                    key: key.clone(),
+                    keys,
                     line_no: ar.loc.line_no,
                     file: ar.loc.file.map(str::to_string),
                 },
             );
+            inst_ids.push(instances.len());
             instances.push(Instance {
                 name: iname,
                 shown,
                 raw: ar,
-                binding: Some((param.as_str(), mi_idx, j)),
+                bindings,
             });
+            let mut pos = arity;
+            while pos > 0 {
+                pos -= 1;
+                idx[pos] += 1;
+                if idx[pos] < maps[mi_indices[pos]].single_keys().len() {
+                    break;
+                }
+                idx[pos] = 0;
+                if pos == 0 {
+                    pos = usize::MAX;
+                    break;
+                }
+            }
+            if pos == usize::MAX {
+                break;
+            }
         }
+        template_instances.insert(ar.name.clone(), inst_ids);
     }
     if instances.len() - (actions_raw.len() - action_params.len()) > MAX_ACTION_INSTANCES {
         return Err(spec_err(
@@ -4163,8 +4560,13 @@ fn parse_resolved_inner(
     let mut parsed: Vec<(BoolAst, BoolAst, HashSet<String>)> = Vec::with_capacity(instances.len());
     for inst in &instances {
         let ar = inst.raw;
+        let resolved_bindings: Vec<(&str, &MapInfo, usize)> = inst
+            .bindings
+            .iter()
+            .map(|&(p, mi, j)| (p, &maps[mi], j))
+            .collect();
         let inst_scope = Scope {
-            binding: inst.binding.map(|(p, mi, j)| (p, &maps[mi], j)),
+            bindings: &resolved_bindings,
             ..scope
         };
         let g_ctx = format!("action {} guard", inst.shown);
@@ -4206,7 +4608,7 @@ fn parse_resolved_inner(
                 frame: frame_vars,
                 line_no: inst.raw.loc.line_no,
                 file: inst.raw.loc.file.map(str::to_owned),
-                parameter: inst.binding.map(|(name, _, _)| name.to_owned()),
+                parameters: inst.bindings.iter().map(|(name, _, _)| (*name).to_owned()).collect(),
             });
         }
         act_idx_by_name.insert(inst.name.clone(), ai);
@@ -4220,39 +4622,192 @@ fn parse_resolved_inner(
     let mut justices: Vec<Deferred> = Vec::new();
     let mut compassions: Vec<(Deferred, Deferred)> = Vec::new();
 
-    let reject_indexed_fairness = |kw: &str, arg: &str, loc: Loc<'_>| -> Result<(), String> {
+    // Indexed-action fairness (Issue #119 Phase 1d, design §3.6): explicit 3 forms
+    // `a(k1, ...)` (single instance), `some a` (family OR), `each a` (per-instance).
+    // Bare indexed action name `fair a` stays a SPEC ERROR (never implicitly expanded).
+    enum FairTarget {
+        Instance(usize),
+        SomeOf(Vec<usize>),
+        EachOf(Vec<usize>),
+    }
+    let resolve_indexed_fairness = |kw: &str, arg: &str, loc: Loc<'_>| -> Result<Option<FairTarget>, String> {
         let head = arg.split('(').next().unwrap_or("").trim();
         // `fair exists(j in m: ...)` is a quantifier (the expression parser's contextual rule), even
         // next to an indexed action named `exists`.
         if quant_kw(head).is_some()
             && tokenize_expr(arg, loc).is_ok_and(|t| !t.is_empty() && quant_span_end(&t, 0).is_some())
         {
-            return Ok(());
+            return Ok(None);
         }
-        if action_params.contains_key(head) {
+        // `some <action>` / `each <action>`
+        let words: Vec<&str> = arg.split_whitespace().collect();
+        if words.len() == 2 && matches!(words[0], "some" | "each") && is_name(words[1]) {
+            let (quant, target) = (words[0], words[1]);
+            if let Some(ids) = template_instances.get(target) {
+                return Ok(Some(if quant == "some" {
+                    FairTarget::SomeOf(ids.clone())
+                } else {
+                    FairTarget::EachOf(ids.clone())
+                }));
+            }
+            if act_idx_by_name.contains_key(target) {
+                return Err(spec_err(
+                    format!(
+                        "`{kw} {quant}` requires an indexed action; {} is not an indexed action",
+                        py_repr(target)
+                    ),
+                    Some(loc),
+                ));
+            }
+            return Err(spec_err(
+                format!("Unknown indexed action {} in `{kw} {quant}`", py_repr(target)),
+                Some(loc),
+            ));
+        }
+        // Bare indexed action name: rejected (must choose `a(k)`, `some a`, or `each a`).
+        if is_name(arg) && action_params.contains_key(arg) {
             return Err(spec_err(
                 format!(
-                    "`{kw}` on indexed action {} is not supported yet; state a fairness condition over map cells \
-                     instead (for example `{kw} m[k]`)",
-                    py_repr(head)
+                    "`{kw}` on indexed action {} must be explicit: write `{kw} {arg}(<key>)`, `{kw} some {arg}`, or `{kw} each {arg}`",
+                    py_repr(arg)
                 ),
                 Some(loc),
             ));
         }
+        // Specific instance `a(k1, ...)`
+        if let Some((iname, inner)) = split_indexed_action(arg) {
+            if let Some(params) = action_params.get(iname) {
+                let raw_keys: Vec<&str> = if inner.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    inner.split(',').map(crate::py_text::py_strip).collect()
+                };
+                if raw_keys.len() != params.len() {
+                    return Err(spec_err(
+                        format!(
+                            "Indexed action {} expects {} key(s), got {} in {}",
+                            py_repr(iname),
+                            params.len(),
+                            raw_keys.len(),
+                            py_repr(arg)
+                        ),
+                        Some(loc),
+                    ));
+                }
+                let a_index = template_a_index[iname];
+                let mut internal = format!("@a{a_index}");
+                for (raw_k, (_, mname)) in raw_keys.iter().zip(params) {
+                    if raw_k.is_empty() || !is_map_key_token(raw_k) {
+                        return Err(spec_err(
+                            format!("Invalid key {} in {}", py_repr(raw_k), py_repr(arg)),
+                            Some(loc),
+                        ));
+                    }
+                    let mi = &maps[map_by_name[mname]];
+                    let j = resolve_axis_key(mi, 0, raw_k, &[], None, arg, loc, "Parameter")?;
+                    use std::fmt::Write as _;
+                    let _ = write!(internal, ".{j}");
+                }
+                let ai = act_idx_by_name[&internal];
+                return Ok(Some(FairTarget::Instance(ai)));
+            }
+            if act_idx_by_name.contains_key(iname) {
+                return Err(spec_err(
+                    format!("Action {} is not an indexed action; write `{kw} {iname}`", py_repr(iname)),
+                    Some(loc),
+                ));
+            }
+        }
+        Ok(None)
+    };
+
+    let push_fair_instance = |ai: usize,
+                              loc: Loc<'_>,
+                              actions: &[ActionSpec],
+                              justices: &mut Vec<Deferred>|
+     -> Result<(), String> {
+        properties.charge(1, "fair", loc)?;
+        node_budget.charge(1, "fair", loc)?;
+        justices.push(Deferred::Ast(BoolAst::ActionTaken {
+            positive: true,
+            name: actions[ai].name.clone(),
+            act_idx: ai,
+        }));
+        Ok(())
+    };
+    let push_wf_instance = |ai: usize,
+                            loc: Loc<'_>,
+                            actions: &[ActionSpec],
+                            justices: &mut Vec<Deferred>|
+     -> Result<(), String> {
+        let guard_nodes = ast_nodes(&actions[ai].guard);
+        node_budget.charge(guard_nodes + neg_ast_adds(&actions[ai].guard) + 2, "weak_fair", loc)?;
+        properties.charge(ast_cost(&actions[ai].guard, properties.limit).saturating_add(2), "weak_fair", loc)?;
+        let guard = actions[ai].guard.clone();
+        justices.push(Deferred::Ast(BoolAst::Or(vec![
+            neg_bool_ast(guard),
+            BoolAst::ActionTaken {
+                positive: true,
+                name: actions[ai].name.clone(),
+                act_idx: ai,
+            },
+        ])));
+        Ok(())
+    };
+    let push_sf_instance = |ai: usize,
+                            loc: Loc<'_>,
+                            actions: &[ActionSpec],
+                            compassions: &mut Vec<(Deferred, Deferred)>|
+     -> Result<(), String> {
+        node_budget.charge(ast_nodes(&actions[ai].guard) + 1, "strong_fair", loc)?;
+        properties.charge(ast_cost(&actions[ai].guard, properties.limit).saturating_add(1), "strong_fair", loc)?;
+        let guard = actions[ai].guard.clone();
+        compassions.push((
+            Deferred::Ast(guard),
+            Deferred::Ast(BoolAst::ActionTaken {
+                positive: true,
+                name: actions[ai].name.clone(),
+                act_idx: ai,
+            }),
+        ));
         Ok(())
     };
 
     for (loc, arg) in &fair_raw {
-        reject_indexed_fairness("fair", arg, *loc)?;
+        if let Some(target) = resolve_indexed_fairness("fair", arg, *loc)? {
+            match target {
+                FairTarget::Instance(ai) => push_fair_instance(ai, *loc, &actions, &mut justices)?,
+                FairTarget::EachOf(ids) => {
+                    for ai in ids {
+                        push_fair_instance(ai, *loc, &actions, &mut justices)?;
+                    }
+                }
+                FairTarget::SomeOf(ids) => {
+                    let n = ids.len() as u64;
+                    let cost = n.saturating_add(u64::from(ids.len() > 1));
+                    properties.charge(cost, "fair", *loc)?;
+                    node_budget.charge(cost, "fair", *loc)?;
+                    let takens: Vec<BoolAst> = ids
+                        .into_iter()
+                        .map(|ai| BoolAst::ActionTaken {
+                            positive: true,
+                            name: actions[ai].name.clone(),
+                            act_idx: ai,
+                        })
+                        .collect();
+                    let ast = if takens.len() == 1 {
+                        takens.into_iter().next().unwrap()
+                    } else {
+                        BoolAst::Or(takens)
+                    };
+                    justices.push(Deferred::Ast(ast));
+                }
+            }
+            continue;
+        }
         if is_name(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
-                properties.charge(1, "fair", *loc)?;
-                node_budget.charge(1, "fair", *loc)?;
-                justices.push(Deferred::Ast(BoolAst::ActionTaken {
-                    positive: true,
-                    name: arg.clone(),
-                    act_idx: ai,
-                }));
+                push_fair_instance(ai, *loc, &actions, &mut justices)?;
                 continue;
             }
         }
@@ -4260,22 +4815,60 @@ fn parse_resolved_inner(
     }
 
     for (loc, arg) in &wf_raw {
-        reject_indexed_fairness("weak_fair", arg, *loc)?;
+        if let Some(target) = resolve_indexed_fairness("weak_fair", arg, *loc)? {
+            match target {
+                FairTarget::Instance(ai) => push_wf_instance(ai, *loc, &actions, &mut justices)?,
+                FairTarget::EachOf(ids) => {
+                    for ai in ids {
+                        push_wf_instance(ai, *loc, &actions, &mut justices)?;
+                    }
+                }
+                FairTarget::SomeOf(ids) => {
+                    let n = ids.len() as u64;
+                    let g_nodes: u64 = ids.iter().map(|&ai| ast_nodes(&actions[ai].guard)).fold(0u64, u64::saturating_add);
+                    let g_cost: u64 = ids
+                        .iter()
+                        .map(|&ai| ast_cost(&actions[ai].guard, properties.limit))
+                        .fold(0u64, u64::saturating_add);
+                    let or_g_nodes = g_nodes.saturating_add(u64::from(ids.len() > 1));
+                    let or_t_nodes = n.saturating_add(u64::from(ids.len() > 1));
+                    // neg(Or(guards)) + Or(takens) + outer Or
+                    node_budget.charge(or_g_nodes.saturating_add(or_t_nodes).saturating_add(2), "weak_fair", *loc)?;
+                    properties.charge(
+                        g_cost
+                            .saturating_add(u64::from(ids.len() > 1))
+                            .saturating_add(or_t_nodes)
+                            .saturating_add(1),
+                        "weak_fair",
+                        *loc,
+                    )?;
+                    let guards: Vec<BoolAst> = ids.iter().map(|&ai| actions[ai].guard.clone()).collect();
+                    let takens: Vec<BoolAst> = ids
+                        .into_iter()
+                        .map(|ai| BoolAst::ActionTaken {
+                            positive: true,
+                            name: actions[ai].name.clone(),
+                            act_idx: ai,
+                        })
+                        .collect();
+                    let enabled = if guards.len() == 1 {
+                        guards.into_iter().next().unwrap()
+                    } else {
+                        BoolAst::Or(guards)
+                    };
+                    let taken = if takens.len() == 1 {
+                        takens.into_iter().next().unwrap()
+                    } else {
+                        BoolAst::Or(takens)
+                    };
+                    justices.push(Deferred::Ast(BoolAst::Or(vec![neg_bool_ast(enabled), taken])));
+                }
+            }
+            continue;
+        }
         if is_name(arg) && !is_reserved(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
-                // The guard clone, the `Not` its negation may add, the `Or` and the `ActionTaken`.
-                let guard_nodes = ast_nodes(&actions[ai].guard);
-                node_budget.charge(guard_nodes + neg_ast_adds(&actions[ai].guard) + 2, "weak_fair", *loc)?;
-                properties.charge(ast_cost(&actions[ai].guard, properties.limit).saturating_add(2), "weak_fair", *loc)?;
-                let guard = actions[ai].guard.clone();
-                justices.push(Deferred::Ast(BoolAst::Or(vec![
-                    neg_bool_ast(guard),
-                    BoolAst::ActionTaken {
-                        positive: true,
-                        name: arg.clone(),
-                        act_idx: ai,
-                    },
-                ])));
+                push_wf_instance(ai, *loc, &actions, &mut justices)?;
                 continue;
             }
             if !decl_by_name.contains_key(arg) {
@@ -4302,21 +4895,56 @@ fn parse_resolved_inner(
     }
 
     for (loc, arg) in &sf_raw {
-        reject_indexed_fairness("strong_fair", arg, *loc)?;
+        if let Some(target) = resolve_indexed_fairness("strong_fair", arg, *loc)? {
+            match target {
+                FairTarget::Instance(ai) => push_sf_instance(ai, *loc, &actions, &mut compassions)?,
+                FairTarget::EachOf(ids) => {
+                    for ai in ids {
+                        push_sf_instance(ai, *loc, &actions, &mut compassions)?;
+                    }
+                }
+                FairTarget::SomeOf(ids) => {
+                    let n = ids.len() as u64;
+                    let g_nodes: u64 = ids.iter().map(|&ai| ast_nodes(&actions[ai].guard)).fold(0u64, u64::saturating_add);
+                    let g_cost: u64 = ids
+                        .iter()
+                        .map(|&ai| ast_cost(&actions[ai].guard, properties.limit))
+                        .fold(0u64, u64::saturating_add);
+                    let or_g_nodes = g_nodes.saturating_add(u64::from(ids.len() > 1));
+                    let or_t_nodes = n.saturating_add(u64::from(ids.len() > 1));
+                    node_budget.charge(or_g_nodes.saturating_add(or_t_nodes), "strong_fair", *loc)?;
+                    properties.charge(
+                        g_cost.saturating_add(u64::from(ids.len() > 1)).saturating_add(or_t_nodes),
+                        "strong_fair",
+                        *loc,
+                    )?;
+                    let guards: Vec<BoolAst> = ids.iter().map(|&ai| actions[ai].guard.clone()).collect();
+                    let takens: Vec<BoolAst> = ids
+                        .into_iter()
+                        .map(|ai| BoolAst::ActionTaken {
+                            positive: true,
+                            name: actions[ai].name.clone(),
+                            act_idx: ai,
+                        })
+                        .collect();
+                    let enabled = if guards.len() == 1 {
+                        guards.into_iter().next().unwrap()
+                    } else {
+                        BoolAst::Or(guards)
+                    };
+                    let taken = if takens.len() == 1 {
+                        takens.into_iter().next().unwrap()
+                    } else {
+                        BoolAst::Or(takens)
+                    };
+                    compassions.push((Deferred::Ast(enabled), Deferred::Ast(taken)));
+                }
+            }
+            continue;
+        }
         if is_name(arg) && !is_reserved(arg) {
             if let Some(&ai) = act_idx_by_name.get(arg) {
-                // The guard clone and the `ActionTaken`.
-                node_budget.charge(ast_nodes(&actions[ai].guard) + 1, "strong_fair", *loc)?;
-                properties.charge(ast_cost(&actions[ai].guard, properties.limit).saturating_add(1), "strong_fair", *loc)?;
-                let guard = actions[ai].guard.clone();
-                compassions.push((
-                    Deferred::Ast(guard),
-                    Deferred::Ast(BoolAst::ActionTaken {
-                        positive: true,
-                        name: arg.clone(),
-                        act_idx: ai,
-                    }),
-                ));
+                push_sf_instance(ai, *loc, &actions, &mut compassions)?;
                 continue;
             }
             if !decl_by_name.contains_key(arg) {
@@ -4750,7 +5378,7 @@ mod tests {
             ("-0..00", 1),
         ] {
             let spec = parse_xry_spec(&bmc(&format!("map m : {rng} -> bool\nforbid false\n"))).unwrap();
-            assert_eq!(spec.maps[0].keys.len(), n, "{rng}");
+            assert_eq!(spec.maps[0].single_keys().len(), n, "{rng}");
             assert_eq!(spec.decls.len(), n, "{rng}");
         }
         let last = parse_xry_spec(&bmc(
@@ -4880,11 +5508,11 @@ mod tests {
             ("forbid y[a]\n", "line 3: Undeclared map 'y' in 'y[a]'"),
             (
                 "map m : a -> bool\nforbid m[a b]\n",
-                "line 4: Invalid map key in 'm[a b]': write `m[k]` with one constant key or the action's parameter",
+                "line 4: Invalid map key in 'm[a b]': write `m[k]` (or `m[k1,k2]`) with constant keys or bound parameters",
             ),
             (
                 "map m : a -> bool\nforbid m[a\n",
-                "line 4: Invalid map key in 'm[a': write `m[k]` with one constant key or the action's parameter",
+                "line 4: Invalid map key in 'm[a': write `m[k]` (or `m[k1,k2]`) with constant keys or bound parameters",
             ),
             (
                 "map m : a -> bool\nforbid m[a][a]\n",
@@ -4934,13 +5562,22 @@ mod tests {
 
     #[test]
     fn map_publicize_text_matches_python_regex() {
-        let names: BTreeMap<String, String> =
-            [("@0.1", "m[a]"), ("@a2.0", "t(x)"), ("@12.3", "q[7]")].into_iter().map(|(a, b)| (a.into(), b.into())).collect();
+        let names: BTreeMap<String, String> = [
+            ("@0.1", "m[a]"),
+            ("@a2.0", "t(x)"),
+            ("@12.3", "q[7]"),
+            ("@0.1.5", "perm[a,5]"),
+            ("@a3.0.1", "mv(a,b)"),
+        ]
+        .into_iter()
+        .map(|(a, b)| (a.into(), b.into()))
+        .collect();
         assert_eq!(publicize_text("x @0.1 @a2.0 @12.3 @0.10 @a2 @ @0.", &names), "x m[a] t(x) q[7] @0.10 @a2 @ @0.");
-        assert_eq!(publicize_text("@@0.1:@0.1.5", &names), "@m[a]:m[a].5");
-        // ASCII digits only (`@a?[0-9]+\.[0-9]+`).
+        assert_eq!(publicize_text("@@0.1:@0.1.5:@a3.0.1", &names), "@m[a]:perm[a,5]:mv(a,b)");
+        assert_eq!(publicize_text("@0.1.9", &names), "@0.1.9");
+        // ASCII digits only (`@a?[0-9]+(\.[0-9]+)+`).
         assert_eq!(publicize_text("@12.3٣", &names), "q[7]٣");
-        assert_eq!(find_internal_name("x @a.1 @a7.8 @1.2"), Some("@a7.8"));
+        assert_eq!(find_internal_name("x @a.1 @a7.8.2 @1.2"), Some("@a7.8.2"));
         assert_eq!(find_internal_name("@٣.1 @1."), None);
         assert_eq!(publicize_text("@0.1", &BTreeMap::new()), "@0.1");
     }
@@ -5018,7 +5655,7 @@ mod tests {
         assert_eq!(spec.actions.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["plain", "@a1.0", "@a1.1"]);
         assert_eq!(spec.public_name("@a1.0"), "set(a)");
         let o = &spec.action_origins["@a1.1"];
-        assert_eq!((o.template.as_str(), &o.key, o.line_no), ("set", &MapKey::Label("b".into()), 7));
+        assert_eq!((o.template.as_str(), o.keys.as_slice(), o.line_no), ("set", &[MapKey::Label("b".into())][..], 7));
         assert_eq!(frame_names(&spec, "@a1.0"), ["g", "@1.1", "@2.1"]);
         assert_eq!(frame_names(&spec, "@a1.1"), ["g", "@1.0", "@2.0"]);
         let ints = parse_xry_spec(&bmc("map m : -1..0 -> bool\naction t(i in m): true => next.m[i]\nforbid false\n")).unwrap();
@@ -5044,7 +5681,7 @@ mod tests {
             ("map m : a -> bool\naction x(not in m): true => true\n", "line 4: Parameter 'not' of action 'x' is a reserved word; choose another name"),
             ("map m : a -> bool\naction y: true => true\naction x(y in m): true => true\n", "line 5: Parameter 'y' of action 'x' is an action name; choose another name"),
             ("map m : a -> bool\naction x(k in q): true => true\n", "line 4: Indexed action 'x' ranges over 'q', which is not a declared map or set"),
-            ("map m : a -> bool\naction x(k in m, j in m): true => true\n", "line 4: Indexed action 'x' must have exactly one parameter `(k in m)`: 'action x(k in m, j in m): true => true'"),
+            ("map m : a -> bool\naction x(k in m, k in m): true => true\n", "line 4: Duplicate parameter 'k' in indexed action 'x': 'action x(k in m, k in m): true => true'"),
             ("map m : a -> bool\naction x(k): true => true\n", "line 4: Indexed action parameter must have the form `k in m`: 'action x(k): true => true'"),
             ("map m : a -> bool\naction x(): true => true\n", "line 4: Indexed action parameter must have the form `k in m`: 'action x(): true => true'"),
             ("map m : a | b -> bool\nmap n : a | c -> bool\naction x(k in m): true => next.n[k]\n", "line 5: Parameter 'k' ranges over the keys of map 'm'; map 'n' has different keys, so 'next.n[k]' is not allowed"),
@@ -5084,19 +5721,77 @@ mod tests {
     }
 
     #[test]
-    fn map_fairness_on_indexed_action_is_rejected() {
+    fn map_fairness_on_indexed_action_requires_explicit_form() {
         let base = "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\n";
-        for (line, kw) in [("fair x", "fair"), ("weak_fair x", "weak_fair"), ("strong_fair x", "strong_fair"), ("fair x(a)", "fair"), ("strong_fair x (b)", "strong_fair")] {
+        for (line, kw) in [("fair x", "fair"), ("weak_fair x", "weak_fair"), ("strong_fair x", "strong_fair")] {
             assert_eq!(
                 err(&format!("{base}{line}\n")),
                 format!(
-                    "line 6: `{kw}` on indexed action 'x' is not supported yet; state a fairness condition over map \
-                     cells instead (for example `{kw} m[k]`)"
+                    "line 6: `{kw}` on indexed action 'x' must be explicit: write `{kw} x(<key>)`, `{kw} some x`, or `{kw} each x`"
                 )
             );
         }
-        // State-expression fairness over cells stays allowed.
-        assert!(parse_xry_spec(&format!("{base}fair m[a]\n")).is_ok());
+        // All 9 explicit Phase 1d forms + state-expression fairness over cells are accepted.
+        for line in [
+            "fair x(a)",
+            "weak_fair x(a)",
+            "strong_fair x(b)",
+            "fair some x",
+            "weak_fair some x",
+            "strong_fair some x",
+            "fair each x",
+            "weak_fair each x",
+            "strong_fair each x",
+            "fair m[a]",
+        ] {
+            assert!(parse_xry_spec(&format!("{base}{line}\n")).is_ok(), "{line}");
+        }
+    }
+
+    #[test]
+    fn phase1c_multi_arg_map_rel_actions_bound_cmp_and_whole_map_eq() {
+        let spec = parse_xry_spec(&bmc(
+            "set users : alice | bob = {alice}\n\
+             set docs : doc1 | doc2 = {}\n\
+             rel owns : alice | bob, doc1 | doc2 = false\n\
+             map perm : alice | bob, doc1 | doc2 -> bool = false\n\
+             action grant(u in users, d in docs): not owns[u, d] => next.owns[u, d]\n\
+             action sync: true => next.perm == owns\n\
+             forbid owns == perm and exists(u in users: exists(v in users: u != v and users[u] and users[v]))\n",
+        ))
+        .unwrap();
+        assert_eq!(spec.maps[2].arity(), 2);
+        assert_eq!(spec.maps[2].cells, ["@2.0.0", "@2.0.1", "@2.1.0", "@2.1.1"]);
+        assert_eq!(spec.public_name("@2.0.1"), "owns[alice,doc2]");
+        assert_eq!(spec.public_name("@2.1.0"), "owns[bob,doc1]");
+        assert_eq!(spec.public_name("@a0.1.0"), "grant(bob,doc1)");
+        // `sync` writes all 4 cells of `perm` via `next.perm == owns` and frames `owns`, `users`, `docs`.
+        let sync_frame = frame_names(&spec, "sync");
+        assert!(!sync_frame.iter().any(|f| f.starts_with("@3.")));
+        assert!(sync_frame.iter().any(|f| f == "@2.0.0"));
+        assert!(sync_frame.iter().any(|f| f == "@2.1.1"));
+        // Arity and domain mismatch errors.
+        assert_eq!(
+            err(&bmc("rel r : a | b, c | d\nforbid r[a]\n")),
+            "line 4: Map 'r' expects 2 key(s), got 1 in 'r[a]'"
+        );
+        assert_eq!(
+            err(&bmc("set u : a | b\nset v : a | c\naction f(x in u, y in v): x == y => true\nforbid false\n")),
+            "line 5: Cannot compare bound variables 'x' (keys of map 'u') and 'y' (keys of map 'v'): key domains do not match"
+        );
+        assert_eq!(
+            err(&bmc("map a : 0..1 -> bool\nmap b : 0..2 -> bool\nforbid a == b\n")),
+            "line 5: Cannot compare map 'a' with map 'b': key domains do not match in 'a==b'"
+        );
+        assert_eq!(
+            err(&bmc("map a : 0..1 -> 0..2\nmap b : 0..1 -> 0..3\nforbid a == b\n")),
+            "line 5: Cannot compare map 'a' with map 'b': value domains do not match in 'a==b'"
+        );
+        // Per-declaration 1024-instance cap on multi-arg action.
+        assert_eq!(
+            err(&bmc("map a : 0..32 -> bool\naction mv(u in a, v in a): u != v => true\nforbid false\n")),
+            "line 4: Indexed action 'mv' expands to 1089 instances; at most 1024 are allowed per declaration"
+        );
     }
 
     fn lines(text: &str) -> Vec<XryLine<'_>> {

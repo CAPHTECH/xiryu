@@ -496,30 +496,67 @@ impl std::fmt::Display for MapKey {
     }
 }
 
-/// A `map` / `set` declaration (mirrors `bmc_compiler.MapInfo`). Each key is one ordinary variable
-/// (a *cell*) whose internal name is `@<decl_index>.<key_index>` and public name `name[key]`.
+/// A `map` / `set` / `rel` declaration (mirrors `bmc_compiler.MapInfo`). Each key tuple is one
+/// ordinary variable (a *cell*) whose internal name is `@<decl_index>.<i0>[.<i1>...]` and public
+/// name `name[k0]` or `name[k0,k1,...]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapInfo {
     pub name: String,
     pub decl_index: usize,
     pub is_set: bool,
-    /// All `Int` or all `Label`, in declaration order.
-    pub keys: Vec<MapKey>,
+    /// Per-axis key domains (non-empty; arity = `key_domains.len()`). Each axis is all `Int` or
+    /// all `Label`, in declaration order.
+    pub key_domains: Vec<Vec<MapKey>>,
     pub value_kind: DeclKind,
     /// As `Decl::values` (empty for bool values).
     pub values: Vec<Val>,
-    /// Internal cell names, parallel to `keys`.
+    /// Internal cell names, in row-major Cartesian-product order of `key_domains`.
     pub cells: Vec<String>,
     pub line_no: usize,
     pub file: Option<String>,
 }
 
 impl MapInfo {
-    pub fn int_keys(&self) -> bool {
-        matches!(self.keys.first(), Some(MapKey::Int(_)))
+    pub fn arity(&self) -> usize {
+        self.key_domains.len()
     }
+    pub fn axis_int_keys(&self, axis: usize) -> bool {
+        matches!(self.key_domains[axis].first(), Some(MapKey::Int(_)))
+    }
+    pub fn int_keys(&self) -> bool {
+        self.axis_int_keys(0)
+    }
+    /// Single-axis key domain (panics if arity != 1).
+    pub fn single_keys(&self) -> &[MapKey] {
+        debug_assert_eq!(self.key_domains.len(), 1);
+        &self.key_domains[0]
+    }
+    /// Flat cell index for a key-index tuple (one index per axis).
+    pub fn cell_index(&self, indices: &[usize]) -> usize {
+        debug_assert_eq!(indices.len(), self.key_domains.len());
+        let mut flat = 0usize;
+        for (idx, dom) in indices.iter().zip(&self.key_domains) {
+            flat = flat * dom.len() + idx;
+        }
+        flat
+    }
+    /// Public cell name `name[k0]` or `name[k0,k1,...]` for a key-index tuple.
+    pub fn public_tuple(&self, indices: &[usize]) -> String {
+        debug_assert_eq!(indices.len(), self.key_domains.len());
+        let mut out = format!("{}[", self.name);
+        for (a, (&idx, dom)) in indices.iter().zip(&self.key_domains).enumerate() {
+            if a > 0 {
+                out.push(',');
+            }
+            use std::fmt::Write as _;
+            let _ = write!(out, "{}", dom[idx]);
+        }
+        out.push(']');
+        out
+    }
+    /// Public cell name for a 1-arg map at `key_index`.
     pub fn public(&self, key_index: usize) -> String {
-        format!("{}[{}]", self.name, self.keys[key_index])
+        self.public_tuple(&[key_index])
     }
 }
 
@@ -527,7 +564,7 @@ impl MapInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActionOrigin {
     pub template: String,
-    pub key: MapKey,
+    pub keys: Vec<MapKey>,
     pub line_no: usize,
     pub file: Option<String>,
 }
@@ -547,7 +584,7 @@ impl Spec {
     }
 }
 
-/// Length of an internal name (`@a?[0-9]+\.[0-9]+`, greedy) starting at byte `at` of `text`.
+/// Length of an internal name (`@a?[0-9]+(\.[0-9]+)+`, greedy) starting at byte `at` of `text`.
 fn internal_name_len(text: &str, at: usize) -> Option<usize> {
     let b = text.as_bytes();
     if b.get(at) != Some(&b'@') {
@@ -565,12 +602,20 @@ fn internal_name_len(text: &str, at: usize) -> Option<usize> {
     }
     let d0 = i;
     i = digits(i);
-    if i == d0 || b.get(i) != Some(&b'.') {
+    if i == d0 {
         return None;
     }
-    let d1 = i + 1;
-    i = digits(d1);
-    (i > d1).then_some(i - at)
+    let mut segs = 0usize;
+    while b.get(i) == Some(&b'.') {
+        let ds = i + 1;
+        let de = digits(ds);
+        if de == ds {
+            break;
+        }
+        i = de;
+        segs += 1;
+    }
+    (segs >= 1).then_some(i - at)
 }
 
 /// The first internal name in `text` (`_INTERNAL_NAME_RE.search`).
