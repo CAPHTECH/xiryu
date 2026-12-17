@@ -286,6 +286,7 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`forge`": Probe(["forge", req, "-o", str(work / "forged.xry"), "--llm-cmd", " ".join(llm + ["xry"])]),
         "`prove`": Probe(["prove", "--equiv", "a and b", "b and a"]),
         "`diff`": Probe(["diff", "--domain", "workflow", dsl, dsl]),
+        "`ambiguity`": Probe(["ambiguity", "--domain", "workflow", "--input-actions", "go", "--observe", "state", dsl]),
         "`refine`": Probe(["refine", spec, spec, str(work / "map.txt")]),
         "`structure`": Probe(["structure", spec]),
         "`trace check`": Probe(["trace", "check", spec, str(work / "t.json")]),
@@ -389,7 +390,7 @@ class CliCoverageContractTest(unittest.TestCase):
     def test_xiryu_py_hosts_exactly_the_delegated_commands(self):
         """Issue #137 P2b: the native-only commands are gone from xiryu-forge/delegate.py; what is left is what the native binary
         delegates (the gate of `domain new` included: it hands over `domain check <name>`)."""
-        for gone in ("meta", "forge", "prove", "refine", "diff", "domain init", "domain extract", "domain sql-extract",
+        for gone in ("meta", "forge", "prove", "refine", "diff", "ambiguity", "domain init", "domain extract", "domain sql-extract",
                      "domain new"):
             self.assertNotIn(gone, self.py_tree)
         self.assertEqual(delegation_problems(coverage(self.en), probes(Path("/w"), ["llm"]), self.py_tree), [])
@@ -598,7 +599,7 @@ _IND_XRY = "mode induction\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid
 _IND_DSL = "mode induction\nhorizon 2\nstates a, b, c\ninitial a\nroles u\ntransition go: a -> b by u\nforbid state == c\n"
 # Commands the native binary parses itself; `--help` must print their usage and exit 0 without a checkout.
 _NATIVE_HELP = (
-    ["check"], ["check", "--json"], ["meta"], ["forge"], ["prove"], ["refine"], ["diff"], ["structure"], ["domain"], ["domain", "list"],
+    ["check"], ["check", "--json"], ["meta"], ["forge"], ["prove"], ["refine"], ["diff"], ["ambiguity"], ["structure"], ["domain"], ["domain", "list"],
     ["domain", "check"], ["domain", "verify"], ["domain", "new"], ["domain", "init"], ["domain", "extract"],
     ["domain", "sql-extract"],
 )
@@ -663,7 +664,7 @@ _HELP_CASES = (
 # (`HELP_GOLDEN`). The native-only commands left xiryu.py in P2b, so the native binary is now checked against the
 # frozen outcomes, and xiryu.py against them for the commands it still hosts (`structure` left it in P2c).
 HELP_GOLDEN = REPO / "tests" / "golden" / "help_detection.json"
-_PY_GONE = ("meta", "forge", "prove", "refine", "diff", "structure", "domain init", "domain extract", "domain sql-extract",
+_PY_GONE = ("meta", "forge", "prove", "refine", "diff", "ambiguity", "structure", "domain init", "domain extract", "domain sql-extract",
             "domain new")
 
 

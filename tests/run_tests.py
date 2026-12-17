@@ -44,6 +44,7 @@ SMOKE_TESTS = (
     # CLI, skill and output contracts
     "test_skill_contract",
     "test_diff",
+    "test_ambiguity",
     "test_cli_coverage",
     "test_import_closure",
     "test_agent_output",

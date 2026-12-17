@@ -110,7 +110,7 @@ class NativePanicTest(unittest.TestCase):
         r, w = os.pipe()
         os.close(r)
         with os.fdopen(w, "wb") as broken:
-            for command in ("check", "meta", "forge", "prove", "refine", "diff", "structure", "domain",
+            for command in ("check", "meta", "forge", "prove", "refine", "diff", "ambiguity", "structure", "domain",
                             "domain init", "domain extract", "domain sql-extract", "domain new",
                             "domain list", "domain check", "domain verify", "trace check"):
                 with self.subTest(command=command):
