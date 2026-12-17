@@ -38,3 +38,7 @@ xiryu-decl-semantics = { path = "crates/xiryu-decl-semantics" }
 # Zero external dependencies: fast offline builds and minimal supply-chain surface.
 # Note: xiryu-forge is still an UNTRUSTED frontend layer; every UNSAT verdict is
 # independently certified by the isolated xiryu-kernel TCB binary.
+
+[[example]]
+name = "patch_analysis"
+test = true
