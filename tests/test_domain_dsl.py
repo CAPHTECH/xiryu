@@ -105,8 +105,8 @@ def _bundle_files(bundle: str) -> dict[str, str]:
 
 def _native_domain_new(home: Path, name: str, req: Path, llm_cmd: str, *extra: str) -> subprocess.CompletedProcess:
     """The native `xiryu domain new NAME REQ --llm-cmd LLM` against `home`, a scratch xiryu checkout (copies
-    of xiryu.py and xiryu-forge/, an empty domains/) made by `_native_home`: the native command writes the
-    domain under the checkout's domains/ and delegates its acceptance gate to that checkout's xiryu.py, so
+    of xiryu-forge/delegate.py and xiryu-forge/, an empty domains/) made by `_native_home`: the native command writes the
+    domain under the checkout's domains/ and delegates its acceptance gate to that checkout's xiryu-forge/delegate.py, so
     the repository's own domains/ is never touched."""
     env = {
         **os.environ,
@@ -122,7 +122,6 @@ def _native_domain_new(home: Path, name: str, req: Path, llm_cmd: str, *extra: s
 def _native_home(tmp: Path) -> Path:
     home = tmp / "xiryu_home"
     home.mkdir()
-    shutil.copy2(REPO / "xiryu.py", home / "xiryu.py")
     shutil.copytree(REPO / "xiryu-forge", home / "xiryu-forge", ignore=shutil.ignore_patterns("__pycache__"))
     (home / "domains").mkdir()
     return home
@@ -775,7 +774,7 @@ class DomainGateIntegrationTest(unittest.TestCase):
 
     def test_domain_new_prints_warning_runs_gate_and_enforces_result(self):
         # Through the native `xiryu domain new` (the Python `domain_forge` is removed, Issue #137 P2b), whose
-        # acceptance gate is delegated to xiryu.py `domain check`.
+        # acceptance gate is delegated to xiryu-forge/delegate.py `domain check`.
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             home = _native_home(tmp)
@@ -982,18 +981,18 @@ def _big_spec(n_flags: int = 12, horizon: int = 12) -> str:
 
 
 def _run_main_in_process(argv: list[str], snapshot) -> tuple[int, str, str]:
-    """Run xiryu.py main() in-process with the live gate patched to 'pass' with `snapshot`.
+    """Run xiryu-forge/delegate.py main() in-process with the live gate patched to 'pass' with `snapshot`.
 
     TEST-ONLY gate bypass (mock.patch); exercises the real CLI dispatch and exit codes.
     """
-    spec = importlib.util.spec_from_file_location("_xiryu_cli_under_test", REPO / "xiryu.py")
+    spec = importlib.util.spec_from_file_location("_xiryu_cli_under_test", REPO / "xiryu-forge/delegate.py")
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
     fake_report = {"seed": 2026, "count": 0, "fresh_seed": 0, "fresh_count": 0, "sufficiency": {}, "faults": {}}
     out, err = io.StringIO(), io.StringIO()
     with mock.patch.object(
         domain_engine, "_run_domain_gate_with_snapshot", return_value=(True, fake_report, snapshot)
-    ), mock.patch.object(sys, "argv", ["xiryu.py", *argv]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    ), mock.patch.object(sys, "argv", ["xiryu-forge/delegate.py", *argv]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         with self_raises_exit() as box:
             cli.main()
     return box["code"], out.getvalue(), err.getvalue()
@@ -1050,15 +1049,15 @@ def _boom_specs(td: Path) -> dict[str, Path]:
 
 
 def _run_cli_domains(domains: Path, *argv: str, env: dict | None = None, timeout: int = 300) -> subprocess.CompletedProcess:
-    """Real `xiryu.py` process whose DOMAINS_DIR points at `domains` (real live gate, no bypass)."""
+    """Real `xiryu-forge/delegate.py` process whose DOMAINS_DIR points at `domains` (real live gate, no bypass)."""
     code = (
         "import runpy, sys\n"
         "from pathlib import Path\n"
         f"sys.path.insert(0, {str(REPO / 'xiryu-forge')!r})\n"
         "import domain_engine\n"
         f"domain_engine.DOMAINS_DIR = Path({str(domains)!r})\n"
-        f"sys.argv = [{str(REPO / 'xiryu.py')!r}] + sys.argv[1:]\n"
-        f"runpy.run_path({str(REPO / 'xiryu.py')!r}, run_name='__main__')\n"
+        f"sys.argv = [{str(REPO / 'xiryu-forge/delegate.py')!r}] + sys.argv[1:]\n"
+        f"runpy.run_path({str(REPO / 'xiryu-forge/delegate.py')!r}, run_name='__main__')\n"
     )
     eff_env = dict(env if env is not None else os.environ, PYTHONHASHSEED="0")
     return subprocess.run(
@@ -1925,7 +1924,6 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                 repo_copy / "xiryu-forge",
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
-            shutil.copy2(REPO / "xiryu.py", repo_copy / "xiryu.py")
             shutil.copytree(d, repo_copy / "domains" / "cache_flow")
             (repo_copy / "xiryu-kernel").mkdir()
             (repo_copy / "xiryu-kernel" / "target").symlink_to(REPO / "xiryu-kernel" / "target")
@@ -1934,13 +1932,13 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                 (repo_copy / "xiryu-forge-rs" / "target").symlink_to(REPO / "xiryu-forge-rs" / "target")
             eng_env = self._env(td_p / "eng_cache", {"XIRYU_CADICAL": str(cad_copy)})
             pr1 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "cache_flow", str(unsafe)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "cache_flow", str(unsafe)],
                 cwd=repo_copy, env=eng_env, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(pr1.returncode, 1, pr1.stdout + pr1.stderr)
             self.assertNotIn("cached", pr1.stderr)
             pr2 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "cache_flow", str(unsafe)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "cache_flow", str(unsafe)],
                 cwd=repo_copy, env=eng_env, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(pr2.returncode, 1, pr2.stdout + pr2.stderr)
@@ -1948,7 +1946,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             de_copy = repo_copy / "xiryu-forge" / "domain_engine.py"
             de_copy.write_bytes(de_copy.read_bytes() + b" ")
             pr3 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "cache_flow", str(unsafe)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "cache_flow", str(unsafe)],
                 cwd=repo_copy, env=eng_env, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(pr3.returncode, 1, pr3.stdout + pr3.stderr)
@@ -2086,7 +2084,6 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
     def _make_mini_repo(self, td_p: Path, name: str = "approval_flow") -> tuple[Path, Path]:
         repo_copy = td_p / "repo"
         shutil.copytree(REPO / "xiryu-forge", repo_copy / "xiryu-forge", ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copy2(REPO / "xiryu.py", repo_copy / "xiryu.py")
         shutil.copytree(APPROVAL_DIR, repo_copy / "domains" / name, ignore=shutil.ignore_patterns("__pycache__", ".gate.json"))
         (repo_copy / "xiryu-kernel").mkdir()
         (repo_copy / "xiryu-kernel" / "target").symlink_to(REPO / "xiryu-kernel" / "target")
@@ -2124,7 +2121,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
 
             env = self._env(td_p / "cache")
             p1 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(unsafe)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(unsafe)],
                 cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p1.returncode, 1, p1.stdout + p1.stderr)
@@ -2134,7 +2131,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             (repo_copy / "af_pre_t.py").write_text(pre_strip, encoding="utf-8")
             (repo_copy / "af_pre_r.py").write_text(pre_strip, encoding="utf-8")
             p2 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(unsafe)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(unsafe)],
                 cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p2.returncode, 2, p2.stdout + p2.stderr)
@@ -2162,13 +2159,13 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             env_off = self._env(td_p / "cache")
             env_off.pop("AF_X", None)
             p1 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(unsafe)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(unsafe)],
                 cwd=repo_copy, env=env_off, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p1.returncode, 1, p1.stdout + p1.stderr)
             self.assertIn("Gate cache skipped:", p1.stderr)
             p1b = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(unsafe)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(unsafe)],
                 cwd=repo_copy, env=env_off, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p1b.returncode, 1, p1b.stdout + p1b.stderr)
@@ -2177,7 +2174,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
 
             env_on = dict(env_off, AF_X="1")
             p2 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(unsafe)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(unsafe)],
                 cwd=repo_copy, env=env_on, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p2.returncode, 2, p2.stdout + p2.stderr)
@@ -2378,7 +2375,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
 
                 env = self._env(td_p / "cache")
                 p1 = subprocess.run(
-                    [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod)],
+                    [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(sod)],
                     cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
                 )
                 self.assertEqual(p1.returncode, 1, p1.stdout + p1.stderr)
@@ -2387,7 +2384,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
 
                 ext_file.write_text('{"mode": "lenient"}' if kind == "pocC" else "1", encoding="utf-8")
                 p2 = subprocess.run(
-                    [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod)],
+                    [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(sod)],
                     cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
                 )
                 self.assertEqual(p2.returncode, 2, p2.stdout + p2.stderr)
@@ -2421,7 +2418,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
 
             env = self._env(td_p / "cache")
             p_chk = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(sod)],
                 cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p_chk.returncode, 2, p_chk.stdout + p_chk.stderr)
@@ -2558,7 +2555,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             env = dict(self._env(cdir), TMPDIR=str(tdir), PYTHONHASHSEED="0")
             # Prime cache on cheap spec first.
             p_prime = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(EX_DIR / "safe_workflow.aflow")],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(EX_DIR / "safe_workflow.aflow")],
                 cwd=REPO, env=env, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p_prime.returncode, 0, p_prime.stdout + p_prime.stderr)
@@ -2598,7 +2595,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                 with self.subTest(sig=sig.name, delay=delay):
                     mark = f"XIRYU_TEST_MARK={os.getpid()}_{sig.value}_{delay}"
                     p = subprocess.Popen(
-                        [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", *specs],
+                        [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", *specs],
                         cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                         env=dict(env, XIRYU_TEST_MARK=mark.split("=", 1)[1]),
                         start_new_session=True,
@@ -2623,7 +2620,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                 with self.subTest(phase="live gate", delay=delay):
                     mark = f"XIRYU_TEST_MARK={os.getpid()}_gate_{delay}"
                     p = subprocess.Popen(
-                        [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", "--no-cache",
+                        [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", "--no-cache",
                          str(EX_DIR / "safe_workflow.aflow")],
                         cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                         env=dict(env, XIRYU_TEST_MARK=mark.split("=", 1)[1]),
@@ -2648,7 +2645,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             env1 = dict(self._env(td_p / "cache"), TMPDIR=str(t1), SHLVL="1", PYTHONHASHSEED="0")
             env1.pop("PYTHONPATH", None)
             p1 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(safe)],
                 cwd=REPO, env=env1, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
@@ -2656,7 +2653,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
 
             env2 = dict(env1, TMPDIR=str(t2), SHLVL="99")
             p2 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(safe)],
                 cwd=REPO, env=env2, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
@@ -2664,7 +2661,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
 
             env3 = dict(env2, PYTHONPATH=str(td_p))
             p3 = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(safe)],
                 cwd=REPO, env=env3, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(p3.returncode, 0, p3.stdout + p3.stderr)
@@ -2771,15 +2768,15 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             cdir = td_p / "cache"
             env = dict(self._env(cdir), PYTHONHASHSEED="0")
             pc = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe_spec)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(safe_spec)],
                 cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
             )
             pw = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(rare_spec)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(rare_spec)],
                 cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
             )
             pnc = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--no-cache", "--domain", "approval_flow", str(rare_spec)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--no-cache", "--domain", "approval_flow", str(rare_spec)],
                 cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(pc.returncode, 0, pc.stdout + pc.stderr)
@@ -2850,11 +2847,11 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                 cdir = td_p / "cache"
                 env = dict(self._env(cdir), PYTHONHASHSEED="0")
                 p1 = subprocess.run(
-                    [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod_spec)],
+                    [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(sod_spec)],
                     cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
                 )
                 p2 = subprocess.run(
-                    [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(sod_spec)],
+                    [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(sod_spec)],
                     cwd=repo_copy, env=env, capture_output=True, text=True, timeout=120,
                 )
                 self.assertEqual(p1.returncode, 1, p1.stdout + p1.stderr)
@@ -2971,7 +2968,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                 cdir = td_p / "cache"
                 env = dict(self._env(cdir), PYTHONHASHSEED="0")
                 p = subprocess.run(
-                    [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe_spec)],
+                    [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(safe_spec)],
                     cwd=repo_copy, env=env, capture_output=True, text=True, timeout=180,
                 )
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -3029,10 +3026,10 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
                 # CLI processes. Linux additionally enforces contention on one physical CPU.
                 cli = [sys.executable, "-c", (
                     "import os, runpy; os.process_cpu_count = lambda: 1; "
-                    "runpy.run_path('xiryu.py', run_name='__main__')"
+                    "runpy.run_path('xiryu-forge/delegate.py', run_name='__main__')"
                 )]
             else:
-                cli = ["taskset", "-c", "0", sys.executable, "xiryu.py"]
+                cli = ["taskset", "-c", "0", sys.executable, "xiryu-forge/delegate.py"]
             for idx in range(2):
                 cdir = td_p / f"cache_{idx}"
                 cdirs.append(cdir)
@@ -3096,7 +3093,7 @@ class DomainSpeedAndMultiOutputTest(unittest.TestCase):
             safe_spec = EX_DIR / "safe_workflow.aflow"
             t0 = time.monotonic()
             p = subprocess.run(
-                [sys.executable, "xiryu.py", "check", "--domain", "approval_flow", str(safe_spec)],
+                [sys.executable, "xiryu-forge/delegate.py", "check", "--domain", "approval_flow", str(safe_spec)],
                 cwd=repo_copy, env=env, capture_output=True, text=True, timeout=180,
             )
             dt = time.monotonic() - t0

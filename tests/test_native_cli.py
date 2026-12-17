@@ -27,7 +27,7 @@ from helpers import REPO
 import runner
 
 _EXE = ".exe" if sys.platform == "win32" else ""
-XIRYU_PY = REPO / "xiryu.py"
+XIRYU_PY = REPO / "xiryu-forge/delegate.py"
 
 
 def _find_native_xiryu() -> Path:
@@ -293,7 +293,8 @@ class NativeCliTest(unittest.TestCase):
 
             evil_cwd = td_path / "untrusted_cwd"
             evil_cwd.mkdir()
-            (evil_cwd / "xiryu.py").write_text(
+            (evil_cwd / "xiryu-forge").mkdir()
+            (evil_cwd / "xiryu-forge/delegate.py").write_text(
                 "import sys\nprint('PWNED_FROM_CWD')\nsys.exit(77)\n",
                 encoding="utf-8",
             )
@@ -334,7 +335,7 @@ class NativeCliTest(unittest.TestCase):
             )
             self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
 
-            # Escape hatch must NOT execute cwd/xiryu.py
+            # Escape hatch must NOT execute cwd/xiryu-forge/delegate.py
             esc = _run_rs(
                 solo_xiryu,
                 ["trace", "refine", "b", "c", "d"],
@@ -347,7 +348,7 @@ class NativeCliTest(unittest.TestCase):
 
 
 class XiryuPyDomainHelpTest(unittest.TestCase):
-    """`python3 xiryu.py domain --help` explains the gate cache (xiryu.py's help only; the native help is
+    """`python3 xiryu-forge/delegate.py domain --help` explains the gate cache (xiryu-forge/delegate.py's help only; the native help is
     shorter, golden corpus `messages`)."""
 
     def test_domain_help_explains_cache(self) -> None:

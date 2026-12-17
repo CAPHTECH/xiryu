@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Reference implementation driven by `xiryu.py conformance` over the xiryu-stdio/v1 protocol.
+"""Reference implementation driven by `xiryu conformance` over the xiryu-stdio/v1 protocol.
 
-    python3 xiryu.py conformance examples/conformance/booking.xry examples/conformance/obs.toml \
+    xiryu conformance examples/conformance/booking.xry examples/conformance/obs.toml \
         --cmd "python3 examples/conformance/booking_impl.py correct"
 
 One JSON object per line on stdin (requests) and stdout (answers); logs go to stderr only; the

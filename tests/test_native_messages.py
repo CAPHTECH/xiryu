@@ -1,6 +1,6 @@
 """Native messages (Issue #137 Phase 1b, from test_rust_message_parity.py).
 
-The byte-for-byte native == xiryu.py comparisons of that file (XryMessage, RefineMessage,
+The byte-for-byte native == xiryu-forge/delegate.py comparisons of that file (XryMessage, RefineMessage,
 StructureMessage and CliWhitespace cases) are in the golden corpus `messages`. What stays here pins
 what a golden does not hold: how a spec read from a stream is named (stdin redirected from a file and
 from a pipe), the SQL lexer's Unicode word rules, and the Unicode tables shared by `py_text.py` and

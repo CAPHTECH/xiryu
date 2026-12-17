@@ -387,7 +387,7 @@ def _solver_free_env(extract_dir: Path) -> dict[str, str]:
 def _python_free_env(env: dict[str, str]) -> dict[str, str]:
     """`env` with every PATH directory that holds a Python interpreter removed, so the native
     binary cannot reach Python (the smoke also runs outside any checkout without XIRYU_HOME, so
-    there is no xiryu.py to hand a command to either)."""
+    there is no xiryu-forge/delegate.py to hand a command to either)."""
     py_names = ("python", "python3", "python.exe", "python3.exe")
     out = dict(env)
     out["PATH"] = os.pathsep.join(
@@ -411,7 +411,7 @@ def smoke(archive: Path, examples: Path, version: str | None = None) -> None:
          (no XIRYU_CADICAL, no cadical on PATH, no XIRYU_HOME);
       3. `xiryu check` on a VIOLATION spec exits 1 (CaDiCaL produced a model);
       4. without Python on PATH (and outside any checkout, so nothing can be handed to
-         xiryu.py): a declarative DSFL (`check --domain cluster`, VERIFIED 0 / VIOLATION 1), its
+         xiryu-forge/delegate.py): a declarative DSFL (`check --domain cluster`, VERIFIED 0 / VIOLATION 1), its
          acceptance gate (`domain check cluster`, exit 0) and the dependent-type proof bridge
          (`prove --equiv ... --domain workflow`, exit 0 with QED from the bundled xiryu-tt);
       5. fault injection: with the bundled cadical removed the same check exits 2 with the

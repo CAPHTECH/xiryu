@@ -154,8 +154,8 @@ class ArchiveE2ETest(unittest.TestCase):
                 e2e.run_e2e(self.archive, REPO, phases=bad)
 
     def test_delegated_rows_added_later_get_a_generic_check(self):
-        # Rows other changes may add: a real xiryu.py command passes through the generic checks (and is
-        # listed in the notes); a command xiryu.py does not have fails them instead of passing vacuously.
+        # Rows other changes may add: a real xiryu-forge/delegate.py command passes through the generic checks (and is
+        # listed in the notes); a command xiryu-forge/delegate.py does not have fails them instead of passing vacuously.
         anchor = "| `trace refine` | delegated |"
         extra = ("| `trace refine` (again) | delegated | |\n| `frobnicate` | delegated | |\n"
                  "| `trace frob` | delegated | |\n")
@@ -174,7 +174,7 @@ class ArchiveE2ETest(unittest.TestCase):
             "phase A fail-closed `frobnicate` (generic) `xiryu frobnicate`",  # native: unknown subcommand
             "phase A fail-closed `frobnicate` (generic) `xiryu frobnicate`",
             "phase C `frobnicate` `xiryu frobnicate --help` (generic)",
-            "phase C `trace frob` `xiryu trace frob --help` (generic)",  # delegated, but xiryu.py has no such command
+            "phase C `trace frob` `xiryu trace frob --help` (generic)",  # delegated, but xiryu-forge/delegate.py has no such command
         ], probs)
 
     def test_fault_readme_drift_is_caught(self):
@@ -197,10 +197,9 @@ class ArchiveE2ETest(unittest.TestCase):
 
 
 
-# Stand-in xiryu.py: resolves the kernels with the checkout's real runner.py (copied into the home, so
+# Stand-in xiryu-forge/delegate.py: resolves the kernels with the checkout's real runner.py (copied into the home, so
 # `_REPO_ROOT` is the home) and runs each with --protocol; the stand-in kernels print who they are.
 _RESOLVE_STUB = """import os, subprocess, sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "xiryu-forge"))
 import runner
 for b in (runner.KERNEL_BIN, runner.TT_BIN):
     try:
@@ -231,7 +230,7 @@ class DelegationHandsArchiveKernelsTest(unittest.TestCase):
             home = root / "home"
             shutil.copytree(REPO / "xiryu-forge", home / "xiryu-forge",
                             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            (home / "xiryu.py").write_text(_RESOLVE_STUB, encoding="utf-8")
+            (home / "xiryu-forge/delegate.py").write_text(_RESOLVE_STUB, encoding="utf-8")
             bindir = root / "bin"
             bindir.mkdir()
             shutil.copy2(forge_dir / "xiryu", bindir / "xiryu")

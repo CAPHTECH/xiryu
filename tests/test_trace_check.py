@@ -1147,7 +1147,7 @@ _REVIEW_CASES = {
  "surr_enum_value": ("mode bmc\nsteps 1\nenum s = a | b\ninit s == a\nforbid s == b\n", '{"steps":[{"state":{"s":"\\ud800\\udb80\\udc00\\u0027x"}}]}', []),
  "dup_after_many": (_REVIEW_SPEC, '{"steps":[{"state":{"x":{' + ",".join(f'"{i}":0' for i in range(40000)) + ',"7":1}}}]}', []),
 }
-# (exit code, stderr) that `xiryu.py trace check` printed for each case at 9a4743a (the Python implementation,
+# (exit code, stderr) that `xiryu-forge/delegate.py trace check` printed for each case at 9a4743a (the Python implementation,
 # run on CPython 3.13.5); stdout was empty for all. {N9} / {N1}: 4300 nines / ones.
 _REVIEW_PYTHON = {
     'top_empty_key': (2, '[xiryu] ERROR: trace JSON: unknown top-level key(s)\n'),
@@ -1196,7 +1196,7 @@ class ReviewReproTest(unittest.TestCase):
 class OutputFailureTest(unittest.TestCase):
     """Codex review of PR #148: a failed write of the report is Python's `aborted (...)` error, exit 2 and no
     verdict (never the report's exit 0 / 1), and an unwritable stderr never turns an error into a crash (exit
-    101). Linux: stdout / stderr on /dev/full, as `xiryu.py trace check` printed at 9a4743a. Every OS: the
+    101). Linux: stdout / stderr on /dev/full, as `xiryu-forge/delegate.py trace check` printed at 9a4743a. Every OS: the
     reduced form through a pipe whose reader is closed."""
 
     OK = '{"steps": [{"state": {"x": false}}]}'
@@ -1257,7 +1257,7 @@ _RECURSION = "[xiryu] ERROR: trace check: resource limit (RecursionError); no ve
 
 class StackDepthTest(unittest.TestCase):
     """The native binary at the accepted nesting limits and one past them, on the stack it really runs on
-    (its main thread: 8 MiB on Linux and macOS, `/STACK:8388608` on Windows). Expected values: xiryu.py at
+    (its main thread: 8 MiB on Linux and macOS, `/STACK:8388608` on Windows). Expected values: xiryu-forge/delegate.py at
     9a4743a. A stack overflow would abort (no exit 2), which no handler in the binary can turn into an error."""
 
     def test_trace_json_at_and_past_the_depth_limit(self):
@@ -1282,7 +1282,7 @@ class StackDepthTest(unittest.TestCase):
 
     def test_include_chain_at_and_past_the_spec_resolver_limit(self):
         # The spec resolver runs first (before the annotation reader) and alone could overflow the stack:
-        # a file 983 levels deep is read; its `include` of a file not yet included is xiryu.py's RecursionError
+        # a file 983 levels deep is read; its `include` of a file not yet included is xiryu-forge/delegate.py's RecursionError
         # (here: missing, and 12,000 levels), while a malformed `include` line there is still a spec error.
         self._chains((
             (983, "bogus x", 2, "[xiryu] SPEC ERROR: f982.xry:1: Unsupported syntax: bogus x\n"),

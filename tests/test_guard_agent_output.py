@@ -473,7 +473,7 @@ class GuardScopeAndErrorsTest(unittest.TestCase):
 
 
 class GuardAbortJsonOutTest(unittest.TestCase):
-    """An abort that is not an XiryuError (exit 2 through xiryu.py's guard) still replaces --json-out PATH."""
+    """An abort that is not an XiryuError (exit 2 through xiryu-forge/delegate.py's guard) still replaces --json-out PATH."""
 
     def test_abort_replaces_an_earlier_report(self):
         import argparse

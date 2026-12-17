@@ -27,7 +27,7 @@ VERIFIED = "mode bmc\nsteps 2\nvar a\nvar b\ninit not a\ninit not b\ntrans next.
 
 
 def pipe_cli(*args: str, data: bytes, env: dict | None = None, native: bool = False) -> subprocess.CompletedProcess:
-    """Run `cat <tmpfile> | xiryu.py <args>` (or the native `xiryu` with `native=True`: `prove` and `meta` are native
+    """Run `cat <tmpfile> | xiryu-forge/delegate.py <args>` (or the native `xiryu` with `native=True`: `prove` and `meta` are native
     only since Issue #137 P2b) so the input really is a pipe."""
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "input"

@@ -1,4 +1,4 @@
-"""`prove` (xiryu-tt) through the native `xiryu` (Issue #137 P2b: no longer in xiryu.py): positive case and ill-typed / malformed proofs that must be REJECTED."""
+"""`prove` (xiryu-tt) through the native `xiryu` (Issue #137 P2b: no longer in xiryu-forge/delegate.py): positive case and ill-typed / malformed proofs that must be REJECTED."""
 import subprocess
 import sys
 import tempfile

@@ -1,9 +1,9 @@
 # Concurrent trace refinement (linearizability) with `xiryu trace refine --concurrent`
 
 ```sh
-python3 xiryu.py trace refine --concurrent --jsonl examples/trace_refine/counter.xry examples/trace_refine/obs_counter.toml examples/trace_refine/counter_linearizable.jsonl   # CONFORMS (linearized), exit 0
-python3 xiryu.py trace refine --concurrent --jsonl examples/trace_refine/counter.xry examples/trace_refine/obs_counter.toml examples/trace_refine/counter_lost_update.jsonl    # NON_LINEARIZABLE, exit 1
-python3 xiryu.py trace refine --concurrent --jsonl --emit-certificate certs/ SPEC.xry obs.toml history.jsonl
+xiryu trace refine --concurrent --jsonl examples/trace_refine/counter.xry examples/trace_refine/obs_counter.toml examples/trace_refine/counter_linearizable.jsonl   # CONFORMS (linearized), exit 0
+xiryu trace refine --concurrent --jsonl examples/trace_refine/counter.xry examples/trace_refine/obs_counter.toml examples/trace_refine/counter_lost_update.jsonl    # NON_LINEARIZABLE, exit 1
+xiryu trace refine --concurrent --jsonl --emit-certificate certs/ SPEC.xry obs.toml history.jsonl
 ```
 
 This is Phase 3 of issue #29. [Serial `trace refine`](trace-refinement.en.md) needs one snapshot per step in one order. When an implementation serves requests concurrently, a log only shows overlapping operation intervals, and a full snapshot cannot be taken while requests are in flight. `--concurrent` checks such a history for **linearizability** against the `.xry` spec: is there one serial order of the operations that respects real time and that the spec explains?

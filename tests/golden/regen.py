@@ -73,7 +73,7 @@ from pathlib import Path
 
 GOLDEN_DIR = Path(__file__).resolve().parent
 REPO = GOLDEN_DIR.parent.parent
-XIRYU_PY = REPO / "xiryu.py"
+XIRYU_PY = REPO / "xiryu-forge/delegate.py"
 _EXE = ".exe" if sys.platform == "win32" else ""
 
 # corpus name -> stores stdout/stderr verbatim (True) or as tagged lines plus a digest (False).

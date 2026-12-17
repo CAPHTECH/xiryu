@@ -1,13 +1,13 @@
 # Serial trace refinement with `xiryu trace refine`
 
 ```sh
-python3 xiryu.py trace refine examples/trace_refine/approval.xry examples/trace_refine/obs.toml examples/trace_refine/good.json
-python3 xiryu.py trace refine --jsonl --json-out report.json SPEC.xry obs.toml run1.jsonl run2.jsonl
-python3 xiryu.py trace refine --require-action-coverage SPEC.xry obs.toml traces/*.json
-python3 xiryu.py trace refine --domain state_machine --jsonl examples/trace_refine/approval.dsl examples/trace_refine/obs_dsl.toml examples/trace_refine/good_dsl.jsonl
-python3 xiryu.py trace refine --emit-certificate certs/ SPEC.xry obs.toml failing.json
-python3 xiryu.py trace refine --jsonl --strict-obs --check-properties examples/trace_refine/approval.xry examples/trace_refine/obs_e2e.toml examples/trace_refine/e2e_partitioned.jsonl
-python3 xiryu.py trace refine --json SPEC.xry obs.toml run.json     # one compact JSON line for agents
+xiryu trace refine examples/trace_refine/approval.xry examples/trace_refine/obs.toml examples/trace_refine/good.json
+xiryu trace refine --jsonl --json-out report.json SPEC.xry obs.toml run1.jsonl run2.jsonl
+xiryu trace refine --require-action-coverage SPEC.xry obs.toml traces/*.json
+xiryu trace refine --domain state_machine --jsonl examples/trace_refine/approval.dsl examples/trace_refine/obs_dsl.toml examples/trace_refine/good_dsl.jsonl
+xiryu trace refine --emit-certificate certs/ SPEC.xry obs.toml failing.json
+xiryu trace refine --jsonl --strict-obs --check-properties examples/trace_refine/approval.xry examples/trace_refine/obs_e2e.toml examples/trace_refine/e2e_partitioned.jsonl
+xiryu trace refine --json SPEC.xry obs.toml run.json     # one compact JSON line for agents
 ```
 
 `trace refine` checks that traces recorded from an implementation (raw JSON snapshots, one per step) refine an abstract `.xry` spec. It is the dynamic counterpart of [`xiryu refine`](refinement.en.md): instead of a design spec, the lower level is a finite set of observed runs, and instead of `map.txt`, a projection `obs.toml` maps each raw JSON snapshot to the abstract variables. This is Phase 1 of issue #29 (serial traces; concurrent histories are checked for linearizability with `--concurrent`, see [trace-concurrent.en.md](trace-concurrent.en.md); LCOV source attestation and the stdio driver are later phases).

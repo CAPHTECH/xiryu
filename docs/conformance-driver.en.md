@@ -1,13 +1,13 @@
 # Active stdio conformance driver: `xiryu conformance`
 
 ```sh
-python3 xiryu.py conformance examples/conformance/booking.xry examples/conformance/obs.toml \
+xiryu conformance examples/conformance/booking.xry examples/conformance/obs.toml \
     --cmd "python3 examples/conformance/booking_impl.py correct"
-python3 xiryu.py conformance SPEC.xry obs.toml --cmd "./target/debug/my-driver --db test" --episodes 200 --depth 12 --seed 3 --json
-python3 xiryu.py conformance SPEC.xry --export-contracts contracts.json
+xiryu conformance SPEC.xry obs.toml --cmd "./target/debug/my-driver --db test" --episodes 200 --depth 12 --seed 3 --json
+xiryu conformance SPEC.xry --export-contracts contracts.json
 ```
 
-`conformance` is Phase 4 of issue #29. [`trace refine`](trace-refinement.en.md) audits traces that already exist (the passive entry point); `conformance` instead starts the implementation itself, chooses the requests, and checks every answer as it arrives. It is meant as an intensifier for risky action pairs and boundaries, not as the main way to test an implementation. The native `xiryu` binary delegates the command to `xiryu.py`.
+`conformance` is Phase 4 of issue #29. [`trace refine`](trace-refinement.en.md) audits traces that already exist (the passive entry point); `conformance` instead starts the implementation itself, chooses the requests, and checks every answer as it arrives. It is meant as an intensifier for risky action pairs and boundaries, not as the main way to test an implementation. The native `xiryu` binary delegates the command to `xiryu-forge/delegate.py`.
 
 **Assurance.** A pass is `CONFORMS`: every driven answer is explained by the spec. This is dynamic conformance over the runs that were driven, never a proof. The command does not check the spec's own properties: run `xiryu check` on the spec, and `xiryu refine` against the requirements. Refinement transitivity (implementation ⊑ `.xry` ⊑ requirements) then carries those results over only as far as the driven runs go. Every verdict prints one `[xiryu] Scope: ...; unmodeled: ...` line, and the JSON report has the same text in `scope` / `unmodeled`.
 

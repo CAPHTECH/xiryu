@@ -18,12 +18,12 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --smoke
 
 The Rust implementation is canonical (Issue #137). `meta`, `forge`, `prove`, `refine`, `structure`, `domain init` / `extract` /
 `sql-extract` / `new` and the declarative gate run only in the native `xiryu` (`xiryu-forge-rs/target/release/xiryu`);
-`xiryu.py` hosts only what the native binary delegates (README cli-coverage table), and
-`tests/test_import_closure.py` fails on a `xiryu-forge/*.py` module that xiryu.py no longer reaches. The verifying
-commands of `xiryu.py` (`check` incl. `--json` and `--domain <Python DSFL>`,
+`xiryu-forge/delegate.py` hosts only what the native binary delegates (README cli-coverage table), and
+`tests/test_import_closure.py` fails on a `xiryu-forge/*.py` module that xiryu-forge/delegate.py no longer reaches. The verifying
+commands of `xiryu-forge/delegate.py` (`check` incl. `--json` and `--domain <Python DSFL>`,
 `domain check` / `verify` of a Python DSFL, `guard`) need the built `xiryu-forge` and fail closed (`[xiryu] ERROR`,
 exit 2) without it; there is no pure-Python mode. `trace refine` / `attest` and `conformance` require it to parse `.xry` (Issue #137 P7). `trace check`
-runs in the native binary (Issue #137 P4b) and xiryu.py no longer runs it. The native binary's output is pinned by the
+runs in the native binary (Issue #137 P4b) and xiryu-forge/delegate.py no longer runs it. The native binary's output is pinned by the
 goldens in `tests/golden/` (a deliberate output change is recorded with `regen.py --update --reason`, see
 [tests/golden/README.md](tests/golden/README.md)).
 
@@ -41,7 +41,7 @@ python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --s
 1. The PR-tier commands above.
 2. The QA-tier Python suite: `PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --fast`.
 3. When DSFL / domain code changes (`domains/`, `xiryu-forge/domain*.py`):
-   `python3 xiryu.py domain check sql_migration` and `python3 xiryu.py domain check approval_flow`.
+   `xiryu-forge-rs/target/release/xiryu domain check sql_migration` and `xiryu-forge-rs/target/release/xiryu domain check approval_flow`.
 
 Tests that need CaDiCaL find it on `PATH` or through `XIRYU_CADICAL` (path to a `cadical` executable); set it when
 `cadical` is not on `PATH`. CI requires `skipped=0` in every Python run, so a skip is a failure there.

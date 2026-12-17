@@ -22,7 +22,7 @@ The Scope line and `--json` are described in [Agent output](#agent-output-scope-
 
 The native binary runs built-in and custom `config_policy` packs directly. The archive includes the
 Compose, Kubernetes and Terraform packs and needs no Python for these checks. SQL packs (`postgres`,
-`mysql` and custom packs using `sql_migration`) still run through `xiryu.py` and the Python DSFL
+`mysql` and custom packs using `sql_migration`) still run through `xiryu-forge/delegate.py` and the Python DSFL
 acceptance gate. They require a checkout and Python 3.11+ (cached like `check --domain sql_migration`).
 
 ## Built-in packs

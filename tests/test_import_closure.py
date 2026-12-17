@@ -1,9 +1,9 @@
 """Issue #137 P2b: no dead Python module. The native `xiryu` binary runs a command through Python only by
-re-running it as `python3 xiryu.py <argv>` (the delegated rows of the README cli-coverage table;
-tests/test_cli_coverage.py checks that xiryu.py hosts exactly those commands). So every `xiryu-forge/*.py` must be
-in the import closure of xiryu.py: a module nothing imports any more is dead and fails this test.
+re-running it as `python3 xiryu-forge/delegate.py <argv>` (the delegated rows of the README cli-coverage table;
+tests/test_cli_coverage.py checks that xiryu-forge/delegate.py hosts exactly those commands). So every `xiryu-forge/*.py` must be
+in the import closure of xiryu-forge/delegate.py: a module nothing imports any more is dead and fails this test.
 
-The closure is static: every `import` / `from ... import` in xiryu.py and in the modules it reaches, including the
+The closure is static: every `import` / `from ... import` in xiryu-forge/delegate.py and in the modules it reaches, including the
 lazy imports inside functions. It is over-approximate (an import in a dead branch still counts); the command-level
 check is test_cli_coverage's. The other direction is checked too: every name the closure imports is a module of
 xiryu-forge/ or of the standard library, so deleting a module that a lazy import still needs fails here, not only on
@@ -20,7 +20,7 @@ from pathlib import Path
 from helpers import REPO
 
 FORGE = REPO / "xiryu-forge"
-ENTRY = REPO / "xiryu.py"
+ENTRY = REPO / "xiryu-forge/delegate.py"
 
 
 def _all_imports(path: Path) -> set[str]:
@@ -39,7 +39,7 @@ def _imports(path: Path, modules: set[str]) -> set[str]:
 
 def closure(forge: Path, entry: Path) -> tuple[set[str], set[str]]:
     """(modules reached from `entry`, all modules of `forge`)."""
-    modules = {p.stem for p in forge.glob("*.py")}
+    modules = {p.stem for p in forge.glob("*.py") if p != entry}
     seen: set[str] = set()
     todo = [entry]
     while todo:
@@ -50,7 +50,7 @@ def closure(forge: Path, entry: Path) -> tuple[set[str], set[str]]:
 
 
 def unresolved(forge: Path, entry: Path) -> list[str]:
-    """Names imported by xiryu.py or a module it reaches that are neither a forge module nor in the stdlib."""
+    """Names imported by xiryu-forge/delegate.py or a module it reaches that are neither a forge module nor in the stdlib."""
     seen, modules = closure(forge, entry)
     names: set[str] = set()
     for path in [entry, *(forge / f"{m}.py" for m in seen)]:
@@ -75,13 +75,12 @@ class ImportClosureTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             forge = Path(td) / "xiryu-forge"
             shutil.copytree(FORGE, forge, ignore=shutil.ignore_patterns("__pycache__"))
-            entry = Path(td) / "xiryu.py"
-            shutil.copy2(ENTRY, entry)
+            entry = Path(td) / "xiryu-forge/delegate.py"
             self.assertEqual(unreached(forge, entry), [])
             (forge / "orphan.py").write_text("import runner\n", encoding="utf-8")
             self.assertEqual(unreached(forge, entry), ["orphan"])
             (forge / "orphan.py").unlink()
-            # `guard` is imported only by xiryu.py (lazily, inside functions): drop those imports.
+            # `guard` is imported only by xiryu-forge/delegate.py (lazily, inside functions): drop those imports.
             text = entry.read_text(encoding="utf-8")
             self.assertIn("import guard", text)
             entry.write_text(text.replace("import guard", "import json as _guard_gone"), encoding="utf-8")

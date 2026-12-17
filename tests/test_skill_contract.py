@@ -158,7 +158,7 @@ def schema_problems(block: str, check_doc: dict, trace_doc: dict, domain_doc: di
 def flag_problems(block: str, help_texts: dict[str, str]) -> list[str]:
     problems = []
     for ln in block.splitlines():
-        m = re.match(r'^\| .*? \| `(?:python3 "\$XIRYU/xiryu.py"|"\$XIRYU/xiryu-forge-rs/target/release/xiryu") '
+        m = re.match(r'^\| .*? \| `"\$XIRYU/xiryu-forge-rs/target/release/xiryu" '
                      r"(trace check|check|guard)([^`]*)`", ln)
         if not m:
             continue
@@ -215,10 +215,10 @@ def section1_rows(text: str) -> dict[str, str]:
         if not ln.startswith("| `"):
             continue
         first = re.split(r"(?<!\\)\|", ln.strip().strip("|"))[0]
-        # Native-only commands (Issue #137 P2b) must be spelled with the native binary, the rest with xiryu.py.
-        m = re.match(r'\s*`(python3 "\$XIRYU/xiryu.py"|"\$XIRYU/xiryu-forge-rs/target/release/xiryu") (trace check|[a-z]+)', first)
-        if m and m.group(2) in SECTION1_COMMANDS and (m.group(1).startswith('"')) == (m.group(2) in NATIVE_ROWS):
-            rows[m.group(2)] = rows.get(m.group(2), "") + first
+        # All public examples use the native entry point.
+        m = re.match(r'\s*`"\$XIRYU/xiryu-forge-rs/target/release/xiryu" (trace check|[a-z]+)', first)
+        if m and m.group(1) in SECTION1_COMMANDS:
+            rows[m.group(1)] = rows.get(m.group(1), "") + first
     return rows
 
 
@@ -467,12 +467,12 @@ class SkillContractTest(unittest.TestCase):
             "nonexistent refine flag": self.text.replace("[--check-liveness [--liveness-steps N]]",
                                                          "[--check-liveness [--liveness-steps N]] [--bogus]"),
             "dropped forge row": self.text.replace('| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" forge ', "| `forge ", 1),
-            "forge row through xiryu.py": self.text.replace(
-                '| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" forge ', '| `python3 "$XIRYU/xiryu.py" forge ', 1
+            "forge row through xiryu-forge/delegate.py": self.text.replace(
+                '| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" forge ', '| `python3 "$XIRYU/xiryu-forge/delegate.py" forge ', 1
             ),
-            "trace check row through xiryu.py": self.text.replace(
+            "trace check row through xiryu-forge/delegate.py": self.text.replace(
                 '\n| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" trace check [--jsonl',
-                '\n| `python3 "$XIRYU/xiryu.py" trace check [--jsonl', 1
+                '\n| `python3 "$XIRYU/xiryu-forge/delegate.py" trace check [--jsonl', 1
             ),
         }
         for label, mutated in section1_mutations.items():

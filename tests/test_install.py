@@ -146,12 +146,11 @@ class InstallScriptTest(unittest.TestCase):
             )
             self.assertEqual(uninst.returncode, 0, uninst.stdout + uninst.stderr)
             self.assertFalse(wrapper.exists())
-            self.assertTrue((REPO / "xiryu.py").is_file())
+            self.assertTrue((REPO / "xiryu-forge/delegate.py").is_file())
 
     def _prepare_prebuilt_checkout(self, checkout: Path) -> None:
         checkout.mkdir()
         shutil.copy2(INSTALL_SH, checkout / "install.sh")
-        shutil.copy2(REPO / "xiryu.py", checkout / "xiryu.py")
         shutil.copytree(REPO / "xiryu-forge", checkout / "xiryu-forge", ignore=shutil.ignore_patterns("__pycache__"))
         (checkout / "xiryu-kernel").mkdir()
         shutil.copy2(REPO / "xiryu-kernel" / "Cargo.toml", checkout / "xiryu-kernel" / "Cargo.toml")
@@ -637,7 +636,7 @@ class InstallScriptTest(unittest.TestCase):
             self.assertFalse((k_out / "xiryu-kernel").exists())
 
     def test_failed_native_build_fails_the_install(self) -> None:
-        """A failed `cargo build` of xiryu-forge-rs is fatal: no `python3 xiryu.py` wrapper (Issue #137 P2b)."""
+        """A failed `cargo build` of xiryu-forge-rs is fatal: no `python3 xiryu-forge/delegate.py` wrapper (Issue #137 P2b)."""
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             checkout = td_path / "checkout"

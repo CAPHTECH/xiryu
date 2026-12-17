@@ -1,4 +1,4 @@
-# Abstract seat booking that an implementation is driven against (`xiryu.py conformance`).
+# Abstract seat booking that an implementation is driven against (`xiryu conformance`).
 # booking_impl.py is the reference implementation (and its deliberately broken variants);
 # obs.toml projects its raw JSON state onto these variables.
 mode bmc

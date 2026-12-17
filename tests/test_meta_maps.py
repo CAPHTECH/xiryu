@@ -6,7 +6,7 @@ declaration, none on a `map` / `set` line. Action reachability is checked per in
 in the output is public (`m[key]`, `a(key)`). The expected values below are enumerated by hand from
 the unexpanded specs, not taken from the product's tables.
 
-These tests run the native `xiryu meta` (Issue #137 P2b removed it from `xiryu.py`); tests/golden (corpus `messages`)
+These tests run the native `xiryu meta` (Issue #137 P2b removed it from `xiryu-forge/delegate.py`); tests/golden (corpus `messages`)
 pins its output byte for byte. The probe Spec of the antecedent check keeping the map tables is observed end to end
 (`test_state_fairness_line_is_mutated_and_matters`: AE1's antecedent `req[a]` REACHABLE); an over-estimate mutant
 being a SPEC ERROR status is xiryu-forge-rs/src/xry_meta.rs `over_estimate_mutant_is_a_spec_error_status`.

@@ -8,10 +8,10 @@ spec actions to production source with `#: src:` annotations and checks those lo
 LCOV coverage of the run that produced the trace.
 
 ```console
-$ python3 xiryu.py trace attest order.xry obs.toml trace.json --lcov real.lcov --src-root .
+$ xiryu trace attest order.xry obs.toml trace.json --lcov real.lcov --src-root .
 [trace] Result: ATTESTED
 ...
-$ python3 xiryu.py trace attest order.xry obs.toml trace.json --lcov mock.lcov --src-root .
+$ xiryu trace attest order.xry obs.toml trace.json --lcov mock.lcov --src-root .
 [trace] Result: UNATTESTED_SOURCE_EXECUTION (UNATTESTED_ACTION)
 ...
 [trace]   submit: UNATTESTED (certain, 1 step; SRC_NOT_EXECUTED)

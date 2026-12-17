@@ -1,5 +1,5 @@
 """`xiryu prove --equiv / --implies` (the Rust `tt_bridge`, native only since Issue #137 P2b removed
-`xiryu-forge/tt_bridge.py` and `prove` from xiryu.py)."""
+`xiryu-forge/tt_bridge.py` and `prove` from xiryu-forge/delegate.py)."""
 from __future__ import annotations
 
 import os
@@ -824,7 +824,7 @@ class TTBridgeProofTest(unittest.TestCase):
 
         repo_root = Path(__file__).resolve().parent.parent
         public_exports = {
-            "xiryu.py": set(),
+            "xiryu-forge/delegate.py": set(),
         }
         for rel, allowed_top in public_exports.items():
             src = (repo_root / rel).read_text(encoding="utf-8")

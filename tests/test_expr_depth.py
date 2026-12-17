@@ -4,7 +4,7 @@ Every `.xry` expression is measured on its tokens (`xry_parser::expr_depth` in R
 SPEC ERROR with the same message in both CLIs, never a RecursionError (Python, exit 1) or a
 stack overflow (Rust, exit 134). These tests pin the measure, both sides of the limit for each kind
 of nesting and each place an expression is written, and the native CLI end to end (Issue #137 P1b:
-the byte-exact outputs it shared with xiryu.py are golden corpus `messages`).
+the byte-exact outputs it shared with xiryu-forge/delegate.py are golden corpus `messages`).
 """
 from __future__ import annotations
 

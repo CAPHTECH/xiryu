@@ -1,6 +1,6 @@
 # Interpreting xiryu results
 
-Both CLIs use `xiryu-forge-rs/src/verify.rs` and `cnf.rs` for verification. See also `xry_meta.rs`, `refine.rs` and `structure.rs` for native commands and `xiryu-forge/runner.py` and `xiryu.py` for delegated commands.
+Both CLIs use `xiryu-forge-rs/src/verify.rs` and `cnf.rs` for verification. See also `xry_meta.rs`, `refine.rs` and `structure.rs` for native commands and `xiryu-forge/runner.py` and `xiryu-forge/delegate.py` for delegated commands.
 
 ## What each mode actually checks
 

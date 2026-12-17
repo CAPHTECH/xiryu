@@ -34,7 +34,7 @@ def run(args, env=None, cwd=REPO):
 
 def run_native(args, env=None, cwd=REPO):
     """The native `xiryu` binary, for the commands it runs itself (meta, forge, prove; Issue #137 P2b removed them
-    from xiryu.py). The same error contract holds there: one `[xiryu] ERROR:` line, exit 2."""
+    from xiryu-forge/delegate.py). The same error contract holds there: one `[xiryu] ERROR:` line, exit 2."""
     return run_xiryu(*map(str, args), env=env, cwd=cwd)
 
 
@@ -438,7 +438,7 @@ if __name__ == "__main__":
 
 
 class FailClosedCrashTest(ErrorAssertions):
-    """Issue #137: exit 1 comes only from a VIOLATION. Any exception on the xiryu.py paths (MemoryError /
+    """Issue #137: exit 1 comes only from a VIOLATION. Any exception on the xiryu-forge/delegate.py paths (MemoryError /
     RecursionError of #136, an internal error, a failure before dispatch or at import time) is one
     `[xiryu] ERROR ...; no verdict` line and exit 2, and an aborted run leaves no verdict on stdout, even
     when it fails after the verdict line was printed. Errors are raised through patched functions inside the
@@ -453,7 +453,7 @@ class FailClosedCrashTest(ErrorAssertions):
         "def boom(*a, **k):\n"
         "    raise {exc}('injected')\n"
         "with mock.patch.object(importlib.import_module({module!r}), {attr!r}, boom):\n"
-        "    sys.argv = ['xiryu.py', *{argv!r}]\n"
+        "    sys.argv = ['xiryu-forge/delegate.py', *{argv!r}]\n"
         "    runpy.run_path({cli!r}, run_name='__main__')\n"
     )
 
@@ -633,12 +633,12 @@ class FailClosedCrashTest(ErrorAssertions):
 
 
 class VerdictLineFamiliesTest(unittest.TestCase):
-    """The stdout gate of xiryu.py holds output from the first verdict line on (Issue #137). One line of each
+    """The stdout gate of xiryu-forge/delegate.py holds output from the first verdict line on (Issue #137). One line of each
     family of verdict lines the Python commands print must start holding; progress lines must not."""
 
     VERDICTS = (
         # meta / prove (`QED`, `VERIFIED`, `REJECTED` detail lines) / refine (`REFINES`) / structure / the declarative
-        # gate are native only (Issue #137 P2b/P2c) and print nothing through xiryu.py, so their families are gone from the gate.
+        # gate are native only (Issue #137 P2b/P2c) and print nothing through xiryu-forge/delegate.py, so their families are gone from the gate.
         "[xiryu] Result: VIOLATION", "[xiryu] Summary: exit 1 VIOLATION: a.xry", "[xiryu-tt] Result: VERIFIED",
         "[trace] Result: CONFORMS",
         "[conformance] Result: CONFORMS", "[guard] Result: PASS",
@@ -665,11 +665,11 @@ class VerdictLineFamiliesTest(unittest.TestCase):
         try:
             spec.loader.exec_module(mod)
         finally:
-            sys.excepthook = hook  # loading xiryu.py installs its fail-closed hook; keep the test runner's
+            sys.excepthook = hook  # loading xiryu-forge/delegate.py installs its fail-closed hook; keep the test runner's
         return mod
 
     def test_every_tagged_line_literal_is_classified(self):
-        """Every `[tag] ...` string literal in xiryu.py and xiryu-forge/*.py is exactly one of: a verdict line
+        """Every `[tag] ...` string literal in xiryu-forge/delegate.py and xiryu-forge/*.py is exactly one of: a verdict line
         (matched by the gate, or the start of one of the listed verdict examples, `f"[domain] Case {tag}: ..."`),
         a non-verdict (`NON_VERDICT_PREFIXES`), or a computed-text line counted in `DYNAMIC_LINE_SITES`. A new
         verdict line must therefore be added to `VERDICT_LINES` (or classified) before this test passes."""
@@ -760,7 +760,7 @@ class VerdictLineFamiliesTest(unittest.TestCase):
                 "        sys.stderr.write(f'HELD={held!r}\\n')\n"
                 "    return real(*a, **k)\n"
                 "runner.run_pipeline = probe\n"
-                f"sys.argv = ['xiryu.py', 'check', {str(spec)!r}, {str(spec)!r}, {str(spec)!r}]\n"
+                f"sys.argv = ['xiryu-forge/delegate.py', 'check', {str(spec)!r}, {str(spec)!r}, {str(spec)!r}]\n"
                 f"runpy.run_path({str(CLI)!r}, run_name='__main__')\n"
             )
             p = subprocess.run([sys.executable, "-c", probe], cwd=REPO, capture_output=True, text=True, timeout=120)

@@ -1,4 +1,4 @@
-"""Tests for source-execution attestation (`xiryu.py trace attest`, issue #29 Phase 2).
+"""Tests for source-execution attestation (`xiryu-forge/delegate.py trace attest`, issue #29 Phase 2).
 
 `#: src:` annotations of the actions that explain trace steps are matched against LCOV coverage; a
 fired action whose production location was not executed is `UNATTESTED_SOURCE_EXECUTION` (exit 4).

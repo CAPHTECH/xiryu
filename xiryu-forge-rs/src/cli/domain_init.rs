@@ -259,7 +259,7 @@ pub fn run_domain_init(
 }
 
 pub fn run_domain_list(raw_args: &[String]) -> ExitCode {
-    // `domain list` takes no arguments. Parse them before anything else, as argparse does in xiryu.py,
+    // `domain list` takes no arguments. Parse them before anything else, as argparse does in xiryu-forge/delegate.py,
     // whether or not a checkout is found (Issue #39: without one, the native binary used to ignore
     // `--help` and list): a help request before the first `--` (as argparse reads it, Issue #59) prints the
     // usage (exit 0) even after a stray argument, since argparse acts on it before it reports the leftovers;

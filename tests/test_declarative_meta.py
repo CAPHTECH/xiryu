@@ -1,5 +1,5 @@
 """Tests for native `xiryu meta --domain` (Issue #137 P2b: `xiryu-forge/declarative_meta.py` is gone; the cases run the
-native binary with the assertions they had on `xiryu.py meta`)."""
+native binary with the assertions they had on `xiryu-forge/delegate.py meta`)."""
 from __future__ import annotations
 
 import json
@@ -41,7 +41,7 @@ class DeclarativeMetaTest(unittest.TestCase):
 
     def test_python_domain_and_flag_validation_errors(self):
         # An existing spec: the native binary reads the spec before it looks at the domain (a missing file is
-        # "cannot read", exit 2, first), xiryu.py rejected the domain first.
+        # "cannot read", exit 2, first), xiryu-forge/delegate.py rejected the domain first.
         proc_py = run_xiryu("meta", "--domain", "approval_flow", "domains/approval_flow/examples/safe_workflow.aflow")
         self.assertEqual(proc_py.returncode, 2, proc_py.stdout + proc_py.stderr)
         self.assertIn("declarative .toml DSFLs only", proc_py.stderr)

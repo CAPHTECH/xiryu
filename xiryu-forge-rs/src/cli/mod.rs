@@ -1,8 +1,8 @@
 //! Native unified `xiryu` CLI entrypoint (Phase 6C).
 //! Executes core `.xry`, declarative `.toml` DSFL, `prove`, `meta`, `forge`, `domain init/list/extract/sql-extract`
 //! `refine` / `structure` and `trace check` natively, while delegating custom Python DSFLs, `trace refine` /
-//! `attest`, `conformance` and SQL `guard` packs to `xiryu.py` when present (coverage contract:
-//! README.md "Native `xiryu` vs `python3 xiryu.py`", enforced by tests/test_cli_coverage.py).
+//! `attest`, `conformance` and SQL `guard` packs to `xiryu-forge/delegate.py` when present (coverage contract:
+//! README.md "Native `xiryu` vs `python3 xiryu-forge/delegate.py`", enforced by tests/test_cli_coverage.py).
 
 mod decl_expr;
 mod refine_cmd;
@@ -2001,7 +2001,7 @@ pub fn run_xiryu_cli() -> ExitCode {
             Ok(s) => raw_args.push(s),
             Err(bad) => {
                 eprintln!(
-                    "[xiryu] ERROR: argument {bad:?} is not valid UTF-8; the native binary accepts UTF-8 arguments only (python3 xiryu.py accepts it)"
+                    "[xiryu] ERROR: argument {bad:?} is not valid UTF-8; the native binary accepts UTF-8 arguments only (python3 xiryu-forge/delegate.py accepts it)"
                 );
                 return ExitCode::from(2);
             }
@@ -2042,7 +2042,7 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         // `trace check` is native (Issue #137 P4b), also as `trace -- check` (argparse drops that `--` before
         // the subcommand). `trace refine` / `attest`, `conformance` and every other `trace` line (help,
         // a missing or unknown subcommand, options before it: argparse rejects or prints help for those before any
-        // command runs) go to the Python checkout with the original argv; xiryu.py keeps the `trace check` usage
+        // command runs) go to the Python checkout with the original argv; xiryu-forge/delegate.py keeps the `trace check` usage
         // for them but no longer runs it.
         "trace" if raw_args.get(1).map(String::as_str) == Some("check") => trace_cmd::cmd_trace_check(&raw_args[2..]),
         "trace"

@@ -73,7 +73,7 @@ PROVE_EXPECTED = {
 }
 # Inputs exercised together by tests/test_refine.py.
 REFINE_EXAMPLE = {"refine/design.xry", "refine/requirements.xry", "refine/map.txt"}
-# Trace refinement example exercised by tests/test_trace_refine.py (`xiryu.py trace refine`).
+# Trace refinement example exercised by tests/test_trace_refine.py (`xiryu-forge/delegate.py trace refine`).
 TRACE_REFINE_EXAMPLE = {
     "trace_refine/approval.xry",
     "trace_refine/obs.toml",
@@ -91,7 +91,7 @@ TRACE_REFINE_EXAMPLE = {
     "trace_refine/counter_linearizable.jsonl",
     "trace_refine/counter_lost_update.jsonl",
 }
-# Source-execution attestation example exercised by tests/test_source_attest.py (`xiryu.py trace attest`).
+# Source-execution attestation example exercised by tests/test_source_attest.py (`xiryu-forge/delegate.py trace attest`).
 SOURCE_ATTEST_EXAMPLE = {
     "source_attest/order.xry",
     "source_attest/obs.toml",
@@ -102,7 +102,7 @@ SOURCE_ATTEST_EXAMPLE = {
     "source_attest/harness_mock.py",
     "source_attest/app/orders.py",
 }
-# Stdio conformance driver example exercised by tests/test_conformance.py (`xiryu.py conformance`).
+# Stdio conformance driver example exercised by tests/test_conformance.py (`xiryu-forge/delegate.py conformance`).
 CONFORMANCE_EXAMPLE = {
     "conformance/booking.xry",
     "conformance/obs.toml",
