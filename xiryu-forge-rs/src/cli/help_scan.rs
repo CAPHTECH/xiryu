@@ -113,6 +113,7 @@ pub(crate) const TOP: Cmd = Cmd {
         ("forge", &FORGE),
         ("prove", &PROVE),
         ("refine", &REFINE),
+        ("diff", &DIFF),
         ("structure", &STRUCTURE),
         ("domain", &DOMAIN),
     ],
@@ -183,6 +184,19 @@ pub(crate) const PROVE: Cmd = cmd(
         val(&["--nat-var"]),
         val(&["-o", "--out"]),
     ],
+);
+
+pub(crate) const DIFF: Cmd = cmd(
+    r#"usage: xiryu diff [-h] --domain DOMAIN_OR_TOML [--depth N] [--max-states N] [--json] OLD NEW
+
+Find a shortest added, removed or changed finite execution in deterministic declarative models.
+  --domain DOMAIN_OR_TOML  Common declarative schema
+  --depth N                Maximum number of actions (default: explore to closure)
+  --max-states N           State and per-enumeration budget (default: 50000)
+  --json                   Emit xiryu-diff/v1 with replayable steps
+  -h, --help               Show this help
+Exit 0 complete match, 1 difference, 2 error or unsupported, 3 incomplete."#,
+    &[val(&["--domain"]), int(&["--depth"]), int(&["--max-states"]), flag(&["--json"])],
 );
 
 pub(crate) const REFINE: Cmd = cmd(
