@@ -282,7 +282,7 @@ class GoldenTest(unittest.TestCase):
                                   golden["cli#49"], nt=True)
 
     def test_directory_open_error_per_platform(self) -> None:
-        # The ground for `nt_os_error`: CPython itself (what xiryu.py printed through `e.strerror`) gets
+        # The ground for `nt_os_error`: CPython itself (what xiryu-forge/delegate.py printed through `e.strerror`) gets
         # EACCES (PermissionError) for opening a directory on Windows and EISDIR (IsADirectoryError) elsewhere,
         # for reading and for writing; `Path("")` is the working directory. Runs on every OS.
         import errno

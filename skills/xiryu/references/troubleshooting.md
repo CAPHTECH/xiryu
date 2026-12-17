@@ -4,18 +4,18 @@
 
 ```text
 $XIRYU/xiryu-forge-rs/target/release/xiryu      # CLI entry point (native; built by cargo)
-$XIRYU/xiryu.py                          # host of the delegated commands (python3, stdlib only)
+$XIRYU/xiryu-forge/delegate.py                          # host of the delegated commands (python3, stdlib only)
 $XIRYU/xiryu-forge/                      # untrusted Python frontend of the delegated commands: compiler, runner, trace checker, DSFL engine
 $XIRYU/xiryu-kernel/target/debug/xiryu-kernel   # DRAT checker (built by cargo)
 $XIRYU/xiryu-kernel/target/debug/xiryu-tt       # dependent-type checker (built by cargo)
 $XIRYU/tests/                            # parallel test runner: python3 tests/run_tests.py [--fast] (or unittest discover -s tests)
 ```
 
-`xiryu.py` finds the kernels relative to its own location, so you can run it from any cwd; spec and
-proof paths are resolved against your cwd. `xiryu.py` does not read `XIRYU_HOME` (this skill uses it as a
+`xiryu-forge/delegate.py` finds the kernels relative to its own location, so you can run it from any cwd; spec and
+proof paths are resolved against your cwd. `xiryu-forge/delegate.py` does not read `XIRYU_HOME` (this skill uses it as a
 convention for the checkout location). The native `xiryu` binary does: it takes `$XIRYU_HOME` as the checkout
-if it contains `xiryu.py`, otherwise the nearest ancestor directory of its own executable that does, and uses
-that checkout for `domains/`, the declarative templates and the commands it runs through `xiryu.py`.
+if it contains `xiryu-forge/delegate.py`, otherwise the nearest ancestor directory of its own executable that does, and uses
+that checkout for `domains/`, the declarative templates and the commands it runs through `xiryu-forge/delegate.py`.
 
 Requirements: Python 3.11+, Rust `cargo` (to build kernels), CaDiCaL for `check`/`meta`/`structure`/`refine`/`forge`/`domain`
 (`prove` — standalone `.xrytt` and `--equiv`/`--implies` incl. `--nat-var` — does not need CaDiCaL). The solver is taken from `XIRYU_CADICAL` if set (it must be an executable file),
@@ -40,7 +40,7 @@ All setup errors are one line on stderr starting with `[xiryu] ERROR: `, exit co
 | ``[xiryu] ERROR: `<cmd>` received Python DSFL '<name>'; `<cmd>` supports declarative .toml DSFLs only`` (on `meta --domain`, `refine --domain`, or `prove --domain`; the native `xiryu meta --domain` says ``domain "<name>" is a legacy Python domain; `xiryu meta --domain` supports declarative .toml DSFLs only`` instead, or `unknown domain "<name>"` without a checkout) | a custom Python DSFL (e.g. `approval_flow`) was passed where only declarative `.toml` schemas / built-in templates are supported (`structure --domain` also refuses a Python DSFL, with ``domain "<name>" is a Python DSFL; `xiryu structure --domain` supports declarative .toml DSFLs only``; audit the `.xry` from `xiryu check --domain <name> --emit-xry out.xry SPEC` with `xiryu structure out.xry` instead) | use a declarative `.toml` schema or built-in template (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`) |
 | `[xiryu] ERROR: too many free boolean parameters (N > max 6)` / `total proof case-split domain (...) exceeds maximum (256)` / `subtraction on Nat is not supported in prove` / chained or untyped `==` or `!=` / nesting depth `> 64` / `#` or control chars (on `prove --equiv` / `--implies`) | `NatRec` synthesis caps free boolean variables at 6 (without `--nat-var`), `--nat-var` bounds at `0 <= LO <= HI <= 16` with total product $2^b \cdot \prod (hi_i - lo_i + 1) \le 256$, `Nat` literals at `0..64` (Peano value `<= 1024`), and true nesting depth at 64 (flat associative `and`/`or`/`<->` chains excluded); rejects subtraction `-` and negative literals on `Nat` (since `Nat` subtraction truncates at `0`), inline `#`/control/newline characters, chained `a == b == c`, and untyped boolean `==`/`!=` (requiring both boolean operands statically `Bool` or `flag:`-prefixed on `state_or_flag` macro args) | rewrite `a - b <= c` as `a <= b + c`, tighten `--nat-var` ranges or factor sub-lemmas into unbounded `.xrytt` (`examples/tt_universal/universal_invariants.xrytt`), remove inline `#`/newlines, parenthesize comparisons, and write `<->` / `not (... <-> ...)` for boolean equivalence |
 | `[xiryu] ERROR: ...` on `domain extract k8s --ignore-kind ...` or `domain extract terraform ...` with AWS `prefix_list_id(s)` / Azure service tags (exit 2) | `--ignore-kind` was given a workload, network/exposure, availability/cert/webhook/CRD, security-modeled, or unknown Kind (e.g. `Pod`, `DaemonSet`, `Job`, `Gateway`, `HorizontalPodAutoscaler`, `Issuer`, `Certificate`, `CustomResourceDefinition`, `Deployment`), non-canonical shorthand, or a resource whose `apiVersion` does not match the expected standard Kubernetes / `monitoring.coreos.com` API group for that `Kind`; or a Terraform ingress rule used an opaque AWS `prefix_list_id`/`prefix_list_ids` or unmodeled Azure service tag | `--ignore-kind` only accepts the 20 passive non-workload, non-routing metadata/RBAC/storage/monitoring Kinds (`ConfigMap`, `Secret`, `Namespace`, `ServiceAccount`, `Role`, `ClusterRole`, `RoleBinding`, `ClusterRoleBinding`, `ResourceQuota`, `LimitRange`, `PriorityClass`, `RuntimeClass`, `Lease`, `StorageClass`, `PersistentVolume`, `PersistentVolumeClaim`, `VolumeAttachment`, `ServiceMonitor`, `PodMonitor`, `PrometheusRule`) with valid standard `apiVersion` groups; replace opaque AWS prefix lists / Azure service tags with explicit CIDRs for static plan verification |
-| `usage: xiryu ... invalid choice` (exit 2) | subcommand and file passed as one quoted string, or a typo | `python3 "$XIRYU/xiryu.py" check file.xry` |
+| `usage: xiryu ... invalid choice` (exit 2) | subcommand and file passed as one quoted string, or a typo | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" check file.xry` |
 
 Not errors, but common surprises:
 

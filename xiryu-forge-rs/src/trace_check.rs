@@ -31,7 +31,7 @@ pub const SCHEMA_VERSION: &str = "xiryu-trace-check/v1";
 /// Python's `RecursionError` in `trace check`, which `run_fail_closed` reports as a resource limit.
 const RECURSION_LIMIT: &str = "trace check: resource limit (RecursionError); no verdict";
 
-/// How deep the spec's `include`s may nest for `trace check`: xiryu.py (9a4743a) resolved a file 983 levels
+/// How deep the spec's `include`s may nest for `trace check`: xiryu-forge/delegate.py (9a4743a) resolved a file 983 levels
 /// deep but raised `RecursionError` when that file included any file not yet included (measured; its
 /// default recursion limit is 1000). The annotation reader stops earlier, at 980 (`MAX_INCLUDE_DEPTH`).
 const MAX_SPEC_INCLUDE_DEPTH: usize = 983;

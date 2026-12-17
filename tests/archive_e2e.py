@@ -18,14 +18,14 @@ A. Archive only: no checkout, no Python on PATH, no XIRYU_* variable, no cadical
      (`domain list` with Python DSFLs falls back to the native listing, as the table says, and
      `domain new` (Python DSFL) is not run: see FAIL_CLOSED). Rows without an entry, e.g. ones a
      later change adds, are checked generically from their command words and listed as notes.
-B. --home: a stub checkout whose xiryu.py records its argv, plus Python. tests/test_cli_coverage.py's
+B. --home: a stub checkout whose xiryu-forge/delegate.py records its argv, plus Python. tests/test_cli_coverage.py's
    probes run against the archive binary: every row is native or delegated exactly as documented, and
    a delegated run's argv, stdout, stderr and exit code pass through unchanged.
-C. --home: a clean copy of the checkout's Python sources (xiryu.py, xiryu-forge/, domains/; no built
+C. --home: a clean copy of the checkout's Python sources (xiryu-forge/delegate.py, xiryu-forge/, domains/; no built
    binaries, as after `git clone`), plus Python. The delegated rows run for real on the archive's
    kernels and solver; exit codes 0 / 1 / 3 / 5 pass through, and deterministic runs print the
-   same stdout (elapsed times normalized) and exit code as `python3 xiryu.py`. A delegated row without
-   a real case: `<words> --help` must be delegated and print what `python3 xiryu.py <words> --help` does.
+   same stdout (elapsed times normalized) and exit code as `python3 xiryu-forge/delegate.py`. A delegated row without
+   a real case: `<words> --help` must be delegated and print what `python3 xiryu-forge/delegate.py <words> --help` does.
 
 `--phases` is a non-empty subset of ABC (default ABC).
 
@@ -55,7 +55,7 @@ import package_release as pkg  # noqa: E402
 import test_cli_coverage as cov  # noqa: E402
 
 NOT_NATIVE = "is not implemented in the native binary"
-NO_CHECKOUT = "needs a xiryu repository checkout containing xiryu.py"
+NO_CHECKOUT = "needs a xiryu repository checkout containing xiryu-forge/delegate.py"
 NO_CHECKOUT_DOMAIN = "no xiryu checkout found"
 CADICAL_NAMES = ("cadical", "cadical.exe")
 PYTHON_NAMES = ("python", "python3", "python.exe", "python3.exe", "py.exe")
@@ -77,7 +77,7 @@ class Case:
     stdin: str | None = None
     creates: str | None = None  # file (relative to the work dir) the run must write
     empty_stdout: bool = False
-    compare: bool = False  # phase C: stdout and exit code must equal `python3 xiryu.py <argv>`
+    compare: bool = False  # phase C: stdout and exit code must equal `python3 xiryu-forge/delegate.py <argv>`
     heavy: bool = False  # phase C: runs a Python DSFL gate, left out by --quick
 
 
@@ -383,7 +383,8 @@ def phase_b(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
     homes = {"plain": root / "home_plain", "py": root / "home_py"}
     for h in homes.values():
         h.mkdir()
-        (h / "xiryu.py").write_text(cov._STUB, encoding="utf-8")
+        (h / "xiryu-forge").mkdir()
+        (h / "xiryu-forge/delegate.py").write_text(cov._STUB, encoding="utf-8")
     (homes["py"] / "domains" / "pyfake").mkdir(parents=True)
     probe_map = cov.probes(work, [sys.executable, str(work / "llm.py")])
     probe_map["`domain new --declarative`"].argv[-1] += f" {REPO / 'xiryu-forge' / 'declarative_templates' / 'workflow.toml'}"
@@ -399,7 +400,6 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
             quick: bool = False, log=None) -> list[str]:
     clean = root / "checkout"
     clean.mkdir()
-    shutil.copy2(home / "xiryu.py", clean / "xiryu.py")
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "target", ".pytest_cache")
     for d in ("xiryu-forge", "domains"):
         shutil.copytree(home / d, clean / d, ignore=ignore)
@@ -411,7 +411,7 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
     explicit, generic = plan_rows(cov.coverage(readme), REAL_DELEGATED, "delegated", "phase C", notes)
     env = _env(python=True, extra={"XIRYU_HOME": str(clean), "XIRYU_PYTHON": sys.executable})
     # The reference run gets the archive's binaries, as the archive's own delegation hands them over
-    # (the forge too: xiryu.py has no pure-Python forge since Issue #137).
+    # (the forge too: xiryu-forge/delegate.py has no pure-Python forge since Issue #137).
     ref_env = dict(env, XIRYU_KERNEL=str(dist / f"xiryu-kernel{exe}"), XIRYU_TT=str(dist / f"xiryu-tt{exe}"),
                    XIRYU_CADICAL=str(dist / f"cadical{exe}"), XIRYU_FORGE=str(dist / f"xiryu-forge{exe}"))
     # `refine` (P2b) and `structure` (P2c) left xiryu.py (Issue #137): no archive-vs-Python comparison remains for
@@ -431,12 +431,12 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
                     f"({time.monotonic() - t0:.1f}s)")
             probs += case_problems(f"phase C {label}", case, p, work)
             if case.compare:
-                r = _run([sys.executable, str(clean / "xiryu.py")], case.argv, ref_env, work, case.stdin)
+                r = _run([sys.executable, str(clean / "xiryu-forge/delegate.py")], case.argv, ref_env, work, case.stdin)
                 if (p.returncode, cov._norm(p.stdout)) != (r.returncode, cov._norm(r.stdout)):
                     probs.append(f"phase C {label} `{' '.join(case.argv)}`: archive gave exit {p.returncode}, "
-                                 f"xiryu.py exit {r.returncode}\n--- archive\n{p.stdout}--- xiryu.py\n{r.stdout}")
+                                 f"xiryu-forge/delegate.py exit {r.returncode}\n--- archive\n{p.stdout}--- xiryu-forge/delegate.py\n{r.stdout}")
     # A delegated row without a real case: `<words> --help` is delegated and prints exactly what
-    # xiryu.py prints for it (exit 0, an argparse usage line), so the command exists in xiryu.py.
+    # xiryu-forge/delegate.py prints for it (exit 0, an argparse usage line), so the command exists in xiryu-forge/delegate.py.
     for label in generic:
         words = row_words(label)
         if not words:
@@ -444,17 +444,17 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
             continue
         argv = [*words, "--help"]
         p = _run(dist / f"xiryu{exe}", argv, env, work)
-        r = _run([sys.executable, str(clean / "xiryu.py")], argv, ref_env, work)
+        r = _run([sys.executable, str(clean / "xiryu-forge/delegate.py")], argv, ref_env, work)
         if (p.returncode, r.returncode) != (0, 0) or p.stdout != r.stdout or "usage:" not in p.stdout:
             probs.append(f"phase C {label} `xiryu {' '.join(argv)}` (generic): archive exit {p.returncode}, "
-                         f"xiryu.py exit {r.returncode}, want both 0 with the same usage text\n--- archive\n"
-                         f"{p.stdout}{p.stderr}--- xiryu.py\n{r.stdout}{r.stderr}")
+                         f"xiryu-forge/delegate.py exit {r.returncode}, want both 0 with the same usage text\n--- archive\n"
+                         f"{p.stdout}{p.stderr}--- xiryu-forge/delegate.py\n{r.stdout}{r.stderr}")
     return probs
 
 
 def _inside_checkout(path: Path) -> Path | None:
     for anc in (path, *path.parents):
-        if (anc / "xiryu.py").is_file():
+        if (anc / "xiryu-forge/delegate.py").is_file():
             return anc
     return None
 

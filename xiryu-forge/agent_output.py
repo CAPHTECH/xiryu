@@ -397,7 +397,7 @@ def check_document(records: list[dict]) -> dict:
 
 
 def _stdout_hook(name: str) -> None:
-    """`commit_unit` / `abort_unit` of xiryu.py's stdout gate (Issue #137), when stdout is that gate."""
+    """`commit_unit` / `abort_unit` of xiryu-forge/delegate.py's stdout gate (Issue #137), when stdout is that gate."""
     hook = getattr(sys.stdout, name, None)
     if callable(hook):
         hook()
@@ -477,7 +477,7 @@ def run_check_cli(
         sys.stdout.write(payload)
     if pending_error is not None:
         # Single spec: keep the one-line stderr error of the plain CLI (exit 2). With `--json` the document
-        # just written holds this error as the spec's result (no verdict), so xiryu.py keeps it on stdout.
+        # just written holds this error as the spec's result (no verdict), so xiryu-forge/delegate.py keeps it on stdout.
         if to_stdout:
             pending_error.report_on_stdout = True
         raise pending_error

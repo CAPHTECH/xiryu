@@ -1,4 +1,4 @@
-"""Source-execution attestation (`xiryu.py trace attest`): `#: src:` annotations x LCOV coverage.
+"""Source-execution attestation (`xiryu-forge/delegate.py trace attest`): `#: src:` annotations x LCOV coverage.
 
 Phase 2 of issue #29.  `trace refine` shows that implementation traces are explained by the actions
 of a `.xry` spec, but a test harness can produce such traces from an in-memory mock without running
@@ -915,7 +915,7 @@ def format_text_report(report: dict[str, Any]) -> str:
 
 
 def run_trace_attest_cli(*args: Any, **kwargs: Any) -> int:
-    """CLI handler for `xiryu.py trace attest`; returns the exit code of the report.
+    """CLI handler for `xiryu-forge/delegate.py trace attest`; returns the exit code of the report.
 
     Fail-closed: an unexpected exception is an ERROR (exit 2), not a traceback (exit 1, the REFINEMENT_VIOLATED
     code; Issue #67)."""
@@ -935,7 +935,7 @@ def _run_trace_attest_cli(
     json_out: str | None = None,
     json_compact: bool = False,
 ) -> int:
-    """CLI handler for `xiryu.py trace attest`; returns exit code (0 | 1 | 2 | 4 | 5)."""
+    """CLI handler for `xiryu-forge/delegate.py trace attest`; returns exit code (0 | 1 | 2 | 4 | 5)."""
     stdin_users = [a for a in [spec_arg, obs_arg, *trace_args, *lcov_args] if trace_check._is_stdin_target(a)]
     if len(stdin_users) > 1:
         raise runner.XiryuError("at most one of SPEC, OBS, TRACE and --lcov may read stdin")

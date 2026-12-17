@@ -1,4 +1,4 @@
-//! `xiryu trace check` (Issue #137 P4b): the command line read as xiryu.py's argparse parser reads it
+//! `xiryu trace check` (Issue #137 P4b): the command line read as xiryu-forge/delegate.py's argparse parser reads it
 //! (CPython 3.13: abbreviations, `--`, the `--jsonl` / `--from-cex` group, the order of its errors and
 //! the exact usage / help text), then the check of `crate::trace_check` and its outputs.
 //!
@@ -44,7 +44,7 @@ options:
                       are still checked)
 ";
 
-/// The top-level usage xiryu.py prints with `unrecognized arguments`.
+/// The top-level usage xiryu-forge/delegate.py prints with `unrecognized arguments`.
 pub(super) const TOP_USAGE: &str = "usage: xiryu [-h] [--version] {check,domain,trace,conformance,guard} ...\n";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -617,7 +617,7 @@ mod tests {
         }
     }
 
-    /// Outcomes from CPython 3.13.5 argparse (`xiryu.py trace check ...`).
+    /// Outcomes from CPython 3.13.5 argparse (`xiryu-forge/delegate.py trace check ...`).
     #[test]
     fn argparse_outcomes() {
         assert_eq!(p(&["s", "t"]), "run Some(\"s\") Some(\"t\") None");

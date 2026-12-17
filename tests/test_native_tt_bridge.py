@@ -4,7 +4,7 @@
 Until Issue #137 Phase 1b these tests compared the Rust bridge with the pure-Python one. Rust is canonical
 now: each `prove` case runs the native `xiryu` and the standalone `xiryu-forge tt-prove`, pins the exit code and
 requires both entry points to agree byte for byte; the native outputs and the written `.xrytt` files are golden
-corpus `messages`. Since Phase 2b `prove` is native only (xiryu.py and its `tt_bridge` are gone), so the fake
+corpus `messages`. Since Phase 2b `prove` is native only (xiryu-forge/delegate.py and its `tt_bridge` are gone), so the fake
 `xiryu-tt` cases drive the native binary through `XIRYU_TT`."""
 from __future__ import annotations
 

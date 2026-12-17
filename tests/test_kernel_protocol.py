@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import CLI, EXAMPLES, KERNEL_BIN, TT_BIN, cadical_path, requires_cadical, requires_kernel, requires_tt, result_line, run_xiryu
+from helpers import CLI, REPO, EXAMPLES, KERNEL_BIN, TT_BIN, cadical_path, requires_cadical, requires_kernel, requires_tt, result_line, run_xiryu
 
 STALE = "[xiryu] ERROR: kernel binary is stale or incompatible; run cd xiryu-kernel && cargo build"
 
@@ -230,14 +230,14 @@ class StaleTtTest(ProtocolHarness):
 
 @unittest.skipIf(os.name == "nt", "POSIX shell kernel stubs")
 class StaleMessageParityTest(unittest.TestCase):
-    """Issue #75: the native binary words a stale kernel like xiryu.py (`gave exit 0 and '...'`), not with Rust
+    """Issue #75: the native binary words a stale kernel like xiryu-forge/delegate.py (`gave exit 0 and '...'`), not with Rust
     Debug text (`gave exit Some(0)`), for both `xiryu-kernel` (`check`) and `xiryu-tt` (`prove`). `prove` is native
     only since Issue #137 P2b, so its message is checked against the expected text alone."""
 
     def test_native_and_python_messages_match(self):
         import subprocess
 
-        native = next((p for p in (CLI.parent / "xiryu-forge-rs" / "target" / sub / "xiryu" for sub in ("release", "debug"))
+        native = next((p for p in (REPO / "xiryu-forge-rs" / "target" / sub / "xiryu" for sub in ("release", "debug"))
                        if p.is_file() and os.access(p, os.X_OK)), None)
         if native is None:
             self.fail("native xiryu binary not built (Issue #137: the Rust implementation is required)")

@@ -8,7 +8,7 @@ when reading from stdin / in-memory text) on stderr, exit 2, nothing verified. A
 than one line (for example `mode bmc` with no `forbid` / `invariant`) is `[xiryu] SPEC ERROR: <msg>`, without the
 file name.
 
-On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or `python3 xiryu.py check /dev/stdin`. Neither CLI treats `check -` as a request to read stdin.
+On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin`. The CLI does not treat `check -` as a request to read stdin.
 
 ### Directives
 * `include <relative_path>` — Includes another `.xry` file resolved relative to the including file's directory
@@ -18,7 +18,7 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   appear once in the whole include tree (a second one, in any file, is a spec error). Error locations name the file as
   given on the command line by its base name, and included files by their path relative to the includer
   (e.g. `main.xry:3:` or `lib/decl.xry:2:`). Trailing `#` comments on `include` lines must be preceded by whitespace (`include path.xry # comment`; an unseparated `#` inside a path like `include foo#bar.xry` or an empty `include # comment` raises `SPEC ERROR`). `meta` mutates lines of included files too.
-  You can also run multiple specs in one command: `python3 xiryu.py check spec1.xry spec2.xry ...`.
+  You can also run multiple specs in one command: `xiryu check spec1.xry spec2.xry ...`.
 * `mode bmc | induction | ltl | ltl_complete` — Verification mode (default: `bmc`; any other word is a spec error).
 * `steps N` — Number of transitions $N$, a non-negative integer (default: `0`). `0` is a static check of the
   initial states. `ltl` and `ltl_complete` need $N \ge 1$. `induction` accepts `0` (then the inductive step uses one transition).
@@ -33,7 +33,7 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   `next.c == c + 1` with `c == hi` makes that step impossible (in `ltl` a run that cannot step further is a deadlock,
   never a counterexample). In the native binary (`check`, `prove`, `refine`, `structure` and, since Issue #137 P4b,
   `trace check`) both bounds must fit in signed 64 bits; a wider bound is the spec error `` `int` needs the form
-  `int <name> lo..hi` with lo <= hi `` (xiryu.py accepted them, so `int x 9223372036854775808..9223372036854775809`
+  `int <name> lo..hi` with lo <= hi `` (xiryu-forge/delegate.py accepted them, so `int x 9223372036854775808..9223372036854775809`
   was checked there). Any direct comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between a bare `int` variable (`n` or `next.n`, including parenthesized forms such as `(n) < 5` or `(-1) == n`) and an out-of-range integer constant literal (including negative constants like `-1`) raises `SPEC ERROR` **symmetrically** whether the variable is on the LHS or RHS, whereas multi-term arithmetic (`n + 1 == 5`, `n == 4 + 1`, `n + m < 0`) and two-variable comparisons (`n == m`, `n < m`) remain valid (evaluating to false when outside the declared range).
 * `map <name> : <keys> -> <values> [= <default>]` / `set <name> : <keys> [= {k1, k2}]` — A finite map (a set is a
   map to `bool`), expanded into one ordinary variable (cell) per key. Keys are a signed range `lo..hi` (both ends
@@ -195,7 +195,7 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or 
   If a fair lasso exists within $N$ steps, reports `VIOLATION`. If no fair lasso exists within $N$ steps and no simple
   product path of length $N$ exists (both UNSAT and kernel-certified), reports `INFINITE-STEP VERIFIED (complete LTL, steps=N)`.
   Otherwise reports `INCONCLUSIVE` (exit 3) with a simple product-path witness; increase `steps` or pass
-  `--auto-steps [MAX]` (default `MAX=32`) to `xiryu.py check` to retry increasing bounds automatically on `INCONCLUSIVE` / `VACUOUS (fair_run)`.
+  `--auto-steps [MAX]` (default `MAX=32`) to `xiryu-forge/delegate.py check` to retry increasing bounds automatically on `INCONCLUSIVE` / `VACUOUS (fair_run)`.
   (`--auto-steps` also works for `induction`; its VERIFIED Detail then ends with `at steps=K (--auto-steps)`.)
   As in `ltl`, runs that end in a deadlock are never counterexamples, and the result holds only under the `rule` and fairness
   assumptions.
@@ -226,7 +226,7 @@ General boolean and bounded-integer expressions are supported in `init`, `rule`,
 6. `<->` (left-associative biconditional)
 
 Within integer comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), binary `+` and `-` associate left-to-right on bounded integer terms (`int` vars, `next.<var>`, integer constants). Unary minus is also accepted (`n == -m`, `1 - -m`).
-* **Nesting limit:** one expression may be nested at most **100** levels deep; deeper expressions are a `SPEC ERROR` (exit `2`, `Expression nesting depth D exceeds the limit of 100 ...`), the same in `xiryu.py` and the native `xiryu`. The depth is measured on the tokens after map cells `m[k]` are resolved (a map error outside quantifier bodies is reported first, while the keys inside a `forall` / `exists` / `count` body are resolved per copy after this check, so there the depth error comes first; a cell counts as one name) and before the expression is parsed, so it is reported before any syntax error. The depth of a parenthesized group, and of the whole expression, is 1 + its `->` and `<->` tokens + the largest value, over the parts that its own `and` / `or` / `->` / `<->` separate, of that part's `not` / `+` / `-` tokens plus its deepest group. A `-` that is the sign of a number (`n >= -1`, `(-3)`, `x + -1`: directly before digits, at the start or after `(`, `,`, a comparison, `+`, `-`, `and`, `or`, `not`, `->` or `<->`) does not count. An unmatched `)` is ignored and an unclosed `(` counts up to the end of the expression (the parser then reports it). So `a -> b -> c` has depth 3, `not not x` 3, `((x))` 3, while `and` / `or` chains add nothing (`a and b and ... and z` has depth 1, `not a and not b` 2). To stay under the limit, rewrite the formula with less nesting: `a -> b -> ... -> z` is equivalent to `a and b and ... -> z` (depth 2 at any length), and a top-level `and` in `init`, `rule`, `assume` or `trans` can be split into several lines of the same keyword, which are conjoined. This does not hold for `forbid` / `invariant` lines: each is a separate property, so `forbid a and b` is not `forbid a` plus `forbid b`.
+* **Nesting limit:** one expression may be nested at most **100** levels deep; deeper expressions are a `SPEC ERROR` (exit `2`, `Expression nesting depth D exceeds the limit of 100 ...`), the same in `xiryu-forge/delegate.py` and the native `xiryu`. The depth is measured on the tokens after map cells `m[k]` are resolved (a map error outside quantifier bodies is reported first, while the keys inside a `forall` / `exists` / `count` body are resolved per copy after this check, so there the depth error comes first; a cell counts as one name) and before the expression is parsed, so it is reported before any syntax error. The depth of a parenthesized group, and of the whole expression, is 1 + its `->` and `<->` tokens + the largest value, over the parts that its own `and` / `or` / `->` / `<->` separate, of that part's `not` / `+` / `-` tokens plus its deepest group. A `-` that is the sign of a number (`n >= -1`, `(-3)`, `x + -1`: directly before digits, at the start or after `(`, `,`, a comparison, `+`, `-`, `and`, `or`, `not`, `->` or `<->`) does not count. An unmatched `)` is ignored and an unclosed `(` counts up to the end of the expression (the parser then reports it). So `a -> b -> c` has depth 3, `not not x` 3, `((x))` 3, while `and` / `or` chains add nothing (`a and b and ... and z` has depth 1, `not a and not b` 2). To stay under the limit, rewrite the formula with less nesting: `a -> b -> ... -> z` is equivalent to `a and b and ... -> z` (depth 2 at any length), and a top-level `and` in `init`, `rule`, `assume` or `trans` can be split into several lines of the same keyword, which are conjoined. This does not hold for `forbid` / `invariant` lines: each is a separate property, so `forbid a and b` is not `forbid a` plus `forbid b`.
 * Boolean & enum literals and variable equality: `x`, `not x`, `next.x`, `not next.x` (not `next.not x`), `state==paid`, `state!=paid`,
   `next.state==paid`, plus `var ==/!= var` (`a == b`, `next.a != b`, `a == next.b`, lowering to `<->` / `not (<->)`) and `enum ==/!= enum` (`e1 == e2`, `next.e1 != e2`, requiring both `enum` declarations to have the exact same `values` tuple; cross-kind comparisons, mismatched enum value tuples, or an RHS identifier matching both an enum value of the LHS and a declared `enum` variable raise `SPEC ERROR`). `next.` on either side of `==`/`!=` is tracked for automatic `action` framing.
 * `unchanged(v1, v2, ...)` expands to `(v <-> next.v)` for each listed variable (only where `next.` is allowed).

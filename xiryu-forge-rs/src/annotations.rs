@@ -867,7 +867,7 @@ struct IncludeState {
 }
 
 /// How deep `include`s may nest while annotations are read. The Python reader recursed once per level and
-/// ended in `RecursionError` from 981 levels on (measured with xiryu.py at 9a4743a and its default recursion
+/// ended in `RecursionError` from 981 levels on (measured with xiryu-forge/delegate.py at 9a4743a and its default recursion
 /// limit of 1000); the walk here fails the same way there, so its stack use is bounded too.
 pub const MAX_INCLUDE_DEPTH: usize = 980;
 

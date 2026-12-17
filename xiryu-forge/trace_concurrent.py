@@ -1,4 +1,4 @@
-"""Concurrent trace refinement (`xiryu.py trace refine --concurrent`): linearizability, #29 Phase 3.
+"""Concurrent trace refinement (`xiryu-forge/delegate.py trace refine --concurrent`): linearizability, #29 Phase 3.
 
 A concurrent history records operations with a logical interval `[start_seq, end_seq]` (one
 monotone counter of a single observation point: a test harness, a proxy or a database sequence),

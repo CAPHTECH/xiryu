@@ -1127,7 +1127,7 @@ class ExplicitExploreTest(unittest.TestCase):
                 "XIRYU_CADICAL": str(slow_cad),
             }
             p = subprocess.Popen(
-                [sys.executable, str(REPO / "xiryu.py"), "check", str(spec_p)],
+                [sys.executable, str(REPO / "xiryu-forge/delegate.py"), "check", str(spec_p)],
                 cwd=REPO,
                 env=env,
                 stdout=subprocess.PIPE,
@@ -1712,7 +1712,7 @@ def _ast_encoding(kind: str, sent: list):
 
 
 def _run_cli_in_process(argv: list[str]) -> tuple[int, str, str]:
-    """`xiryu.py <argv>` in this process (so the encoding patches apply to its worker requests)."""
+    """`xiryu-forge/delegate.py <argv>` in this process (so the encoding patches apply to its worker requests)."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("xiryu_cli_dag_test", CLI)

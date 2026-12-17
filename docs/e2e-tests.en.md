@@ -20,20 +20,20 @@ inside any checkout, and runs only the unpacked binaries.
 | Phase | Environment | What must hold |
 | :--- | :--- | :--- |
 | A | no checkout, no Python on `PATH`, no `XIRYU_*`, no `cadical` on `PATH` | The README 60-second demo (`<!-- readme-demo -->`) prints the README's stdout (after elapsed times such as `in 0.10s` are normalized) and exit codes, and `domain extract -o` must write its file: the committed output is deleted from the demo copy first. This covers the built-in declarative templates `cluster` / `config_policy` and `domain extract terraform`. Every **native** row of the README `cli-coverage` table runs with a pinned exit code and output (`forge` / `domain new --declarative` use `cat` / `cmd /c type` as the LLM, run from a work directory whose path contains a space). The **delegated** rows fail closed with exit 2, empty stdout and a message that names the missing checkout, with two exceptions: `domain list` (checkout has Python DSFLs) falls back to the native listing and exits 0, as the table says, and `domain new` (Python DSFL) is not run (see below). |
-| B | `--home`: a stub `xiryu.py` that records its argv, plus Python | The probes of `tests/test_cli_coverage.py`, run against the archive binary. Every row is native or delegated as the table says. A delegated run's argv, stdout, stderr and exit code pass through unchanged. |
-| C | `--home`: a clean copy of `xiryu.py`, `xiryu-forge/` and `domains/` with no built binaries (the state right after `git clone`), plus Python | The delegated rows run for real on the archive's kernels and solver. Exit codes 0 / 1 / 3 / 5 pass through. Runs with deterministic output print the same stdout as `python3 xiryu.py` (after elapsed times are normalized) with the same exit code. |
+| B | `--home`: a stub `xiryu-forge/delegate.py` that records its argv, plus Python | The probes of `tests/test_cli_coverage.py`, run against the archive binary. Every row is native or delegated as the table says. A delegated run's argv, stdout, stderr and exit code pass through unchanged. |
+| C | `--home`: a clean copy of `xiryu-forge/delegate.py`, `xiryu-forge/` and `domains/` with no built binaries (the state right after `git clone`), plus Python | The delegated rows run for real on the archive's kernels and solver. Exit codes 0 / 1 / 3 / 5 pass through. Runs with deterministic output print the same stdout as `python3 xiryu-forge/delegate.py` (after elapsed times are normalized) with the same exit code. |
 
 Rows without an explicit entry (`native_cases()`, `FAIL_CLOSED`, `REAL_DELEGATED`; an entry is a case or
 the reason it is not run), for example rows that later changes add, get a generic check derived from the
 row's command words, and the run lists them in `note:` lines:
 
 - native, phase A: `xiryu <words> --help` exits 0 natively and prints `usage: xiryu <words> ...`;
-- delegated, phase A: the bare `xiryu <words>` exits 2 with empty stdout and the "runs through xiryu.py,
+- delegated, phase A: the bare `xiryu <words>` exits 2 with empty stdout and the "runs through xiryu-forge/delegate.py,
   which needs a xiryu repository checkout" message;
 - delegated, phase C: `xiryu <words> --help` is delegated and prints exactly what
-  `python3 xiryu.py <words> --help` prints, both with exit 0 and a `usage:` line.
+  `python3 xiryu-forge/delegate.py <words> --help` prints, both with exit 0 and a `usage:` line.
 
-A row naming a command that neither binary nor `xiryu.py` has fails these checks; it does not pass
+A row naming a command that neither binary nor `xiryu-forge/delegate.py` has fails these checks; it does not pass
 vacuously. An explicit case is still the stronger check, so add one when you add a row. `--phases` takes a non-empty subset of `ABC`; anything else is a usage error
 (exit 2).
 
@@ -42,7 +42,7 @@ canned non-Python LLM cannot give, and in phase C it would also write into the c
 its delegation.
 
 Since Issue #53, phase A runs `refine` and `structure` on `.xry` files without
-Python. Both commands left `xiryu.py` in Issue #137 (P2b, P2c), so phase C no longer
+Python. Both commands left `xiryu-forge/delegate.py` in Issue #137 (P2b, P2c), so phase C no longer
 compares them with the Python CLI. Phase A also checks that `structure --domain
 approval_flow` (a Python DSFL) without a checkout exits 2 with `unknown domain`.
 
@@ -54,7 +54,7 @@ passes the kernels next to it to the fallback as `XIRYU_KERNEL` / `XIRYU_TT`, as
 checkout in `XIRYU_HOME` has no build of that kernel of its own (an executable
 `xiryu-kernel/target/release/<bin>` or `target/debug/<bin>`, where `runner._resolve_default_kernel`
 looks). A checkout with a build keeps using its own kernels, since the variables would take precedence.
-Since Issue #137 the Rust forge is mandatory in `xiryu.py`, so the native binary passes the `xiryu-forge`
+Since Issue #137 the Rust forge is mandatory in `xiryu-forge/delegate.py`, so the native binary passes the `xiryu-forge`
 next to it as `XIRYU_FORGE` under the same rule (checkout build looked for in `xiryu-forge-rs/target/`).
 
 **Where it runs.** In `release.yml`, the smoke step runs it after `package_release.py smoke` on
@@ -135,8 +135,8 @@ and decides each step from JSON fields only:
 5. Regression: each old counterexample is `INVALID_TRACE` / `GUARD_FALSE` (exit 5) against the fixed
    spec, the fixed implementation refuses it, and its happy path `CONFORMS` (exit 0).
 
-The loop runs through both `python3 xiryu.py` and the native binary (which hands `--json` and `trace` to
-`xiryu.py`).
+The loop runs through both `python3 xiryu-forge/delegate.py` and the native binary (which hands `--json` and `trace` to
+`xiryu-forge/delegate.py`).
 
 ## Fault injection
 
@@ -147,7 +147,7 @@ The loop runs through both `python3 xiryu.py` and the native binary (which hands
 | `test_archive_e2e` | README: a native row `domain gc` (no such command) / `domain init` flipped to delegated / a wrong demo exit code | `phase A native ... (generic)` (`domain gc --help` exits 2) / `phase A fail-closed ... (generic)` (`domain init` is not delegated) / `phase A demo: ...` |
 | `test_archive_e2e` | native binary without the kernel hand-off | `DelegationHandsArchiveKernelsTest` fails; phase A now checks core and declarative JSON reports directly in the archive (#137 P5) |
 | `test_archive_e2e` | hand-off that ignores the checkout's own kernel build | `DelegationHandsArchiveKernelsTest` fails (the archive's `xiryu-tt` ran although the checkout has a debug build) |
-| `test_archive_e2e` | README rows a later change might add: `frobnicate` (no such command) / `trace frob` (delegated, but not a `xiryu.py` command) / `trace refine` (again) (real) | `frobnicate` fails the generic checks of phases A and C; `trace frob` fails phase C; the real row passes and is listed in the notes. With the phase C comparison disabled, or the phase A message requirement dropped, this test fails |
+| `test_archive_e2e` | README rows a later change might add: `frobnicate` (no such command) / `trace frob` (delegated, but not a `xiryu-forge/delegate.py` command) / `trace refine` (again) (real) | `frobnicate` fails the generic checks of phases A and C; `trace frob` fails phase C; the real row passes and is listed in the notes. With the phase C comparison disabled, or the phase A message requirement dropped, this test fails |
 | Historical Intel Mac archive test | reduced phase C omitted the two replacement `approval_flow` cases | `test_emulated_runs_the_stand_ins_and_says_so` failed |
 | `test_archive_e2e` | `domain extract -o` that prints success and exits 0 but writes nothing | a `phase A demo:` problem saying `domain extract` did not write the file, and the next demo step fails |
 | `test_agent_loop_e2e` | `check --json` result without `violated` | `LoopError: VIOLATION without a 'violated' property` |

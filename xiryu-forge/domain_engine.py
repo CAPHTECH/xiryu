@@ -3208,7 +3208,7 @@ def _run_gate_body_in_tmpdir(
                         program_info[("ex", ex_name)] = (ex_text, sinfo)
             for item_seed, idx, cat, ora_status, detail, sinfo, _av in gen_results:
                 if cat != "match":
-                    repro = f"repro: python3 xiryu.py domain check {name} --case {item_seed}:{idx}"
+                    repro = f"repro: xiryu domain check {name} --case {item_seed}:{idx}"
                     fkind = _SEM_FAILURE_KIND.get(cat) or (
                         "structure_or_independence"
                         if cat in ("GEN_ERROR", "ORACLE_ERROR", "WORKER_ERROR")
@@ -5045,7 +5045,7 @@ def _verify_specs_with_snapshot(
 # Stores HMAC-SHA256-authenticated gate pass metadata outside the repository under a per-user
 # 0700 directory with a 0600 secret key (`hmac.key`), keyed on a cryptographic fingerprint of:
 #   - every regular file under domains/<name>/ (symlinks disable caching),
-#   - all Python code under xiryu-forge/ plus xiryu.py,
+#   - all Python code under xiryu-forge/,
 #   - native ELF/Mach-O xiryu-kernel, cadical, and python binaries plus resolved shared libraries,
 #   - curated runtime environment variables affecting Python/linker/kernel/CaDiCaL behavior, and
 #   - Python version/platform, interpreter flags (sys.flags, -W, -X), gate configuration and
@@ -5392,14 +5392,11 @@ def _compute_gate_fingerprint(
         _hash_chunk(h, f"domain:{rel}", data)
 
     forge_dir = Path(__file__).resolve().parent
-    cli_path = forge_dir.parent / "xiryu.py"
     engine_files: list[tuple[str, Path]] = []
     for py_path in sorted(forge_dir.rglob("*.py")):
         if "__pycache__" in py_path.parts:
             continue
         engine_files.append((f"xiryu-forge/{py_path.relative_to(forge_dir).as_posix()}", py_path))
-    if cli_path.is_file():
-        engine_files.append(("xiryu.py", cli_path))
     for label, py_path in engine_files:
         _hash_chunk(h, f"code:{label}", py_path.read_bytes())
 

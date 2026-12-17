@@ -689,7 +689,7 @@ class CheckJsonOutArgparseErrorTest(unittest.TestCase):
 @requires_cadical
 @requires_kernel
 class NativeHumanParityTest(unittest.TestCase):
-    """Python `xiryu.py check` and the native `xiryu check` print byte-identical diff/scope output."""
+    """Python `xiryu-forge/delegate.py check` and the native `xiryu check` print byte-identical diff/scope output."""
 
     def test_parity(self):
         rs = _native_xiryu()

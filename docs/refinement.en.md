@@ -3,7 +3,7 @@
 ```sh
 # Pure .xry <-> .xry refinement
 xiryu refine examples/refine/design.xry examples/refine/requirements.xry examples/refine/map.txt
-python3 xiryu.py check examples/refine/requirements.xry
+xiryu check examples/refine/requirements.xry
 
 # Declarative .dsl refinement (same domain, cross-domain, or mixed .dsl <-> .xry)
 xiryu refine --domain workflow design.dsl req.dsl map.txt

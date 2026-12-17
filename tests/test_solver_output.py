@@ -3,7 +3,7 @@
 Fake solvers wrap the real CaDiCaL and lie on one chosen call by printing an absent,
 contradictory or clause-falsifying model with exit code 10. Each must be ERROR (exit 2)
 for `check` (verification phase), for the vacuity (sanity) query and for `meta` (native `xiryu`; Issue #137 P2b
-removed it from xiryu.py).
+removed it from xiryu-forge/delegate.py).
 """
 import os
 import stat
@@ -70,7 +70,7 @@ def run_with_solver(cmd: str, text: str, lie: str, lie_at: int, *, min_vars: int
         env["XIRYU_CADICAL"] = make_lying_solver(Path(tmp), lie, lie_at, min_vars=min_vars)
         spec = Path(tmp) / "s.xry"
         spec.write_text(text)
-        # `meta` is native only (Issue #137 P2b); `check` stays on xiryu.py, its delegated host.
+        # `meta` is native only (Issue #137 P2b); `check` stays on xiryu-forge/delegate.py, its delegated host.
         exe = [str(native_xiryu())] if cmd == "meta" else [sys.executable, str(CLI)]
         return subprocess.run([*exe, cmd, str(spec)], cwd=REPO, env=env,
                               capture_output=True, text=True, timeout=120)

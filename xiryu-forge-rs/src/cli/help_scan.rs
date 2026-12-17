@@ -1,6 +1,6 @@
 //! argparse-compatible `-h` / `--help` detection for the commands the native binary parses itself (Issue #59).
 //!
-//! `xiryu.py` parses with argparse. For a command line that asks for help, this module decides from a table
+//! `xiryu-forge/delegate.py` parses with argparse. For a command line that asks for help, this module decides from a table
 //! of each command's options what argparse (Python 3.12+) does with it: print the usage (exit 0) or reject
 //! the line first (exit 2). As in argparse:
 //! * `-h` / `--help`, an unambiguous prefix of `--help` (`--h`, `--he`, `--hel`) and `-h` inside a cluster
@@ -30,7 +30,7 @@ pub(crate) enum Nargs {
     One,
     /// `nargs=2` (`prove --equiv / --implies`).
     Two,
-    /// `--auto-steps [MAX]`: takes the next token only if it is an integer (`_normalize_auto_steps` in xiryu.py).
+    /// `--auto-steps [MAX]`: takes the next token only if it is an integer (`_normalize_auto_steps` in xiryu-forge/delegate.py).
     AutoSteps,
     /// `--version` (top level): prints the version and exits 0.
     Version,
@@ -77,10 +77,10 @@ fn is_help(o: &Opt) -> bool {
     o.names[0] == "-h"
 }
 
-/// One argparse (sub)parser of xiryu.py, mirrored for help detection.
+/// One argparse (sub)parser of xiryu-forge/delegate.py, mirrored for help detection.
 pub(crate) struct Cmd {
     pub usage: &'static str,
-    /// Options other than `-h` / `--help`, in xiryu.py's order (argparse lists ambiguous matches in it).
+    /// Options other than `-h` / `--help`, in xiryu-forge/delegate.py's order (argparse lists ambiguous matches in it).
     opts: &'static [Opt],
     /// (name, choices) of the leading positionals that have choices (`domain extract` format).
     positional_choices: &'static [(&'static str, &'static [&'static str])],
@@ -729,7 +729,7 @@ pub(crate) fn scan(args: &[String], cmd: &Cmd) -> Scan {
                     consumed = 2;
                 }
                 Nargs::AutoSteps => {
-                    // xiryu.py inserts the default MAX before a next token that is neither an int nor starts
+                    // xiryu-forge/delegate.py inserts the default MAX before a next token that is neither an int nor starts
                     // with `-`; argparse (`nargs="?"`) then takes an int, or a token like `-` that is not an
                     // option string, as MAX.
                     match args.get(i + 1).map(String::as_str) {

@@ -1,11 +1,11 @@
-"""CI check (Issue #27): the native-vs-xiryu.py coverage contract, exit-code table and 60-second demo
+"""CI check (Issue #27): the native-vs-xiryu-forge/delegate.py coverage contract, exit-code table and 60-second demo
 in README.md / README.ja.md match the two CLIs.
 
 Checked blocks (each exactly once per README):
 * `<!-- cli-coverage:begin -->` table: every subcommand of the native `--help` (with the `trace` subcommands of
-  `xiryu.py --help`) is listed, and for every row the native binary really runs the command itself (**native**)
-  or re-runs it as `python3 xiryu.py <same argv>` (**delegated**), observed with a stub `xiryu.py` in
-  `XIRYU_HOME` that records its argv and exit code. `xiryu.py` hosts exactly the commands the delegated rows hand
+  `xiryu-forge/delegate.py --help`) is listed, and for every row the native binary really runs the command itself (**native**)
+  or re-runs it as `python3 xiryu-forge/delegate.py <same argv>` (**delegated**), observed with a stub `xiryu-forge/delegate.py` in
+  `XIRYU_HOME` that records its argv and exit code. `xiryu-forge/delegate.py` hosts exactly the commands the delegated rows hand
   to it (Issue #137 P2b removed the native-only ones). Without a checkout, delegated commands and Python DSFL
   names fail with exit 2 and a message naming the cause.
 * `<!-- exit-codes:begin -->` table: every command of the coverage table has a row; the `check` row
@@ -112,7 +112,7 @@ def xiryu_py_tree() -> set[str]:
 
 def cli_tree(native: Path) -> set[str]:
     """The subcommands of the `xiryu` CLI: the native `--help` / `domain --help`, and the `trace` subcommands from
-    `xiryu.py trace --help` (the native binary runs `trace check` itself but delegates the `trace` group's help and
+    `xiryu-forge/delegate.py trace --help` (the native binary runs `trace check` itself but delegates the `trace` group's help and
     usage errors, so it has no usage text for the group)."""
     def h(*a: str) -> str:
         if a == ("trace",):
@@ -136,23 +136,23 @@ def _argv_command(argv: list[str]) -> str:
     return " ".join(words[:2]) if words and words[0] in ("domain", "trace") else (words[0] if words else "")
 
 
-# Subcommands xiryu.py keeps only as usage text: the native binary runs them, but hands xiryu.py the lines of their
-# group that argparse answers with help or rejects (`xiryu trace --help` lists `check`), and xiryu.py refuses to run
+# Subcommands xiryu-forge/delegate.py keeps only as usage text: the native binary runs them, but hands xiryu-forge/delegate.py the lines of their
+# group that argparse answers with help or rejects (`xiryu trace --help` lists `check`), and xiryu-forge/delegate.py refuses to run
 # them (exit 2; `test_usage_only_commands_do_not_run_in_xiryu_py`). Issue #137 P4b.
 PY_USAGE_ONLY = {"trace check"}
 
 
 def delegation_problems(rows: dict[str, str], probe_map: dict[str, "Probe"], py_tree: set[str]) -> list[str]:
-    """`xiryu.py` hosts exactly what the delegated rows hand to it (Issue #137 P2b): each delegated row's argv names
-    a command of `xiryu.py --help`, and every command there but the usage-only ones is the target of a delegated
+    """`xiryu-forge/delegate.py` hosts exactly what the delegated rows hand to it (Issue #137 P2b): each delegated row's argv names
+    a command of `xiryu-forge/delegate.py --help`, and every command there but the usage-only ones is the target of a delegated
     row; a usage-only command is documented native."""
     targets = {_argv_command(probe_map[c].delegated_argv or probe_map[c].argv)
                for c, m in rows.items() if m == "delegated" and c in probe_map}
     native = {_argv_command(probe_map[c].argv) for c, m in rows.items() if m == "native" and c in probe_map}
-    problems = [f"delegated target {t!r} is not a xiryu.py subcommand" for t in sorted(targets - py_tree)]
-    problems += [f"xiryu.py subcommand {t!r} is the target of no delegated row"
+    problems = [f"delegated target {t!r} is not a xiryu-forge/delegate.py subcommand" for t in sorted(targets - py_tree)]
+    problems += [f"xiryu-forge/delegate.py subcommand {t!r} is the target of no delegated row"
                  for t in sorted(py_tree - targets - PY_USAGE_ONLY)]
-    problems += [f"usage-only xiryu.py subcommand {t!r} is not a native row" for t in sorted(PY_USAGE_ONLY - native)]
+    problems += [f"usage-only xiryu-forge/delegate.py subcommand {t!r} is not a native row" for t in sorted(PY_USAGE_ONLY - native)]
     return problems
 
 
@@ -269,7 +269,7 @@ _DSL = "mode bmc\nhorizon 2\nstates a, b\ninitial a\nroles u\ntransition go: a -
 @dataclass
 class Probe:
     argv: list[str]
-    home: str = "plain"  # "plain": stub xiryu.py only; "py": stub + domains/pyfake/ (a Python DSFL dir)
+    home: str = "plain"  # "plain": stub xiryu-forge/delegate.py only; "py": stub + domains/pyfake/ (a Python DSFL dir)
     stdin: str | None = None
     delegated_argv: list[str] | None = None  # argv the stub must receive if not the probe's own
     needs: tuple[str, ...] = field(default_factory=tuple)
@@ -386,7 +386,7 @@ class CliCoverageContractTest(unittest.TestCase):
         self.assertEqual(coverage_problems(self.en, self.tree), [])
 
     def test_xiryu_py_hosts_exactly_the_delegated_commands(self):
-        """Issue #137 P2b: the native-only commands are gone from xiryu.py; what is left is what the native binary
+        """Issue #137 P2b: the native-only commands are gone from xiryu-forge/delegate.py; what is left is what the native binary
         delegates (the gate of `domain new` included: it hands over `domain check <name>`)."""
         for gone in ("meta", "forge", "prove", "refine", "domain init", "domain extract", "domain sql-extract",
                      "domain new"):
@@ -410,7 +410,8 @@ class CliCoverageContractTest(unittest.TestCase):
             homes = {"plain": t / "home_plain", "py": t / "home_py"}
             for h in homes.values():
                 h.mkdir()
-                (h / "xiryu.py").write_text(_STUB, encoding="utf-8")
+                (h / "xiryu-forge").mkdir()
+                (h / "xiryu-forge/delegate.py").write_text(_STUB, encoding="utf-8")
             (homes["py"] / "domains" / "pyfake").mkdir(parents=True)
             toml_src = REPO / "xiryu-forge" / "declarative_templates" / "workflow.toml"
             llm = [sys.executable, str(work / "llm.py")]
@@ -425,7 +426,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 p = self._run_native(pr.argv, env=env, cwd=work, stdin=pr.stdin)
                 observed[cell] = (p.returncode, p.stdout, p.stderr)
             self.assertEqual(probe_problems(coverage(self.en), observed, probe_map), [])
-            # `structure --domain <Python DSFL>` is not delegated any more (Issue #137 P2c): exit 2, no xiryu.py run.
+            # `structure --domain <Python DSFL>` is not delegated any more (Issue #137 P2c): exit 2, no xiryu-forge/delegate.py run.
             env = {**os.environ, "XIRYU_HOME": str(homes["py"]), "XIRYU_KERNEL": str(KERNEL_BIN), "XIRYU_TT": str(TT_BIN)}
             env.pop("XIRYU_PYTHON", None)
             p = self._run_native(["structure", "--domain", "pyfake", str(work / "s.xry")], env=env, cwd=work)
@@ -458,8 +459,8 @@ class CliCoverageContractTest(unittest.TestCase):
                     self.assertEqual(p.stdout, "")
                     self.assertEqual(
                         p.stderr.strip(),
-                        f"[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu.py, "
-                        "which needs a xiryu repository checkout containing xiryu.py "
+                        f"[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu-forge/delegate.py, "
+                        "which needs a xiryu repository checkout containing xiryu-forge/delegate.py "
                         "(set XIRYU_HOME if running from an installed location)",
                     )
             for argv in (["domain", "check", "sql_migration"], ["check", "--domain", "approval_flow", "x.aflow"],
@@ -472,7 +473,8 @@ class CliCoverageContractTest(unittest.TestCase):
                     self.assertIn("XIRYU_HOME", p.stderr)
             home = t / "home"
             home.mkdir()
-            (home / "xiryu.py").write_text(_STUB, encoding="utf-8")
+            (home / "xiryu-forge").mkdir()
+            (home / "xiryu-forge/delegate.py").write_text(_STUB, encoding="utf-8")
             no_py = {**env, "XIRYU_HOME": str(home), "PATH": str(t / "empty")}
             p = self._run_native(["trace", "refine", "a", "b", "c"], env=no_py, cwd=t, exe=solo)
             self.assertEqual(p.returncode, 2, p.stderr)
@@ -480,7 +482,7 @@ class CliCoverageContractTest(unittest.TestCase):
             self.assertIn("needs Python 3.11+", p.stderr)
             self.assertNotIn(STUB_MARK, p.stdout)
             # `trace check` is native (Issue #137 P4b): it runs with neither a checkout nor Python, and the checkout's
-            # xiryu.py is not started when there is one.
+            # xiryu-forge/delegate.py is not started when there is one.
             (t / "s.xry").write_text(_SPEC, encoding="utf-8")
             (t / "ok.json").write_text('{"steps": [{"state": {"x": false}}, {"state": {"x": false}}]}', encoding="utf-8")
             (t / "bad.json").write_text('{"steps": [{"state": {"x": true}}]}', encoding="utf-8")
@@ -654,7 +656,7 @@ _HELP_CASES = (
 
 
 # Issue #59 / #137 P2b: help requests as argparse reads them. The cases (the tails above on every natively parsed
-# command, `_HELP_CASES`, and per option of the xiryu.py parsers: the option with a help request as its missing
+# command, `_HELP_CASES`, and per option of the xiryu-forge/delegate.py parsers: the option with a help request as its missing
 # value, with a bad value in the token, and its shortest unique prefix) and their outcomes (exit code, usage printed)
 # were frozen from xiryu.py's argparse, the reference, at 1a53109, when native and xiryu.py agreed on every one
 # (`HELP_GOLDEN`). The native-only commands left xiryu.py in P2b, so the native binary is now checked against the
@@ -665,7 +667,7 @@ _PY_GONE = ("meta", "forge", "prove", "refine", "structure", "domain init", "dom
 
 
 def _py_hosts(argv: list[str]) -> bool:
-    """False if the line names a command xiryu.py no longer has (its outcome there is an invalid-choice error)."""
+    """False if the line names a command xiryu-forge/delegate.py no longer has (its outcome there is an invalid-choice error)."""
     words = [w for w in argv if not w.startswith("-")]
     cmd = " ".join(words[:2]) if words[:1] == ["domain"] else (words[0] if words else "")
     return cmd not in _PY_GONE
@@ -691,7 +693,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
     def _run(self, exe, argv, *, cwd=REPO, env=None):
         run_env = dict(os.environ) if env is None else env
         run_env.setdefault("XIRYU_CADICAL", cadical_path() or "")
-        cmd = [str(exe), *argv] if exe != "py" else [sys.executable, str(REPO / "xiryu.py"), *argv]
+        cmd = [str(exe), *argv] if exe != "py" else [sys.executable, str(REPO / "xiryu-forge/delegate.py"), *argv]
         return subprocess.run(cmd, cwd=str(cwd), env=run_env, capture_output=True, text=True, encoding="utf-8", timeout=300)
 
     def test_delegated_interleaved_specs(self):
@@ -766,7 +768,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
     def test_normalize_auto_steps(self):
         import importlib.util
 
-        spec = importlib.util.spec_from_file_location("xiryu_cli_for_test", REPO / "xiryu.py")
+        spec = importlib.util.spec_from_file_location("xiryu_cli_for_test", REPO / "xiryu-forge/delegate.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         n = mod._normalize_auto_steps
@@ -825,7 +827,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
             solo.parent.mkdir()
             shutil.copy2(self.native, solo)
             env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_HOME", "XIRYU_PYTHON")}
-            # (argv, exit code in xiryu.py, whether stdout is the usage)
+            # (argv, exit code in xiryu-forge/delegate.py, whether stdout is the usage)
             check_cases = (
                 (["check", "--json", "--", "--help"], 2, False),
                 (["check", "--json", "--help=x.xry"], 2, False),
@@ -877,7 +879,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
         self.assertEqual(p.stdout, "")
 
     def test_unknown_options_only_allow_subcommand_help(self):
-        # `domain init` is native only (Issue #137 P2b); xiryu.py is checked on the same lines with `domain check`.
+        # `domain init` is native only (Issue #137 P2b); xiryu-forge/delegate.py is checked on the same lines with `domain check`.
         for exe, sub in ((self.native, "init"), (self.native, "check"), ("py", "check")):
             with self.subTest(exe=str(exe), sub=sub), tempfile.TemporaryDirectory() as td:
                 for argv in (["--bogus", "domain", sub], ["domain", "--bogus", sub]):
@@ -893,7 +895,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
         ends it: the same exit code, and the usage printed or not. `--help=x` is an error (exit 2), `--he` / `-hx` /
         `-vh` are help requests, a `--help` after `--` is a positional, and help wins over an unknown option or a
         surplus positional but not over an earlier bad value. The outcomes are the frozen argparse ones
-        (`HELP_GOLDEN`); xiryu.py must still give them for the commands it hosts. Each run gets an empty working
+        (`HELP_GOLDEN`); xiryu-forge/delegate.py must still give them for the commands it hosts. Each run gets an empty working
         directory (`domain init -- --help` writes `./--help`)."""
         from concurrent.futures import ThreadPoolExecutor
 
@@ -904,11 +906,11 @@ class CliArgumentAlignmentTest(unittest.TestCase):
         self.assertGreater(len(cases), 400)
         env = dict(os.environ)
         env.setdefault("XIRYU_CADICAL", cadical_path() or "")
-        env["PYTHONHASHSEED"] = "0"  # spares xiryu.py's re-exec for domain commands; argument parsing is the same
+        env["PYTHONHASHSEED"] = "0"  # spares xiryu-forge/delegate.py's re-exec for domain commands; argument parsing is the same
 
         def outcome(exe, argv):
             with tempfile.TemporaryDirectory() as td:
-                cmd = [str(exe), *argv] if exe != "py" else [sys.executable, str(REPO / "xiryu.py"), *argv]
+                cmd = [str(exe), *argv] if exe != "py" else [sys.executable, str(REPO / "xiryu-forge/delegate.py"), *argv]
                 p = subprocess.run(cmd, cwd=td, env=env, capture_output=True, text=True, encoding="utf-8",
                                    timeout=120, stdin=subprocess.DEVNULL)
                 return p.returncode, p.stdout.startswith("usage:")
@@ -916,11 +918,11 @@ class CliArgumentAlignmentTest(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
             got = list(pool.map(lambda c: (outcome(self.native, c), outcome("py", c) if _py_hosts(c) else None), cases))
         mismatches = [f"{' '.join(c)}: native={n} want={w}" for c, w, (n, _p) in zip(cases, want, got) if n != w]
-        mismatches += [f"{' '.join(c)}: xiryu.py={p} want={w}" for c, w, (_n, p) in zip(cases, want, got)
+        mismatches += [f"{' '.join(c)}: xiryu-forge/delegate.py={p} want={w}" for c, w, (_n, p) in zip(cases, want, got)
                        if p is not None and p != w]
         self.assertEqual(mismatches, [])
         # The table exercises both outcomes (guards against a harness that sees only exit 2, e.g. a missing binary),
-        # and xiryu.py is still compared on a good part of it.
+        # and xiryu-forge/delegate.py is still compared on a good part of it.
         self.assertIn((0, True), [n for n, _ in got])
         self.assertIn((2, False), [n for n, _ in got])
         self.assertGreater(sum(p is not None for _, p in got), 150)
@@ -982,13 +984,14 @@ class CliArgumentAlignmentTest(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX signals")
     def test_signals_to_native_reach_the_delegated_child(self):
         """Issue #40: SIGTERM / SIGINT / SIGHUP sent to the native PID only are forwarded to the delegated
-        `python3 xiryu.py`; the child does not survive and the native process ends by the same signal
+        `python3 xiryu-forge/delegate.py`; the child does not survive and the native process ends by the same signal
         (shell status 128+N)."""
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
             home = t / "home"
             home.mkdir()
-            (home / "xiryu.py").write_text(_BLOCKING_STUB, encoding="utf-8")
+            (home / "xiryu-forge").mkdir()
+            (home / "xiryu-forge/delegate.py").write_text(_BLOCKING_STUB, encoding="utf-8")
             pidfile = t / "child.pid"
             env = {**os.environ, "XIRYU_HOME": str(home), "XIRYU_PYTHON": sys.executable,
                    "XIRYU_STUB_PIDFILE": str(pidfile)}
@@ -1101,14 +1104,14 @@ class CliArgumentAlignmentTest(unittest.TestCase):
                 proc.stderr.close()
 
     def test_old_python_gets_a_clear_error(self):
-        """xiryu.py needs Python 3.11+ (`tomllib`); an older interpreter gets exit 2 and one message, not a traceback."""
+        """xiryu-forge/delegate.py needs Python 3.11+ (`tomllib`); an older interpreter gets exit 2 and one message, not a traceback."""
         code = (
-            "import runpy, sys; sys.version_info = (3, 10, 14, 'final', 0); sys.argv = ['xiryu.py', '--version'];"
-            f" runpy.run_path({str(REPO / 'xiryu.py')!r}, run_name='__main__')"
+            "import runpy, sys; sys.version_info = (3, 10, 14, 'final', 0); sys.argv = ['xiryu-forge/delegate.py', '--version'];"
+            f" runpy.run_path({str(REPO / 'xiryu-forge/delegate.py')!r}, run_name='__main__')"
         )
         p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 2, p.stderr)
-        self.assertIn("xiryu.py needs Python 3.11+", p.stderr)
+        self.assertIn("xiryu-forge/delegate.py needs Python 3.11+", p.stderr)
         self.assertNotIn("Traceback", p.stderr)
 
 
@@ -1148,16 +1151,16 @@ class CliCoverageValidatorTest(unittest.TestCase):
         self.assertEqual(delegation_problems(rows, probe_map, py_tree), [])
         flipped = dict(rows, **{"`trace check`": "delegated"})
         self.assertEqual(delegation_problems(flipped, probe_map, py_tree),
-                         ["usage-only xiryu.py subcommand 'trace check' is not a native row"])
+                         ["usage-only xiryu-forge/delegate.py subcommand 'trace check' is not a native row"])
         self.assertEqual(delegation_problems(rows, probe_map, py_tree | {"trace frob"}),
-                         ["xiryu.py subcommand 'trace frob' is the target of no delegated row"])
+                         ["xiryu-forge/delegate.py subcommand 'trace frob' is the target of no delegated row"])
         with tempfile.TemporaryDirectory() as td:
             (Path(td) / "s.xry").write_text(_SPEC, encoding="utf-8")
             (Path(td) / "t.json").write_text('{"steps": [{"state": {"x": false}}]}', encoding="utf-8")
             p = run_cli("trace", "check", str(Path(td) / "s.xry"), str(Path(td) / "t.json"))
         self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
         self.assertEqual(p.stderr, "[xiryu] ERROR: `trace check` runs in the native xiryu binary (xiryu-forge-rs); "
-                                   "xiryu.py no longer runs it\n")
+                                   "xiryu-forge/delegate.py no longer runs it\n")
         self.assertIn("{check,refine,attest}", run_cli("trace", "--help").stdout)
 
     def test_missing_row_and_ja_drift_are_caught(self):

@@ -530,7 +530,7 @@ esac
 LOCAL_CHECKOUT=0
 if [ -f "$0" ]; then
   SCRIPT_DIR="$(cd "$(dirname -- "$0")" 2>/dev/null && pwd -P)" || SCRIPT_DIR=""
-  if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/xiryu.py" ] && [ -f "$SCRIPT_DIR/xiryu-kernel/Cargo.toml" ]; then
+  if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/xiryu-forge/delegate.py" ] && [ -f "$SCRIPT_DIR/xiryu-kernel/Cargo.toml" ]; then
     LOCAL_CHECKOUT=1
     INSTALL_DIR="$SCRIPT_DIR"
   fi
@@ -666,7 +666,7 @@ export XIRYU_HOME='${ESCAPED_INSTALL_DIR}'
 exec '${ESCAPED_NATIVE_XIRYU}' "\$@"
 EOF
 else
-  # The native binary is mandatory (Issue #137 P1b): `xiryu.py` alone no longer runs every command.
+  # The native binary is mandatory (Issue #137 P1b): `xiryu-forge/delegate.py` alone no longer runs every command.
   die "Native xiryu binary not found at $NATIVE_XIRYU; build it (\`cd xiryu-forge-rs && cargo build --release\`), rerun with --build-from-source, or use a release that ships xiryu-forge archives"
 fi
 chmod 755 "$WRAPPER_TMP"

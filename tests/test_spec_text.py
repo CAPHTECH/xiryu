@@ -102,7 +102,7 @@ class IncludeAndLimitsTest(unittest.TestCase):
     def test_include_needs_the_typed_path_to_be_a_file(self):
         import subprocess
         import tempfile
-        cli = Path(__file__).resolve().parent.parent / "xiryu.py"
+        cli = Path(__file__).resolve().parent.parent / "xiryu-forge/delegate.py"
         with tempfile.TemporaryDirectory() as d:
             Path(d, "decl.xry").write_text("var a\n")
             main = Path(d, "main.xry")

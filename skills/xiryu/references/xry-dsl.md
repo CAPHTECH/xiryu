@@ -3,7 +3,7 @@
 The native CLI and Python worker use `xiryu-forge-rs/src/xry_parser.rs`. Anything invalid is rejected with
 `[xiryu] SPEC ERROR: <file>:<line>: <msg>` (or `line N: <msg>` from stdin/in-memory text; exit 2, nothing verified; global mode/property errors omit the whole `<file>:<line>: ` prefix, file name included, when no directive line applies: `[xiryu] SPEC ERROR: <msg>`).
 
-On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin` or `python3 xiryu.py check /dev/stdin`. Neither CLI treats `check -` as a request to read stdin.
+On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin`. The CLI does not treat `check -` as a request to read stdin.
 
 ## Lines
 
@@ -12,7 +12,7 @@ followed by a space.
 
 | Directive | Meaning | Notes |
 | :--- | :--- | :--- |
-| `include <relative_path>` | Inline another `.xry` file relative to this file | Cycles rejected; diamond includes deduplicated; only when the spec path is an ordinary file (not `/dev/stdin`). `mode`/`steps` once in the whole tree. Trailing `#` comments must be preceded by whitespace (`include path.xry # comment`; unseparated `include foo#bar.xry` or empty `include # ...` is a SPEC ERROR). `meta` mutates included lines too. Also check multiple files together via `xiryu.py check a.xry b.xry`. |
+| `include <relative_path>` | Inline another `.xry` file relative to this file | Cycles rejected; diamond includes deduplicated; only when the spec path is an ordinary file (not `/dev/stdin`). `mode`/`steps` once in the whole tree. Trailing `#` comments must be preceded by whitespace (`include path.xry # comment`; unseparated `include foo#bar.xry` or empty `include # ...` is a SPEC ERROR). `meta` mutates included lines too. Also check multiple files together via `xiryu-forge/delegate.py check a.xry b.xry`. |
 | `mode bmc` / `induction` / `ltl` / `ltl_complete` | Verification mode | Default `bmc`. Any other word (e.g. `mode BMC`) is a SPEC ERROR. |
 | `steps N` | Number of transitions N (states 0..N) | Default 0. Non-negative integer. `ltl` and `ltl_complete` need N ≥ 1. `induction` accepts 0. Pass `--auto-steps [MAX]` (default 32) to `check` to search upward on `INCONCLUSIVE` / `VACUOUS (fair_run)`. |
 | `var x` | Boolean variable | Name: letters, digits, `_` (not first a digit); not `not`/`and`/`or`/`next`/`unchanged`/`havoc`/`true`/`false`. Declared once. |
@@ -47,7 +47,7 @@ General boolean and bounded-integer expressions are parsed with standard precede
 5. `->` (implication, right-associative: `a -> b -> c` is `a -> (b -> c)`)
 6. `<->` (biconditional, left-associative)
 
-- Names in expressions are ASCII: a name token is made of ASCII letters, digits, `_` and `.`. Any other character (`é`, `α`, `٣`, U+200B, ...) ends the token and is a SPEC ERROR (`Unexpected character ...` / `Unexpected token starting at ...`), with the same message from `xiryu.py` and the native binary.
+- Names in expressions are ASCII: a name token is made of ASCII letters, digits, `_` and `.`. Any other character (`é`, `α`, `٣`, U+200B, ...) ends the token and is a SPEC ERROR (`Unexpected character ...` / `Unexpected token starting at ...`), with the same message from `xiryu-forge/delegate.py` and the native binary.
 - Literals & variable equality: `x`, `not x`, `next.x`, `not next.x`, `s==v`, `s!=v`, `next.s==v`, `next.s!=v`, `not next.s==v`, plus `var ==/!= var` (`a == b`, `next.a != b`, `a == next.b`, lowering to `<->` / `not (<->)`) and `enum ==/!= enum` (`s1 == s2`, `next.s1 != s2`, requiring identical declared `values` tuples; cross-kind comparisons, mismatched enum value sets, or an RHS identifier matching both an enum value of the LHS and a declared `enum` variable raise `SPEC ERROR`). `next.not x` is a SPEC ERROR; write `not next.x` (and write `x` / `not x` rather than `x == true`).
 - Integer arithmetic & comparisons: within `==`, `!=`, `<`, `<=`, `>`, `>=`, binary `+` and `-` associate
   left-to-right over bounded `int` vars, `next.<var>`, and integer literals (e.g. `next.fails == fails + 1`,
@@ -341,7 +341,7 @@ Without the four `weak_fair` lines the result is a VIOLATION lasso (a process wa
 
 ## Verified examples
 
-Each block is run with `python3 "$XIRYU/xiryu.py" check <file>`; the `# expect:` line is the observed result.
+Each block is run with `"$XIRYU/xiryu-forge-rs/target/release/xiryu" check <file>`; the `# expect:` line is the observed result.
 
 Static policy (`steps 0`):
 ```xry

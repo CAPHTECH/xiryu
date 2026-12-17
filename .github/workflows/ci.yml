@@ -451,9 +451,9 @@ jobs:
             xiryu-forge-rs/target/release/xiryu domain check "$gate"
           done
           echo "=== domain check (bounded): approval_flow ==="
-          python3 xiryu.py domain check --count 75 --fresh-count 25 approval_flow
+          ./xiryu-forge-rs/target/release/xiryu domain check --count 75 --fresh-count 25 approval_flow
           echo "=== domain check (bounded): sql_migration ==="
-          python3 xiryu.py domain check --count 75 --fresh-count 35 sql_migration
+          ./xiryu-forge-rs/target/release/xiryu domain check --count 75 --fresh-count 35 sql_migration
 
   verify-lean:
     name: Lean Proofs (xiryu-proof)
@@ -560,8 +560,8 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           set -euo pipefail
-          python3 xiryu.py domain check approval_flow
-          python3 xiryu.py domain check sql_migration
+          ./xiryu-forge-rs/target/release/xiryu domain check approval_flow
+          ./xiryu-forge-rs/target/release/xiryu domain check sql_migration
 
       - name: Run differential test suite
         env:
@@ -671,8 +671,8 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           set -euo pipefail
-          python3 xiryu.py domain check approval_flow
-          python3 xiryu.py domain check sql_migration
+          ./xiryu-forge-rs/target/release/xiryu domain check approval_flow
+          ./xiryu-forge-rs/target/release/xiryu domain check sql_migration
 
       - name: Run differential test suite
         if: matrix.part == 'fast'
@@ -1041,4 +1041,4 @@ jobs:
             xiryu-forge-rs/target/release/xiryu.exe domain check "$gate"
           done
           echo "=== Windows bounded live Python DSFL: approval_flow ==="
-          python xiryu.py domain check --count 75 --fresh-count 25 approval_flow
+          ./xiryu-forge-rs/target/release/xiryu.exe domain check --count 75 --fresh-count 25 approval_flow

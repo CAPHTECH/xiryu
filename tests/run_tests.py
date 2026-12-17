@@ -272,7 +272,7 @@ def _prewarm_sql_migration_cache(tmp_root: Path) -> Path | None:
     env["XIRYU_CACHE_DIR"] = str(prewarm_dir)
     try:
         proc = subprocess.run(
-            [sys.executable, str(REPO / "xiryu.py"), "check", "--domain", "sql_migration", str(spec)],
+            [sys.executable, str(REPO / "xiryu-forge/delegate.py"), "check", "--domain", "sql_migration", str(spec)],
             cwd=REPO,
             env=env,
             stdout=subprocess.DEVNULL,

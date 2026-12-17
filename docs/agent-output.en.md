@@ -107,7 +107,7 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
 ## Native `xiryu check --json`
 
 The native CLI writes `xiryu-check/v1` for core specs and `xiryu-domain-check/v1` for declarative
-DSFLs without Python. Python DSFLs still use `xiryu.py`.
+DSFLs without Python. Python DSFLs still use `xiryu-forge/delegate.py`.
 
 - Core reports attribute violations to properties and their `#:` annotations by replaying the trace
   with the native checker. Both CLIs are tested against the same output contract.
@@ -115,8 +115,8 @@ DSFLs without Python. Python DSFLs still use `xiryu.py`.
   The native parser accepts exact option names, so `check --json-o PATH ...` exits 2 and leaves PATH alone.
 - The native human output (`check`, `check --domain` for declarative DSFLs, `domain verify`) is native and
   includes the Scope line and the diff witnesses.
-- Tests: `tests/test_domain_agent_output.py` compares native and `xiryu.py` human output (timings normalized),
-  native `--json` with `xiryu.py --json`, and operation without Python on `PATH`;
+- Tests: `tests/test_domain_agent_output.py` compares native and `xiryu-forge/delegate.py` human output (timings normalized),
+  native `--json` with `xiryu-forge/delegate.py --json`, and operation without Python on `PATH`;
   `tests/test_agent_output.py` does the same for core `.xry`.
 
 ## `xiryu guard`
@@ -135,7 +135,7 @@ guard run aggregates many (unit, check) results under a pack). Details: [guard.e
   file and every (unit, check) result, including `VERIFIED` and `NOT_APPLICABLE`, which the human report
   shows only with `-v`.
 - guard prints no witness, so the diff form and `--full-trace` do not apply.
-- The native binary produces configuration reports directly. SQL packs use `xiryu.py` and the same JSON schema.
+- The native binary produces configuration reports directly. SQL packs use `xiryu-forge/delegate.py` and the same JSON schema.
 - Unchanged: the `[guard]` lines, `[guard] Result:` (the GitHub Action looks for `[guard] Result: PASS`),
   verdicts, exit codes and SARIF. Only the text of the Scope line changed: it was a fixed sentence and now
   carries the counts above.

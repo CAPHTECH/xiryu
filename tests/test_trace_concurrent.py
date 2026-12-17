@@ -1,4 +1,4 @@
-"""Tests for concurrent trace refinement / linearizability (`xiryu.py trace refine --concurrent`, #29 Phase 3)."""
+"""Tests for concurrent trace refinement / linearizability (`xiryu-forge/delegate.py trace refine --concurrent`, #29 Phase 3)."""
 from __future__ import annotations
 
 import itertools

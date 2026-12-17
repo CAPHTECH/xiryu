@@ -16,25 +16,25 @@ Use xiryu to find counterexamples and back claims with a mechanical checker resu
 
 ## 0. Locate and prepare the install (do this first)
 
-xiryu can be installed onto `PATH` via `install.sh` (which installs `~/.local/bin/xiryu` and optionally `--install-skill`), or used directly from a checkout containing `xiryu.py`, `xiryu-forge/`, `xiryu-forge-rs/` and `xiryu-kernel/`.
+xiryu can be installed onto `PATH` via `install.sh` (which installs `~/.local/bin/xiryu` and optionally `--install-skill`), or used directly from a checkout containing `xiryu-forge/delegate.py`, `xiryu-forge/`, `xiryu-forge-rs/` and `xiryu-kernel/`.
 On macOS, xiryu supports only Apple Silicon. Run `install.sh` in a native arm64 shell to select the `darwin-aarch64` archive.
-`XIRYU_HOME` is the checkout location. `xiryu.py` does not read it (this skill uses it to find `xiryu.py`); the native `xiryu` binary does: it uses `$XIRYU_HOME` as the checkout when it contains `xiryu.py` (otherwise the nearest directory above the binary that does) for `domains/`, the declarative templates and the commands it delegates to `xiryu.py`. Ask the user for the path if it is not set and `xiryu` is not on `PATH`.
+`XIRYU_HOME` is the checkout location. The native `xiryu` binary uses `$XIRYU_HOME` as the checkout when it contains `xiryu-forge/delegate.py` (otherwise the nearest directory above the binary that does) for `domains/`, the declarative templates and the commands it delegates to `xiryu-forge/delegate.py`. Ask the user for the path if it is not set and `xiryu` is not on `PATH`.
 
 ```bash
 # expect-exit: 0
 # expect-stdout: [xiryu] Result: VERIFIED
-XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"   # the dir that contains xiryu.py
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"   # the dir that contains xiryu-forge/delegate.py
 (cd "$XIRYU/xiryu-kernel" && cargo build --release -q)         # builds target/release/ (debug builds also work)
-(cd "$XIRYU/xiryu-forge-rs" && cargo build --release -q)       # the Rust forge: xiryu.py requires it (no Python fallback)
+(cd "$XIRYU/xiryu-forge-rs" && cargo build --release -q)       # the Rust forge: xiryu-forge/delegate.py requires it (no Python fallback)
 [ -n "${XIRYU_CADICAL:-}" ] || command -v cadical              # CaDiCaL: $XIRYU_CADICAL, else `cadical` on PATH
-python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_approval/approval.xry"   # spec paths are relative to YOUR cwd
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" check "$XIRYU/examples/poc_approval/approval.xry"   # spec paths are relative to YOUR cwd
 ```
 
 Shell variables do not carry over between separate shells (for example separate Bash tool calls), so every
 example block below starts with the same `XIRYU=...` line and runs on its own with only `XIRYU_HOME` set; in a
 command from the tables, `$XIRYU` means this checkout too.
 
-`xiryu.py` checks `XIRYU_KERNEL` / `XIRYU_TT` first, then selects the newer executable between `xiryu-kernel/target/release/` and `target/debug/` (the native `xiryu` binary from a release archive first uses the kernels next to itself; full order: README "Install → From source"). It also needs the Rust forge (`XIRYU_FORGE`, else the newer of `xiryu-forge-rs/target/release/xiryu-forge` and `target/debug/`); the Rust implementation is canonical and there is no pure-Python fallback. Missing tools give one line
+`xiryu-forge/delegate.py` checks `XIRYU_KERNEL` / `XIRYU_TT` first, then selects the newer executable between `xiryu-kernel/target/release/` and `target/debug/` (the native `xiryu` binary from a release archive first uses the kernels next to itself; full order: README "Install → From source"). It also needs the Rust forge (`XIRYU_FORGE`, else the newer of `xiryu-forge-rs/target/release/xiryu-forge` and `target/debug/`); the Rust implementation is canonical and there is no pure-Python fallback. Missing tools give one line
 `[xiryu] ERROR: ...` and exit 2 — see `references/troubleshooting.md`.
 
 ## Agent quick contract (compact output, exit codes, self-correction loop)
@@ -42,14 +42,14 @@ command from the tables, `$XIRYU` means this checkout too.
 This block is checked against the implementation in CI (`tests/test_skill_contract.py`).
 
 <!-- skill-contract:begin -->
-Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs run natively too. Python DSFLs, other `trace` subcommands and SQL `guard` packs use `xiryu.py` and require a checkout (set `XIRYU_HOME`). Without it they exit 2 and print no JSON.
+Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs run natively too. Python DSFLs, other `trace` subcommands and SQL `guard` packs use `xiryu-forge/delegate.py` and require a checkout (set `XIRYU_HOME`). Without it they exit 2 and print no JSON.
 
 | Input | Command |
 | :--- | :--- |
-| core `.xry` spec | `python3 "$XIRYU/xiryu.py" check [--json] [--json-out PATH] [--full-trace] SPEC.xry` |
-| `.dsl` / `.sqlm` / `.aflow` + DSFL | `python3 "$XIRYU/xiryu.py" check --domain NAME_OR_TOML [--json] [--json-out PATH] [--full-trace] SPEC` |
+| core `.xry` spec | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" check [--json] [--json-out PATH] [--full-trace] SPEC.xry` |
+| `.dsl` / `.sqlm` / `.aflow` + DSFL | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" check --domain NAME_OR_TOML [--json] [--json-out PATH] [--full-trace] SPEC` |
 | runtime trace or a `check` counterexample | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" trace check [--json] [--jsonl \| --from-cex] SPEC.xry TRACE` |
-| Compose / Kubernetes / Terraform plan JSON / SQL migrations in CI, with a data-only pack (`compose`, `k8s`, `terraform`, `postgres`, `mysql` or a `.toml`) | `python3 "$XIRYU/xiryu.py" guard [--json] [--json-out PATH] [--sarif PATH] [--waivers FILE] [--checks IDS] PACK [TARGET ...]` |
+| Compose / Kubernetes / Terraform plan JSON / SQL migrations in CI, with a data-only pack (`compose`, `k8s`, `terraform`, `postgres`, `mysql` or a `.toml`) | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" guard [--json] [--json-out PATH] [--sarif PATH] [--waivers FILE] [--checks IDS] PACK [TARGET ...]` |
 
 Exit codes (quote the status, not just the code):
 
@@ -85,56 +85,56 @@ Self-correction loop:
 # expect-exit: 1
 # expect-stdout: [xiryu] Scope: one fair 4-step lasso in the model
 XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
-python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_ltl/liveness_approval.xry"
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" check "$XIRYU/examples/poc_ltl/liveness_approval.xry"
 ```
 
 ```bash
 # expect-exit: 0
 # expect-stdout: [xiryu] Scope: bounded: runs of <= 3 steps from init
 XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
-python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_approval/approval.xry"
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" check "$XIRYU/examples/poc_approval/approval.xry"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-json: xiryu-check/v1
 XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
-python3 "$XIRYU/xiryu.py" check --json "$XIRYU/examples/poc_ltl/liveness_approval.xry"
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" check --json "$XIRYU/examples/poc_ltl/liveness_approval.xry"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-stdout: evidence: the lowered .xry passed 1-step translation validation
 XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
-python3 "$XIRYU/xiryu.py" check --domain "$XIRYU/examples/declarative/order_flow.toml" "$XIRYU/examples/declarative/order_unsafe.dsl"
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" check --domain "$XIRYU/examples/declarative/order_flow.toml" "$XIRYU/examples/declarative/order_unsafe.dsl"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-json: xiryu-domain-check/v1
 XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
-python3 "$XIRYU/xiryu.py" check --json --domain "$XIRYU/examples/declarative/order_flow.toml" "$XIRYU/examples/declarative/order_unsafe.dsl"
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" check --json --domain "$XIRYU/examples/declarative/order_flow.toml" "$XIRYU/examples/declarative/order_unsafe.dsl"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-stdout: [xiryu] Scope: guard pack compose (2 check(s)), per unit, each check bounded at steps 0 (bmc)
 XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
-python3 "$XIRYU/xiryu.py" guard compose "$XIRYU/examples/guard/compose_unsafe" "$XIRYU/examples/guard/compose_safe"
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" guard compose "$XIRYU/examples/guard/compose_unsafe" "$XIRYU/examples/guard/compose_safe"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-json: xiryu-guard/v1
 XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
-python3 "$XIRYU/xiryu.py" guard --json compose "$XIRYU/examples/guard/compose_unsafe"
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" guard --json compose "$XIRYU/examples/guard/compose_unsafe"
 ```
 
 ```bash
 # expect-exit: 1
 # expect-json: xiryu-trace-check/v1
 XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
-python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_ltl/liveness_approval.xry" > cex.txt
+"$XIRYU/xiryu-forge-rs/target/release/xiryu" check "$XIRYU/examples/poc_ltl/liveness_approval.xry" > cex.txt
 "$XIRYU/xiryu-forge-rs/target/release/xiryu" trace check --json --from-cex "$XIRYU/examples/poc_ltl/liveness_approval.xry" cex.txt
 ```
 <!-- skill-contract:end -->
@@ -143,14 +143,14 @@ python3 "$XIRYU/xiryu.py" check "$XIRYU/examples/poc_ltl/liveness_approval.xry" 
 
 | Command | Purpose |
 | :--- | :--- |
-| `python3 "$XIRYU/xiryu.py" check [--auto-steps [MAX]] [--domain NAME_OR_TOML] [--emit-xry PATH] [-v\|--verbose] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--reference-timeout S] [--reference-memory MiB] [--require-reference] <spec> [more ...]` | Verify specs (`.xry` directly, or via a Python DSFL under `domains/<name>/`, a declarative `.toml` schema path, `domains/<name>/domain.toml`, or built-in template `workflow` / `state_machine` / `protocol` / `cluster` / `config_policy` / `db_migration`). Python DSFLs run the acceptance gate (live or HMAC-cached unless `--no-cache`), check each spec with both the translator pipeline and `reference.py`, and prove the `.xry` 1-step equivalent to `semantics()`; gate failure or `DOMAIN MISMATCH` exits 2; reference over budget gives only a labelled 2-implementation verdict (`translator+semantics`), and only if TV passed and the spec is within the gate's size envelope (else `INCONCLUSIVE` exit 3, or exit 2 without TV); `--require-reference` refuses TV-only verdicts. Declarative `.toml` DSFLs lower through Path A (`.xry`) + Path B (`BSemantics`), run 1-step DRAT TV + explicit search across `bmc`/`induction`/`ltl`/`ltl_complete`. `--auto-steps` applies only to `induction` / `ltl_complete` (exit 2 on `mode bmc` domains such as `approval_flow` and `sql_migration`). `--full-trace` / `--json` / `--json-out` (see the agent contract above) also work with `--domain` (schema `xiryu-domain-check/v1`) |
+| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" check [--auto-steps [MAX]] [--domain NAME_OR_TOML] [--emit-xry PATH] [-v\|--verbose] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--reference-timeout S] [--reference-memory MiB] [--require-reference] <spec> [more ...]` | Verify specs (`.xry` directly, or via a Python DSFL under `domains/<name>/`, a declarative `.toml` schema path, `domains/<name>/domain.toml`, or built-in template `workflow` / `state_machine` / `protocol` / `cluster` / `config_policy` / `db_migration`). Python DSFLs run the acceptance gate (live or HMAC-cached unless `--no-cache`), check each spec with both the translator pipeline and `reference.py`, and prove the `.xry` 1-step equivalent to `semantics()`; gate failure or `DOMAIN MISMATCH` exits 2; reference over budget gives only a labelled 2-implementation verdict (`translator+semantics`), and only if TV passed and the spec is within the gate's size envelope (else `INCONCLUSIVE` exit 3, or exit 2 without TV); `--require-reference` refuses TV-only verdicts. Declarative `.toml` DSFLs lower through Path A (`.xry`) + Path B (`BSemantics`), run 1-step DRAT TV + explicit search across `bmc`/`induction`/`ltl`/`ltl_complete`. `--auto-steps` applies only to `induction` / `ltl_complete` (exit 2 on `mode bmc` domains such as `approval_flow` and `sql_migration`). `--full-trace` / `--json` / `--json-out` (see the agent contract above) also work with `--domain` (schema `xiryu-domain-check/v1`) |
 | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" domain list / init / check / verify / new / extract / sql-extract` | Manage DSFLs: list domains & declarative templates, scaffold declarative `.toml` schemas (`domain init --template workflow\|state_machine\|protocol\|db_migration`), run acceptance/example gates (`domain check`), verify specs (`domain verify`), LLM-synthesize (`domain new`, or `domain new --declarative` for pure TOML), extract Compose/K8s/Terraform configs into `.dsl` (`domain extract`), or extract PostgreSQL/MySQL `migrations/*.sql` + optional `releases.toml`/`.json` into `.sqlm` (`domain sql-extract`) — see `references/domain-dsl.md` |
 | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" meta [--depth N] <spec.xry>` or `"$XIRYU/xiryu-forge-rs/target/release/xiryu" meta --domain NAME_OR_TOML [--depth N \| --auto-steps [MAX]] [--jobs N] [--strict] [--verify-mutants-tv] [--no-reachability] <spec.dsl>`; both forms also take `[--check-properties] [--traceability] [--json-out PATH] [--check-liveness-support] [--check-reachability]` | Optional checks (both forms): `--check-properties` (alias `--strengthen-properties`) checks that each property is not trivial by strengthening it and checking that its antecedent is reachable (`# meta:allow-stronger` exempts a property); `--traceability` prints Constraint <-> Requirement traceability tables; `--json-out PATH` (alias `--traceability-json`) writes the meta and traceability report as JSON; `--check-liveness-support` (`ltl` / `ltl_complete` only, otherwise `ERROR` exit 2) disables each action guard in turn to check that it supports liveness; `--check-reachability` runs a DRAT-certified bounded action reachability check on `.xry` (with `--domain` the reachability pass runs by default, and combining it with `--no-reachability` is an `ERROR`). Mutation test: on `.xry`, delete each `rule`/`assume`/`trans`/fairness line and set each `action` guard to `true` (`--depth N`: BMC re-check on induction `INCONCLUSIVE`). With `--domain` (declarative `.toml` DSFLs only), runs Base Verification Gate (1-step DRAT TV + explicit cross-check; `--depth`/`--auto-steps` ignored in fixed-bound `bmc`/`ltl`), pre-mutation BFS reachability sanity pass (`DEAD STATE (within <steps> steps)` / `DEAD ACTION (within <steps> steps)` in `bmc`, `is unreachable` / `can never fire` otherwise; skip with `--no-reachability`), and parallel pre-expansion domain mutations respecting `[keywords]` and trailing `#` comments (`when`/`=>` guard drop & conjunct drops, `apply` effect invocations, `deny`/`assume`/`rule`/`fair*`/`kind="assume"` macro removal, extracted config flag flips & `cfg_*_replicas` decrement) |
 | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" structure [--domain D] [--checks LIST] [--terminal EXPR] [--conserve INT_EXPR] [--monotone EXPR] [--symmetry V1:W1,...] [--actions ACT1,ACT2,...] [--max-states N] [--strict] <spec>` | Mathematical structural content auditor (`xiryu-forge-rs/src/cli/structure_audit.rs`, native only; `.xry` and declarative `.toml` DSFLs with 1-step DRAT TV; a Python DSFL (`sql_migration`, `approval_flow`) exits `2`: audit the `.xry` that `check --domain NAME --emit-xry out.xry SPEC` writes (after the gate and 1-step DRAT TV) with `structure out.xry`; plus DRAT vacuity check): DRAT-certifies 6 pillars — `coverage` (1-state guard partition + reachable BFS deadlocks over expanded states excluding `--terminal`), `determinism` (3-state intra-action + pairwise `DISJOINT`/`CONFLUENT OVERLAP`/`CONFLICT`), `idempotence` (`stutter: {action}({action}(s)) == {action}(s)` vs `dedup-guarded` vs `mixed stutter/dedup-guarded` vs `NON-IDEMPOTENT`), `commutativity` (5-state DRAT diamond + enablement symmetry: `COMMUTES (diamond + universal enablement, DRAT-certified)`, `COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, DRAT-certified)`, or `COMMUTES (DRAT diamond + reachable enablement)` vs `DIAMOND-SAFE (order-dependent enablement: ...)` — note symbolic `universal enablement` checks all states satisfying static `assume`/`rule` constraints including `[unreachable from init]` states (`invariant`/`forbid` do not constrain `structure`'s state space), so an unreachable order-dependent witness yields `DIAMOND-SAFE` and exits `1` under `--strict` unless excluded by `assume`/`rule` — vs `DIAMOND-SAFE (enablement unverified: BFS truncated at --max-states=N)` vs `NON-COMMUTATIVE`; `> 16` actions require `--actions`), `scc` (iterative Tarjan SCC & terminal / non-initial absorbing `TRAP SCC` such as irreversible `drop_column` `err_rw` traps, `--max-states` default `50000`), and repeatable 1-step inductive DRAT obligations `--conserve`, `--monotone`, `--symmetry` (incl. `pool[i]:pool[j]` slot pairs) |
 | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" refine [--domain D] [--design-domain D1] [--req-domain D2] [--check-deadlock-free [--terminal EXPR ...] [--max-states N]] [--check-liveness [--liveness-steps N]] <design> <requirements> <map.txt>` | Check stuttering safety refinement between `.xry` or declarative `.dsl` specs (pure `.xry`, both declarative, or mixed `.dsl` <-> `.xry`; runs 1-step DRAT TV on declarative specs first and formats counterexamples with domain labels; Python DSFLs exit `2`; see `docs/refinement.en.md`). `--check-deadlock-free` (alias `--check-enabledness`) also checks that every legal design state that is not terminal has a valid successor (DRAT-certified CEGAR; `--terminal EXPR`, repeatable and OR-ed, marks intended terminal states; `--max-states N`, default 50000, bounds the CEGAR iterations, and running past it is an `ERROR` without a verdict); a dead state is `REFINEMENT VIOLATION: DeadlockFree` (exit 1). `--check-liveness` (requirements in `mode ltl` / `ltl_complete` only, otherwise `SPEC ERROR`) checks the requirements' `eventually` / `always_eventually` goals, pulled back through the map, on the design with `ltl_complete`, raising `steps` up to `--liveness-steps N` (default: the larger of 16 and the specs' `steps`); a fair lasso is `REFINEMENT VIOLATION: Liveness` (exit 1), no conclusion within the bound is an `ERROR` (exit 2). `--terminal` without `--check-deadlock-free`, or `--liveness-steps` without `--check-liveness`, is an `ERROR` (exit 2) |
 | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove <proof.xrytt>` or `"$XIRYU/xiryu-forge-rs/target/release/xiryu" prove (--equiv \| --implies) "<lhs>" "<rhs>" [--nat-var NAME=LO..HI ...] [--domain D] [--name NAME] [-o OUT.xrytt]` | Type-check every `(def ...)` in `<proof.xrytt>` with `xiryu-tt` (incl. unbounded $\forall n \in \mathbb{N}$ inductive proofs like `examples/tt_universal/universal_invariants.xrytt`), or synthesize and `xiryu-tt`-certify a nested-`NatRec` equivalence/implication proof: up to 6 free boolean params without `--nat-var`, or repeatable `--nat-var NAME=LO..HI` (`0 <= LO <= HI <= 16`, total case-split domain $2^b \cdot \prod (hi_i - lo_i + 1) \le 256$, literals `0..64`, `+`, `*`, `Nat` comparisons `==`/`!=`/`<`/`<=`/`>`/`>=`, `type = "int"` macro params, strict `Bool` vs `Nat` separation, rejecting `-` on `Nat` with `exit 2`, proving universal `Nat` theorems under explicit `LO <= x <= HI` range premises `(Pi ... (Eq Nat (App bimp B_all ...) (Succ Zero)))` where `B_all` checks `le_nat x HI` and, when `LO > 0`, `le_nat LO x`, printing `Assumed Nat bounds (theorem premise): ...` on stdout without clamping `Nat`); expands declarative `[exprs.*]` and propositional `[properties.*]` macros with `--domain` |
 | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" forge <requirements.md> [-o out.xry] [--llm-cmd "CMD"]` | Pipe a prompt + requirements to an LLM CLI (default `claude -p`), write its output as `.xry`, then `check` it |
-| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" trace check [--jsonl \| --from-cex] [--json] [--json-out PATH] [--expect-violation] [--no-check-init] <spec.xry> <trace\|->` | Check one runtime trace (JSON `{"steps":[{"state":{...},"action":...}],"loop_start":...}`, JSONL, or a `check` counterexample with `--from-cex`, diff-compressed or `--full-trace`) against a `.xry` spec in pure Python: `CONFORMS` 0, `PROPERTY_VIOLATED` 1 (flipped by `--expect-violation`), errors 2, `INVALID_TRACE` 5 (the trace is not a run of the spec). Not a proof; `xiryu.py` only (not in the native binary yet) |
+| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" trace check [--jsonl \| --from-cex] [--json] [--json-out PATH] [--expect-violation] [--no-check-init] <spec.xry> <trace\|->` | Check one runtime trace (JSON `{"steps":[{"state":{...},"action":...}],"loop_start":...}`, JSONL, or a `check` counterexample with `--from-cex`, diff-compressed or `--full-trace`) against a `.xry` spec in native Rust. `CONFORMS` 0, `PROPERTY_VIOLATED` 1 (flipped by `--expect-violation`), errors 2, `INVALID_TRACE` 5 (the trace is not a run of the spec). This checks one execution. |
 
 Each row lists every flag of its command; there are no other flags (`tests/test_skill_contract.py` checks the rows against `--help` both ways). Not covered by this table: the flags of the `domain` subcommands (`references/domain-dsl.md`, or `domain <sub> --help`), every flag of `guard` (`docs/guard.en.md`; the agent contract above lists the common ones), and `trace refine`, `trace attest` and `conformance` (README "Results and exit codes"). `forge` calls a real LLM by default; only run it if the user wants that,
 and review the generated spec yourself — it is untrusted output.
@@ -229,7 +229,7 @@ With several specs in one `check` (plain or `--domain`), each spec's result or e
   DRAT kernel has unit/CLI tests, small-bound Kani harnesses for its RUP check, and a Lean proof about
   a model of its algorithm (parsers not modelled; model-to-code link informal).
 - Untrusted: everything outside the two kernels, in Rust (`xiryu-forge`, the native `xiryu`) and in Python
-  (`xiryu.py`) — parsing `.xry`, the CNF encoding, the induction/lasso construction, the counterexample
+  (`xiryu-forge/delegate.py`) — parsing `.xry`, the CNF encoding, the induction/lasso construction, the counterexample
   decoding — and your translation of the requirements into `.xry`.
 - So VERIFIED = "the property holds **in the model you wrote**, within the Detail's bound". It does not
   validate the model against the real system, and VIOLATION traces are not kernel-checked (replay them by hand).

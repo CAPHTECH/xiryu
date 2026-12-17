@@ -1,4 +1,4 @@
-"""Tests for the stdio conformance driver and static contract export (`xiryu.py conformance`, #29 Phase 4)."""
+"""Tests for the stdio conformance driver and static contract export (`xiryu-forge/delegate.py conformance`, #29 Phase 4)."""
 from __future__ import annotations
 
 import itertools
@@ -428,8 +428,8 @@ class ProcessHygieneTest(unittest.TestCase):
 class InterruptTest(unittest.TestCase):
     """Issue #75: Ctrl-C (SIGINT) of a long `conformance --cmd` ends with one `[xiryu] ERROR:` line (as SIGTERM
     does), not a Python traceback, still by SIGINT (shell status 130), with the implementation process gone. Both
-    xiryu.py and the native binary (which forwards SIGINT, so with the whole process group signalled the delegated
-    xiryu.py receives it twice)."""
+    xiryu-forge/delegate.py and the native binary (which forwards SIGINT, so with the whole process group signalled the delegated
+    xiryu-forge/delegate.py receives it twice)."""
 
     def _native(self) -> Path | None:
         for sub in ("release", "debug"):
@@ -449,7 +449,7 @@ class InterruptTest(unittest.TestCase):
             return True
 
     def test_duplicate_sigint_is_dropped_but_a_later_one_interrupts(self):
-        """The handler behind the test below, deterministically: Ctrl-C reaches a delegated xiryu.py twice (from
+        """The handler behind the test below, deterministically: Ctrl-C reaches a delegated xiryu-forge/delegate.py twice (from
         the terminal and forwarded by the native binary); the copy must not interrupt the cleanup of the first."""
         import importlib.util
         import signal
@@ -507,7 +507,7 @@ class InterruptTest(unittest.TestCase):
     def test_sigint_prints_one_error_line_and_leaves_no_child(self):
         import signal
 
-        exes = [("xiryu.py", [sys.executable, str(CLI)])]
+        exes = [("xiryu-forge/delegate.py", [sys.executable, str(CLI)])]
         native = self._native()
         if native is None:
             self.fail("native xiryu binary not built")

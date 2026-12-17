@@ -4,7 +4,7 @@
 //! `json.dumps(..., ensure_ascii=False)` (indented and compact) for the report.
 //!
 //! Error texts, positions (`line L column C (char P)`, in code points) and the order in which errors
-//! are found are CPython's. The nesting limit is the one measured through `xiryu.py trace check` on
+//! are found are CPython's. The nesting limit is the one measured through `xiryu-forge/delegate.py trace check` on
 //! CPython 3.13.5: a container opened at depth 9999 (1-based), or an object closed at depth 9997 (its
 //! `object_pairs_hook` call adds 2), is a `RecursionError` there.
 //!
@@ -23,7 +23,7 @@ use std::fmt::Write as _;
 use crate::json::write_json_str;
 use crate::py_text::{py_repr, PyInt};
 
-/// Deepest container nesting `json.loads` reached in `xiryu.py trace check` (CPython 3.13.5).
+/// Deepest container nesting `json.loads` reached in `xiryu-forge/delegate.py trace check` (CPython 3.13.5).
 const MAX_DEPTH: usize = 9998;
 /// Extra C recursion of the `object_pairs_hook` call made when an object closes.
 const HOOK_DEPTH: usize = 2;

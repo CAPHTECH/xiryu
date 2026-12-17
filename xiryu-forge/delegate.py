@@ -7,7 +7,7 @@ import sys
 # (exit 2) instead of a ModuleNotFoundError traceback on an older interpreter.
 if sys.version_info < (3, 11):
     sys.stderr.write(
-        f"[xiryu] ERROR: xiryu.py needs Python 3.11+ (found Python {sys.version.split()[0]})\n"
+        f"[xiryu] ERROR: xiryu-forge/delegate.py needs Python 3.11+ (found Python {sys.version.split()[0]})\n"
     )
     raise SystemExit(2)
 
@@ -43,7 +43,7 @@ def _fail_closed_excepthook(exc_type, exc, tb) -> None:
         os._exit(2)
 
 
-if __name__ == "__main__":  # the CLI only: a module importing xiryu.py keeps its own hook
+if __name__ == "__main__":  # the CLI only: a module importing xiryu-forge/delegate.py keeps its own hook
     sys.excepthook = _fail_closed_excepthook
 
 
@@ -87,7 +87,12 @@ from typing import NoReturn
 
 VERSION = "0.3.5"
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "xiryu-forge"))
+_forge = Path(__file__).resolve().parent
+sys.path.insert(0, str(_forge))
+# Python DSFL plugins could import checkout-local helpers when the entry script
+# lived at the root. Preserve that search order unless Python disables it (-P).
+if __name__ == "__main__" and not sys.flags.safe_path:
+    sys.path.insert(1, str(_forge.parent))
 
 from annotation_reader import AnnotationError
 from bmc_compiler import XrySpecError
@@ -257,13 +262,13 @@ class _VerdictGate:
 
 
 # Every line the Python commands write to stdout that states a verdict (Issue #137): (pattern, example, emitter).
-# tests/test_error_contract.py (VerdictLineFamiliesTest) reads every string literal of xiryu.py and xiryu-forge/ that
+# tests/test_error_contract.py (VerdictLineFamiliesTest) reads every string literal of xiryu-forge/delegate.py and xiryu-forge/ that
 # starts with a `[tag]` and requires it to be exactly one of: a verdict (`_VERDICT_LINE`), a non-verdict
 # (`NON_VERDICT_PREFIXES`), or a line whose text after the tag is computed (`DYNAMIC_LINE_SITES`, counted per file),
 # so a new verdict line cannot be added without being classified here.
 # trace / conformance / guard compose their whole report before printing it, so every line of theirs is part of the
 # verdict block (`_REPORT_TAGS`). The native-only commands (meta, prove, refine, structure, the declarative gate;
-# Issue #137 P2b/P2c) print nothing through xiryu.py.
+# Issue #137 P2b/P2c) print nothing through xiryu-forge/delegate.py.
 _REPORT_TAGS = ("trace", "conformance", "guard")
 VERDICT_LINES = (
     (r"\[[A-Za-z][\w-]*\] (Result|Summary):", "[xiryu] Result: VIOLATION",
@@ -789,7 +794,7 @@ def _main() -> None:
 
 
 # A second SIGINT this soon after the first is taken as the same interrupt delivered twice: Ctrl-C reaches the
-# whole foreground process group, so a delegated `xiryu.py` gets it from the terminal and again from the native
+# whole foreground process group, so a delegated `xiryu-forge/delegate.py` gets it from the terminal and again from the native
 # `xiryu` that forwards it. Raising KeyboardInterrupt again would break off the cleanup of the first one
 # (observed: a left-over implementation process of `conformance --cmd`, or an internal error, exit 2).
 _SIGINT_DUPLICATE_WINDOW_S = 1.0
@@ -1145,9 +1150,9 @@ def _dispatch(args: argparse.Namespace) -> None:
     elif args.cmd == "trace":
         if args.trace_cmd == "check":
             # Native since Issue #137 P4b: the `xiryu` binary runs `trace check` itself (also as `trace -- check`)
-            # and hands xiryu.py only the `trace` lines argparse rejects or answers with help, so the parser above
-            # keeps its usage text and this branch is reached only by running `python3 xiryu.py trace check`.
-            raise XiryuError("`trace check` runs in the native xiryu binary (xiryu-forge-rs); xiryu.py no longer runs it")
+            # and hands xiryu-forge/delegate.py only the `trace` lines argparse rejects or answers with help, so the parser above
+            # keeps its usage text and this branch is reached only by running `python3 xiryu-forge/delegate.py trace check`.
+            raise XiryuError("`trace check` runs in the native xiryu binary (xiryu-forge-rs); xiryu-forge/delegate.py no longer runs it")
         elif args.trace_cmd == "refine":
             import trace_refine
 
@@ -1226,7 +1231,7 @@ def _dispatch(args: argparse.Namespace) -> None:
                 # The declarative gate is native only (Issue #137 P2b); the native binary never hands it here.
                 raise XiryuError(
                     f"the acceptance gate of declarative DSFL {domain_tv.printable(args.name)!r} runs in the native "
-                    "`xiryu` binary (`xiryu domain check`), not in xiryu.py"
+                    "`xiryu` binary (`xiryu domain check`), not in xiryu-forge/delegate.py"
                 )
             if args.case is not None:
                 if ":" not in args.case:

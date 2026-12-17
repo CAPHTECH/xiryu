@@ -1,4 +1,4 @@
-"""Active stdio conformance driver (`xiryu.py conformance`) and static contract export.
+"""Active stdio conformance driver (`xiryu-forge/delegate.py conformance`) and static contract export.
 
 Phase 4 of issue #29.  `conformance SPEC OBS --cmd CMD` starts the implementation command named by
 the user (and nothing else), drives it over a minimal JSON-lines protocol on stdin/stdout
@@ -1106,7 +1106,7 @@ def _emit(report: dict[str, Any], json_out: str | None, json_compact: bool, text
 
 
 def run_conformance_cli(*args: Any, **kwargs: Any) -> int:
-    """CLI handler for `xiryu.py conformance`; returns the exit code (0 | 1 | 3 | 5; errors raise -> 2).
+    """CLI handler for `xiryu-forge/delegate.py conformance`; returns the exit code (0 | 1 | 3 | 5; errors raise -> 2).
 
     Fail-closed: an unexpected exception inside the driver or checker is never a verdict. It becomes an
     ERROR (exit 2) instead of a traceback (whose exit 1 would read as CONFORMANCE_VIOLATED).

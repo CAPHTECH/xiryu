@@ -251,7 +251,7 @@ class AgentLoopE2ETest(unittest.TestCase):
 
     def test_loop_converges_from_json_only(self):
         # Exercise both JSON producers. `trace check` is native in both runs.
-        for label, cli in (("xiryu.py", None), ("native", [str(native_xiryu())])):
+        for label, cli in (("xiryu-forge/delegate.py", None), ("native", [str(native_xiryu())])):
             with self.subTest(cli=label), tempfile.TemporaryDirectory() as td:
                 agent = self._agent(td, cli)
                 out = agent.run()

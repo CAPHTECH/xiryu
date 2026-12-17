@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-CLI = REPO / "xiryu.py"
+CLI = REPO / "xiryu-forge/delegate.py"
 EXAMPLES = REPO / "examples"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -75,7 +75,7 @@ def speaks_protocol(script, attr: str = "KERNEL_BIN"):
 
 
 def run_cli(*args: str, env: dict | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
-    """Run `python3 xiryu.py <args>` as a subprocess from the repo root."""
+    """Run `python3 xiryu-forge/delegate.py <args>` as a subprocess from the repo root."""
     return subprocess.run(
         [sys.executable, str(CLI), *args],
         cwd=REPO,
@@ -90,8 +90,8 @@ def run_cli(*args: str, env: dict | None = None, timeout: int = 120) -> subproce
 def run_xiryu(*args: str, env: dict | None = None, timeout: int = 120, cwd: Path | str = REPO,
               input: str | None = None) -> subprocess.CompletedProcess:
     """Run the native `xiryu` binary (`xiryu-forge-rs/target/{release,debug}/xiryu`) like `run_cli` runs
-    `python3 xiryu.py`: for the commands the native binary runs itself (Issue #137 P2b removed them from
-    xiryu.py). A binary that is not built fails the test (AssertionError), it is never skipped."""
+    `python3 xiryu-forge/delegate.py`: for the commands the native binary runs itself (Issue #137 P2b removed them from
+    xiryu-forge/delegate.py). A binary that is not built fails the test (AssertionError), it is never skipped."""
     from native_cli import native_xiryu
 
     return subprocess.run(

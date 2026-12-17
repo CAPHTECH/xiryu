@@ -1,6 +1,6 @@
 """Native `xiryu refine` option spellings and fail-closed liveness (Issue #137 Phase 1b).
 
-Until Phase 1b this file compared the native binary with `xiryu.py refine` byte for byte; the byte-exact
+Until Phase 1b this file compared the native binary with `xiryu-forge/delegate.py refine` byte for byte; the byte-exact
 outputs of those runs are golden corpus `messages`. Since Phase 2b `refine` is native only, and
 test_refine.py / test_refine_maps.py run every CLI case against the native binary themselves.
 Kept outside test_refine.py: the Phase 3 benchmark times that file alone.

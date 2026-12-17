@@ -117,13 +117,13 @@ pub fn find_on_path_names(names: &[&str]) -> Option<PathBuf> {
 pub fn find_repo_root() -> Option<PathBuf> {
     if let Some(v) = env::var_os("XIRYU_HOME").filter(|s| !s.is_empty()) {
         let p = PathBuf::from(v);
-        if p.join("xiryu.py").is_file() {
+        if p.join("xiryu-forge/delegate.py").is_file() {
             return Some(p);
         }
     }
     if let Ok(exe) = env::current_exe() {
         for anc in exe.ancestors() {
-            if anc.join("xiryu.py").is_file() {
+            if anc.join("xiryu-forge/delegate.py").is_file() {
                 return Some(anc.to_path_buf());
             }
         }
@@ -722,7 +722,7 @@ pub fn is_declarative_domain_arg(domain: &str) -> bool {
 pub fn unknown_domain_err(domain: &str) -> CliErr {
     if find_repo_root().is_none() {
         CliErr::msg(format!(
-            "unknown domain {domain:?} (no xiryu checkout found: Python DSFLs such as sql_migration and approval_flow live in domains/<name>/ of a checkout and run through xiryu.py; set XIRYU_HOME)"
+            "unknown domain {domain:?} (no xiryu checkout found: Python DSFLs such as sql_migration and approval_flow live in domains/<name>/ of a checkout and run through xiryu-forge/delegate.py; set XIRYU_HOME)"
         ))
     } else {
         CliErr::msg(format!("unknown domain {domain:?}"))
@@ -796,7 +796,7 @@ pub fn find_python_exe() -> Option<PathBuf> {
 }
 
 /// Spawn `cmd` and wait for it, keeping the child tied to this process (Issue #40): a `kill -TERM`
-/// aimed at the native PID alone must not leave a delegated `python3 xiryu.py` running.
+/// aimed at the native PID alone must not leave a delegated `python3 xiryu-forge/delegate.py` running.
 /// * Unix: SIGTERM / SIGINT / SIGHUP received while the child runs are forwarded to it (signals this
 ///   process ignores, e.g. SIGHUP under `nohup`, stay ignored and are inherited by the child as before).
 ///   If the child dies by that signal, this process then dies by it too (the shell shows 128+N).
@@ -1025,22 +1025,22 @@ mod win_job {
     }
 }
 
-/// Re-run the invocation as `python3 xiryu.py <raw_args>` (stdout/stderr inherited, exit code passed
-/// through). `what` names the part of the CLI that is only implemented in xiryu.py (e.g. "`xiryu
+/// Re-run the invocation as `python3 xiryu-forge/delegate.py <raw_args>` (stdout/stderr inherited, exit code passed
+/// through). `what` names the part of the CLI that is only implemented in xiryu-forge/delegate.py (e.g. "`xiryu
 /// trace`" or "custom Python DSFL \"sql_migration\""); it appears in the exit-2 error when the
-/// checkout or Python is missing. The native-vs-xiryu.py coverage contract is the table in
-/// README.md "Native `xiryu` vs `python3 xiryu.py`", enforced by tests/test_cli_coverage.py.
+/// checkout or Python is missing. The native-vs-xiryu-forge/delegate.py coverage contract is the table in
+/// README.md "Native `xiryu` vs `python3 xiryu-forge/delegate.py`", enforced by tests/test_cli_coverage.py.
 pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
     let Some(repo_root) = find_repo_root() else {
         eprintln!(
-            "[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu.py, which needs a xiryu repository checkout containing xiryu.py (set XIRYU_HOME if running from an installed location)"
+            "[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs a xiryu repository checkout containing xiryu-forge/delegate.py (set XIRYU_HOME if running from an installed location)"
         );
         return ExitCode::from(2);
     };
-    let xiryu_py = repo_root.join("xiryu.py");
+    let xiryu_py = repo_root.join("xiryu-forge/delegate.py");
     let Some(py) = find_python_exe() else {
         eprintln!(
-            "[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu.py, which needs Python 3.11+ (python3 on PATH or XIRYU_PYTHON), but none was found"
+            "[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs Python 3.11+ (python3 on PATH or XIRYU_PYTHON), but none was found"
         );
         return ExitCode::from(2);
     };
@@ -1058,7 +1058,7 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
     // kernel build: a plain clone in XIRYU_HOME has no `xiryu-kernel/target/`, so the delegated run
     // could not find any kernel. A checkout that has a build keeps using it (the env vars would take
     // precedence over `runner._resolve_default_kernel`), and a user-set value is never replaced.
-    // The forge too (Issue #137): xiryu.py needs `xiryu-forge` (there is no pure-Python fallback any more).
+    // The forge too (Issue #137): xiryu-forge/delegate.py needs `xiryu-forge` (there is no pure-Python fallback any more).
     for (var, target_dir, bin_name) in [
         ("XIRYU_KERNEL", "xiryu-kernel/target", "xiryu-kernel"),
         ("XIRYU_TT", "xiryu-kernel/target", "xiryu-tt"),
@@ -1089,7 +1089,7 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
                 match u8::try_from(code) {
                     Ok(c) => ExitCode::from(c),
                     Err(_) => {
-                        eprintln!("[xiryu] ERROR: xiryu.py exited with code {code}, outside 0..=255");
+                        eprintln!("[xiryu] ERROR: xiryu-forge/delegate.py exited with code {code}, outside 0..=255");
                         ExitCode::from(2)
                     }
                 }

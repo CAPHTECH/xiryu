@@ -1,7 +1,7 @@
 # `xiryu guard` on real repositories (Issue #25, pre-release quality gate)
 
 Run on 2026-12-11 against 14 public repositories (shallow clones, some sparse). The repositories were treated
-as untrusted data: nothing from them was executed; xiryu only read their files (`python3 -I xiryu.py guard
+as untrusted data: nothing from them was executed; xiryu only read their files (`python3 -I xiryu-forge/delegate.py guard
 <pack> . --sarif ...`, working directory = the clone). No third-party file is committed: every edge case below
 is reproduced in `tests/test_guard.py` (`CorpusRegressionTest`) with a minimal synthesized input.
 

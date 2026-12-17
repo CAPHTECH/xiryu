@@ -1,4 +1,4 @@
-# Abstract approval workflow that implementation traces must refine (`xiryu.py trace refine`).
+# Abstract approval workflow that implementation traces must refine (`xiryu trace refine`).
 # See obs.toml for how raw JSON snapshots of the implementation project onto these variables.
 mode bmc
 steps 8

@@ -1,5 +1,5 @@
 """Native `xiryu meta` (mutation meta-verification) on specs with known redundant / necessary rules (Issue #137 P2b:
-the Python `mutator.py` is gone; these cases run the native binary with the assertions they had on `xiryu.py meta`)."""
+the Python `mutator.py` is gone; these cases run the native binary with the assertions they had on `xiryu-forge/delegate.py meta`)."""
 import json
 import tempfile
 import unittest

@@ -1,4 +1,4 @@
-"""Tests for serial trace refinement with a JSON observation projection (`xiryu.py trace refine`, #29 Phase 1)."""
+"""Tests for serial trace refinement with a JSON observation projection (`xiryu-forge/delegate.py trace refine`, #29 Phase 1)."""
 from __future__ import annotations
 
 import copy
@@ -675,7 +675,7 @@ class CliTest(unittest.TestCase):
 
     def test_trace_check_cli_unchanged(self):
         """`trace check` still parses the same arguments next to the new `refine` subcommand (native since Issue #137
-        P4b; xiryu.py keeps the same usage for the delegated `trace` lines)."""
+        P4b; xiryu-forge/delegate.py keeps the same usage for the delegated `trace` lines)."""
         from native_cli import native_xiryu
 
         for cmd in ([str(native_xiryu())], [sys.executable, str(CLI)]):

@@ -226,14 +226,14 @@ class NativeMemoryCapTest(unittest.TestCase):
                 self.capped(["check", "s.xry"], {"s.xry": text})
 
     def test_python_bridge_reports_a_capped_worker(self):
-        # `xiryu.py check` hands the compiled spec to a `xiryu-forge serve` worker; a worker over the cap ends with
+        # `xiryu-forge/delegate.py check` hands the compiled spec to a `xiryu-forge serve` worker; a worker over the cap ends with
         # exit 2 mid-request, which the bridge reports as an ERROR (exit 2), never a verdict.
         text = "mode bmc\nsteps 1\nint n 0..299\nint p 0..299\n" + "forbid n == p and p == n\n" * 3
         repo = Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory() as td:
             (Path(td) / "s.xry").write_text(text, encoding="utf-8")
             env = dict(os.environ, XIRYU_MAX_MEMORY_MB="32")
-            r = subprocess.run([sys.executable, str(repo / "xiryu.py"), "check", "s.xry"], cwd=td, env=env,
+            r = subprocess.run([sys.executable, str(repo / "xiryu-forge/delegate.py"), "check", "s.xry"], cwd=td, env=env,
                                capture_output=True, text=True, encoding="utf-8", timeout=600)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("[xiryu] ERROR: xiryu-forge exited with unexpected code 2: persistent worker EOF (exit 2: over "
@@ -368,7 +368,7 @@ class NativeMemoryCapExitTest(unittest.TestCase):
             self.assert_solver_children_ended(pid_file)
 
     def test_python_bridge_needs_no_tree_kill_for_solver_children(self):
-        # Through `xiryu.py` the solver runs under the `xiryu-forge serve` worker. The bridge reaps the worker and
+        # Through `xiryu-forge/delegate.py` the solver runs under the `xiryu-forge serve` worker. The bridge reaps the worker and
         # sweeps its temp dirs, but skips the process-group kill for a worker that has already exited; the worker
         # killed its solver child itself.
         repo = Path(__file__).resolve().parent.parent
@@ -378,7 +378,7 @@ class NativeMemoryCapExitTest(unittest.TestCase):
             pid_file = tdp / "pids.txt"
             (tdp / "s.xry").write_text("mode bmc\nsteps 1\nvar b\nforbid b\n", encoding="utf-8")
             env = cap_env(32, XIRYU_CADICAL=str(solver), FAKE_SOLVER_PIDS=str(pid_file))
-            r = subprocess.run([sys.executable, str(repo / "xiryu.py"), "check", "s.xry"], cwd=td, env=env,
+            r = subprocess.run([sys.executable, str(repo / "xiryu-forge/delegate.py"), "check", "s.xry"], cwd=td, env=env,
                                capture_output=True, text=True, encoding="utf-8", timeout=120)
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr[-2000:])
             self.assertIn("[xiryu] ERROR: xiryu-forge exited with unexpected code 2: persistent worker EOF", r.stderr)
@@ -391,7 +391,7 @@ class NativeMemoryCapExitTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             (Path(td) / "s.xry").write_text("mode bmc\nsteps 1\nvar b\nforbid b\n", encoding="utf-8")
             env = dict(os.environ, XIRYU_MAX_MEMORY_MB="lots")
-            r = subprocess.run([sys.executable, str(repo / "xiryu.py"), "check", "s.xry"], cwd=td, env=env,
+            r = subprocess.run([sys.executable, str(repo / "xiryu-forge/delegate.py"), "check", "s.xry"], cwd=td, env=env,
                                capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertRegex(r.stderr, r"\[xiryu\] ERROR: xiryu-forge \(.+\) did not start: XIRYU_MAX_MEMORY_MB must be a "

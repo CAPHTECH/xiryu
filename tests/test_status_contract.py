@@ -108,7 +108,7 @@ class SpecErrorTest(unittest.TestCase):
         for cmd, name in (("check", "nope.xry"), ("meta", "nope.xry"), ("prove", "nope.xrytt")):
             with self.subTest(cmd=cmd):
                 with tempfile.TemporaryDirectory() as tmp:
-                    # meta / prove are native only (Issue #137 P2b); check stays on its delegated host xiryu.py.
+                    # meta / prove are native only (Issue #137 P2b); check stays on its delegated host xiryu-forge/delegate.py.
                     proc = (run_cli if cmd == "check" else run_xiryu)(cmd, str(Path(tmp) / name))
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                 self.assertNotIn("Traceback", proc.stderr)

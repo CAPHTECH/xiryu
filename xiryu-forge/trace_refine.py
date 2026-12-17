@@ -1,4 +1,4 @@
-"""Serial trace refinement (`xiryu.py trace refine`): raw-JSON implementation traces vs. a `.xry` spec.
+"""Serial trace refinement (`xiryu-forge/delegate.py trace refine`): raw-JSON implementation traces vs. a `.xry` spec.
 
 Phase 1 of issue #29.  A deterministic, fail-closed observation projection (`obs.toml`) maps each
 raw JSON snapshot of an implementation to the finite abstract state of a `.xry` spec, optionally
@@ -2653,7 +2653,7 @@ def _json_default(o: Any) -> Any:
 
 
 def run_trace_refine_cli(*args: Any, **kwargs: Any) -> int:
-    """CLI handler for `xiryu.py trace refine`; returns the exit code of the report.
+    """CLI handler for `xiryu-forge/delegate.py trace refine`; returns the exit code of the report.
 
     Fail-closed in both modes: an unexpected exception is an ERROR (exit 2), not a traceback (exit 1, the
     REFINEMENT_VIOLATED code; Issue #67)."""
@@ -2676,7 +2676,7 @@ def _run_trace_refine_cli(
     json_compact: bool = False,
     concurrent: bool = False,
 ) -> int:
-    """CLI handler for `xiryu.py trace refine`; returns exit code (0 | 1 | 2 | 3 | 5)."""
+    """CLI handler for `xiryu-forge/delegate.py trace refine`; returns exit code (0 | 1 | 2 | 3 | 5)."""
     if concurrent:
         for flag, given in (("--domain", domain is not None), ("--check-properties", check_properties)):
             if given:

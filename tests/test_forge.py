@@ -1,4 +1,4 @@
-"""`forge` (native `xiryu`; Issue #137 P2b removed it from xiryu.py) with a fake LLM command (a local script). Never calls a real LLM or the network."""
+"""`forge` (native `xiryu`; Issue #137 P2b removed it from xiryu-forge/delegate.py) with a fake LLM command (a local script). Never calls a real LLM or the network."""
 import os
 import stat
 import tempfile

@@ -5,7 +5,7 @@
   only, the shared mistake the evidence cannot catch, `not a proof` for every non-verdict);
 * diff-compressed domain-terms witnesses (lossless), `--full-trace` = the pre-#36 rendering;
 * compact `xiryu-domain-check/v1` JSON (`--json` / `--json-out`), deterministic up to timings;
-* native `xiryu check --domain` human output byte-identical to `xiryu.py` (timings normalized), and
+* native `xiryu check --domain` human output byte-identical to `xiryu-forge/delegate.py` (timings normalized), and
   native `--json` parity and execution without Python.
 """
 from __future__ import annotations
@@ -353,7 +353,7 @@ class DomainCliContractTest(unittest.TestCase):
             withj = run_cli("check", "--domain", dom, "--json-out", str(out), spec)
             self.assertEqual((_norm(withj.stdout), withj.returncode), (_norm(plain.stdout), plain.returncode))
             a = _compact(self, out.read_text(encoding="utf-8"))
-            # Run to run: identical up to the solver timings in `detail`. (xiryu.py re-executes itself
+            # Run to run: identical up to the solver timings in `detail`. (xiryu-forge/delegate.py re-executes itself
             # with PYTHONHASHSEED=0 in domain mode, so the hash seed is covered by the next test.)
             docs = [_norm(run_cli("check", "--json", "--domain", dom, spec).stdout) for _ in range(2)]
             self.assertEqual(len(set(docs)), 1, "domain --json differs between runs")
@@ -418,7 +418,7 @@ class PythonDsflContractTest(unittest.TestCase):
 @requires_cadical
 @requires_kernel
 class NativeDomainParityTest(unittest.TestCase):
-    """Native `xiryu check --domain` (declarative, native code) vs `xiryu.py` (timings normalized);
+    """Native `xiryu check --domain` (declarative, native code) vs `xiryu-forge/delegate.py` (timings normalized);
     native JSON also works without Python for declarative domains."""
 
     def test_human_output_parity(self):
@@ -456,7 +456,7 @@ class NativeDomainParityTest(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "the certificate-refusing kernel stub is a POSIX script")
     def test_rejected_passthrough_has_no_assurance_line(self):
         """Issue #75: a certificate the kernel refuses is passed through as REJECTED (exit 4) without an
-        `[xiryu] Assurance:` line (docs/agent-output.en.md, SKILL.md) by both the native binary and xiryu.py."""
+        `[xiryu] Assurance:` line (docs/agent-output.en.md, SKILL.md) by both the native binary and xiryu-forge/delegate.py."""
         from helpers import KERNEL_BIN
 
         dom, spec = "cluster", DECL["verified_ltlc"][1]
@@ -515,7 +515,7 @@ class NativeDomainParityTest(unittest.TestCase):
             nat = _run_native(["check", "--json", "--domain", "approval_flow", "x.aflow"], env=env)
             self.assertEqual(nat.returncode, 2)
             self.assertEqual(nat.stdout, "")
-            self.assertIn("is not implemented in the native binary and runs through xiryu.py", nat.stderr)
+            self.assertIn("is not implemented in the native binary and runs through xiryu-forge/delegate.py", nat.stderr)
             self.assertIn("needs Python 3.11+", nat.stderr)
 
 
