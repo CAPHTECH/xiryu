@@ -389,6 +389,381 @@ fn check_xry_action_reachability(
     })
 }
 
+#[derive(Clone)]
+struct XryMutantCase {
+    label: String,
+    mutated_text: String,
+    allow_redundant: bool,
+    kind: &'static str,
+    line_idx: usize,
+}
+
+#[derive(Clone)]
+struct XryPropJob {
+    entry: PropertyEntry,
+    kind: &'static str,
+    label: String,
+    text: String,
+    line_idx: usize,
+}
+
+fn generate_xry_mutants(
+    resolved_lines: &[SourceLine],
+    include_liveness_support: bool,
+) -> (Vec<XryMutantCase>, Vec<XryMutantCase>) {
+    let original_lines: Vec<String> = resolved_lines.iter().map(|sl| sl.text.clone()).collect();
+    let mut mutants: Vec<XryMutantCase> = Vec::new();
+    let mut liveness_mutants: Vec<XryMutantCase> = Vec::new();
+    let mut pending_red = false;
+
+    for (idx, sl) in resolved_lines.iter().enumerate() {
+        let raw = &sl.text;
+        let (code_part, comment_part) = match raw.find('#') {
+            Some(hi) => (&raw[..hi], &raw[hi..]),
+            None => (raw.as_str(), ""),
+        };
+        let stripped = code_part.trim();
+        if stripped.is_empty() && comment_part.is_empty() {
+            pending_red = false;
+            continue;
+        }
+        if stripped.is_empty() {
+            pending_red = pending_red || has_allow_redundant_xry(comment_part);
+            continue;
+        }
+        let allow_r = pending_red || has_allow_redundant_xry(comment_part);
+        pending_red = false;
+
+        let loc = match sl.file {
+            Some(ref f) => format!("{f}:{}: ", sl.line_no),
+            None => String::new(),
+        };
+        let del_kind = [
+            ("rule ", "delete_rule"),
+            ("assume ", "delete_assume"),
+            ("trans ", "delete_trans"),
+            ("fair ", "delete_fair"),
+            ("weak_fair ", "delete_weak_fair"),
+            ("strong_fair ", "delete_strong_fair"),
+        ]
+        .iter()
+        .find_map(|&(p, k)| stripped.starts_with(p).then_some(k));
+        if let Some(kind) = del_kind {
+            let mut body_lines = Vec::with_capacity(original_lines.len().saturating_sub(1));
+            body_lines.extend_from_slice(&original_lines[..idx]);
+            body_lines.extend_from_slice(&original_lines[idx + 1..]);
+            let body_txt = if body_lines.is_empty() {
+                "\n".to_string()
+            } else {
+                format!("{}\n", body_lines.join("\n"))
+            };
+            mutants.push(XryMutantCase {
+                label: format!("{loc}{stripped}"),
+                mutated_text: body_txt,
+                allow_redundant: allow_r,
+                kind,
+                line_idx: idx,
+            });
+        } else if stripped.starts_with("action ") {
+            if let Some((head, rest)) = stripped.split_once(':') {
+                if let Some((guard, effect)) = rest.split_once("=>") {
+                    let eff_t = effect.trim();
+                    if guard.trim() != "true" {
+                        let weakened = format!("{head}: true => {eff_t}");
+                        let mut body_lines = Vec::with_capacity(original_lines.len());
+                        body_lines.extend_from_slice(&original_lines[..idx]);
+                        body_lines.push(weakened);
+                        body_lines.extend_from_slice(&original_lines[idx + 1..]);
+                        mutants.push(XryMutantCase {
+                            label: format!("{loc}{stripped}  [guard -> true]"),
+                            mutated_text: format!("{}\n", body_lines.join("\n")),
+                            allow_redundant: allow_r,
+                            kind: "weaken_action_guard",
+                            line_idx: idx,
+                        });
+                    }
+                    if include_liveness_support && guard.trim() != "false" {
+                        let disabled = format!("{head}: false => {eff_t}");
+                        let mut body_l = Vec::with_capacity(original_lines.len());
+                        body_l.extend_from_slice(&original_lines[..idx]);
+                        body_l.push(disabled);
+                        body_l.extend_from_slice(&original_lines[idx + 1..]);
+                        liveness_mutants.push(XryMutantCase {
+                            label: format!("{loc}{stripped}  [guard -> false]"),
+                            mutated_text: format!("{}\n", body_l.join("\n")),
+                            allow_redundant: allow_r,
+                            kind: "disable_action_guard",
+                            line_idx: idx,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    (mutants, liveness_mutants)
+}
+
+fn generate_xry_prop_jobs(
+    base_spec: &Spec,
+    original_lines: &[String],
+    prop_meta: &[(usize, PropertyEntry, String, bool)],
+) -> (Vec<(usize, PropertyEntry)>, Vec<XryPropJob>) {
+    let mut int_domains: HashMap<String, (i64, i64)> = HashMap::new();
+    for d in &base_spec.decls {
+        if d.kind == crate::cnf::DeclKind::Int {
+            let mut lo = i64::MAX;
+            let mut hi = i64::MIN;
+            for v in &d.values {
+                if let Val::Int(iv) = *v {
+                    lo = lo.min(iv);
+                    hi = hi.max(iv);
+                }
+            }
+            if lo <= hi {
+                int_domains.insert(d.name.clone(), (lo, hi));
+            }
+        }
+    }
+
+    let rep_prop = |idx: usize, new_line: String| -> String {
+        let mut v = Vec::with_capacity(original_lines.len());
+        v.extend_from_slice(&original_lines[..idx]);
+        v.push(new_line);
+        v.extend_from_slice(&original_lines[idx + 1..]);
+        format!("{}\n", v.join("\n"))
+    };
+
+    let mut ant_entries: Vec<(usize, PropertyEntry)> = Vec::new();
+    let mut prop_jobs: Vec<XryPropJob> = Vec::new();
+    let mut ae_trigger_idx = 0usize;
+
+    for (line_idx, entry, body, is_inv) in prop_meta {
+        if entry.kind == "forbid" {
+            if *is_inv {
+                if let Some((lhs_p, rhs_q)) = split_top_level_imp(body) {
+                    prop_jobs.push(XryPropJob {
+                        entry: entry.clone(),
+                        kind: "invariant_split",
+                        label: format!(
+                            "{} ({}) [check antecedent reachable: {lhs_p}]",
+                            entry.id, entry.label
+                        ),
+                        text: rep_prop(*line_idx, format!("forbid {lhs_p}")),
+                        line_idx: *line_idx,
+                    });
+                    prop_jobs.push(XryPropJob {
+                        entry: entry.clone(),
+                        kind: "invariant_split",
+                        label: format!(
+                            "{} ({}) [strengthen to: invariant {rhs_q}]",
+                            entry.id, entry.label
+                        ),
+                        text: rep_prop(*line_idx, format!("invariant {rhs_q}")),
+                        line_idx: *line_idx,
+                    });
+                } else if let Some(neg_inner) = extract_negated_group(body) {
+                    let conjs = split_top_level_and(&neg_inner);
+                    if conjs.len() >= 2 {
+                        for c in conjs {
+                            prop_jobs.push(XryPropJob {
+                                entry: entry.clone(),
+                                kind: "conjunct_split",
+                                label: format!(
+                                    "{} ({}) [strengthen conjunct: invariant not ({c})]",
+                                    entry.id, entry.label
+                                ),
+                                text: rep_prop(*line_idx, format!("invariant not ({c})")),
+                                line_idx: *line_idx,
+                            });
+                        }
+                    }
+                }
+                for (desc, mut_e) in strengthen_int_comparisons(body, &int_domains, true) {
+                    prop_jobs.push(XryPropJob {
+                        entry: entry.clone(),
+                        kind: "int_boundary",
+                        label: format!("{} ({}) [{desc}]", entry.id, entry.label),
+                        text: rep_prop(*line_idx, format!("invariant {mut_e}")),
+                        line_idx: *line_idx,
+                    });
+                }
+            } else {
+                let conjs = split_top_level_and(body);
+                if conjs.len() >= 2 {
+                    for c in conjs {
+                        prop_jobs.push(XryPropJob {
+                            entry: entry.clone(),
+                            kind: "conjunct_split",
+                            label: format!(
+                                "{} ({}) [strengthen conjunct: forbid {c}]",
+                                entry.id, entry.label
+                            ),
+                            text: rep_prop(*line_idx, format!("forbid {c}")),
+                            line_idx: *line_idx,
+                        });
+                    }
+                }
+                for (desc, mut_e) in strengthen_int_comparisons(body, &int_domains, false) {
+                    prop_jobs.push(XryPropJob {
+                        entry: entry.clone(),
+                        kind: "int_boundary",
+                        label: format!("{} ({}) [{desc}]", entry.id, entry.label),
+                        text: rep_prop(*line_idx, format!("forbid {mut_e}")),
+                        line_idx: *line_idx,
+                    });
+                }
+            }
+        } else if entry.kind == "always_eventually" {
+            ant_entries.push((ae_trigger_idx, entry.clone()));
+            ae_trigger_idx += 1;
+            if let Some((t_str, g_str)) = split_top_level_imp(body) {
+                let t_conjs = split_top_level_and(&t_str);
+                if t_conjs.len() >= 2 {
+                    for (ci, tc) in t_conjs.iter().enumerate() {
+                        let kept: Vec<&str> = t_conjs
+                            .iter()
+                            .enumerate()
+                            .filter(|&(j, _)| j != ci)
+                            .map(|(_, s)| s.as_str())
+                            .collect();
+                        let kept_t = kept.join(" and ");
+                        prop_jobs.push(XryPropJob {
+                            entry: entry.clone(),
+                            kind: "trigger_weaken",
+                            label: format!(
+                                "{} ({}) [drop trigger conjunct: {tc}]",
+                                entry.id, entry.label
+                            ),
+                            text: rep_prop(
+                                *line_idx,
+                                format!("always_eventually {kept_t} -> {g_str}"),
+                            ),
+                            line_idx: *line_idx,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    (ant_entries, prop_jobs)
+}
+
+fn xry_mutant_location_json(resolved_lines: &[SourceLine], line_idx: usize) -> Json {
+    if let Some(sl) = resolved_lines.get(line_idx) {
+        Json::Object(vec![
+            (
+                "file".to_string(),
+                sl.file.clone().map(Json::Str).unwrap_or(Json::Null),
+            ),
+            ("line".to_string(), Json::Int(sl.line_no as i64)),
+            ("original_line".to_string(), Json::Str(sl.text.clone())),
+        ])
+    } else {
+        Json::Object(vec![
+            ("file".to_string(), Json::Null),
+            ("line".to_string(), Json::Int(0)),
+            ("original_line".to_string(), Json::Str(String::new())),
+        ])
+    }
+}
+
+fn xry_mutant_scope(category: &str, kind: &str) -> (&'static str, bool) {
+    if category == "property_strengthening" {
+        ("property_only", true)
+    } else if matches!(kind, "delete_fair" | "delete_weak_fair" | "delete_strong_fair") {
+        ("fairness_only", true)
+    } else {
+        ("transitions", false)
+    }
+}
+
+/// Generate existing `#4` `.xry` `meta` mutations as structured records (original spec,
+/// mutation location, kind, category, `leaves_transitions_unchanged`, and mutated spec body)
+/// without solving or parsing display labels (Issue #163).
+pub fn handle_xry_meta_generate(payload: &Json) -> (bool, Json) {
+    let resolved_lines = match parse_resolved_lines_from_payload(payload) {
+        Ok(v) => v,
+        Err((k, m)) => return err_json(&k, &m),
+    };
+    let original_lines: Vec<String> = resolved_lines.iter().map(|sl| sl.text.clone()).collect();
+    let original_text = if original_lines.is_empty() {
+        "\n".to_string()
+    } else {
+        format!("{}\n", original_lines.join("\n"))
+    };
+    let xry_lines: Vec<XryLine<'_>> = resolved_lines
+        .iter()
+        .map(|sl| XryLine {
+            text: sl.text.as_str(),
+            file: sl.file.as_deref(),
+            line_no: sl.line_no,
+        })
+        .collect();
+    let base_spec = match parse_xry_resolved(&xry_lines) {
+        Ok(s) => s,
+        Err(m) => return err_json("spec", &m),
+    };
+
+    let (weakening, liveness) = generate_xry_mutants(&resolved_lines, true);
+    let prop_meta = extract_xry_properties(&resolved_lines);
+    let (_, prop_jobs) = generate_xry_prop_jobs(&base_spec, &original_lines, &prop_meta);
+
+    let mut rows: Vec<Json> = Vec::with_capacity(weakening.len() + liveness.len() + prop_jobs.len());
+    for (i, mc) in weakening.into_iter().enumerate() {
+        let (scope, unchanged) = xry_mutant_scope("weakening", mc.kind);
+        rows.push(Json::Object(vec![
+            ("id".to_string(), Json::Str(format!("M{}", i + 1))),
+            ("category".to_string(), Json::Str("weakening".to_string())),
+            ("kind".to_string(), Json::Str(mc.kind.to_string())),
+            ("mutation_scope".to_string(), Json::Str(scope.to_string())),
+            ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
+            ("allow_redundant".to_string(), Json::Bool(mc.allow_redundant)),
+            ("location".to_string(), xry_mutant_location_json(&resolved_lines, mc.line_idx)),
+            ("label".to_string(), Json::Str(mc.label)),
+            ("mutated_text".to_string(), Json::Str(mc.mutated_text)),
+        ]));
+    }
+    for (i, mc) in liveness.into_iter().enumerate() {
+        let (scope, unchanged) = xry_mutant_scope("liveness_support", mc.kind);
+        rows.push(Json::Object(vec![
+            ("id".to_string(), Json::Str(format!("L{}", i + 1))),
+            ("category".to_string(), Json::Str("liveness_support".to_string())),
+            ("kind".to_string(), Json::Str(mc.kind.to_string())),
+            ("mutation_scope".to_string(), Json::Str(scope.to_string())),
+            ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
+            ("allow_redundant".to_string(), Json::Bool(mc.allow_redundant)),
+            ("location".to_string(), xry_mutant_location_json(&resolved_lines, mc.line_idx)),
+            ("label".to_string(), Json::Str(mc.label)),
+            ("mutated_text".to_string(), Json::Str(mc.mutated_text)),
+        ]));
+    }
+    for (i, pj) in prop_jobs.into_iter().enumerate() {
+        let (scope, unchanged) = xry_mutant_scope("property_strengthening", pj.kind);
+        rows.push(Json::Object(vec![
+            ("id".to_string(), Json::Str(format!("P{}", i + 1))),
+            ("category".to_string(), Json::Str("property_strengthening".to_string())),
+            ("kind".to_string(), Json::Str(pj.kind.to_string())),
+            ("mutation_scope".to_string(), Json::Str(scope.to_string())),
+            ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
+            ("allow_redundant".to_string(), Json::Bool(pj.entry.allow_stronger)),
+            ("property_id".to_string(), Json::Str(pj.entry.id)),
+            ("location".to_string(), xry_mutant_location_json(&resolved_lines, pj.line_idx)),
+            ("label".to_string(), Json::Str(pj.label)),
+            ("mutated_text".to_string(), Json::Str(pj.text)),
+        ]));
+    }
+
+    (
+        true,
+        Json::Object(vec![
+            ("ok".to_string(), Json::Bool(true)),
+            ("format".to_string(), Json::Str("xry".to_string())),
+            ("original_text".to_string(), Json::Str(original_text)),
+            ("mutants".to_string(), Json::Array(rows)),
+        ]),
+    )
+}
+
 pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
     let depth = match payload.get("depth") {
         None | Some(Json::Null) => None,
@@ -512,84 +887,15 @@ pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         reach_report = Some(rep);
     }
 
-    let mut mutants: Vec<(String, String, bool)> = Vec::new();
-    let mut liveness_mutants: Vec<(String, String, bool)> = Vec::new();
-    let mut pending_red = false;
-
-    for (idx, sl) in resolved_lines.iter().enumerate() {
-        let raw = &sl.text;
-        let (code_part, comment_part) = match raw.find('#') {
-            Some(hi) => (&raw[..hi], &raw[hi..]),
-            None => (raw.as_str(), ""),
-        };
-        let stripped = code_part.trim();
-        if stripped.is_empty() && comment_part.is_empty() {
-            pending_red = false;
-            continue;
-        }
-        if stripped.is_empty() {
-            pending_red = pending_red || has_allow_redundant_xry(comment_part);
-            continue;
-        }
-        let allow_r = pending_red || has_allow_redundant_xry(comment_part);
-        pending_red = false;
-
-        let loc = match sl.file {
-            Some(ref f) => format!("{f}:{}: ", sl.line_no),
-            None => String::new(),
-        };
-        let is_del = [
-            "rule ",
-            "assume ",
-            "trans ",
-            "fair ",
-            "weak_fair ",
-            "strong_fair ",
-        ]
-        .iter()
-        .any(|p| stripped.starts_with(p));
-        if is_del {
-            let mut body_lines = Vec::with_capacity(original_lines.len().saturating_sub(1));
-            body_lines.extend_from_slice(&original_lines[..idx]);
-            body_lines.extend_from_slice(&original_lines[idx + 1..]);
-            let body_txt = if body_lines.is_empty() {
-                "\n".to_string()
-            } else {
-                format!("{}\n", body_lines.join("\n"))
-            };
-            mutants.push((format!("{loc}{stripped}"), body_txt, allow_r));
-        } else if stripped.starts_with("action ") {
-            if let Some((head, rest)) = stripped.split_once(':') {
-                if let Some((guard, effect)) = rest.split_once("=>") {
-                    let eff_t = effect.trim();
-                    if guard.trim() != "true" {
-                        let weakened = format!("{head}: true => {eff_t}");
-                        let mut body_lines = Vec::with_capacity(original_lines.len());
-                        body_lines.extend_from_slice(&original_lines[..idx]);
-                        body_lines.push(weakened);
-                        body_lines.extend_from_slice(&original_lines[idx + 1..]);
-                        mutants.push((
-                            format!("{loc}{stripped}  [guard -> true]"),
-                            format!("{}\n", body_lines.join("\n")),
-                            allow_r,
-                        ));
-                    }
-                    if check_liveness_support && guard.trim() != "false" {
-                        let disabled = format!("{head}: false => {eff_t}");
-                        let mut body_l = Vec::with_capacity(original_lines.len());
-                        body_l.extend_from_slice(&original_lines[..idx]);
-                        body_l.push(disabled);
-                        body_l.extend_from_slice(&original_lines[idx + 1..]);
-                        liveness_mutants.push((
-                            format!("{loc}{stripped}  [guard -> false]"),
-                            format!("{}\n", body_l.join("\n")),
-                            allow_r,
-                        ));
-                    }
-                }
-            }
-        }
-    }
+    let (mutants_cases, liveness_cases) = generate_xry_mutants(&resolved_lines, check_liveness_support);
+    let mutants: Vec<(String, String, bool)> = mutants_cases
+        .into_iter()
+        .map(|m| (m.label, m.mutated_text, m.allow_redundant))
+        .collect();
+    let liveness_mutants: Vec<(String, String, bool)> = liveness_cases
+        .into_iter()
+        .map(|m| (m.label, m.mutated_text, m.allow_redundant))
+        .collect();
 
     if mutants.is_empty() && !(check_properties || check_liveness_support) {
         logs.push(
@@ -675,143 +981,8 @@ pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
     // Phase 1: Property strengthening & antecedent reachability
     let mut strengthening_rows: Vec<PropertyCheckOutcome> = Vec::new();
     if check_properties {
-        let mut int_domains: HashMap<String, (i64, i64)> = HashMap::new();
-        for d in &base_spec.decls {
-            if d.kind == crate::cnf::DeclKind::Int {
-                let mut lo = i64::MAX;
-                let mut hi = i64::MIN;
-                for v in &d.values {
-                    if let Val::Int(iv) = *v {
-                        lo = lo.min(iv);
-                        hi = hi.max(iv);
-                    }
-                }
-                if lo <= hi {
-                    int_domains.insert(d.name.clone(), (lo, hi));
-                }
-            }
-        }
-
-        struct PropJob {
-            entry: PropertyEntry,
-            kind: &'static str,
-            label: String,
-            text: String,
-        }
-
-        let rep_prop = |idx: usize, new_line: String| -> String {
-            let mut v = Vec::with_capacity(original_lines.len());
-            v.extend_from_slice(&original_lines[..idx]);
-            v.push(new_line);
-            v.extend_from_slice(&original_lines[idx + 1..]);
-            format!("{}\n", v.join("\n"))
-        };
-
-        let mut ant_entries: Vec<(usize, PropertyEntry)> = Vec::new();
-        let mut prop_jobs: Vec<PropJob> = Vec::new();
-        let mut ae_trigger_idx = 0usize;
-
-        for (line_idx, entry, body, is_inv) in &prop_meta {
-            if entry.kind == "forbid" {
-                if *is_inv {
-                    if let Some((lhs_p, rhs_q)) = split_top_level_imp(body) {
-                        prop_jobs.push(PropJob {
-                            entry: entry.clone(),
-                            kind: "invariant_split",
-                            label: format!(
-                                "{} ({}) [check antecedent reachable: {lhs_p}]",
-                                entry.id, entry.label
-                            ),
-                            text: rep_prop(*line_idx, format!("forbid {lhs_p}")),
-                        });
-                        prop_jobs.push(PropJob {
-                            entry: entry.clone(),
-                            kind: "invariant_split",
-                            label: format!(
-                                "{} ({}) [strengthen to: invariant {rhs_q}]",
-                                entry.id, entry.label
-                            ),
-                            text: rep_prop(*line_idx, format!("invariant {rhs_q}")),
-                        });
-                    } else if let Some(neg_inner) = extract_negated_group(body) {
-                        let conjs = split_top_level_and(&neg_inner);
-                        if conjs.len() >= 2 {
-                            for c in conjs {
-                                prop_jobs.push(PropJob {
-                                    entry: entry.clone(),
-                                    kind: "conjunct_split",
-                                    label: format!(
-                                        "{} ({}) [strengthen conjunct: invariant not ({c})]",
-                                        entry.id, entry.label
-                                    ),
-                                    text: rep_prop(*line_idx, format!("invariant not ({c})")),
-                                });
-                            }
-                        }
-                    }
-                    for (desc, mut_e) in strengthen_int_comparisons(body, &int_domains, true) {
-                        prop_jobs.push(PropJob {
-                            entry: entry.clone(),
-                            kind: "int_boundary",
-                            label: format!("{} ({}) [{desc}]", entry.id, entry.label),
-                            text: rep_prop(*line_idx, format!("invariant {mut_e}")),
-                        });
-                    }
-                } else {
-                    let conjs = split_top_level_and(body);
-                    if conjs.len() >= 2 {
-                        for c in conjs {
-                            prop_jobs.push(PropJob {
-                                entry: entry.clone(),
-                                kind: "conjunct_split",
-                                label: format!(
-                                    "{} ({}) [strengthen conjunct: forbid {c}]",
-                                    entry.id, entry.label
-                                ),
-                                text: rep_prop(*line_idx, format!("forbid {c}")),
-                            });
-                        }
-                    }
-                    for (desc, mut_e) in strengthen_int_comparisons(body, &int_domains, false) {
-                        prop_jobs.push(PropJob {
-                            entry: entry.clone(),
-                            kind: "int_boundary",
-                            label: format!("{} ({}) [{desc}]", entry.id, entry.label),
-                            text: rep_prop(*line_idx, format!("forbid {mut_e}")),
-                        });
-                    }
-                }
-            } else if entry.kind == "always_eventually" {
-                ant_entries.push((ae_trigger_idx, entry.clone()));
-                ae_trigger_idx += 1;
-                if let Some((t_str, g_str)) = split_top_level_imp(body) {
-                    let t_conjs = split_top_level_and(&t_str);
-                    if t_conjs.len() >= 2 {
-                        for (ci, tc) in t_conjs.iter().enumerate() {
-                            let kept: Vec<&str> = t_conjs
-                                .iter()
-                                .enumerate()
-                                .filter(|&(j, _)| j != ci)
-                                .map(|(_, s)| s.as_str())
-                                .collect();
-                            let kept_t = kept.join(" and ");
-                            prop_jobs.push(PropJob {
-                                entry: entry.clone(),
-                                kind: "trigger_weaken",
-                                label: format!(
-                                    "{} ({}) [drop trigger conjunct: {tc}]",
-                                    entry.id, entry.label
-                                ),
-                                text: rep_prop(
-                                    *line_idx,
-                                    format!("always_eventually {kept_t} -> {g_str}"),
-                                ),
-                            });
-                        }
-                    }
-                }
-            }
-        }
+        let (ant_entries, prop_jobs) =
+            generate_xry_prop_jobs(&base_spec, &original_lines, &prop_meta);
 
         // Run antecedent reachability probes in parallel, report BEFORE prop_jobs (matching mutator.py)
         let ant_results = match parallel_eval(&fast_cfg, ant_entries.len(), |i, wcfg| {

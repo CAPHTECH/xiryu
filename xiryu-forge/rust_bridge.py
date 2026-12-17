@@ -816,6 +816,7 @@ def validate_translation_rust(
     kernel_path: str,
     t_start: float,
     *,
+    include_transitions: bool = False,
     forge_bin_path: Path | None = None,
 ) -> Any:
     """Run `tv` via `xiryu-forge`; returns a TVResult (an input it cannot serialize is a `ToolError`)."""
@@ -825,6 +826,8 @@ def validate_translation_rust(
         payload = {"semantics": serialize_semantics(sem), "spec": serialize_spec(spec)}
     except _CannotSerialize as e:
         raise ToolError(f"xiryu-forge cannot serialize TV input ({e})") from e
+    if include_transitions:
+        payload["include_transitions"] = True
     data = _invoke_forge(
         "tv",
         payload,
@@ -1047,6 +1050,30 @@ def decl_compile_rust(
     if include_metadata:
         payload["include_metadata"] = True
     return _invoke_forge("decl-compile", payload, forge_bin_path=forge_bin_path)
+
+
+def meta_generate_rust(
+    spec_text: str,
+    *,
+    schema_source: str | Path | None = None,
+    base_dir: Path | None = None,
+    source_name: str | None = None,
+    templates_dir: Path | None = None,
+    forge_bin_path: Path | None = None,
+) -> dict[str, Any]:
+    """Generate existing `#4` `meta` mutations directly via `xiryu-forge` (without solving or parsing labels)."""
+    payload: dict[str, Any] = {
+        "spec_text": spec_text,
+        "base_dir": str(base_dir.absolute()) if base_dir is not None else None,
+        "source_name": source_name,
+    }
+    if schema_source is not None:
+        import declarative_schema
+
+        tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
+        payload["schema_source"] = str(schema_source.absolute() if isinstance(schema_source, Path) else schema_source)
+        payload["templates_dir"] = str(tdir)
+    return _invoke_forge("meta-generate", payload, forge_bin_path=forge_bin_path)
 
 
 def decl_check_rust(

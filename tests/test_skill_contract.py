@@ -170,7 +170,7 @@ def flag_problems(block: str, help_texts: dict[str, str]) -> list[str]:
 
 
 # Section 1 ("## 1. Commands") says each row lists every flag of its command (Issue #76).
-SECTION1_COMMANDS = ("diff", "capability", "ambiguity", "judgment", "check", "meta", "structure", "refine", "prove", "forge", "trace check")
+SECTION1_COMMANDS = ("diff", "capability", "ambiguity", "judgment", "distinguish", "check", "meta", "structure", "refine", "prove", "forge", "trace check")
 # The option groups of the argparse parsers of the commands that left xiryu.py in Issue #137 P2b (native only), frozen
 # from xiryu.py at 1a53109 (`<cmd> --help`, one tuple per action). The native binary prints only a usage line for them;
 # `native_usage_problems` checks that each group still has a spelling in it, and that the line has no other flag.
