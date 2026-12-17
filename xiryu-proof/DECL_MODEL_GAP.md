@@ -141,7 +141,7 @@ Every theorem below depends ONLY on Lean standard axioms `{propext, Quot.sound, 
 | `compileDeclStep1_sem_iff` | **Both directions** on post-`xiryu-decl-ir` `FragSpec`: `spec.Step1Violation s0 s1 ↔ ∃ v, AgreesState spec.numVars s0 s1 v ∧ evalCNF v (compileDeclStep1 spec) = true` |
 | `compileDeclStep1_unsat_implies_safe` / `compileStep1_unsat_implies_safe` | **UNSAT bridge to `XiryuSoundness`**: `(∀ v, evalCNF v (compileDeclStep1 spec) = false) → ∀ s0 s1, ¬ spec.Step1Violation s0 s1` |
 | `compileStep1_sat_implies_violation` | **SAT soundness**: any satisfying valuation `v` decodes directly via `decodeState` to a concrete violating state pair `(s0, s1)` |
-| `compileStep0Shifted_sem_iff` | **Both directions** for step-0 safety (`build_safety(_, 0, true, false)`): `spec.Step0Violation s0 ↔ ∃ v, AgreesState0 spec.numVars s0 v ∧ evalCNF v (compileStep0 spec) = true` |
+| `compileStep0Shifted_sem_iff` | **Both directions** for step-0 safety with auxiliary IDs shifted to `2*n + 1` (`compileStep0Shifted`, vs `cnf.rs::build_safety(_, 0, true, false)` which starts at `n + 1`): `spec.Step0Violation s0 ↔ ∃ v, AgreesState spec.numVars s0 s0 v ∧ evalCNF v (compileStep0Shifted spec) = true` |
 | `exViolSpec_sat` / `exSafeSpec_unsat` | Pure kernel-checked non-vacuity: `exViolSpec` is well-formed and SAT (`s0=(F,T), s1=(T,T)`), while `exSafeSpec` is well-formed and UNSAT for every valuation `v` |
 
 ---

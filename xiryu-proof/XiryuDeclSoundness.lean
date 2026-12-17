@@ -22,19 +22,20 @@
       single safety violation condition (`forbid`).
     - Lowering & CNF encoding modeled faithfully after `xiryu-forge-rs`:
       `makeUnchanged` (`xry_parser.rs::make_unchanged_bool_ast`),
+      `foldNot` (`xry_parser.rs::neg_raw`),
       `toNNF` / `makeAnd` / `makeOr` (`cnf.rs`),
       polarity-aware guarded Tseitin `emitImplies` / `tseitinBool` (`cnf.rs::CnfEmitter`),
       one-hot action selector encoding (`cnf.rs::build_base_system`),
-      and `compileStep1` / `compileStep0` / `compileSanity` (`cnf.rs::build_safety`,
-      `cnf.rs::sanity_cnf`).
+      and `compileStep1` / `compileDeclStep1` / `compileStep0Shifted` (`cnf.rs::build_safety`).
     - Main theorems (both directions):
-      * `compileStep1_sem_iff`: concrete state pair `(s0, s1)` satisfies 1-step
-        fragment violation semantics <-> fixing the state variables to `(s0, s1)`
-        yields a satisfying assignment to all auxiliary CNF variables (action
-        selectors and Tseitin variables).
-      * `compileStep0_sem_iff` and `compileSanity_sem_iff`: analogous biconditionals
-        for 0-step violation and initial-state sanity.
-      * `compileStep1_unsat_implies_safe` / `compileStep1_sat_implies_violation`:
+      * `compileStep1_sem_iff` and `compileDeclStep1_sem_iff`: concrete state pair
+        `(s0, s1)` satisfies 1-step fragment violation semantics <-> fixing the state
+        variables to `(s0, s1)` yields a satisfying assignment to all auxiliary CNF
+        variables (action selectors and Tseitin variables).
+      * `compileStep0Shifted_sem_iff`: analogous biconditional for 0-step violation
+        with auxiliary variable IDs shifted to start at `2 * numVars + 1`.
+      * `compileDeclStep1_unsat_implies_safe` / `compileStep1_unsat_implies_safe` /
+        `compileStep1_sat_implies_violation`:
         bridge to `XiryuSoundness.lean` (`∀ v, evalCNF v cnf = false` implies no
         1-step violation; any satisfying CNF assignment decodes to a valid 1-step
         violation trace).
@@ -3153,11 +3154,10 @@ theorem compileStep1_sat_implies_violation (spec : FragSpec) (hwf : spec.WF)
     spec.Step1Violation (decodeState spec.numVars 0 v) (decodeState spec.numVars 1 v) :=
   (compileStep1_sem_iff spec hwf _ _).mpr ⟨v, agreesState_decode spec.numVars v, hsat⟩
 
-/-! ### 0-step and Sanity Equivalence (using `nextId ≥ n + 1` on `NoNext` formulas) -/
+/-! ### 0-step Equivalence (shifted auxiliary IDs `nextId ≥ 2 * n + 1` on `NoNext` formulas) -/
 
-/-- For `NoNext` formulas at step `t = 0`, state literals lie in `1 .. n`, so `emitImplies`
-    only needs `n + 1 ≤ st.nextId`. We state the 0-step and sanity theorems cleanly by
-    lifting `AgreesState0` into `AgreesState` via `s0` on both layers (unused on layer 1). -/
+/-- For `NoNext` formulas at step `t = 0`, we reuse `emitTopList_spec` with
+    `2 * n + 1 ≤ st.nextId` and `AgreesState n s0 s0 v` (layer 1 is unused when `NoNext` holds). -/
 theorem emitTopList_step0_noNext_iff (n : Nat) (es : List BExpr) (st : EmitterState)
     (hnext : 2 * n + 1 ≤ st.nextId)
     (hv : ∀ e ∈ es, e.InBounds n ∧ e.NoNext) :

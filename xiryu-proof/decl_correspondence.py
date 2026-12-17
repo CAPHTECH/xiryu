@@ -6,7 +6,7 @@ optional static assumptions, guarded 1-step transitions with implicit framing, s
 safety `forbid` condition) across two independent checks:
 
   1. Exact CNF correspondence: compares `xiryu-proof/XiryuDeclSoundness.lean`'s
-     `compileStep1` / `compileStep1NumVars` (evaluated via Lean `#eval`) clause-for-clause
+     `compileDeclStep1` / `compileDeclStep1NumVars` (evaluated via Lean `#eval`) clause-for-clause
      and variable-count-for-variable-count against the real Rust pipeline
      (`xiryu-decl-ir` -> `xiryu-decl-xry` -> `xry_parser` -> `cnf::build_safety(_, 1, true, false)`)
      via `xiryu-forge-rs/examples/decl_cnf_dump.rs`.
