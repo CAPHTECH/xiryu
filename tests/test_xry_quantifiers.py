@@ -254,14 +254,17 @@ class ReviewFindingsTest(unittest.TestCase):
         base = ("mode ltl\nsteps 2\nset m : a | b\naction exists(k in m): true => next.m[k]\n"
                 "eventually m[a]\n")
         for line in ("fair exists(j in m: m[j])", "fair exists (j in m: m[j])", "fair (exists(j in m: m[j]))",
-                     "weak_fair exists(j in m: m[j]) -> m[a]", "strong_fair exists(j in m: m[j]) -> m[b]"):
+                     "weak_fair exists(j in m: m[j]) -> m[a]", "strong_fair exists(j in m: m[j]) -> m[b]",
+                     "fair exists(a)", "fair some exists", "fair each exists"):
             with self.subTest(line=line):
                 spec = parse(base + line + "\n")
-                self.assertEqual(len(spec.justices) + len(spec.compassions), 1)
-        for line in ("fair exists", "fair exists(a)", "fair exists(j in m m[j])", "weak_fair exists"):
+                self.assertGreaterEqual(len(spec.justices) + len(spec.compassions), 1)
+        for line in ("fair exists", "weak_fair exists"):
             with self.subTest(line=line), self.assertRaisesRegex(
-                    bc.XrySpecError, "on indexed action 'exists' is not supported yet"):
+                    bc.XrySpecError, "on indexed action 'exists' must be explicit"):
                 parse(base + line + "\n")
+        with self.assertRaisesRegex(bc.XrySpecError, "Invalid key"):
+            parse(base + "fair exists(j in m m[j])\n")
 
 
 # Issue #126 adds a general expression-depth limit (`MAX_EXPR_DEPTH`); until it is merged, deep parentheses

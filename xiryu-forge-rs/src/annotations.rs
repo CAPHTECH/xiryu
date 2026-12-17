@@ -104,8 +104,8 @@ const XRY_RESERVED: &[&str] = &["not", "and", "or", "next", "unchanged", "havoc"
 
 fn xry_annotatable(head: &str) -> Option<&'static str> {
     Some(match head {
-        // Issue #119: a `map` / `set` line is annotated like a variable; every cell inherits the block.
-        "var" | "enum" | "int" | "map" | "set" => "var",
+        // Issue #119: a `map` / `set` / `rel` line is annotated like a variable; every cell inherits the block.
+        "var" | "enum" | "int" | "map" | "set" | "rel" => "var",
         "action" => "action",
         "init" => "init",
         "rule" | "assume" => "assume",
@@ -1079,7 +1079,7 @@ fn xry_line(
         match head {
             "var" | "int" => target_name = Some(first_word(after).to_owned()),
             "enum" => target_name = Some(py_strip(after.split_once('=').map_or(after, |(l, _)| l)).to_owned()),
-            "map" | "set" => {
+            "map" | "set" | "rel" => {
                 let Some(mi) = ctx.maps_at.get(&loc) else {
                     // Fail closed: a map line the parser's table does not know.
                     return Err(AnnotationError::new(
@@ -1148,7 +1148,7 @@ fn xry_line(
             ext: b.ext,
         };
         out.by_loc.insert((cur_file.map(str::to_owned), line_no), ann.clone());
-        if head == "map" || head == "set" {
+        if matches!(head, "map" | "set" | "rel") {
             // Issue #119: every cell (internal name) inherits the map's block; the map name itself is not
             // a variable of the expanded spec.
             for cell in &ctx.maps_at[&loc].cells {

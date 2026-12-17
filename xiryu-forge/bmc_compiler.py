@@ -34,9 +34,9 @@ MAX_EXPR_DEPTH = 100
 # Words of the expression syntax; a declaration with one of these names would be ambiguous.
 RESERVED = frozenset({"not", "and", "or", "next", "unchanged", "havoc", "true", "false"})
 MAX_CLAUSES_PER_TRANSITION = 250_000
-# Internal names of map cells (`@<decl>.<key>`) and indexed-action instances
-# (`@a<action>.<key>`). `@` cannot be written in a spec, so they never collide with user names.
-_INTERNAL_NAME_RE = re.compile(r"@a?[0-9]+\.[0-9]+")
+# Internal names of map cells (`@<decl>.<i0>[.<i1>...]`) and indexed-action instances
+# (`@a<action>.<j0>[.<j1>...]`). `@` cannot be written in a spec, so they never collide with user names.
+_INTERNAL_NAME_RE = re.compile(r"@a?[0-9]+(?:\.[0-9]+)+")
 
 class XrySpecError(ValueError):
     """The .xry text is invalid or uses an unsupported form. Subclass of ValueError
@@ -140,21 +140,25 @@ class Action:
 
 @dataclass(frozen=True)
 class MapInfo:
-    """A `map` / `set` declaration. Each key is one ordinary variable (a *cell*) whose
-    internal name is `@<decl_index>.<key_index>` and whose public name is `name[key]`."""
+    """A `map` / `set` / `rel` declaration. Each key tuple is one ordinary variable (a *cell*) whose
+    internal name is `@<decl_index>.<i0>[.<i1>...]` and whose public name is `name[k]` or `name[k0,k1]`."""
     name: str
     decl_index: int
     is_set: bool
-    key_kind: str  # "int" | "label"
-    keys: tuple  # int keys (normalized) or label strings, in declaration order
+    key_kind: str  # "int" | "label" | "tuple"
+    keys: tuple  # int keys / label strings (1-arg), or tuples of keys (multi-arg), parallel to `cells`
     value_kind: str  # "bool" | "enum" | "int"
     values: tuple  # as `Decl.values`
     cells: tuple  # internal cell names, parallel to `keys`
     line_no: int
     file: str | None = None
+    key_domains: tuple = ()  # ((axis_kind, (keys...)), ...) per axis
 
     def public(self, key_index: int) -> str:
-        return f"{self.name}[{self.keys[key_index]}]"
+        k = self.keys[key_index]
+        if isinstance(k, tuple):
+            return f"{self.name}[{','.join(str(x) for x in k)}]"
+        return f"{self.name}[{k}]"
 
 
 @dataclass

@@ -1025,8 +1025,9 @@ def export_contracts(spec_text: str, *, base_dir: Path | None = None, source_nam
         extra: dict[str, Any] = {}
         if origin is not None:
             template, key, _ln, _fn, param = origin
-            # The pre/post texts are the template's; `binding` says what its parameter stands for.
-            extra = {"template": template, "binding": {param: key}}
+            # The pre/post texts are the template's; `binding` says what its parameter(s) stand for.
+            binding = dict(zip(param, key)) if isinstance(param, tuple) else {param: key}
+            extra = {"template": template, "binding": binding}
         actions.append({
             "name": pub(a.name),
             "role": roles[a.name],

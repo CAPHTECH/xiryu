@@ -284,7 +284,7 @@ class IndexedActions(unittest.TestCase):
                     "next in m", "other in m", "k in x", "k in nomap"):
             with self.subTest(hdr=hdr):
                 reject(self, base + f"action t({hdr}): true => true\naction other: true => true\nforbid x\n")
-        reject(self, base + "action t(k in m, j in m): true => true\nforbid x\n")
+        reject(self, base + "action t(k in m, k in m): true => true\nforbid x\n")
         reject(self, base + "action t(): true => true\nforbid x\n")
         reject(self, base + "action t(k in m): true => next.o[k]\nforbid x\n")  # different key domain
         reject(self, base + "action t(k in m): k == alice => true\nforbid x\n")  # bare binder
@@ -297,11 +297,14 @@ class IndexedActions(unittest.TestCase):
 
 
 class Fairness(unittest.TestCase):
-    def test_indexed_action_in_fairness_rejected(self):
+    def test_indexed_action_in_fairness_requires_explicit_form(self):
         for kw in ("fair", "weak_fair", "strong_fair"):
             with self.subTest(kw=kw):
                 reject(self, LTL_FAIR_B.replace("fair m[b]", f"{kw} on"))
-        reject(self, LTL_FAIR_B.replace("fair m[b]", "fair on(a)"))
+        for line in ("fair on(a)", "weak_fair on(a)", "strong_fair on(b)",
+                     "fair some on", "weak_fair some on", "strong_fair some on",
+                     "fair each on", "weak_fair each on", "strong_fair each on"):
+            ref.parse_spec(LTL_FAIR_B.replace("fair m[b]", line))
         ref.parse_spec(LTL_FAIR_B.replace("fair m[b]", "weak_fair idle"))
 
     def test_state_fairness_over_cells(self):

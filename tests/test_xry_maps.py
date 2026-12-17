@@ -201,7 +201,7 @@ class IndexedActionTest(unittest.TestCase):
             "map m : a -> bool\naction x(not in m): true => true\n": "reserved word",
             "map m : a -> bool\naction y: true => true\naction x(y in m): true => true\n": "an action name",
             "map m : a -> bool\naction x(k in q): true => true\n": "not a declared map",
-            "map m : a -> bool\naction x(k in m, j in m): true => true\n": "exactly one parameter",
+            "map m : a -> bool\naction x(k in m, k in m): true => true\n": "Duplicate parameter",
             "map m : a -> bool\naction x(k): true => true\n": "`k in m`",
             "map m : a | b -> bool\nmap n : a | c -> bool\naction x(k in m): true => next.n[k]\n": "different keys",
             "map m : 0..1 -> bool\nmap n : 0..2 -> bool\naction x(k in m): true => next.n[k]\n": "different keys",
@@ -215,12 +215,16 @@ class IndexedActionTest(unittest.TestCase):
         spec = parse(bmc("map m : a | b -> bool\nset n : a | b\naction x(k in m): true => next.n[k]\nforbid false\n"))
         self.assertEqual(len(spec.actions), 2)
 
-    def test_fairness_on_indexed_action_is_rejected(self):
+    def test_fairness_on_indexed_action_requires_explicit_form(self):
         base = "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m): true => next.m[k]\neventually m[a]\n"
-        for line in ("fair x", "weak_fair x", "strong_fair x", "fair x(a)"):
-            with self.subTest(line=line), self.assertRaisesRegex(bc.XrySpecError, "indexed action 'x'"):
+        for line in ("fair x", "weak_fair x", "strong_fair x"):
+            with self.subTest(line=line), self.assertRaisesRegex(bc.XrySpecError, "indexed action 'x' must be explicit"):
                 parse(base + line + "\n")
-        parse(base + "fair m[a]\n")  # state-expression fairness over cells stays allowed
+        for line in ("fair m[a]", "fair x(a)", "weak_fair x(a)", "strong_fair x(b)",
+                     "fair some x", "weak_fair some x", "strong_fair some x",
+                     "fair each x", "weak_fair each x", "strong_fair each x"):
+            with self.subTest(line=line):
+                parse(base + line + "\n")
 
 
 class EstimateTest(unittest.TestCase):

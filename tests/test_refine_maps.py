@@ -390,8 +390,8 @@ class RefineQuantifierTest(unittest.TestCase):
              "3: `count(v in lock: ...)` must be compared with an integer constant (`count(...) >= 1`; ==, !=, <, "
              "<=, >, >=)"),
             ("any := forall(v in lock: v)",
-             "3: Bound variable 'v' of `forall` can only be used as a map key (`m[v]`); using it as a value or "
-             "comparing bound variables is not supported yet"),
+             "3: Bound variable 'v' of `forall` can only be used as a map key (`m[v]`) or compared with `==` / `!=` "
+             "against another bound variable"),
             ("any := forall(alice in lock: true)", "3: Bound variable 'alice' of `forall` is a key of map 'lock'; "
                                                    "choose another name"),
             ("any := exists(v in held: true)",

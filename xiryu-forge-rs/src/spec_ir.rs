@@ -92,17 +92,64 @@ fn encode(spec: &Spec, metadata: &[ActionMetadata]) -> Json {
         .maps
         .iter()
         .map(|m| {
+            let (key_kind, keys_json) = if m.arity() == 1 {
+                (
+                    s(if m.axis_int_keys(0) { "int" } else { "label" }),
+                    Json::Array(m.key_domains[0].iter().map(key).collect()),
+                )
+            } else {
+                let mut tuples: Vec<Json> = Vec::with_capacity(m.cells.len());
+                let mut idx = vec![0usize; m.arity()];
+                loop {
+                    let t: Vec<Json> = idx
+                        .iter()
+                        .enumerate()
+                        .map(|(a, &i)| key(&m.key_domains[a][i]))
+                        .collect();
+                    tuples.push(Json::Array(t));
+                    let mut pos = m.arity();
+                    while pos > 0 {
+                        pos -= 1;
+                        idx[pos] += 1;
+                        if idx[pos] < m.key_domains[pos].len() {
+                            break;
+                        }
+                        idx[pos] = 0;
+                        if pos == 0 {
+                            pos = usize::MAX;
+                            break;
+                        }
+                    }
+                    if pos == usize::MAX {
+                        break;
+                    }
+                }
+                (s("tuple"), Json::Array(tuples))
+            };
+            let key_domains = Json::Array(
+                m.key_domains
+                    .iter()
+                    .enumerate()
+                    .map(|(a, dom)| {
+                        Json::Array(vec![
+                            s(if m.axis_int_keys(a) { "int" } else { "label" }),
+                            Json::Array(dom.iter().map(key).collect()),
+                        ])
+                    })
+                    .collect(),
+            );
             Json::Array(vec![
                 s(&m.name),
                 n(m.decl_index),
                 Json::Bool(m.is_set),
-                s(if m.int_keys() { "int" } else { "label" }),
-                Json::Array(m.keys.iter().map(key).collect()),
+                key_kind,
+                keys_json,
                 kind(m.value_kind),
                 values(&m.values),
                 strings(&m.cells),
                 n(m.line_no),
                 opt(&m.file),
+                key_domains,
             ])
         })
         .collect();
@@ -113,14 +160,25 @@ fn encode(spec: &Spec, metadata: &[ActionMetadata]) -> Json {
         .zip(metadata)
         .map(|(a, meta)| {
             if let Some(o) = spec.action_origins.get(&a.name) {
+                let (key_json, param_json) = if o.keys.len() == 1 {
+                    (
+                        key(&o.keys[0]),
+                        opt(&meta.parameters.first().cloned()),
+                    )
+                } else {
+                    (
+                        Json::Array(o.keys.iter().map(key).collect()),
+                        strings(&meta.parameters),
+                    )
+                };
                 origins.push((
                     a.name.clone(),
                     Json::Array(vec![
                         s(&o.template),
-                        key(&o.key),
+                        key_json,
                         n(o.line_no),
                         opt(&o.file),
-                        opt(&meta.parameter),
+                        param_json,
                     ]),
                 ));
             }

@@ -2428,13 +2428,13 @@
   "test_rust_meta_parity.RustMetaXryMapsParityTest.test_map_spec_errors#0": {
    "level": "exact",
    "rc": 2,
-   "stderr": "[xiryu] SPEC ERROR: spec.xry:6: `fair` on indexed action 'raise' is not supported yet; state a fairness condition over map cells instead (for example `fair m[k]`)\n",
+   "stderr": "[xiryu] SPEC ERROR: spec.xry:6: `fair` on indexed action 'raise' must be explicit: write `fair raise(<key>)`, `fair some raise`, or `fair each raise`\n",
    "stdout": ""
   },
   "test_rust_meta_parity.RustMetaXryMapsParityTest.test_map_spec_errors#1": {
    "level": "exact",
    "rc": 2,
-   "stderr": "[xiryu] SPEC ERROR: spec.xry:6: `fair` on indexed action 'raise' is not supported yet; state a fairness condition over map cells instead (for example `fair m[k]`)\n",
+   "stderr": "[xiryu] SPEC ERROR: spec.xry:6: `fair` on indexed action 'raise' must be explicit: write `fair raise(<key>)`, `fair some raise`, or `fair each raise`\n",
    "stdout": ""
   },
   "test_rust_meta_parity.RustMetaXryMapsParityTest.test_map_spec_errors#2": {
@@ -3118,7 +3118,7 @@
   "test_rust_refine_parity.NativeRefineMapsTest.test_exit_code_stdout_and_stderr#43": {
    "level": "exact",
    "rc": 2,
-   "stderr": "[xiryu] SPEC ERROR: <TMP>/map.txt:3: Bound variable 'v' of `forall` can only be used as a map key (`m[v]`); using it as a value or comparing bound variables is not supported yet\n",
+   "stderr": "[xiryu] SPEC ERROR: <TMP>/map.txt:3: Bound variable 'v' of `forall` can only be used as a map key (`m[v]`) or compared with `==` / `!=` against another bound variable\n",
    "stdout": ""
   },
   "test_rust_refine_parity.NativeRefineMapsTest.test_exit_code_stdout_and_stderr#44": {
@@ -5248,6 +5248,16 @@
    ],
    "changed": [],
    "reason": "Issue #151: pin cycle-only paths and distinguish include#x from missing paths in check and trace check",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "test_rust_meta_parity.RustMetaXryMapsParityTest.test_map_spec_errors#0",
+    "test_rust_meta_parity.RustMetaXryMapsParityTest.test_map_spec_errors#1",
+    "test_rust_refine_parity.NativeRefineMapsTest.test_exit_code_stdout_and_stderr#43"
+   ],
+   "reason": "Issue #119 Phase 1c+1d: multi-arg maps/actions, bound-variable comparison, whole-map equality, and explicit indexed-action fairness (a(k), some a, each a)",
    "removed": []
   }
  ]

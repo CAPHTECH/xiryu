@@ -83,9 +83,10 @@ _XRY_ANNOTATABLE: dict[str, str] = {
     "var": "var",
     "enum": "var",
     "int": "var",
-    # Issue #119: a `map` / `set` line is annotated like a variable; every cell inherits the block.
+    # Issue #119: a `map` / `set` / `rel` line is annotated like a variable; every cell inherits the block.
     "map": "var",
     "set": "var",
+    "rel": "var",
     "action": "action",
     "init": "init",
     "rule": "assume",
@@ -665,7 +666,7 @@ def _read_validated_xry_annotations(
                 target_name = code[len(head):].strip().split()[0]
             elif head == "enum":
                 target_name = code[len(head):].strip().split("=", 1)[0].strip()
-            elif head in ("map", "set"):
+            elif head in ("map", "set", "rel"):
                 mi = maps_at.get((cur_file, line_no))
                 if mi is None:  # fail closed: a map line the compiler's table does not know
                     raise AnnotationError(cur_file, line_no, f"internal error: no `{head}` declared at this line")
@@ -727,7 +728,7 @@ def _read_validated_xry_annotations(
                 ext=ext,
             )
             by_loc[(cur_file, line_no)] = ann
-            if head in ("map", "set"):
+            if head in ("map", "set", "rel"):
                 # Issue #119: every cell (internal name) inherits the map's block; the map name
                 # itself is not a variable of the expanded spec.
                 for cell in maps_at[(cur_file, line_no)].cells:
