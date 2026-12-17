@@ -130,10 +130,12 @@ fn bounded_eq_zero_one_and_empty_pi_uninhabited_through_depth_3() {
         }
     }
 
-    // Depth 2-3: numerals, Refl at 0/1/2, beta-redexes, NatRec & EqRec attempts
+    // Depth 2-3: numerals, Refl at 1/2 (Refl Nat Zero already covered at depth 1), beta-redexes, NatRec & EqRec attempts
     let nats = ["Zero", "(Succ Zero)", "(Succ (Succ Zero))"];
     for n in &nats {
-        candidates.push(format!("(Refl Nat {n})"));
+        if *n != "Zero" {
+            candidates.push(format!("(Refl Nat {n})"));
+        }
         candidates.push(format!("(App (Lam x Nat (Refl Nat x)) {n})"));
         candidates.push(format!("(App (Lam x Nat (Refl Nat Zero)) {n})"));
         candidates.push(format!(
@@ -160,6 +162,10 @@ fn bounded_eq_zero_one_and_empty_pi_uninhabited_through_depth_3() {
     candidates.push("(Lam A (Type 0) (Lam x A x))".to_string());
     candidates.push("(Lam A (Type 0) (Refl A Zero))".to_string());
     candidates.push("(Lam A (Type 0) (EqRec (Type 0) Nat (Lam z (Type 0) z) Zero A (Refl (Type 0) Nat)))".to_string());
+
+    let unique_count = candidates.iter().collect::<std::collections::HashSet<_>>().len();
+    assert_eq!(unique_count, candidates.len(), "duplicate candidate proofs in bounded set");
+    assert_eq!(candidates.len(), 130, "expected 130 distinct bounded candidate proofs");
 
     for cand in &candidates {
         let eq01 = format!("(def bad (Eq Nat 0 1) {cand})");

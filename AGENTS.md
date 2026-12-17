@@ -45,7 +45,7 @@ also run what the PR's `verify-tcb` job and the Lean job run (needs `elan`; the 
 `xiryu-proof/lean-toolchain`):
 
 ```sh
-(cd xiryu-proof && lean XiryuSoundness.lean && lean XiryuTTSoundness.lean)
+(cd xiryu-proof && lean XiryuSoundness.lean && lean XiryuTTSoundness.lean && lean XiryuDeclSoundness.lean)
 python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000 --extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs
 ```
 
