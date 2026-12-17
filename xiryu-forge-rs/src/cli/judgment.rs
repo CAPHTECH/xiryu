@@ -521,6 +521,8 @@ impl JudgmentEntry {
     }
 
     fn normative_signature(&self) -> Json {
+        let mut obs_vars = self.provenance.observed_vars.clone();
+        obs_vars.sort();
         Json::Object(vec![
             ("status".into(), Json::Str(self.status.clone())),
             (
@@ -557,6 +559,15 @@ impl JudgmentEntry {
                         .map(Json::Str)
                         .collect(),
                 ),
+            ),
+            (
+                "effective_observation".into(),
+                self.effective_observation()
+                    .map_or(Json::Null, |m| Json::Object(sorted_kv(m))),
+            ),
+            (
+                "observed_vars".into(),
+                Json::Array(obs_vars.into_iter().map(Json::Str).collect()),
             ),
             ("decision".into(), self.decision.normative_key()),
         ])
@@ -704,7 +715,7 @@ impl JudgmentEntry {
             }
         }
 
-        Ok(Self {
+        let entry = Self {
             id,
             title: title.clone(),
             status,
@@ -715,7 +726,25 @@ impl JudgmentEntry {
             common_inputs,
             choices,
             decision,
-        })
+        };
+        if entry.status == "confirmed" && entry.kind.as_deref() == Some("forbidden") {
+            let has_spec_expr = entry
+                .decision
+                .spec_expr
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty());
+            let has_seq = !entry.effective_action_sequence().is_empty();
+            let has_obs = entry
+                .effective_observation()
+                .is_some_and(|obs| !obs.is_empty());
+            if !has_spec_expr && !has_seq && !has_obs {
+                return Err(CliErr::spec(format!(
+                    "{loc} ({}): confirmed forbidden entry must specify decision.spec_expr, a non-empty action_sequence, or a non-empty observation",
+                    entry.id
+                )));
+            }
+        }
+        Ok(entry)
     }
 }
 
@@ -1446,11 +1475,16 @@ fn apply_decide(store: &mut JudgmentStore, d: &DecideArgs) -> Result<JudgmentEnt
         }
         "forbidden" => {
             if let Some(expr) = &d.expr {
+                if expr.trim().is_empty() {
+                    return Err(CliErr::spec(
+                        "forbidden judgment --expr must not be empty",
+                    ));
+                }
                 entry.decision.spec_expr = Some(expr.clone());
                 entry.decision.spec_expr_kind =
                     Some(d.expr_kind.clone().unwrap_or_else(|| "forbid".into()));
             } else if entry.effective_action_sequence().is_empty()
-                && entry.effective_observation().is_none()
+                && !entry.effective_observation().is_some_and(|o| !o.is_empty())
             {
                 return Err(CliErr::spec(
                     "forbidden judgment requires --choice, --expr, or an existing action_sequence",
@@ -1544,12 +1578,23 @@ struct ModelEnv {
     cap_model: Option<capability::Model>,
 }
 
+enum ModelLoadErr {
+    Cli(CliErr),
+    Rejected(String),
+}
+
+impl From<CliErr> for ModelLoadErr {
+    fn from(e: CliErr) -> Self {
+        Self::Cli(e)
+    }
+}
+
 impl ModelEnv {
     fn load_from_path(
         cfg: &SolverConfig,
         path: &Path,
         domain_opt: Option<&str>,
-    ) -> Result<Self, CliErr> {
+    ) -> Result<Self, ModelLoadErr> {
         let raw_text = read_utf8_file(path)?;
         let (base, _) = include_base_for_path(path);
         let (_, source) = refine_source(path);
@@ -1563,7 +1608,7 @@ impl ModelEnv {
         source_name: Option<&str>,
         display_path: &Path,
         domain_opt: Option<&str>,
-    ) -> Result<Self, CliErr> {
+    ) -> Result<Self, ModelLoadErr> {
         if let Some(domain_name) = domain_opt {
             let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
                 &resolve_schema_source_arg(domain_name),
@@ -1597,12 +1642,20 @@ impl ModelEnv {
             )
             .map_err(|e| CliErr::msg(e.message()))?;
             if tv.status != "PASS" {
-                return Err(CliErr::msg(format!(
+                if tv.has_rejected() {
+                    return Err(ModelLoadErr::Rejected(format!(
+                        "xiryu-kernel rejected 1-step translation validation proof on {} (declarative domain '{}'): {}",
+                        display_path.display(),
+                        schema.name,
+                        tv.reason
+                    )));
+                }
+                return Err(ModelLoadErr::Cli(CliErr::msg(format!(
                     "DOMAIN MISMATCH: 1-step translation validation failed on {} (declarative domain '{}'): {}",
                     display_path.display(),
                     schema.name,
                     tv.reason
-                )));
+                ))));
             }
             let annotations = read_dsl_annotations(raw_text, &schema, base_dir, source_name)
                 .map_err(|e| match e {
@@ -1641,19 +1694,21 @@ impl ModelEnv {
             })
         } else {
             let (base_p, src_p) = structure_source(display_path);
-            let spec = parse_xry_file_as(display_path, (base_p.clone(), src_p.clone()))?;
-            let annotations = read_xry_annotations(
-                raw_text,
-                base_dir.or(base_p.as_deref()),
-                source_name.or(src_p.as_deref()),
-                &spec,
-            )
-            .map_err(|ae| CliErr::spec(format!("ANNOTATION ERROR: {ae}")))?;
+            let eff_base = base_dir.or(base_p.as_deref());
+            let eff_source = source_name.or(src_p.as_deref());
+            let spec = parse_xry_source(&check_json::Source {
+                text: raw_text,
+                base_dir: eff_base,
+                name: eff_source,
+            })?;
+            let annotations = read_xry_annotations(raw_text, eff_base, eff_source, &spec)
+                .map_err(|ae| CliErr::spec(format!("ANNOTATION ERROR: {ae}")))?;
             let (sem, _) = ambiguity::spec_to_bsemantics(&spec)?;
             if sem.transitions.is_empty() {
                 return Err(CliErr::msg(
                     "judgment requires a model with named transitions/actions",
-                ));
+                )
+                .into());
             }
             let mut sem_by_label = BTreeMap::new();
             let mut trans_by_name = HashMap::with_capacity(sem.transitions.len());
@@ -1663,7 +1718,8 @@ impl ModelEnv {
                     return Err(CliErr::msg(format!(
                         "duplicate action label {:?}",
                         tr.label
-                    )));
+                    ))
+                    .into());
                 }
                 trans_by_name.insert(tr.name.clone(), i);
                 let spec_idx = spec
@@ -2570,13 +2626,50 @@ fn evaluate_entry(
                     ground: Json::Object(vec![("kind".into(), Json::Str("proof_rejected".into()))]),
                 }),
                 Err((false, _)) => {
-                    // Localize failing step via binary search on prefix
+                    // Localize failing step: first check if the full k-step sequence executes safely
+                    // without observation constraints (distinguishing observation-only mismatch from blocked actions).
                     let k = sem_actions.len();
                     let mut lo = 0usize;
                     let mut hi = k;
                     let mut best_prefix = Vec::new();
-                    if k > 0 {
-                        if let Ok(Ok(init_only)) = check_concrete_sequence(
+                    let rejected_result = |detail: String| SingleCheckResult {
+                        id: entry.id.clone(),
+                        title: entry.title.clone(),
+                        status: "REJECTED",
+                        kind: entry.kind.clone(),
+                        generalization: entry.decision.generalization.clone(),
+                        annotation_id: entry.decision.annotation_id.clone(),
+                        provenance: entry.provenance.clone(),
+                        detail: format!("xiryu-kernel rejected proof: {detail}"),
+                        collided_with: Vec::new(),
+                        witness: Json::Null,
+                        counterexample: Json::Null,
+                        ground: Json::Object(vec![(
+                            "kind".into(),
+                            Json::Str("proof_rejected".into()),
+                        )]),
+                    };
+                    if k > 0 && !obs_atoms.is_empty() {
+                        match check_concrete_sequence(
+                            cfg,
+                            model,
+                            true,
+                            &init_atoms,
+                            &sem_actions,
+                            &spec_actions,
+                            &[],
+                            true,
+                        )? {
+                            Ok(full_tr) => {
+                                lo = k;
+                                best_prefix = full_tr;
+                            }
+                            Err((true, detail)) => return Ok(rejected_result(detail)),
+                            Err((false, _)) => {}
+                        }
+                    }
+                    if k > 0 && lo < k {
+                        match check_concrete_sequence(
                             cfg,
                             model,
                             true,
@@ -2585,8 +2678,10 @@ fn evaluate_entry(
                             &[],
                             &[],
                             true,
-                        ) {
-                            best_prefix = init_only;
+                        )? {
+                            Ok(init_only) => best_prefix = init_only,
+                            Err((true, detail)) => return Ok(rejected_result(detail)),
+                            Err((false, _)) => {}
                         }
                         while lo + 1 < hi {
                             let mid = lo + (hi - lo) / 2;
@@ -2605,11 +2700,12 @@ fn evaluate_entry(
                                     best_prefix = tr;
                                 }
                                 Err((false, _)) => hi = mid,
-                                Err((true, _)) => break,
+                                Err((true, detail)) => return Ok(rejected_result(detail)),
                             }
                         }
                     }
-                    let reason = if k == 0 || (lo == k && !obs_atoms.is_empty()) {
+                    let obs_only = k == 0 || (lo == k && !obs_atoms.is_empty());
+                    let reason = if obs_only {
                         "permitted execution can no longer reach the confirmed observation safely".to_string()
                     } else {
                         let fail_act = seq.get(hi.saturating_sub(1)).cloned().unwrap_or_default();
@@ -2629,11 +2725,22 @@ fn evaluate_entry(
                         counterexample: model.trace_json(&best_prefix),
                         ground: Json::Object(vec![
                             ("kind".into(), Json::Str("drat_unsat".into())),
-                            ("failing_step".into(), Json::Int(hi as i64)),
+                            (
+                                "failing_step".into(),
+                                if obs_only {
+                                    Json::Null
+                                } else {
+                                    Json::Int(hi as i64)
+                                },
+                            ),
                             (
                                 "failing_action".into(),
-                                seq.get(hi.saturating_sub(1))
-                                    .map_or(Json::Null, |s| Json::Str(s.clone())),
+                                if obs_only {
+                                    Json::Null
+                                } else {
+                                    seq.get(hi.saturating_sub(1))
+                                        .map_or(Json::Null, |s| Json::Str(s.clone()))
+                                },
                             ),
                             ("prefix_witness".into(), model.trace_json(&best_prefix)),
                         ]),
@@ -2695,8 +2802,25 @@ fn evaluate_entry(
                 spec_actions.push(model.spec_by_sem[sem_i]);
             }
 
+            let has_spec_expr = entry
+                .decision
+                .spec_expr
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty());
+            if !has_spec_expr && sem_actions.is_empty() && obs_atoms.is_empty() {
+                return Err(CliErr::spec(format!(
+                    "{}: confirmed forbidden entry has no spec_expr, action_sequence, or observation to check",
+                    entry.id
+                )));
+            }
+
             // 1. If spec_expr is present, check it universally across reachable states using xiryu-kernel (`verify_spec`).
-            if let Some(expr_raw) = &entry.decision.spec_expr {
+            if let Some(expr_raw) = entry
+                .decision
+                .spec_expr
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
                 let expr_kind = entry.decision.spec_expr_kind.as_deref().unwrap_or("forbid");
                 let (ast, _) = match model.parse_bool_expr(expr_raw, &entry.id) {
                     Ok(pair) => pair,
@@ -2709,9 +2833,15 @@ fn evaluate_entry(
                 };
                 let mut check_spec = model.spec.clone();
                 check_spec.forbids = vec![target_forbid];
+                check_spec.eventuallies.clear();
+                check_spec.always_eventuallies.clear();
+                check_spec.justices.clear();
+                check_spec.compassions.clear();
                 if let Some(d) = depth_limit {
                     check_spec.mode = Mode::Bmc;
                     check_spec.steps = d;
+                } else if !matches!(check_spec.mode, Mode::Bmc | Mode::Induction) {
+                    check_spec.mode = Mode::Induction;
                 }
                 let vout = verify_spec(cfg, &check_spec).map_err(|e| CliErr::msg(e.message()))?;
                 match vout.status {
@@ -2745,7 +2875,7 @@ fn evaluate_entry(
                             counterexample: Json::Null,
                             ground: Json::Object(vec![
                                 ("kind".into(), Json::Str("spec_expr_violated".into())),
-                                ("spec_expr".into(), Json::Str(expr_raw.clone())),
+                                ("spec_expr".into(), Json::Str(expr_raw.to_string())),
                             ]),
                         });
                     }
@@ -2793,6 +2923,27 @@ fn evaluate_entry(
 
             // 2. If concrete action_sequence / observation is present, also verify it cannot execute.
             if !sem_actions.is_empty() || !obs_atoms.is_empty() {
+                let gen_when: Option<&str> = entry.precondition.when.as_deref().or_else(|| {
+                    if entry.decision.generalization == "all_states_matching" && !has_spec_expr {
+                        entry.decision.generalize_scope.as_deref()
+                    } else {
+                        None
+                    }
+                });
+                if let Some(when_raw) = gen_when {
+                    return evaluate_generalized_forbidden(
+                        cfg,
+                        model,
+                        entry,
+                        when_raw,
+                        seq,
+                        &sem_actions,
+                        &spec_actions,
+                        &obs_atoms,
+                        depth_limit,
+                        cap,
+                    );
+                }
                 match check_concrete_sequence(
                     cfg,
                     model,
@@ -3012,6 +3163,7 @@ fn evaluate_generalized_permitted(
 
     let mut matched = 0usize;
     let mut first_witness: Option<Vec<(Option<usize>, State)>> = None;
+    let mut depth_hit = false;
     let mut qi = 0usize;
     while truncated.is_none() && qi < queue.len() {
         let cur_state = queue[qi].state.clone();
@@ -3085,13 +3237,15 @@ fn evaluate_generalized_permitted(
             }
         }
         if depth_limit.is_some_and(|d| cur_depth >= d) {
-            truncated = Some(format!("BFS reached depth limit {cur_depth}"));
-            break;
+            depth_hit = true;
+            qi += 1;
+            continue;
         }
-        for rel in &rel_with_post {
+        for (ai, rel) in rel_with_post.iter().enumerate() {
             let rel_s = subst(rel, Some(Layer::Cur), &cur_state);
             match models(&model.sem, &rel_s, Layer::Next, cap, None) {
-                Ok(succs) => {
+                Ok(mut succs) => {
+                    succs.sort();
                     for ns in succs {
                         if seen.insert(ns.clone()) {
                             if seen.len() > cap {
@@ -3101,7 +3255,7 @@ fn evaluate_generalized_permitted(
                             queue.push(Node {
                                 state: ns,
                                 parent: Some(qi),
-                                action: None,
+                                action: Some(ai),
                                 depth: cur_depth + 1,
                             });
                         }
@@ -3118,6 +3272,13 @@ fn evaluate_generalized_permitted(
             }
         }
         qi += 1;
+    }
+
+    if truncated.is_none() && depth_hit {
+        truncated = Some(format!(
+            "BFS reached depth limit {}",
+            depth_limit.unwrap()
+        ));
     }
 
     if let Some(reason) = truncated {
@@ -3157,6 +3318,255 @@ fn evaluate_generalized_permitted(
         witness: model.trace_json(&w),
         counterexample: Json::Null,
         ground: Json::Null,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_generalized_forbidden(
+    cfg: &SolverConfig,
+    model: &ModelEnv,
+    entry: &JudgmentEntry,
+    when_raw: &str,
+    seq: &[String],
+    sem_actions: &[usize],
+    spec_actions: &[usize],
+    obs_atoms: &[(usize, bool)],
+    depth_limit: Option<usize>,
+    cap: usize,
+) -> Result<SingleCheckResult, CliErr> {
+    let (cond_ast, cond_b) = match model.parse_bool_expr(when_raw, &entry.id) {
+        Ok(p) => p,
+        Err(e) => {
+            return Ok(stale_result(
+                entry,
+                format!(
+                    "generalization condition {when_raw:?} invalid in spec: {}",
+                    e.line()
+                ),
+            ))
+        }
+    };
+
+    #[derive(Clone)]
+    struct Node {
+        state: State,
+        parent: Option<usize>,
+        action: Option<usize>,
+        depth: usize,
+    }
+    fn path_of(q: &[Node], idx: usize) -> Vec<(Option<usize>, State)> {
+        let mut rev = Vec::new();
+        let mut cur = Some(idx);
+        while let Some(i) = cur {
+            rev.push((q[i].action, q[i].state.clone()));
+            cur = q[i].parent;
+        }
+        rev.reverse();
+        rev
+    }
+
+    let assume_next = capability::shift_cur_to_next(&model.sem.assume).map_err(CliErr::msg)?;
+    let rel_with_post: Vec<BExpr> = model
+        .sem
+        .transitions
+        .iter()
+        .map(|tr| fold(&BExpr::And(vec![tr.rel.clone(), assume_next.clone()])))
+        .collect();
+    let init_expr = fold(&BExpr::And(vec![
+        model.sem.init.clone(),
+        model.sem.assume.clone(),
+    ]));
+    let mut truncated: Option<String> = None;
+    let init_set: BTreeSet<State> = match models(&model.sem, &init_expr, Layer::Cur, cap, None) {
+        Ok(list) => list.into_iter().collect(),
+        Err(ExploreError::Budget(m)) => {
+            truncated = Some(format!("initial-state enumeration exceeded budget: {m}"));
+            BTreeSet::new()
+        }
+        Err(ExploreError::Tool(m)) => return Err(CliErr::msg(m)),
+    };
+
+    let mut queue = Vec::new();
+    let mut seen = BTreeSet::new();
+    for s in init_set {
+        seen.insert(s.clone());
+        queue.push(Node {
+            state: s,
+            parent: None,
+            action: None,
+            depth: 0,
+        });
+    }
+
+    let seq_desc = if seq.is_empty() {
+        "observation".to_string()
+    } else {
+        seq.join(" -> ")
+    };
+
+    let mut matched = 0usize;
+    let mut depth_hit = false;
+    let mut qi = 0usize;
+    while truncated.is_none() && qi < queue.len() {
+        let cur_state = queue[qi].state.clone();
+        let cur_depth = queue[qi].depth;
+        let cur_vals = model.state_to_vals(&cur_state);
+        let cur_bits = refine_cmd::atoms(&model.spec, &cur_vals).map_err(CliErr::msg)?;
+        let cond_a = eval_ast(&cond_ast, &cur_bits, None, None).map_err(CliErr::msg)?;
+        let cond_b_val = eval_b(&cond_b, &cur_state, None, None, &model.sem.transitions)
+            .map_err(CliErr::msg)?;
+        if cond_a != cond_b_val {
+            return Err(CliErr::msg(format!(
+                "DOMAIN MISMATCH: condition {when_raw:?} differed between Path A ({cond_a}) and Path B ({cond_b_val})"
+            )));
+        }
+        if cond_a {
+            matched += 1;
+            let state_atoms: Vec<(usize, bool)> = cur_bits.iter().copied().enumerate().collect();
+            match check_concrete_sequence(
+                cfg,
+                model,
+                false,
+                &state_atoms,
+                sem_actions,
+                spec_actions,
+                obs_atoms,
+                false,
+            )? {
+                Ok(mut suffix) => {
+                    let mut full = path_of(&queue, qi);
+                    full.extend(suffix.drain(1..));
+                    let reason = format!(
+                        "forbidden execution ({seq_desc}) is reachable from state matching ({when_raw})"
+                    );
+                    return Ok(SingleCheckResult {
+                        id: entry.id.clone(),
+                        title: entry.title.clone(),
+                        status: "COLLISION",
+                        kind: entry.kind.clone(),
+                        generalization: entry.decision.generalization.clone(),
+                        annotation_id: entry.decision.annotation_id.clone(),
+                        provenance: entry.provenance.clone(),
+                        detail: reason.clone(),
+                        collided_with: vec![reason],
+                        witness: model.trace_json(&full),
+                        counterexample: Json::Null,
+                        ground: Json::Object(vec![(
+                            "kind".into(),
+                            Json::Str("forbidden_reachable".into()),
+                        )]),
+                    });
+                }
+                Err((true, detail)) => {
+                    return Ok(SingleCheckResult {
+                        id: entry.id.clone(),
+                        title: entry.title.clone(),
+                        status: "REJECTED",
+                        kind: entry.kind.clone(),
+                        generalization: entry.decision.generalization.clone(),
+                        annotation_id: entry.decision.annotation_id.clone(),
+                        provenance: entry.provenance.clone(),
+                        detail: format!("xiryu-kernel rejected proof: {detail}"),
+                        collided_with: Vec::new(),
+                        witness: Json::Null,
+                        counterexample: Json::Null,
+                        ground: Json::Object(vec![(
+                            "kind".into(),
+                            Json::Str("proof_rejected".into()),
+                        )]),
+                    });
+                }
+                Err((false, _)) => {}
+            }
+        }
+        if depth_limit.is_some_and(|d| cur_depth >= d) {
+            depth_hit = true;
+            qi += 1;
+            continue;
+        }
+        for (ai, rel) in rel_with_post.iter().enumerate() {
+            let rel_s = subst(rel, Some(Layer::Cur), &cur_state);
+            match models(&model.sem, &rel_s, Layer::Next, cap, None) {
+                Ok(mut succs) => {
+                    succs.sort();
+                    for ns in succs {
+                        if seen.insert(ns.clone()) {
+                            if seen.len() > cap {
+                                truncated = Some(format!("BFS exceeded --max-states={cap}"));
+                                break;
+                            }
+                            queue.push(Node {
+                                state: ns,
+                                parent: Some(qi),
+                                action: Some(ai),
+                                depth: cur_depth + 1,
+                            });
+                        }
+                    }
+                }
+                Err(ExploreError::Budget(m)) => {
+                    truncated = Some(m);
+                    break;
+                }
+                Err(ExploreError::Tool(m)) => return Err(CliErr::msg(m)),
+            }
+            if truncated.is_some() {
+                break;
+            }
+        }
+        qi += 1;
+    }
+
+    if truncated.is_none() && depth_hit {
+        truncated = Some(format!(
+            "BFS reached depth limit {}",
+            depth_limit.unwrap()
+        ));
+    }
+
+    if let Some(reason) = truncated {
+        return Ok(SingleCheckResult {
+            id: entry.id.clone(),
+            title: entry.title.clone(),
+            status: "INCOMPLETE",
+            kind: entry.kind.clone(),
+            generalization: entry.decision.generalization.clone(),
+            annotation_id: entry.decision.annotation_id.clone(),
+            provenance: entry.provenance.clone(),
+            detail: format!("search stopped early ({reason}); matched {matched} state(s)"),
+            collided_with: Vec::new(),
+            witness: Json::Null,
+            counterexample: Json::Null,
+            ground: Json::Object(vec![("kind".into(), Json::Str("search_cutoff".into()))]),
+        });
+    }
+    if matched == 0 {
+        return Ok(unreachable_result(
+            entry,
+            format!(
+                "generalization condition ({when_raw}) is unreachable; forbidden check cannot pass vacuously"
+            ),
+            Json::Object(vec![(
+                "kind".into(),
+                Json::Str("condition_unreachable".into()),
+            )]),
+        ));
+    }
+    Ok(SingleCheckResult {
+        id: entry.id.clone(),
+        title: entry.title.clone(),
+        status: "SATISFIED",
+        kind: entry.kind.clone(),
+        generalization: entry.decision.generalization.clone(),
+        annotation_id: entry.decision.annotation_id.clone(),
+        provenance: entry.provenance.clone(),
+        detail: format!(
+            "forbidden behavior is DRAT-certified unreachable across all {matched} reachable state(s) matching ({when_raw})"
+        ),
+        collided_with: Vec::new(),
+        witness: Json::Null,
+        counterexample: Json::Null,
+        ground: Json::Object(vec![("kind".into(), Json::Str("drat_unsat".into()))]),
     })
 }
 
@@ -3837,7 +4247,14 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
             let cfg = check_solver()?;
             let eff_domain = domain.as_deref().or(store.domain.as_deref());
             let spec_p = Path::new(&spec_file);
-            let model = ModelEnv::load_from_path(&cfg, spec_p, eff_domain)?;
+            let model = match ModelEnv::load_from_path(&cfg, spec_p, eff_domain) {
+                Ok(m) => m,
+                Err(ModelLoadErr::Cli(e)) => return Err(e),
+                Err(ModelLoadErr::Rejected(msg)) => {
+                    emit_tv_rejected(json, &store_file, &spec_file, eff_domain, &msg);
+                    return Ok(4);
+                }
+            };
 
             // Check baseline if requested
             let baseline_bundle = if let Some(b_arg) = &baseline {
@@ -3874,12 +4291,11 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
             let mut baseline_collided = false;
             let mut baseline_rejected = false;
             let mut baseline_incomplete = false;
-            let mut baseline_undecided = false;
 
             if let Some((b_label, b_store, b_spec_opt)) = baseline_bundle {
                 let (spec_changes, ann_changes) = if let Some((old_text, old_name)) = &b_spec_opt {
                     let old_p = Path::new(old_name);
-                    if let Ok(old_model) = ModelEnv::load_from_text(
+                    match ModelEnv::load_from_text(
                         &cfg,
                         old_text,
                         None,
@@ -3887,9 +4303,12 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                         old_p,
                         eff_domain,
                     ) {
-                        compute_spec_and_annotation_changes(&old_model, &model)
-                    } else {
-                        (Vec::new(), Vec::new())
+                        Ok(old_model) => compute_spec_and_annotation_changes(&old_model, &model),
+                        Err(ModelLoadErr::Rejected(msg)) => {
+                            emit_tv_rejected(json, &store_file, &spec_file, eff_domain, &msg);
+                            return Ok(4);
+                        }
+                        Err(ModelLoadErr::Cli(_)) => (Vec::new(), Vec::new()),
                     }
                 } else {
                     (Vec::new(), Vec::new())
@@ -3905,12 +4324,14 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                         b_results.push(evaluate_entry(&cfg, &model, entry, depth, cap)?);
                     }
                     enrich_collisions_with_spec_changes(&mut b_results, &spec_changes, &ann_changes);
-                    for br in &b_results {
+                    for (be, br) in b_store.entries.iter().zip(&b_results) {
+                        if !be.is_confirmed() {
+                            continue;
+                        }
                         match br.status {
                             "COLLISION" | "STALE_REFERENCE" => baseline_collided = true,
                             "REJECTED" => baseline_rejected = true,
                             "INCOMPLETE" | "UNREACHABLE" => baseline_incomplete = true,
-                            "UNDECIDED" => baseline_undecided = true,
                             _ => {}
                         }
                     }
@@ -3952,7 +4373,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
             let eff_collided = cur_collided || (!allow_judgment_change && baseline_collided);
             let eff_rejected = cur_rejected || (!allow_judgment_change && baseline_rejected);
             let eff_incomplete = cur_incomplete || (!allow_judgment_change && baseline_incomplete);
-            let eff_undecided = undecided_count > 0 || (!allow_judgment_change && baseline_undecided);
+            let eff_undecided = undecided_count > 0;
 
             let (status, exit_code, detail) = if eff_rejected {
                 ("REJECTED", 4, "xiryu-kernel rejected a DRAT proof during judgment re-check".into())
@@ -4093,6 +4514,42 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
             }
             Ok(exit_code)
         }
+    }
+}
+
+fn emit_tv_rejected(
+    json: bool,
+    store_file: &str,
+    spec_file: &str,
+    eff_domain: Option<&str>,
+    detail: &str,
+) {
+    let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
+    if json {
+        let doc = Json::Object(vec![
+            ("schema".into(), Json::Str(REPORT_SCHEMA.into())),
+            ("mode".into(), Json::Str("check".into())),
+            ("status".into(), Json::Str("REJECTED".into())),
+            ("detail".into(), Json::Str(detail.to_string())),
+            ("scope".into(), Json::Str(SCOPE.into())),
+            ("evidence".into(), Json::Str(evidence.into())),
+            ("store".into(), Json::Str(store_file.to_string())),
+            ("spec".into(), Json::Str(spec_file.to_string())),
+            (
+                "domain".into(),
+                eff_domain.map_or(Json::Null, |d| Json::Str(d.to_string())),
+            ),
+            ("undecided_count".into(), Json::Int(0)),
+            ("contradictions".into(), Json::Array(vec![])),
+            ("checks".into(), Json::Array(vec![])),
+            ("baseline".into(), Json::Null),
+        ]);
+        println!("{}", doc.to_json_string());
+    } else {
+        println!("[xiryu] Result: REJECTED");
+        println!("[xiryu] Detail: {detail}");
+        println!("[xiryu] Scope: {SCOPE}");
+        println!("[xiryu] Evidence: {evidence}");
     }
 }
 

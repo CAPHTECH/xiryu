@@ -613,3 +613,36 @@ class DiffTest(unittest.TestCase):
         )
         err = self.compare(MODEL, MODEL, "ERROR", "--allow", dup, "--allow", dup)
         self.assertIn("duplicate allowance id", err)
+
+    def test_phase2_assumptions_use_display_names(self):
+        # Regression #63.10: assumptions.old/new must use display names, never lowered __st_/__mp_ names.
+        schema = self.write(
+            "maps_proto.toml",
+            """[domain]
+name = "maps_proto_diff"
+extends = "protocol"
+
+[features]
+maps = true
+""",
+        )
+        spec_v1 = """mode bmc
+steps 2
+type User = alice | bob
+type Doc = doc1 | doc2
+struct cfg {
+    level : int 0..3 = 0
+}
+map perm : User, Doc -> bool = false
+assume cfg.level <= 2 and not perm[bob, doc2]
+action bump: cfg.level < 2 => next.cfg.level == cfg.level + 1
+forbid false
+"""
+        doc = self.compare(spec_v1, spec_v1, "MATCH", domain=schema)
+        self.assertEqual(doc["assumptions"]["old_count"], 1)
+        self.assertEqual(doc["assumptions"]["new_count"], 1)
+        for text in doc["assumptions"]["old"] + doc["assumptions"]["new"]:
+            self.assertIn("cfg.level", text)
+            self.assertIn("perm[bob,doc2]", text.replace(" ", ""))
+            self.assertNotIn("__st_", text)
+            self.assertNotIn("__mp_", text)
