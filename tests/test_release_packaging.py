@@ -30,6 +30,7 @@ _EXE = ".exe" if sys.platform == "win32" else ""
 RELEASE_YML = REPO / ".github" / "workflows" / "release.yml"
 CI_YML = REPO / ".github" / "workflows" / "ci.yml"
 BUILD_CADICAL = REPO / "packaging" / "build_cadical.sh"
+AQUA_REGISTRY = REPO / "packaging" / "aqua" / "registry.yaml"
 HOOKS_YAML = REPO / ".pre-commit-hooks.yaml"
 
 
@@ -464,6 +465,87 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
                 self.assertTrue(crates, "no crates.io source path found; parser out of date?")
                 self.assertEqual(bad, set())
         pr.audit_rust_binaries(bins, pr.THIRD_PARTY_LICENSES.read_text(encoding="utf-8"))
+
+    def test_cargo_locks_have_zero_external_dependencies(self) -> None:
+        """THIRD_PARTY_LICENSES states xiryu's own crates have no crates.io dependencies."""
+        expected = {
+            "xiryu-kernel/Cargo.lock": {"xiryu-kernel"},
+            "xiryu-forge-rs/Cargo.lock": {
+                "xiryu-decl-ir",
+                "xiryu-decl-semantics",
+                "xiryu-decl-xry",
+                "xiryu-forge-rs",
+            },
+        }
+        for rel, want_pkgs in expected.items():
+            text = (REPO / rel).read_text(encoding="utf-8")
+            pkgs = set(re.findall(r'(?m)^name = "([^"]+)"$', text))
+            with self.subTest(lockfile=rel):
+                self.assertEqual(pkgs, want_pkgs)
+                self.assertNotIn("source = ", text)
+
+
+class AquaRegistryContractTest(unittest.TestCase):
+    """Issue #34: keep packaging/aqua/registry.yaml aligned with packaging/package_release.py."""
+
+    def test_aqua_registry_matches_release_archives(self) -> None:
+        self.assertTrue(AQUA_REGISTRY.is_file())
+        text = AQUA_REGISTRY.read_text(encoding="utf-8")
+        try:
+            import yaml  # type: ignore
+        except ImportError:
+            for needle in (
+                "repo_owner: CAPHTECH",
+                "repo_name: xiryu",
+                'version_constraint: semver(">= 0.3.3")',
+                "asset: xiryu-{{.OS}}-{{.Arch}}.{{.Format}}",
+                "asset: SHA256SUMS.txt",
+                "algorithm: sha256",
+            ):
+                self.assertIn(needle, text)
+            return
+        doc = yaml.safe_load(text)
+        self.assertIsInstance(doc, dict)
+        pkgs = doc.get("packages")
+        self.assertIsInstance(pkgs, list)
+        self.assertEqual(len(pkgs), 1)
+        pkg = pkgs[0]
+        self.assertEqual(pkg["type"], "github_release")
+        self.assertEqual(pkg["repo_owner"], "CAPHTECH")
+        self.assertEqual(pkg["repo_name"], "xiryu")
+        self.assertEqual(pkg["version_constraint"], 'semver(">= 0.3.3")')
+        self.assertEqual(pkg["checksum"], {"type": "github_release", "asset": "SHA256SUMS.txt", "algorithm": "sha256"})
+        # `cadical` is intentionally omitted from `files` so aqua does not expose it on PATH;
+        # `xiryu` locates the sibling `cadical` inside the package directory.
+        files = [f["name"] for f in pkg["files"]]
+        self.assertEqual(files, [b for b in pr.BINARIES if b != "cadical"])
+        self.assertNotIn("cadical", files)
+        # Supported environments match release.yml (no Intel macOS).
+        self.assertEqual(set(pkg["supported_envs"]), {"darwin/arm64", "linux", "windows/amd64"})
+        # Asset rendering for every supported GOOS/GOARCH matches package_release.archive_name.
+        repl = pkg.get("replacements", {})
+        fmt_override = {o["goos"]: o["format"] for o in pkg.get("overrides", []) if "goos" in o and "format" in o}
+        env_to_platform = {
+            ("linux", "amd64"): "linux-x86_64",
+            ("linux", "arm64"): "linux-aarch64",
+            ("darwin", "arm64"): "darwin-aarch64",
+            ("windows", "amd64"): "windows-x86_64",
+        }
+        self.assertEqual(set(env_to_platform.values()), set(pr.PLATFORMS))
+        for (goos, goarch), plat in env_to_platform.items():
+            os_s = repl.get(goos, goos)
+            arch_s = repl.get(goarch, goarch)
+            fmt = fmt_override.get(goos, pkg["format"])
+            rendered = (
+                pkg["asset"]
+                .replace("{{.OS}}", os_s)
+                .replace("{{.Arch}}", arch_s)
+                .replace("{{.Format}}", fmt)
+            )
+            self.assertEqual(rendered, pr.archive_name(plat), plat)
+        # Pre-v0.3.3 split archives must remain marked no_asset.
+        overrides = pkg.get("version_overrides", [])
+        self.assertTrue(any(o.get("version_constraint") == "true" and o.get("no_asset") is True for o in overrides))
 
 
 class EmbeddedRustSourceParserTest(unittest.TestCase):

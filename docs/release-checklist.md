@@ -69,6 +69,8 @@ workflow must agree. For release 0.3.5, check the following locations.
 | `.github/workflows/release.yml` | step "Verify built binaries": `= "xiryu 0.3.5"` |
 | `.github/workflows/ci.yml` | two Windows checks `-ne "xiryu 0.3.5"` |
 | `tests/test_install.py` | several `xiryu 0.3.5` expectations |
+| `tests/golden/messages.golden.json` | `xiryu --version` golden stdout (`tests/golden/regen.py --corpus messages --update --reason ...`) |
+| `action.yml` | example tag in `inputs.version.description` |
 | `packaging/aqua/registry.yaml` | `version_constraint: semver(">= 0.3.3")` marks the first single-archive release and stays at v0.3.3 |
 
 Mentions of "v0.3.2" as the last split-archive release (README, `install.sh`, `install.ps1`,
@@ -119,6 +121,25 @@ How the list was made:
   - MinGW-w64: the `_commit` of MSYS2's `mingw-w64-crt` / `mingw-w64-winpthreads` PKGBUILDs
     (as of 2026-12-12). MSYS2 updates these packages over time, so re-check the commit at
     release time.
+- Local musl static-linking re-audit (2026-12-18, Rust 1.99.1 `x86_64-unknown-linux-musl` + static
+  `cadical` 2.1.3):
+  - All four built Rust binaries (`xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`) reported
+    `static-pie linked` (`file`) with `NEEDED=[]` (`readelf -d`).
+  - `nm --demangle` on musl `xiryu` confirmed every statically linked third-party namespace is
+    covered (`addr2line`, `adler2`, `compiler_builtins`, `gimli`, `hashbrown`, `libc`, `memchr`,
+    `miniz_oxide`, `object`, `rustc_demangle`, musl `__libc_start_main`/`__stdio_write`, LLVM
+    `libunwind`), with zero unlisted crates.
+  - `packaging/package_release.py` `audit_rust_binaries` passed on all four musl binaries
+    (embedded crate versions `addr2line-0.27.1`, `gimli-0.34.0`, `hashbrown-0.17.1`,
+    `miniz_oxide-0.9.1`, `rustc-demangle-0.1.28` match `packaging/THIRD_PARTY_LICENSES`
+    verbatim); local Rust sysroot `Unicode-3.0.txt` and `GCC-exception-3.1.txt` matched verbatim.
+  - `xiryu-kernel/Cargo.lock` and `xiryu-forge-rs/Cargo.lock` carry zero external crates.io
+    dependencies (also enforced by `tests/test_release_packaging.py`).
+  - A locally packaged musl `xiryu-linux-x86_64.tar.gz` passed `package_release.py verify`,
+    `smoke --version 0.3.5`, `tests/archive_e2e.py --home .` (phases A, B and C), and offline
+    `mise 2026.10.13` `mise exec` checks (`--version`, `policy.xry` exit 0, `violation.xry`
+    exit 1, `check --domain cluster` exit 0) with clean `PATH=/usr/bin:/bin`. `mise registry`
+    confirmed `xiryu` is not yet in upstream `jdx/mise`.
 
 Re-check at release time:
 
@@ -296,7 +317,10 @@ Cleanup: `mise uninstall github:CAPHTECH/xiryu@0.3.5` and remove the scratch dir
 
 ## 4. aqua-registry and mise registry (drafts, not submitted)
 
-The published v0.3.3 archives are available for both submissions.
+The published v0.3.3–v0.3.5 archives are available for both submissions (`packaging/aqua/registry.yaml`
+keeps `version_constraint: semver(">= 0.3.3")` as the first single-archive release, validated against
+`packaging/package_release.py` by `tests/test_release_packaging.py::AquaRegistryContractTest`).
+Use the latest published tag (`v0.3.5` below) in `pkg.yaml` and verification runs.
 
 ### 4.1 Local check of the aqua definition (before submitting)
 
@@ -310,7 +334,7 @@ registries:
     type: local
     path: /path/to/xiryu/packaging/aqua/registry.yaml
 packages:
-  - name: CAPHTECH/xiryu@v0.3.3
+  - name: CAPHTECH/xiryu@v0.3.5
     registry: local
 EOF
 aqua i
@@ -335,7 +359,7 @@ Files:
 
   ```yaml
   packages:
-    - name: CAPHTECH/xiryu@v0.3.3
+    - name: CAPHTECH/xiryu@v0.3.5
   ```
 
 Title: `feat(CAPHTECH/xiryu): add CAPHTECH/xiryu`
@@ -383,11 +407,11 @@ Adds `xiryu` (https://github.com/CAPHTECH/xiryu), a formal-verification CLI.
 Primary backend is the aqua package `CAPHTECH/xiryu` (aquaproj/aqua-registry#<PR>); the GitHub
 backend works with the same per-platform release archives.
 
-Checked: `mise use xiryu@0.3.3 && xiryu --version` on <OS list>.
+Checked: `mise use xiryu@0.3.5 && xiryu --version` on <OS list>.
 ```
 
 After both are merged: check `mise use xiryu` with the procedure in §3, replacing
-`github:CAPHTECH/xiryu@0.3.3` with `xiryu@0.3.3`. Then the README can drop "short name needs
+`github:CAPHTECH/xiryu@0.3.5` with `xiryu@0.3.5`. Then the README can drop "short name needs
 the registry entry".
 
 ## 5. Apple code signing and notarization (macOS archives)
@@ -465,13 +489,20 @@ Then update the README's "macOS Gatekeeper" section (owner).
 
 ## 6. Release status and remaining owner steps
 
-- [ ] Re-check the items in §1.2 (Rust toolchain version vs. the listed crate texts, the
-      MSYS2 mingw-w64 commit, winpthreads).
-- [x] Publish `v0.3.3` and verify the four archives and checksums (§2).
-- [x] Check the GitHub backend of mise on all four hosted platforms (§3).
-- [x] Publish `v0.3.4`, verify the four archives and checksums (§2) and repeat the mise check (§3).
-- [x] Publish `v0.3.5` (forge protocol 9), verify the four archives and checksums (§2) and repeat the mise check (§3).
-- [ ] Complete the remaining manual checks in §2, including a browser download on macOS and a clean Windows installation.
-- [ ] Local aqua check, then the aqua-registry PR, then the mise registry PR (§4).
-- [ ] Apple Developer ID certificate + API key, secrets (§5.1), the `release.yml` steps (§5.2),
-      verification (§5.3).
+### Completed locally and in CI
+
+- [x] Publish `v0.3.3`, `v0.3.4`, and `v0.3.5` (forge protocol 9), verify all four archives and checksums (§2), and verify `mise use github:CAPHTECH/xiryu` on all four hosted platforms (§3).
+- [x] Audit `x86_64-unknown-linux-musl` static-pie linkage (`NEEDED=[]`, `nm` symbol check), zero external `Cargo.lock` dependencies, `packaging/THIRD_PARTY_LICENSES` completeness, `packaging/aqua/registry.yaml` contract (`AquaRegistryContractTest`), `.pre-commit-hooks.yaml`, local musl archive `package`/`verify`/`smoke`/`archive_e2e.py`, and offline `mise exec` (§1.2).
+
+### Remaining external-only owner actions (require external machines, credentials, or upstream PRs)
+
+- [ ] **Release-time license / toolchain re-check (§1.2)**: whenever `dtolnay/rust-toolchain@stable` moves past Rust 1.100.1 or MSYS2 updates `mingw-w64-crt` / `mingw-w64-winpthreads`, compare crate versions and license texts, confirm whether `cadical.exe` links `winpthreads`, and have the MIT license selection reviewed if legal review is required.
+- [ ] **Real-machine manual checks (§2)**:
+  - Apple Silicon Mac: download `xiryu-darwin-aarch64.tar.gz` via a browser (quarantined) and verify the README's `xattr -dr com.apple.quarantine …` workaround plus `otool -L` / `lipo -archs`.
+  - Clean Windows VM / Windows Sandbox (with `VCRUNTIME140.dll` and no MSYS2): verify `xiryu.exe` and `cadical.exe` startup and `install.ps1 -Prebuilt -Ref v0.3.5`.
+  - Linux x86_64 / aarch64 physical machine: optional non-CI `mise use github:CAPHTECH/xiryu@0.3.5` check.
+- [ ] **Upstream registry submissions (§4)**:
+  1. Run local `aqua i` check (§4.1) on a machine with `aqua` + network access.
+  2. Submit `pkgs/CAPHTECH/xiryu/{registry.yaml,pkg.yaml}` PR to `aquaproj/aqua-registry` and run `cmdx t CAPHTECH/xiryu` (§4.2).
+  3. After `aqua-registry` merges, submit `[tools.xiryu]` PR to `jdx/mise` registry, verify `mise use xiryu@0.3.5`, and drop the README "short name needs the registry entry" note (§4.3).
+- [ ] **Apple Developer code signing and notarization (§5)**: obtain Developer ID Application certificate + App Store Connect API key, configure the 6 protected-environment secrets (§5.1), add the macOS signing/notarization step to `.github/workflows/release.yml` (§5.2), verify `codesign -dv` / `spctl --assess` on a quarantined download (§5.3), and update the README's "macOS Gatekeeper" section.
