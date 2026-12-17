@@ -442,6 +442,9 @@ fn check_decl_specs(
         }
         let payload = Json::Object(pvec);
         let (ok, resp) = handle_decl_check(cfg, &payload);
+        if crate::solver::is_interrupted() {
+            return ExitCode::from(130);
+        }
         if !ok {
             let ekind = resp
                 .get("error_kind")
@@ -738,6 +741,9 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             .as_ref()
             .map_err(Clone::clone)
             .and_then(|_| run_single_xry_check(&source, auto_steps));
+        if crate::solver::is_interrupted() {
+            return ExitCode::from(130);
+        }
         if output.enabled() {
             let (rec, warning) = check_json::record(
                 &label,

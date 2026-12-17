@@ -14,6 +14,64 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::cnf::CompiledCnf;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the native CLI received SIGINT and should unwind, drop `TempDirGuard`s, and exit by SIGINT (Issue #113).
+pub fn is_interrupted() -> bool {
+    INTERRUPTED.load(Ordering::Acquire)
+}
+
+/// Install an async-signal-safe SIGINT handler on Unix so native commands unwind `TempDirGuard`s
+/// and kill solver children cleanly instead of leaving `xiryu-rs-*` directories behind (Issue #113).
+/// Preserves an inherited `SIG_IGN` disposition (e.g. background jobs).
+#[cfg(unix)]
+pub fn install_sigint_handler() {
+    const SIGINT: i32 = 2;
+    const SIG_IGN: usize = 1;
+    const SIG_ERR: usize = usize::MAX;
+    extern "C" {
+        fn signal(signum: i32, handler: usize) -> usize;
+    }
+    extern "C" fn on_sigint(_sig: i32) {
+        INTERRUPTED.store(true, Ordering::Release);
+    }
+    let old = unsafe { signal(SIGINT, on_sigint as extern "C" fn(i32) as usize) };
+    if old == SIG_IGN || old == SIG_ERR {
+        if old == SIG_IGN {
+            unsafe {
+                signal(SIGINT, SIG_IGN);
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn install_sigint_handler() {}
+
+/// If SIGINT arrived while running a native command, print the single ERROR line after all
+/// `TempDirGuard`s have dropped and terminate by SIGINT so shells see 130 (matching `delegate.py`).
+#[cfg(unix)]
+pub fn exit_if_interrupted() {
+    if !INTERRUPTED.load(Ordering::Acquire) {
+        return;
+    }
+    const SIGINT: i32 = 2;
+    const SIG_DFL: usize = 0;
+    extern "C" {
+        fn signal(signum: i32, handler: usize) -> usize;
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    let _ = std::io::stdout().flush();
+    let _ = writeln!(std::io::stderr().lock(), "[xiryu] ERROR: terminated by signal {SIGINT}");
+    let _ = std::io::stderr().flush();
+    unsafe {
+        signal(SIGINT, SIG_DFL);
+        kill(std::process::id() as i32, SIGINT);
+    }
+}
+
+#[cfg(not(unix))]
+pub fn exit_if_interrupted() {}
 
 /// Child wait: poll every `FAST_POLL_INTERVAL` during the first `FAST_POLL_WINDOW`, then back off
 /// from 0.2 ms to the 5 ms cancellation interval.
@@ -32,9 +90,11 @@ pub struct SolverConfig {
 
 impl SolverConfig {
     pub fn is_cancelled(&self) -> bool {
-        self.cancel
-            .as_ref()
-            .is_some_and(|c| c.load(Ordering::Acquire))
+        is_interrupted()
+            || self
+                .cancel
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::Acquire))
             || self
                 .parent_cancel
                 .as_ref()
@@ -74,6 +134,9 @@ struct TempDirGuard(PathBuf);
 
 impl TempDirGuard {
     fn new() -> Result<Self, SolveError> {
+        if is_interrupted() {
+            return Err(SolveError::Tool("verification cancelled".to_string()));
+        }
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
         let nanos = SystemTime::now()
@@ -192,10 +255,13 @@ fn stale_kernel_path(path: &Path) -> PathBuf {
 
 /// `cmd.output()` with stdin closed, through [`TrackedChild`] (so a cap exit kills the probe too).
 fn probe_output(tool_name: &str, cmd: &mut Command) -> Result<std::process::Output, String> {
+    if is_interrupted() {
+        return Err("verification cancelled".to_string());
+    }
     let child = TrackedChild::spawn(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))
         .map_err(|e| e.to_string())?;
     let (status, stdout, stderr) =
-        wait_child_cancellable_pred(tool_name, child, None, || false).map_err(|e| e.message().to_string())?;
+        wait_child_cancellable_pred(tool_name, child, None, is_interrupted).map_err(|e| e.message().to_string())?;
     Ok(std::process::Output { status, stdout, stderr })
 }
 
@@ -237,7 +303,7 @@ pub fn run_tt_proof_text(
     skip_protocol_check: bool,
     cancel: Option<&AtomicBool>,
 ) -> Result<(String, String), TtRunErr> {
-    let cancelled = || cancel.is_some_and(|c| c.load(Ordering::Acquire));
+    let cancelled = || is_interrupted() || cancel.is_some_and(|c| c.load(Ordering::Acquire));
     if cancelled() {
         return Err(TtRunErr::Tool("verification cancelled".to_string()));
     }
@@ -253,6 +319,9 @@ pub fn run_tt_proof_text(
     }
 
     let tmp = TempDirGuard::new().map_err(|e| TtRunErr::Tool(e.message().to_string()))?;
+    if cancelled() {
+        return Err(TtRunErr::Tool("verification cancelled".to_string()));
+    }
     let snap = tmp.path().join("proof.xrytt");
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -553,6 +622,9 @@ pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<S
     }
     let data = compiled.to_dimacs_bytes();
     let tmp = TempDirGuard::new()?;
+    if cfg.is_cancelled() {
+        return Err(SolveError::Tool("verification cancelled".to_string()));
+    }
     let cnf_path = tmp.path().join("problem.cnf");
     let drat_path = tmp.path().join("proof.drat");
     fs::write(&cnf_path, &data).map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;

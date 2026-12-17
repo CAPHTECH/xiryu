@@ -52,7 +52,9 @@ impl CliErr {
         }
     }
     pub fn print_and_exit(&self) -> ExitCode {
-        eprintln!("{}", self.line());
+        if !crate::solver::is_interrupted() {
+            eprintln!("{}", self.line());
+        }
         ExitCode::from(2)
     }
 }
@@ -1078,6 +1080,10 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
         });
     if needs_hashseed && env::var_os("PYTHONHASHSEED").is_none() {
         cmd.env("PYTHONHASHSEED", "0");
+    }
+
+    if crate::solver::is_interrupted() {
+        return ExitCode::from(130);
     }
 
     match run_forwarding_signals(&mut cmd) {

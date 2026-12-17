@@ -603,8 +603,8 @@ pub struct PyInt {
 }
 
 impl PyInt {
-    /// `-?\d+` at the start of `s` (Python `re`, Unicode decimal digits): the value and the rest.
-    fn take(s: &str) -> Option<(PyInt, &str)> {
+    /// `-?\d+` at the start of `s` (Python `re`, Unicode decimal digits): the value, raw digit count, and the rest.
+    fn take_with_digits(s: &str) -> Option<(PyInt, usize, &str)> {
         let (neg, body) = match s.strip_prefix('-') {
             Some(b) => (true, b),
             None => (false, s),
@@ -620,11 +620,28 @@ impl PyInt {
                 }
             }
         }
-        if digits.is_empty() {
+        let raw_digits = digits.len();
+        if raw_digits == 0 {
             return None;
         }
         let digits = digits.trim_start_matches('0').to_owned();
-        Some((PyInt { neg: neg && !digits.is_empty(), digits }, &body[end..]))
+        Some((PyInt { neg: neg && !digits.is_empty(), digits }, raw_digits, &body[end..]))
+    }
+
+    /// `-?\d+` at the start of `s` (Python `re`, Unicode decimal digits): the value and the rest.
+    fn take(s: &str) -> Option<(PyInt, &str)> {
+        Self::take_with_digits(s).map(|(v, _, rest)| (v, rest))
+    }
+
+    /// Normalized base-10 spelling (no leading zeros; `"0"` for zero).
+    pub fn to_decimal_string(&self) -> String {
+        if self.digits.is_empty() {
+            "0".to_owned()
+        } else if self.neg {
+            format!("-{}", self.digits)
+        } else {
+            self.digits.clone()
+        }
     }
 
     pub fn to_i64(&self) -> Option<i64> {
@@ -702,8 +719,8 @@ pub fn py_int_fullmatch(s: &str) -> Option<PyInt> {
 }
 
 /// `bmc_compiler._INT_DECL_RE.fullmatch(s)` (`([A-Za-z_][A-Za-z0-9_]*)\s+(-?\d+)\.\.(-?\d+)`, with
-/// Python's Unicode `\s` and `\d`): the name and both endpoints.
-pub fn int_decl_parts(s: &str) -> Option<(&str, PyInt, PyInt)> {
+/// Python's Unicode `\s` and `\d`): the name, both endpoints, and each endpoint's raw digit count.
+pub fn int_decl_parts_with_digits(s: &str) -> Option<(&str, PyInt, PyInt, usize, usize)> {
     let name_end = s
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .unwrap_or(s.len());
@@ -716,9 +733,15 @@ pub fn int_decl_parts(s: &str) -> Option<(&str, PyInt, PyInt)> {
     if after.len() == rest.len() {
         return None;
     }
-    let (lo, rest) = PyInt::take(after)?;
-    let (hi, rest) = PyInt::take(rest.strip_prefix("..")?)?;
-    rest.is_empty().then_some((name, lo, hi))
+    let (lo, lo_digits, rest) = PyInt::take_with_digits(after)?;
+    let (hi, hi_digits, rest) = PyInt::take_with_digits(rest.strip_prefix("..")?)?;
+    rest.is_empty().then_some((name, lo, hi, lo_digits, hi_digits))
+}
+
+/// `bmc_compiler._INT_DECL_RE.fullmatch(s)` (`([A-Za-z_][A-Za-z0-9_]*)\s+(-?\d+)\.\.(-?\d+)`, with
+/// Python's Unicode `\s` and `\d`): the name and both endpoints.
+pub fn int_decl_parts(s: &str) -> Option<(&str, PyInt, PyInt)> {
+    int_decl_parts_with_digits(s).map(|(name, lo, hi, _, _)| (name, lo, hi))
 }
 
 /// Python `OSError.strerror` (or `str(e)` without one): the message of an OS error without the
@@ -836,6 +859,11 @@ mod tests {
         let (_, lo, hi) = n("c -9223372036854775808..9223372036854775807");
         assert_eq!((lo.to_i64(), hi.to_i64()), (Some(i64::MIN), Some(i64::MAX)));
         assert_eq!(PyInt::width(&lo, &hi), Some(1u128 << 64));
+        assert_eq!(lo.to_decimal_string(), "-9223372036854775808");
+        assert_eq!(hi.to_decimal_string(), "9223372036854775807");
+        let zeros = format!("c 0..{}", "0".repeat(4301));
+        let (nm, zlo, zhi, zlo_d, zhi_d) = int_decl_parts_with_digits(&zeros).unwrap();
+        assert_eq!((nm, zlo.to_decimal_string().as_str(), zhi.to_decimal_string().as_str(), zlo_d, zhi_d), ("c", "0", "0", 1, 4301));
     }
 
     #[test]

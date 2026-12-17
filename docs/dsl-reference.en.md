@@ -31,10 +31,9 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin`. Th
   error (`v == <expr of one other variable>` and `!=` use a direct encoding without that cap). There is no wrap-around: a
   comparison whose arithmetic leaves the declared range of the variable it constrains is simply false, so
   `next.c == c + 1` with `c == hi` makes that step impossible (in `ltl` a run that cannot step further is a deadlock,
-  never a counterexample). In the native binary (`check`, `prove`, `refine`, `structure` and, since Issue #137 P4b,
-  `trace check`) both bounds must fit in signed 64 bits; a wider bound is the spec error `` `int` needs the form
-  `int <name> lo..hi` with lo <= hi `` (xiryu-forge/delegate.py accepted them, so `int x 9223372036854775808..9223372036854775809`
-  was checked there). Any direct comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between a bare `int` variable (`n` or `next.n`, including parenthesized forms such as `(n) < 5` or `(-1) == n`) and an out-of-range integer constant literal (including negative constants like `-1`) raises `SPEC ERROR` **symmetrically** whether the variable is on the LHS or RHS, whereas multi-term arithmetic (`n + 1 == 5`, `n == 4 + 1`, `n + m < 0`) and two-variable comparisons (`n == m`, `n < m`) remain valid (evaluating to false when outside the declared range).
+  never a counterexample). Both bounds must have at most 4300 decimal digits (including leading zeros) and fit in signed
+  64 bits (`-9223372036854775808..9223372036854775807`); an endpoint exceeding 4300 digits or falling outside signed
+  64 bits is a `SPEC ERROR` across both the native binary and `xiryu-forge/delegate.py`. Any direct comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between a bare `int` variable (`n` or `next.n`, including parenthesized forms such as `(n) < 5` or `(-1) == n`) and an out-of-range integer constant literal (including negative constants like `-1`) raises `SPEC ERROR` **symmetrically** whether the variable is on the LHS or RHS, whereas multi-term arithmetic (`n + 1 == 5`, `n == 4 + 1`, `n + m < 0`) and two-variable comparisons (`n == m`, `n < m`) remain valid (evaluating to false when outside the declared range).
 * `map <name> : <keys> -> <values> [= <default>]` / `set <name> : <keys> [= {k1, k2}]` — A finite map (a set is a
   map to `bool`), expanded into one ordinary variable (cell) per key. Keys are a signed range `lo..hi` (both ends
   within signed 64 bits, 1..1024 keys; a reversed range is a spec error) or labels `a | b | c`; values are `bool`,

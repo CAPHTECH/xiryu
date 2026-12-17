@@ -413,8 +413,8 @@ atexit.register(_cleanup_active_children)
 
 
 def _mkdtemp_tracked(prefix: str) -> str:
-    """mkdtemp + register in `_ACTIVE_TEMP_DIRS` with no termination window in between."""
-    with _termination_blocked():
+    """mkdtemp + register in `_ACTIVE_TEMP_DIRS` with no SIGINT/SIGTERM/SIGHUP window in between."""
+    with runner._signals_blocked():
         d = tempfile.mkdtemp(prefix=prefix)
         _ACTIVE_TEMP_DIRS.add(d)
     return d
@@ -426,8 +426,9 @@ def _tracked_tempdir(prefix: str):
     try:
         yield d
     finally:
-        _ACTIVE_TEMP_DIRS.discard(d)
-        _rmtree_force(d)
+        with runner._signals_blocked():
+            _ACTIVE_TEMP_DIRS.discard(d)
+            _rmtree_force(d)
 
 
 def _descendants() -> list[int]:

@@ -23,7 +23,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from collections.abc import Collection, Sequence
@@ -570,7 +569,7 @@ def _invoke_forge(
 
     pid = os.getpid()
     try:
-        py_tempdir = tempfile.gettempdir()
+        py_tempdir = runner._gettempdir_atomic()
     except OSError as e:  # no usable temporary directory: an ERROR (exit 2), not a traceback
         raise ToolError(f"temporary file error: no usable temporary directory ({e.strerror or e})") from e
     env_tmpdir = (
