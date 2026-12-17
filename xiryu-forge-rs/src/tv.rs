@@ -14,7 +14,7 @@ use crate::cnf::{
     AstNodes, BoolAst, CompiledCnf, CnfEmitter, Decl, DeclKind, EmitterEnv, Mode, Spec, Val,
     MAX_AST_EXPANDED_BYTES,
 };
-use crate::json::Json;
+use crate::json::{Json, MAX_AST_DEPTH};
 
 /// `sorted(map(str, values))[:12]` as Python prints it (`domain_tv` messages).
 fn py_sorted_values(values: &[Val]) -> String {
@@ -94,6 +94,38 @@ impl BExpr {
         bound: usize,
         depth: usize,
     ) -> Result<Self, String> {
+        Self::from_json_cached(j, var_by_name, vars, trans_names, tab, bound, depth, None).map(|(e, _)| e)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn from_json_cached<'a>(
+        j: &'a Json,
+        var_by_name: &HashMap<String, usize>,
+        vars: &[BVar],
+        trans_names: Option<&[String]>,
+        tab: Option<&AstNodes<'a>>,
+        bound: usize,
+        depth: usize,
+        mut cache: Option<&mut [Option<(BExpr, usize, usize)>]>,
+    ) -> Result<(Self, usize), String> {
+        let cache_idx = if let (Some(t), Json::Int(i)) = (tab, j) {
+            let idx = usize::try_from(*i)
+                .ok()
+                .filter(|&x| x < bound)
+                .ok_or_else(|| format!("BExpr node reference {i} out of range (must be in 0..{bound})"))?;
+            if let Some(Some((expr, cost, rel_depth))) = cache.as_deref().and_then(|c| c.get(idx)) {
+                if depth + *rel_depth > MAX_AST_DEPTH {
+                    return Err(format!(
+                        "BExpr nesting too deep: its inline JSON form exceeds the nesting depth {MAX_AST_DEPTH}"
+                    ));
+                }
+                t.charge("BExpr", *cost)?;
+                return Ok((expr.clone(), *rel_depth));
+            }
+            Some((idx, t.remaining()))
+        } else {
+            None
+        };
         let (j, bound) = resolve_ast_node("BExpr", j, tab, bound, depth, std::mem::size_of::<BExpr>())?;
         let arr = j
             .as_array()
@@ -102,12 +134,15 @@ impl BExpr {
             .first()
             .and_then(Json::as_str)
             .ok_or_else(|| "BExpr missing tag".to_string())?;
-        match tag {
-            "const" => Ok(BExpr::Const(
-                arr.get(1)
-                    .and_then(Json::as_bool)
-                    .ok_or_else(|| "invalid BExpr const".to_string())?,
-            )),
+        let (node, rel_depth) = match tag {
+            "const" => (
+                BExpr::Const(
+                    arr.get(1)
+                        .and_then(Json::as_bool)
+                        .ok_or_else(|| "invalid BExpr const".to_string())?,
+                ),
+                1usize,
+            ),
             "cur" | "next" => {
                 let vname = arr
                     .get(1)
@@ -123,11 +158,12 @@ impl BExpr {
                     .iter()
                     .position(|x| x == &val)
                     .ok_or_else(|| format!("invalid value {val:?} for var {vname:?}"))?;
-                if tag == "cur" {
-                    Ok(BExpr::Cur(vi, val_i))
+                let e = if tag == "cur" {
+                    BExpr::Cur(vi, val_i)
                 } else {
-                    Ok(BExpr::Next(vi, val_i))
-                }
+                    BExpr::Next(vi, val_i)
+                };
+                (e, 1)
             }
             "action" => {
                 let aname = arr
@@ -139,34 +175,56 @@ impl BExpr {
                     .iter()
                     .position(|n| n == aname)
                     .ok_or_else(|| format!("unknown semantics transition {aname:?}"))?;
-                Ok(BExpr::Action(ai))
+                (BExpr::Action(ai), 1)
             }
-            "not" => Ok(BExpr::Not(Box::new(BExpr::from_json_in(
-                arr.get(1).ok_or_else(|| "BExpr not missing sub".to_string())?,
-                var_by_name,
-                vars,
-                trans_names,
-                tab,
-                bound,
-                depth + 1,
-            )?))),
+            "not" => {
+                let (e, d) = BExpr::from_json_cached(
+                    arr.get(1).ok_or_else(|| "BExpr not missing sub".to_string())?,
+                    var_by_name,
+                    vars,
+                    trans_names,
+                    tab,
+                    bound,
+                    depth + 1,
+                    cache.as_deref_mut(),
+                )?;
+                (BExpr::Not(Box::new(e)), d + 1)
+            }
             "and" | "or" => {
                 let items_j = arr
                     .get(1)
                     .and_then(Json::as_array)
                     .ok_or_else(|| "BExpr logical missing args".to_string())?;
                 let mut items = Vec::with_capacity(items_j.len());
+                let mut max_d = 1usize;
                 for item in items_j {
-                    items.push(BExpr::from_json_in(item, var_by_name, vars, trans_names, tab, bound, depth + 2)?);
+                    let (e, d) = BExpr::from_json_cached(
+                        item,
+                        var_by_name,
+                        vars,
+                        trans_names,
+                        tab,
+                        bound,
+                        depth + 2,
+                        cache.as_deref_mut(),
+                    )?;
+                    max_d = max_d.max(d + 2);
+                    items.push(e);
                 }
-                if tag == "and" {
-                    Ok(BExpr::And(items))
+                let e = if tag == "and" {
+                    BExpr::And(items)
                 } else {
-                    Ok(BExpr::Or(items))
-                }
+                    BExpr::Or(items)
+                };
+                (e, max_d)
             }
-            other => Err(format!("unknown BExpr op {other:?}")),
+            other => return Err(format!("unknown BExpr op {other:?}")),
+        };
+        if let (Some((idx, before)), Some(t), Some(c)) = (cache_idx, tab, cache) {
+            let cost = before.saturating_sub(t.remaining());
+            c[idx] = Some((node.clone(), cost, rel_depth));
         }
+        Ok((node, rel_depth))
     }
 }
 
@@ -198,11 +256,7 @@ impl BSemantics {
         let tab_owned = AstNodes::from_owner(j, "sem", budget_bytes)?;
         let tab = tab_owned.as_ref();
         let bound = tab.map_or(0, AstNodes::len);
-        // `at`: JSON nesting of the AST root relative to this object (`init`: 1, list items: 2,
-        // `transitions[i].rel` and pair elements: 3).
-        let dec = |x: &Json, vbn: &HashMap<String, usize>, vs: &[BVar], tn: &[String], at: usize| {
-            BExpr::from_json_in(x, vbn, vs, Some(tn), tab, bound, depth + at)
-        };
+        let mut bexpr_cache = tab.map(|t| vec![None; t.len()]);
 
         let raw_vars = j
             .get("vars")
@@ -263,7 +317,17 @@ impl BSemantics {
             let rel_j = rt
                 .get("rel")
                 .ok_or_else(|| "sem.transition missing rel".to_string())?;
-            let rel = dec(rel_j, &var_by_name, &vars, &trans_names, 3)?;
+            let rel = BExpr::from_json_cached(
+                rel_j,
+                &var_by_name,
+                &vars,
+                Some(&trans_names),
+                tab,
+                bound,
+                depth + 3,
+                bexpr_cache.as_deref_mut(),
+            )?
+            .0;
             transitions.push(BTransition {
                 name: trans_names[i].clone(),
                 label,
@@ -271,13 +335,32 @@ impl BSemantics {
             });
         }
 
-        let parse_b = |key: &str| -> Result<BExpr, String> {
-            let node = j
-                .get(key)
-                .ok_or_else(|| format!("missing sem.{key}"))?;
-            dec(node, &var_by_name, &vars, &trans_names, 1)
+        let mut dec = |x: &Json, at: usize| -> Result<BExpr, String> {
+            BExpr::from_json_cached(
+                x,
+                &var_by_name,
+                &vars,
+                Some(&trans_names),
+                tab,
+                bound,
+                depth + at,
+                bexpr_cache.as_deref_mut(),
+            )
+            .map(|(e, _)| e)
         };
-        let parse_list = |key: &str| -> Result<Vec<BExpr>, String> {
+        let init = dec(
+            j.get("init").ok_or_else(|| "missing sem.init".to_string())?,
+            1,
+        )?;
+        let assume = dec(
+            j.get("assume").ok_or_else(|| "missing sem.assume".to_string())?,
+            1,
+        )?;
+        let bad = dec(
+            j.get("bad").ok_or_else(|| "missing sem.bad".to_string())?,
+            1,
+        )?;
+        let mut parse_list = |key: &str| -> Result<Vec<BExpr>, String> {
             let arr = j
                 .get(key)
                 .and_then(Json::as_array)
@@ -286,11 +369,14 @@ impl BSemantics {
             // Exactly the charged reservation (`collect` into a `Result` may grow past it).
             let mut out = Vec::with_capacity(arr.len());
             for x in arr {
-                out.push(dec(x, &var_by_name, &vars, &trans_names, 2)?);
+                out.push(dec(x, 2)?);
             }
             Ok(out)
         };
-        let parse_pairs = |key: &str| -> Result<Vec<(BExpr, BExpr)>, String> {
+        let eventuallies = parse_list("eventuallies")?;
+        let justices = parse_list("justices")?;
+        drop(parse_list);
+        let mut parse_pairs = |key: &str| -> Result<Vec<(BExpr, BExpr)>, String> {
             let arr = j
                 .get(key)
                 .and_then(Json::as_array)
@@ -304,20 +390,11 @@ impl BSemantics {
                 if pair.len() != 2 {
                     return Err(format!("sem.{key} pair length != 2"));
                 }
-                out.push((
-                    dec(&pair[0], &var_by_name, &vars, &trans_names, 3)?,
-                    dec(&pair[1], &var_by_name, &vars, &trans_names, 3)?,
-                ));
+                out.push((dec(&pair[0], 3)?, dec(&pair[1], 3)?));
             }
             Ok(out)
         };
-
-        let init = parse_b("init")?;
-        let assume = parse_b("assume")?;
-        let bad = parse_b("bad")?;
-        let eventuallies = parse_list("eventuallies")?;
         let always_eventuallies = parse_pairs("always_eventuallies")?;
-        let justices = parse_list("justices")?;
         let compassions = parse_pairs("compassions")?;
 
         Ok(BSemantics {
@@ -465,13 +542,60 @@ impl EmitterEnv for SideAEnv {
     }
 }
 
-struct TvJob {
+enum SideAExpr<'a> {
+    Owned(BoolAst),
+    Ref(&'a BoolAst),
+    ActionTrans(&'a [BoolAst], &'a BoolAst, &'a BoolAst),
+}
+
+struct TvJob<'a> {
     name: String,
     a_desc: String,
     layers: usize,
-    a_ast: BoolAst,
-    b_expr: BExpr,
+    a_ast: SideAExpr<'a>,
+    b_expr: &'a BExpr,
     include_actions: bool,
+}
+
+static BEXPR_FALSE: BExpr = BExpr::Const(false);
+
+fn collect_and_refs<'a>(x: &'a BoolAst, out: &mut Vec<&'a BoolAst>) -> bool {
+    match x {
+        BoolAst::Const(false) => false,
+        BoolAst::Const(true) => true,
+        BoolAst::And(sub) => {
+            for s in sub {
+                out.push(s);
+            }
+            true
+        }
+        other => {
+            out.push(other);
+            true
+        }
+    }
+}
+
+fn build_one_hot_clauses(decls: &[Decl], layers: usize, width: usize) -> Vec<Vec<i32>> {
+    let mut clauses: Vec<Vec<i32>> = Vec::new();
+    for t in 0..layers {
+        let layer_base = (t * width) as i32;
+        for d in decls {
+            if d.kind == DeclKind::Bool {
+                continue;
+            }
+            let ids: Vec<i32> = d.atom_slots.iter().map(|&s| layer_base + s as i32 + 1).collect();
+            let n = ids.len();
+            clauses.reserve(1 + n * n.saturating_sub(1) / 2);
+            clauses.push(ids.clone());
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    clauses.push(vec![-ids[i], -ids[j]]);
+                }
+            }
+        }
+    }
+    clauses
 }
 
 pub struct ObligationRecord {
@@ -611,6 +735,7 @@ fn format_state_msg(vars: &[BVar], vals: &[Val], base: Option<&[Val]>) -> String
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_one_obligation(
     cfg: &SolverConfig,
     spec: &Spec,
@@ -618,9 +743,10 @@ fn run_one_obligation(
     var_to_decl_slots: &[Vec<i32>],
     bvar_to_decl_idx: &[usize],
     trans_to_act_idx: &[usize],
-    job: &TvJob,
+    base_clauses_1: &[Vec<i32>],
+    base_clauses_2: &[Vec<i32>],
+    job: &TvJob<'_>,
 ) -> Result<(ObligationRecord, Option<TvOutcomeKind>), SolveError> {
-    let mut ext_decls = spec.decls.clone();
     let use_actions = job.include_actions && !spec.actions.is_empty();
     let act_slot_base = if use_actions { Some(spec.num_atoms) } else { None };
     let width = if use_actions {
@@ -629,31 +755,23 @@ fn run_one_obligation(
         spec.num_atoms
     };
 
-    if use_actions {
+    let mut ext_decls_owned: Option<Vec<Decl>> = None;
+    let clauses = if use_actions {
+        let mut ext_decls = spec.decls.clone();
         ext_decls.push(Decl {
             name: "__tv_action".to_string(),
             kind: DeclKind::Enum,
             values: spec.actions.iter().map(|a| Val::Enum(a.name.clone())).collect(),
             atom_slots: (0..spec.actions.len()).map(|i| spec.num_atoms + i).collect(),
         });
-    }
-
-    let mut clauses: Vec<Vec<i32>> = Vec::new();
-    for t in 0..job.layers {
-        let layer_base = (t * width) as i32;
-        for d in &ext_decls {
-            if d.kind == DeclKind::Bool {
-                continue;
-            }
-            let ids: Vec<i32> = d.atom_slots.iter().map(|&s| layer_base + s as i32 + 1).collect();
-            clauses.push(ids.clone());
-            for i in 0..ids.len() {
-                for j in (i + 1)..ids.len() {
-                    clauses.push(vec![-ids[i], -ids[j]]);
-                }
-            }
-        }
-    }
+        let c = build_one_hot_clauses(&ext_decls, job.layers, width);
+        ext_decls_owned = Some(ext_decls);
+        c
+    } else if job.layers == 1 {
+        base_clauses_1.to_vec()
+    } else {
+        base_clauses_2.to_vec()
+    };
 
     let side_a_env = SideAEnv {
         width,
@@ -661,9 +779,33 @@ fn run_one_obligation(
     };
     let mut emitter = CnfEmitter::new((job.layers * width + 1) as i32, &side_a_env);
     emitter.clauses = clauses;
-    let z_a = emitter
-        .tseitin_bool(&job.a_ast, 0)
-        .map_err(SolveError::Tool)?;
+    let z_a = match &job.a_ast {
+        SideAExpr::Owned(ast) => emitter.tseitin_bool(ast, 0),
+        SideAExpr::Ref(ast) => emitter.tseitin_bool(ast, 0),
+        SideAExpr::ActionTrans(trans, guard, effect) => {
+            let mut parts: Vec<&BoolAst> = Vec::with_capacity(trans.len() + 2);
+            let mut ok = true;
+            for tr in *trans {
+                if !collect_and_refs(tr, &mut parts) {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                ok = collect_and_refs(guard, &mut parts) && collect_and_refs(effect, &mut parts);
+            }
+            if !ok {
+                emitter.tseitin_bool(&BoolAst::Const(false), 0)
+            } else {
+                match parts.len() {
+                    0 => emitter.tseitin_bool(&BoolAst::Const(true), 0),
+                    1 => emitter.tseitin_bool(parts[0], 0),
+                    _ => emitter.tseitin_and_refs(&parts, 0),
+                }
+            }
+        }
+    }
+    .map_err(SolveError::Tool)?;
 
     let mut trans_slot_ids: Vec<usize> = Vec::new();
     if let Some(base) = act_slot_base {
@@ -679,7 +821,7 @@ fn run_one_obligation(
         if use_actions { Some(spec.num_atoms) } else { None },
         emitter.clauses,
     );
-    let z_b = encode_bexpr(&mut benc, &job.b_expr, &trans_slot_ids).map_err(SolveError::Tool)?;
+    let z_b = encode_bexpr(&mut benc, job.b_expr, &trans_slot_ids).map_err(SolveError::Tool)?;
     benc.clauses.push(vec![z_a, z_b]);
     benc.clauses.push(vec![-z_a, -z_b]);
 
@@ -735,9 +877,9 @@ fn run_one_obligation(
             } else {
                 None
             };
-            let chosen_action: Option<&str> = if use_actions {
+            let chosen_action: Option<&str> = if let Some(ref ext_decls) = ext_decls_owned {
                 let act_vals = compiled
-                    .decode_state(&ext_decls, &assign, 0)
+                    .decode_state(ext_decls, &assign, 0)
                     .map_err(SolveError::Solver)?;
                 match act_vals.last() {
                     Some(Val::Enum(s)) => spec
@@ -751,8 +893,29 @@ fn run_one_obligation(
                 None
             };
 
-            let val_a = eval_ast(&job.a_ast, &s_atoms, s2_atoms_vec.as_deref(), chosen_action)
-                .map_err(SolveError::Tool)?;
+            let val_a = match &job.a_ast {
+                SideAExpr::Owned(ast) => eval_ast(ast, &s_atoms, s2_atoms_vec.as_deref(), chosen_action),
+                SideAExpr::Ref(ast) => eval_ast(ast, &s_atoms, s2_atoms_vec.as_deref(), chosen_action),
+                SideAExpr::ActionTrans(trans, guard, effect) => {
+                    let mut ok = true;
+                    for tr in *trans {
+                        if !eval_ast(tr, &s_atoms, s2_atoms_vec.as_deref(), chosen_action)
+                            .map_err(SolveError::Tool)?
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok {
+                        ok = eval_ast(guard, &s_atoms, s2_atoms_vec.as_deref(), chosen_action)
+                            .map_err(SolveError::Tool)?
+                            && eval_ast(effect, &s_atoms, s2_atoms_vec.as_deref(), chosen_action)
+                                .map_err(SolveError::Tool)?;
+                    }
+                    Ok(ok)
+                }
+            }
+            .map_err(SolveError::Tool)?;
 
             // Reconstruct s_val_idx and s_vals in `sem.vars` order.
             let decl_trace0 = compiled
@@ -792,7 +955,7 @@ fn run_one_obligation(
             let s2_sem_idxs = s2_mapped.as_ref().map(|x| x.1.as_slice());
 
             let val_b = eval_b(
-                &job.b_expr,
+                job.b_expr,
                 &s_sem_idxs,
                 s2_sem_idxs,
                 chosen_action,
@@ -1207,21 +1370,21 @@ pub(crate) fn validate_translation_for(
         }
     }
 
-    let mut jobs: Vec<TvJob> = Vec::new();
+    let mut jobs: Vec<TvJob<'_>> = Vec::with_capacity(3 + sem.transitions.len());
     jobs.push(TvJob {
         name: "Init".to_string(),
         a_desc: "init".to_string(),
         layers: 1,
-        a_ast: make_and(spec.inits.clone()),
-        b_expr: sem.init.clone(),
+        a_ast: SideAExpr::Owned(make_and(spec.inits.clone())),
+        b_expr: &sem.init,
         include_actions: false,
     });
     jobs.push(TvJob {
         name: "Assume".to_string(),
         a_desc: "rule".to_string(),
         layers: 1,
-        a_ast: make_and(spec.rules.clone()),
-        b_expr: sem.assume.clone(),
+        a_ast: SideAExpr::Owned(make_and(spec.rules.clone())),
+        b_expr: &sem.assume,
         include_actions: false,
     });
 
@@ -1230,15 +1393,12 @@ pub(crate) fn validate_translation_for(
     } else if !spec.actions.is_empty() {
         for (ti, tr) in sem.transitions.iter().enumerate() {
             let a = &spec.actions[trans_to_act_idx[ti]];
-            let mut conj = spec.transitions.clone();
-            conj.push(a.guard.clone());
-            conj.push(a.effect.clone());
             jobs.push(TvJob {
                 name: format!("Trans({})", tr.label),
                 a_desc: format!("action {}", a.name),
                 layers: 2,
-                a_ast: make_and(conj),
-                b_expr: tr.rel.clone(),
+                a_ast: SideAExpr::ActionTrans(&spec.transitions, &a.guard, &a.effect),
+                b_expr: &tr.rel,
                 include_actions: false,
             });
         }
@@ -1247,8 +1407,8 @@ pub(crate) fn validate_translation_for(
             name: "Trans(no transitions)".to_string(),
             a_desc: "trans".to_string(),
             layers: 2,
-            a_ast: make_and(spec.transitions.clone()),
-            b_expr: BExpr::Const(false),
+            a_ast: SideAExpr::Owned(make_and(spec.transitions.clone())),
+            b_expr: &BEXPR_FALSE,
             include_actions: false,
         });
     }
@@ -1258,8 +1418,8 @@ pub(crate) fn validate_translation_for(
             name: "Bad".to_string(),
             a_desc: "forbid".to_string(),
             layers: 1,
-            a_ast: make_or(spec.forbids.clone()),
-            b_expr: sem.bad.clone(),
+            a_ast: SideAExpr::Owned(make_or(spec.forbids.clone())),
+            b_expr: &sem.bad,
             include_actions: false,
         });
     } else {
@@ -1269,8 +1429,8 @@ pub(crate) fn validate_translation_for(
                 name: format!("Eventually({i})"),
                 a_desc: format!("eventually #{i}"),
                 layers: 1,
-                a_ast: a_ev.clone(),
-                b_expr: b_ev.clone(),
+                a_ast: SideAExpr::Ref(a_ev),
+                b_expr: b_ev,
                 include_actions: false,
             });
         }
@@ -1284,16 +1444,16 @@ pub(crate) fn validate_translation_for(
                 name: format!("AlwaysEventually({i}).trigger"),
                 a_desc: format!("always_eventually #{i} trigger"),
                 layers: 1,
-                a_ast: a_tr.clone(),
-                b_expr: b_tr.clone(),
+                a_ast: SideAExpr::Ref(a_tr),
+                b_expr: b_tr,
                 include_actions: false,
             });
             jobs.push(TvJob {
                 name: format!("AlwaysEventually({i}).goal"),
                 a_desc: format!("always_eventually #{i} goal"),
                 layers: 1,
-                a_ast: a_gl.clone(),
-                b_expr: b_gl.clone(),
+                a_ast: SideAExpr::Ref(a_gl),
+                b_expr: b_gl,
                 include_actions: false,
             });
         }
@@ -1302,8 +1462,8 @@ pub(crate) fn validate_translation_for(
                 name: format!("Justice({i})"),
                 a_desc: format!("fair #{i}"),
                 layers: 2,
-                a_ast: a_j.clone(),
-                b_expr: b_j.clone(),
+                a_ast: SideAExpr::Ref(a_j),
+                b_expr: b_j,
                 include_actions: has_acts,
             });
         }
@@ -1317,20 +1477,23 @@ pub(crate) fn validate_translation_for(
                 name: format!("Compassion({i}).enabled"),
                 a_desc: format!("strong_fair #{i} enabled"),
                 layers: 2,
-                a_ast: a_en.clone(),
-                b_expr: b_en.clone(),
+                a_ast: SideAExpr::Ref(a_en),
+                b_expr: b_en,
                 include_actions: has_acts,
             });
             jobs.push(TvJob {
                 name: format!("Compassion({i}).taken"),
                 a_desc: format!("strong_fair #{i} taken"),
                 layers: 2,
-                a_ast: a_tk.clone(),
-                b_expr: b_tk.clone(),
+                a_ast: SideAExpr::Ref(a_tk),
+                b_expr: b_tk,
                 include_actions: has_acts,
             });
         }
     }
+
+    let base_clauses_1 = build_one_hot_clauses(&spec.decls, 1, spec.num_atoms);
+    let base_clauses_2 = build_one_hot_clauses(&spec.decls, 2, spec.num_atoms);
 
     let total = jobs.len();
     let workers = cfg.threads.max(1).min(total.max(1));
@@ -1353,6 +1516,8 @@ pub(crate) fn validate_translation_for(
                 &var_to_decl_slots,
                 &bvar_to_decl_idx,
                 &trans_to_act_idx,
+                &base_clauses_1,
+                &base_clauses_2,
                 &jobs[idx],
             );
             let fail_or_err = !matches!(&res, Ok((_, None)));
@@ -1377,6 +1542,8 @@ pub(crate) fn validate_translation_for(
                 &var_to_decl_slots,
                 &bvar_to_decl_idx,
                 &trans_to_act_idx,
+                &base_clauses_1,
+                &base_clauses_2,
                 &jobs[idx],
             );
             if !matches!(&res, Ok((_, None))) {

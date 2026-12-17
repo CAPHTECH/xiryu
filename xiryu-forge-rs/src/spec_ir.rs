@@ -4,6 +4,7 @@
 use crate::cnf::{BoolAst, DeclKind, MapKey, Spec, Val};
 use crate::json::Json;
 use crate::xry_parser::{parse_with_metadata, ActionMetadata, XryLine, MAX_CLAUSES_PER_TRANSITION};
+use std::collections::HashMap;
 use std::path::Path;
 use xiryu_decl_ir::expr::resolve_includes;
 
@@ -36,43 +37,103 @@ fn strings(items: &[String]) -> Json {
     Json::Array(items.iter().map(|v| s(v)).collect())
 }
 
+#[derive(Hash, PartialEq, Eq)]
+enum NodeKey<'a> {
+    Const(bool),
+    Lit(bool, bool, usize),
+    Act(bool, &'a str, usize),
+    Not(usize),
+    And(Vec<usize>),
+    Or(Vec<usize>),
+    Imp(usize, usize),
+    Iff(usize, usize, bool),
+}
+
 #[derive(Default)]
-struct Nodes(Vec<Json>);
-impl Nodes {
-    fn add(&mut self, node: &BoolAst) -> Json {
+struct Nodes<'a> {
+    rows: Vec<Json>,
+    memo: HashMap<NodeKey<'a>, usize>,
+}
+impl<'a> Nodes<'a> {
+    fn intern(&mut self, key: NodeKey<'a>, build: impl FnOnce() -> Vec<Json>) -> usize {
+        if let Some(&idx) = self.memo.get(&key) {
+            return idx;
+        }
+        let idx = self.rows.len();
+        self.rows.push(Json::Array(build()));
+        self.memo.insert(key, idx);
+        idx
+    }
+    fn add_idx(&mut self, node: &'a BoolAst) -> usize {
         use BoolAst::*;
-        let row = match node {
-            Const(v) => vec![s("const"), Json::Bool(*v)],
+        match node {
+            Const(v) => self.intern(NodeKey::Const(*v), || vec![s("const"), Json::Bool(*v)]),
             Lit {
                 positive,
                 is_next,
                 atom_idx,
-            } => vec![
-                s("lit"),
-                Json::Bool(*positive),
-                Json::Bool(*is_next),
-                n(*atom_idx),
-            ],
+            } => self.intern(NodeKey::Lit(*positive, *is_next, *atom_idx), || {
+                vec![
+                    s("lit"),
+                    Json::Bool(*positive),
+                    Json::Bool(*is_next),
+                    n(*atom_idx),
+                ]
+            }),
             ActionTaken {
                 positive,
                 name,
                 act_idx,
-            } => vec![s("act"), Json::Bool(*positive), s(name), n(*act_idx)],
-            Not(x) => vec![s("not"), self.add(x)],
-            And(xs) => vec![s("and"), self.list(xs)],
-            Or(xs) => vec![s("or"), self.list(xs)],
-            Imp(l, r) => vec![s("imp"), self.add(l), self.add(r)],
-            Iff { lhs, rhs, negated } => {
-                vec![s("iff"), self.add(lhs), self.add(rhs), Json::Bool(*negated)]
+            } => self.intern(NodeKey::Act(*positive, name.as_str(), *act_idx), || {
+                vec![s("act"), Json::Bool(*positive), s(name), n(*act_idx)]
+            }),
+            Not(x) => {
+                let xi = self.add_idx(x);
+                self.intern(NodeKey::Not(xi), || vec![s("not"), n(xi)])
             }
-        };
-        self.0.push(Json::Array(row));
-        n(self.0.len() - 1)
+            And(xs) => {
+                let idxs: Vec<usize> = xs.iter().map(|a| self.add_idx(a)).collect();
+                if let Some(&idx) = self.memo.get(&NodeKey::And(idxs.clone())) {
+                    return idx;
+                }
+                let row = vec![s("and"), Json::Array(idxs.iter().map(|&i| n(i)).collect())];
+                let idx = self.rows.len();
+                self.rows.push(Json::Array(row));
+                self.memo.insert(NodeKey::And(idxs), idx);
+                idx
+            }
+            Or(xs) => {
+                let idxs: Vec<usize> = xs.iter().map(|a| self.add_idx(a)).collect();
+                if let Some(&idx) = self.memo.get(&NodeKey::Or(idxs.clone())) {
+                    return idx;
+                }
+                let row = vec![s("or"), Json::Array(idxs.iter().map(|&i| n(i)).collect())];
+                let idx = self.rows.len();
+                self.rows.push(Json::Array(row));
+                self.memo.insert(NodeKey::Or(idxs), idx);
+                idx
+            }
+            Imp(l, r) => {
+                let li = self.add_idx(l);
+                let ri = self.add_idx(r);
+                self.intern(NodeKey::Imp(li, ri), || vec![s("imp"), n(li), n(ri)])
+            }
+            Iff { lhs, rhs, negated } => {
+                let li = self.add_idx(lhs);
+                let ri = self.add_idx(rhs);
+                self.intern(NodeKey::Iff(li, ri, *negated), || {
+                    vec![s("iff"), n(li), n(ri), Json::Bool(*negated)]
+                })
+            }
+        }
     }
-    fn list(&mut self, v: &[BoolAst]) -> Json {
+    fn add(&mut self, node: &'a BoolAst) -> Json {
+        n(self.add_idx(node))
+    }
+    fn list(&mut self, v: &'a [BoolAst]) -> Json {
         Json::Array(v.iter().map(|a| self.add(a)).collect())
     }
-    fn pairs(&mut self, v: &[(BoolAst, BoolAst)]) -> Json {
+    fn pairs(&mut self, v: &'a [(BoolAst, BoolAst)]) -> Json {
         Json::Array(
             v.iter()
                 .map(|(a, b)| Json::Array(vec![self.add(a), self.add(b)]))
@@ -172,7 +233,7 @@ fn encode(spec: &Spec, metadata: &[ActionMetadata]) -> Json {
         ),
         ("justices".into(), nodes.list(&spec.justices)),
         ("compassions".into(), nodes.pairs(&spec.compassions)),
-        ("ast_nodes".into(), Json::Array(nodes.0)),
+        ("ast_nodes".into(), Json::Array(nodes.rows)),
     ])
 }
 

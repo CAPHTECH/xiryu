@@ -39,7 +39,7 @@ fn err_obj(kind: &str, msg: &str) -> Json {
 
 fn default_threads() -> usize {
     std::thread::available_parallelism()
-        .map(|n| n.get().min(8))
+        .map(|n| n.get().min(16))
         .unwrap_or(1)
 }
 
