@@ -339,9 +339,14 @@ class WorkflowWiringTest(unittest.TestCase):
             self.assertEqual(jobs[name]["if"], "github.event_name == 'workflow_dispatch'", name)
         light = jobs["pr-light"]
         self.assertEqual(light["if"], "${{ !cancelled() && github.event_name != 'workflow_dispatch' }}")
-        self.assertCountEqual(light["needs"], ["pr-kernel", "pr-forge", "pr-rust", "pr-smoke"])
+        self.assertCountEqual(light["needs"], ["changes", "pr-kernel", "pr-forge", "pr-rust", "pr-smoke"])
+        self.assertEqual(jobs["changes"]["if"], "github.event_name == 'pull_request'")
+        self.assertIn('if [ "${{ github.event_name }}" = pull_request ]; then', light["steps"][0]["run"])
+        self.assertIn("python3 -B tests/check_skill_update.py", [s.get("run") for s in jobs["changes"]["steps"]])
+        self.assertIn("python3 -B tests/check_patch_skill.py", [s.get("run") for s in jobs["pr-rust"]["steps"]])
         for name in light["needs"]:
-            self.assertEqual(jobs[name]["if"], "github.event_name != 'workflow_dispatch'")
+            if name != "changes":
+                self.assertEqual(jobs[name]["if"], "github.event_name != 'workflow_dispatch'")
             self.assertIn('test "${{ needs.' + name + '.result }}" = success', light["steps"][0]["run"])
         self.assertEqual(jobs["pr-rust"]["needs"], "pr-kernel")
         smoke = jobs["pr-smoke"]

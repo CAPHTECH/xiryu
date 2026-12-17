@@ -493,5 +493,34 @@ class SkillContractTest(unittest.TestCase):
         self.assertNotEqual(example_problems({**marks, "stdout": "unbounded: every reachable state"}, proc), [])
 
 
+class SkillCompletionTest(unittest.TestCase):
+    def test_feature_needs_skill_or_internal_change_explanation(self):
+        from check_skill_update import check
+
+        template = (REPO / ".github/pull_request_template.md").read_text(encoding="utf-8")
+        for path in ("xiryu-forge-rs/examples/patch_analysis/main.rs", "xiryu-forge-rs/src/compose.rs",
+                     "domains/a/model.py", "xiryu-forge/guard.py", "action.yml"):
+            with self.subTest(path=path):
+                for body in ("", template, "Skill unchanged:    "):
+                    with self.assertRaises(ValueError):
+                        check([path], body)
+                check([path, "skills/xiryu/SKILL.md"], "")
+                check([path], "Refactor\nSkill unchanged: same public API, outputs and limits.")
+        check(["tests/test_example.py", "docs/ci.en.md"], "")
+
+    @requires_cadical
+    @requires_kernel
+    def test_property_strengthening_without_weakening(self):
+        with tempfile.TemporaryDirectory() as td:
+            spec = Path(td) / "only_property.xry"
+            spec.write_text("mode bmc\nsteps 0\nint x 0..2\ninit x == 1\nforbid x > 1\n", encoding="utf-8")
+            ordinary = run_xiryu("meta", str(spec))
+            self.assertEqual(ordinary.returncode, 1, ordinary.stderr)
+            self.assertIn("no mutants generated", ordinary.stdout)
+            strengthened = run_xiryu("meta", "--check-properties", str(spec))
+            self.assertEqual(strengthened.returncode, 0, strengthened.stderr)
+            self.assertIn("PASS (property non-trivial): 'F1", strengthened.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

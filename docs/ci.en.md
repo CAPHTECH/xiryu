@@ -9,12 +9,18 @@ workflow**). Nothing runs on a schedule.
 | Job (`.github/workflows/ci.yml`) | What it runs |
 |---|---|
 | `pr-kernel`, `pr-forge` | Build the Linux release binaries in parallel and upload them for the other jobs. The kernel job checks both workspaces’ dependency constraints and runs the smoke coverage and runner regression tests. |
-| `pr-rust` | After `pr-kernel`, run `XIRYU_REQUIRE_CADICAL=1 cargo test` in `xiryu-kernel` and `cargo test --workspace` in `xiryu-forge-rs` with the release kernels available. |
+| `pr-rust` | After `pr-kernel`, run `XIRYU_REQUIRE_CADICAL=1 cargo test` in `xiryu-kernel` and `cargo test --workspace` in `xiryu-forge-rs` with the release kernels available. Run the patch analysis skill example and compare its documented outcomes. |
 | `pr-smoke` | After both builds, check binary protocols and version, then run three parts of the Python smoke suite. Each requires `skipped=0`. |
 | `pr-light` | Keep the existing PR Light check name and require success from both builds, Rust tests and every smoke part. |
 | `verify-lean` | `lean XiryuSoundness.lean` and `lean XiryuTTSoundness.lean` in `xiryu-proof/`. |
-| `changes` | Path filter: `git diff --name-only <base>...<head>`. |
+| `changes` | Classify TCB paths and check skill updates against the PR diff. PR Light requires this job on pull requests. |
 | `verify-tcb` | Only when the PR touches `xiryu-kernel/` (`xiryu-kernel` and `xiryu-tt`), `xiryu-proof/` or `.github/workflows/`, or when the path filter failed (fail-safe): the `xiryu-tt` vs Lean model differential test `python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000 --extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs` ([`xiryu-proof/TT_MODEL_GAP.md`](../xiryu-proof/TT_MODEL_GAP.md) section 3). |
+
+Pull requests touching implementation or example paths listed in
+[`check_skill_update.py`](../tests/check_skill_update.py) must update `skills/xiryu/SKILL.md`.
+For internal changes, give a specific reason on a line beginning with `Skill unchanged:`
+in the PR description. Edits retrigger CI. Reviewers check the rationale, relevant
+references and example evidence against the [completion criteria](../AGENTS.md).
 
 On a push to `main`, `changes` does not run, so `verify-tcb` always runs there (fail-safe). Outside `ci.yml`,
 `.github/workflows/guard-action.yml` (`guard action (uses ./, local build)`, a smoke test of the `xiryu guard`

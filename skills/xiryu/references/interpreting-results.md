@@ -116,9 +116,17 @@ Then it weakens the spec one line at a time (after stripping trailing `#` commen
 - `UNDECIDED (mutant -> <STATUS>; not counted as caught): '<file>:<n>: <line>'` — the mutant was INCONCLUSIVE, VACUOUS,
   REJECTED or a SPEC ERROR, so the deletion was not shown to matter. In induction mode a larger `steps` can let the
   base case find the mutant's violation (then it becomes PASS).
-Exit 0 only if at least one mutant was generated and every mutant was PASS. A spec with no mutable line prints
+For default `.xry` weakening, exit 0 only if at least one mutant was generated and every mutant was PASS. A spec with no mutable line prints
 `FAIL: no mutants generated` and exits 1. `init`, `enum`/`int` constraints, action effects and the properties
-(`forbid`, `invariant`, `eventually`, `always_eventually`) are never mutated. `meta` is a smell detector, not a vacuity proof.
+(`forbid`, `invariant`, `eventually`, `always_eventually`) are left unchanged by weakening.
+
+With `--check-properties`, the checker also strengthens properties. A model with
+`mode bmc`, `steps 0`, `int x 0..2`, `init x == 1` and `forbid x > 1` on separate
+lines exits 1 by default and 0 with this flag. F1 strengthened to `x > 0` fails
+at the initial state, so the non-triviality check passes. Liveness support
+checks can also run without weakening mutants. Inspect individual outcomes.
+Declarative `--strict` fails on property or liveness support failures too.
+A passing audit does not establish that all intended behaviors remain possible.
 
 ## `structure` output (native `xiryu structure`)
 
