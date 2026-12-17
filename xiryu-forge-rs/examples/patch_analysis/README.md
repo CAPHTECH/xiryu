@@ -124,10 +124,12 @@ so inspecting just the final state would miss both failures.
 
 For this fixture, the three events fire at most once. The checker enumerates
 all prefixes through depth three using the parsed guards and framed effects.
-It checks operation labels, both published offers and safety against a
-separate table of complete runs and their prefixes. It rejects a contradictory
-initialization, a blocked required operation or an incomplete terminal state.
+It checks operation labels, all three state flags (including published completion),
+both protocol offers and safety against a separate table of complete runs
+and their prefixes. It rejects a contradictory initialization, a blocked
+required operation or an incomplete terminal state.
 The native BMC result must agree, and any returned witness must follow a
-violating prefix step by step. Run `cargo test --example patch_analysis
-composition` for the focused regressions. This checks two fixed finite
-domains. It establishes no general liveness or arbitrary composition theorem.
+violating prefix by matching the enumerated state at every step.
+Run `cargo test --example patch_analysis composition` for the focused
+regressions. This checks two fixed finite domains.
+It establishes no general liveness or arbitrary composition theorem.

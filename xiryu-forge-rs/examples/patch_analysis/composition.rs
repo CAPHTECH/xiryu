@@ -39,6 +39,7 @@ fn compose(case: Scenario) -> String {
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Event {
     operation: String,
+    state: State,
     client_new: bool, // client always offers old
     auth_old: bool,   // authentication service always offers new
     violation: bool,
@@ -64,6 +65,7 @@ fn observe(spec: &Spec, state: State, op: &str) -> Result<Event, String> {
     }
     Ok(Event {
         operation: op.to_owned(),
+        state,
         client_new,
         auth_old,
         violation: !available,
@@ -134,14 +136,20 @@ fn traces(spec: &Spec, case: Scenario) -> Result<BTreeSet<Trace>, String> {
     Ok(paths)
 }
 
-// Independent flat reference. Each row fixes the action, published offers and
-// business verdict. Include every prefix so matching only final states fails.
+// Independent flat reference. Each row fixes the action, state, offers and
+// business verdict. State bits (high to low) are retired, finished, started.
+// In particular, the offers alone cannot distinguish idle from finished.
 fn reference(case: Scenario) -> BTreeSet<Trace> {
-    let init = ("init", true, true, false);
-    let start = ("patch_start", false, true, false);
-    let finish = ("patch_finish", true, true, false);
-    let retire = ("auth_retire", true, false, false);
-    let uninterrupted = vec![init, start, finish, retire];
+    let init = ("init", 0b000, true, true, false);
+    let start = ("patch_start", 0b001, false, true, false);
+    let finish = ("patch_finish", 0b011, true, true, false);
+    let retire = ("auth_retire", 0b100, true, false, false);
+    let uninterrupted = vec![
+        init,
+        start,
+        finish,
+        ("auth_retire", 0b111, true, false, false),
+    ];
     let runs = match case {
         PatchOnly => vec![vec![init, start, finish]],
         AuthOnly => vec![vec![init, retire]],
@@ -151,23 +159,24 @@ fn reference(case: Scenario) -> BTreeSet<Trace> {
             vec![
                 init,
                 start,
-                ("auth_retire", false, false, true),
-                ("patch_finish", true, false, false),
+                ("auth_retire", 0b101, false, false, true),
+                ("patch_finish", 0b111, true, false, false),
             ],
             vec![
                 init,
                 retire,
-                ("patch_start", false, false, true),
-                ("patch_finish", true, false, false),
+                ("patch_start", 0b101, false, false, true),
+                ("patch_finish", 0b111, true, false, false),
             ],
         ],
     };
     let mut paths = BTreeSet::new();
     for run in runs {
         let mut path = Vec::new();
-        for (op, client_new, auth_old, violation) in run {
+        for (op, state, client_new, auth_old, violation) in run {
             path.push(Event {
                 operation: op.into(),
+                state,
                 client_new,
                 auth_old,
                 violation,
@@ -190,18 +199,9 @@ fn check(case: Scenario, spec: &Spec) -> Result<BTreeSet<Trace>, String> {
 // A native counterexample must match one complete violating prefix, not
 // merely end in an incompatible configuration.
 fn matches_witness(path: &[Event], states: &[State]) -> bool {
-    let mut state = 0;
-    path.len() == states.len()
-        && path.iter().zip(states).all(|(event, &observed)| {
-            state |= match event.operation.as_str() {
-                "init" => 0,
-                "patch_start" => 1,
-                "patch_finish" => 2,
-                "auth_retire" => 4,
-                _ => return false,
-            };
-            state == observed
-        })
+    path.iter()
+        .map(|event| event.state)
+        .eq(states.iter().copied())
 }
 
 pub fn run() -> Result<(), String> {
@@ -274,6 +274,39 @@ mod tests {
             assert!(bad.iter().any(|p| matches_witness(p, &states)));
         }
         assert!(!bad.iter().any(|p| matches_witness(p, &[0, 3, 5])));
+    }
+
+    // Retirement before start falsely signals completion. Starting clears
+    // the flag again, leaving both offers and the final state unchanged.
+    fn false_completion() -> Spec {
+        let src = compose(Concurrent)
+            .replace(
+                "not started => next.started",
+                "not started => next.started and not next.finished",
+            )
+            .replace(
+                "not retired => next.retired",
+                "not retired => next.retired and (next.finished <-> (finished or not started))",
+            );
+        parse_xry_spec(&src).unwrap()
+    }
+
+    #[test]
+    fn published_completion_must_match_even_when_offers_agree() {
+        assert!(check(Concurrent, &false_completion())
+            .unwrap_err()
+            .contains("observation mismatch"));
+    }
+
+    #[test]
+    fn witnesses_follow_parsed_effects_even_when_operation_names_are_unchanged() {
+        let paths = traces(&false_completion(), Concurrent).unwrap();
+        let accepts = |states: &[State]| {
+            paths
+                .iter()
+                .any(|p| p.last().unwrap().violation && matches_witness(p, states))
+        };
+        assert_eq!((accepts(&[0, 4, 5]), accepts(&[0, 6, 5])), (false, true));
     }
 
     #[test]
