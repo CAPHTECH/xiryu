@@ -1,14 +1,34 @@
 //! Compare finite histories on a shared declarative schema. Enumerate Path B
-//! and replay each reported witness against both Path A translations.
+//! and replay each reported witness against both Path A translations. With
+//! `--allow`, filter declared first-divergence changes without modifying model
+//! assumptions and DRAT-certify the absence of out-of-scope first divergences.
+mod allow;
+mod certify;
+
 use super::*;
 use crate::cnf::Val;
 use crate::explore::{fold, models, subst, ExploreError, Layer};
 use crate::tv::{eval_b, BExpr, BSemantics};
+use allow::{load_allowances, matches_rule, Allowance, Direction};
+use certify::{
+    certify_bounded_bmc, certify_inductive_closure, check_spec_atom_alignment, CertOutcome,
+};
 use std::collections::{BTreeMap, BTreeSet};
-use xiryu_decl_ir::{DeclarativeSpec, VarValues};
+use xiryu_decl_ir::{BoolExpr, DeclarativeSpec, IntExpr, VarValues};
 
 type State = Vec<usize>;
 type Search<T> = Result<T, ExploreError>;
+
+enum LoadErr {
+    Cli(CliErr),
+    Rejected(String),
+}
+
+impl From<CliErr> for LoadErr {
+    fn from(e: CliErr) -> Self {
+        LoadErr::Cli(e)
+    }
+}
 
 struct Model {
     spec: Spec,
@@ -36,16 +56,55 @@ fn check_aliases<const N: usize>(
     Ok(())
 }
 
+fn load_validated_for_diff(
+    cfg: &SolverConfig,
+    path: &Path,
+    schema: &xiryu_decl_ir::DeclarativeSchema,
+) -> Result<(Spec, DeclarativeSpec, BSemantics), LoadErr> {
+    use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
+    let (base, _) = include_base_for_path(path);
+    let (_, source) = refine_source(path);
+    let opts = ParseOptions {
+        base_dir: base.as_deref(),
+        source_name: source.as_deref(),
+        ..Default::default()
+    };
+    let decl = parse_declarative_spec(schema, &read_utf8_file(path)?, &opts)
+        .map_err(|e| CliErr::spec(e.message))?;
+    let spec = crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl))
+        .map_err(CliErr::spec)?;
+    let sem = xiryu_decl_semantics::build_semantics(&decl).map_err(|e| CliErr::spec(e.message))?;
+    let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(CliErr::msg)?;
+    let tv = crate::tv::validate_translation_for(cfg, &sem, &spec, crate::tv::TvScope::IncludeTransitions)
+        .map_err(|e| CliErr::msg(e.message()))?;
+    if tv.status != "PASS" {
+        if tv.has_rejected() {
+            return Err(LoadErr::Rejected(format!(
+                "xiryu-kernel rejected 1-step translation validation proof on {} (declarative domain '{}'): {}",
+                path.display(),
+                schema.name,
+                tv.reason
+            )));
+        }
+        return Err(LoadErr::Cli(CliErr::msg(format!(
+            "DOMAIN MISMATCH: 1-step translation validation failed on {} (declarative domain '{}'): {}",
+            path.display(),
+            schema.name,
+            tv.reason
+        ))));
+    }
+    Ok((spec, decl, sem))
+}
+
 impl Model {
     fn load(
         cfg: &SolverConfig,
         path: &Path,
         schema: &xiryu_decl_ir::DeclarativeSchema,
-    ) -> Result<Self, CliErr> {
-        let (spec, decl, sem) =
-            refine_cmd::validated(cfg, path, schema, crate::tv::TvScope::IncludeTransitions)?;
+    ) -> Result<Self, LoadErr> {
+        let (spec, decl, sem) = load_validated_for_diff(cfg, path, schema)?;
         if sem.transitions.is_empty() {
-            return Err(CliErr::msg("diff requires named operations"));
+            return Err(CliErr::msg("diff requires named operations").into());
         }
         check_aliases(
             "action",
@@ -88,7 +147,7 @@ impl Model {
             .map(|d| &d.name)
             .ne(sem.vars.iter().map(|d| &d.name))
         {
-            return Err(CliErr::msg("ambiguous state correspondence"));
+            return Err(CliErr::msg("ambiguous state correspondence").into());
         }
         Ok(Self {
             spec,
@@ -127,6 +186,15 @@ impl Model {
         Ok(result)
     }
 
+    fn state_bits(&self, s: &State) -> Result<Vec<bool>, String> {
+        let values = s
+            .iter()
+            .enumerate()
+            .map(|(j, &v)| self.sem.vars[j].values[v].clone())
+            .collect::<Vec<_>>();
+        refine_cmd::atoms(&self.spec, &values)
+    }
+
     fn state_json(&self, s: &State) -> Json {
         Json::Object(
             self.decl
@@ -155,13 +223,7 @@ impl Model {
     fn replay(&self, path: &[Node]) -> Result<Option<usize>, String> {
         let mut prev: Option<Vec<bool>> = None;
         for (i, node) in path.iter().enumerate() {
-            let values = node
-                .state
-                .iter()
-                .enumerate()
-                .map(|(j, &v)| self.sem.vars[j].values[v].clone())
-                .collect::<Vec<_>>();
-            let cur = refine_cmd::atoms(&self.spec, &values)?;
+            let cur = self.state_bits(&node.state)?;
             let legal = match &prev {
                 None => refine_cmd::holds(&self.spec.inits, &cur, None)?,
                 Some(bits) => {
@@ -204,12 +266,24 @@ impl Outcome {
     }
 }
 
+struct SearchReport {
+    outcome: Outcome,
+    seen_states: Vec<State>,
+    explored_states: usize,
+    max_common_depth: usize,
+    checked_steps: Option<usize>,
+    cutoff: Option<&'static str>,
+    matched_counts: Vec<usize>,
+}
+
 fn difference(
     models: [&Model; 2],
     queue: &[Node],
     parent: Option<usize>,
     action: &str,
     targets: [Option<State>; 2],
+    has_allowances: bool,
+    allowed_divergences: usize,
 ) -> Search<Outcome> {
     let mut prefix = vec![];
     let mut cursor = parent;
@@ -256,15 +330,37 @@ fn difference(
         prefix.pop();
     }
     let [old, new] = traces;
+    let reason = if has_allowances {
+        if allowed_divergences > 0 {
+            format!(
+                "first disallowed divergence at step {} ({allowed_divergences} allowed divergence(s) matched on other paths)",
+                prefix.len()
+            )
+        } else {
+            format!("first disallowed divergence at step {}", prefix.len())
+        }
+    } else {
+        format!("first divergence at step {}", prefix.len())
+    };
     Ok(Outcome {
         status,
-        reason: format!("first divergence at step {}", prefix.len()),
+        reason,
         old,
         new,
     })
 }
 
-fn search(old: &Model, new: &Model, depth: Option<usize>, cap: usize) -> Search<Outcome> {
+fn search(
+    old: &Model,
+    new: &Model,
+    depth: Option<usize>,
+    cap: usize,
+    allowances: &[Allowance],
+) -> Search<SearchReport> {
+    let has_allow = !allowances.is_empty();
+    let mut matched_counts = vec![0usize; allowances.len()];
+    let mut allowed_divergences = 0usize;
+
     let a = old.initial(cap)?;
     let b = new.initial(cap)?;
     for (side, states) in [("old", &a), ("new", &b)] {
@@ -275,13 +371,24 @@ fn search(old: &Model, new: &Model, depth: Option<usize>, cap: usize) -> Search<
         }
     }
     if let Some(s) = a.symmetric_difference(&b).next() {
-        return difference(
+        let outcome = difference(
             [old, new],
             &[],
             None,
             "",
             [a.get(s).cloned(), b.get(s).cloned()],
-        );
+            has_allow,
+            0,
+        )?;
+        return Ok(SearchReport {
+            outcome,
+            seen_states: vec![],
+            explored_states: 0,
+            max_common_depth: 0,
+            checked_steps: Some(0),
+            cutoff: None,
+            matched_counts,
+        });
     }
     // Before the first difference both states are identical. The first
     // prefix reaching each such state suffices for every outgoing label.
@@ -295,28 +402,105 @@ fn search(old: &Model, new: &Model, depth: Option<usize>, cap: usize) -> Search<
         })
         .collect();
     let mut seen = a;
+    let mut max_common_depth = 0usize;
     let mut i = 0;
     while i < queue.len() {
         let d = queue[i].depth;
+        if d > max_common_depth {
+            max_common_depth = d;
+        }
         if depth == Some(d) {
-            return Ok(Outcome::plain(
-                "INCOMPLETE",
-                &format!("no difference within {d} steps (depth limit)"),
-            ));
+            let unused = matched_counts.iter().filter(|&&c| c == 0).count();
+            let reason = if has_allow {
+                if unused > 0 {
+                    format!(
+                        "no out-of-scope difference within {d} steps (depth limit); {allowed_divergences} allowed divergence(s) matched, {unused} allowance(s) never matched within explored bound"
+                    )
+                } else {
+                    format!(
+                        "no out-of-scope difference within {d} steps (depth limit); {allowed_divergences} allowed divergence(s) matched"
+                    )
+                }
+            } else {
+                format!("no difference within {d} steps (depth limit)")
+            };
+            return Ok(SearchReport {
+                outcome: Outcome::plain("INCOMPLETE", &reason),
+                seen_states: seen.iter().cloned().collect(),
+                explored_states: seen.len(),
+                max_common_depth,
+                checked_steps: Some(d),
+                cutoff: Some("depth_limit"),
+                matched_counts,
+            });
         }
         for label in old.actions.keys() {
             let s = &queue[i].state;
             let x = old.successor(s, label, cap)?;
             let y = new.successor(s, label, cap)?;
             if x != y {
-                return difference([old, new], &queue, Some(i), label, [x, y]);
+                if has_allow {
+                    let allowed_dir = match (&x, &y) {
+                        (Some(post), None) => Some((Direction::Removed, old, post)),
+                        (None, Some(post)) => Some((Direction::Added, new, post)),
+                        _ => None, // CHANGED is never exempted by removed/added allowances
+                    };
+                    if let Some((dir, post_model, post_state)) = allowed_dir {
+                        let pre_bits = old.state_bits(s).map_err(ExploreError::Tool)?;
+                        let post_bits = post_model
+                            .state_bits(post_state)
+                            .map_err(ExploreError::Tool)?;
+                        let mut any_match = false;
+                        for (idx, rule) in allowances.iter().enumerate() {
+                            if matches_rule(rule, dir, label, &pre_bits, &post_bits)
+                                .map_err(ExploreError::Tool)?
+                            {
+                                matched_counts[idx] += 1;
+                                any_match = true;
+                            }
+                        }
+                        if any_match {
+                            allowed_divergences += 1;
+                            // Continue searching other actions and paths (AC 3); do not
+                            // enqueue the diverged post-state as a common prefix state.
+                            continue;
+                        }
+                    }
+                }
+                let outcome = difference(
+                    [old, new],
+                    &queue,
+                    Some(i),
+                    label,
+                    [x, y],
+                    has_allow,
+                    allowed_divergences,
+                )?;
+                return Ok(SearchReport {
+                    outcome,
+                    seen_states: seen.iter().cloned().collect(),
+                    explored_states: seen.len(),
+                    max_common_depth,
+                    checked_steps: Some(d + 1),
+                    cutoff: None,
+                    matched_counts,
+                });
             }
             if let Some(state) = x {
                 if seen.insert(state.clone()) {
                     if seen.len() > cap {
-                        return Err(ExploreError::Budget(format!(
-                            "more than {cap} reachable states"
-                        )));
+                        return Ok(SearchReport {
+                            outcome: Outcome::plain(
+                                "INCOMPLETE",
+                                &format!("more than {cap} reachable states"),
+                            ),
+                            seen_states: vec![],
+                            explored_states: cap,
+                            max_common_depth,
+                            checked_steps: None,
+                            cutoff: Some("state_budget"),
+                            matched_counts,
+                        });
                     }
                     queue.push(Node {
                         state,
@@ -329,10 +513,158 @@ fn search(old: &Model, new: &Model, depth: Option<usize>, cap: usize) -> Search<
         }
         i += 1;
     }
-    Ok(Outcome::plain(
-        "MATCH",
-        &format!("complete exploration of {} reachable states", seen.len()),
-    ))
+    let unused = matched_counts.iter().filter(|&&c| c == 0).count();
+    let (status, reason) = if has_allow {
+        if allowed_divergences > 0 {
+            let msg = if unused > 0 {
+                format!(
+                    "complete exploration of {} reachable common states ({allowed_divergences} allowed divergence(s) matched, 0 disallowed; {unused} allowance(s) never matched)",
+                    seen.len()
+                )
+            } else {
+                format!(
+                    "complete exploration of {} reachable common states ({allowed_divergences} allowed divergence(s) matched, 0 disallowed)",
+                    seen.len()
+                )
+            };
+            ("ALLOWED", msg)
+        } else {
+            (
+                "MATCH",
+                format!(
+                    "complete exploration of {} reachable common states (0 differences; {unused} allowance(s) never matched)",
+                    seen.len()
+                ),
+            )
+        }
+    } else {
+        (
+            "MATCH",
+            format!("complete exploration of {} reachable states", seen.len()),
+        )
+    };
+    Ok(SearchReport {
+        outcome: Outcome::plain(status, &reason),
+        seen_states: seen.iter().cloned().collect(),
+        explored_states: seen.len(),
+        max_common_depth,
+        checked_steps: Some(max_common_depth + 1),
+        cutoff: None,
+        matched_counts,
+    })
+}
+
+fn format_int_expr(e: &IntExpr) -> String {
+    match e {
+        IntExpr::Const(n) => n.to_string(),
+        IntExpr::Var { name, is_next } => {
+            if *is_next {
+                format!("next.{name}")
+            } else {
+                name.clone()
+            }
+        }
+        IntExpr::Neg(sub) => format!("(-{})", format_int_expr(sub)),
+        IntExpr::Bin { op, lhs, rhs } => {
+            format!("({} {op} {})", format_int_expr(lhs), format_int_expr(rhs))
+        }
+    }
+}
+
+fn format_bool_expr(e: &BoolExpr) -> String {
+    let pfx = |is_next: bool| if is_next { "next." } else { "" };
+    match e {
+        BoolExpr::Const(b) => b.to_string(),
+        BoolExpr::StateEq {
+            state,
+            positive,
+            is_next,
+        } => {
+            let op = if *positive { "==" } else { "!=" };
+            format!("{}state {op} {state}", pfx(*is_next))
+        }
+        BoolExpr::BoolRef {
+            name,
+            positive,
+            is_next,
+        } => {
+            if *positive {
+                format!("{}{name}", pfx(*is_next))
+            } else {
+                format!("not {}{name}", pfx(*is_next))
+            }
+        }
+        BoolExpr::EnumEq {
+            var,
+            value,
+            positive,
+            is_next,
+        } => {
+            let op = if *positive { "==" } else { "!=" };
+            format!("{}{var} {op} {value}", pfx(*is_next))
+        }
+        BoolExpr::EnumEqEnum {
+            var1,
+            var2,
+            positive,
+            is_next1,
+            is_next2,
+        } => {
+            let op = if *positive { "==" } else { "!=" };
+            format!("{}{var1} {op} {}{var2}", pfx(*is_next1), pfx(*is_next2))
+        }
+        BoolExpr::RecEqUser {
+            slot,
+            user,
+            positive,
+            is_next,
+        } => {
+            let op = if *positive { "==" } else { "!=" };
+            format!("{}{slot} {op} {user}", pfx(*is_next))
+        }
+        BoolExpr::RecEqRec {
+            slot1,
+            slot2,
+            positive,
+            is_next1,
+            is_next2,
+        } => {
+            let op = if *positive { "==" } else { "!=" };
+            format!("{}{slot1} {op} {}{slot2}", pfx(*is_next1), pfx(*is_next2))
+        }
+        BoolExpr::RecHasRole {
+            slot,
+            role,
+            positive,
+            is_next,
+        } => {
+            let body = format!("{}{slot} has_role {role}", pfx(*is_next));
+            if *positive { body } else { format!("not ({body})") }
+        }
+        BoolExpr::ActorEqSlot { slot, positive } => {
+            let op = if *positive { "==" } else { "!=" };
+            format!("actor {op} {slot}")
+        }
+        BoolExpr::IntCmp { op, lhs, rhs } => {
+            format!("{} {op} {}", format_int_expr(lhs), format_int_expr(rhs))
+        }
+        BoolExpr::Unchanged(vs) => format!("unchanged({})", vs.join(", ")),
+        BoolExpr::Not(sub) => format!("not ({})", format_bool_expr(sub)),
+        BoolExpr::And(xs) => xs
+            .iter()
+            .map(format_bool_expr)
+            .collect::<Vec<_>>()
+            .join(" and "),
+        BoolExpr::Or(xs) => format!(
+            "({})",
+            xs.iter()
+                .map(format_bool_expr)
+                .collect::<Vec<_>>()
+                .join(" or ")
+        ),
+        BoolExpr::Imp(a, b) => format!("({} -> {})", format_bool_expr(a), format_bool_expr(b)),
+        BoolExpr::Iff(a, b) => format!("({} <-> {})", format_bool_expr(a), format_bool_expr(b)),
+    }
 }
 
 fn changes(a: &DeclarativeSpec, b: &DeclarativeSpec) -> Vec<&'static str> {
@@ -356,14 +688,115 @@ fn changes(a: &DeclarativeSpec, b: &DeclarativeSpec) -> Vec<&'static str> {
     .collect()
 }
 
+fn cert_json(cert: &CertOutcome) -> Json {
+    match cert {
+        CertOutcome::Accepted {
+            kind,
+            checked_steps,
+            obligations,
+            detail,
+        } => Json::Object(vec![
+            ("status".into(), Json::Str("ACCEPTED".into())),
+            ("kind".into(), Json::Str((*kind).into())),
+            (
+                "checked_steps".into(),
+                checked_steps
+                    .map(|n| Json::Int(n as i64))
+                    .unwrap_or(Json::Null),
+            ),
+            ("obligations".into(), Json::Int(*obligations as i64)),
+            ("detail".into(), Json::Str(detail.clone())),
+        ]),
+        CertOutcome::Rejected { kind, detail } => Json::Object(vec![
+            ("status".into(), Json::Str("REJECTED".into())),
+            ("kind".into(), Json::Str((*kind).into())),
+            ("checked_steps".into(), Json::Null),
+            ("obligations".into(), Json::Int(0)),
+            ("detail".into(), Json::Str(detail.clone())),
+        ]),
+        CertOutcome::NotRun { detail } => Json::Object(vec![
+            ("status".into(), Json::Str("NOT_RUN".into())),
+            ("kind".into(), Json::Str("none".into())),
+            ("checked_steps".into(), Json::Null),
+            ("obligations".into(), Json::Int(0)),
+            ("detail".into(), Json::Str(detail.clone())),
+        ]),
+    }
+}
+
+fn emit_tv_rejected(json: bool, detail: &str) -> u8 {
+    let scope = "no verdict (1-step translation validation proof rejected by xiryu-kernel)";
+    let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
+    let cert = CertOutcome::Rejected {
+        kind: "translation_validation",
+        detail: detail.to_string(),
+    };
+    if json {
+        println!(
+            "{}",
+            Json::Object(vec![
+                ("schema".into(), Json::Str("xiryu-diff/v1".into())),
+                ("status".into(), Json::Str("REJECTED".into())),
+                ("detail".into(), Json::Str(detail.into())),
+                ("scope".into(), Json::Str(scope.into())),
+                ("evidence".into(), Json::Str(evidence.into())),
+                ("changes".into(), Json::Array(vec![])),
+                ("step".into(), Json::Null),
+                ("old_trace".into(), Json::Null),
+                ("new_trace".into(), Json::Null),
+                (
+                    "bounds".into(),
+                    Json::Object(vec![
+                        ("complete".into(), Json::Bool(false)),
+                        ("cutoff".into(), Json::Null),
+                        ("checked_steps".into(), Json::Null),
+                        ("depth_limit".into(), Json::Null),
+                        ("max_states".into(), Json::Null),
+                        ("explored_states".into(), Json::Int(0)),
+                    ]),
+                ),
+                (
+                    "assumptions".into(),
+                    Json::Object(vec![
+                        ("old_count".into(), Json::Int(0)),
+                        ("new_count".into(), Json::Int(0)),
+                        ("changed".into(), Json::Bool(false)),
+                        ("old".into(), Json::Array(vec![])),
+                        ("new".into(), Json::Array(vec![])),
+                    ]),
+                ),
+                ("kernel_proof".into(), cert_json(&cert)),
+                ("allowances".into(), Json::Array(vec![])),
+                ("unused_allowances".into(), Json::Array(vec![])),
+            ])
+            .to_json_string()
+        );
+    } else {
+        println!("[xiryu] Result: REJECTED");
+        println!("[xiryu] Detail: {detail}");
+        println!("[xiryu] Scope: {scope}");
+        println!("[xiryu] Evidence: {evidence}");
+        println!("[xiryu] Kernel proof: REJECTED (translation_validation)");
+    }
+    4
+}
+
 fn run(args: &[String]) -> Result<u8, CliErr> {
     let (mut files, mut domain, mut depth, mut json) = (vec![], None, None, false);
+    let mut allow_files: Vec<&str> = vec![];
     let mut cap = crate::decl::DEFAULT_EXPLICIT_MAX_STATES;
     let mut i = 0;
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
             "--domain" => domain = Some(take_opt_val(args, &mut i, inline, flag)?),
+            "--allow" => {
+                let val = take_opt_val(args, &mut i, inline, flag)?;
+                if inline.is_none() && val.starts_with('-') && val != "-" {
+                    return Err(CliErr::msg(format!("argument {flag}: expected one argument")));
+                }
+                allow_files.push(val);
+            }
             "--depth" | "--max-states" => {
                 let n = take_opt_val(args, &mut i, inline, flag)?
                     .parse::<usize>()
@@ -400,49 +833,308 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     )
     .map_err(|e| CliErr::msg(format!("diff requires a declarative domain: {}", e.message)))?;
     let cfg = check_solver()?;
-    let old = Model::load(&cfg, Path::new(left), &schema)?;
-    let new = Model::load(&cfg, Path::new(right), &schema)?;
+    let old = match Model::load(&cfg, Path::new(left), &schema) {
+        Ok(m) => m,
+        Err(LoadErr::Rejected(detail)) => return Ok(emit_tv_rejected(json, &detail)),
+        Err(LoadErr::Cli(e)) => return Err(e),
+    };
+    let new = match Model::load(&cfg, Path::new(right), &schema) {
+        Ok(m) => m,
+        Err(LoadErr::Rejected(detail)) => return Ok(emit_tv_rejected(json, &detail)),
+        Err(LoadErr::Cli(e)) => return Err(e),
+    };
     if old.decl.decls != new.decl.decls || old.actions.keys().ne(new.actions.keys()) {
         return Err(CliErr::msg(
             "unsupported state or operation schema mismatch",
         ));
     }
-    let changes = changes(&old.decl, &new.decl);
-    let out = match search(&old, &new, depth, cap) {
+    check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
+    let allowances = load_allowances(&allow_files, &schema, &old, &new)?;
+    let has_allow = !allowances.is_empty();
+    let decl_changes = changes(&old.decl, &new.decl);
+
+    let mut report = match search(&old, &new, depth, cap, &allowances) {
         Ok(r) => r,
-        Err(ExploreError::Budget(m)) => Outcome::plain("INCOMPLETE", &m),
+        Err(ExploreError::Budget(m)) => SearchReport {
+            outcome: Outcome::plain("INCOMPLETE", &m),
+            seen_states: vec![],
+            explored_states: 0,
+            max_common_depth: 0,
+            checked_steps: None,
+            cutoff: Some("state_budget"),
+            matched_counts: vec![0; allowances.len()],
+        },
         Err(ExploreError::Tool(m)) => return Err(CliErr::msg(m)),
     };
-    let scope = "finite named executions under each model's assumptions. Property and fairness equivalence unchecked";
-    let evidence = "1-step DRAT translation validation on both sides. Explicit comparison with no diff certificate";
+
+    let cert = if has_allow {
+        match (report.outcome.status, report.cutoff) {
+            ("MATCH" | "ALLOWED", None) => {
+                let common_bits: Vec<Vec<bool>> = report
+                    .seen_states
+                    .iter()
+                    .map(|s| old.state_bits(s))
+                    .collect::<Result<_, _>>()
+                    .map_err(CliErr::msg)?;
+                certify_inductive_closure(
+                    &cfg,
+                    &old,
+                    &new,
+                    &allowances,
+                    &common_bits,
+                    report.checked_steps.unwrap_or(0),
+                )
+                .map_err(CliErr::msg)?
+            }
+            ("INCOMPLETE", Some("depth_limit")) => {
+                let d = report.checked_steps.unwrap_or(0);
+                certify_bounded_bmc(&cfg, &old, &new, &allowances, d).map_err(CliErr::msg)?
+            }
+            ("INCOMPLETE", Some("state_budget")) => CertOutcome::NotRun {
+                detail: "search stopped by --max-states budget before closure".into(),
+            },
+            _ => CertOutcome::NotRun {
+                detail: "disallowed difference witness found and replayed on both translated models"
+                    .into(),
+            },
+        }
+    } else {
+        CertOutcome::NotRun {
+            detail: "explicit comparison without diff certificate".into(),
+        }
+    };
+
+    if let CertOutcome::Rejected { detail, .. } = &cert {
+        report.outcome = Outcome::plain("REJECTED", detail);
+    }
+
+    let scope = if has_allow {
+        "first divergence along common finite named execution prefixes under each model's assumptions; continuations after an allowed divergence are unchecked. Property and fairness equivalence unchecked"
+    } else {
+        "finite named executions under each model's assumptions. Property and fairness equivalence unchecked"
+    };
+    let evidence = if !has_allow {
+        "1-step DRAT translation validation on both sides. Explicit comparison with no diff certificate".to_string()
+    } else {
+        match &cert {
+            CertOutcome::Accepted {
+                kind: "inductive_closure",
+                ..
+            } => "1-step DRAT translation validation on both sides. Explicit common-prefix search plus DRAT-certified inductive closure proof (xiryu-kernel accepted)".to_string(),
+            CertOutcome::Accepted {
+                kind: "bounded_bmc",
+                checked_steps: Some(d),
+                ..
+            } => format!(
+                "1-step DRAT translation validation on both sides. Explicit common-prefix search plus DRAT-certified bounded proof through {d} steps (xiryu-kernel accepted)"
+            ),
+            CertOutcome::Accepted { .. } => "1-step DRAT translation validation on both sides. DRAT-certified out-of-scope check (xiryu-kernel accepted)".to_string(),
+            CertOutcome::Rejected { .. } => "1-step DRAT translation validation on both sides. Out-of-scope difference proof rejected by xiryu-kernel".to_string(),
+            CertOutcome::NotRun { .. } if matches!(report.outcome.status, "REMOVED" | "ADDED" | "CHANGED") => {
+                "1-step DRAT translation validation on both sides. Disallowed witness replayed on both translated models".to_string()
+            }
+            CertOutcome::NotRun { detail } => {
+                format!("1-step DRAT translation validation on both sides. Explicit comparison with no diff certificate ({detail})")
+            }
+        }
+    };
+
+    let old_assumes: Vec<String> = old.decl.assumes.iter().map(format_bool_expr).collect();
+    let new_assumes: Vec<String> = new.decl.assumes.iter().map(format_bool_expr).collect();
+    let assumes_changed = old.decl.assumes != new.decl.assumes;
+    let complete = report.cutoff.is_none()
+        && matches!(report.outcome.status, "MATCH" | "ALLOWED");
+
+    let unused_ids: Vec<String> = allowances
+        .iter()
+        .zip(&report.matched_counts)
+        .filter_map(|(r, &c)| (c == 0).then(|| r.id.clone()))
+        .collect();
+
     if json {
-        let step = match (&out.old, &out.new) {
+        let step = match (&report.outcome.old, &report.outcome.new) {
             (Json::Array(t), _) | (_, Json::Array(t)) => Json::Int((t.len() - 1) as i64),
             _ => Json::Null,
         };
+        let allowances_json = allowances
+            .iter()
+            .zip(&report.matched_counts)
+            .map(|(r, &matched)| {
+                Json::Object(vec![
+                    ("id".into(), Json::Str(r.id.clone())),
+                    ("direction".into(), Json::Str(r.direction.as_str().into())),
+                    ("action".into(), Json::Str(r.action.clone())),
+                    ("pre".into(), Json::Str(r.pre_raw.clone())),
+                    ("pre_version".into(), Json::Str("common".into())),
+                    ("post".into(), Json::Str(r.post_raw.clone())),
+                    (
+                        "post_version".into(),
+                        Json::Str(r.direction.post_version().into()),
+                    ),
+                    ("reason".into(), Json::Str(r.reason.clone())),
+                    ("matched".into(), Json::Int(matched as i64)),
+                ])
+            })
+            .collect();
         println!(
             "{}",
             Json::Object(vec![
                 ("schema".into(), Json::Str("xiryu-diff/v1".into())),
-                ("status".into(), Json::Str(out.status.into())),
-                ("detail".into(), Json::Str(out.reason)),
+                ("status".into(), Json::Str(report.outcome.status.into())),
+                ("detail".into(), Json::Str(report.outcome.reason)),
                 ("scope".into(), Json::Str(scope.into())),
-                ("evidence".into(), Json::Str(evidence.into())),
+                ("evidence".into(), Json::Str(evidence)),
                 (
                     "changes".into(),
-                    Json::Array(changes.iter().map(|s| Json::Str(s.to_string())).collect())
+                    Json::Array(
+                        decl_changes
+                            .iter()
+                            .map(|s| Json::Str(s.to_string()))
+                            .collect()
+                    )
                 ),
                 ("step".into(), step),
-                ("old_trace".into(), out.old),
-                ("new_trace".into(), out.new)
+                ("old_trace".into(), report.outcome.old),
+                ("new_trace".into(), report.outcome.new),
+                (
+                    "bounds".into(),
+                    Json::Object(vec![
+                        ("complete".into(), Json::Bool(complete)),
+                        (
+                            "cutoff".into(),
+                            report
+                                .cutoff
+                                .map(|c| Json::Str(c.into()))
+                                .unwrap_or(Json::Null),
+                        ),
+                        (
+                            "checked_steps".into(),
+                            report
+                                .checked_steps
+                                .map(|n| Json::Int(n as i64))
+                                .unwrap_or(Json::Null),
+                        ),
+                        (
+                            "depth_limit".into(),
+                            depth.map(|n| Json::Int(n as i64)).unwrap_or(Json::Null),
+                        ),
+                        ("max_states".into(), Json::Int(cap as i64)),
+                        (
+                            "explored_states".into(),
+                            Json::Int(report.explored_states as i64),
+                        ),
+                    ]),
+                ),
+                (
+                    "assumptions".into(),
+                    Json::Object(vec![
+                        ("old_count".into(), Json::Int(old_assumes.len() as i64)),
+                        ("new_count".into(), Json::Int(new_assumes.len() as i64)),
+                        ("changed".into(), Json::Bool(assumes_changed)),
+                        (
+                            "old".into(),
+                            Json::Array(old_assumes.into_iter().map(Json::Str).collect()),
+                        ),
+                        (
+                            "new".into(),
+                            Json::Array(new_assumes.into_iter().map(Json::Str).collect()),
+                        ),
+                    ]),
+                ),
+                ("kernel_proof".into(), cert_json(&cert)),
+                ("allowances".into(), Json::Array(allowances_json)),
+                (
+                    "unused_allowances".into(),
+                    Json::Array(unused_ids.into_iter().map(Json::Str).collect()),
+                ),
             ])
             .to_json_string()
         );
     } else {
-        println!("[xiryu] Result: {}", out.status);
-        println!("[xiryu] Detail: {}", out.reason);
-        println!("[xiryu] Scope: {scope}\n[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {changes:?}");
-        for (side, trace) in [("old", out.old), ("new", out.new)] {
+        println!("[xiryu] Result: {}", report.outcome.status);
+        println!("[xiryu] Detail: {}", report.outcome.reason);
+        println!("[xiryu] Scope: {scope}\n[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");
+        if has_allow {
+            let bounds_line = match report.cutoff {
+                None if complete => format!(
+                    "complete closure across {} common state(s) (max prefix depth {}, checked through step {}; --max-states {cap})",
+                    report.explored_states,
+                    report.max_common_depth,
+                    report.checked_steps.unwrap_or(0)
+                ),
+                Some("depth_limit") => format!(
+                    "depth cutoff at {} step(s) across {} common state(s) (paths > {} steps unchecked; --max-states {cap})",
+                    report.checked_steps.unwrap_or(0),
+                    report.explored_states,
+                    report.checked_steps.unwrap_or(0)
+                ),
+                Some("state_budget") => {
+                    format!("state budget cutoff (--max-states {cap}; incomplete exploration)")
+                }
+                _ => format!(
+                    "stopped on disallowed witness at step {} (explored {} common state(s); --max-states {cap})",
+                    report.checked_steps.unwrap_or(0),
+                    report.explored_states
+                ),
+            };
+            println!("[xiryu] Bounds: {bounds_line}");
+            println!(
+                "[xiryu] Assumptions: old={} new={} ({})",
+                old_assumes.len(),
+                new_assumes.len(),
+                if assumes_changed { "changed" } else { "unchanged" }
+            );
+            match &cert {
+                CertOutcome::Accepted {
+                    kind,
+                    checked_steps,
+                    obligations,
+                    ..
+                } => match checked_steps {
+                    Some(d) if *kind == "bounded_bmc" => println!(
+                        "[xiryu] Kernel proof: ACCEPTED ({kind}, steps 0..={d}, {obligations} obligation(s))"
+                    ),
+                    _ => println!(
+                        "[xiryu] Kernel proof: ACCEPTED ({kind}, {obligations} obligation(s))"
+                    ),
+                },
+                CertOutcome::Rejected { kind, detail } => {
+                    println!("[xiryu] Kernel proof: REJECTED ({kind}: {detail})");
+                }
+                CertOutcome::NotRun { detail } => {
+                    println!("[xiryu] Kernel proof: NOT_RUN ({detail})");
+                }
+            }
+            let summary: Vec<String> = allowances
+                .iter()
+                .zip(&report.matched_counts)
+                .map(|(r, &c)| {
+                    format!(
+                        "{} ({} {}, post@{}): {} match(es)",
+                        r.id,
+                        r.direction.as_str(),
+                        r.action,
+                        r.direction.post_version(),
+                        c
+                    )
+                })
+                .collect();
+            let matched_rules = report.matched_counts.iter().filter(|&&c| c > 0).count();
+            println!(
+                "[xiryu] Allowances: {matched_rules}/{} matched [{}]",
+                allowances.len(),
+                summary.join("; ")
+            );
+            if !unused_ids.is_empty() {
+                println!("[xiryu] Unused allowances (never matched): {unused_ids:?}");
+            }
+            if !decl_changes.is_empty() {
+                println!(
+                    "[xiryu] Warning: declaration changes outside action-sequence comparison are not approved by --allow: {decl_changes:?}"
+                );
+            }
+        }
+        for (side, trace) in [("old", report.outcome.old), ("new", report.outcome.new)] {
             if let Json::Array(steps) = trace {
                 for (i, s) in steps.iter().enumerate() {
                     println!("{side} step {i}: {}", s.to_json_string())
@@ -450,9 +1142,10 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
             }
         }
     }
-    Ok(match out.status {
-        "MATCH" => 0,
+    Ok(match report.outcome.status {
+        "MATCH" | "ALLOWED" => 0,
         "INCOMPLETE" => 3,
+        "REJECTED" => 4,
         _ => 1,
     })
 }
@@ -502,5 +1195,55 @@ mod tests {
         let diff =
             validate_translation_for(&cfg, &sem, &spec, TvScope::IncludeTransitions).unwrap();
         assert_eq!(diff.status, "FAIL", "{}", diff.reason);
+    }
+
+    #[test]
+    fn certify_rejects_changed_even_when_removed_and_added_both_match() {
+        let Ok(cfg) = check_solver() else {
+            eprintln!("requires CaDiCaL and the kernel");
+            return;
+        };
+        let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+            "protocol",
+            domains_dir_if_present().as_deref(),
+            templates_dir_if_present().as_deref(),
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("xiryu-diff-unit-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let old_p = dir.join("old.dsl");
+        let new_p = dir.join("new.dsl");
+        let allow_p = dir.join("allow.toml");
+        std::fs::write(
+            &old_p,
+            "mode bmc\nsteps 2\nint x 0..2\ninit x == 0\naction go: x == 0 => next.x == 1\nforbid false\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &new_p,
+            "mode bmc\nsteps 2\nint x 0..2\ninit x == 0\naction go: x == 0 => next.x == 2\nforbid false\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &allow_p,
+            "schema = \"xiryu-diff-allow/v1\"\n[[allow]]\ndirection = \"removed\"\naction = \"go\"\npre = \"x == 0\"\npost = \"x == 1\"\n[[allow]]\ndirection = \"added\"\naction = \"go\"\npre = \"x == 0\"\npost = \"x == 2\"\n",
+        )
+        .unwrap();
+        let Ok(old) = Model::load(&cfg, &old_p, &schema) else {
+            panic!("old load failed");
+        };
+        let Ok(new) = Model::load(&cfg, &new_p, &schema) else {
+            panic!("new load failed");
+        };
+        let rules = load_allowances(&[allow_p.to_str().unwrap()], &schema, &old, &new).unwrap();
+        // Explicit search catches CHANGED.
+        let rep = search(&old, &new, None, 100, &rules).unwrap();
+        assert_eq!(rep.outcome.status, "CHANGED");
+        // SAT/DRAT certification also detects SAT (out-of-scope CHANGED) rather than UNSAT.
+        let init_bits = old.state_bits(&vec![0]).unwrap();
+        let cert_err = certify_inductive_closure(&cfg, &old, &new, &rules, &[init_bits], 1)
+            .expect_err("CHANGED must be SAT in OutOfScopeDiff");
+        assert!(cert_err.contains("OutOfScopeDiff"), "{cert_err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

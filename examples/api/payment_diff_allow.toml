@@ -1,0 +1,11 @@
+# Declared behavioral allowance for examples/api/payment_v2_design.dsl when reducing
+# gateway timeout retries from 2 to 1 (`auth_retries < 2` -> `auth_retries < 1`).
+schema = "xiryu-diff-allow/v1"
+
+[[allow]]
+id = "drop-second-retry"
+direction = "removed"
+action = "retry_gateway_timeout"
+pre = "state == gateway_retry and auth_retries == 1"
+post = "state == gateway_retry and auth_retries == 2"
+reason = "Limit gateway timeout retries from 2 to 1"

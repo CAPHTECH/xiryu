@@ -217,7 +217,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2 |
 | `forge` | native | |
 | `prove` | native | `--domain` accepts declarative DSFLs only |
-| `diff` | native | Shortest distinguishing finite history for two declarative DSFL versions |
+| `diff` | native | Shortest distinguishing finite history for two declarative DSFL versions (optional `--allow` with DRAT certification) |
 | `capability` | native | Action-sequence reachability (`capability`) and conditional enabledness (`must_enable`) on a declarative DSFL |
 | `ambiguity` | native | Search one finite-state safety model (`.xry` or declarative DSFL) for observationally diverging execution pairs on identical initial state and external inputs |
 | `judgment` | native | Present `diff`/`ambiguity` examples to stakeholders, store explicit human decisions (`xiryu-judgments/v1`), re-check against future specs, and detect baseline tampering (`--baseline`) |
@@ -283,7 +283,7 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 | `meta` | Base `VERIFIED`, checks executed, no failing findings | Unallowed `SURVIVED`, no checks executed, `--strict` findings or other audit failure | `SPEC ERROR` / `ERROR` (incl. a Python DSFL given to `--domain`) | base `INCONCLUSIVE` / `VACUOUS` (`--domain`) | base `REJECTED` (`--domain`) | |
 | `prove` | `VERIFIED` | `REJECTED` | `ERROR` | | | |
 | `structure` | `PASS` | `FAIL` | `SPEC ERROR` / `ERROR` | `VACUOUS` | `REJECTED` | |
-| `diff` | `MATCH` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | | |
+| `diff` | `MATCH` / `ALLOWED` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | `REJECTED` | |
 | `capability` | `SATISFIED` | `UNSATISFIED` | `SPEC ERROR` / `ERROR` | `UNREACHABLE` / `INCOMPLETE` | `REJECTED` | |
 | `ambiguity` | `NO_DIVERGENCE` | `DIVERGENT` (decision material, not automatically a defect) | `SPEC ERROR` / `ERROR` (incl. `DOMAIN MISMATCH`) | `UNEXECUTABLE` / `INCOMPLETE` | | |
 | `judgment` | `SATISFIED` / `RECORDED` / `PRESENTED` | `COLLISION` / `CONTRADICTORY` / `TAMPERED` | `SPEC ERROR` / `ERROR` (incl. `DOMAIN MISMATCH`) | `UNDECIDED` / `UNREACHABLE` / `INCOMPLETE` | `REJECTED` | |

@@ -128,7 +128,9 @@ checks can also run without weakening mutants. Inspect individual outcomes.
 Declarative `--strict` fails on property or liveness support failures too.
 A passing audit does not establish that all intended behaviors remain possible, nor does catching every weakening mutant prove observational uniqueness.
 For an old and a new declarative model use [diff](diff.md) to find a lost retry
-even when both the guard and its requirement changed together; to pin positive
+even when both the guard and its requirement changed together, or pass `--allow FILE`
+to exempt a declared first-divergence change and DRAT-certify that no out-of-scope
+first divergence exists (post-allowance continuations and declaration changes remain unchecked); to pin positive
 requirements standalone without an older version use [capability](capability.md).
 For a single finite-state safety model use [ambiguity](ambiguity.md) to search for two requirement-satisfying executions with the same initial state and external inputs that diverge in observable outcomes (decision material for human review, not automatically a defect).
 To present concrete `diff` / `ambiguity` examples to stakeholders, store explicit human decisions (never treating `undecided` as approved), and re-check them against future spec changes and baseline tampering, use [judgment](judgment.md).

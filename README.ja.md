@@ -159,7 +159,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否 |
 | `forge` | ネイティブ | |
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ |
-| `diff` | ネイティブ | 宣言的 DSFL の新旧仕様で最初に異なる操作列を探索 |
+| `diff` | ネイティブ | 宣言的 DSFL の新旧仕様で最初に異なる操作列を探索（`--allow` による許容変更宣言と DRAT 証明検査に対応） |
 | `capability` | ネイティブ | 宣言的 DSFL 単体での操作列到達可能性（`capability`）と条件付き実行可能性（`must_enable`）検査 |
 | `ambiguity` | ネイティブ | 単一の有限状態安全モデル（`.xry`・宣言的 DSFL）で同一初期状態・同一外部入力列から観測結果が分かれる実行対を探索 |
 | `judgment` | ネイティブ | `diff`/`ambiguity` の具体例を人間判断用に提示・保存（`xiryu-judgments/v1`）し、将来の仕様変更での再検査とベースライン改ざん検知（`--baseline`）を実行 |
@@ -205,7 +205,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `meta` | ベースが `VERIFIED` で、検査を実行し、失敗条件に該当しない | 未許可の `SURVIVED`、検査対象なし、`--strict` での指摘など | `SPEC ERROR` / `ERROR`（`--domain` に Python DSFL を渡した場合を含む） | ベースが `INCONCLUSIVE` / `VACUOUS`（`--domain`） | ベースが `REJECTED`（`--domain`） | |
 | `prove` | `VERIFIED` | `REJECTED` | `ERROR` | | | |
 | `structure` | `PASS` | `FAIL` | `SPEC ERROR` / `ERROR` | `VACUOUS` | `REJECTED` | |
-| `diff` | `MATCH` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | | |
+| `diff` | `MATCH` / `ALLOWED` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | `REJECTED` | |
 | `capability` | `SATISFIED` | `UNSATISFIED` | `SPEC ERROR` / `ERROR` | `UNREACHABLE` / `INCOMPLETE` | `REJECTED` | |
 | `ambiguity` | `NO_DIVERGENCE` | `DIVERGENT`（人間判断の材料であり自動欠陥ではない） | `SPEC ERROR` / `ERROR`（`DOMAIN MISMATCH` を含む） | `UNEXECUTABLE` / `INCOMPLETE` | | |
 | `judgment` | `SATISFIED` / `RECORDED` / `PRESENTED` | `COLLISION` / `CONTRADICTORY` / `TAMPERED` | `SPEC ERROR` / `ERROR`（`DOMAIN MISMATCH` を含む） | `UNDECIDED` / `UNREACHABLE` / `INCOMPLETE` | `REJECTED` | |
