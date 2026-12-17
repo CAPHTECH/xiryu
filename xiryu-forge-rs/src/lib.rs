@@ -3,6 +3,7 @@
 pub mod annotations;
 pub mod cli;
 pub mod cnf;
+pub mod compose;
 pub mod config_extract;
 pub mod decl;
 pub mod decl_meta;

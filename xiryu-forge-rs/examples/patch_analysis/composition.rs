@@ -1,4 +1,5 @@
 //! Two owners, interleaved atomic events and one optional completion barrier (#176).
+mod product;
 use super::model::{atoms, has, safe, verify, State, System};
 use std::collections::BTreeSet;
 use xiryu_forge_rs::{
@@ -205,6 +206,7 @@ fn matches_witness(path: &[Event], states: &[State]) -> bool {
 }
 
 pub fn run() -> Result<(), String> {
+    product::run()?;
     for case in [PatchOnly, AuthOnly, Concurrent, Ordered] {
         let spec = parse_xry_spec(&compose(case))?;
         let paths = check(case, &spec)?;
