@@ -136,5 +136,6 @@ safety rules. They check reachability counts against the power set and
 all partial permutations. The checker has no fixed domain count.
 It provides an explicit baseline for small systems. The separate
 [contract checker (#183)](contracts.md) reuses successful obligations and
-falls back to this baseline. Kernel certification of the product, temporal
-progress and fairness (#184) remain outside both checkers' scope.
+falls back to this baseline. The [progress checker (#184)](progress.md)
+uses the complete product to check completion and recovery under fairness
+assumptions. Kernel certification of the product remains out of scope.

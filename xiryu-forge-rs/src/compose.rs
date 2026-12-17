@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod contracts;
+pub mod progress;
 mod xry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,6 +97,12 @@ impl Report {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Exploration {
+    Histories,
+    Graph,
+}
+
 type Group<'a> = Vec<(usize, &'a Action)>;
 type Plan<'a> = BTreeMap<Vec<String>, Group<'a>>;
 
@@ -109,6 +116,10 @@ fn identifier(name: &str) -> bool {
 
 impl Product {
     fn plan(&self) -> Result<Plan<'_>, String> {
+        self.plan_with(&[])
+    }
+
+    fn plan_with(&self, patterns: &[(&str, &Pattern)]) -> Result<Plan<'_>, String> {
         if self.domains.is_empty() {
             return Err("no domains".into());
         }
@@ -162,6 +173,9 @@ impl Product {
             Ok(())
         };
         validate("initial", &self.initial)?;
+        for (site, pattern) in patterns {
+            validate(site, pattern)?;
+        }
         for (key, (_, a)) in &actions {
             validate(key, &a.guard)?;
         }
@@ -285,7 +299,10 @@ impl Product {
 
     /// Enumerate all prefixes breadth first. A repeated state keeps its distinct history.
     pub fn check(&self, limits: Limits) -> Result<Report, String> {
-        let plan = self.plan()?;
+        Ok(self.explore(limits, &self.plan()?, Exploration::Histories))
+    }
+
+    fn explore(&self, limits: Limits, plan: &Plan<'_>, mode: Exploration) -> Report {
         let mut required = BTreeSet::new();
         for d in &self.domains {
             for a in &d.actions {
@@ -306,7 +323,7 @@ impl Product {
         for state in tuples(initial) {
             if remaining == 0 {
                 report.status = Status::TupleLimit;
-                return Ok(report);
+                return report;
             }
             remaining -= 1;
             let step = self.step(state, vec![]);
@@ -318,7 +335,7 @@ impl Product {
         }
         if report.prefixes.is_empty() {
             report.status = Status::ContradictoryInitial;
-            return Ok(report);
+            return report;
         }
         let mut cursor = 0;
         let mut expanded = BTreeSet::new();
@@ -327,11 +344,11 @@ impl Product {
             cursor += 1;
             let current = path.last().unwrap();
             let at_bound = path.len() > limits.depth;
-            if at_bound && expanded.contains(&current.state) {
+            if (at_bound || mode == Exploration::Graph) && expanded.contains(&current.state) {
                 continue;
             }
             expanded.insert(current.state.clone());
-            for (keys, group) in &plan {
+            for (keys, group) in plan {
                 let choices: Vec<Vec<_>> = group
                     .iter()
                     .map(|&(j, a)| {
@@ -351,7 +368,7 @@ impl Product {
                     }
                     if remaining == 0 {
                         report.status = Status::TupleLimit;
-                        return Ok(report);
+                        return report;
                     }
                     remaining -= 1;
                     let mut next = current.state.clone();
@@ -377,7 +394,7 @@ impl Product {
                 .prefixes
                 .iter()
                 .all(|path| path.last().unwrap().violations.is_empty());
-        Ok(report)
+        report
     }
 }
 
