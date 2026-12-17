@@ -3,6 +3,19 @@
 Entry point for agents working in this repository. Details live in the linked docs; this file only lists what
 you need to run and what you must not break.
 
+## Definition of done for features and behavior changes
+
+- When creating or refining an issue, include the skill update and its verification in the acceptance criteria.
+- In the same PR, update [the xiryu skill](skills/xiryu/SKILL.md) and the relevant files in
+  `skills/xiryu/references/` for new or changed capabilities, examples, APIs, CLI behavior, verdicts or limits.
+  Explain when to use the feature, how to run it, what the output establishes and what remains unchecked.
+  Keep the quick contract and both README files aligned with CLI changes.
+- Run the documented example, check its actual verdict and exit code and add a regression test where relevant.
+  The smoke suite includes `tests/test_skill_contract.py`. For the Rust patch and composition guide also run
+  `python3 -B tests/check_patch_skill.py`. Include evidence and limits in the PR.
+- If an internal change leaves usage and interpretation unchanged, explain why in the PR description on a line
+  starting with `Skill unchanged:`. Reviewers verify the explanation or the actual skill changes before merge.
+
 ## CI flow ([docs/ci.en.md](docs/ci.en.md))
 
 Pull requests and pushes to `main` run only a light tier. The complete verification set (full Python suites, the
