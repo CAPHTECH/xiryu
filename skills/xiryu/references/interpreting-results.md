@@ -143,6 +143,16 @@ even when both the guard and its requirement changed together.
 | `scc` (`--max-states N`) | `reachable_states=..., scc_count=..., bottom_sccs=..., deadlocks=..., trap_sccs=...` / `TRAP SCC (...)` / `TRUNCATED at --max-states=N` | Bounded explicit BFS (default `50000`) + iterative Tarjan SCC decomposition. With `--terminal`, any bottom SCC containing a non-terminal state (`1-state non-terminal deadlock`, `1-state absorbing self-loop`, or `K-state absorbing livelock cycle`) is flagged as a `TRAP SCC`; when `--terminal` is omitted, non-deadlock bottom SCCs that contain **no** initial state are flagged as absorbing non-initial traps. Non-terminal deadlocks, `TRAP SCC`, and BFS truncation (`TRUNCATED` on any BFS-dependent check `coverage`, `commutativity`, or `scc`) exit `1` under `--strict`. |
 | `--conserve INT_EXPR` / `--monotone EXPR` / `--symmetry V1:W1,...` | `CONSERVED` / `MONOTONE (>=)` / `MONOTONE (latch: true -> true)` / `SYMMETRIC` vs `VIOLATION (conserve)` / `VIOLATION (monotone)` / `ASYMMETRIC` | 1-step inductive DRAT obligations ($\Phi(s') == \Phi(s)$, integer $\Phi(s') \ge \Phi(s)$ or boolean `true -> true` latch, and equivariance across `Assume`, `Init`, `Trans`, and safety `Property` including `pool[i]:pool[j]` slots). **Any failed algebraic obligation always exits `1` (`[structure] Result: FAIL`), even without `--strict`.** |
 
+## Distinguishing Lean Model Theorems, Rust Correspondence Checks, and Kernel-Accepted Proofs
+
+When explaining how much assurance a declarative DSFL `VERIFIED` result carries (see `xiryu-proof/DECL_MODEL_GAP.md`), keep these three artifacts separate:
+
+1. **Lean model theorems** (`xiryu-proof/XiryuSoundness.lean`, `XiryuTTSoundness.lean`, `XiryuDeclSoundness.lean`): universal proofs checked by the Lean 4 kernel (standard axioms only) over **models** of the DRAT/TT checkers and of the minimal post-`xiryu-decl-ir` Bool 1-step declarative fragment (`compileDeclStep1_sem_iff`, `compileDeclStep1_unsat_implies_safe`). They do **not** cover the shared `xiryu-decl-ir` frontend (parsing/macros/desugaring), non-Bool/container/multi-step/induction/LTL features, or Rust code directly.
+2. **Rust correspondence & fault-injection checks** (`xiryu-forge-rs/tests/decl_soundness_correspondence.rs`, `xiryu-proof/decl_correspondence.py`, `xiryu-proof/tt_difftest.py`): reproducible **finite** differential tests showing exact agreement between the Rust binaries and the Lean models on tested inputs and confirming that injected bugs (such as guard inversion or missing frame constraints) are caught. They provide empirical correspondence evidence, **not** a machine-checked refinement proof of the Rust implementation.
+3. **Kernel-accepted individual proofs** (`xiryu-kernel` / `xiryu-tt` at runtime): per-run certificates establishing UNSAT for one specific emitted CNF (plus per-run 1-step DRAT TV certifying Path A ↔ Path B on that spec's post-`xiryu-decl-ir` IR). They certify that run's formula—not other specs, not `xiryu-decl-ir`, and not real-world modeling fidelity.
+
+Never claim "full DSFL proved" or "entire implementation proved".
+
 ## REJECTED
 
 - From `check` or `structure` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed
