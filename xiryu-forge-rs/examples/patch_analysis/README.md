@@ -1,0 +1,92 @@
+# Patch impact experiments (#173, #174, #175)
+
+Run from a checkout with CaDiCaL on PATH or set XIRYU_CADICAL. The tests use
+the Rust parser and exhaustive enumeration. The example also runs the native
+BMC verifier with the kernel and a single solver thread.
+
+```sh
+(cd xiryu-kernel && cargo build --release)
+cd xiryu-forge-rs
+cargo test --example patch_analysis
+cargo run --release --example patch_analysis
+```
+
+These experiments use a small, embedded Rust model. They add no public CLI
+commands. Edit `bank()` in model.rs to inspect the input. In the baseline, the
+API (0) accepts protocol 1 and adds protocol 2 on update. The bank (1) replaces
+protocol 1 with 2. Device 2 depends on 3 in a disjoint component. A state is
+a bit mask of updated devices. Thus the run `[0, 2]` starts with no updates
+and upgrades the bank first, immediately breaking the API.
+
+Each device updates once. A mandatory edge points from consumer to supplier.
+A link requires at least one common protocol. The reference propagates failures
+backwards until stable, including around cycles. A compatible cycle with no
+originating failure remains available. The translator enumerates incompatible
+version pairs along all mandatory paths from the service and emits a Boolean
+BMC spec. For these inputs, `agrees` checks every initial valuation, state pair
+per action (including frames), and forbidden state after parsing. It caps the
+model at eight devices because the state-pair check costs O(4^n) per action.
+
+## Independent laws
+
+| Premise | Transformation | Required observation |
+| --- | --- | --- |
+| Two disjoint groups, no shared resources | Update device 2 alone | API availability stays unchanged |
+| Both endpoints share a protocol, compatibility is existential | Add protocol 3 to the API | The service stays available |
+| Two deterministic updates are independently enabled and write disjoint bits | Exchange updates 0 and 2 | Final version mask and availability agree |
+
+These requirements come from the example's domain assumptions. The test suite
+also injects shared errors before both consumers see the input, including an
+invented dependency, a highest-protocol-only policy and a dropped operation.
+Agreement still holds on the corrupted input. The relations fail and report
+the law, both original test inputs, operation sequences and observations.
+Run `cargo test --example patch_analysis common_mode -- --nocapture` to inspect
+them. An inapplicable pair cannot count as a pass. The exchange law says
+nothing about intermediate safety.
+
+## Projection and replay
+
+Keep the service and its transitive suppliers. Drop other device bits and
+their incident ordering edges. Exhaustively check the initial mapping,
+availability equality and each full update's projection to either one
+reduced step or the same reduced state. Removing hidden steps cannot make
+a witness longer. A violation within depth k must therefore have a reduced
+witness within k. This argument assumes fixed links, instantaneous propagation
+and the single-device effects above. Dynamic dependencies, delayed failures,
+shared-resource contention, fairness and liveness are outside this model.
+
+Check the reverse direction for each reported witness by replaying from zero
+with hidden bits clear. If projection or replay fails, recheck the complete
+model. If that cannot decide, return an error. The second fixture adds a
+hidden prerequisite. The shorter witness fails replay, so the full model
+supplies `[0, 4, 6]`. The third fixture enforces API before bank and is safe.
+
+Compare the same depth (4) and machine for both variants. The first fixture
+has 16 versus 4 possible valuations and 37 variables / 163 clauses versus
+19 / 45 in the depth-4 safety formula. Counts describe the generated formula,
+even when verification stops earlier. Timings include translation, checks,
+formula measurement and solving. The reduced total includes dependency
+analysis, replay and any fallback. Small, single-run timings do not establish
+a speedup. The full enumeration here is a bounded research check.
+
+## Precedence synthesis
+
+Pairs mean (earlier, later). For each violating prefix, branch only on allowed
+edges that disable a step of that prefix. Every successful extension must do
+this. Deduplicate edge sets and stop extending accepted candidates. Cycles
+and missing paths cannot be repaired by further restricting execution.
+The search budget counts candidate evaluations. An unfinished search cannot
+establish impossibility or optimality.
+
+For every candidate the program compares the complete model with native BMC.
+The explicit search separately requires a completion path, no deadlock
+before completion, and a reachable checkpoint after the API upgrade alone
+(mask 1) with a rollback path to zero. A rollback may retrace a legal forward
+edge only for a reversible update. This models recovery on demand, outside
+the forward safety trace. It does not guarantee eventual completion of an
+arbitrary scheduler or minimize downtime.
+
+The first-ranked repair adds only (0, 1). Five of six device pairs remain
+unordered. Ties prefer more unordered pairs after transitive closure. The
+example never writes changes to the input. Results apply only to the listed
+precedence options and modeled faults.

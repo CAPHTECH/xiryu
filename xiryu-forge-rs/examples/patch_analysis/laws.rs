@@ -135,6 +135,7 @@ mod tests {
                 observe(&m, ops)
             })
             .unwrap_err();
+            println!("{error}");
             assert!(error.contains("Observation") && error.contains("System"));
         }
     }

@@ -75,6 +75,9 @@ fn solve(
     }
     let cnf = build_safety(&spec, steps, true, false)?;
     let trace = verify(&spec)?;
+    if trace.as_ref().is_some_and(|path| !replay(m, path, steps)) {
+        return Err("native counterexample failed local replay".into());
+    }
     println!("{label}: {} valuations, depth {steps} CNF {} variables, {} clauses, elapsed {:?}, trace {trace:?}",
         m.all()+1,cnf.num_vars,cnf.clauses.len(),start.elapsed());
     Ok(trace)
@@ -115,7 +118,10 @@ pub fn compare(full: &System) -> Result<(), String> {
     if baseline.is_some() != result.is_some() {
         return Err("verdict mismatch".into());
     }
-    println!("Full-model witness after replay: {result:?}");
+    println!(
+        "Full-model witness after replay: {result:?}, total including fallback: {:?}",
+        start.elapsed()
+    );
     Ok(())
 }
 
@@ -136,6 +142,8 @@ mod tests {
             let mut full = bank();
             full.needs = edges;
             let reduced = checked(&full, &full.reachable()).unwrap();
+            assert!(agrees(&full, &full.spec(full.size())));
+            assert!(agrees(&reduced, &reduced.spec(full.size())));
             for k in 0..=full.size() {
                 assert_eq!(bad(&full, k), bad(&reduced, k));
             }
