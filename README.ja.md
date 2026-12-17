@@ -146,7 +146,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 
 ## ネイティブ `xiryu` と `python3 xiryu-forge/delegate.py`
 
-すべてのコマンドを `xiryu` から実行します。ルートの `xiryu.py` は #137 P11 で廃止しました。`python3 xiryu-forge/delegate.py`（Python 3.11+、標準ライブラリのみ）は **委譲** の行を実行する内部のホストです。`check` では .xry と宣言的 DSFL も扱え、JSON 出力にも対応しています。`meta`、`forge`、`prove`、`refine`、`diff`、`capability`、`structure`、`domain init` / `extract` / `sql-extract` / `new` と宣言的 DSFL の受け入れゲート（`domain check <宣言的 DSFL>`）はネイティブバイナリだけで動きます。その検証の中核は Rust の `xiryu-forge` ワーカーで、検証するコマンドはこれを必須とします。
+すべてのコマンドを `xiryu` から実行します。ルートの `xiryu.py` は #137 P11 で廃止しました。`python3 xiryu-forge/delegate.py`（Python 3.11+、標準ライブラリのみ）は **委譲** の行を実行する内部のホストです。`check` では .xry と宣言的 DSFL も扱え、JSON 出力にも対応しています。`meta`、`forge`、`prove`、`refine`、`diff`、`capability`、`ambiguity`、`structure`、`domain init` / `extract` / `sql-extract` / `new` と宣言的 DSFL の受け入れゲート（`domain check <宣言的 DSFL>`）はネイティブバイナリだけで動きます。その検証の中核は Rust の `xiryu-forge` ワーカーで、検証するコマンドはこれを必須とします。
 Python 側では、宣言的スキーマの読み込み（`domain list` でのローカルの `domain.toml` の確認を含む）と `.dsl` のコンパイルにもワーカーを使います。
 `trace refine`、`trace attest`、`conformance` は、ワーカーが include を展開して仕様を解析し、Python がその結果（`xiryu-spec-ir/v1`）を使ってトレースの検査や契約の書き出しを行います。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu-forge/delegate.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu-forge/delegate.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行ではネイティブバイナリが基準です。その終了コードと出力は `tests/golden/` のゴールデン（`tests/test_golden.py` が検査。[tests/golden/README.md](tests/golden/README.md) を参照）とネイティブ専用のテストで固定しています。`python3 xiryu-forge/delegate.py` はゴールデンを記録した時点（Phase 1a）でそのコーパスについて同じ終了コードを返しましたが、現在も JSON を含む一部の `check` の出力を両 CLI で比較しています。委譲の行は `xiryu-forge/delegate.py` そのものです。
 
@@ -161,6 +161,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ |
 | `diff` | ネイティブ | 宣言的 DSFL の新旧仕様で最初に異なる操作列を探索 |
 | `capability` | ネイティブ | 宣言的 DSFL 単体での操作列到達可能性（`capability`）と条件付き実行可能性（`must_enable`）検査 |
+| `ambiguity` | ネイティブ | 単一の有限状態安全モデル（`.xry`・宣言的 DSFL）で同一初期状態・同一外部入力列から観測結果が分かれる実行対を探索 |
 | `refine` | ネイティブ | `.xry` と宣言的 DSFL。ランキング関数・デッドロック・活性の検査を含む |
 | `structure` | ネイティブ | `.xry` と宣言的 DSFL。Python DSFL は終了コード 2: `check --domain NAME --emit-xry` の `.xry` を監査 |
 | `trace check` | ネイティブ | トレース照合（Issue #13）。Issue #137 P4b からネイティブ。`--help` と使い方の誤り（`trace check --bogus`）もネイティブ。`trace check` または `trace -- check` で始まらない `trace` の行（`xiryu trace --help`、サブコマンドの欠落・不明、その前のオプション）は引き続き `xiryu-forge/delegate.py` 経由 |
@@ -205,6 +206,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `structure` | `PASS` | `FAIL` | `SPEC ERROR` / `ERROR` | `VACUOUS` | `REJECTED` | |
 | `diff` | `MATCH` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | | |
 | `capability` | `SATISFIED` | `UNSATISFIED` | `SPEC ERROR` / `ERROR` | `UNREACHABLE` / `INCOMPLETE` | `REJECTED` | |
+| `ambiguity` | `NO_DIVERGENCE` | `DIVERGENT`（人間判断の材料であり自動欠陥ではない） | `SPEC ERROR` / `ERROR`（`DOMAIN MISMATCH` を含む） | `UNEXECUTABLE` / `INCOMPLETE` | | |
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |
 | `trace check` | `CONFORMS` | `PROPERTY_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | | `INVALID_TRACE` |
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` / `PROPERTY_VIOLATED` / `NON_LINEARIZABLE` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |

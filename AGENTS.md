@@ -29,7 +29,7 @@ what the PR tier runs:
 PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --smoke
 ```
 
-The Rust implementation is canonical (Issue #137). `meta`, `forge`, `prove`, `refine`, `diff`, `capability`, `structure`, `domain init` / `extract` /
+The Rust implementation is canonical (Issue #137). `meta`, `forge`, `prove`, `refine`, `diff`, `capability`, `ambiguity`, `structure`, `domain init` / `extract` /
 `sql-extract` / `new` and the declarative gate run only in the native `xiryu` (`xiryu-forge-rs/target/release/xiryu`);
 `xiryu-forge/delegate.py` hosts only what the native binary delegates (README cli-coverage table), and
 `tests/test_import_closure.py` fails on a `xiryu-forge/*.py` module that xiryu-forge/delegate.py no longer reaches. The verifying

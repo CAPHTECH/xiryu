@@ -126,10 +126,11 @@ lines exits 1 by default and 0 with this flag. F1 strengthened to `x > 0` fails
 at the initial state, so the non-triviality check passes. Liveness support
 checks can also run without weakening mutants. Inspect individual outcomes.
 Declarative `--strict` fails on property or liveness support failures too.
-A passing audit does not establish that all intended behaviors remain possible.
+A passing audit does not establish that all intended behaviors remain possible, nor does catching every weakening mutant prove observational uniqueness.
 For an old and a new declarative model use [diff](diff.md) to find a lost retry
 even when both the guard and its requirement changed together; to pin positive
 requirements standalone without an older version use [capability](capability.md).
+For a single finite-state safety model use [ambiguity](ambiguity.md) to search for two requirement-satisfying executions with the same initial state and external inputs that diverge in observable outcomes (decision material for human review, not automatically a defect).
 
 ## `structure` output (native `xiryu structure`)
 

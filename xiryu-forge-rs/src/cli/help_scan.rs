@@ -115,6 +115,7 @@ pub(crate) const TOP: Cmd = Cmd {
         ("refine", &REFINE),
         ("diff", &DIFF),
         ("capability", &CAPABILITY),
+        ("ambiguity", &AMBIGUITY),
         ("structure", &STRUCTURE),
         ("domain", &DOMAIN),
     ],
@@ -219,6 +220,38 @@ Exit 0 all satisfied, 1 unsatisfied, 2 error or unsupported, 3 unreachable or in
         val(&["--capability"]),
         val(&["--must-enable"]),
         int(&["--depth"]),
+        int(&["--max-states"]),
+        flag(&["--json"]),
+    ],
+);
+
+pub(crate) const AMBIGUITY: Cmd = cmd(
+    r#"usage: xiryu ambiguity [-h] [--domain DOMAIN_OR_TOML] [--input-actions ACT1,ACT2,...] [--env-actions ACT1,ACT2,...] [--internal-actions ACT1,ACT2,...] --observe VAR1,VAR2,... [--compare-when EXPR] [--inputs ACT1,ACT2,... | --depth N] [--max-internal-steps N] [--max-states N] [--json] SPEC
+
+Search a single finite-state safety model for two requirement-satisfying executions with the same initial state and external inputs that diverge in observable outcomes (decision material, not automatically a defect).
+  --domain DOMAIN_OR_TOML         Declarative .toml DSFL (omit for core .xry)
+  --input-actions ACT1,ACT2,...   External input actions (repeatable, comma-separated)
+  --env-actions ACT1,ACT2,...     External environment actions (repeatable, comma-separated)
+  --internal-actions ACT1,...     Internal system choice actions (repeatable, comma-separated)
+  --observe VAR1,VAR2,...         Observed state variables compared at comparison points (required)
+  --compare-when EXPR             Explicit comparison-point predicate (repeatable, OR-ed; default: internal quiescence)
+  --inputs ACT1,ACT2,...          Fixed external action sequence to check (mutually exclusive with --depth)
+  --depth N                       Maximum external sequence length to search (default: spec horizon)
+  --max-internal-steps N          Maximum internal steps per round (default: unbounded within --max-states)
+  --max-states N                  Search-node and per-enumeration budget (default: 50000)
+  --json                          Emit xiryu-ambiguity/v1 JSON with both replayed traces
+  -h, --help                      Show this help
+Exit 0 no divergence within horizon, 1 observational divergence (decision material), 2 error or unsupported, 3 unexecutable or incomplete."#,
+    &[
+        val(&["--domain"]),
+        val(&["--input-actions"]),
+        val(&["--env-actions"]),
+        val(&["--internal-actions"]),
+        val(&["--observe"]),
+        val(&["--compare-when"]),
+        Opt { names: &["--inputs"], nargs: Nargs::One, ty: Ty::Str, group: 1 },
+        Opt { names: &["--depth"], nargs: Nargs::One, ty: Ty::Int, group: 1 },
+        int(&["--max-internal-steps"]),
         int(&["--max-states"]),
         flag(&["--json"]),
     ],

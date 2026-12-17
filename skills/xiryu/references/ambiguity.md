@@ -1,0 +1,100 @@
+# Surface requirement ambiguity via observationally diverging execution pairs
+
+Use `xiryu ambiguity [--domain D] [--input-actions A,...] [--env-actions E,...] [--internal-actions I,...] --observe V,... [--compare-when EXPR] [--inputs A,... | --depth N] [--max-internal-steps N] [--max-states N] [--json] SPEC`
+to search a **single** finite-state safety model (`mode bmc` or `mode induction`) for two requirement-satisfying executions that start from the **same initial state** and receive the **same external input/environment sequence**, yet reach **different observable outcomes** at aligned comparison points.
+
+- Use `check` to verify that a model satisfies its stated `forbid` / `invariant` safety requirements.
+- Use `meta` to audit whether constraints/guards are exercised by safety properties. **Never treat `meta` mutation survival (even 100% caught) as proof of observational uniqueness**: a spec can be `VERIFIED` and catch every weakening mutant while still allowing multiple observable outcomes on the same inputs.
+- Use `structure --checks determinism` to audit 1-step state-level determinism / pairwise action conflict across all variables (including unobservable ones).
+- Use `diff` to compare two versions of a deterministic declarative model.
+- Use `ambiguity` to surface **requirement ambiguity** (multiple requirement-satisfying observable outcomes on the same external inputs) as **decision material for humans**.
+
+## Duplicate payment-webhook example
+
+From a built checkout with CaDiCaL available, run in Bash:
+
+```bash
+set -e
+cd "${XIRYU_HOME:?set XIRYU_HOME to the checkout}"
+x=xiryu-forge-rs/target/release/xiryu
+spec=examples/api/payment_webhook_ambiguity.dsl
+
+# 1. Current safety requirements pass k-induction (`VERIFIED`, exit 0).
+"$x" check --domain workflow "$spec"
+
+# 2. Ambiguity search finds a shortest common input sequence with diverging observations (exit 1).
+"$x" ambiguity --domain workflow \
+  --input-actions recv_payment_ok \
+  --internal-actions ship_order,dedup_ignore \
+  --observe shipments \
+  --json "$spec" > /tmp/webhook_amb.json || test "$?" = 1
+
+python3 -c 'import json,sys
+d = json.load(sys.stdin)
+assert d["status"] == "DIVERGENT"
+assert [e["action"] for e in d["common_inputs"]] == ["recv_payment_ok", "recv_payment_ok"]
+assert {d["observation_a"]["shipments"], d["observation_b"]["shipments"]} == {1, 2}
+' < /tmp/webhook_amb.json
+
+# 3. After a human decides duplicate webhooks must not ship twice, tightening the requirement
+#    yields `NO_DIVERGENCE` within the horizon (exit 0).
+tmp=$(mktemp)
+trap 'rm -f "$tmp" /tmp/webhook_amb.json' EXIT
+cat "$spec" > "$tmp"
+printf '\nforbid shipments > 1\n' >> "$tmp"
+"$x" ambiguity --domain workflow \
+  --input-actions recv_payment_ok \
+  --internal-actions ship_order,dedup_ignore \
+  --observe shipments \
+  "$tmp"
+```
+
+Under `examples/api/payment_webhook_ambiguity.dsl`, `check` reports `VERIFIED` (`INFINITE-STEP VERIFIED (k-Induction)`), because shipping never exceeds payments received. Yet on two `recv_payment_ok` webhooks, both `dedup_ignore` (`shipments=1`) and `ship_order` (`shipments=2`) satisfy every stated safety requirement and reach the quiescent comparison point `state == ready`.
+
+## Decision-material framing (do not silently constrain intentional nondeterminism)
+
+**Observational divergence (`DIVERGENT`, exit 1) is decision material, NOT automatically a defect.**
+Some nondeterminism is intentional (for example, load balancing, tie-breaking, caching policies, or deliberate implementation freedom). When `xiryu ambiguity` reports `DIVERGENT`:
+
+1. Present the common initial state, common external input sequence, both diverging observations, and both execution paths to the human stakeholder.
+2. Ask whether both outcomes are intended flexibility or whether the specification is missing a requirement.
+3. Only tighten the spec (`forbid`, `invariant`, or transition guards) after human confirmation. Do not silently suppress intentional nondeterminism just to reach exit 0.
+
+## Comparison contract
+
+1. **Scope (v1)**: finite-length safety models (`mode bmc` or `mode induction`). Models using `mode ltl`, `mode ltl_complete`, liveness goals, or fairness exit `2`. Declarative `.toml` DSFLs (`--domain`) run 1-step DRAT translation validation (including transitions even at `steps 0`) before searching; Python DSFLs exit `2` (emit `.xry` via `check --domain NAME --emit-xry` first).
+2. **Action partitioning (`input` / `env` / `internal`)**: every declared named action must be explicitly assigned to exactly one of `--input-actions`, `--env-actions`, or `--internal-actions` (unclassified or overlapping actions exit `2`).
+   - `input` and `env` actions are **external** actions: both executions in a pair must execute the exact same sequence of `input` and `env` actions (tagged with `"input"` / `"env"`). Two executions that differ in whether an `env` event occurred are never paired.
+   - `internal` actions are **system-internal choices** that may vary freely between and after external actions (including taking different numbers of internal steps or different internal orderings).
+   - Intra-action nondeterminism (e.g., `havoc(...)` or disjunctive post-state effects) is supported on both external and internal actions.
+3. **Fixed identical initial state**: every initial state satisfying `init ∧ assume ∧ ¬bad` is explored independently. Executions starting from different initial states are never paired.
+4. **Explicit observations (`--observe`)**: required; lists the observed state variables compared at comparison points. Differences restricted to unobserved internal variables or internal action ordering do not count as divergence.
+5. **Aligned comparison points**:
+   - **Default (internal quiescence)**: a state is a comparison point iff no `internal` action has a legal, assumption-satisfying successor from it (always-enabled `input` or `env` actions do not block quiescence). This prevents falsely comparing an in-progress internal state against a completed state.
+   - **Explicit (`--compare-when EXPR`, repeatable, OR-ed)**: a state is a comparison point iff it satisfies the disjunction of `--compare-when` predicates.
+   - Branches that never reach a comparison point (e.g., deadlocking outside `--compare-when`, looping internally forever, or violating a safety requirement) do not produce a comparison observation.
+6. **Independent replay verification**: before printing `DIVERGENT`, both candidate executions are independently replayed against Path A (`Spec`) to confirm identical initial states, identical external sequences, legal transitions, assumptions, **every safety requirement (`forbid`) false at every step**, valid comparison points at both ends, and strictly different observations.
+
+## Verdicts, exit codes, and limits
+
+| Exit | Status | Meaning |
+| :---: | :--- | :--- |
+| `0` | `NO_DIVERGENCE` | Complete search within the requested external horizon (or fixed `--inputs`) found at least one safe comparison-reaching execution and zero observational divergences. |
+| `1` | `DIVERGENT` | Found two independently replayed, safety-satisfying executions with the same initial state and external inputs that diverge on `--observe` at a comparison point. Decision material for human review — not automatically a defect. |
+| `2` | Error on stderr | Invalid flags, unclassified/unknown actions or variables, unsupported mode/Python DSFL, ambiguous replay aliases, 1-step TV mismatch (`DOMAIN MISMATCH`), or solver/kernel error. No verdict. |
+| `3` | `UNEXECUTABLE` | Complete search within checked bounds found no safety-satisfying execution that can execute the common inputs and reach a comparison point (e.g., vacuous/unsafe `init`, disabled `--inputs`, or unreachable `--compare-when`). |
+| `3` | `INCOMPLETE` | Search hit `--max-states` or `--max-internal-steps` before completing the horizon (no divergence found before cutoff). No uniqueness or unexecutability claim. |
+
+### JSON output (`xiryu-ambiguity/v1`)
+
+`--json` prints one compact JSON object with keys:
+`schema`, `status`, `detail`, `advisory`, `scope`, `evidence`, `action_partition`, `observed`, `comparison_point`, `horizon`, `initial_state`, `common_inputs`, `observation_a`, `observation_b`, `trace_a`, `trace_b`.
+
+When `status` is not `DIVERGENT`, `advisory`, `initial_state`, `common_inputs`, `observation_a`, `observation_b`, `trace_a`, and `trace_b` are `null`.
+
+### What `NO_DIVERGENCE` does NOT prove
+
+- `NO_DIVERGENCE` covers only the finite external horizon (`--depth`, defaulting to the spec's `steps`/`horizon`) or the single fixed `--inputs` sequence in the model you wrote. Check `horizon.beyond_horizon_unchecked` and the `Detail:` line to see whether longer external sequences exist.
+- The search carries no UNSAT uniqueness certificate (for declarative specs, 1-step DRAT TV certifies the lowering only).
+- `ambiguity` only compares **safety-satisfying** executions; run `xiryu check` separately to confirm the model cannot violate safety requirements.
+- Never claim uniqueness over implementations outside the model.
