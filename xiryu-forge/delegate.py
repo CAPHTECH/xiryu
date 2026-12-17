@@ -87,7 +87,12 @@ from typing import NoReturn
 
 VERSION = "0.3.5"
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_forge = Path(__file__).resolve().parent
+sys.path.insert(0, str(_forge))
+# Python DSFL plugins could import checkout-local helpers when the entry script
+# lived at the root. Preserve that search order unless Python disables it (-P).
+if __name__ == "__main__" and not sys.flags.safe_path:
+    sys.path.insert(1, str(_forge.parent))
 
 from annotation_reader import AnnotationError
 from bmc_compiler import XrySpecError
