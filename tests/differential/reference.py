@@ -1270,11 +1270,16 @@ def parse_spec(
                 mm = re.fullmatch(rf"({IDENT})\s+(-?\d+)\.\.(-?\d+)", rest)
                 if not mm:
                     raise SpecError(f"bad int {rest!r}")
-                name, lo, hi = mm.group(1), int(mm.group(2)), int(mm.group(3))
+                lo_raw, hi_raw = mm.group(2), mm.group(3)
+                if len(lo_raw.lstrip("-")) > 4300 or len(hi_raw.lstrip("-")) > 4300:
+                    raise SpecError("int endpoint exceeds the 4300-digit limit")
+                name, lo, hi = mm.group(1), int(lo_raw), int(hi_raw)
                 if lo > hi:
                     raise SpecError("empty int range")
                 if hi - lo + 1 > MAX_DOMAIN_VALUES:
                     raise SpecError(f"int {name!r} has more than {MAX_DOMAIN_VALUES} values")
+                if not (-(1 << 63) <= lo <= (1 << 63) - 1 and -(1 << 63) <= hi <= (1 << 63) - 1):
+                    raise SpecError("int range endpoint does not fit in a signed 64-bit integer")
                 dom = tuple(range(lo, hi + 1))
             if name in spec.kinds or name in KEYWORDS:
                 raise SpecError(f"bad/duplicate declaration {name!r}")

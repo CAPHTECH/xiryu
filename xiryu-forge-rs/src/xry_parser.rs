@@ -2870,16 +2870,24 @@ pub fn parse_xry_spec(xry_text: &str) -> Result<Spec, String> {
     parse_xry_resolved(&lines)
 }
 
+/// Maximum decimal digits allowed in an `int` declaration endpoint, matching Python's default
+/// `sys.get_int_max_str_digits()` (Issue #134).
+const MAX_INT_DECL_DIGITS: usize = 4300;
+
+fn truncate_for_err(s: &str) -> String {
+    if s.chars().count() <= 80 {
+        s.to_owned()
+    } else {
+        s.chars().take(77).collect::<String>() + "..."
+    }
+}
+
 /// `bmc_compiler._check_width`: at most `MAX_DOMAIN_VALUES` values (`None`: at least 10**30).
 fn check_width(name: &str, width: Option<u128>, line: &str, loc: Loc<'_>) -> Result<(), String> {
     if width.is_some_and(|w| w <= MAX_DOMAIN_VALUES as u128) {
         return Ok(());
     }
-    let shown = if line.chars().count() <= 80 {
-        line.to_owned()
-    } else {
-        line.chars().take(77).collect::<String>() + "..."
-    };
+    let shown = truncate_for_err(line);
     let count = match width {
         Some(w) if w < 10u128.pow(15) => w.to_string(),
         _ => "too many".to_owned(),
@@ -3718,24 +3726,43 @@ fn parse_resolved_inner(
             decls.push(d);
             decl_count += 1;
         } else if let Some(rest) = line.strip_prefix("int ") {
-            // `bmc_compiler._INT_DECL_RE` with Python integers (Issue #127).
+            // `bmc_compiler._INT_DECL_RE` with Python integers (Issue #127, Issue #134).
             let form_err = || {
                 spec_err(
                     format!("`int` needs the form `int <name> lo..hi` with lo <= hi: {}", py_repr(line)),
                     Some(loc),
                 )
             };
-            let Some((raw_name, lo, hi)) = crate::py_text::int_decl_parts(rest.trim()) else {
+            let Some((raw_name, lo, hi, lo_digits, hi_digits)) =
+                crate::py_text::int_decl_parts_with_digits(rest.trim())
+            else {
                 return Err(form_err());
             };
+            if lo_digits > MAX_INT_DECL_DIGITS || hi_digits > MAX_INT_DECL_DIGITS {
+                let over = lo_digits.max(hi_digits);
+                return Err(spec_err(
+                    format!(
+                        "`int` endpoint exceeds the {MAX_INT_DECL_DIGITS}-digit limit ({over} digits): {}",
+                        py_repr(&truncate_for_err(line))
+                    ),
+                    Some(loc),
+                ));
+            }
             if lo.gt(&hi) {
                 return Err(form_err());
             }
             let name = check_decl_name(raw_name, line, &decl_by_name, &map_by_name, loc)?;
             check_width(&name, crate::py_text::PyInt::width(&lo, &hi), line, loc)?;
-            // Python accepts endpoints outside i64 here; the native frontend does not (Issue #127).
             let (Some(lo), Some(hi)) = (lo.to_i64(), hi.to_i64()) else {
-                return Err(form_err());
+                let bad = if lo.to_i64().is_none() { &lo } else { &hi };
+                return Err(spec_err(
+                    format!(
+                        "int range endpoint {} does not fit in a signed 64-bit integer: {}",
+                        truncate_for_err(&bad.to_decimal_string()),
+                        py_repr(&truncate_for_err(line))
+                    ),
+                    Some(loc),
+                ));
             };
             let width_i = (hi as i128) - (lo as i128) + 1;
             let width = width_i as usize;
@@ -5535,5 +5562,58 @@ mod tests {
         assert_eq!(err(&bmc("var a\nforbid a\u{93e}\n")), "line 4: Unexpected character '\u{93e}' in expression 'a\u{93e}'");
         assert_eq!(err(&bmc("var a\nforbid a\u{1c89}\n")), "line 4: Unexpected character '\\u1c89' in expression 'a\\u1c89'");
         assert!(is_name_char('a') && is_name_char('_') && !is_name_char('é') && !is_name_char('٣') && !is_name_char('Ⅻ'));
+    }
+
+    #[test]
+    fn int_decl_i64_and_digit_limit_bounds() {
+        // Issue #134: out-of-i64 and >4300-digit int declaration bounds (including 4301 zeros)
+        // must fail cleanly with deterministic SPEC ERROR messages.
+        assert_eq!(
+            err(&bmc("int c 9223372036854775808..9223372036854775809\nforbid false\n")),
+            "line 3: int range endpoint 9223372036854775808 does not fit in a signed 64-bit integer: \
+             'int c 9223372036854775808..9223372036854775809'"
+        );
+        assert_eq!(
+            err(&bmc("int c -9223372036854775810..-9223372036854775809\nforbid false\n")),
+            "line 3: int range endpoint -9223372036854775810 does not fit in a signed 64-bit integer: \
+             'int c -9223372036854775810..-9223372036854775809'"
+        );
+        assert_eq!(
+            err(&bmc("int c 9223372036854775807..9223372036854775808\nforbid false\n")),
+            "line 3: int range endpoint 9223372036854775808 does not fit in a signed 64-bit integer: \
+             'int c 9223372036854775807..9223372036854775808'"
+        );
+        assert_eq!(
+            err(&bmc("int c -9223372036854775809..-9223372036854775808\nforbid false\n")),
+            "line 3: int range endpoint -9223372036854775809 does not fit in a signed 64-bit integer: \
+             'int c -9223372036854775809..-9223372036854775808'"
+        );
+        let e_nines = err(&bmc(&format!("int c 0..{}\nforbid false\n", "9".repeat(4301))));
+        assert!(
+            e_nines.starts_with("line 3: `int` endpoint exceeds the 4300-digit limit (4301 digits): "),
+            "{e_nines}"
+        );
+        assert!(e_nines.len() < 200, "long line must be truncated: {e_nines}");
+
+        let e_zeros = err(&bmc(&format!("int c 0..{}\nforbid false\n", "0".repeat(4301))));
+        assert!(
+            e_zeros.starts_with("line 3: `int` endpoint exceeds the 4300-digit limit (4301 digits): "),
+            "{e_zeros}"
+        );
+        assert!(e_zeros.len() < 200, "long line must be truncated: {e_zeros}");
+
+        let e_lo_zeros = err(&bmc(&format!("int c -{}..0\nforbid false\n", "0".repeat(4301))));
+        assert!(
+            e_lo_zeros.starts_with("line 3: `int` endpoint exceeds the 4300-digit limit (4301 digits): "),
+            "{e_lo_zeros}"
+        );
+
+        // Exact boundaries remain valid: 4300 digits of zeros, i64::MIN, i64::MAX.
+        let z4300 = parse_xry_spec(&bmc(&format!("int c 0..{}\nforbid false\n", "0".repeat(4300)))).unwrap();
+        assert_eq!(z4300.decls[0].values, vec![Val::Int(0)]);
+        let max_sp = parse_xry_spec(&bmc("int c 9223372036854775807..9223372036854775807\nforbid false\n")).unwrap();
+        assert_eq!(max_sp.decls[0].values, vec![Val::Int(i64::MAX)]);
+        let min_sp = parse_xry_spec(&bmc("int c -9223372036854775808..-9223372036854775808\nforbid false\n")).unwrap();
+        assert_eq!(min_sp.decls[0].values, vec![Val::Int(i64::MIN)]);
     }
 }
