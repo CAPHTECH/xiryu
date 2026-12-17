@@ -96,6 +96,9 @@ precedence options and modeled faults.
 
 ## Composing the patch and authentication domains (#176)
 
+See [the finite product API](composition.md) for the reusable #182 checker,
+its network extension and the comparison with the original four scenarios.
+
 The same example command runs four additional checks in `composition.rs`.
 This fixture splits a client update into start and finish events. The service
 needs one common authentication method at every step, including during an
