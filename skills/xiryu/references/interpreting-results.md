@@ -160,8 +160,8 @@ Never claim "full DSFL proved" or "entire implementation proved".
 
 ## REJECTED
 
-- From `check`, `structure`, or `capability` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed
-  RUP check` or `Proof ended without deriving empty clause`). Neither VERIFIED/PASS/SATISFIED nor VIOLATION/FAIL/UNSATISFIED; report it as an
+- From `check`, `structure`, `capability`, `diff`, or `judgment` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed
+  RUP check` or `Proof ended without deriving empty clause`). Neither VERIFIED/PASS/SATISFIED/MATCH/ALLOWED nor VIOLATION/FAIL/UNSATISFIED/REMOVED/ADDED/CHANGED/COLLISION; report it as an
   infrastructure problem. (The kernel checks RUP steps only, so a proof with RAT steps would also be rejected.)
 - From `prove` (exit 1): for standalone `<proof.xrytt>`, the proof term of the named def does not type-check (or the file did not parse) — this does **not** show the statement is false, though a false statement has no valid proof; for `prove --equiv` / `--implies` (including `--nat-var`), `REJECTED` prints a `Counterexample: ...` showing the equivalence or implication is false.
 

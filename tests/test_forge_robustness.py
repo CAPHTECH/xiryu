@@ -1350,6 +1350,111 @@ elif mode == "w2a_domain_tracked":
             self.assertEqual(err, f"[xiryu] ERROR: terminated by signal {int(signal.SIGINT)}\n")
             self.assertEqual(list(iso_tmp.iterdir()), [], f"native leaked tempdirs on SIGINT: {list(iso_tmp.iterdir())}")
 
+    if os.name != "nt":
+
+        @requires_rust_forge
+        @requires_cadical
+        def test_issue_113_sigint_native_domain_check_guard_and_structure(self) -> None:
+            """Issue #113: native `domain check`, `guard`, and `structure` exit by SIGINT (130) with
+            empty stdout, a single `[xiryu] ERROR: terminated by signal 2` stderr line, zero TMPDIR
+            leftovers, and no false verdicts/reports or post-interrupt `--json-out`/`--sarif` writes."""
+            from native_cli import native_xiryu
+
+            def _default_sigint() -> None:
+                signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+            xiryu_bin = str(native_xiryu())
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                spec_p = td_p / "struct.xry"
+                spec_p.write_text(
+                    "mode bmc\nsteps 1\nvar a\ninit not a\naction toggle: not a => next.a\nforbid a\n",
+                    encoding="utf-8",
+                )
+                json_out = td_p / "guard.json"
+                sarif_out = td_p / "guard.sarif"
+                cases = [
+                    ("domain_check", [xiryu_bin, "domain", "check", "workflow"]),
+                    (
+                        "guard",
+                        [
+                            xiryu_bin,
+                            "guard",
+                            "--json-out",
+                            str(json_out),
+                            "--sarif",
+                            str(sarif_out),
+                            "compose",
+                            str(EXAMPLES / "guard" / "compose_safe"),
+                        ],
+                    ),
+                    ("structure", [xiryu_bin, "structure", str(spec_p)]),
+                ]
+                for label, argv in cases:
+                    with self.subTest(cmd=label):
+                        iso_tmp = td_p / f"iso_tmp_{label}"
+                        iso_tmp.mkdir()
+                        started = td_p / f"cad_started_{label}"
+                        slow_cad = td_p / f"slow_cad_{label}.sh"
+                        slow_cad.write_text(
+                            f"#!/bin/sh\n: > {shlex.quote(str(started))}\nexec sleep 5\n",
+                            encoding="utf-8",
+                        )
+                        slow_cad.chmod(0o755)
+                        env = {**os.environ, "TMPDIR": str(iso_tmp), "XIRYU_CADICAL": str(slow_cad)}
+                        p = subprocess.Popen(
+                            argv,
+                            cwd=REPO,
+                            env=env,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            start_new_session=True,
+                            preexec_fn=_default_sigint,
+                        )
+                        reaped = False
+                        try:
+                            deadline = time.monotonic() + 15.0
+                            while time.monotonic() < deadline and not started.exists() and p.poll() is None:
+                                time.sleep(0.02)
+                            if not started.exists():
+                                _, err = self._stop_cli_group(p)
+                                reaped = True
+                                self.fail(
+                                    f"{label}: solver never started (rc={p.returncode}); err={err.strip()[-2000:]!r}"
+                                )
+                            p.send_signal(signal.SIGINT)
+                            out, err = p.communicate(timeout=15)
+                            reaped = True
+                        finally:
+                            if not reaped:
+                                self._stop_cli_group(p)
+                        time.sleep(0.1)
+                        self.assertEqual(p.returncode, -signal.SIGINT, f"{label}: out={out!r} err={err!r}")
+                        self.assertEqual(out, "", f"{label}: unexpected stdout={out!r}")
+                        self.assertEqual(
+                            err,
+                            f"[xiryu] ERROR: terminated by signal {int(signal.SIGINT)}\n",
+                            f"{label}: unexpected stderr={err!r}",
+                        )
+                        self.assertEqual(
+                            list(iso_tmp.iterdir()),
+                            [],
+                            f"{label}: leaked tempdirs on SIGINT: {list(iso_tmp.iterdir())}",
+                        )
+                        if label == "guard":
+                            self.assertFalse(sarif_out.exists(), "guard must not write --sarif on SIGINT")
+                            self.assertTrue(json_out.exists(), "guard pre-writes no-verdict sentinel before checking")
+                            raw_json = json_out.read_text(encoding="utf-8")
+                            self.assertNotIn("cancelled", raw_json.lower(), raw_json)
+                            doc = json.loads(raw_json)
+                            self.assertEqual(
+                                (doc["result"], doc["exit_code"], doc["error"]),
+                                ("ERROR", 2, "guard did not finish: no report was written"),
+                                doc,
+                            )
+                            self.assertEqual((doc["units"], doc["results"]), ([], []), doc)
+
 
 class Phase3RefineAndStructureTest(unittest.TestCase):
     @requires_kernel

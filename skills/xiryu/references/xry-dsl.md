@@ -335,10 +335,11 @@ invariant owns == mirror and count(u in users: users[u]) == 1
     `VACUOUS` (exit 3); prefer `weak_fair each` or `strong_fair each` when some instances can be disabled. Even when a
     fair loop exists, `fair each` excludes violating loops that starve one instance and can turn a real `VIOLATION`
     into `VERIFIED`; run `xiryu meta` to verify whether removing the fairness line breaks `VERIFIED`.
-  - **Unchecked / deferred:** DSFL `map`/`set`/label-keyed `pool`, `struct` records, named types, symbolic indexing
-    `m[x]`, and whole-map `trace refine` projection remain out of scope (later phases of #119). Expansion of `.xry`
-    maps sits in the untrusted frontend outside `xiryu-kernel` certification (cross-checked against an independent
-    unexpanded dict oracle in the test suite).
+  - **Unchecked / deferred:** Symbolic indexing `m[x]` and whole-map `trace refine` projection remain out of scope
+    (later phases of #119); declarative DSFL `type`, `map`, `set`, `rel`, standalone `struct`, and generalized
+    label/signed-int `pool` key domains are shipped under `[features] maps = true` (see `references/domain-dsl.md` and
+    `docs/declarative-dsfl.en.md`). Expansion of `.xry` maps sits in the untrusted frontend outside `xiryu-kernel`
+    certification (cross-checked against an independent unexpanded dict oracle in the test suite).
 
 - Counterexamples are fair lassos: a stem plus a loop that repeats forever; fairness is judged on the loop.
 - `mode ltl`: one lasso search with exactly `steps` transitions. Detail `NO LASSO WITHIN N STEPS (bounded LTL)`:

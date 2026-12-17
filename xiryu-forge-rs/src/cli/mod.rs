@@ -1424,6 +1424,9 @@ fn cmd_domain_check(args: &[String], raw_args: &[String]) -> ExitCode {
     }
     let payload = Json::Object(pvec);
     let (ok, resp) = handle_decl_gate(&cfg, &payload);
+    if crate::solver::is_interrupted() {
+        return ExitCode::from(130);
+    }
     if !ok {
         let msg = resp
             .get("message")
