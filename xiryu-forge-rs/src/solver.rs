@@ -9,7 +9,7 @@ use std::process::{Command, ExitStatus, Stdio};
 use crate::mem_cap::{SpawnTracked as _, TrackedChild};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::cnf::CompiledCnf;
 
@@ -167,7 +167,11 @@ impl TempDirGuard {
 
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_file(self.0.join("problem.cnf"));
+        let _ = fs::remove_file(self.0.join("proof.drat"));
+        if fs::remove_dir(&self.0).is_err() {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 }
 
@@ -501,6 +505,28 @@ fn validated_model(stdout: &str, compiled: &CompiledCnf) -> Result<Vec<bool>, So
     Ok(vals)
 }
 
+#[cfg(not(any(
+    all(
+        any(target_os = "linux", target_os = "android"),
+        any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            target_arch = "arm",
+            target_arch = "aarch64",
+            target_arch = "riscv64",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "s390x",
+            target_arch = "loongarch64"
+        )
+    ),
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+)))]
 fn read_pipe_bytes(pipe: Option<impl std::io::Read>) -> Vec<u8> {
     let mut buf = Vec::new();
     if let Some(mut r) = pipe {
@@ -509,101 +535,456 @@ fn read_pipe_bytes(pipe: Option<impl std::io::Read>) -> Vec<u8> {
     buf
 }
 
+#[cfg(any(
+    all(
+        any(target_os = "linux", target_os = "android"),
+        any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            target_arch = "arm",
+            target_arch = "aarch64",
+            target_arch = "riscv64",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "s390x",
+            target_arch = "loongarch64"
+        )
+    ),
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+mod unix_poll {
+    use std::io::{ErrorKind, Write as _};
+    use std::os::unix::io::AsRawFd;
+    use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitStatus};
+    use std::time::{Duration, Instant};
+
+    use super::{SolveError, FAST_POLL_INTERVAL, FAST_POLL_WINDOW};
+    use crate::mem_cap::TrackedChild;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    type Nfds = usize;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    type Nfds = u32;
+
+    const POLLIN: i16 = 0x0001;
+    const POLLOUT: i16 = 0x0004;
+    const POLLERR: i16 = 0x0008;
+    const POLLHUP: i16 = 0x0010;
+    const POLLNVAL: i16 = 0x0020;
+
+    const F_GETFL: i32 = 3;
+    const F_SETFL: i32 = 4;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const O_NONBLOCK: i32 = 0o4000;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const O_NONBLOCK: i32 = 0x0004;
+
+    extern "C" {
+        fn poll(fds: *mut PollFd, nfds: Nfds, timeout: i32) -> i32;
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+
+    fn set_nonblocking(fd: i32) -> bool {
+        // SAFETY: `fcntl(F_GETFL)` / `fcntl(F_SETFL)` on a valid owned pipe fd.
+        unsafe {
+            let flags = fcntl(fd, F_GETFL);
+            if flags < 0 {
+                return false;
+            }
+            fcntl(fd, F_SETFL, flags | O_NONBLOCK) != -1
+        }
+    }
+
+    fn drain_pipe(pipe: &mut Option<impl std::io::Read>, out: &mut Vec<u8>) {
+        let mut buf = [0u8; 4096];
+        while let Some(r) = pipe.as_mut() {
+            match r.read(&mut buf) {
+                Ok(0) => {
+                    *pipe = None;
+                    break;
+                }
+                Ok(n) => out.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => {
+                    *pipe = None;
+                    break;
+                }
+            }
+        }
+    }
+
+    fn write_stdin(
+        tool_name: &str,
+        pipe: &mut Option<ChildStdin>,
+        data: &[u8],
+        pos: &mut usize,
+    ) -> Result<(), String> {
+        while *pos < data.len() {
+            let Some(w) = pipe.as_mut() else {
+                return Ok(());
+            };
+            match w.write(&data[*pos..]) {
+                Ok(0) => {
+                    *pipe = None;
+                    return Ok(());
+                }
+                Ok(n) => *pos += n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(()),
+                Err(e) if e.kind() == ErrorKind::BrokenPipe => {
+                    *pipe = None;
+                    return Ok(());
+                }
+                Err(e) => {
+                    *pipe = None;
+                    return Err(format!("failed writing CNF to {tool_name}: {e}"));
+                }
+            }
+        }
+        *pipe = None;
+        Ok(())
+    }
+
+    pub(super) fn wait_child<F>(
+        tool_name: &str,
+        mut child: TrackedChild,
+        stdin_bytes: Option<&[u8]>,
+        is_cancelled: F,
+    ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), SolveError>
+    where
+        F: Fn() -> bool,
+    {
+        let mut stdout_pipe: Option<ChildStdout> = child.child_mut().stdout.take();
+        let mut stderr_pipe: Option<ChildStderr> = child.child_mut().stderr.take();
+        let mut stdin_pipe: Option<ChildStdin> = child.child_mut().stdin.take();
+
+        let in_data = stdin_bytes.unwrap_or(&[]);
+        if in_data.is_empty() {
+            stdin_pipe = None;
+        }
+
+        let mut nb_ok = true;
+        if let Some(ref p) = stdin_pipe {
+            nb_ok &= set_nonblocking(p.as_raw_fd());
+        }
+        if let Some(ref p) = stdout_pipe {
+            nb_ok &= set_nonblocking(p.as_raw_fd());
+        }
+        if let Some(ref p) = stderr_pipe {
+            nb_ok &= set_nonblocking(p.as_raw_fd());
+        }
+        if !nb_ok {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(SolveError::Tool(format!(
+                "failed configuring non-blocking pipes for {tool_name}"
+            )));
+        }
+
+        let mut stdin_pos = 0usize;
+        let mut stdin_err: Result<(), String> = Ok(());
+        if stdin_pipe.is_some() {
+            if let Err(msg) = write_stdin(tool_name, &mut stdin_pipe, in_data, &mut stdin_pos) {
+                stdin_err = Err(msg);
+            }
+        }
+
+        let mut out_res = Vec::new();
+        let mut err_res = Vec::new();
+        let mut exited = false;
+        let mut cancelled = false;
+
+        // Multiplex pipe I/O with poll(2) in the calling thread: zero helper threads spawned per
+        // child and immediate wakeup when the child closes its pipes on exit.
+        while stdin_pipe.is_some() || stdout_pipe.is_some() || stderr_pipe.is_some() {
+            if is_cancelled() {
+                let _ = child.kill();
+                cancelled = true;
+                break;
+            }
+            let mut fds = [PollFd { fd: -1, events: 0, revents: 0 }; 3];
+            let mut tags = [0u8; 3];
+            let mut nfds = 0usize;
+            if let Some(ref p) = stdin_pipe {
+                fds[nfds] = PollFd { fd: p.as_raw_fd(), events: POLLOUT, revents: 0 };
+                tags[nfds] = 0;
+                nfds += 1;
+            }
+            if let Some(ref p) = stdout_pipe {
+                fds[nfds] = PollFd { fd: p.as_raw_fd(), events: POLLIN, revents: 0 };
+                tags[nfds] = 1;
+                nfds += 1;
+            }
+            if let Some(ref p) = stderr_pipe {
+                fds[nfds] = PollFd { fd: p.as_raw_fd(), events: POLLIN, revents: 0 };
+                tags[nfds] = 2;
+                nfds += 1;
+            }
+
+            // SAFETY: `fds[..nfds]` contains valid open file descriptors for the duration of `poll`.
+            let r = unsafe { poll(fds.as_mut_ptr(), nfds as Nfds, 2) };
+            if r < 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == ErrorKind::Interrupted {
+                    continue;
+                }
+                let _ = child.kill();
+                stdin_err = Err(format!("failed waiting on {tool_name}: {e}"));
+                break;
+            }
+            if r == 0 {
+                match child.has_exited() {
+                    Ok(true) => {
+                        drain_pipe(&mut stdout_pipe, &mut out_res);
+                        drain_pipe(&mut stderr_pipe, &mut err_res);
+                        stdin_pipe = None;
+                        exited = true;
+                        break;
+                    }
+                    Ok(false) => continue,
+                    Err(e) => {
+                        let _ = child.kill();
+                        stdin_err = Err(format!("failed waiting on {tool_name}: {e}"));
+                        break;
+                    }
+                }
+            }
+            for i in 0..nfds {
+                let rev = fds[i].revents;
+                if rev == 0 {
+                    continue;
+                }
+                match tags[i] {
+                    0 => {
+                        if (rev & POLLOUT) != 0 {
+                            if let Err(msg) = write_stdin(tool_name, &mut stdin_pipe, in_data, &mut stdin_pos) {
+                                if stdin_err.is_ok() {
+                                    stdin_err = Err(msg);
+                                }
+                            }
+                        } else if (rev & (POLLERR | POLLHUP | POLLNVAL)) != 0 {
+                            stdin_pipe = None;
+                        }
+                    }
+                    1 => drain_pipe(&mut stdout_pipe, &mut out_res),
+                    _ => drain_pipe(&mut stderr_pipe, &mut err_res),
+                }
+            }
+        }
+        drop(stdin_pipe);
+        drop(stdout_pipe);
+        drop(stderr_pipe);
+
+        if !exited && !cancelled && stdin_err.is_ok() {
+            let started = Instant::now();
+            let mut delay = Duration::from_micros(200);
+            let mut yields = 0u8;
+            loop {
+                if is_cancelled() {
+                    let _ = child.kill();
+                    cancelled = true;
+                    break;
+                }
+                match child.has_exited() {
+                    Ok(true) => {
+                        exited = true;
+                        break;
+                    }
+                    Ok(false) => {
+                        if yields < 2 {
+                            yields += 1;
+                            std::thread::yield_now();
+                        } else if started.elapsed() < FAST_POLL_WINDOW {
+                            std::thread::sleep(FAST_POLL_INTERVAL);
+                        } else {
+                            std::thread::sleep(delay);
+                            delay = (delay * 2).min(Duration::from_millis(5));
+                        }
+                    }
+                    Err(e) => {
+                        let _ = child.kill();
+                        stdin_err = Err(format!("failed waiting on {tool_name}: {e}"));
+                        break;
+                    }
+                }
+            }
+        }
+
+        let status = child.wait();
+        if cancelled || is_cancelled() {
+            return Err(SolveError::Tool(format!("{tool_name} cancelled")));
+        }
+        if let Err(msg) = stdin_err {
+            return Err(SolveError::Tool(msg));
+        }
+        match status {
+            Ok(st) if exited => Ok((st, out_res, err_res)),
+            Ok(_) => Err(SolveError::Tool(format!("{tool_name} interrupted"))),
+            Err(e) => Err(SolveError::Tool(format!("failed waiting on {tool_name}: {e}"))),
+        }
+    }
+}
+
 fn wait_child_cancellable_pred<F>(
     tool_name: &str,
-    mut child: TrackedChild,
+    child: TrackedChild,
     stdin_bytes: Option<&[u8]>,
     is_cancelled: F,
 ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), SolveError>
 where
     F: Fn() -> bool,
 {
-    // The child is registered for the memory-cap exit (mem_cap.rs) from `spawn` on. Its exit is observed
-    // without reaping it; `TrackedChild::wait` frees the registry slot and only then reaps.
-    let stdout_pipe = child.child_mut().stdout.take();
-    let stderr_pipe = child.child_mut().stderr.take();
-    let stdin_pipe = child.child_mut().stdin.take();
+    #[cfg(any(
+        all(
+            any(target_os = "linux", target_os = "android"),
+            any(
+                target_arch = "x86",
+                target_arch = "x86_64",
+                target_arch = "arm",
+                target_arch = "aarch64",
+                target_arch = "riscv64",
+                target_arch = "powerpc",
+                target_arch = "powerpc64",
+                target_arch = "s390x",
+                target_arch = "loongarch64"
+            )
+        ),
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        unix_poll::wait_child(tool_name, child, stdin_bytes, is_cancelled)
+    }
 
-    let (exited, out_res, err_res, stdin_err) = std::thread::scope(|s| {
-        let h_in = stdin_pipe.map(|mut w| {
-            s.spawn(move || -> std::io::Result<()> {
-                if let Some(bytes) = stdin_bytes {
-                    if let Err(e) = w.write_all(bytes) {
-                        if e.kind() != std::io::ErrorKind::BrokenPipe {
-                            return Err(e);
+    #[cfg(not(any(
+        all(
+            any(target_os = "linux", target_os = "android"),
+            any(
+                target_arch = "x86",
+                target_arch = "x86_64",
+                target_arch = "arm",
+                target_arch = "aarch64",
+                target_arch = "riscv64",
+                target_arch = "powerpc",
+                target_arch = "powerpc64",
+                target_arch = "s390x",
+                target_arch = "loongarch64"
+            )
+        ),
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    )))]
+    {
+        let mut child = child;
+        // The child is registered for the memory-cap exit (mem_cap.rs) from `spawn` on. Its exit is observed
+        // without reaping it; `TrackedChild::wait` frees the registry slot and only then reaps.
+        let stdout_pipe = child.child_mut().stdout.take();
+        let stderr_pipe = child.child_mut().stderr.take();
+        let stdin_pipe = child.child_mut().stdin.take();
+
+        let (exited, out_res, err_res, stdin_err) = std::thread::scope(|s| {
+            let h_in = stdin_pipe.map(|mut w| {
+                s.spawn(move || -> std::io::Result<()> {
+                    if let Some(bytes) = stdin_bytes {
+                        if let Err(e) = w.write_all(bytes) {
+                            if e.kind() != std::io::ErrorKind::BrokenPipe {
+                                return Err(e);
+                            }
                         }
                     }
-                }
-                Ok(())
-            })
-        });
-        let h_out = s.spawn(move || read_pipe_bytes(stdout_pipe));
-        let h_err = s.spawn(move || read_pipe_bytes(stderr_pipe));
+                    Ok(())
+                })
+            });
+            let h_out = s.spawn(move || read_pipe_bytes(stdout_pipe));
+            let h_err = s.spawn(move || read_pipe_bytes(stderr_pipe));
 
-        // Most SAT and proof checks of 1-step obligations finish within a few
-        // milliseconds. Poll at a short fixed interval for the first
-        // `FAST_POLL_WINDOW` so a finished child is noticed promptly, then back
-        // off to the same 5 ms cancellation interval for long-running children.
-        let started = Instant::now();
-        let mut delay = Duration::from_micros(200);
-        loop {
-            if is_cancelled() {
-                let _ = child.kill();
-                return (
-                    false,
-                    h_out.join().unwrap_or_default(),
-                    h_err.join().unwrap_or_default(),
-                    Ok(()),
-                );
-            }
-            match child.has_exited() {
-                Ok(true) => break,
-                Ok(false) => {
-                    if started.elapsed() < FAST_POLL_WINDOW {
-                        std::thread::sleep(FAST_POLL_INTERVAL);
-                    } else {
-                        std::thread::sleep(delay);
-                        delay = (delay * 2).min(Duration::from_millis(5));
-                    }
-                }
-                Err(e) => {
+            // Most SAT and proof checks of 1-step obligations finish within a few
+            // milliseconds. Poll at a short fixed interval for the first
+            // `FAST_POLL_WINDOW` so a finished child is noticed promptly, then back
+            // off to the same 5 ms cancellation interval for long-running children.
+            let started = std::time::Instant::now();
+            let mut delay = Duration::from_micros(200);
+            loop {
+                if is_cancelled() {
                     let _ = child.kill();
-                    let _ = h_out.join();
-                    let _ = h_err.join();
                     return (
                         false,
-                        Vec::new(),
-                        Vec::new(),
-                        Err(format!("failed waiting on {tool_name}: {e}")),
+                        h_out.join().unwrap_or_default(),
+                        h_err.join().unwrap_or_default(),
+                        Ok(()),
                     );
                 }
+                match child.has_exited() {
+                    Ok(true) => break,
+                    Ok(false) => {
+                        if started.elapsed() < FAST_POLL_WINDOW {
+                            std::thread::sleep(FAST_POLL_INTERVAL);
+                        } else {
+                            std::thread::sleep(delay);
+                            delay = (delay * 2).min(Duration::from_millis(5));
+                        }
+                    }
+                    Err(e) => {
+                        let _ = child.kill();
+                        let _ = h_out.join();
+                        let _ = h_err.join();
+                        return (
+                            false,
+                            Vec::new(),
+                            Vec::new(),
+                            Err(format!("failed waiting on {tool_name}: {e}")),
+                        );
+                    }
+                }
             }
-        }
-        let stdin_status = match h_in {
-            Some(h) => match h.join() {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(e)) => Err(format!("failed writing CNF to {tool_name}: {e}")),
-                Err(_) => Err(format!("failed writing CNF to {tool_name}")),
-            },
-            None => Ok(()),
-        };
-        let out_b = h_out.join().unwrap_or_default();
-        let err_b = h_err.join().unwrap_or_default();
-        (true, out_b, err_b, stdin_status)
-    });
-    // Reap (a killed child ends at once); the slot is freed first.
-    let status = child.wait();
+            let stdin_status = match h_in {
+                Some(h) => match h.join() {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(e)) => Err(format!("failed writing CNF to {tool_name}: {e}")),
+                    Err(_) => Err(format!("failed writing CNF to {tool_name}")),
+                },
+                None => Ok(()),
+            };
+            let out_b = h_out.join().unwrap_or_default();
+            let err_b = h_err.join().unwrap_or_default();
+            (true, out_b, err_b, stdin_status)
+        });
+        // Reap (a killed child ends at once); the slot is freed first.
+        let status = child.wait();
 
-    if is_cancelled() {
-        return Err(SolveError::Tool(format!("{tool_name} cancelled")));
-    }
-    if let Err(msg) = stdin_err {
-        return Err(SolveError::Tool(msg));
-    }
-    match status {
-        Ok(st) if exited => Ok((st, out_res, err_res)),
-        Ok(_) => Err(SolveError::Tool(format!("{tool_name} interrupted"))),
-        Err(e) => Err(SolveError::Tool(format!("failed waiting on {tool_name}: {e}"))),
+        if is_cancelled() {
+            return Err(SolveError::Tool(format!("{tool_name} cancelled")));
+        }
+        if let Err(msg) = stdin_err {
+            return Err(SolveError::Tool(msg));
+        }
+        match status {
+            Ok(st) if exited => Ok((st, out_res, err_res)),
+            Ok(_) => Err(SolveError::Tool(format!("{tool_name} interrupted"))),
+            Err(e) => Err(SolveError::Tool(format!("failed waiting on {tool_name}: {e}"))),
+        }
     }
 }
 
@@ -780,6 +1161,36 @@ mod tests {
         });
         assert!(matches!(result, Err(SolveError::Tool(m)) if m == "fixture cancelled"));
         assert!(!crate::mem_cap::is_tracked(pid));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn poll_handles_large_stdin_stdout_and_early_exit_without_deadlock() {
+        // Larger than Linux/macOS default 64 KiB pipe buffer so POLLOUT + POLLIN must interleave.
+        let payload = vec![b'x'; 256 * 1024];
+        let child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn_tracked()
+            .unwrap();
+        let (st, out, err) = wait_child_cancellable_pred("cat", child, Some(&payload), || false).unwrap();
+        assert!(st.success());
+        assert_eq!(out.len(), payload.len());
+        assert_eq!(out, payload);
+        assert!(err.is_empty());
+
+        // Child exits immediately without reading stdin: BrokenPipe must be ignored cleanly.
+        let child2 = Command::new("true")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn_tracked()
+            .unwrap();
+        let (st2, out2, err2) = wait_child_cancellable_pred("true", child2, Some(&payload), || false).unwrap();
+        assert!(st2.success());
+        assert!(out2.is_empty());
+        assert!(err2.is_empty());
     }
 
     #[test]

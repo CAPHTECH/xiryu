@@ -933,7 +933,7 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
     let cfg = SolverConfig {
         cadical: find_cadical()?,
         kernel: find_kernel("XIRYU_KERNEL", "xiryu-kernel")?,
-        threads: std::thread::available_parallelism().map_or(1, |v| v.get().min(8)),
+        threads: std::thread::available_parallelism().map_or(1, |v| v.get().min(16)),
         skip_protocol_check: false,
         cancel: None,
         parent_cancel: None,

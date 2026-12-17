@@ -304,10 +304,11 @@ fn check_solver() -> Result<SolverConfig, CliErr> {
     let cadical = find_cadical()?;
     let kernel = find_kernel("XIRYU_KERNEL", "xiryu-kernel")?;
     verify_kernel_protocol(&kernel).map_err(|e| CliErr::msg(e.message()))?;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
     Ok(SolverConfig {
         cadical,
         kernel,
-        threads: 1,
+        threads,
         skip_protocol_check: true,
         cancel: None,
         parent_cancel: None,
@@ -1037,7 +1038,7 @@ fn cmd_meta(args: &[String]) -> ExitCode {
     let cfg = SolverConfig {
         cadical,
         kernel,
-        threads: 4,
+        threads: std::thread::available_parallelism().map_or(1, |n| n.get().min(16)),
         skip_protocol_check: false,
         cancel: None,
         parent_cancel: None,
@@ -1406,7 +1407,7 @@ fn cmd_domain_check(args: &[String], raw_args: &[String]) -> ExitCode {
     let cfg = SolverConfig {
         cadical,
         kernel,
-        threads: 4,
+        threads: std::thread::available_parallelism().map_or(1, |n| n.get().min(16)),
         skip_protocol_check: false,
         cancel: None,
         parent_cancel: None,

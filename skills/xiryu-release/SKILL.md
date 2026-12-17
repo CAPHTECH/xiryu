@@ -16,7 +16,8 @@ ends before tagging. For an existing published version, go directly to the downl
 - Confirm the remote repository. Fetch `main` and record the full candidate SHA. Use a clean checkout
   of that commit for inspections, keeping unrelated local edits intact.
 - Match the requested `vX.Y.Z` to the source version without the leading `v`. Check both Cargo workspaces,
-  locks and member crates, the Rust and Python CLI versions, workflow assertions and installer tests.
+  locks and member crates, the Rust and Python CLI versions, workflow assertions, installer tests, and
+  the `--version` golden in `tests/golden/messages.golden.json`.
   Follow §1.1 for historical pins and §1.2 for bundled licenses. Do not derive the next version from the
   checklist's examples. If a bump is needed, prepare it through the normal PR process before qualifying
   the merged commit.
