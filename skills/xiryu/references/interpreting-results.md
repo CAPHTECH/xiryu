@@ -128,7 +128,8 @@ checks can also run without weakening mutants. Inspect individual outcomes.
 Declarative `--strict` fails on property or liveness support failures too.
 A passing audit does not establish that all intended behaviors remain possible.
 For an old and a new declarative model use [diff](diff.md) to find a lost retry
-even when both the guard and its requirement changed together.
+even when both the guard and its requirement changed together; to pin positive
+requirements standalone without an older version use [capability](capability.md).
 
 ## `structure` output (native `xiryu structure`)
 
@@ -145,8 +146,8 @@ even when both the guard and its requirement changed together.
 
 ## REJECTED
 
-- From `check` or `structure` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed
-  RUP check` or `Proof ended without deriving empty clause`). Neither VERIFIED/PASS nor VIOLATION/FAIL; report it as an
+- From `check`, `structure`, or `capability` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed
+  RUP check` or `Proof ended without deriving empty clause`). Neither VERIFIED/PASS/SATISFIED nor VIOLATION/FAIL/UNSATISFIED; report it as an
   infrastructure problem. (The kernel checks RUP steps only, so a proof with RAT steps would also be rejected.)
 - From `prove` (exit 1): for standalone `<proof.xrytt>`, the proof term of the named def does not type-check (or the file did not parse) — this does **not** show the statement is false, though a false statement has no valid proof; for `prove --equiv` / `--implies` (including `--nat-var`), `REJECTED` prints a `Counterexample: ...` showing the equivalence or implication is false.
 

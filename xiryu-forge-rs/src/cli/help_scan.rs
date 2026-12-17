@@ -114,6 +114,7 @@ pub(crate) const TOP: Cmd = Cmd {
         ("prove", &PROVE),
         ("refine", &REFINE),
         ("diff", &DIFF),
+        ("capability", &CAPABILITY),
         ("structure", &STRUCTURE),
         ("domain", &DOMAIN),
     ],
@@ -197,6 +198,30 @@ Find a shortest added, removed or changed finite execution in deterministic decl
   -h, --help               Show this help
 Exit 0 complete match, 1 difference, 2 error or unsupported, 3 incomplete."#,
     &[val(&["--domain"]), int(&["--depth"]), int(&["--max-states"]), flag(&["--json"])],
+);
+
+pub(crate) const CAPABILITY: Cmd = cmd(
+    r#"usage: xiryu capability [-h] --domain DOMAIN_OR_TOML [--req FILE] [--capability SPEC] [--must-enable SPEC] [--depth N] [--max-states N] [--json] SPEC
+
+Check declarative action-sequence capabilities and conditional action enabledness.
+  --domain DOMAIN_OR_TOML  Declarative schema (built-in template or .toml file)
+  --req FILE               Requirement file with capability / must_enable rules (repeatable)
+  --capability SPEC        Action sequence "[name:] a1 -> a2 -> ..." (repeatable)
+  --must-enable SPEC       Enabledness rule "[name:] action when expr" (repeatable)
+  --depth N                Maximum BFS depth for must_enable (default: explore to closure)
+  --max-states N           State and per-enumeration budget for must_enable (default: 50000)
+  --json                   Emit xiryu-capability/v1 JSON
+  -h, --help               Show this help
+Exit 0 all satisfied, 1 unsatisfied, 2 error or unsupported, 3 unreachable or incomplete, 4 proof rejected."#,
+    &[
+        val(&["--domain"]),
+        val(&["--req"]),
+        val(&["--capability"]),
+        val(&["--must-enable"]),
+        int(&["--depth"]),
+        int(&["--max-states"]),
+        flag(&["--json"]),
+    ],
 );
 
 pub(crate) const REFINE: Cmd = cmd(

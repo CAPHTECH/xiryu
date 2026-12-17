@@ -88,7 +88,7 @@ fn sem_val_to_val(v: &SemVal) -> Val {
 }
 
 /// Convert Path B `SemExpr` directly into `tv::BExpr` without JSON serialization overhead.
-fn sem_expr_to_bexpr(
+pub(crate) fn sem_expr_to_bexpr(
     e: &SemExpr,
     var_by_name: &HashMap<&str, usize>,
     vars: &[BVar],

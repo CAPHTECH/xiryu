@@ -1334,6 +1334,59 @@ pub fn build_action_reachability_cnf(
     })
 }
 
+/// Assert that there exists a legal execution from `init` following the exact action sequence `action_indices`.
+pub fn build_action_sequence_cnf(
+    spec: &Spec,
+    action_indices: &[usize],
+) -> Result<CompiledCnf, String> {
+    let k = action_indices.len();
+    let env = make_base_env(spec, k)?;
+    let mut emitter = build_base_system(k, spec, true, &env)?;
+    for (t, &action_idx) in action_indices.iter().enumerate() {
+        if action_idx >= spec.actions.len() {
+            return Err("action index out of range".to_string());
+        }
+        emitter.clauses.push(vec![env.act_vid(t, action_idx)]);
+    }
+    Ok(CompiledCnf {
+        steps: k,
+        num_atoms: spec.num_atoms,
+        num_vars: (emitter.next_id - 1) as usize,
+        clauses: emitter.clauses,
+        loop_vars: Vec::new(),
+    })
+}
+
+/// Assert that concrete state `state_atoms` has at least one legal successor under `action_idx`
+/// (satisfying rules at both states, transitions, action guard, effect, and frames).
+pub fn build_state_action_successor_cnf(
+    spec: &Spec,
+    state_atoms: &[bool],
+    action_idx: usize,
+) -> Result<CompiledCnf, String> {
+    if state_atoms.len() != spec.num_atoms {
+        return Err("state atom length mismatch".to_string());
+    }
+    if action_idx >= spec.actions.len() {
+        return Err("action index out of range".to_string());
+    }
+    let env = make_base_env(spec, 1)?;
+    let mut emitter = build_base_system(1, spec, false, &env)?;
+    for (atom_idx, &val) in state_atoms.iter().enumerate() {
+        emitter
+            .clauses
+            .push(vec![env.lit_id(0, val, false, atom_idx)?]);
+    }
+    emitter.clauses.push(vec![env.act_vid(0, action_idx)]);
+    Ok(CompiledCnf {
+        steps: 1,
+        num_atoms: spec.num_atoms,
+        num_vars: (emitter.next_id - 1) as usize,
+        clauses: emitter.clauses,
+        loop_vars: Vec::new(),
+    })
+}
+
 pub fn build_ltl_lasso_cnf(spec: &Spec, with_property: bool) -> Result<CompiledCnf, String> {
     let steps = spec.steps;
     let env = make_base_env(spec, steps)?;
