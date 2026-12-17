@@ -15,13 +15,13 @@ thread. Run from the repository root with CaDiCaL on PATH.
 
 ```sh
 set -e
-(cd xiryu-kernel && cargo build --locked --release)
+(cd xiryu-kernel && cargo build --locked --release --target-dir target)
 export XIRYU_KERNEL="$PWD/xiryu-kernel/target/release/xiryu-kernel"
 export XIRYU_CADICAL="$(command -v cadical)"
 cd xiryu-forge-rs
 cargo test --locked --example patch_analysis
 cargo test --locked --example patch_analysis common_mode -- --nocapture
-cargo build --locked --release --example patch_analysis
+cargo build --locked --release --target-dir target --example patch_analysis
 for run in 1 2 3 4 5 6 7 8 9 10 11; do
     target/release/examples/patch_analysis
 done
@@ -29,14 +29,15 @@ done
 
 All 23 tests passed. The focused command repeats one of them to print the
 injected failures. The 11 runs produced identical output apart from timings.
-Counts below refer to distinct inputs within one run.
+The counts below describe one suite and one example run. Repetitions
+contribute only to timing statistics.
 
 ## What the checks establish
 
 | Check | Evidence | Limit |
 | --- | --- | --- |
-| Kernel | The native verifier uses the kernel to check solver evidence for generated obligations. | A checked formula can encode the wrong requirement. |
-| Translation (#165) | [agrees](model.rs) compares initialization, forbidden states and every action on every pair of valuations. The four-device instance has 16 valuations and 4 × 16 × 16 transition comparisons. | This covers the emitted Boolean fragment on these inputs. It gives no general translation theorem. |
+| Solver evidence | For UNSAT, the kernel checks a DRAT proof against the generated CNF. For SAT, [the Rust solver adapter](../../src/solver.rs) validates the assignment. | A checked formula can encode the wrong requirement. |
+| Translation on these inputs | [agrees](model.rs) compares initialization, forbidden states and every action on every pair of valuations. The four-device instance has 16 valuations and 4 × 16 × 16 transition comparisons. | This compares the reference with the parsed Boolean model. The proposed proof through CNF in #165 remains separate. |
 | Projection (#174) | [reduction.rs](reduction.rs) checks the mapping of full states and steps, then attempts to replay each reduced witness. | A hidden prerequisite can invalidate the reverse mapping. |
 | Domain assumptions (#173) | [laws.rs](laws.rs) checks expected relations independently of agreement between implementations. | These three relations cover only their stated [premises](README.md#independent-laws). |
 
@@ -48,15 +49,18 @@ and the bank switches to 2 alone. A mask records completed devices.
 The trace `[0, 2]` updates the bank first and leaves no common protocol.
 
 **Laws.** All three pairs met their premises and passed. Each of three
-shared faults escaped translation agreement and broke its intended law.
-An invented dependency broke isolation, selecting only the highest protocol
-broke extension, and dropping the first update broke exchange. This is
-3/3 targeted detections. Exchange checks the final observation only.
+shared faults escaped translation agreement and broke its intended law. An
+invented dependency on device 2 plus an incompatible post-update protocol
+broke isolation. Selecting only the highest protocol broke extension.
+Dropping the first update broke exchange. This is 3/3 targeted detections.
+Exchange checks the final observation only.
 
 **Projection.** At depth four the projection kept devices 0 and 1. It
-reduced possible valuations from 16 to 4 and CNF variables from 37 to 19
-in all three cases. The table reports full and reduced clause counts,
-then median elapsed milliseconds with the observed range in parentheses.
+reduced possible valuations from 16 to 4 and CNF variables from 37 to 19 in
+all three cases. These are sizes of the depth-four safety formulas even when
+a shorter counterexample ended the search. The table reports full and
+reduced clause counts, then median elapsed milliseconds with the observed
+range in parentheses.
 
 | Added order | Clauses, full → reduced | Full ms | Reduced total ms | Full witness after replay or fallback |
 | --- | --- | --- | --- | --- |
@@ -64,27 +68,29 @@ then median elapsed milliseconds with the observed range in parentheses.
 | 2 before bank | 167 → 45 | 4.442 (4.220–4.992) | 7.447 (7.176–7.992) | `[0, 4, 6]` |
 | API before bank | 167 → 49 | 7.967 (7.629–8.198) | 7.572 (7.377–7.835) | None |
 
-For each row take the sixth sorted value from the 11 `full:` elapsed times
-and separately from the 11 `total including fallback:` times. The latter
-includes dependency analysis, preservation checks, replay and any second
-solve. Both paths include translation, formula measurement and verification.
-The full baseline ran first each time. These tiny cases do not establish
-a speedup.
+For each case, convert durations to milliseconds. Sort the 11 `full:` times
+and take the sixth value. Repeat for the 11 `total including fallback:`
+times. The latter includes dependency analysis, preservation checks, replay
+and any second solve. Both paths include translation, formula measurement
+and verification. The full baseline ran first each time. These tiny cases do
+not establish a speedup.
 
-Both unsafe cases were detected (0/2 missed). Of two reduced witnesses,
-one replayed directly. In the other case, removing device 2 erased its
-ordering constraint. The reduced step to mask 2 was illegal, so the full
-solver recovered the step through mask 4 at additional cost. Final verdicts
-agreed in 3/3 cases. A separate test compared violation existence on chains,
-branches, cycles and disconnected graphs without ordering constraints
-at depths 0 through 4 (20/20 agreements).
+Both unsafe cases were detected (0/2 missed). Of two reduced witnesses, one
+replayed directly. In the other case, removing device 2 erased its ordering
+constraint. The reduced witness `[0, 2]` was legal in the projection but
+failed when replayed with device 2 still pending. The full solver found
+`[0, 4, 6]` at additional cost. Final verdicts agreed in 3/3 cases. A separate
+test compared violation existence on chains, branches, cycles and
+disconnected graphs without ordering constraints at depths 0 through 4
+(20/20 agreements).
 
 **Synthesis.** [synthesis.rs](synthesis.rs) allowed edges (0,1), (2,1),
 (0,2) and (1,0), earlier device first. The search evaluated five sets
-including the empty set within a budget of 64. The empty set and (2,1)
-alone failed. Three passed full-model safety, completion, absence of early
-deadlock and rollback from the API-only checkpoint (mask 1) to zero.
-All four updates were reversible in this experiment.
+including the empty set within a budget of 64. The empty set and (2,1) alone
+failed. Native BMC checked safety to depth four for all five sets. For the
+three safe sets, explicit search also found a completion path, no early
+deadlock and a rollback path from the reachable API-only checkpoint (mask 1)
+to zero. All four updates were reversible in this experiment.
 
 | Ranked additions | Added edges | Unordered pairs after transitive closure |
 | --- | --- | --- |
@@ -93,27 +99,33 @@ All four updates were reversible in this experiment.
 | (0,2), (2,1) | 2 | 3/6 |
 
 One edge is minimal because the empty set fails. Search stops extending
-accepted sets, so these are the repairs encountered, not an enumeration of
-all safe supersets. Unordered pairs measure scheduling freedom. Neither
+accepted sets, so further safe supersets may exist.
+Unordered pairs measure scheduling freedom. Neither
 elapsed downtime nor rollback from every reachable state was evaluated.
 
 ## Crossing the model boundary (#176–177)
 
 **Authentication.** [composition.rs](composition.rs) uses a separate
-three-event fixture. At depth three, violating prefixes numbered 0/3 for
-the patch alone, 0/2 for retirement alone, 2/9 for concurrent execution and
-0/4 for retirement after completion. Counts include initialization per
-scenario. All 18 prefixes matched the flat reference on actions, state flags,
-protocol offers and verdicts. The native witness was `[0, 1, 5]` in the
-composition's own encoding. Either order of start and retirement breaks
-communication until finish. An endpoint-only check would miss both.
+three-event fixture. At depth three, violating prefixes numbered 0/3 for the
+patch alone, 0/2 for retirement alone, 2/9 for concurrent execution and 0/4
+for retirement after completion. Counts include initialization per scenario.
+All 18 prefixes matched the flat reference on actions, state flags, protocol
+offers and verdicts. The native witness was `[0, 1, 5]` in the composition's
+own encoding (bits 0, 1 and 2 record start, finish and retirement). The two
+failing prefixes are start → retire and retire → start. Finishing restores
+communication in both cases. Start → finish → retire remains safe
+throughout. Checking only final states would miss both outages.
 
 **Activation lag.** [Decision D177-1](proposal.md) accepts the activation
 model for simulations only. At tick 1 the bank alone has activated, even
-though both devices report completion. V1 misses the outage. V2 explains
-it and the recovery at tick 2. V2 passed all four development traces and
-the three law pairs. The six [evaluation traces](replay/evaluation.rs)
-were written after the proposal. Each contributes its first error or gap.
+though both devices report completion. V1 assumes immediate activation and
+misses the outage. V2 uses the activation events to predict the outage and
+recovery at tick 2. V2 passed all four development traces and the three law
+pairs. The six [evaluation traces](replay/evaluation.rs) were written after
+the proposal. Each trace counts once, as a match or by its first error or
+gap. Both versions check the recorded completion and activation masks and
+the version mask used for each prediction. A mask mismatch aborts the run
+instead of counting as a prediction error.
 
 | Predictor | Matches | Misses | False alarms | Inconclusive |
 | --- | --- | --- | --- | --- |
