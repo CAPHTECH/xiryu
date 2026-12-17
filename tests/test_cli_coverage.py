@@ -294,6 +294,7 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
             ["trace", "attest", spec, str(work / "obs.toml"), str(work / "t.json"), "--lcov", str(work / "c.lcov")]
         ),
         "`conformance`": Probe(["conformance", spec, str(work / "obs.toml"), "--cmd", "impl"]),
+        "`distinguish`": Probe(["distinguish", spec, "--list-mutants"]),
         "`guard`": Probe(["guard", "compose", "--from-stdin"], stdin="services:\n  web:\n    image: nginx\n"),
         "`guard <SQL pack>`": Probe(["guard", "postgres", str(work)]),
         "`domain list`": Probe(["domain", "list"]),
@@ -452,6 +453,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "--jsonl", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
                 (["conformance", "a", "b", "--cmd", "c"], "`xiryu conformance`"),
+                (["distinguish", "a", "--list-mutants"], "`xiryu distinguish`"),
                 (["guard", "postgres", "."], "`xiryu guard` with a SQL pack"),
             ):
                 with self.subTest(argv=argv):
@@ -512,7 +514,9 @@ class CliCoverageContractTest(unittest.TestCase):
             spec.write_text(_SPEC, encoding="utf-8")
             bad = t / "bad.xry"
             bad.write_text("mode bmc\nsteps 1\nvar x\ninit nope(\n", encoding="utf-8")
-            observed: dict[str, dict[str, int]] = {"check": {}, "trace check": {}, "trace refine": {}, "trace attest": {}, "guard": {}}
+            observed: dict[str, dict[str, int]] = {
+                "check": {}, "trace check": {}, "trace refine": {}, "trace attest": {}, "distinguish": {}, "guard": {},
+            }
             observed["check"]["VERIFIED"] = run_cli("check", str(spec)).returncode
             observed["check"]["VIOLATION"] = run_cli("check", str(EXAMPLES / "poc_ltl" / "liveness_approval.xry")).returncode
             observed["check"]["SPEC ERROR"] = run_cli("check", str(bad)).returncode
@@ -569,6 +573,22 @@ class CliCoverageContractTest(unittest.TestCase):
                 proc = run_cli("guard", "compose", str(gdir / "compose.yml"))
                 self.assertIn(f"[guard] Result: {status}", proc.stdout)
                 observed["guard"][status] = proc.returncode
+            for status, args in (
+                ("MUTANTS_LISTED", ["--list-mutants", str(EXAMPLES / "conformance" / "booking.xry")]),
+                ("DISTINGUISHED", ["--mutant", "M1", "--env", "close",
+                                   str(EXAMPLES / "conformance" / "booking.xry"),
+                                   str(EXAMPLES / "conformance" / "obs.toml")]),
+                ("NO_DIFFERENCE", ["--mutant", "P1",
+                                   str(EXAMPLES / "conformance" / "booking.xry"),
+                                   str(EXAMPLES / "conformance" / "obs.toml")]),
+                ("ERROR", ["--mutant", "M999",
+                           str(EXAMPLES / "conformance" / "booking.xry"),
+                           str(EXAMPLES / "conformance" / "obs.toml")]),
+            ):
+                proc = run_cli("distinguish", *args)
+                if status != "ERROR":
+                    self.assertIn(f"[distinguish] Result: {status}", proc.stdout)
+                observed["distinguish"][status] = proc.returncode
             self.assertEqual(exit_problems(self.en, observed), [])
             self.assertEqual(exit_problems(self.ja, observed), [])
 

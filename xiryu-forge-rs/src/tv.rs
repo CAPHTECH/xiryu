@@ -1134,7 +1134,7 @@ pub fn check_correspondence(sem: &BSemantics, spec: &Spec) -> Option<TvOutput> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TvScope {
+pub enum TvScope {
     DeclaredHorizon,
     IncludeTransitions,
 }
@@ -1147,7 +1147,7 @@ pub fn validate_translation(
     validate_translation_for(cfg, sem, spec, TvScope::DeclaredHorizon)
 }
 
-pub(crate) fn validate_translation_for(
+pub fn validate_translation_for(
     cfg: &SolverConfig,
     sem: &BSemantics,
     spec: &Spec,

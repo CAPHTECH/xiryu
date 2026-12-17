@@ -165,7 +165,8 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `trace check` | ネイティブ | トレース照合（Issue #13）。Issue #137 P4b からネイティブ。`--help` と使い方の誤り（`trace check --bogus`）もネイティブ。`trace check` または `trace -- check` で始まらない `trace` の行（`xiryu trace --help`、サブコマンドの欠落・不明、その前のオプション）は引き続き `xiryu-forge/delegate.py` 経由 |
 | `trace refine` | 委譲 | Rust で仕様を解析し、Python で行うトレース詳細化 |
 | `trace attest` | 委譲 | Rust で仕様を解析し、Python で行う `#: src:` × LCOV によるソース実行証跡ゲート（Issue #29 Phase 2） |
-| `conformance` | 委譲 | Rust で仕様を解析し、Python で行う stdio 適合ドライバとアクション契約の書き出し（Issue #29 Phase 4） |
+| `conformance` | 委譲 | Rust で仕様を解析し（`--domain` は 1-step DRAT 翻訳検証付き）、Python で行う stdio 適合ドライバとアクション契約の書き出し（Issue #29 Phase 4、Issue #163） |
+| `distinguish` | 委譲 | `obs.toml` 下で 2 つの決定論的モデルや `#4` `meta` 変異を観測で区別する最短入力列を生成し、`#29` stdio で再生（Issue #163） |
 | `guard` | ネイティブ | 組み込み・カスタムの `config_policy` パック（Compose、Kubernetes、Terraform）。JSON、SARIF、免除に対応。[guard](docs/guard.en.md) を参照。 |
 | `guard <SQL pack>` | 委譲 | `postgres`、`mysql` と `sql_migration` のカスタムパックは Python DSFL とその受け入れゲートを使用。 |
 | `domain list` | ネイティブ | 組み込みテンプレートと宣言的 `domains/*/domain.toml` |
@@ -208,6 +209,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` / `PROPERTY_VIOLATED` / `NON_LINEARIZABLE` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
 | `trace attest` | `ATTESTED` | `REFINEMENT_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | `UNATTESTED_SOURCE_EXECUTION` | `INVALID_TRACE` |
 | `conformance` | `CONFORMS`（`--export-contracts`: 書き出し完了） | `CONFORMANCE_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
+| `distinguish` | `DISTINGUISHED` / `MUTANTS_LISTED` | `REPLAY_MISMATCH` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `NO_DIFFERENCE` / `INCOMPLETE` | | `INVALID_TRACE` |
 | `guard` | `PASS`（全検査が `VERIFIED`、または有効な waiver が付いた `VIOLATION`） | `FAIL`（`VIOLATION`、`WAIVER EXPIRED`） | `ERROR` / `SPEC ERROR` / `DOMAIN MISMATCH`（抽出・パック・waiver ファイルのエラーを含む） | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
 | `domain check`, `domain new` | ゲート合格 | ゲート不合格 | エラー | | | |
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | 完了 | | エラー | | | |

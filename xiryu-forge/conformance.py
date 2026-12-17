@@ -283,15 +283,22 @@ def _lit_vars(node: Any, *, nxt: bool) -> set[str]:
 
 
 class _Model:
-    def __init__(self, spec: bc.Spec, obs: tr.ObsConfig | None, roles: dict[str, str]) -> None:
+    def __init__(
+        self,
+        spec: bc.Spec,
+        obs: tr.ObsConfig | None,
+        roles: dict[str, str],
+        naming: tr._Naming | None = None,
+    ) -> None:
         self.spec = spec
         self.obs = obs
         self.roles = roles
+        self.naming = naming
         self.decls = {d.name: d for d in spec.decls}
         self.names = tuple(d.name for d in spec.decls)
-        # Issue #119: everything inside is internal (`@0.1`, `@a0.1`); the protocol and the report use
-        # public names (`m[alice]`, `lock(alice)`), converted once when sent / reported and once when
-        # received. Without maps both tables are the identity.
+        # Issue #119 / #163: everything inside is internal (`@0.1`, `@a0.1`, or emitted `.xry` names for
+        # declarative DSFLs); the protocol and the report use public / domain names, converted once when
+        # sent / reported and once when received. Without maps or `--domain`, both tables are the identity.
         self.public = dict(spec.public_names)
         self.to_internal = {self.pub(a.name): a.name for a in spec.actions}
         self.user_rules = tuple(spec.rules[bc.domain_expr_count(spec):])
@@ -307,10 +314,19 @@ class _Model:
             self.reads[a.name] = _lit_vars(a.guard, nxt=False) | _lit_vars(user_eff, nxt=False)
 
     def pub(self, name: str) -> str:
+        if self.naming is not None:
+            if name in self.naming.action_display:
+                return self.naming.action_display[name]
+            if name in self.naming.var_display:
+                return self.naming.var_display[name]
         return self.public.get(name, name)
 
     def pub_state(self, s: dict[str, Any] | None) -> dict[str, Any] | None:
-        return None if s is None else {self.pub(k): v for k, v in s.items()}
+        if s is None:
+            return None
+        if self.naming is not None:
+            return self.naming.state(s)
+        return {self.pub(k): v for k, v in s.items()}
 
     def _tick(self, n: int = 1) -> None:
         self.budget[0] -= n
@@ -452,6 +468,65 @@ def _read_roles(spec: bc.Spec, spec_text: str, base_dir: Path | None, source_nam
             )
         roles[a.name] = role
     return roles
+
+
+def _read_dsl_roles(
+    spec: bc.Spec,
+    naming: tr._Naming,
+    schema: Any,
+    spec_text: str,
+    base_dir: Path | None,
+    source_name: str | None,
+) -> dict[str, str]:
+    anns = annotation_reader.read_dsl_annotations(
+        spec_text, schema, base_dir=base_dir, source_name=source_name
+    )
+    roles: dict[str, str] = {}
+    for a in spec.actions:
+        label = naming.action_display[a.name]
+        ann = anns.by_action.get(label)
+        role = (ann.ext or {}).get(ROLE_KEY) if ann is not None else None
+        if role is None:
+            role = "input"
+        if role not in ROLES:
+            raise runner.XiryuError(
+                f"action `{label}`: `#: {ROLE_KEY}: {role}` must be one of {', '.join(ROLES)}"
+            )
+        roles[a.name] = role
+    return roles
+
+
+def load_declarative_conformance_spec(
+    spec_text: str,
+    domain: str,
+    *,
+    base_dir: Path | None = None,
+    source_name: str | None = None,
+    command_label: str = "conformance --domain",
+) -> tuple[bc.Spec, Any, tr._Naming, dict[str, str], Any]:
+    """Compile a declarative `.dsl` spec to `.xry` + `BSemantics`, run 1-step DRAT translation
+    validation covering every transition unconditionally (`include_transitions=True`), validate
+    unambiguous domain <-> `.xry` action/variable/enum naming (`_Naming`), and read `#: x.conformance.role:`."""
+    import declarative_domain as dd
+
+    schema = dd.resolve_declarative_schema(domain, command_label)
+    decl_spec = dd.parse_declarative_spec(schema, spec_text, base_dir=base_dir, source_name=source_name)
+    xry_text = dd.emit_xry(decl_spec)
+    parsed_xry = _parse_spec(xry_text, None, source_name)
+    sem_b = domain_tv.parse_semantics(dd.build_semantics(decl_spec))
+    tv = domain_tv.validate_translation(sem_b, parsed_xry, include_transitions=True)
+    if tv.status == domain_tv.TV_FAIL:
+        raise domain_engine.DomainMismatchError(
+            f"DOMAIN MISMATCH: 1-step translation validation failed on {source_name or '<spec>'} "
+            f"(declarative domain '{schema.name}'): {tv.reason}"
+        )
+    if tv.status != domain_tv.TV_PASS:
+        raise runner.XiryuError(
+            f"translation validation did not complete on {source_name or '<spec>'}: {tv.reason}"
+        )
+    naming = tr._Naming(decl_spec, parsed_xry)
+    roles = _read_dsl_roles(parsed_xry, naming, schema, spec_text, base_dir, source_name)
+    return parsed_xry, decl_spec, naming, roles, tv
 
 
 def _parse_spec(spec_text: str, base_dir: Path | None, source_name: str | None) -> bc.Spec:
@@ -767,6 +842,7 @@ def drive(
     base_dir: Path | None = None,
     source_name: str | None = None,
     obs_name: str = "obs",
+    domain: str | None = None,
     episodes: int = DEFAULT_EPISODES,
     depth: int = DEFAULT_DEPTH,
     seed: int = 0,
@@ -786,14 +862,28 @@ def drive(
         raise runner.XiryuError("--timeout must be in (0, 3600] seconds")
     if not 0 <= parallel_rate <= 1:
         raise runner.XiryuError("--parallel-rate must be in [0, 1]")
-    spec = _parse_spec(spec_text, base_dir, source_name)
+    naming: tr._Naming | None = None
+    tv_info: dict[str, Any] | None = None
+    action_name_mapping: dict[str, str] | None = None
+    if domain is not None:
+        spec, _decl_spec, naming, roles, tv = load_declarative_conformance_spec(
+            spec_text, domain, base_dir=base_dir, source_name=source_name, command_label="conformance --domain"
+        )
+        tv_info = {
+            "status": tv.status,
+            "obligations": len(tv.obligations),
+            "transitions_included": True,
+        }
+        action_name_mapping = {naming.action_display[a.name]: a.name for a in spec.actions}
+    else:
+        spec = _parse_spec(spec_text, base_dir, source_name)
+        roles = _read_roles(spec, spec_text, base_dir, source_name)
     if not spec.actions:
         raise runner.XiryuError("conformance needs a spec with `action` declarations (the driver fires actions)")
-    roles = _read_roles(spec, spec_text, base_dir, source_name)
-    # One rule for `obs.toml` names, shared with `trace refine`: with maps, cells are named publicly and
-    # projection messages carry public labels (`trace_refine._PublicNames`, `ObsConfig.labels`).
-    obs = tr.load_obs(obs_text, spec, obs_name)
-    model = _Model(spec, obs, roles)
+    # One rule for `obs.toml` names, shared with `trace refine`: with maps or `--domain`, cells/variables are
+    # named publicly/by domain label and projection messages carry those labels.
+    obs = tr.load_obs(obs_text, spec, obs_name, naming=naming)
+    model = _Model(spec, obs, roles, naming=naming)
 
     report: dict[str, Any] = {
         "schema": SCHEMA_VERSION,
@@ -807,6 +897,10 @@ def drive(
                      "require_action_coverage": bool(require_action_coverage)},
         "roles": {model.pub(a): r for a, r in roles.items()},
     }
+    if domain is not None:
+        report["spec_domain"] = domain
+        report["translation_validation"] = tv_info
+        report["action_name_mapping"] = action_name_mapping
     rng = random.Random(seed)
     violation: dict[str, Any] | None = None
     episodes_run = 0
@@ -1072,6 +1166,12 @@ def format_text_report(report: dict[str, Any]) -> str:
         f"({s['applied']} applied, {s['rejected']} rejected); seed {report['settings']['seed']}, "
         f"depth {report['settings']['depth']}; dynamic conformance, not a proof",
     ]
+    if report.get("spec_domain") is not None:
+        tv = report.get("translation_validation") or {}
+        lines.append(
+            f"[conformance] Domain: {domain_tv.printable(report['spec_domain'])} "
+            f"(1-step DRAT TV: {tv.get('status', '?')}, {tv.get('obligations', 0)} obligations, transitions included)"
+        )
     roles = ", ".join(f"{a}={r}" for a, r in report["roles"].items())
     und = report.get("undriven_env") or []
     lines.append(f"[conformance] Roles: {roles}; {REASON_UNDRIVEN_ENV}: {', '.join(und) or '-'}")
@@ -1113,7 +1213,7 @@ def run_conformance_cli(*args: Any, **kwargs: Any) -> int:
     """
     try:
         return _run_conformance_cli(*args, **kwargs)
-    except (runner.XiryuError, bc.XrySpecError, annotation_reader.AnnotationError):
+    except (runner.XiryuError, bc.XrySpecError, annotation_reader.AnnotationError, domain_engine.DomainMismatchError):
         raise
     except (RecursionError, MemoryError) as e:
         raise runner.XiryuError(f"conformance: resource limit ({type(e).__name__}); no verdict") from e
@@ -1127,6 +1227,7 @@ def _run_conformance_cli(
     *,
     cmd: str | None,
     export_contracts_to: str | None,
+    domain: str | None = None,
     episodes: int = DEFAULT_EPISODES,
     depth: int = DEFAULT_DEPTH,
     seed: int = 0,
@@ -1137,8 +1238,13 @@ def _run_conformance_cli(
     json_out: str | None = None,
     json_compact: bool = False,
 ) -> int:
-    spec_text, _spec, base_dir, source_name = _load(spec_arg)
     if export_contracts_to is not None:
+        if domain is not None:
+            raise runner.XiryuError(
+                "conformance --export-contracts does not support --domain "
+                "(emit the validated `.xry` via `xiryu check --domain D --emit-xry out.xry SPEC` first)"
+            )
+        spec_text, _spec, base_dir, source_name = _load(spec_arg)
         if obs_arg is not None:
             raise runner.XiryuError("--export-contracts takes only SPEC (no OBS)")
         if json_out is not None or json_compact:
@@ -1159,6 +1265,11 @@ def _run_conformance_cli(
                 + "\n"
             )
         return 0
+    if trace_check._is_stdin_target(spec_arg):
+        raise runner.XiryuError("SPEC must be a file")
+    spec_path = Path(spec_arg)
+    spec_text = runner._read_input(spec_path)
+    base_dir, source_name = runner.include_base(spec_path)
     if obs_arg is None:
         raise runner.XiryuError("conformance --cmd needs OBS (the obs.toml projection)")
     if trace_check._is_stdin_target(obs_arg):
@@ -1170,7 +1281,7 @@ def _run_conformance_cli(
     obs_text = runner._read_input(Path(obs_arg))
     report = drive(
         spec_text, obs_text, argv, base_dir=base_dir, source_name=source_name, obs_name=obs_arg,
-        episodes=episodes, depth=depth, seed=seed, timeout=timeout, parallel_rate=parallel_rate,
+        domain=domain, episodes=episodes, depth=depth, seed=seed, timeout=timeout, parallel_rate=parallel_rate,
         check_init=check_init, require_action_coverage=require_action_coverage,
     )
     _emit(report, json_out, json_compact, format_text_report(report))

@@ -223,7 +223,8 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `trace check` | native | trace conformance (Issue #13), native since Issue #137 P4b, including its `--help` and usage errors (`trace check --bogus`); every other `trace` line, i.e. one that does not start `trace check` or `trace -- check` (`xiryu trace --help`, a missing or unknown subcommand, an option before it), still goes through `xiryu-forge/delegate.py` |
 | `trace refine` | delegated | Python (Rust spec parser) trace refinement |
 | `trace attest` | delegated | Python (Rust spec parser) `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
-| `conformance` | delegated | Python (Rust spec parser) stdio conformance driver and action-contract export (Issue #29 Phase 4) |
+| `conformance` | delegated | Python (Rust spec parser + 1-step DRAT TV for `--domain`) stdio conformance driver and action-contract export (Issue #29 Phase 4, Issue #163) |
+| `distinguish` | delegated | Shortest observationally distinguishing input sequence for two deterministic models or `#4` `meta` mutations under `obs.toml`, plus `#29` stdio replay (Issue #163) |
 | `guard` | native | Built-in and custom `config_policy` packs (Compose, Kubernetes, Terraform), including JSON, SARIF and waivers. See [guard](docs/guard.en.md). |
 | `guard <SQL pack>` | delegated | `postgres`, `mysql` and custom `sql_migration` packs use the Python DSFL and its acceptance gate. |
 | `domain list` | native | built-in templates and declarative `domains/*/domain.toml` |
@@ -286,6 +287,7 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` / `PROPERTY_VIOLATED` / `NON_LINEARIZABLE` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
 | `trace attest` | `ATTESTED` | `REFINEMENT_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | `UNATTESTED_SOURCE_EXECUTION` | `INVALID_TRACE` |
 | `conformance` | `CONFORMS` (`--export-contracts`: written) | `CONFORMANCE_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
+| `distinguish` | `DISTINGUISHED` / `MUTANTS_LISTED` | `REPLAY_MISMATCH` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `NO_DIFFERENCE` / `INCOMPLETE` | | `INVALID_TRACE` |
 | `guard` | `PASS` (every check `VERIFIED`, or `VIOLATION` covered by a valid waiver) | `FAIL` (`VIOLATION`, `WAIVER EXPIRED`) | `ERROR` / `SPEC ERROR` / `DOMAIN MISMATCH` (incl. extraction, pack, waiver file errors) | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
 | `domain check`, `domain new` | gate passed | gate failed | error | | | |
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | done | | error | | | |

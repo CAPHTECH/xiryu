@@ -584,7 +584,7 @@ def domain_state(sem: BSemantics, s: dict) -> dict:
 
 
 # ------------------------------------------------------------------- Obligations
-def validate_translation(sem: BSemantics, spec: bc.Spec) -> TVResult:
+def validate_translation(sem: BSemantics, spec: bc.Spec, *, include_transitions: bool = False) -> TVResult:
     """Run the structural check and every 1-step obligation; stop at the first failure."""
     t_start = time.monotonic()
     bad_corr = check_correspondence(sem, spec)
@@ -600,7 +600,7 @@ def validate_translation(sem: BSemantics, spec: bc.Spec) -> TVResult:
         ("Init", "init", 1, bc._make_and(tuple(spec.inits)), sem.init, False),
         ("Assume", "rule", 1, bc._make_and(tuple(spec.rules)), sem.assume, False),
     ]
-    if sem.mode == "bmc" and sem.horizon == 0:
+    if sem.mode == "bmc" and sem.horizon == 0 and not include_transitions:
         # No step is ever taken (BMC phase 0 only): the step relation cannot affect the verdict,
         # so no Trans obligation is needed (the correspondence above is still required).
         pass
@@ -635,7 +635,7 @@ def validate_translation(sem: BSemantics, spec: bc.Spec) -> TVResult:
     forge_bin = rust_bridge.active_forge_bin()
     return rust_bridge.validate_translation_rust(
         sem, spec, jobs, runner.find_cadical(), runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel"),
-        t_start, forge_bin_path=forge_bin,
+        t_start, include_transitions=include_transitions, forge_bin_path=forge_bin,
     )
 
 
