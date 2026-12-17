@@ -4,13 +4,47 @@ use super::{replay, Case, Model, Outcome};
 const CASES: [Case; 6] = [
     (
         "split-lag",
-        &[(1, 0, Some(true)), (2, 2, Some(false)), (0, 1, Some(true))],
+        &[
+            ((1, 0), Some((1, 0)), Some(true)),
+            ((2, 2), Some((3, 2)), Some(false)),
+            ((0, 1), Some((3, 3)), Some(true)),
+        ],
     ),
-    ("bank-waits", &[(2, 0, Some(true)), (1, 3, Some(true))]),
-    ("isolated", &[(4, 0, Some(true)), (0, 4, Some(true))]),
-    ("bank-and-peer", &[(6, 6, Some(false)), (1, 1, Some(true))]),
-    ("probe-gap", &[(1, 1, Some(true)), (2, 2, None)]),
-    ("repeat-upgrade", &[(1, 1, Some(true)), (1, 0, Some(true))]),
+    (
+        "bank-waits",
+        &[
+            ((2, 0), Some((2, 0)), Some(true)),
+            ((1, 3), Some((3, 3)), Some(true)),
+        ],
+    ),
+    (
+        "isolated",
+        &[
+            ((4, 0), Some((4, 0)), Some(true)),
+            ((0, 4), Some((4, 4)), Some(true)),
+        ],
+    ),
+    (
+        "bank-and-peer",
+        &[
+            ((6, 6), Some((6, 6)), Some(false)),
+            ((1, 1), Some((7, 7)), Some(true)),
+        ],
+    ),
+    (
+        "probe-gap",
+        &[
+            ((1, 1), Some((1, 1)), Some(true)),
+            ((2, 2), Some((3, 3)), None),
+        ],
+    ),
+    (
+        "repeat-upgrade",
+        &[
+            ((1, 1), Some((1, 1)), Some(true)),
+            ((1, 0), None, Some(true)),
+        ],
+    ),
 ];
 
 pub(super) fn report(model: Model) -> String {

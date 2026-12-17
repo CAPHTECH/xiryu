@@ -8,6 +8,8 @@ enum Model {
     OnActivation,
     #[cfg(test)]
     AlwaysLag,
+    #[cfg(test)]
+    OrderDependent,
 }
 
 #[derive(Default)]
@@ -19,7 +21,13 @@ struct Progress {
 impl Progress {
     // Both deltas are simultaneous within one sample. A device can complete
     // and activate once, in the same sample or in separate samples.
-    fn advance(&mut self, system: &System, complete: State, activate: State) -> Option<()> {
+    fn predict(
+        &mut self,
+        system: &System,
+        model: Model,
+        complete: State,
+        activate: State,
+    ) -> Option<(State, bool)> {
         let completed = self.completed | complete;
         if completed & !system.all() != 0
             || complete & self.completed != 0
@@ -30,29 +38,53 @@ impl Progress {
         }
         self.completed = completed;
         self.active |= activate;
-        Some(())
-    }
-
-    fn versions(&self, model: Model) -> State {
-        match model {
+        let versions = match model {
             Model::OnCompletion => self.completed,
             Model::OnActivation => self.active,
             #[cfg(test)]
+            Model::AlwaysLag if complete == 3 => return Some((self.completed, false)),
+            #[cfg(test)]
             Model::AlwaysLag => self.completed,
-        }
+            #[cfg(test)]
+            Model::OrderDependent if self.active == 5 && activate == 4 => {
+                return Some((self.active, false))
+            }
+            #[cfg(test)]
+            Model::OrderDependent => self.active,
+        };
+        Some((versions, system.available(versions)))
     }
 }
 
 // Simulated ticks from the all-old, available bank() configuration.
-// (completion delta, activation delta, observed API availability)
-type Sample = (State, State, Option<bool>);
+// (completion and activation deltas, expected cumulative masks, API probe).
+// An unsupported event has no expected successor. The predictor sees only deltas.
+type Sample = ((State, State), Option<(State, State)>, Option<bool>);
 type Case = (&'static str, &'static [Sample]);
-const INCIDENT: Case = ("lag", &[(3, 2, Some(false)), (0, 1, Some(true))]);
+const INCIDENT: Case = (
+    "lag",
+    &[
+        ((3, 2), Some((3, 2)), Some(false)),
+        ((0, 1), Some((3, 3)), Some(true)),
+    ],
+);
 const REGRESSIONS: &[Case] = &[
     INCIDENT,
-    ("atomic", &[(3, 3, Some(true))]),
-    ("api-first", &[(1, 1, Some(true)), (2, 2, Some(true))]),
-    ("bank-first", &[(2, 2, Some(false)), (1, 1, Some(true))]),
+    ("atomic", &[((3, 3), Some((3, 3)), Some(true))]),
+    (
+        "api-first",
+        &[
+            ((1, 1), Some((1, 1)), Some(true)),
+            ((2, 2), Some((3, 3)), Some(true)),
+        ],
+    ),
+    (
+        "bank-first",
+        &[
+            ((2, 2), Some((2, 2)), Some(false)),
+            ((1, 1), Some((3, 3)), Some(true)),
+        ],
+    ),
 ];
 
 #[derive(Debug, PartialEq)]
@@ -64,33 +96,36 @@ enum Outcome {
     Outside(usize),
 }
 
-// One result per trace. Stop at the first divergence or evidentiary gap.
+// Keep the first discrepancy for scoring, but validate the state through recovery.
 fn replay(case: Case, model: Model) -> Outcome {
     let system = bank();
     let mut progress = Progress::default();
-    for (i, &(complete, activate, observed)) in case.1.iter().enumerate() {
+    let mut first = None;
+    for (i, &((complete, activate), expected, observed)) in case.1.iter().enumerate() {
         let tick = i + 1;
-        if progress.advance(&system, complete, activate).is_none() {
-            return Outcome::Outside(tick);
-        }
-        let Some(up) = observed else {
-            return Outcome::Missing(tick);
+        let predicted = progress.predict(&system, model, complete, activate);
+        assert_eq!(
+            predicted.map(|_| (progress.completed, progress.active)),
+            expected,
+            "{} tick {tick}: unexpected completion or activation state",
+            case.0
+        );
+        let Some((_, predicted)) = predicted else {
+            return first.unwrap_or(Outcome::Outside(tick));
         };
-        let predicted = system.available(progress.versions(model));
-        #[cfg(test)]
-        let predicted = predicted && !(matches!(model, Model::AlwaysLag) && complete == 3);
-        if predicted != up {
-            return if predicted {
-                Outcome::Miss(tick)
-            } else {
-                Outcome::FalseAlarm(tick)
+        if first.is_none() {
+            first = match observed {
+                None => Some(Outcome::Missing(tick)),
+                Some(false) if predicted => Some(Outcome::Miss(tick)),
+                Some(true) if !predicted => Some(Outcome::FalseAlarm(tick)),
+                _ => None,
             };
         }
     }
     if case.1.is_empty() {
         Outcome::Missing(1)
     } else {
-        Outcome::Match
+        first.unwrap_or(Outcome::Match)
     }
 }
 
@@ -107,16 +142,29 @@ fn regressions(predict: impl Fn(Case) -> Outcome) -> Result<(), String> {
 fn recheck() -> Result<(), String> {
     regressions(|case| replay(case, Model::OnActivation))
         .map_err(|reason| format!("D177-1 regression: {reason}"))?;
+    check_laws(Model::OnActivation)
+}
+
+fn check_laws(model: Model) -> Result<(), String> {
     super::laws::check_replay(|system, ops| {
         let mut progress = Progress::default();
+        let mut prediction = progress.predict(system, model, 0, 0).unwrap();
+        let mut expected = 0;
         for &device in ops {
             let delta = 1 << device;
-            let before = progress.active;
-            progress.advance(system, delta, 0).unwrap();
-            assert_eq!(progress.versions(Model::OnActivation), before);
-            progress.advance(system, 0, delta).unwrap();
+            assert_eq!(
+                progress.predict(system, model, delta, 0).unwrap(),
+                prediction
+            );
+            assert_eq!(
+                (progress.completed, progress.active),
+                (expected | delta, expected)
+            );
+            prediction = progress.predict(system, model, 0, delta).unwrap();
+            expected |= delta;
+            assert_eq!((progress.completed, progress.active), (expected, expected));
         }
-        progress.versions(Model::OnActivation)
+        prediction
     })
 }
 
@@ -143,6 +191,22 @@ mod tests {
     fn recovery_does_not_hide_the_first_miss() {
         assert_eq!(replay(INCIDENT, Model::OnCompletion), Outcome::Miss(1));
         recheck().unwrap();
+    }
+
+    #[test]
+    fn exchange_detects_order_dependent_predictions() {
+        assert!(check_laws(Model::OrderDependent)
+            .unwrap_err()
+            .contains("Exchange"));
+    }
+
+    #[test]
+    #[should_panic(expected = "atomic tick 1: unexpected completion or activation state")]
+    fn compatible_offers_cannot_hide_an_incorrect_activation_mask() {
+        replay(
+            ("atomic", &[((3, 1), Some((3, 3)), Some(true))]),
+            Model::OnActivation,
+        );
     }
 
     #[test]

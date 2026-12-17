@@ -88,14 +88,16 @@ pub fn run() -> Result<(), String> {
     run_with(observe)
 }
 
-pub(super) fn check_replay(versions: impl Fn(&System, &[usize]) -> State) -> Result<(), String> {
+pub(super) fn check_replay(
+    predict: impl Fn(&System, &[usize]) -> (State, bool),
+) -> Result<(), String> {
     run_with(|system, ops| {
-        let state = versions(system, ops);
+        let (state, available) = predict(system, ops);
         let expected = observe(system, ops);
         assert_eq!(state, expected.versions);
         Observation {
             versions: state,
-            available: system.available(state),
+            available,
         }
     })
 }

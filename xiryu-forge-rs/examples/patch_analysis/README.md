@@ -143,9 +143,11 @@ continuous availability. A correct prediction of downtime still indicates a
 service violation.
 
 In `replay.rs` and `replay/evaluation.rs`, each successive tick records
-(completed devices, activated devices, observed API availability). Both masks
-are **deltas** using the device bits above. Zero records no event. A missing
-probe is `None`. Completion and activation in one tick are simultaneous.
+completion and activation deltas, the expected cumulative masks and an API
+probe. Only the deltas enter the predictor. Zero records no event. Each
+supported step checks both masks, even after an earlier prediction error.
+A state mismatch fails the run. A missing expected state marks an unsupported
+event. A missing probe is `None`. Completion and activation in one tick are simultaneous.
 Activation can follow completion, but each event can happen only once per
 device. The model assumes complete event logs. Missing activation records
 cannot be distinguished from delayed activation.
@@ -160,8 +162,9 @@ when recovery is recorded.
 
 The four development traces cover lag, simultaneous activation and both
 historical update orders. The candidate also runs the three #173 law pairs
-with completion followed by activation. The test suite rejects a predictor
-that assumes an outage on every joint API and bank completion.
+through the same predictor, with completion followed by activation.
+The tests cover false alarms on joint completion, order-dependent predictions
+and incorrect activation masks that preserve availability.
 
 The six evaluation cases were authored separately after the proposal.
 Counts use all six traces as the denominator, including inconclusive traces.
