@@ -85,8 +85,26 @@ fn check(
 }
 
 pub fn run() -> Result<(), String> {
+    run_with(observe)
+}
+
+pub(super) fn check_replay(
+    predict: impl Fn(&System, &[usize]) -> (State, bool),
+) -> Result<(), String> {
+    run_with(|system, ops| {
+        let (state, available) = predict(system, ops);
+        let expected = observe(system, ops);
+        assert_eq!(state, expected.versions);
+        Observation {
+            versions: state,
+            available,
+        }
+    })
+}
+
+fn run_with(observe: impl Fn(&System, &[usize]) -> Observation) -> Result<(), String> {
     for law in [Law::Isolation, Law::Extension, Law::Exchange] {
-        if !check(law, &bank(), observe)? {
+        if !check(law, &bank(), &observe)? {
             return Err(format!("no applicable input for {law:?}"));
         }
         println!("{law:?} passed (1 applicable pair)");
