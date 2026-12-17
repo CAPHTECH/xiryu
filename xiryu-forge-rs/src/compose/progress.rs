@@ -84,7 +84,8 @@ pub struct Progress {
     pub status: Status,
     pub verdict: Verdict,
     pub states: usize,
-    pub triggers: usize,
+    /// Total distinct trigger states, unknown when exploration was cut short.
+    pub triggers: Option<usize>,
     /// Every reachable trigger has at least one path to the goal, ignoring fairness.
     pub goal_reachable: Option<bool>,
     pub stops: Vec<Location>,
@@ -422,12 +423,14 @@ impl Product {
                 return Err(format!("unknown fairness operation {}", f.action));
             }
         }
-        let report = self.check(limits)?;
+        // The product is memoryless. Keep all labeled edges, including those
+        // to already discovered states, but expand each source only once.
+        let report = self.explore(limits, &plan, Exploration::Graph);
         let mut result = Progress {
             status: report.status.clone(),
             verdict: Verdict::Incomplete,
             states: report.states,
-            triggers: 0,
+            triggers: None,
             goal_reachable: None,
             stops: vec![],
             gaps: BTreeMap::new(),
@@ -436,6 +439,7 @@ impl Product {
         match report.status {
             Status::DepthLimit | Status::TupleLimit => return Ok(result),
             Status::ContradictoryInitial => {
+                result.triggers = Some(0);
                 result.verdict = Verdict::NoInitial;
                 return Ok(result);
             }
@@ -469,7 +473,7 @@ impl Product {
                 }
             }
         }
-        result.triggers = starts.len();
+        result.triggers = Some(starts.len());
         if !starts.is_empty() {
             result.goal_reachable = Some(starts.is_subset(&graph.can_reach(&goals)));
         }

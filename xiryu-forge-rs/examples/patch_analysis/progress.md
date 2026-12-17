@@ -41,8 +41,9 @@ Three questions can have different answers.
   never remove edges. Check product safety separately.
 
 A depth or tuple cutoff returns `Incomplete` even if all observed paths
-look good. An empty initial set gives `NoInitial`. After complete exploration,
-the checker first tests for any fair maximal execution (`NoFairExecution`
+look good. The trigger count is then unknown (`None`). Empty stop and gap
+lists on a cutoff give no guarantee. An empty initial set gives `NoInitial`.
+After complete exploration, the checker first tests for any fair maximal execution (`NoFairExecution`
 if absent), then for any reachable trigger (`UnreachableTrigger`), then for
 a trigger on some fair maximal execution (`NoFairTrigger`). Only then does
 it return `Violated` with a witness or `Satisfied`.
@@ -98,8 +99,14 @@ prevents the outage, yielding `UnreachableTrigger`.
 
 ## Why a finite search covers infinite runs
 
-The checker deduplicates complete product prefixes by state while retaining
-parallel action labels. From any trigger it searches through goal-free
+The checker expands each reachable state once in breadth-first order.
+The tuple budget counts candidate initial states and all successor tuples
+from each expanded state, including parallel action labels and back edges.
+`Product::check` retains distinct histories and may exhaust the same budget
+earlier. The full private state determines every outgoing edge and public
+observation. All paths to the same state admit the same suffixes.
+
+From each trigger the checker searches through goal-free
 states for a genuine terminal or a fair cycle. Enablement includes exits
 to the goal. A finite graph's infinitely recurring states form a strongly
 connected set containing a cycle.
