@@ -1,4 +1,4 @@
-# Patch impact experiments (#173, #174, #175)
+# Patch impact experiments (#173, #174, #175, #176)
 
 Run from a checkout with CaDiCaL on PATH or set XIRYU_CADICAL. The tests use
 the Rust parser and exhaustive enumeration. The example also runs the native
@@ -90,3 +90,44 @@ The first-ranked repair adds only (0, 1). Five of six device pairs remain
 unordered. Ties prefer more unordered pairs after transitive closure. The
 example never writes changes to the input. Results apply only to the listed
 precedence options and modeled faults.
+
+## Composing the patch and authentication domains (#176)
+
+The same example command runs four additional checks in `composition.rs`.
+This fixture splits a client update into start and finish events. The service
+needs one common authentication method at every step, including during an
+update. Protocol bits 1 and 2 denote the old and new methods respectively.
+
+| Owner | Private writes | Published guarantees | Environment requirement |
+| --- | --- | --- | --- |
+| Patch client | `patch_start` sets `started`, then `patch_finish` sets `finished` | Always supports old. Supports new before start and after finish. Publishes completion. | While updating, authentication must still offer old. |
+| Authentication | `auth_retire` sets `retired` | Always supports new. Supports old until retirement. | After retirement, the client must support new. |
+
+Operations are atomic. Each leaves the other owner's fields unchanged.
+Both initially support both methods. No environment requirement filters
+reachable states. The checker evaluates the offers in the initial state and
+after each operation using the mandatory link from the patch experiment.
+An unmet requirement means there is no common method. Only the ordered
+scenario synchronizes retirement with the client's published completion flag.
+
+| Scenario | Allowed operations | Observed prefixes | Prefixes ending in a violation |
+| --- | --- | ---: | ---: |
+| PatchOnly | Client updates with authentication fixed | 3 | 0 |
+| AuthOnly | Retirement with the client fixed | 2 | 0 |
+| Concurrent | All interleavings respecting start before finish | 9 | 2 |
+| Ordered | Start, finish, then retire | 4 | 0 |
+
+The counts include the initial observation. Both `patch_start → auth_retire`
+and `auth_retire → patch_start` leave the client with only the old method and
+the service with only the new one. A subsequent finish restores compatibility,
+so inspecting just the final state would miss both failures.
+
+For this fixture, the three events fire at most once. The checker enumerates
+all prefixes through depth three using the parsed guards and framed effects.
+It checks operation labels, both published offers and safety against a
+separate table of complete runs and their prefixes. It rejects a contradictory
+initialization, a blocked required operation or an incomplete terminal state.
+The native BMC result must agree, and any returned witness must follow a
+violating prefix step by step. Run `cargo test --example patch_analysis
+composition` for the focused regressions. This checks two fixed finite
+domains. It establishes no general liveness or arbitrary composition theorem.
