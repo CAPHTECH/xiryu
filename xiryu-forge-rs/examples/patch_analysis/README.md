@@ -1,4 +1,4 @@
-# Patch impact experiments (#173, #174, #175, #176)
+# Patch impact experiments (#173, #174, #175, #176, #177)
 
 Run from a checkout with CaDiCaL on PATH or set XIRYU_CADICAL. The tests use
 the Rust parser and exhaustive enumeration. The example also runs the native
@@ -133,3 +133,46 @@ violating prefix by matching the enumerated state at every step.
 Run `cargo test --example patch_analysis composition` for the focused
 regressions. This checks two fixed finite domains.
 It establishes no general liveness or arbitrary composition theorem.
+
+## Replaying activation lag (#177)
+
+The commands above also replay decision [D177-1](proposal.md). Every sample
+is synthetic. Each case starts at tick 0 with the unchanged `bank()` topology,
+all devices on their old configuration and the API up. The requirement is
+continuous availability. A correct prediction of downtime still indicates a
+service violation.
+
+In `replay.rs` and `replay/evaluation.rs`, each successive tick records
+(completed devices, activated devices, observed API availability). Both masks
+are **deltas** using the device bits above. Zero records no event. A missing
+probe is `None`. Completion and activation in one tick are simultaneous.
+Activation can follow completion, but each event can happen only once per
+device. The model assumes complete event logs. Missing activation records
+cannot be distinguished from delayed activation.
+
+Both versions consume the same input. V1 (`OnCompletion`) uses completed
+devices for compatibility. V2 (`OnActivation`) uses activated devices.
+The probe supplies only the comparison label. Each trace counts once at its
+first disagreement or gap. A miss predicts up during downtime, a false alarm
+predicts down during uptime. A missing probe or an unsupported operation
+makes the trace inconclusive. A match requires agreement through recovery
+when recovery is recorded.
+
+The four development traces cover lag, simultaneous activation and both
+historical update orders. The candidate also runs the three #173 law pairs
+with completion followed by activation. The test suite rejects a predictor
+that assumes an outage on every joint API and bank completion.
+
+The six evaluation cases were authored separately after the proposal.
+Counts use all six traces as the denominator, including inconclusive traces.
+
+| Model | Misses | False alarms | Inconclusive |
+| --- | --- | --- | --- |
+| V1 | 1/6 | 1/6 | 2/6 |
+| V2 | 0/6 | 0/6 | 2/6 |
+
+V1 misses the outage in `split-lag` at tick 2 and raises a false alarm in
+`bank-waits` at tick 1. Both models lack a probe in `probe-gap` and encounter
+a second update in `repeat-upgrade`. These small, same-author simulations
+exercise one improvement cycle. Generalization and effectiveness on real
+incidents remain untested.

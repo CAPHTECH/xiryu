@@ -1,8 +1,9 @@
-//! Reproducible patch analysis experiments for #173–176.
+//! Reproducible patch analysis experiments for #173–177.
 mod composition;
 mod laws;
 mod model;
 mod reduction;
+mod replay;
 mod synthesis;
 
 fn main() -> Result<(), String> {
@@ -20,5 +21,6 @@ fn main() -> Result<(), String> {
     ordered.before.push((0, 1));
     reduction::compare(&ordered)?;
     synthesis::run(&m)?;
-    composition::run()
+    composition::run()?;
+    replay::run()
 }

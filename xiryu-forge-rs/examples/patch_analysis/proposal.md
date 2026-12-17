@@ -23,6 +23,9 @@ API-first success and bank-first failure followed by recovery. Reject the
 alternative that every joint completion causes an outage if it breaks the
 atomic example. Do not infer activation from the availability label.
 
-Human decision: pending. No reviewer has yet accepted, rejected or explicitly
-deferred the candidate. Record the disposition, reason and scope here after
-review. Existing model defaults and expected observations remain fixed.
+Human decision: accepted for these simulated cases only. The requester
+selected this option because activation lag explains the simulated incident.
+Source: the #177 implementation review in this session, after proposal
+`f7e2905`. This decision authorizes no change to the availability requirement,
+the baseline model or any production policy. Recheck D177-1 with the incident,
+atomic and historical traces and the #173 laws on every example run.

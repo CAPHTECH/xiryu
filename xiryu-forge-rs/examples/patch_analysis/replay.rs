@@ -1,4 +1,5 @@
 //! One simulated incident, fixed observations and two interpretations (#177).
+mod evaluation;
 use super::model::{bank, State, System};
 
 #[derive(Clone, Copy, Debug)]
@@ -103,6 +104,37 @@ fn regressions(predict: impl Fn(Case) -> Outcome) -> Result<(), String> {
     Ok(())
 }
 
+fn recheck() -> Result<(), String> {
+    regressions(|case| replay(case, Model::OnActivation))
+        .map_err(|reason| format!("D177-1 regression: {reason}"))?;
+    super::laws::check_replay(|system, ops| {
+        let mut progress = Progress::default();
+        for &device in ops {
+            let delta = 1 << device;
+            let before = progress.active;
+            progress.advance(system, delta, 0).unwrap();
+            assert_eq!(progress.versions(Model::OnActivation), before);
+            progress.advance(system, 0, delta).unwrap();
+        }
+        progress.versions(Model::OnActivation)
+    })
+}
+
+pub fn run() -> Result<(), String> {
+    println!("D177-1 simulated lag: tick 1, expected up, observed down");
+    if replay(INCIDENT, Model::OnCompletion) != Outcome::Miss(1) {
+        return Err("D177-1: baseline no longer reproduces the incident".into());
+    }
+    recheck()?;
+    for model in [Model::OnCompletion, Model::OnActivation] {
+        println!(
+            "{model:?} simulated evaluation: {}",
+            evaluation::report(model)
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,7 +142,7 @@ mod tests {
     #[test]
     fn recovery_does_not_hide_the_first_miss() {
         assert_eq!(replay(INCIDENT, Model::OnCompletion), Outcome::Miss(1));
-        regressions(|case| replay(case, Model::OnActivation)).unwrap();
+        recheck().unwrap();
     }
 
     #[test]
