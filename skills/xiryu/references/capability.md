@@ -52,7 +52,7 @@ must_enable retry_available_before_limit: retry_gateway_timeout when state == ga
 ```
 
 - The `name:` prefix is optional (unnamed rules are auto-named `C1`, `C2`, ... and `M1`, `M2`, ...). Duplicate explicit names are rejected (`SPEC ERROR`, exit 2).
-- Action names must match concrete domain action labels in the declarative spec (e.g. `retry_gateway_timeout`, `approve@alice`).
+- Action names must match concrete domain action labels in the declarative spec (e.g. `retry_gateway_timeout`, or user-qualified `<action> by <user>` such as `create_doc by tenant_a`).
 - The `when <expr>` condition of `must_enable` accepts any declarative DSFL state expression (states, flags, vars, counters, ints, enums, records, pools/queues/bags, `[exprs.*]` macros; no `next.*`, `actor`, or `unchanged(...)`) and is evaluated on both Path A and Path B.
 - The same syntax works directly on the CLI via repeatable `--capability` and `--must-enable` flags (combinable with `--req`).
 

@@ -349,6 +349,40 @@ forbid false
         self.assertEqual(reached["checks"][0]["status"], "UNSATISFIED")
         self.assertEqual(reached["checks"][0]["counterexample"][-1]["state"]["state"], "s3")
 
+    def test_user_qualified_action_labels(self):
+        bola = API / "multitenant_bola_safe.dsl"
+        ok = self.check_cap(
+            bola,
+            "SATISFIED",
+            "--capability",
+            "owner_flow: create_doc by tenant_a -> get_doc_authorized by tenant_a -> reject_bola_attempt by tenant_b",
+            "--must-enable",
+            "owner_can_read: get_doc_authorized by tenant_a when state == active and doc_owner == tenant_a",
+            domain="workflow",
+        )
+        cap_c, me_c = ok["checks"]
+        self.assertEqual(
+            [s.get("action") for s in cap_c["witness"]],
+            [None, "create_doc by tenant_a", "get_doc_authorized by tenant_a", "reject_bola_attempt by tenant_b"],
+        )
+        self.assertEqual(me_c["witness"][-1]["action"], "get_doc_authorized by tenant_a")
+
+        # Cross-tenant read must NOT be possible for tenant_b on tenant_a's document.
+        bad = self.check_cap(
+            bola,
+            "UNSATISFIED",
+            "--capability",
+            "cross_read: create_doc by tenant_a -> get_doc_authorized by tenant_b",
+            "--must-enable",
+            "tenant_b_read_when_a_owns: get_doc_authorized by tenant_b when state == active and doc_owner == tenant_a",
+            domain="workflow",
+        )
+        b_cap, b_me = bad["checks"]
+        self.assertEqual(b_cap["ground"]["failing_step"], 2)
+        self.assertEqual(b_cap["ground"]["failing_action"], "get_doc_authorized by tenant_b")
+        self.assertEqual(b_me["ground"]["kind"], "guard_false")
+        self.assertEqual(b_me["counterexample"][-1]["state"]["doc_owner"], "tenant_a")
+
     def test_zero_bmc_horizon_still_validates_and_checks_transitions(self):
         spec = self.write(
             "zero.dsl",

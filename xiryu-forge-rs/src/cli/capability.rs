@@ -285,6 +285,38 @@ fn split_optional_name<'a>(
     Ok((format!("{prefix}{counter}"), false, trimmed))
 }
 
+fn parse_action_label(raw: &str, loc: &str, context: &str) -> Result<String, CliErr> {
+    let tokens: Vec<&str> = raw.split_whitespace().collect();
+    match tokens.as_slice() {
+        [single] => Ok((*single).to_string()),
+        [action, "by", user] => Ok(format!("{action} by {user}")),
+        _ => Err(CliErr::spec(format!(
+            "{loc}: invalid action {raw:?} in {context} (expected `<action>` or `<action> by <user>`)"
+        ))),
+    }
+}
+
+fn find_when_split(body: &str) -> Option<(&str, &str)> {
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if body[i..].starts_with("when") {
+            let before_ws = i > 0 && body[..i].chars().next_back().is_some_and(char::is_whitespace);
+            let after_idx = i + 4;
+            let after_ws = after_idx < bytes.len()
+                && body[after_idx..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_whitespace);
+            if before_ws && after_ws {
+                return Some((body[..i].trim(), body[after_idx..].trim()));
+            }
+        }
+        i += body[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
 fn parse_capability_body(
     raw: &str,
     loc: &str,
@@ -298,18 +330,13 @@ fn parse_capability_body(
     }
     let mut actions = Vec::new();
     for seg in body.split("->") {
-        let act = seg.trim();
-        if act.is_empty() {
+        let trimmed = seg.trim();
+        if trimmed.is_empty() {
             return Err(CliErr::spec(format!(
                 "{loc}: empty action in capability sequence {body:?}"
             )));
         }
-        if act.split_whitespace().count() != 1 {
-            return Err(CliErr::spec(format!(
-                "{loc}: invalid action {act:?} in capability sequence (separate steps with `->`)"
-            )));
-        }
-        actions.push(act.to_string());
+        actions.push(parse_action_label(trimmed, loc, "capability sequence")?);
     }
     Ok(RawReq::Capability {
         name,
@@ -331,22 +358,18 @@ fn parse_must_enable_body(
             "{loc}: expected `must_enable [name:] <action> when <condition>`"
         ))
     };
-    let mut parts = body.splitn(2, char::is_whitespace);
-    let action = parts.next().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(usage)?;
-    let rest = parts.next().map(str::trim).ok_or_else(usage)?;
-    let after_when = rest
-        .strip_prefix("when")
-        .filter(|s| s.starts_with(char::is_whitespace))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(usage)?;
+    let (action_raw, cond) = find_when_split(body).ok_or_else(usage)?;
+    if action_raw.is_empty() || cond.is_empty() {
+        return Err(usage());
+    }
+    let action = parse_action_label(action_raw, loc, "must_enable")?;
     Ok(RawReq::MustEnable {
         name,
         explicit_name,
         loc: loc.to_string(),
-        spec_text: format!("{action} when {after_when}"),
-        action: action.to_string(),
-        cond: after_when.to_string(),
+        spec_text: format!("{action} when {cond}"),
+        action,
+        cond: cond.to_string(),
     })
 }
 
@@ -1488,6 +1511,38 @@ mod tests {
             }
             _ => panic!("expected must_enable"),
         }
+        let c3 = parse_capability_body(
+            "tenant_flow: create_doc by tenant_a -> get_doc_authorized by tenant_a",
+            "t:5",
+            &mut cc,
+        )
+        .unwrap();
+        match c3 {
+            RawReq::Capability { name, actions, .. } => {
+                assert_eq!(name, "tenant_flow");
+                assert_eq!(
+                    actions,
+                    vec!["create_doc by tenant_a", "get_doc_authorized by tenant_a"]
+                );
+            }
+            _ => panic!("expected capability"),
+        }
+        let m3 = parse_must_enable_body(
+            "owner_read: get_doc_authorized by tenant_a when state == active and doc_owner == tenant_a",
+            "t:6",
+            &mut mc,
+        )
+        .unwrap();
+        match m3 {
+            RawReq::MustEnable {
+                name, action, cond, ..
+            } => {
+                assert_eq!(name, "owner_read");
+                assert_eq!(action, "get_doc_authorized by tenant_a");
+                assert_eq!(cond, "state == active and doc_owner == tenant_a");
+            }
+            _ => panic!("expected must_enable"),
+        }
     }
 
     #[test]
@@ -1497,9 +1552,11 @@ mod tests {
         assert!(parse_capability_body("", "t:1", &mut cc).is_err());
         assert!(parse_capability_body("a ->", "t:1", &mut cc).is_err());
         assert!(parse_capability_body("-> a", "t:1", &mut cc).is_err());
+        assert!(parse_capability_body("a b", "t:1", &mut cc).is_err());
         assert!(parse_capability_body(": a", "t:1", &mut cc).is_err());
         assert!(parse_must_enable_body("a", "t:1", &mut mc).is_err());
         assert!(parse_must_enable_body("a when", "t:1", &mut mc).is_err());
         assert!(parse_must_enable_body("a when_not x", "t:1", &mut mc).is_err());
+        assert!(parse_must_enable_body("a b when x", "t:1", &mut mc).is_err());
     }
 }
