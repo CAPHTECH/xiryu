@@ -214,3 +214,47 @@ fn same_product_checker_handles_any_number_of_partners() {
         p.replay(&report.prefixes[1]).unwrap();
     }
 }
+
+#[test]
+fn actionless_xry_cannot_silently_freeze_an_unconstrained_variable() {
+    let src = "mode bmc\nsteps 1\nvar x\ninit not x\nforbid false\n";
+    assert!(Domain::from_xry("free", src)
+        .unwrap_err()
+        .contains("at least one action"));
+
+    // An explicit havoc step preserves both possible successors.
+    let mut d = Domain::from_xry(
+        "free",
+        &src.replace("forbid", "action choose: true => havoc(x)\nforbid"),
+    )
+    .unwrap();
+    d.public.insert("x".into(), vec![Bool(false), Bool(true)]);
+    let p = Product {
+        domains: vec![d],
+        rules: vec![Rule {
+            name: "no x".into(),
+            kind: Kind::Safety,
+            forbidden: vec![("free.x".into(), Bool(true))],
+        }],
+        ..Default::default()
+    };
+    let r = p.check(LIMITS).unwrap();
+    assert_eq!(r.status, Status::Complete);
+    assert_eq!(r.states, 2);
+    assert!(!r.safe());
+}
+
+#[test]
+fn consuming_a_witness_does_not_reverse_the_verdict() {
+    let mut p = pair();
+    p.rules.push(Rule {
+        name: "no finish".into(),
+        kind: Kind::Safety,
+        forbidden: vec![("a.done".into(), Bool(true))],
+    });
+    let mut report = p.check(LIMITS).unwrap();
+    assert!(!report.safe());
+    let witness = report.prefixes.pop().unwrap();
+    p.replay(&witness).unwrap();
+    assert!(!report.safe());
+}

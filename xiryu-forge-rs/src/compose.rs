@@ -85,15 +85,13 @@ pub struct Report {
     pub status: Status,
     pub states: usize,
     pub prefixes: Vec<Trace>,
+    safe: bool,
 }
 
 impl Report {
+    /// Verdict at the end of exploration, independent of later consumption of traces.
     pub fn safe(&self) -> bool {
-        self.status == Status::Complete
-            && self
-                .prefixes
-                .iter()
-                .all(|p| p.last().unwrap().violations.is_empty())
+        self.safe
     }
 }
 
@@ -299,6 +297,7 @@ impl Product {
             status: Status::Complete,
             states: 0,
             prefixes: vec![],
+            safe: false,
         };
         let mut seen = BTreeSet::new();
         let mut remaining = limits.tuples;
@@ -372,6 +371,11 @@ impl Product {
         if report.status == Status::Complete && !required.is_empty() {
             report.status = Status::Blocked(required.into_iter().collect());
         }
+        report.safe = report.status == Status::Complete
+            && report
+                .prefixes
+                .iter()
+                .all(|path| path.last().unwrap().violations.is_empty());
         Ok(report)
     }
 }

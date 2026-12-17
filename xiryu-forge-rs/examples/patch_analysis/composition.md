@@ -22,7 +22,12 @@ fields can be encoded together in one local state.
 
 Alternatively, [Domain::from_xry](../../src/compose/xry.rs) enumerates the
 parsed initial predicate, guards and framed effects. Use BMC with up to
-eight Boolean declarations, ordinary named actions and `forbid false`.
+eight Boolean declarations, at least one ordinary named action and
+`forbid false`. Without actions, transitions or state rules, BMC leaves
+the next valuation unconstrained. The adapter rejects this case.
+Use an explicit `havoc` action for nondeterminism or an actionless manual
+`Domain` for an inert owner.
+
 Bit i of each index corresponds to declaration i. The adapter checks all
 state pairs per action. Maps, indexed actions, global rules, transition
 constraints and temporal properties are outside this fragment. Express
@@ -69,7 +74,8 @@ An empty pattern always matches.
 Invalid wiring returns an error with the offending owner, operation, rule
 or synchronization index. For valid wiring, inspect `Report.status` and
 the `violations` on steps. Only `Complete` with no violations passes
-`safe()`. A completed search can contain counterexamples.
+`safe()`. A completed search can contain counterexamples. The verdict
+is fixed when the search returns, even if you drain the prefix list.
 
 | Status | Meaning |
 | --- | --- |
@@ -96,8 +102,11 @@ values alone need not identify a unique private state.
 
 The four original scenarios use the [#176 reference table](composition.rs).
 All 18 prefixes matched on operation names, public flags and offers, and
-violations. The two concurrent failures violate both the patch assumption
-and the common-method requirement. Each prefix counts once.
+violations. Each concurrent failure breaks both owners' assumptions and the
+common-method requirement. The patch needs old during its update.
+Authentication needs new after retirement, which is checked against
+`auth.retired` separately from the advertised offer `auth.old`.
+Each prefix counts once.
 
 With a third owner, authentication retirement synchronizes with network
 cutover after patch completion. The endpoints share the new method, but
@@ -112,15 +121,15 @@ and independent replay were outside the timer. These are sample timings.
 
 | Fixture | Depth | Tuple limit | States | Prefixes | Violating prefixes | Time (µs) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Patch only | 3 | 64 | 3 | 3 | 0 | 21.109 |
-| Authentication only | 3 | 64 | 2 | 2 | 0 | 7.534 |
-| Concurrent | 3 | 64 | 6 | 9 | 2 | 29.345 |
-| Ordered | 3 | 64 | 4 | 4 | 0 | 11.872 |
-| Cutover | 4 | 64 | 5 | 5 | 1 | 20.579 |
-| Cutover with backup | 4 | 64 | 5 | 5 | 0 | 17.583 |
-| 2 independent owners | 2 | 2048 | 4 | 5 | 0 | 7.484 |
-| 4 independent owners | 4 | 2048 | 16 | 65 | 0 | 60.062 |
-| 6 independent owners | 6 | 2048 | 64 | 1957 | 0 | 2391.033 |
+| Patch only | 3 | 64 | 3 | 3 | 0 | 21.350 |
+| Authentication only | 3 | 64 | 2 | 2 | 0 | 3.336 |
+| Concurrent | 3 | 64 | 6 | 9 | 2 | 27.452 |
+| Ordered | 3 | 64 | 4 | 4 | 0 | 7.394 |
+| Cutover | 4 | 64 | 5 | 5 | 1 | 18.635 |
+| Cutover with backup | 4 | 64 | 5 | 5 | 0 | 11.672 |
+| 2 independent owners | 2 | 2048 | 4 | 5 | 0 | 4.168 |
+| 4 independent owners | 4 | 2048 | 16 | 65 | 0 | 50.125 |
+| 6 independent owners | 6 | 2048 | 64 | 1957 | 0 | 2532.209 |
 
 The last three rows use one mandatory one-shot action per owner and no
 safety rules. They check reachability counts against the power set and

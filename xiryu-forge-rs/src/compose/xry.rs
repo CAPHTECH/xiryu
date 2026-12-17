@@ -9,6 +9,11 @@ impl Domain {
     /// State bit i corresponds to declaration i. Use a literal forbid false placeholder.
     pub fn from_xry(name: &str, source: &str) -> Result<Self, String> {
         let spec = parse_xry_spec(source).map_err(|e| format!("{name}: {e}"))?;
+        // Without actions or trans, BMC leaves the next valuation unconstrained.
+        // An empty local edge set would instead make this component inert.
+        if spec.actions.is_empty() {
+            return Err(format!("{name}: import requires at least one action"));
+        }
         let n = spec.decls.len();
         if n > 8
             || spec.num_atoms != n

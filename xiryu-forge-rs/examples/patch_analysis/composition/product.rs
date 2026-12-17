@@ -34,6 +34,8 @@ fn fixture(case: Scenario, backup: Option<bool>) -> Result<Product, String> {
     )?;
     auth.public
         .insert("old".into(), vec![Bool(true), Bool(false)]);
+    auth.public
+        .insert("retired".into(), vec![Bool(false), Bool(true)]);
     match case {
         AuthOnly => patch.actions.clear(),
         PatchOnly => auth.actions.clear(),
@@ -60,6 +62,14 @@ fn fixture(case: Scenario, backup: Option<bool>) -> Result<Product, String> {
         kind: Kind::Guarantee("patch".into()),
         forbidden: vec![
             ("patch.finished".into(), Bool(true)),
+            ("patch.new".into(), Bool(false)),
+        ],
+    });
+    model.rules.push(Rule {
+        name: "new after retirement".into(),
+        kind: Kind::Assumption("auth".into()),
+        forbidden: vec![
+            ("auth.retired".into(), Bool(true)),
             ("patch.new".into(), Bool(false)),
         ],
     });
@@ -167,11 +177,16 @@ fn two(case: Scenario) -> Result<Report, String> {
                 ("patch.finished".into(), Bool(e.state & 2 != 0)),
                 ("patch.new".into(), Bool(e.client_new)),
                 ("auth.old".into(), Bool(e.auth_old)),
+                ("auth.retired".into(), Bool(e.state & 4 != 0)),
             ]
             .into();
             let violations = if e.violation {
                 vec![
                     (Kind::Assumption("patch".into()), "old during update".into()),
+                    (
+                        Kind::Assumption("auth".into()),
+                        "new after retirement".into(),
+                    ),
                     (Kind::Safety, "common method".into()),
                 ]
             } else {
@@ -216,6 +231,7 @@ fn three(model: &Product, backup: bool, depth: usize) -> Result<Report, String> 
             ("patch.finished".into(), Bool(finished)),
             ("patch.new".into(), Bool(new)),
             ("auth.old".into(), Bool(old)),
+            ("auth.retired".into(), Bool(!old)),
             ("net.routes".into(), Int(routes)),
         ]
         .into();
@@ -313,6 +329,54 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn both_owners_report_their_own_broken_assumptions() {
+        let report = two(Concurrent).unwrap();
+        let mut failures = 0;
+        for step in report.prefixes.iter().map(|path| path.last().unwrap()) {
+            if step
+                .violations
+                .iter()
+                .any(|(kind, _)| *kind == Kind::Safety)
+            {
+                failures += 1;
+                for owner in ["patch", "auth"] {
+                    assert!(
+                        step.violations
+                            .iter()
+                            .any(|(kind, _)| *kind == Kind::Assumption(owner.into())),
+                        "missing {owner} assumption"
+                    );
+                }
+            }
+        }
+        assert_eq!(failures, 2);
+
+        // If the service mistakenly keeps offering old, compatibility alone
+        // no longer exposes the client's breach of the retirement contract.
+        let mut model = fixture(Concurrent, None).unwrap();
+        model.domains[1].public.get_mut("old").unwrap()[1] = Bool(true);
+        let report = model
+            .check(Limits {
+                depth: 3,
+                tuples: 64,
+            })
+            .unwrap();
+        assert_eq!(report.status, Status::Complete);
+        let auth_only = vec![(
+            Kind::Assumption("auth".into()),
+            "new after retirement".into(),
+        )];
+        assert_eq!(
+            report
+                .prefixes
+                .iter()
+                .filter(|p| p.last().unwrap().violations == auth_only)
+                .count(),
+            2
+        );
+    }
+
     #[test]
     fn missing_sync_and_wrong_public_binding_diverge() {
         let mut model = fixture(Ordered, Some(true)).unwrap();
