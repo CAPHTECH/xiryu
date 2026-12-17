@@ -131,10 +131,13 @@ pub(super) fn to_xry_expr(
         pools: &decl.pools,
         queues: &decl.queues,
         bags: &decl.bags,
+        maps: &decl.maps,
+        structs: &decl.structs,
         expr_macros: &schema.expr_macros,
         pools_enabled: schema.features.pools,
         queues_enabled: schema.features.queues,
         bags_enabled: schema.features.bags,
+        maps_enabled: schema.features.maps,
         expr_macro_overrides: &HashMap::new(),
     };
     let value = parse_state_integer(raw, &env).map_err(|e| e.decl.message)?;
