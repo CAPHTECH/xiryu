@@ -159,7 +159,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否 |
 | `forge` | ネイティブ | |
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ |
-| `diff` | ネイティブ | 宣言的 DSFL の新旧仕様で最初に異なる操作列を探索 |
+| `diff` | ネイティブ | 宣言的 DSFL の新旧仕様で最初に異なる操作列を探索（`--allow` による許容変更宣言と DRAT 証明検査に対応） |
 | `refine` | ネイティブ | `.xry` と宣言的 DSFL。ランキング関数・デッドロック・活性の検査を含む |
 | `structure` | ネイティブ | `.xry` と宣言的 DSFL。Python DSFL は終了コード 2: `check --domain NAME --emit-xry` の `.xry` を監査 |
 | `trace check` | ネイティブ | トレース照合（Issue #13）。Issue #137 P4b からネイティブ。`--help` と使い方の誤り（`trace check --bogus`）もネイティブ。`trace check` または `trace -- check` で始まらない `trace` の行（`xiryu trace --help`、サブコマンドの欠落・不明、その前のオプション）は引き続き `xiryu-forge/delegate.py` 経由 |
@@ -202,7 +202,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `meta` | ベースが `VERIFIED` で、検査を実行し、失敗条件に該当しない | 未許可の `SURVIVED`、検査対象なし、`--strict` での指摘など | `SPEC ERROR` / `ERROR`（`--domain` に Python DSFL を渡した場合を含む） | ベースが `INCONCLUSIVE` / `VACUOUS`（`--domain`） | ベースが `REJECTED`（`--domain`） | |
 | `prove` | `VERIFIED` | `REJECTED` | `ERROR` | | | |
 | `structure` | `PASS` | `FAIL` | `SPEC ERROR` / `ERROR` | `VACUOUS` | `REJECTED` | |
-| `diff` | `MATCH` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | | |
+| `diff` | `MATCH` / `ALLOWED` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | `REJECTED` | |
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |
 | `trace check` | `CONFORMS` | `PROPERTY_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | | `INVALID_TRACE` |
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` / `PROPERTY_VIOLATED` / `NON_LINEARIZABLE` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |

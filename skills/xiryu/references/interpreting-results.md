@@ -128,7 +128,9 @@ checks can also run without weakening mutants. Inspect individual outcomes.
 Declarative `--strict` fails on property or liveness support failures too.
 A passing audit does not establish that all intended behaviors remain possible.
 For an old and a new declarative model use [diff](diff.md) to find a lost retry
-even when both the guard and its requirement changed together.
+even when both the guard and its requirement changed together, or pass `--allow FILE`
+to exempt a declared first-divergence change and DRAT-certify that no out-of-scope
+first divergence exists (post-allowance continuations and declaration changes remain unchecked).
 
 ## `structure` output (native `xiryu structure`)
 

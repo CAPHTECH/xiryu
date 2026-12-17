@@ -217,7 +217,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2 |
 | `forge` | native | |
 | `prove` | native | `--domain` accepts declarative DSFLs only |
-| `diff` | native | Shortest distinguishing finite history for two declarative DSFL versions |
+| `diff` | native | Shortest distinguishing finite history for two declarative DSFL versions (optional `--allow` with DRAT certification) |
 | `refine` | native | `.xry` and declarative DSFLs, including ranking, deadlock freedom and liveness |
 | `structure` | native | `.xry` and declarative DSFLs. A Python DSFL exits 2: audit the `.xry` of `check --domain NAME --emit-xry` |
 | `trace check` | native | trace conformance (Issue #13), native since Issue #137 P4b, including its `--help` and usage errors (`trace check --bogus`); every other `trace` line, i.e. one that does not start `trace check` or `trace -- check` (`xiryu trace --help`, a missing or unknown subcommand, an option before it), still goes through `xiryu-forge/delegate.py` |
@@ -280,7 +280,7 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 | `meta` | Base `VERIFIED`, checks executed, no failing findings | Unallowed `SURVIVED`, no checks executed, `--strict` findings or other audit failure | `SPEC ERROR` / `ERROR` (incl. a Python DSFL given to `--domain`) | base `INCONCLUSIVE` / `VACUOUS` (`--domain`) | base `REJECTED` (`--domain`) | |
 | `prove` | `VERIFIED` | `REJECTED` | `ERROR` | | | |
 | `structure` | `PASS` | `FAIL` | `SPEC ERROR` / `ERROR` | `VACUOUS` | `REJECTED` | |
-| `diff` | `MATCH` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | | |
+| `diff` | `MATCH` / `ALLOWED` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | `REJECTED` | |
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |
 | `trace check` | `CONFORMS` | `PROPERTY_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | | `INVALID_TRACE` |
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` / `PROPERTY_VIOLATED` / `NON_LINEARIZABLE` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |

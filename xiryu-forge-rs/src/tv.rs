@@ -512,6 +512,10 @@ pub struct TvOutput {
 }
 
 impl TvOutput {
+    pub fn has_rejected(&self) -> bool {
+        self.obligations.iter().any(|o| o.status == "REJECTED")
+    }
+
     pub fn summary(&self) -> String {
         let n = self.obligations.len();
         format!(

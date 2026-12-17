@@ -144,6 +144,7 @@ DECLARATIVE_EXAMPLES = {
     "api/payment_v2_design.dsl",
     "api/payment_v1_v2_map.txt",
     "api/payment_diff_obs.toml",  # exercised by test_diff.DiffTest via trace refine
+    "api/payment_diff_allow.toml",  # exercised by test_diff.DiffTest via diff --allow
     "mobile/offline_sync_safe.dsl",
     "mobile/offline_sync_unsafe.dsl",
     "mobile/token_refresh_safe.dsl",

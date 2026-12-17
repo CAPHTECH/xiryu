@@ -187,16 +187,23 @@ pub(crate) const PROVE: Cmd = cmd(
 );
 
 pub(crate) const DIFF: Cmd = cmd(
-    r#"usage: xiryu diff [-h] --domain DOMAIN_OR_TOML [--depth N] [--max-states N] [--json] OLD NEW
+    r#"usage: xiryu diff [-h] --domain DOMAIN_OR_TOML [--allow FILE] [--depth N] [--max-states N] [--json] OLD NEW
 
 Find a shortest added, removed or changed finite execution in deterministic declarative models.
   --domain DOMAIN_OR_TOML  Common declarative schema
+  --allow FILE             TOML file declaring allowed first-divergence changes (repeatable)
   --depth N                Maximum number of actions (default: explore to closure)
   --max-states N           State and per-enumeration budget (default: 50000)
   --json                   Emit xiryu-diff/v1 with replayable steps
   -h, --help               Show this help
-Exit 0 complete match, 1 difference, 2 error or unsupported, 3 incomplete."#,
-    &[val(&["--domain"]), int(&["--depth"]), int(&["--max-states"]), flag(&["--json"])],
+Exit 0 complete match or allowed, 1 disallowed difference, 2 error or unsupported, 3 incomplete, 4 proof rejected."#,
+    &[
+        val(&["--domain"]),
+        val(&["--allow"]),
+        int(&["--depth"]),
+        int(&["--max-states"]),
+        flag(&["--json"]),
+    ],
 );
 
 pub(crate) const REFINE: Cmd = cmd(
