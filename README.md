@@ -577,7 +577,12 @@ CI enforces the kernel line budgets in [tests/test_tcb_budget.py](tests/test_tcb
    [Five more Kani checks](xiryu-proof/TT_MODEL_GAP.md#reflexivity-shadowing-and-a-nonempty-context-37) cover the inferred
    type of `Refl Nat 0`, the components of the equality comparison, the weak head normal form of
    `Eq Nat 0 1` and shadowing in `Pi`. The fifth checks that `infer` and `check` reject `y` when
-   only `x : Nat` is defined as 0, and vice versa. CLI tests exercise the complete verdicts on selected terms.
+   only `x : Nat` is defined as 0, and vice versa. [Twelve compositional Kani checks](xiryu-proof/TT_MODEL_GAP.md#compositional-kani-proofs-for-nonempty-contexts-refleq-and-32-case-shadowing-37)
+   under the same `kani-bounded-terms` feature complete the nonempty-context chain for `Var v` and `Succⁿ(Var v)`
+   (n = 1…3, both bound and unbound `b, v ∈ {x, y}`), symbolic `whnf(Eq Nat x y)` (`x, y ∈ {0, 1}`),
+   `infer(Refl Nat n)` (`n ∈ {0, 1, 2}`), and all 32 inner-binder `Lam`/`Pi` shadowing combinations
+   `(n1, n2, d, b) ∈ {x, y}⁴` under a symbolic enclosing binder. CLI tests (`tt_cli.rs` and
+   `tt_bounded_soundness.rs`) exercise the complete verdicts through depth 3 across all four properties.
 
    Kani also checks for panics and arithmetic overflow in the code these harnesses reach. It does **not** cover `verify()`
    (the add/delete loop), the CNF/DRAT parsers, `main`, or `infer`/`check`/`def_eq` of `xiryu-tt` beyond the cases
@@ -598,7 +603,7 @@ CI enforces the kernel line budgets in [tests/test_tcb_budget.py](tests/test_tcb
    definition loop) only accepts well-typed programs, for every recursion fuel.
    **Consistency of the model is proved** (Part 3, a logical relation over every universe level): in a well-formed
    program, and in every program the algorithm model accepts, no definition has the type `Eq Nat 0 1` or
-   `Pi (A : Type 0), A`, and `Type u : Type u` is not derivable. The proof depends on the universe rules: replacing
+   `Pi (A : Type 0), A`, and `Type u : Type u` is neither derivable nor accepted (`accepted_program_no_type_in_type`). The proof depends on the universe rules: replacing
    `Type u : Type (u+1)` by `Type u : Type u` (an inconsistent system) in the rules and the algorithm makes `lean`
    fail. Normalization of all well-typed terms is **not** proved (only that closed `Nat` terms reduce to numerals).
    This is about the Lean model; that the Rust binary matches it is argued, not proved. The parser is not modeled, and the link between the Lean model and the Rust code is

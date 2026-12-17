@@ -472,7 +472,11 @@ CI で [tests/test_tcb_budget.py](tests/test_tcb_budget.py) を実行し、カ�
    [さらに5件の Kani 検証](xiryu-proof/TT_MODEL_GAP.md#reflexivity-shadowing-and-a-nonempty-context-37)で、`Refl Nat 0` の推論結果、
    等式の各要素の比較、`Eq Nat 0 1` の弱頭正規形、`Pi` のシャドーイングを調べます。
    5件目では `x : Nat` だけを 0 と定義した文脈で `infer` と `check` が `y` を拒否することを、
-   `x` と `y` を入れ替えた場合も含めて検証します。選んだ具体例は CLI テストで最終判定まで確認します。
+   `x` と `y` を入れ替えた場合も含めて検証します。同じ `kani-bounded-terms` 機能の
+   [12件の構成的 Kani 検証](xiryu-proof/TT_MODEL_GAP.md#compositional-kani-proofs-for-nonempty-contexts-refleq-and-32-case-shadowing-37)では、
+   非空文脈での `Var v` と `Succⁿ(Var v)`（n = 1〜3、`b, v ∈ {x, y}` の束縛・未束縛の両方）、記号的な `whnf(Eq Nat x y)`（`x, y ∈ {0, 1}`）、
+   `infer(Refl Nat n)`（`n ∈ {0, 1, 2}`）、記号的な外側束縛子の下での `Lam`/`Pi` 32通りすべてのシャドーイングを検証します。
+   CLI テスト（`tt_cli.rs` と `tt_bounded_soundness.rs`）で深さ3までの最終判定を確認します。
 
    Kani は、これらのハーネスが通るコードでのパニックと算術オーバーフローも検査します。`verify()`（追加・削除のループ）、
    CNF/DRAT のパーサ、`main`、上記以外の `xiryu-tt` の `infer`/`check`/`def_eq` は**対象外**で、これらはテスト
@@ -492,7 +496,7 @@ CI で [tests/test_tcb_budget.py](tests/test_tcb_budget.py) を実行し、カ�
    型の付くプログラムしか受理しないこと。
    **モデルの無矛盾性を証明しています**（第3部。すべての宇宙レベルにわたる論理関係）。整合なプログラムでも、
    アルゴリズムのモデルが受理するプログラムでも、型が `Eq Nat 0 1` や `Pi (A : Type 0), A` の定義はなく、
-   `Type u : Type u` も導けません。この証明は宇宙の規則に依存します。規則とアルゴリズムの `Type u : Type (u+1)` を
+   `Type u : Type u` も導けず受理もされません（`accepted_program_no_type_in_type`）。この証明は宇宙の規則に依存します。規則とアルゴリズムの `Type u : Type (u+1)` を
    （矛盾する体系である）`Type u : Type u` に置き換えると `lean` が失敗します。型の付く項すべての正規化は**証明していません**
    （閉じた `Nat` の項が数字に簡約されることだけ）。これは Lean のモデルについての結果で、Rust の実行ファイルがモデルと
    一致することは議論しているだけで証明していません。パーサはモデル化しておらず、Lean のモデルと

@@ -2863,6 +2863,19 @@ theorem accepted_program_no_proof_of_pi_type_var {fuel : Nat} {prog : List (Tm �
   have hW := checkProgramImpl_sound h
   consistency_pi_type_var hW (HasType.conv (wf_lookup hW hc).1 hT)
 
+/-- ... nor `Type u : Type u`: no accepted definition whose body is convertible to `Type u`
+can have a stated type convertible to `Type u`. -/
+theorem accepted_program_no_type_in_type {fuel : Nat} {prog : List (Tm × Tm)}
+    (h : checkProgramImpl fuel prog = true) {c : Nat} {T d : Tm} (hc : prog[c]? = some (T, d))
+    {u : Nat} (hd : Conv prog d (type u)) : ¬ Conv prog T (type u) := by
+  intro hT
+  have hW := checkProgramImpl_sound h
+  obtain ⟨w, hw1, hw2⟩ := conv_joinable (wf_envClosed hW) hd
+  have hwu : w = type u := red_type_inv hw2
+  subst hwu
+  have htu : HasType prog [] (type u) T := subject_reduction_red hW (wf_lookup hW hc).1 hw1
+  exact no_type_in_type hW (HasType.conv htu hT)
+
 end TT
 
 /-! ## Axiom audit -/
@@ -2899,3 +2912,4 @@ elab "#assert_std_axioms " id:ident : command => do
 #assert_std_axioms TT.closed_nat_numeral
 #assert_std_axioms TT.accepted_program_no_proof_of_zero_eq_one
 #assert_std_axioms TT.accepted_program_no_proof_of_pi_type_var
+#assert_std_axioms TT.accepted_program_no_type_in_type
