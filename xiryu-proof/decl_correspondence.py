@@ -255,7 +255,8 @@ def find_dump_bin(explicit: str | None) -> Path:
 
 def find_lean_bin(explicit: str | None) -> str:
     if explicit:
-        return explicit
+        p = Path(explicit)
+        return str(p.resolve()) if p.is_file() else explicit
     found = shutil.which("lean")
     if found:
         return found
@@ -547,10 +548,13 @@ def eval_specs_in_lean(lean_bin: str, frags: list[dict[str, Any]]) -> list[tuple
     snippet_lines.append("")
 
     with tempfile.TemporaryDirectory(prefix="xiryu_decl_corr_") as tmpdir:
-        tmp_lean = Path(tmpdir) / "CorrCheck.lean"
+        tmp_path = Path(tmpdir)
+        shutil.copy(PROOF_DIR / "lean-toolchain", tmp_path / "lean-toolchain")
+        tmp_lean = tmp_path / "CorrCheck.lean"
         tmp_lean.write_text(base_src + "\n".join(snippet_lines), encoding="utf-8")
         proc = subprocess.run(
             [lean_bin, str(tmp_lean)],
+            cwd=tmp_path,
             text=True,
             capture_output=True,
             check=False,

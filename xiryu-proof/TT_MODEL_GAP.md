@@ -441,7 +441,7 @@ satisfied (77.9 s verification time total; 115 s wall):
 | `prove_infer_succ_zero` | Real `infer(Succⁿ(Zero))` for symbolic `n ∈ {1, 2}` (using verified `check(Zero, Nat)`) returns `Ok(Nat)`, `c = 0` | 3 | 2/2 | 2.2 s |
 | `prove_check_nat_bounded` | Real `check(n, Nat)` for symbolic `n ∈ {0, 1, 2}` (using verified `infer(n)` + `def_eq(Nat, Nat)`) returns `Ok(())`, `c = 0` | 4 | 3/3 | 0.5 s |
 | `prove_infer_refl_bounded` | Real `infer(Refl Nat n)` for symbolic `n ∈ {0, 1, 2}` (depth ≤ 3, using verified `expect_type(Nat)` + `check(n, Nat)`) returns `Ok(Eq Nat n n)`, `c = 0` | 4 | 3/3 | 10.2 s |
-| `prove_rename_lam_shadowing_16` | Real `rename_binders(Lam n2 (Var d) (Var b))` under symbolic enclosing `{n1 → n1;1}`, `c = 1`, for all 16 `(n1, n2, d, b) ∈ {x, y}⁴`: domain uses outer scope, body uses innermost binder, fresh name distinct from outer, `c = 2` | 4 | 3/3 | 18.8 s |
+| `prove_rename_lam_shadowing_16` | Real `rename_binders(Lam n2 (Var d) (Var b))` under symbolic enclosing `{n1 → n1;1}`, `c = 1`, for all 16 `(n1, n2, d, b) ∈ {x, y}⁴`: domain uses outer scope, body uses innermost binder, inner binder equals exact fresh `n2;2` (distinct from outer), `c = 2` | 4 | 3/3 | 18.8 s |
 | `prove_rename_pi_shadowing_16` | Same 16 combinations for `Pi n2 (Var d) (Var b)` | 4 | 3/3 | 20.3 s |
 
 Calibration (6 separate mutations on temporary copies of `xiryu-tt.rs`; all returned
@@ -456,7 +456,7 @@ correspondence is checked by hand.
 
 End-to-end Rust CLI tests in `xiryu-kernel/tests/tt_bounded_soundness.rs` complement these
 Kani proofs by running the compiled `xiryu-tt` binary across: the 7 × 7 universe-level grid
-`{0, 1, 2, 3, MAX−2, MAX−1, MAX}²` plus depth 2–3 beta/impredicative `Pi` attempts; >140
+`{0, 1, 2, 3, MAX−2, MAX−1, MAX}²` plus depth 2–3 beta/impredicative `Pi` attempts; 130 distinct
 closed depth ≤ 3 candidate proofs against both `Eq Nat 0 1` and `Pi (A : Type 0), A`; unbound
 variables in `{x, y}` at every AST position (`Var`, `Succ¹..³`, `Lam`, `Pi`, `App`, `Eq`,
 `Refl`, `NatRec`, `EqRec`) under empty and nonempty contexts; and all 16 two-binder

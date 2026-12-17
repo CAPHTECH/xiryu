@@ -2027,6 +2027,8 @@ mod kani_proofs {
         assert!(c == 2, "unexpected fresh counter");
         match &r {
             Term::Lam(m2, dom, body) => {
+                let exp_m2 = if eq_short_name(&n2, "x") { "x;2" } else { "y;2" };
+                assert!(eq_short_name(m2, exp_m2), "inner binder did not get fresh ;2 name");
                 assert!(!eq_short_name(m2, outer), "binder name collided with outer");
                 let exp_d = if eq_short_name(&d, &n1) { outer } else { d.as_str() };
                 assert!(matches!(dom.as_ref(), Term::Var(s) if eq_short_name(s, exp_d)), "domain scope wrong");
@@ -2067,6 +2069,8 @@ mod kani_proofs {
         assert!(c == 2, "unexpected fresh counter");
         match &r {
             Term::Pi(m2, dom, body) => {
+                let exp_m2 = if eq_short_name(&n2, "x") { "x;2" } else { "y;2" };
+                assert!(eq_short_name(m2, exp_m2), "inner binder did not get fresh ;2 name");
                 assert!(!eq_short_name(m2, outer), "binder name collided with outer");
                 let exp_d = if eq_short_name(&d, &n1) { outer } else { d.as_str() };
                 assert!(matches!(dom.as_ref(), Term::Var(s) if eq_short_name(s, exp_d)), "domain scope wrong");
