@@ -146,7 +146,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 
 ## ネイティブ `xiryu` と `python3 xiryu-forge/delegate.py`
 
-すべてのコマンドを `xiryu` から実行します。ルートの `xiryu.py` は #137 P11 で廃止しました。`python3 xiryu-forge/delegate.py`（Python 3.11+、標準ライブラリのみ）は **委譲** の行を実行する内部のホストです。`check` では .xry と宣言的 DSFL も扱え、JSON 出力にも対応しています。`meta`、`forge`、`prove`、`refine`、`structure`、`domain init` / `extract` / `sql-extract` / `new` と宣言的 DSFL の受け入れゲート（`domain check <宣言的 DSFL>`）はネイティブバイナリだけで動きます。その検証の中核は Rust の `xiryu-forge` ワーカーで、検証するコマンドはこれを必須とします。
+すべてのコマンドを `xiryu` から実行します。ルートの `xiryu.py` は #137 P11 で廃止しました。`python3 xiryu-forge/delegate.py`（Python 3.11+、標準ライブラリのみ）は **委譲** の行を実行する内部のホストです。`check` では .xry と宣言的 DSFL も扱え、JSON 出力にも対応しています。`meta`、`forge`、`prove`、`refine`、`diff`、`structure`、`domain init` / `extract` / `sql-extract` / `new` と宣言的 DSFL の受け入れゲート（`domain check <宣言的 DSFL>`）はネイティブバイナリだけで動きます。その検証の中核は Rust の `xiryu-forge` ワーカーで、検証するコマンドはこれを必須とします。
 Python 側では、宣言的スキーマの読み込み（`domain list` でのローカルの `domain.toml` の確認を含む）と `.dsl` のコンパイルにもワーカーを使います。
 `trace refine`、`trace attest`、`conformance` は、ワーカーが include を展開して仕様を解析し、Python がその結果（`xiryu-spec-ir/v1`）を使ってトレースの検査や契約の書き出しを行います。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu-forge/delegate.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu-forge/delegate.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行ではネイティブバイナリが基準です。その終了コードと出力は `tests/golden/` のゴールデン（`tests/test_golden.py` が検査。[tests/golden/README.md](tests/golden/README.md) を参照）とネイティブ専用のテストで固定しています。`python3 xiryu-forge/delegate.py` はゴールデンを記録した時点（Phase 1a）でそのコーパスについて同じ終了コードを返しましたが、現在も JSON を含む一部の `check` の出力を両 CLI で比較しています。委譲の行は `xiryu-forge/delegate.py` そのものです。
 
@@ -159,6 +159,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否 |
 | `forge` | ネイティブ | |
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ |
+| `diff` | ネイティブ | 宣言的 DSFL の新旧仕様で最初に異なる操作列を探索 |
 | `refine` | ネイティブ | `.xry` と宣言的 DSFL。ランキング関数・デッドロック・活性の検査を含む |
 | `structure` | ネイティブ | `.xry` と宣言的 DSFL。Python DSFL は終了コード 2: `check --domain NAME --emit-xry` の `.xry` を監査 |
 | `trace check` | ネイティブ | トレース照合（Issue #13）。Issue #137 P4b からネイティブ。`--help` と使い方の誤り（`trace check --bogus`）もネイティブ。`trace check` または `trace -- check` で始まらない `trace` の行（`xiryu trace --help`、サブコマンドの欠落・不明、その前のオプション）は引き続き `xiryu-forge/delegate.py` 経由 |
@@ -198,9 +199,10 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | コマンド | 0 | 1 | 2 | 3 | 4 | 5 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `check`, `forge`, `check --domain`, `domain verify` | `VERIFIED` | `VIOLATION` | `SPEC ERROR` / `ERROR`（`DOMAIN MISMATCH` を含む） | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
-| `meta` | ベースが `VERIFIED` で、すべてのミュータントを検出（`--domain`: `# meta:allow-redundant` のない `SURVIVED` がない。`--strict` ではさらに到達性の警告と `VACUOUS` / `INCONCLUSIVE` のミュータントがない） | それ以外（ベースが `VIOLATION`、生き残ったまたは `UNDECIDED` のミュータント、ミュータントなし、`--strict` での指摘、...） | `SPEC ERROR` / `ERROR`（`--domain` に Python DSFL を渡した場合を含む） | ベースが `INCONCLUSIVE` / `VACUOUS`（`--domain`） | ベースが `REJECTED`（`--domain`） | |
+| `meta` | ベースが `VERIFIED` で、検査を実行し、失敗条件に該当しない | 未許可の `SURVIVED`、検査対象なし、`--strict` での指摘など | `SPEC ERROR` / `ERROR`（`--domain` に Python DSFL を渡した場合を含む） | ベースが `INCONCLUSIVE` / `VACUOUS`（`--domain`） | ベースが `REJECTED`（`--domain`） | |
 | `prove` | `VERIFIED` | `REJECTED` | `ERROR` | | | |
 | `structure` | `PASS` | `FAIL` | `SPEC ERROR` / `ERROR` | `VACUOUS` | `REJECTED` | |
+| `diff` | `MATCH` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | | |
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |
 | `trace check` | `CONFORMS` | `PROPERTY_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | | `INVALID_TRACE` |
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` / `PROPERTY_VIOLATED` / `NON_LINEARIZABLE` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
@@ -348,12 +350,13 @@ xiryu domain new my_domain requirements.md --llm-cmd "claude -p"
 | | `INCONCLUSIVE`（`[xiryu] Assurance: none`） | 3 | 探索が予算を超え、翻訳検証には合格したが、仕様が関門の確かめた大きさを超えている、または `--require-reference` が付いている。判定ではない。 |
 | | `ERROR: DOMAIN MISMATCH: ...` | 2 | `translator pipeline=A, reference=B` は判定の食い違い、`1-step translation validation failed ...` は生成された遷移系そのものの食い違い（ドメインの用語で書いた反例 `s`, `s'` 付き）。どちらも結果は出さない（`translator.py` と `reference.py` の少なくとも一方の誤り）。ライブ関門の不合格や `reference.py` の異常終了も終了コード 2。 |
 | | `ERROR: ... no verdict ... could not confirm within its budget` | 2 | `reference.py` の探索が `--reference-timeout`（既定 60 秒）または `--reference-memory`（既定 2048 MiB）を超え、しかも翻訳検証に合格していない（または使えない）。翻訳検証に合格している場合は上の 2 行を参照。 |
-| `meta` | `[meta] ...` の各行 | 0 / 1 / 2（`--domain` 時は 3 / 4 も） | `.xry`: `rule` / `assume` / `trans` / `fair` / `weak_fair` / `strong_fair` の各行を消したもの、および各 `action` のガードを `true` にしたもの。0: 元の仕様が VERIFIED で、ミュータントが1つ以上あり、すべてが `VIOLATION`（`PASS (caught)`）。1: 元の仕様が VERIFIED でない（`FAIL`）、ミュータントが1つもない（`FAIL`）、またはミュータントが VERIFIED のまま（`WARN`）か `UNDECIDED`。2: SPEC ERROR / ERROR。`--domain`（宣言的 `.toml` DSFL）時は BFS 到達可能性検査＋ガード・条件節・`apply` 効果・抽出設定ミューテーションを実行（`ASSUME-REQUIRED` は情報提供用の監査フラグであり、`survived == 0` なら `--strict` 下でも終了コード `0`。直前行・行末の `# meta:allow-redundant[:all]` に対応。詳細は [docs/declarative-dsfl.en.md](docs/declarative-dsfl.en.md)）。 |
+| `meta` | `[meta] ...` の各行 | 0 / 1 / 2（`--domain` 時は 3 / 4 も） | 通常の `.xry` では規則、前提、遷移制約、公平性を個別に削除し、既に `true` のガードを除いて操作のガードを `true` に置き換える。弱化対象がなくても `--check-properties` や `--check-liveness-support` の検査を実行できる。宣言的 `--domain` の `ASSUME-REQUIRED` 単独では失敗しない。`--strict` では到達性の警告、探索予算超過、`VACUOUS`、`INCONCLUSIVE`、要求強化や活性サポート検査の失敗でも終了コード1になる。 [DSFL meta](docs/declarative-dsfl.en.md) |
 | `structure [--domain D] [--checks LIST] [--terminal EXPR] [--conserve INT_EXPR] [--monotone EXPR] [--symmetry V1:W1,...] [--actions LIST] [--max-states N] [--strict] <spec>` | `PASS` | 0 | 初期状態非矛盾ゲート（`Init(s0) ∧ Assume(s0)` SAT）および（`--domain` 指定時）1 ステップ DRAT 翻訳検証に合格し、指定されたすべての `--conserve` / `--monotone` / `--symmetry` の 1 ステップ帰納的 DRAT 義務が成立し、かつ `--strict` 指定時は構造的欠陥（`HOLE`, `REACHABLE DEADLOCK`, `NON-DETERMINISTIC`, `CONFLICT`, `NON-IDEMPOTENT`, `DIAMOND-SAFE`, `NON-COMMUTATIVE`, `SKIPPED`, `TRAP SCC`）がなく、要求された検査を完了した。BFS を打ち切ると `scc` と名前付きアクションの `coverage` は失敗する。`commutativity` は DRAT で普遍的な可換性を証明できれば合格する。既定の助言モード（`--strict` なし）では構造所見を出力しつつ、明示的な代数義務の違反がなければ終了コード `0` を返す。 |
 | | `FAIL` | 1 | `--conserve` / `--monotone` / `--symmetry` のいずれかが違反（`VIOLATION (...)` / `ASYMMETRIC`）、または `--strict` 指定時に構造的欠陥・アクション数上限スキップ・BFS の打ち切りによる検査の未完了が発生した。 |
 | | `SPEC ERROR` / `ERROR` | 2 | 不正な `.xry`/`.dsl`/ドメイン仕様や CLI 式・引数、未知の `--domain`、Python DSFL 関門の不合格、1 ステップ DRAT 翻訳検証の `DOMAIN MISMATCH`、または CaDiCaL / `xiryu-kernel` の不在・失敗。 |
 | | `VACUOUS` | 3 | `[structure] Result: VACUOUS (init + assume/rule is unsatisfiable)`（`xiryu-kernel` による DRAT 検証済み）。 |
 | | `REJECTED` | 4 | `[structure] Result: REJECTED`: 構造監査中の UNSAT DRAT 証明書を `xiryu-kernel` が拒否した。 |
+| `diff --domain D [--depth N] [--max-states N] [--json] OLD NEW` | `MATCH` / difference / error / `INCOMPLETE` | 0 / 1 / 2 / 3 | 両版の翻訳を検証し、初期状態から操作名と状態を比較する。完全探索で一致しても要求や公平性の同値は保証しない。[決済例と再生手順](skills/xiryu/references/diff.md) |
 | `refine [--domain D] [--design-domain D1] [--req-domain D2] <design> <req> <map.txt>` | `REFINES` / `REFINEMENT VIOLATION` / エラー | 0 / 1 / 2 | [安全性の詳細化](docs/refinement.en.md)を `.xry` または宣言的 `.dsl`（事前に 1 ステップ DRAT 翻訳検証を実行）間で検査する。カーネルが受理した DRAT 証明か、ドメイン表記で再評価した反例を根拠に判定する（Python DSFL は終了コード 2）。 |
 | `prove` | `VERIFIED` | 0 | 単体 `<proof.xrytt>`: すべての `(def ...)` が `xiryu-tt` で型検査に通った（例: `examples/tt_universal/universal_invariants.xrytt` の無界 $\forall n \in \mathbb{N}$ 帰納的定理群）。証明ブリッジ（`--equiv` / `--implies <lhs> <rhs> [--nat-var NAME=LO..HI ...] [--domain D] [--name N] [-o OUT.xrytt]`）: 合成した入れ子 `NatRec` 証明が `xiryu-tt` で受理された（`QED [<name>]`。`--nat-var` 指定時は `B_all` で明示的な `LO <= x <= HI` 範囲前提（`le_nat x HI` および `LO > 0` 時の `le_nat LO x`）を課した全称 `Nat` 定理 `(Pi ... (Eq Nat (App bimp B_all ...) (Succ Zero)))` を `Nat` のクランプなしで証明し、標準出力に `Assumed Nat bounds (theorem premise): ...` を表示。`--domain` は `--nat-var` 有効時の `type = "int"` マクロ引数を含む `[exprs.*]`・命題的 `[properties.*]` マクロを展開し、自由ブール識別子を独立な命題原子として扱う）。 |
 | | `REJECTED` | 1 | 単体: 型検査に通らない def がある、または構文解析できない（先行する `QED [name]` 行は表示）。証明ブリッジ: 同値・含意が成り立たない（反例 `Counterexample: ...` を出力）。 |

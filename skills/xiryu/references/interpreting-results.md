@@ -127,6 +127,8 @@ at the initial state, so the non-triviality check passes. Liveness support
 checks can also run without weakening mutants. Inspect individual outcomes.
 Declarative `--strict` fails on property or liveness support failures too.
 A passing audit does not establish that all intended behaviors remain possible.
+For an old and a new declarative model use [diff](diff.md) to find a lost retry
+even when both the guard and its requirement changed together.
 
 ## `structure` output (native `xiryu structure`)
 

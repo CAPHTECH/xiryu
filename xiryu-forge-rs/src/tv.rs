@@ -1133,10 +1133,25 @@ pub fn check_correspondence(sem: &BSemantics, spec: &Spec) -> Option<TvOutput> {
     None
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TvScope {
+    DeclaredHorizon,
+    IncludeTransitions,
+}
+
 pub fn validate_translation(
     cfg: &SolverConfig,
     sem: &BSemantics,
     spec: &Spec,
+) -> Result<TvOutput, SolveError> {
+    validate_translation_for(cfg, sem, spec, TvScope::DeclaredHorizon)
+}
+
+pub(crate) fn validate_translation_for(
+    cfg: &SolverConfig,
+    sem: &BSemantics,
+    spec: &Spec,
+    scope: TvScope,
 ) -> Result<TvOutput, SolveError> {
     if !cfg.skip_protocol_check {
         verify_kernel_protocol(&cfg.kernel)?;
@@ -1210,8 +1225,8 @@ pub fn validate_translation(
         include_actions: false,
     });
 
-    if sem.mode == Mode::Bmc && sem.horizon == 0 {
-        // No step is ever taken at horizon 0
+    if scope == TvScope::DeclaredHorizon && sem.mode == Mode::Bmc && sem.horizon == 0 {
+        // A bounded check takes no steps here. A diff still compares actions.
     } else if !spec.actions.is_empty() {
         for (ti, tr) in sem.transitions.iter().enumerate() {
             let a = &spec.actions[trans_to_act_idx[ti]];

@@ -187,7 +187,7 @@ fn mapping(
     ))
 }
 
-fn atoms(spec: &Spec, state: &[Val]) -> Result<Vec<bool>, String> {
+pub(super) fn atoms(spec: &Spec, state: &[Val]) -> Result<Vec<bool>, String> {
     if state.len() != spec.decls.len() {
         return Err("refine: incomplete state".into());
     }
@@ -300,7 +300,7 @@ impl Mapping {
         })
     }
 }
-fn holds(exprs: &[BoolAst], s: &[bool], next: Option<&[bool]>) -> Result<bool, String> {
+pub(super) fn holds(exprs: &[BoolAst], s: &[bool], next: Option<&[bool]>) -> Result<bool, String> {
     for e in exprs {
         if !eval_ast(e, s, next, None)? {
             return Ok(false);
@@ -308,7 +308,7 @@ fn holds(exprs: &[BoolAst], s: &[bool], next: Option<&[bool]>) -> Result<bool, S
     }
     Ok(true)
 }
-fn step(spec: &Spec, s: &[bool], next: &[bool], name: Option<&str>) -> Result<bool, String> {
+pub(super) fn step(spec: &Spec, s: &[bool], next: &[bool], name: Option<&str>) -> Result<bool, String> {
     if !holds(&spec.transitions, s, Some(next))? {
         return Ok(false);
     }
@@ -767,11 +767,21 @@ fn input(
     path: &Path,
     name: Option<&str>,
 ) -> Result<(Spec, Option<Domain>), CliErr> {
-    use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
     let Some(name) = name else {
         return Ok((parse_xry_file_as(path, refine_source(path))?, None));
     };
     let schema = schema(name)?;
+    let (spec, decl, _) = validated(cfg, path, &schema, crate::tv::TvScope::DeclaredHorizon)?;
+    Ok((spec, Some(Domain { schema, decl })))
+}
+
+pub(super) fn validated(
+    cfg: &SolverConfig,
+    path: &Path,
+    schema: &DeclarativeSchema,
+    scope: crate::tv::TvScope,
+) -> Result<(Spec, DeclarativeSpec, crate::tv::BSemantics), CliErr> {
+    use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
     let (base, _) = include_base_for_path(path);
     let (_, source) = refine_source(path);
     let opts = ParseOptions {
@@ -779,18 +789,18 @@ fn input(
         source_name: source.as_deref(),
         ..Default::default()
     };
-    let decl = parse_declarative_spec(&schema, &read_utf8_file(path)?, &opts)
+    let decl = parse_declarative_spec(schema, &read_utf8_file(path)?, &opts)
         .map_err(|e| CliErr::spec(e.message))?;
     let spec = crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl))
         .map_err(CliErr::spec)?;
     let sem = xiryu_decl_semantics::build_semantics(&decl).map_err(|e| CliErr::spec(e.message))?;
     let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(CliErr::msg)?;
-    let tv =
-        crate::tv::validate_translation(cfg, &sem, &spec).map_err(|e| CliErr::msg(e.message()))?;
+    let tv = crate::tv::validate_translation_for(cfg, &sem, &spec, scope)
+        .map_err(|e| CliErr::msg(e.message()))?;
     if tv.status != "PASS" {
         return Err(CliErr::msg(format!("DOMAIN MISMATCH: 1-step translation validation failed on {} (declarative domain '{}'): {}",path.display(),schema.name,tv.reason)));
     }
-    Ok((spec, Some(Domain { schema, decl })))
+    Ok((spec, decl, sem))
 }
 fn expr(dom: Option<&Domain>, raw: &str, int: bool) -> Result<String, String> {
     match dom {

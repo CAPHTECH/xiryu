@@ -1,0 +1,8 @@
+# Replay complete states from xiryu diff --domain workflow --json.
+schema = "xiryu-obs/v1"
+
+[map]
+state = "$.state"
+risk_passed = "$.risk_passed"
+gateway_authed = "$.gateway_authed"
+auth_retries = "$.auth_retries"
