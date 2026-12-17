@@ -1,4 +1,5 @@
 //! Compare the reusable product with #176 and a separate network reference.
+mod contracts;
 use super::{reference, Scenario, Scenario::*, AUTH, PATCH, PATCH_OPS};
 use std::time::Instant;
 use xiryu_forge_rs::compose::{
@@ -288,6 +289,7 @@ action finish: not done => next.done",
 }
 
 pub(super) fn run() -> Result<(), String> {
+    contracts::run()?;
     for case in [PatchOnly, AuthOnly, Concurrent, Ordered] {
         two(case)?;
     }
