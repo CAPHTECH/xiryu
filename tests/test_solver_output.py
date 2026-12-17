@@ -142,7 +142,7 @@ class ModelParserTest(unittest.TestCase):
         import bmc_compiler as bc
 
         spec = bc.parse_spec("var a\nvar b\ninit a\nrule a -> b\nforbid b\n")
-        self.cnf = bc.sanity_cnf(spec)
+        self.cnf = bc.CompiledCNF(0, spec.decls, spec.atoms, 2, [[1], [-1, 2]])
 
     def parse(self, out):
         import runner

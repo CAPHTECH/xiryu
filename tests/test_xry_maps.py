@@ -266,24 +266,6 @@ class EstimateTest(unittest.TestCase):
         ):
             parse(self.spec(1024, 1024))
 
-    def test_estimate_bounds_the_actual_clause_count(self):
-        texts = [
-            bmc("map m : a | b | c -> p | q | r\nvar f\nint n 0..3\n"
-                "action t(k in m): m[k] == p or (f <-> (n >= 2)) => next.m[k] == q and (next.f <-> not f) "
-                "and next.n + 1 == n\ntrans (f <-> m[a] == r) -> unchanged(n)\nrule n != 3 or not f\nforbid false\n"),
-            bmc("map m : 0..4 -> bool\naction t(k in m): (m[k] <-> m[0]) <-> (m[1] -> m[2]) => "
-                "(next.m[k] <-> not m[k]) and havoc(m[3])\nforbid false\n"),
-        ]
-        # Pinned S/F/A/B values for these specs in map_estimate_counts_match_bmc_compiler.
-        for text, est in zip(texts, [157, 183], strict=True):
-            with self.subTest(text=text[:60]):
-                spec = parse(text)
-                _, _, clauses, _ = bc._build_base_system(1, spec, include_init=False)
-                # Per-transition part: steps=1 minus the second copy of the per-state rules (steps=0).
-                _, _, per_state, _ = bc._build_base_system(0, spec, include_init=False)
-                actual = len(clauses) - len(per_state)
-                self.assertGreaterEqual(est, actual)
-
 
 class ResourceAndNamingTest(unittest.TestCase):
     """Rejections that must happen before the expansion is built, and names written as given."""

@@ -225,7 +225,7 @@ class KernelReadsCompiledBytesTest(unittest.TestCase):
         import runner
 
         spec = bmc_compiler.parse_spec(VERIFIED)
-        compiled = next(c for name, c in bmc_compiler.iter_phases(spec))
+        compiled = bmc_compiler.CompiledCNF(0, spec.decls, spec.atoms, 3, [[-1], [-2], [-3, 2], [3]])
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "kernel_log"
             wrapper = Path(tmp) / "kernel.py"

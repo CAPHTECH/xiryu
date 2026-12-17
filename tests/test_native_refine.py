@@ -47,8 +47,7 @@ class NativeRefinementTest(unittest.TestCase):
         design = req + "action finish: not done => next.done\naction idle: done => next.done\n"
         # The identity map leaves the goal unchanged. Reject only the lasso CNF,
         # letting the real kernel certify every preceding refinement obligation.
-        phase, cnf = next(cases.bc.iter_phases(cases.bc.parse_spec(design)))
-        self.assertEqual(phase, "ltl_lasso")
+        lasso_sha256 = "49f9d1d67f0203cf11585d44302738240c6585a8d1db67c24cd5f1023fa5736a"  # design DIMACS
         real = runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel")
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -56,9 +55,9 @@ class NativeRefinementTest(unittest.TestCase):
             for path, text in zip(files, (design, req, "done := done\n")):
                 path.write_text(text, encoding="utf-8")
             kernel = make_python_exe(root, "reject_lasso", (
-                "import subprocess\n"
+                "import hashlib, subprocess\n"
                 "data = sys.stdin.buffer.read() if '--protocol' not in sys.argv else b''\n"
-                f"if data == {runner._dimacs(cnf)!r}:\n"
+                f"if hashlib.sha256(data).hexdigest() == {lasso_sha256!r}:\n"
                 "    print('bad proof', file=sys.stderr)\n"
                 "    sys.exit(1)\n"
                 f"sys.exit(subprocess.run([{real!r}, *sys.argv[1:]], input=data).returncode)\n"

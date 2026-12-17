@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Calibration: inject known faults into temporary copies of the Rust parser and Python CNF encoder and
+"""Calibration: inject known faults into temporary copies of the Rust parser, CNF encoder and verifier and
 check that the differential runner detects each one. The real compiler is never
 modified.
 
@@ -17,9 +17,9 @@ import argparse
 import collections
 import multiprocessing as mp
 import os
-import sys
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -32,189 +32,52 @@ import targeted  # noqa: E402
 
 _TARGETED = targeted.instances()
 
-COMPILER = HERE.parent.parent / "xiryu-forge" / "bmc_compiler.py"
-
-# name -> (description, [(old, new), ...]); every `old` must occur in the compiler.
 FAULTS = {
-    "F1-drop-init": (
-        "init clauses not emitted",
-        [("        for expr in spec.inits:\n            emitter.emit_implies([], _to_nnf(expr), 0)",
-          "        pass")],
-    ),
-    "F2-trans-off-by-one": (
-        "transition relation only unrolled for t < steps-1 (last step unconstrained)",
-        [("    for t in range(steps):\n        for expr in spec.transitions:",
-          "    for t in range(max(0, steps - 1)):\n        for expr in spec.transitions:")],
-    ),
-    "F3-imp-polarity": (
-        "`A -> B` encoded with un-negated antecedent",
-        [("            return _make_or((_to_nnf(node.lhs, True), _to_nnf(node.rhs, False)))",
-          "            return _make_or((_to_nnf(node.lhs, False), _to_nnf(node.rhs, False)))")],
-    ),
-    "F4-drop-loopback": (
-        "LTL loop-back equality s_l == s_N not enforced",
-        [("            clauses.append([-lv, -vl, vk])\n            clauses.append([-lv, vl, -vk])",
-          "            pass")],
-    ),
-    "F5-rule-off-by-one": (
-        "rules not enforced at the last step",
-        [("    for t in range(steps + 1):\n        for expr in spec.rules:",
-          "    for t in range(steps):\n        for expr in spec.rules:")],
-    ),
-    "F6-step-no-safe-prefix": (
-        "inductive step does not assume the prefix states are safe",
-        [("            for t in range(k):\n                emitter.emit_implies([], neg_forbid, t)",
-          "            pass")],
-    ),
-    "F7-enum-at-least-one": (
-        "enum/int one-hot loses its at-least-one clause",
-        None,
-    ),
-    "F8-base-depth-short": (
-        "k-induction base case stops one step short (depths 0..steps-1)",
-        [("    for d in range(spec.steps + 1):\n        yield base_name",
-          "    for d in range(spec.steps):\n        yield base_name")],
-    ),
-    "F9-mangled-atom-names": (
-        "CNF slots keyed by the string `name__value` again (a==_x and a_==x share a variable)",
-        [("    slot = {a: i for i, a in enumerate(spec.atoms)}\n\n    def lit_id",
-          "    slot = {}\n    for i, a in enumerate(spec.atoms):\n"
-          "        slot.setdefault(a[0] if a[1] is None else f\"{a[0]}__{a[1]}\", i)\n\n    def lit_id"),
-         ("        vid = (t + 1 if lit.is_next else t) * width + slot[lit.atom] + 1",
-          "        vid = (t + 1 if lit.is_next else t) * width + slot[lit.atom[0] if lit.atom[1] is None "
-          "else f\"{lit.atom[0]}__{lit.atom[1]}\"] + 1")],
-    ),
-    "F10-duplicate-enum-value": (
-        "duplicate enum members accepted",
-        None,
-    ),
-    "F11-redeclaration": (
-        "a name may be declared twice (also across var/enum/int)",
-        None,
-    ),
-    "F12-drop-frame-condition": (
-        "automatic frame conditions omitted for unmodified vars in action",
-        None,
-    ),
-    "F13-drop-fairness": (
-        "justice and compassion constraints omitted in LTL lasso",
-        [("        clauses.append(j_sats)", "        pass"),
-         ("        clauses.append([no_e, *t_sats])", "        pass")],
-    ),
-    "F14-drop-product-bits": (
-        "completeness check omits product monitor/fairness bits from vertex distinctness",
-        [("        return s_bools + extra_bools[t], s_onehots + extra_onehots[t]",
-          "        return s_bools, s_onehots")],
-    ),
-    # The fair-run (non-vacuity) phase is driven by cnf_runner.verify_spec, which calibration
-    # does not copy; its CNF comes from the compiler. Returning the init+rule CNF (already
-    # known SAT) makes the phase pass unconditionally, the same observable behaviour as a
-    # runner that skips it.
-    "F15-drop-fair-run": (
-        "fair-run check degenerates to the sanity check (no VACUOUS for runs without a fair lasso)",
-        [("    return _build_ltl_lasso_cnf(spec, with_property=False)", "    return sanity_cnf(spec)")],
-    ),
-    "F16-splitlines": (
-        "spec lines split with str.splitlines (\\v, \\f, U+2028, ... become line breaks)",
-        None,
-    ),
-    "F17-reserved-enum-value": (
-        "reserved words accepted as enum values",
-        None,
-    ),
-    # Encoder faults from the independent encoder review (T1-T13 of its fault list).
-    "T1-iff-negated-ignored": (
-        "negated compound `<->` encoded as the positive biconditional",
-        [("            if not nnf_node.negated:\n", "            if True:\n")],
-    ),
-    "T2-tseitin-one-sided": (
-        "Tseitin variable of a compound `<->` side only implies the subformula (z -> ast)",
-        [("        self.emit_implies([z], _to_nnf(ast, True), t)\n", "")],
-    ),
-    "T3-or-compound-sign": (
-        "selector of a compound `or` branch emitted with the wrong sign",
-        [("                self.emit_implies([-z], comp, t)\n", "                self.emit_implies([z], comp, t)\n")],
-    ),
-    "T6-and-or-swapped": (
-        "`or` binds tighter than `and`",
-        None,
-    ),
-    "T7-imp-left-assoc": (
-        "`->` parsed left-associative",
-        None,
-    ),
-    "T13-iff-neg-simple-wrong": (
-        "wrong NNF for a negated `<->` of two literals",
-        [("            return _make_and((_make_or((a_pos, b_pos)), _make_or((a_neg, b_neg))))",
-          "            return _make_or((_make_and((a_pos, b_pos)), _make_and((a_neg, b_neg))))")],
-    ),
-    "F18-arith-wrong-op": (
-        "integer addition `+` evaluated as subtraction `-`",
-        None,
-    ),
-    # Bounded-int lowering faults (G1, G2, G3, G6 of the integer-arithmetic review).
-    "A1-fast-eq-out-of-range-ignored": (
-        "`v == f(u)` shortcut: a value of u whose result leaves v's range is not excluded",
-        None,
-    ),
-    "A2-general-unsat-combo-skipped": (
-        "general multi-variable lowering: combinations with no satisfying value are not excluded",
-        None,
-    ),
-    "A3-arith-next-not-modified": (
-        "`next.v` inside an integer comparison does not exclude v from the action's automatic frame",
-        None,
-    ),
-    "A6-fast-ne-as-eq": (
-        "`v != f(u)` shortcut encodes `v == f(u)`",
-        None,
-    ),
-    # `include` expansion faults.
-    "I1-included-rules-dropped": (
-        "`rule` lines of included files are ignored",
-        None,
-    ),
-    "I2-diamond-not-deduplicated": (
-        "a file included again after it was expanded is expanded twice (no diamond deduplication)",
-        None,
-    ),
-    "I3-include-relative-to-root": (
-        "nested `include` resolved relative to the top-level spec instead of the including file",
-        None,
-    ),
-    # LTL "too strong" faults (the encoding excludes real counterexamples or real product
-    # paths -> false VERIFIED), from the LTL encoder review.
-    "L1-distinct-drop-ph": (
-        "ltl_complete simple-path distinctness ignores the fairness-phase tracker `ph`",
-        [("        return s_bools + extra_bools[t], s_onehots + extra_onehots[t]",
-          "        return s_bools + extra_bools[t], s_onehots")],
-    ),
-    "L2-justice-at-loop-start": (
-        "a justice constraint may only be satisfied at the loop start (not anywhere in the loop)",
-        [("            clauses.append([-jv, in_loop[t]])\n",
-          "            clauses.append([-jv, loop_vars[t]])\n")],
-    ),
-    "L3-ae-goal-false-from-0": (
-        "always_eventually: the goal must be false from step 0 (not from the loop start) on the loop",
-        [("            clauses.append([-ngf_loop, -loop_vars[l], ngf[l]])",
-          "            clauses.append([-ngf_loop, -loop_vars[l], ngf[0]])")],
-    ),
-    "L4-ae-drop-bv-cyc": (
-        "always_eventually: the in-loop trigger counterexample (bv_cyc) is not a bad case",
-        [("            bad_vars.append(bv_cyc)\n", "")],
-    ),
+    "F1-drop-init": 'init clauses not emitted',
+    "F2-trans-off-by-one": 'transition relation only unrolled for t < steps-1 (last step unconstrained)',
+    "F3-imp-polarity": '`A -> B` encoded with un-negated antecedent',
+    "F4-drop-loopback": 'LTL loop-back equality s_l == s_N not enforced',
+    "F5-rule-off-by-one": 'rules not enforced at the last step',
+    "F6-step-no-safe-prefix": 'inductive step does not assume the prefix states are safe',
+    "F7-enum-at-least-one": 'enum/int one-hot loses its at-least-one clause',
+    "F8-base-depth-short": 'k-induction base case stops one step short (depths 0..steps-1)',
+    "F9-mangled-atom-names": 'CNF slots keyed by the string `name__value` again (a==_x and a_==x share a variable)',
+    "F10-duplicate-enum-value": 'duplicate enum members accepted',
+    "F11-redeclaration": 'a name may be declared twice (also across var/enum/int)',
+    "F12-drop-frame-condition": 'automatic frame conditions omitted for unmodified vars in action',
+    "F13-drop-fairness": 'justice and compassion constraints omitted in LTL lasso',
+    "F14-drop-product-bits": 'completeness check omits product monitor/fairness bits from vertex distinctness',
+    "F15-drop-fair-run": 'fair-run check degenerates to the sanity check (no VACUOUS for runs without a fair lasso)',
+    "F16-splitlines": 'spec lines split with str.splitlines (\\v, \\f, U+2028, ... become line breaks)',
+    "F17-reserved-enum-value": 'reserved words accepted as enum values',
+    "T1-iff-negated-ignored": 'negated compound `<->` encoded as the positive biconditional',
+    "T2-tseitin-one-sided": 'Tseitin variable of a compound `<->` side only implies the subformula (z -> ast)',
+    "T3-or-compound-sign": 'selector of a compound `or` branch emitted with the wrong sign',
+    "T6-and-or-swapped": '`or` binds tighter than `and`',
+    "T7-imp-left-assoc": '`->` parsed left-associative',
+    "T13-iff-neg-simple-wrong": 'wrong NNF for a negated `<->` of two literals',
+    "F18-arith-wrong-op": 'integer addition `+` evaluated as subtraction `-`',
+    "A1-fast-eq-out-of-range-ignored": "`v == f(u)` shortcut: a value of u whose result leaves v's range is not excluded",
+    "A2-general-unsat-combo-skipped": 'general multi-variable lowering: combinations with no satisfying value are not excluded',
+    "A3-arith-next-not-modified": "`next.v` inside an integer comparison does not exclude v from the action's automatic frame",
+    "A6-fast-ne-as-eq": '`v != f(u)` shortcut encodes `v == f(u)`',
+    "I1-included-rules-dropped": '`rule` lines of included files are ignored',
+    "I2-diamond-not-deduplicated": 'a file included again after it was expanded is expanded twice (no diamond deduplication)',
+    "I3-include-relative-to-root": 'nested `include` resolved relative to the top-level spec instead of the including file',
+    "L1-distinct-drop-ph": 'ltl_complete simple-path distinctness ignores the fairness-phase tracker `ph`',
+    "L2-justice-at-loop-start": 'a justice constraint may only be satisfied at the loop start (not anywhere in the loop)',
+    "L3-ae-goal-false-from-0": 'always_eventually: the goal must be false from step 0 (not from the loop start) on the loop',
+    "L4-ae-drop-bv-cyc": 'always_eventually: the in-loop trigger counterexample (bv_cyc) is not a bad case',
 }
 
 
 # Insert fault selectors only into a temporary source tree. Build once, then select
 # one mutation per worker by executable name. The shipped worker has no switches.
-RUST_FAULTS = {
+PARSER_FAULTS = {
     "F7": [("clauses.push(BoolAst::Or(pos_lits));", "if !FAULT { clauses.push(BoolAst::Or(pos_lits)); }")],
     "F10": [("if !seen_v.insert(v.clone())", "if !FAULT && !seen_v.insert(v.clone())")],
     "F11": [("if decl_by.contains_key(name) {", "if !FAULT && decl_by.contains_key(name) {")],
     "F12": [("if !frame_vars.is_empty() {", "if !FAULT && !frame_vars.is_empty() {")],
-    "F16": [(r"text.split('\n').enumerate()",
-             r"""text.split(|ch| ch == '\n' || (FAULT && matches!(ch, '\x0b'|'\x0c'|'\x1c'..='\x1e'|'\u{85}'|'\u{2028}'|'\u{2029}'))).enumerate()""")],
     "F17": [("                if is_reserved(v) {", "                if !FAULT && is_reserved(v) {")],
     "T6": [('while self.peek() == Some("or")', 'while self.peek() == Some(if FAULT {"and"} else {"or"})'),
            ('while self.peek() == Some("and")', 'while self.peek() == Some(if FAULT {"or"} else {"and"})'),
@@ -239,24 +102,86 @@ RUST_FAULTS = {
             "if !FAULT && is_next {\n            self.next_vars.insert(name.clone());\n        }\n        Ok(IntAst::Var")],
     "A6": [("positive: false,\n                            is_next: t_next,",
             "positive: FAULT,\n                            is_next: t_next,")],
+}
+
+INCLUDE_FAULTS = {
+    "F16": [(r"text.split('\n').enumerate()",
+             r"""text.split(|ch| ch == '\n' || (FAULT && matches!(ch, '\x0b'|'\x0c'|'\x1c'..='\x1e'|'\u{85}'|'\u{2028}'|'\u{2029}'))).enumerate()""")],
     "I1": [("if !is_inc {", 'if FAULT && depth > 0 && trimmed.starts_with("rule ") {continue;} if !is_inc {')],
     "I2": [("if seen_done.contains(&target) {", "if !FAULT && seen_done.contains(&target) {")],
     "I3": [("if depth == 0 { base_dir }", "if FAULT || depth == 0 { base_dir }")],
 }
 
 
+CNF_FAULTS = {
+    "F1": [("if include_init {", "if include_init && !FAULT {")],
+    "F2": [("for t in 0..steps {\n        for expr in &spec.transitions",
+            "for t in 0..steps.saturating_sub(FAULT as usize) {\n        for expr in &spec.transitions")],
+    "F3": [("make_or(vec![to_nnf(lhs, true), to_nnf(rhs, false)])",
+            "make_or(vec![to_nnf(lhs, !FAULT), to_nnf(rhs, false)])")],
+    "F4": [("let vl = (l * width + i + 1) as i32;", "if FAULT { continue; } let vl = (l * width + i + 1) as i32;")],
+    "F5": [("for t in 0..=steps {\n        for expr in &spec.rules",
+            "for t in 0..=steps {\n        if FAULT && t == steps { continue; } for expr in &spec.rules")],
+    "F6": [("if inductive_step {", "if inductive_step && !FAULT {")],
+    # Reproduce collisions in the emitter only. The decoder keeps the original slots.
+    "F9": [("struct BaseEnv {", "struct BaseEnv { aliases: Vec<usize>,"),
+           ("Ok(BaseEnv {", r"""let mut aliases: Vec<_> = (0..width).collect();
+    if FAULT {
+        let mut seen = std::collections::HashMap::new();
+        for d in &spec.decls {
+            for (i, &slot) in d.atom_slots.iter().enumerate() {
+                let key = match d.values.get(i) {
+                    Some(Val::Enum(v)) => format!("{}__{v}", d.name),
+                    Some(Val::Int(v)) => format!("{}__{v}", d.name),
+                    _ => d.name.clone(),
+                };
+                aliases[slot] = *seen.entry(key).or_insert(slot);
+            }
+        }
+    }
+    Ok(BaseEnv { aliases,"""),
+           ("step * self.width + atom_idx + 1", "step * self.width + self.aliases[atom_idx] + 1")],
+    "F13": [("emitter.clauses.push(j_sats.clone());", "if !FAULT { emitter.clauses.push(j_sats.clone()); }"),
+            ("emitter.clauses.push(disj);", "if !FAULT { emitter.clauses.push(disj); }")],
+    "F14": [("bools.extend_from_slice(&extra_bools[t]);", "if !FAULT { bools.extend_from_slice(&extra_bools[t]); }"),
+            ("onehots.extend(extra_onehots[t].iter().cloned());",
+             "if !FAULT { onehots.extend(extra_onehots[t].iter().cloned()); }")],
+    "T1": [("if !*negated {", "if FAULT || !*negated {")],
+    "T2": [("self.emit_implies(&[z], &neg_nnf, t)?;", "if !FAULT { self.emit_implies(&[z], &neg_nnf, t)?; }")],
+    "T3": [("self.emit_implies(&[-z], comp, t)?;", "self.emit_implies(&[if FAULT {z} else {-z}], comp, t)?;")],
+    "T13": [("make_and(vec![\n                        make_or(vec![a_pos, b_pos]),",
+             """if FAULT { return make_or(vec![make_and(vec![a_pos,b_pos]),make_and(vec![a_neg,b_neg])]); }
+                    make_and(vec![
+                        make_or(vec![a_pos, b_pos]),""")],
+    "L1": [("extra_onehots[t].push(ph[t].clone());", "if !FAULT { extra_onehots[t].push(ph[t].clone()); }")],
+    "L2": [("vec![-jv, in_loop[t]]", "vec![-jv, if FAULT {lvs[t]} else {in_loop[t]}]")],
+    "L3": [("vec![-ngf_loop, -lv, ngf[l]]", "vec![-ngf_loop, -lv, ngf[if FAULT {0} else {l}]]")],
+    "L4": [("bad_vars.push(bv_cyc);", "if !FAULT { bad_vars.push(bv_cyc); }")],
+}
+
+VERIFY_FAULTS = {
+    "F8": [("let base_count = spec.steps + 1;",
+            "let base_count = spec.steps + if FAULT && spec.mode == Mode::Induction {0} else {1};")],
+    "F15": [("let fair = build_ltl_lasso_cnf(spec, false).map_err(SolveError::Tool)?;",
+             "let fair = if FAULT { sanity_cnf(spec) } else { build_ltl_lasso_cnf(spec, false) }.map_err(SolveError::Tool)?;")],
+}
+
+
 def build_mutants(outdir: Path) -> None:
-    root = COMPILER.parents[1]
+    root = HERE.parent.parent
     forge = outdir / "xiryu-forge-rs"
     shutil.copytree(root / forge.name, forge, ignore=shutil.ignore_patterns("target", ".git"))
     for name in ("declarative_templates", "guard_packs", "prompts"):
-        shutil.copytree(COMPILER.parent / name, outdir / "xiryu-forge" / name)
-    for rel in ("src/xry_parser.rs", "crates/xiryu-decl-ir/src/expr.rs"):
+        shutil.copytree(root / "xiryu-forge" / name, outdir / "xiryu-forge" / name)
+    for rel, faults in (
+        ("src/xry_parser.rs", PARSER_FAULTS),
+        ("crates/xiryu-decl-ir/src/expr.rs", INCLUDE_FAULTS),
+        ("src/cnf.rs", CNF_FAULTS),
+        ("src/verify.rs", VERIFY_FAULTS),
+    ):
         path = forge / rel
         src = path.read_text(encoding="utf-8")
-        for code, edits in RUST_FAULTS.items():
-            if (code.startswith("I") or code == "F16") != rel.startswith("crates"):
-                continue
+        for code, edits in faults.items():
             for old, new in edits:
                 if src.count(old) != 1:
                     raise SystemExit(f"{code}: expected exactly one match in {rel} for {old!r}")
@@ -272,35 +197,18 @@ fn inject(code: &str) -> bool {
     subprocess.run(["cargo", "build", "--offline", "--locked", "--bin", "xiryu-forge",
                     "--target-dir", str(target.resolve())], cwd=forge, check=True)
     exe = ".exe" if os.name == "nt" else ""
-    for code in RUST_FAULTS:
+    for name in FAULTS:
+        code = name.split("-")[0]
         os.link(target / "debug" / ("xiryu-forge" + exe), outdir / (code + exe))
 
 
 def make_faulty(name: str, outdir: Path) -> Path:
-    src = COMPILER.read_text(encoding="utf-8")
-    edits = FAULTS[name][1]
-    if edits is None:
-        code = name.split("-")[0]
-        worker = outdir / (code + (".exe" if os.name == "nt" else ""))
-        if not worker.exists():
-            build_mutants(outdir)
-        src += f"""
-def parse_spec(xry_text, base_dir=None, source_name=None):
-    import rust_bridge
-    payload = dict(spec_text=xry_text, base_dir=str(base_dir.resolve()) if base_dir else None, source_name=source_name)
-    return rust_bridge._decode_spec_ir(rust_bridge._invoke_forge("spec-ir", payload,
-                                                                 forge_bin_path=Path({str(worker.resolve())!r})))
-"""
-    # IR instances belong to the shared model even when the CNF emitter is mutated.
-    src += "\nfrom bmc_compiler import (BoolConst, LitNode, ActionTaken, NotNode, AndNode, OrNode, ImpNode, IffNode)\n"
-    for old, new in edits or []:
-        if src.count(old) != 1:
-            raise SystemExit(f"{name}: pattern occurs {src.count(old)} times in the compiler, "
-                             f"expected exactly once (update calibrate.py): {old!r}")
-        src = src.replace(old, new)
-    p = outdir / f"bmc_compiler_{name.replace('-', '_')}.py"
-    p.write_text(src)
-    return p
+    if name not in FAULTS:
+        raise ValueError(f"unknown fault {name}")
+    worker = outdir / (name.split("-")[0] + (".exe" if os.name == "nt" else ""))
+    if not worker.exists():
+        build_mutants(outdir)
+    return worker.resolve()
 
 
 _CURRENT: list = [object(), None]  # (compiler path, runner) installed in this process
@@ -313,7 +221,7 @@ def _init_worker():
 def _classify_one(item) -> tuple[int | str, str]:
     """index (int: generated spec, str: targeted.py instance) -> category."""
     compiler, seed, index = item
-    if _CURRENT[0] != compiler:  # harness.setup_env swaps runner.compiler process-wide
+    if _CURRENT[0] != compiler:  # harness.setup_env selects the Rust worker process-wide
         _CURRENT[:] = [compiler, harness.setup_env(compiler)]
     if isinstance(index, str):
         return index, harness.classify(_TARGETED[index], _CURRENT[1], ())[0]
@@ -376,7 +284,7 @@ def main(argv=None) -> int:
         if name.startswith("_"):
             continue
         mism = sum(v for k, v in c.items() if k.startswith("MISMATCH"))
-        desc = FAULTS[name][0] if name in FAULTS else "unmodified compiler"
+        desc = FAULTS.get(name, "unmodified compiler")
         detected = mism > 0
         if name == "baseline":
             gen_bad = sum(v for k, v in c.items() if k.startswith("GEN"))

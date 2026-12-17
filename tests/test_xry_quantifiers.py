@@ -204,17 +204,6 @@ class ErrorTest(unittest.TestCase):
         with self.assertRaisesRegex(bc.XrySpecError, "Quantifiers in `forbid` expand to more than 4000000 terms"):
             parse(bmc("set w : 0..315\nforbid count(k in w: w[k]) >= 314\n"))
 
-    def test_clause_estimate_counts_the_expansion(self):
-        # One count == 5 of 12 cells: 2 * C(12, 5..6) terms. The bodies alone exceed a lowered limit.
-        text = bmc("set s : 0..11\naction t: count(k in s: s[k]) == 5 => count(k in s: next.s[k]) == 6\nforbid false\n")
-        # The paired Rust test checks rejection at 5,000 and pins the full estimate.
-        spec = parse(text)
-        _, _, clauses, _ = bc._build_base_system(1, spec, include_init=False)
-        _, _, per_state, _ = bc._build_base_system(0, spec, include_init=False)
-        actual = len(clauses) - len(per_state)
-        self.assertGreater(actual, 5_000)
-        self.assertGreaterEqual(24_031, actual)
-
 
 class ReviewFindingsTest(unittest.TestCase):
     """Codex review of 879f115: nested expansion size, quantifier depth, fairness over a quantifier."""

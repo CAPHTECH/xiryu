@@ -1,6 +1,6 @@
 """Explicit-state enumeration of the PRODUCT's expanded Spec (design 7.2 item 1).
 
-The product (xiryu-forge/bmc_compiler.py) expands maps into plain variables. This module does
+The Rust parser (xiryu-forge-rs/src/xry_parser.rs) expands maps into plain variables. This module does
 not read that expansion code: it takes the already built Spec object of `parse_spec(text)` and
 evaluates its AST nodes generically, by class name and dataclass fields only:
 

@@ -494,7 +494,7 @@ CI で [tests/test_tcb_budget.py](tests/test_tcb_budget.py) を実行し、カ�
 
 ### エンコーダの信頼境界と差分テスト（Differential Testing）
 
-`xiryu-kernel` が保証するのは「渡された CNF が UNSAT である」ことまでであり、信頼しないコンパイラが `.xry` を正しく翻訳したかは保証しません。正となるエンコーダは Rust フォージ（`xiryu-forge-rs/`。ネイティブバイナリが実行し、`xiryu.py` も `xiryu-forge` ワーカーとして使う）です。`xiryu.py` も Rust ワーカーで `.xry` を解析します。`tests/differential/calibrate.py` は Rust パーサと Python の CNF エンコーダの一時コピーに故障を注入します。実行には Cargo が必要です。エンコーダの正しさを独立した明示状態オラクル（`tests/differential/reference.py`、Tarjan/Emerson-Lei 公平 SCC 検査付き）と突き合わせて検証できます（通常の比較では Rust フォージで構文解析・符号化・求解を行います）。
+`xiryu-kernel` が保証するのは「渡された CNF が UNSAT である」ことまでであり、信頼しないコンパイラが `.xry` を正しく翻訳したかは保証しません。正となるエンコーダは Rust フォージ（`xiryu-forge-rs/`。ネイティブバイナリが実行し、`xiryu.py` も `xiryu-forge` ワーカーとして使う）です。`xiryu.py` も Rust ワーカーで `.xry` を解析します。`tests/differential/calibrate.py` は Rust のパーサ・CNF エンコーダ・検証処理の一時コピーに故障を注入します。実行には Cargo が必要です。エンコーダの正しさを独立した明示状態オラクル（`tests/differential/reference.py`、Tarjan/Emerson-Lei 公平 SCC 検査付き）と突き合わせて検証できます（通常の比較では Rust フォージで構文解析・符号化・求解を行います）。
 
 ```bash
 # 単一の .xry 仕様を明示状態オラクルと差分検証（CaDiCaL が必要）

@@ -2,7 +2,7 @@
 """Big differential run: random specs, pipeline vs reference.
 
   python3 tests/differential/run_diff.py --count 2000 --seed 1
-  python3 tests/differential/run_diff.py --compiler /path/to/faulty_bmc_compiler.py --count 300
+  python3 tests/differential/run_diff.py --compiler /path/to/modified/xiryu-forge --count 300
   python3 tests/differential/run_diff.py --maps --count 500      # finite maps / sets (issue #119)
 
 Exit code 0 iff no MISMATCH-* category occurred. CaDiCaL is selected like the product:
@@ -52,7 +52,7 @@ def main(argv=None) -> int:
     ap.add_argument("--count", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--workers", type=int, default=min(16, mp.cpu_count()))
-    ap.add_argument("--compiler", default=None, help="alternative bmc_compiler.py (calibration)")
+    ap.add_argument("--compiler", default=None, help="alternative xiryu-forge worker (calibration)")
     ap.add_argument("--no-probes", action="store_true")
     ap.add_argument("--maps", action="store_true", help="generate specs with maps / sets (issue #119)")
     ap.add_argument("--mode", choices=gen.MODES, default=None, help="generate only this mode")
@@ -92,7 +92,7 @@ def main(argv=None) -> int:
                 examples[cat].append((meta, why, text))
     elapsed = time.time() - t0
 
-    print(f"seed={args.seed} count={args.count} compiler={args.compiler or 'xiryu-forge/bmc_compiler.py'} "
+    print(f"seed={args.seed} count={args.count} compiler={args.compiler or 'default xiryu-forge'} "
           f"runtime={elapsed:.1f}s")
     for mode in sorted(by_mode):
         n = sum(by_mode[mode].values())
