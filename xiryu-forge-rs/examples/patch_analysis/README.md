@@ -1,5 +1,8 @@
 # Patch impact experiments (#173, #174, #175, #176, #177)
 
+See [results for #178](results.md) for measurements, failure cases and limits
+of all five experiments.
+
 Run from a checkout with CaDiCaL on PATH or set XIRYU_CADICAL. The tests use
 the Rust parser and exhaustive enumeration. The example also runs the native
 BMC verifier with the kernel and a single solver thread.
