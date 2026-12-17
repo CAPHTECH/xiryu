@@ -13,7 +13,8 @@ use xiryu_decl_ir::ast::{DeclarativeSchema, DeclarativeSpec, SourceLine, VarKind
 use xiryu_decl_ir::expr::{resolve_includes, strip_optional_when};
 use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
 use xiryu_decl_ir::schema::{
-    split_balanced_call, BAG_CLAUSE_KEYWORDS, CLAUSE_KEYWORDS, QUEUE_CLAUSE_KEYWORDS,
+    split_balanced_call, BAG_CLAUSE_KEYWORDS, CLAUSE_KEYWORDS, MAP_CLAUSE_KEYWORDS,
+    QUEUE_CLAUSE_KEYWORDS,
 };
 use xiryu_decl_ir::DeclErrorKind;
 use xiryu_decl_semantics::build_semantics;
@@ -553,6 +554,11 @@ fn generate_decl_mutants(
             allowed_kws.insert(k);
         }
     }
+    if schema.features.maps {
+        for &k in MAP_CLAUSE_KEYWORDS {
+            allowed_kws.insert(k);
+        }
+    }
     let apply_kw = schema
         .keywords
         .get("apply")
@@ -596,11 +602,9 @@ fn generate_decl_mutants(
         let (head, rest) = split_head_rest(stripped);
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
 
-        if canon == Some("pool") {
-            if let Some((_, after_brace)) = rest.split_once('{') {
-                if !after_brace.contains('}') {
-                    in_pool_block = true;
-                }
+        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+            if rest.matches('{').count() > rest.matches('}').count() {
+                in_pool_block = true;
             }
             continue;
         }
@@ -909,11 +913,9 @@ fn extract_declarative_properties(
 
         let (head, rest) = split_head_rest(stripped);
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
-        if canon == Some("pool") {
-            if let Some((_, after_brace)) = rest.split_once('{') {
-                if !after_brace.contains('}') {
-                    in_pool = true;
-                }
+        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+            if rest.matches('{').count() > rest.matches('}').count() {
+                in_pool = true;
             }
             continue;
         }
@@ -1393,11 +1395,9 @@ fn generate_decl_liveness_support_mutants(
 
         let (head, rest) = split_head_rest(stripped);
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
-        if canon == Some("pool") {
-            if let Some((_, after_brace)) = rest.split_once('{') {
-                if !after_brace.contains('}') {
-                    in_pool = true;
-                }
+        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+            if rest.matches('{').count() > rest.matches('}').count() {
+                in_pool = true;
             }
             continue;
         }

@@ -52,6 +52,7 @@ pub(super) fn schema(s: &DeclarativeSchema) -> Json {
                 ("pools".into(), Json::Bool(s.features.pools)),
                 ("queues".into(), Json::Bool(s.features.queues)),
                 ("bags".into(), Json::Bool(s.features.bags)),
+                ("maps".into(), Json::Bool(s.features.maps)),
             ]),
         ),
         ("keywords".into(), map(s.keywords.iter())),
@@ -95,6 +96,13 @@ pub(super) fn spec(s: &DeclarativeSpec) -> Json {
                 (
                     "is_container_internal".into(),
                     Json::Bool(d.is_container_internal),
+                ),
+                (
+                    "display_name".into(),
+                    match &d.display_name {
+                        Some(dn) => Json::Str(dn.clone()),
+                        None => Json::Null,
+                    },
                 ),
             ])
         })

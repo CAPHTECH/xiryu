@@ -113,6 +113,10 @@ _DSL_ANNOTATABLE: dict[str, str] = {
     "pool": "container",
     "queue": "container",
     "bag": "container",
+    "map": "container",
+    "set": "container",
+    "rel": "container",
+    "struct": "container",
     "init": "init",
     "assume": "assume",
     "rule": "assume",
@@ -921,8 +925,8 @@ def read_dsl_annotations(
                     macro_prop_list.append((prop_group, entry))
                 continue
 
-            if canon == "pool":
-                if "}" not in code:
+            if canon in ("pool", "struct", "map", "type"):
+                if code.count("{") > code.count("}"):
                     in_pool_block = True
 
             if canon not in _DSL_ANNOTATABLE:
@@ -966,6 +970,14 @@ def read_dsl_annotations(
                 target_name = rest.split(":", 1)[0].strip()
             elif canon == "pool":
                 target_name = rest.split("{", 1)[0].split()[0]
+                forbidden_ids.add(target_name)
+                var_names = (target_name,)
+            elif canon == "struct":
+                target_name = rest.split("{", 1)[0].split(":", 1)[0].split()[0]
+                forbidden_ids.add(target_name)
+                var_names = (target_name,)
+            elif canon in ("map", "rel", "set"):
+                target_name = rest.split(":", 1)[0].split()[0]
                 forbidden_ids.add(target_name)
                 var_names = (target_name,)
             elif canon in ("queue", "bag"):

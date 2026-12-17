@@ -27,6 +27,7 @@ class VarDecl:
     xry_values: tuple = ()  # corresponding xry value names (or ints)
     is_internal: bool = False
     is_container_internal: bool = False
+    display_name: str | None = None
 
 
 @dataclass(frozen=True)

@@ -5,6 +5,9 @@ use xiryu_decl_ir::{BoolExpr, DeclarativeSchema, DeclarativeSpec, VarDecl};
 use xiryu_decl_xry::{expr_to_xry, int_to_xry};
 
 pub(super) fn display_name(v: &VarDecl) -> String {
+    if let Some(ref dn) = v.display_name {
+        return dn.clone();
+    }
     if v.is_internal {
         // Length prefix disambiguates underscores inside container names.
         if let Some((kind, len, rest)) = v
@@ -70,10 +73,13 @@ pub(super) fn to_xry_expr(
         pools: &decl.pools,
         queues: &decl.queues,
         bags: &decl.bags,
+        maps: &decl.maps,
+        structs: &decl.structs,
         expr_macros: &schema.expr_macros,
         pools_enabled: schema.features.pools,
         queues_enabled: schema.features.queues,
         bags_enabled: schema.features.bags,
+        maps_enabled: schema.features.maps,
         expr_macro_overrides: &HashMap::new(),
     };
     if integer {
@@ -86,6 +92,8 @@ pub(super) fn to_xry_expr(
         .chain(decl.pools.keys())
         .chain(decl.queues.keys())
         .chain(decl.bags.keys())
+        .chain(decl.maps.keys())
+        .chain(decl.structs.keys())
         .cloned()
         .collect();
     let expr = parse_expr(
