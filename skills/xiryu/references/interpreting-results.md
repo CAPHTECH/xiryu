@@ -107,7 +107,7 @@ Nothing was checked against the property. Two causes, distinguished by the Detai
 
 `meta` first runs `check`; if that is not VERIFIED it prints `FAIL: Base spec must be VERIFIED` and exits 1.
 Then it weakens the spec one line at a time (after stripping trailing `#` comments) and reruns: every line that starts with `rule `, `assume `, `trans `, `fair `,
-`weak_fair ` or `strong_fair ` is deleted, and every `action` has its guard replaced by `true`
+`weak_fair ` or `strong_fair ` is deleted, and each `action` guard other than the literal `true` is replaced by `true`
 (shown as `'<file>:<n>: <line>  [guard -> true]'`). Each mutant allows at least the runs of the original.
 - `PASS (caught): '<file>:<n>: <line>'` — the mutant gives VIOLATION: the line is needed for the property.
 - `WARN (redundant or weak check -> VERIFIED): '<file>:<n>: <line>'` — the property still holds without it. Possible reasons:
@@ -116,7 +116,7 @@ Then it weakens the spec one line at a time (after stripping trailing `#` commen
 - `UNDECIDED (mutant -> <STATUS>; not counted as caught): '<file>:<n>: <line>'` — the mutant was INCONCLUSIVE, VACUOUS,
   REJECTED or a SPEC ERROR, so the deletion was not shown to matter. In induction mode a larger `steps` can let the
   base case find the mutant's violation (then it becomes PASS).
-For default `.xry` weakening, exit 0 only if at least one mutant was generated and every mutant was PASS. A spec with no mutable line prints
+For default `.xry` weakening, exit 0 only if at least one mutant was generated and every mutant was PASS. A spec with only literal `true` guards and no other weakening target prints
 `FAIL: no mutants generated` and exits 1. `init`, `enum`/`int` constraints, action effects and the properties
 (`forbid`, `invariant`, `eventually`, `always_eventually`) are left unchanged by weakening.
 

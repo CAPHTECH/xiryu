@@ -16,7 +16,7 @@ workflow**). Nothing runs on a schedule.
 | `changes` | Classify TCB paths and check skill updates against the PR diff. PR Light requires this job on pull requests. |
 | `verify-tcb` | Only when the PR touches `xiryu-kernel/` (`xiryu-kernel` and `xiryu-tt`), `xiryu-proof/` or `.github/workflows/`, or when the path filter failed (fail-safe): the `xiryu-tt` vs Lean model differential test `python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000 --extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs` ([`xiryu-proof/TT_MODEL_GAP.md`](../xiryu-proof/TT_MODEL_GAP.md) section 3). |
 
-Pull requests touching implementation or example paths listed in
+Pull requests touching implementation, example, packaging or release paths listed in
 [`check_skill_update.py`](../tests/check_skill_update.py) must update `skills/xiryu/SKILL.md`.
 For internal changes, give a specific reason on a line beginning with `Skill unchanged:`
 in the PR description. Edits retrigger CI. Reviewers check the rationale, relevant

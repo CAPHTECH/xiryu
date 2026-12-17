@@ -499,7 +499,9 @@ class SkillCompletionTest(unittest.TestCase):
 
         template = (REPO / ".github/pull_request_template.md").read_text(encoding="utf-8")
         for path in ("xiryu-forge-rs/examples/patch_analysis/main.rs", "xiryu-forge-rs/src/compose.rs",
-                     "domains/a/model.py", "xiryu-forge/guard.py", "action.yml"):
+                     "domains/a/model.py", "xiryu-forge/guard.py", "action.yml",
+                     "install.sh", "install.ps1", "packaging/package_release.py", "packaging/build_cadical.sh",
+                     "packaging/aqua/registry.yaml", ".github/workflows/release.yml"):
             with self.subTest(path=path):
                 for body in ("", template, "Skill unchanged:    "):
                     with self.assertRaises(ValueError):
@@ -507,6 +509,28 @@ class SkillCompletionTest(unittest.TestCase):
                 check([path, "skills/xiryu/SKILL.md"], "")
                 check([path], "Refactor\nSkill unchanged: same public API, outputs and limits.")
         check(["tests/test_example.py", "docs/ci.en.md"], "")
+
+    def test_patch_results_cannot_silently_disappear(self):
+        from check_patch_skill import documented_results
+
+        guide = (SKILL.parent / "references/patch-analysis.md").read_text(encoding="utf-8")
+        documented_results(guide)
+        row = next(line for line in guide.splitlines() if line.startswith("| `Restore fair:"))
+        for replacement in ("", row.replace("`Restore fair: Satisfied`", "Restore fair: Violated"),
+                            row.replace("Satisfied", "Violated"), row + "\n" + row):
+            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                documented_results(guide.replace(row, replacement))
+
+    @requires_cadical
+    @requires_kernel
+    def test_literal_true_guard_has_no_weakening(self):
+        with tempfile.TemporaryDirectory() as td:
+            spec = Path(td) / "stay.xry"
+            spec.write_text("mode bmc\nsteps 1\nvar x\ninit not x\naction stay: true => (next.x <-> x)\nforbid x\n",
+                            encoding="utf-8")
+            result = run_xiryu("meta", str(spec))
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("no mutants generated", result.stdout)
 
     @requires_cadical
     @requires_kernel

@@ -6,9 +6,9 @@ from pathlib import Path
 
 SURFACES = (
     "xiryu-forge-rs/src/", "xiryu-forge-rs/crates/", "xiryu-forge-rs/examples/",
-    "xiryu-forge/", "xiryu-kernel/src/", "domains/", "examples/", "action/",
+    "xiryu-forge/", "xiryu-kernel/src/", "domains/", "examples/", "action/", "packaging/",
 )
-ENTRYPOINTS = {"install.sh", "install.ps1", "action.yml"}
+ENTRYPOINTS = {"install.sh", "install.ps1", "action.yml", ".github/workflows/release.yml"}
 SKILL = "skills/xiryu/SKILL.md"
 
 
