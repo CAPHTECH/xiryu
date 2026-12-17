@@ -252,7 +252,11 @@ pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
             return tools::unknown_domain_err(domain).print_and_exit();
         }
     }
-    let (code, stdout, stderr) = render(audit(options));
+    let res = audit(options);
+    if crate::solver::is_interrupted() {
+        return ExitCode::from(130);
+    }
+    let (code, stdout, stderr) = render(res);
     print!("{stdout}");
     eprint!("{stderr}");
     ExitCode::from(code)

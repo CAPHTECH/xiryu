@@ -289,6 +289,9 @@ fn run_config(a: &Args, p: &Pack) -> Result<(usize, String, Json), String> {
         return Err(format!("no input matched the pack's include globs{extra}; check the targets, --include/--exclude, or pick another pack"));
     }
     let findings = evaluate::run(a, p, &checks, &mut d, &mut waivers, &cwd);
+    if crate::solver::is_interrupted() {
+        return Err(String::new());
+    }
     let (code, human, doc) = report::render(a, p, &checks, &d, &findings, &waivers);
     if !waivers.is_empty() && (a.strict || !a.audit.is_empty()) {
         report::audit(a, p, &findings, &waivers)?
@@ -318,6 +321,9 @@ fn write_report(path: &str, doc: &Json) -> Result<(), String> {
 }
 
 fn fail(a: &Args, msg: String) -> ExitCode {
+    if crate::solver::is_interrupted() {
+        return ExitCode::from(130);
+    }
     let msg = one_line(&msg);
     if !a.sarif.is_empty() {
         let _ = sarif::write(a, None, &[], 2, Some(&msg), &[]);
@@ -377,8 +383,16 @@ pub(super) fn run(raw: &[String]) -> ExitCode {
     };
     let (code, human, doc) = match run_config(&a, &p) {
         Ok(r) => r,
-        Err(e) => return fail(&a, e),
+        Err(e) => {
+            if crate::solver::is_interrupted() {
+                return ExitCode::from(130);
+            }
+            return fail(&a, e);
+        }
     };
+    if crate::solver::is_interrupted() {
+        return ExitCode::from(130);
+    }
     if let Err(e) = write_report(&a.out, &doc) {
         return tools::CliErr::msg(e).print_and_exit();
     }
