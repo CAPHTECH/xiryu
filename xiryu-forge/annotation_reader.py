@@ -826,12 +826,12 @@ def read_dsl_annotations(
 
     def walk(cur_text: str, cur_dir: Path | None, cur_file: str | None) -> None:
         pending: list[tuple[int, str]] = []
-        in_pool_block = False
+        block_depth = 0
 
         for line_no, raw in enumerate(_split_file_lines(cur_text, cur_file), start=1):
             stripped = raw.lstrip()
             if stripped.startswith("#:"):
-                if in_pool_block:
+                if block_depth > 0:
                     raise AnnotationError(
                         cur_file,
                         line_no,
@@ -845,7 +845,7 @@ def read_dsl_annotations(
             if stripped.startswith("#"):
                 continue
             if not stripped:
-                if not in_pool_block and pending:
+                if block_depth == 0 and pending:
                     raise AnnotationError(
                         cur_file,
                         pending[0][0],
@@ -856,9 +856,8 @@ def read_dsl_annotations(
             _check_trailing_annotation_in_code_line(raw, cur_file, line_no)
             code = _decl_strip_comment(raw).strip()
 
-            if in_pool_block:
-                if "}" in code:
-                    in_pool_block = False
+            if block_depth > 0:
+                block_depth = max(0, block_depth + code.count("{") - code.count("}"))
                 continue
 
             parts = code.split(None, 1)
@@ -926,8 +925,10 @@ def read_dsl_annotations(
                 continue
 
             if canon in ("pool", "struct", "map", "type"):
-                if code.count("{") > code.count("}"):
-                    in_pool_block = True
+                opens = code.count("{")
+                closes = code.count("}")
+                if opens > closes:
+                    block_depth = opens - closes
 
             if canon not in _DSL_ANNOTATABLE:
                 if pending:

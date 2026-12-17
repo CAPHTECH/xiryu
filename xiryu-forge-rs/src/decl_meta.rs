@@ -577,7 +577,7 @@ fn generate_decl_mutants(
         allowed_kws.insert(hk.as_str());
     }
 
-    let mut in_pool_block = false;
+    let mut block_depth: isize = 0;
     let mut pending_allow_mode: Option<AllowMode> = None;
 
     for (idx, sl) in resolved_lines.iter().enumerate() {
@@ -587,11 +587,11 @@ fn generate_decl_mutants(
             None => (raw.as_str(), ""),
         };
         let stripped = code_part.trim();
-        if in_pool_block {
+        if block_depth > 0 {
             pending_allow_mode = None;
-            if stripped.contains('}') {
-                in_pool_block = false;
-            }
+            let opens = stripped.matches('{').count() as isize;
+            let closes = stripped.matches('}').count() as isize;
+            block_depth = (block_depth + opens - closes).max(0);
             continue;
         }
         if stripped.is_empty() && comment_part.is_empty() {
@@ -611,8 +611,10 @@ fn generate_decl_mutants(
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
 
         if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
-            if rest.matches('{').count() > rest.matches('}').count() {
-                in_pool_block = true;
+            let opens = rest.matches('{').count() as isize;
+            let closes = rest.matches('}').count() as isize;
+            if opens > closes {
+                block_depth = opens - closes;
             }
             continue;
         }
@@ -898,7 +900,7 @@ fn extract_declarative_properties(
     let mut raw_ae: Vec<(usize, String, String, bool)> = Vec::new();
     let mut macro_props: Vec<(&str, usize, String, String, bool)> = Vec::new();
 
-    let mut in_pool = false;
+    let mut block_depth: isize = 0;
     let mut pending_stronger = false;
 
     for (idx, sl) in resolved_lines.iter().enumerate() {
@@ -908,11 +910,11 @@ fn extract_declarative_properties(
             None => (raw.as_str(), ""),
         };
         let stripped = code_part.trim();
-        if in_pool {
+        if block_depth > 0 {
             pending_stronger = false;
-            if stripped.contains('}') {
-                in_pool = false;
-            }
+            let opens = stripped.matches('{').count() as isize;
+            let closes = stripped.matches('}').count() as isize;
+            block_depth = (block_depth + opens - closes).max(0);
             continue;
         }
         if stripped.is_empty() && comment_part.is_empty() {
@@ -929,8 +931,10 @@ fn extract_declarative_properties(
         let (head, rest) = split_head_rest(stripped);
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
         if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
-            if rest.matches('{').count() > rest.matches('}').count() {
-                in_pool = true;
+            let opens = rest.matches('{').count() as isize;
+            let closes = rest.matches('}').count() as isize;
+            if opens > closes {
+                block_depth = opens - closes;
             }
             continue;
         }
@@ -1380,7 +1384,7 @@ fn generate_decl_liveness_support_mutants(
         .unwrap_or("apply");
     allowed_kws.insert(apply_kw);
 
-    let mut in_pool = false;
+    let mut block_depth: isize = 0;
     let mut pending_allow: Option<AllowMode> = None;
 
     for (idx, sl) in resolved_lines.iter().enumerate() {
@@ -1390,11 +1394,11 @@ fn generate_decl_liveness_support_mutants(
             None => (raw.as_str(), ""),
         };
         let stripped = code_part.trim();
-        if in_pool {
+        if block_depth > 0 {
             pending_allow = None;
-            if stripped.contains('}') {
-                in_pool = false;
-            }
+            let opens = stripped.matches('{').count() as isize;
+            let closes = stripped.matches('}').count() as isize;
+            block_depth = (block_depth + opens - closes).max(0);
             continue;
         }
         if stripped.is_empty() && comment_part.is_empty() {
@@ -1412,8 +1416,10 @@ fn generate_decl_liveness_support_mutants(
         let (head, rest) = split_head_rest(stripped);
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
         if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
-            if rest.matches('{').count() > rest.matches('}').count() {
-                in_pool = true;
+            let opens = rest.matches('{').count() as isize;
+            let closes = rest.matches('}').count() as isize;
+            if opens > closes {
+                block_depth = opens - closes;
             }
             continue;
         }

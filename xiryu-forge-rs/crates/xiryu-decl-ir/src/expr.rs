@@ -15,6 +15,17 @@ use crate::schema::{
 };
 
 pub const COUNT_AT_LEAST_MAX_TERMS: usize = 50_000;
+const MAX_QUANT_DEPTH: usize = 16;
+const MAX_QUANT_PRODUCT: usize = 4096;
+const MAX_QUANT_EXPANSION: u64 = 65_536;
+
+fn parse_signed_i64(digits: &str, neg: bool) -> Option<i64> {
+    if neg {
+        format!("-{digits}").parse::<i64>().ok()
+    } else {
+        digits.parse::<i64>().ok()
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ExprErr {
@@ -350,14 +361,14 @@ fn comb_u128(n: usize, k: usize) -> Option<usize> {
     usize::try_from(res).ok()
 }
 
-fn at_least_bool(bs: &[BoolExpr], m: i64, ln: Option<usize>, file: Option<&str>) -> Result<BoolExpr, DeclError> {
+fn at_least_bool(bs: &[BoolExpr], m: i128, ln: Option<usize>, file: Option<&str>) -> Result<BoolExpr, DeclError> {
     if m <= 0 {
         return Ok(BoolExpr::Const(true));
     }
-    let mu = m as usize;
-    if mu > bs.len() {
+    if m > bs.len() as i128 {
         return Ok(BoolExpr::Const(false));
     }
+    let mu = m as usize;
     if mu == 1 {
         return Ok(if bs.len() == 1 {
             bs[0].clone()
@@ -415,19 +426,29 @@ pub fn desugar_count(
     ln: Option<usize>,
     file: Option<&str>,
 ) -> Result<BoolExpr, DeclError> {
+    desugar_count_i128(conds, op, target as i128, ln, file)
+}
+
+fn desugar_count_i128(
+    conds: &[BoolExpr],
+    op: &str,
+    target: i128,
+    ln: Option<usize>,
+    file: Option<&str>,
+) -> Result<BoolExpr, DeclError> {
     let true_cnt = conds
         .iter()
         .filter(|c| matches!(c, BoolExpr::Const(true)))
-        .count() as i64;
+        .count() as i128;
     let rem: Vec<BoolExpr> = conds
         .iter()
         .filter(|c| !matches!(c, BoolExpr::Const(_)))
         .cloned()
         .collect();
     let k = target - true_cnt;
-    let n = rem.len() as i64;
+    let n = rem.len() as i128;
     if n == 0 {
-        return Ok(BoolExpr::Const(cmp_int_domain(op, 0, k as i128)));
+        return Ok(BoolExpr::Const(cmp_int_domain(op, 0, k)));
     }
     match op {
         ">=" => at_least_bool(&rem, k, ln, file),
@@ -448,7 +469,7 @@ pub fn desugar_count(
                 Ok(BoolExpr::Not(Box::new(at_least_bool(&rem, k + 1, ln, file)?)))
             }
         }
-        "<" => desugar_count(&rem, "<=", k - 1, ln, file),
+        "<" => desugar_count_i128(&rem, "<=", k - 1, ln, file),
         "==" => {
             if k < 0 || k > n {
                 Ok(BoolExpr::Const(false))
@@ -476,7 +497,7 @@ pub fn desugar_count(
             if k < 0 || k > n {
                 Ok(BoolExpr::Const(true))
             } else {
-                Ok(BoolExpr::Not(Box::new(desugar_count(&rem, "==", k, ln, file)?)))
+                Ok(BoolExpr::Not(Box::new(desugar_count_i128(&rem, "==", k, ln, file)?)))
             }
         }
         _ => unreachable!("unknown op {op}"),
@@ -1314,6 +1335,7 @@ pub fn parse_expr(
     fresh_bv_counter: &mut usize,
     all_existing_syms: &HashSet<String>,
 ) -> Result<ExprResult, ExprErr> {
+    let mut quant_expansion: u64 = 0;
     parse_expr_inner(
         raw,
         ln,
@@ -1327,6 +1349,9 @@ pub fn parse_expr(
         fresh_bv_counter,
         all_existing_syms,
         0,
+        0,
+        1,
+        &mut quant_expansion,
     )
 }
 
@@ -1359,6 +1384,9 @@ fn parse_expr_inner(
     fresh_bv_counter: &mut usize,
     all_existing_syms: &HashSet<String>,
     depth_base: usize,
+    quant_depth: usize,
+    quant_product: usize,
+    quant_expansion: &mut u64,
 ) -> Result<ExprResult, ExprErr> {
     let toks = tokenize_expr(raw, ln, file)?;
     let nesting = check_nesting(&toks, depth_base, ln, file)?;
@@ -1374,6 +1402,9 @@ fn parse_expr_inner(
         pos: 0,
         depth: 0,
         nesting,
+        quant_depth,
+        quant_product,
+        quant_expansion,
         ln,
         file,
         where_ctx,
@@ -1401,12 +1432,16 @@ fn parse_expr_inner(
 pub fn parse_state_integer(raw: &str, env: &ParseExprEnv<'_>) -> Result<IntExpr, ExprErr> {
     let toks = tokenize_expr(raw, None, None)?;
     let nesting = check_nesting(&toks, 0, None, None)?;
+    let mut quant_expansion: u64 = 0;
     let mut p = ParserState {
         raw,
         toks,
         pos: 0,
         depth: 0,
         nesting,
+        quant_depth: 0,
+        quant_product: 1,
+        quant_expansion: &mut quant_expansion,
         ln: None,
         file: None,
         where_ctx: "state expression",
@@ -1451,6 +1486,9 @@ struct ParserState<'a, 'b> {
     depth: usize,
     /// Nesting depth of these tokens plus that of the expressions calling this macro body.
     nesting: usize,
+    quant_depth: usize,
+    quant_product: usize,
+    quant_expansion: &'b mut u64,
     ln: Option<usize>,
     file: Option<&'a str>,
     where_ctx: &'a str,
@@ -1817,7 +1855,11 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         )));
                     }
                 }
-            } else if self.peek(0).map_or(false, |t| t.kind == TokKind::Op && matches!(t.text.as_str(), "==" | "!=")) {
+            } else if (!had_parens || self.peek(0).map_or(false, |t| t.kind == TokKind::RParen))
+                && self
+                    .peek(usize::from(had_parens))
+                    .map_or(false, |t| t.kind == TokKind::Op && matches!(t.text.as_str(), "==" | "!="))
+            {
                 TargetRef::MapWhole(base)
             } else if m.is_set {
                 return Err(self.err(format!(
@@ -2000,8 +2042,9 @@ impl<'a, 'b> ParserState<'a, 'b> {
         };
         if tok.kind == TokKind::Int {
             self.pop();
-            let iv_raw: i64 = tok.text.parse().map_err(|_| self.err(format!("integer overflow in {ctx}")))?;
-            return Ok(MapKey::Int(if neg { -iv_raw } else { iv_raw }));
+            let iv = parse_signed_i64(&tok.text, neg)
+                .ok_or_else(|| self.err(format!("integer overflow in {ctx}")))?;
+            return Ok(MapKey::Int(iv));
         }
         if !neg && tok.kind == TokKind::Ident {
             self.pop();
@@ -2125,6 +2168,34 @@ impl<'a, 'b> ParserState<'a, 'b> {
         }
         self.pop();
 
+        if self.quant_depth >= MAX_QUANT_DEPTH {
+            return Err(DeclError::limit(format!(
+                "quantifiers are nested more than {MAX_QUANT_DEPTH} deep (at `{kind_kw}({vname} in {dom_name}: ...)`)"
+            ))
+            .into());
+        }
+        let next_product = self.quant_product.saturating_mul(keys.len());
+        if next_product > MAX_QUANT_PRODUCT {
+            return Err(DeclError::limit(format!(
+                "nested quantifiers range over more than {MAX_QUANT_PRODUCT} key combinations (at `{kind_kw}({vname} in {dom_name}: ...)`)"
+            ))
+            .into());
+        }
+        let next_exp = self.quant_expansion.saturating_add(keys.len() as u64);
+        if next_exp > MAX_QUANT_EXPANSION {
+            return Err(DeclError::limit(format!(
+                "quantifiers in `{}` expand to more than {MAX_QUANT_EXPANSION} terms (at `{kind_kw}({vname} in {dom_name}: ...)`)",
+                self.where_ctx
+            ))
+            .into());
+        }
+        *self.quant_expansion = next_exp;
+
+        let prev_qdepth = self.quant_depth;
+        let prev_qprod = self.quant_product;
+        self.quant_depth += 1;
+        self.quant_product = next_product;
+
         let body_start = self.pos;
         let mut results = Vec::with_capacity(keys.len());
         let mut body_end = None;
@@ -2142,6 +2213,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
             let res = self.parse_iff();
             if res.is_err() {
                 self.bound_vars.remove(&vname);
+                self.quant_depth = prev_qdepth;
+                self.quant_product = prev_qprod;
                 return Err(res.unwrap_err());
             }
             if body_end.is_none() {
@@ -2150,6 +2223,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
             results.push(res.unwrap());
         }
         self.bound_vars.remove(&vname);
+        self.quant_depth = prev_qdepth;
+        self.quant_product = prev_qprod;
         self.pos = body_end.unwrap();
         if self.peek(0).map_or(true, |t| t.kind != TokKind::RParen) {
             return Err(self.err(format!("missing ')' closing `{kind_kw}({vname} in {dom_name}: ...)`")));
@@ -2174,8 +2249,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
             return Err(self.err(format!("expected integer constant {ctx}, got {:?}", nt.text)));
         }
         self.pop();
-        let v: i64 = nt.text.parse().map_err(|_| self.err("integer overflow"))?;
-        Ok(if neg { -v } else { v })
+        parse_signed_i64(&nt.text, neg).ok_or_else(|| self.err("integer overflow"))
     }
 
     fn try_parse_int_const_before_count(&mut self) -> Result<Option<BoolExpr>, ExprErr> {
@@ -2199,8 +2273,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
             self.pos = saved;
             return Ok(None);
         }
-        let iv: i64 = t.text.parse().map_err(|_| self.err("integer overflow"))?;
-        let val = if neg { -iv } else { iv };
+        let val = parse_signed_i64(&t.text, neg).ok_or_else(|| self.err("integer overflow"))?;
         self.pop();
         let op_ok = self.peek(0).map_or(false, |o| {
             o.kind == TokKind::Op && matches!(o.text.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=")
@@ -2225,8 +2298,9 @@ impl<'a, 'b> ParserState<'a, 'b> {
                 let lo = *vals.first().unwrap();
                 let hi = *vals.last().unwrap();
                 if cval < lo || cval > hi {
+                    let dname = self.env.decls[idx].display_name.as_deref().unwrap_or(name);
                     return Err(ExprErr::range(format!(
-                        "{}{}: integer literal {cval} is outside `{name}` bounds {lo}..{hi}",
+                        "{}{}: integer literal {cval} is outside `{dname}` bounds {lo}..{hi}",
                         self.format_loc_prefix(),
                         self.where_ctx
                     )));
@@ -2846,6 +2920,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
                 let allow_actor = self.allow_actor;
                 let macro_stack = self.macro_stack.clone();
                 let bvars_snap = self.bound_vars.clone();
+                let qdepth = self.quant_depth;
+                let qprod = self.quant_product;
                 let subs = validate_macro_args(
                     &mname,
                     &macro_def.params,
@@ -2868,6 +2944,9 @@ impl<'a, 'b> ParserState<'a, 'b> {
                             self.fresh_bv_counter,
                             &self.existing_idents,
                             0,
+                            qdepth,
+                            qprod,
+                            self.quant_expansion,
                         )
                         .map(|_| ())
                     },
@@ -2940,6 +3019,9 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     self.fresh_bv_counter,
                     &self.existing_idents,
                     self.nesting,
+                    self.quant_depth,
+                    self.quant_product,
+                    self.quant_expansion,
                 )?;
                 self.modified_xry.extend(sub_res.modified_xry);
                 self.next_containers.extend(sub_res.next_containers);
@@ -3247,6 +3329,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                 TargetRef::Decl(didx) => {
                     let decl = &self.env.decls[didx];
                     let vname = &decl.domain_name;
+                    let vdisp = decl.display_name.as_deref().unwrap_or(vname);
                     match decl.kind {
                         VarKind::Flag | VarKind::Var => {
                             if is_next {
@@ -3254,7 +3337,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                             }
                             if let Some(nt) = self.peek(0) {
                                 if nt.kind == TokKind::Op && matches!(nt.text.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
-                                    return Err(self.err(format!("boolean `{vname}` cannot be compared with `{}`", nt.text)));
+                                    return Err(self.err(format!("boolean `{vdisp}` cannot be compared with `{}`", nt.text)));
                                 }
                             }
                             return Ok(BoolExpr::BoolRef {
@@ -3265,10 +3348,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         }
                         VarKind::State | VarKind::Enum => {
                             let Some(op_tok) = self.peek(0).cloned() else {
-                                return Err(self.err(format!("`{vname}` requires `== <value>` or `!= <value>`")));
+                                return Err(self.err(format!("`{vdisp}` requires `== <value>` or `!= <value>`")));
                             };
                             if op_tok.kind != TokKind::Op || !matches!(op_tok.text.as_str(), "==" | "!=") {
-                                return Err(self.err(format!("`{vname}` requires `== <value>` or `!= <value>`")));
+                                return Err(self.err(format!("`{vdisp}` requires `== <value>` or `!= <value>`")));
                             }
                             self.pop();
                             let pos = op_tok.text == "==";
@@ -3342,10 +3425,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                 self.next_containers = rhs_saved_nc;
                             }
                             let Some(vt) = self.peek(0).cloned() else {
-                                return Err(self.err(format!("expected value after `{vname} {}`", op_tok.text)));
+                                return Err(self.err(format!("expected value after `{vdisp} {}`", op_tok.text)));
                             };
                             if vt.kind != TokKind::Ident && vt.kind != TokKind::Int {
-                                return Err(self.err(format!("expected value after `{vname} {}`", op_tok.text)));
+                                return Err(self.err(format!("expected value after `{vdisp} {}`", op_tok.text)));
                             }
                             let cands: Vec<&str> = match &decl.values {
                                 VarValues::Strings(vs) => vs.iter().map(String::as_str).collect(),
@@ -3524,6 +3607,14 @@ impl<'a, 'b> ParserState<'a, 'b> {
         };
         if t.kind == TokKind::Op && t.text == "-" {
             self.pop();
+            if let Some(nt) = self.peek(0).cloned() {
+                if nt.kind == TokKind::Int {
+                    self.pop();
+                    let v = parse_signed_i64(&nt.text, true)
+                        .ok_or_else(|| self.err("integer constant overflow"))?;
+                    return Ok(IntExpr::Const(v));
+                }
+            }
             let sub = self.parse_int_term()?;
             return match sub {
                 IntExpr::Const(v) => Ok(IntExpr::Const(
@@ -3561,16 +3652,16 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         is_next,
                     });
                 }
+                let vdisp = decl.display_name.as_deref().unwrap_or(&decl.domain_name);
                 let cands = self
                     .env
                     .decls
                     .iter()
-                    .filter(|d| matches!(d.kind, VarKind::Counter | VarKind::Int))
-                    .map(|d| d.domain_name.as_str());
+                    .filter(|d| !d.is_internal && matches!(d.kind, VarKind::Counter | VarKind::Int))
+                    .map(|d| d.display_name.as_deref().unwrap_or(d.domain_name.as_str()));
                 return Err(self.err(format!(
-                    "{:?} is not an integer/counter variable{}",
-                    decl.domain_name,
-                    did_you_mean(&decl.domain_name, cands)
+                    "{vdisp:?} is not an integer/counter variable{}",
+                    did_you_mean(vdisp, cands)
                 )));
             }
             return Err(self.err("container attribute is not an integer/counter variable"));
