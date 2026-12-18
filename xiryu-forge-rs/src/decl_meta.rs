@@ -23,7 +23,8 @@ use xiryu_decl_xry::emit_xry;
 use crate::cnf::{Mode, Spec};
 use crate::decl::{
     cross_check_explicit, explore_reachability_b, load_schema_from_payload, make_cli_solver_config,
-    sem_object_to_tv, verify_one_decl, CheckParams, DeclRunErr, DEFAULT_EXPLICIT_MAX_STATES,
+    sem_object_to_tv, verify_one_decl, CheckParams, DeclRunErr, ExplicitCheck,
+    DEFAULT_EXPLICIT_MAX_STATES,
 };
 use crate::json::Json;
 use crate::meta_common::{
@@ -1631,14 +1632,14 @@ fn verify_single_mutant(
 
     let mut hint = String::new();
     let raw_status: String = match (&*m_decl.mode, exp) {
-        ("ltl", Some((_, "VIOLATION", _))) if pipe_res.status == "VERIFIED" => {
+        ("ltl", ExplicitCheck::Completed { status: "VIOLATION", .. }) if pipe_res.status == "VERIFIED" => {
             hint = "bounded LTL verified within steps, but explicit search found violation beyond bound"
                 .to_string();
             "INCONCLUSIVE".to_string()
         }
         _ => {
             if pipe_res.status == "INCONCLUSIVE" && m_decl.mode == "induction" {
-                if let Some((_, "VIOLATION", Some(ed))) = exp {
+                if let ExplicitCheck::Completed { status: "VIOLATION", depth: Some(ed), .. } = exp {
                     hint = format!("explicit search saw violation at depth {ed}; try --depth {ed}");
                 }
             }

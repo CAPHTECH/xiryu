@@ -245,18 +245,35 @@ fn parse_xry_source(source: &check_json::Source<'_>) -> Result<Spec, CliErr> {
     parse_xry_resolved(&xry_lines).map_err(CliErr::spec)
 }
 
+#[cfg(test)]
 fn run_single_xry_check(
     source: &check_json::Source<'_>,
     auto_steps: Option<i64>,
 ) -> Result<(Spec, VerifyOutput), CliErr> {
-    let spec = parse_xry_source(source)?;
+    run_single_xry_check_staged(source, auto_steps).map_err(|(_, _, e)| e)
+}
+
+fn run_single_xry_check_staged(
+    source: &check_json::Source<'_>,
+    auto_steps: Option<i64>,
+) -> Result<(Spec, VerifyOutput), (crate::evidence::XryFailStage, Option<Spec>, CliErr)> {
+    use crate::evidence::XryFailStage;
+    let spec = parse_xry_source(source).map_err(|e| (XryFailStage::Parsing, None, e))?;
     if let Some(target_steps) = auto_steps {
         if target_steps < 0 {
-            return Err(CliErr::msg("--auto-steps must be a non-negative integer"));
+            return Err((
+                XryFailStage::PreSolver,
+                Some(spec),
+                CliErr::msg("--auto-steps must be a non-negative integer"),
+            ));
         }
         if !matches!(spec.mode, Mode::LtlComplete | Mode::Induction) {
-            return Err(CliErr::msg(
-                "--auto-steps is only supported for `mode induction` and `mode ltl_complete`",
+            return Err((
+                XryFailStage::PreSolver,
+                Some(spec),
+                CliErr::msg(
+                    "--auto-steps is only supported for `mode induction` and `mode ltl_complete`",
+                ),
             ));
         }
         let start = if matches!(spec.mode, Mode::LtlComplete) {
@@ -265,16 +282,21 @@ fn run_single_xry_check(
             spec.steps
         };
         if (target_steps as usize) < start {
-            return Err(CliErr::msg(format!(
-                "--auto-steps ({target_steps}) must be >= starting steps ({start})"
-            )));
+            return Err((
+                XryFailStage::PreSolver,
+                Some(spec),
+                CliErr::msg(format!(
+                    "--auto-steps ({target_steps}) must be >= starting steps ({start})"
+                )),
+            ));
         }
-        let cfg = check_solver()?;
+        let cfg = check_solver().map_err(|e| (XryFailStage::SolverSetup, Some(spec.clone()), e))?;
         let end = target_steps as usize;
         for cur in start..=end {
             let mut cur_spec = spec.clone();
             cur_spec.steps = cur;
-            let mut res = verify_spec(&cfg, &cur_spec).map_err(|e| CliErr::msg(e.message()))?;
+            let mut res = verify_spec(&cfg, &cur_spec)
+                .map_err(|e| (XryFailStage::Solver, Some(cur_spec.clone()), CliErr::msg(e.message())))?;
             if res.status == "VERIFIED" && matches!(spec.mode, Mode::Induction) {
                 res.detail = format!("{} at steps={cur} (--auto-steps)", res.detail);
             }
@@ -295,8 +317,9 @@ fn run_single_xry_check(
         unreachable!("loop range start..=end is non-empty");
     }
 
-    let cfg = check_solver()?;
-    let res = verify_spec(&cfg, &spec).map_err(|e| CliErr::msg(e.message()))?;
+    let cfg = check_solver().map_err(|e| (XryFailStage::SolverSetup, Some(spec.clone()), e))?;
+    let res = verify_spec(&cfg, &spec)
+        .map_err(|e| (XryFailStage::Solver, Some(spec.clone()), CliErr::msg(e.message())))?;
     Ok((spec, res))
 }
 
@@ -315,6 +338,7 @@ fn check_solver() -> Result<SolverConfig, CliErr> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_decl_specs(
     domain: &str,
     specs: &[PathBuf],
@@ -326,6 +350,7 @@ fn check_decl_specs(
     reference_memory: Option<i64>,
     require_reference: bool,
     full_trace: bool,
+    evidence: bool,
     mut output: check_json::Output,
     raw_args: &[String],
 ) -> ExitCode {
@@ -391,15 +416,51 @@ fn check_decl_specs(
         if multi && !output.stdout {
             println!("=== {safe_path} ===");
         }
-        let (spec_text, cfg) = match read_utf8_file(sp)
-            .and_then(|t| solver.as_ref().map(|cfg| (t, cfg)).map_err(Clone::clone))
-        {
-            Ok(pair) => pair,
+        let spec_text = match read_utf8_file(sp) {
+            Ok(t) => t,
             Err(e) => {
                 let msg = tools::one_line(&match e {
                     CliErr::Msg(m) | CliErr::Spec(m) => m,
                 });
-                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg);
+                let ev = evidence.then(|| {
+                    crate::evidence::decl_evidence(
+                        "failed",
+                        &crate::evidence::DeclTvEvidence::NotRun,
+                        false,
+                        None,
+                        None,
+                        None,
+                        false,
+                        false,
+                        &crate::evidence::ExplicitOutcome::NotRun,
+                    )
+                });
+                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
+                worst = worst.max(2);
+                summary.push((safe_path, "ERROR".to_string(), 2));
+                continue;
+            }
+        };
+        let cfg = match solver.as_ref() {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                let msg = tools::one_line(&match e {
+                    CliErr::Msg(m) | CliErr::Spec(m) => m,
+                });
+                let ev = evidence.then(|| {
+                    crate::evidence::decl_evidence(
+                        "not_run",
+                        &crate::evidence::DeclTvEvidence::NotRun,
+                        false,
+                        None,
+                        None,
+                        None,
+                        true,
+                        false,
+                        &crate::evidence::ExplicitOutcome::NotRun,
+                    )
+                });
+                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
                 worst = worst.max(2);
                 summary.push((safe_path, "ERROR".to_string(), 2));
                 continue;
@@ -437,6 +498,7 @@ fn check_decl_specs(
             ),
             ("reference_timeout_s".to_string(), timeout_j),
             ("include_xry".to_string(), Json::Bool(emit_xry.is_some())),
+            ("include_evidence".to_string(), Json::Bool(evidence)),
         ];
         if let Some(ref td) = templates_dir {
             pvec.push(("templates_dir".to_string(), Json::Str(td.clone())));
@@ -464,7 +526,22 @@ fn check_decl_specs(
                 "domain_mismatch" => "DOMAIN MISMATCH",
                 _ => "ERROR",
             };
-            report_domain_error(&mut output, multi, &safe_path, status_label, &line);
+            let ev = evidence.then(|| {
+                resp.get("evidence").cloned().unwrap_or_else(|| {
+                    crate::evidence::decl_evidence(
+                        "not_run",
+                        &crate::evidence::DeclTvEvidence::NotRun,
+                        false,
+                        None,
+                        None,
+                        None,
+                        true,
+                        false,
+                        &crate::evidence::ExplicitOutcome::NotRun,
+                    )
+                })
+            });
+            report_domain_error(&mut output, multi, &safe_path, status_label, &line, ev);
             worst = worst.max(2);
             summary.push((safe_path, status_label.to_string(), 2));
             continue;
@@ -495,15 +572,36 @@ fn check_decl_specs(
                     ep.display(),
                     crate::py_text::py_strerror(&e)
                 ));
-                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg);
+                let ev = evidence.then(|| {
+                    resp.get("evidence").cloned().unwrap_or_else(|| {
+                        crate::evidence::decl_evidence(
+                            "not_run",
+                            &crate::evidence::DeclTvEvidence::NotRun,
+                            false,
+                            None,
+                            None,
+                            None,
+                            true,
+                            false,
+                            &crate::evidence::ExplicitOutcome::NotRun,
+                        )
+                    })
+                });
+                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
                 worst = 2;
                 continue;
             }
         }
         if output.enabled() {
-            output.records.push(check_json::domain_record(
+            let mut rec = check_json::domain_record(
                 &safe_path, status, &resp, None, full_trace, verbose,
-            ));
+            );
+            if evidence {
+                if let Some(ev) = resp.get("evidence").cloned() {
+                    check_json::push_evidence(&mut rec, ev);
+                }
+            }
+            output.records.push(rec);
         }
         let code = if output.stdout {
             tools::check_exit_code(status)
@@ -528,16 +626,21 @@ fn report_domain_error(
     path: &str,
     status: &str,
     msg: &str,
+    evidence: Option<Json>,
 ) {
     if output.enabled() {
-        output.records.push(check_json::domain_record(
+        let mut rec = check_json::domain_record(
             path,
             status,
             &Json::Null,
             Some(msg),
             false,
             false,
-        ));
+        );
+        if let Some(ev) = evidence {
+            check_json::push_evidence(&mut rec, ev);
+        }
+        output.records.push(rec);
     }
     let label = if status == "SPEC ERROR" {
         status
@@ -564,6 +667,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
     let mut output = check_json::Output::default();
     let mut specs: Vec<PathBuf> = Vec::new();
     let mut full_trace = false;
+    let mut evidence = false;
     let mut auto_steps: Option<i64> = None;
     let mut domain: Option<String> = None;
     let mut emit_xry: Option<PathBuf> = None;
@@ -579,7 +683,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         if let Some(value) = inline.filter(|_| {
             matches!(
                 flag,
-                "--json" | "--verbose" | "--full-trace" | "--no-cache" | "--require-reference"
+                "--json" | "--evidence" | "--verbose" | "--full-trace" | "--no-cache" | "--require-reference"
             )
         }) {
             return refused(CliErr::msg(format!(
@@ -606,6 +710,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         }
         match flag {
             "--json" => output.stdout = true,
+            "--evidence" => evidence = true,
             "--json-out" => match take_opt_val(args, &mut i, inline, flag) {
                 Ok(v) => output.file = Some(v),
                 Err(e) => return refused(e),
@@ -676,6 +781,9 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         output.stdout = true;
         output.file = None;
     }
+    if evidence && !output.enabled() {
+        return CliErr::msg("--evidence requires --json or --json-out").print_and_exit();
+    }
     if output.enabled() {
         for spec in &mut specs {
             *spec = PathBuf::from(py_path_str(spec));
@@ -714,6 +822,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             reference_memory,
             require_reference,
             full_trace,
+            evidence,
             output,
             raw_args,
         );
@@ -738,32 +847,42 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             base_dir: base.as_deref(),
             name: name.as_deref(),
         };
-        let result = text
-            .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|_| run_single_xry_check(&source, auto_steps));
+        let staged = match text.as_ref() {
+            Ok(_) => run_single_xry_check_staged(&source, auto_steps),
+            Err(e) => Err((crate::evidence::XryFailStage::Parsing, None, e.clone())),
+        };
         if crate::solver::is_interrupted() {
             return ExitCode::from(130);
         }
+        let result = staged.as_ref().map_err(|(_, _, e)| e);
         if output.enabled() {
-            let (rec, warning) = check_json::record(
+            let (mut rec, warning) = check_json::record(
                 &label,
-                result.as_ref().map(|(s, v)| (s, v, source)),
+                result.map(|(s, v)| (s, v, source)),
                 full_trace,
             );
+            if evidence {
+                let ev = match &staged {
+                    Ok((s, v)) => crate::evidence::core_xry_success(s, v),
+                    Err((stage, parsed_spec, _)) => {
+                        crate::evidence::core_xry_error(*stage, parsed_spec.as_ref())
+                    }
+                };
+                check_json::push_evidence(&mut rec, ev);
+            }
             if let Some(line) = warning {
                 eprintln!("{line}");
             }
             output.records.push(rec);
         }
-        let status = match result {
+        let status = match staged {
             Ok((spec, out)) => {
                 if !output.stdout {
                     print_check_result_opts(&spec, &out, full_trace);
                 }
                 out.status
             }
-            Err(e) => {
+            Err((_, _, e)) => {
                 let status = if matches!(e, CliErr::Spec(_)) {
                     "SPEC ERROR"
                 } else {
@@ -1551,6 +1670,7 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
         reference_memory,
         require_reference,
         full_trace,
+        false,
         check_json::Output::default(),
         raw_args,
     )

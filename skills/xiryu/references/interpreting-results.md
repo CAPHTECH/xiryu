@@ -158,6 +158,30 @@ When explaining how much assurance a declarative DSFL `VERIFIED` result carries 
 
 Never claim "full DSFL proved" or "entire implementation proved".
 
+## Per-stage trust assumptions and evidence (`check --json --evidence`)
+
+To let CI inspect what this run actually checked without parsing prose `scope` strings, pass `--evidence` with `--json` or `--json-out` on native `check` (core `.xry` or declarative `.toml` DSFLs; Python DSFLs and missing `--json`/`--json-out` exit `2`). Verdicts and exit codes are unchanged, and without `--evidence` the default JSON schema is unchanged.
+
+Each `results[i]` gains `evidence` (`schema: "xiryu-evidence/v1"`):
+- **`shared_frontend`**: for declarative DSFLs, explicitly records `component: "xiryu-decl-ir"`, `shared_by: ["path_a_xry", "path_b_semantics"]`, `checked_by_tv: false`, `assumption: "shared_declarative_frontend_unproved"`.
+- **`stages.parsing`**: `executed` (`runtime_parse_check`) vs `failed` / `not_run`; never claims the parser or model fidelity is proved.
+- **`stages.dsfl_translation`**: `checked` (`drat_1step_tv`, `tv_status: "PASS"`) vs `not_applicable` (`not_applicable_core_xry`, or `TV NOT_APPLICABLE`) vs `failed` (`tv_counterexample` / `kernel_rejected`) vs `not_run`.
+- **`stages.cnf_encoding`**: always `status: "executed"` (`unverified_rust_encoder`) when run, never `"checked"`. `lean_model_reference` records `theorem_scope: "lean_model_bool_1step_safety_only"`, `proves_rust_binary: false`, `correspondence_evidence: "finite_rust_correspondence_tests_only"`, `input_within_modeled_fragment`, and exact `out_of_fragment_reasons` (e.g. `mode_not_bmc`, `steps_gt_1`, `non_bool_var_enum`, `non_bool_var_int`, `containers_or_collections`, `multiple_forbids`, `havoc_or_explicit_unchanged`).
+- **`stages.solver`**: distinguishes `unsat_drat_kernel_checked` (`VERIFIED` / `VACUOUS`), `sat_witness_cnf_checked` (core `.xry` `VIOLATION` or `INCONCLUSIVE`), `sat_witness_cnf_and_semantics_replayed` (declarative `VIOLATION`), `kernel_rejected` (`REJECTED`, `status: "failed"`), and `not_run` (`solver_trusted` is always `false`).
+- **`stages.explicit_search`**: `checked` (`explicit_state_cross_check`, `completed: true`, `explored_states`, `explicit_verdict`) vs `truncated` (`completed: false`, `cutoff_reason`: `"timeout"` | `"state_limit"` | `"assignment_limit"`) vs `failed` (`explicit_mismatch`) vs `not_applicable` / `not_run`. On `bounded_ltl_beyond_bound` (`mode ltl` solver `VERIFIED`, explicit search `VIOLATION`), the overall verdict is `INCONCLUSIVE` (exit `3`) and `explicit_search.assumptions` records `"bounded_ltl_counterexample_beyond_bound"` and `"no_verdict"`.
+
+**CI gating example (same verdict, different evidence):**
+```sh
+# Case 1: complete explicit cross-check -> VERIFIED (exit 0), explicit_search.status == "checked", completed == true
+xiryu check --json --evidence --domain examples/declarative/order_flow.toml examples/declarative/order_safe.dsl
+
+# Case 2: explicit timeout cutoff -> VERIFIED (exit 0), explicit_search.status == "truncated", cutoff_reason == "timeout"
+xiryu check --json --evidence --reference-timeout 0 --domain examples/declarative/order_flow.toml examples/declarative/order_safe.dsl
+```
+A CI gate requiring `status == "VERIFIED" and evidence.stages.explicit_search.status == "checked"` accepts Case 1 and rejects Case 2 without guessing from prose.
+
+**What remains unchecked:** `--evidence` summarizes trust boundaries for that invocation only; it does not prove `xiryu-decl-ir`, `xry_parser`, Rust CNF emission, `explore.rs`, or system-to-model fidelity.
+
 ## REJECTED
 
 - From `check`, `structure`, `capability`, `diff`, or `judgment` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed

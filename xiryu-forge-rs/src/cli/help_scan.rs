@@ -138,7 +138,7 @@ pub(crate) const DOMAIN: Cmd = Cmd {
 };
 
 pub(crate) const CHECK: Cmd = cmd(
-    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]",
+    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--evidence] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]",
     &[
         opt(&["--auto-steps"], Nargs::AutoSteps, Ty::Int),
         val(&["--domain"]),
@@ -148,6 +148,7 @@ pub(crate) const CHECK: Cmd = cmd(
         flag(&["--full-trace"]),
         flag(&["--json"]),
         val(&["--json-out"]),
+        flag(&["--evidence"]),
         REFERENCE_BUDGET[0],
         REFERENCE_BUDGET[1],
         REFERENCE_BUDGET[2],

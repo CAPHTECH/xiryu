@@ -62,6 +62,7 @@ pub(crate) fn is_formula_size_error(msg: &str) -> bool {
 pub(crate) struct NodeBudget {
     used: std::cell::Cell<u64>,
     limit: u64,
+    used_havoc_or_unchanged: std::cell::Cell<bool>,
 }
 
 impl NodeBudget {
@@ -73,6 +74,7 @@ impl NodeBudget {
         Self {
             used: std::cell::Cell::new(0),
             limit,
+            used_havoc_or_unchanged: std::cell::Cell::new(false),
         }
     }
 
@@ -2415,6 +2417,7 @@ impl<'a> ExprParser<'a> {
             ));
         }
         let names = self.parse_var_list("unchanged")?;
+        self.nodes.used_havoc_or_unchanged.set(true);
         for n in &names {
             self.unchanged_vars.insert(n.clone());
             self.next_vars.insert(n.clone());
@@ -2440,6 +2443,7 @@ impl<'a> ExprParser<'a> {
             ));
         }
         let names = self.parse_var_list("havoc")?;
+        self.nodes.used_havoc_or_unchanged.set(true);
         for n in &names {
             self.havoc_vars.insert(n.clone());
             self.next_vars.insert(n.clone());
@@ -5739,6 +5743,7 @@ fn parse_resolved_inner(
         public_names: public_names.clone(),
         action_origins,
         init_origins,
+        used_havoc_or_unchanged: node_budget.used_havoc_or_unchanged.get(),
     })
 }
 

@@ -450,7 +450,10 @@ class SkillContractTest(unittest.TestCase):
                 lambda b: flag_problems(b, self.help),
             ),
             "nonexistent flag": (
-                self.block.replace("check [--json] [--json-out PATH] [--full-trace]", "check [--json] [--compact] [--full-trace]"),
+                self.block.replace(
+                    "check [--json] [--json-out PATH] [--evidence] [--full-trace]",
+                    "check [--json] [--compact] [--json-out PATH] [--evidence] [--full-trace]",
+                ),
                 lambda b: flag_problems(b, self.help),
             ),
         }

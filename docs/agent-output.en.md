@@ -119,6 +119,26 @@ DSFLs without Python. Python DSFLs still use `xiryu-forge/delegate.py`.
   native `--json` with `xiryu-forge/delegate.py --json`, and operation without Python on `PATH`;
   `tests/test_agent_output.py` does the same for core `.xry`.
 
+## Opt-in per-stage evidence (`--evidence`, `xiryu-evidence/v1`)
+
+Issue #196 adds an opt-in `--evidence` flag to native `xiryu check` (with `--json` or `--json-out`, for core `.xry` and
+declarative `.toml` DSFLs). Without `--evidence`, `xiryu-check/v1` and `xiryu-domain-check/v1` outputs, verdicts, and exit
+codes are unchanged. Passing `--evidence` without `--json`/`--json-out`, or on a delegated Python DSFL / `delegate.py`,
+exits `2`.
+
+When `--evidence` is passed, each result record adds `evidence` (`schema: "xiryu-evidence/v1"`):
+- `shared_frontend`: explicitly records whether `xiryu-decl-ir` is shared between Path A and Path B (`checked_by_tv: false`).
+- `stages`: `parsing`, `dsfl_translation`, `cnf_encoding`, `solver`, and `explicit_search`, each separating what was
+  actually `checked` or `executed` from `truncated`, `not_applicable`, `failed`, and `not_run`.
+- `cnf_encoding.lean_model_reference`: reports `theorem_scope: "lean_model_bool_1step_safety_only"`,
+  `proves_rust_binary: false`, `input_within_modeled_fragment`, and `out_of_fragment_reasons`.
+- `assumptions`: deduplicated union of remaining trust assumptions across `shared_frontend` and all 5 stages.
+
+Example (same `VERIFIED` / exit `0` verdict, different `explicit_search` evidence for CI gating):
+- Complete: `xiryu check --json --evidence --domain examples/declarative/order_flow.toml examples/declarative/order_safe.dsl` (`explicit_search.status == "checked"`, `completed: true`).
+- Timeout cutoff: `xiryu check --json --evidence --reference-timeout 0 --domain examples/declarative/order_flow.toml examples/declarative/order_safe.dsl` (`explicit_search.status == "truncated"`, `cutoff_reason: "timeout"`).
+- Covered by `tests/test_check_evidence.py`.
+
 ## `xiryu guard`
 
 `xiryu guard` (Issue #25) follows the same contract: one `[xiryu] Scope: ...; unmodeled: ...` line per report and
