@@ -4850,7 +4850,7 @@
    "level": "exact",
    "rc": 0,
    "stderr": "",
-   "stdout": "xiryu 0.3.5\n"
+   "stdout": "xiryu 0.4.0\n"
   },
   "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_version_and_core_check_modes_and_auto_steps_parity#1": {
    "level": "exact",
@@ -5258,6 +5258,14 @@
     "test_rust_refine_parity.NativeRefineMapsTest.test_exit_code_stdout_and_stderr#43"
    ],
    "reason": "Issue #119 Phase 1c+1d: multi-arg maps/actions, bound-variable comparison, whole-map equality, and explicit indexed-action fairness (a(k), some a, each a)",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_version_and_core_check_modes_and_auto_steps_parity#0"
+   ],
+   "reason": "Bump version to 0.4.0",
    "removed": []
   }
  ]
