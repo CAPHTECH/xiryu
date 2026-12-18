@@ -9,7 +9,7 @@ use super::*;
 use crate::cnf::Val;
 use crate::explore::{fold, models, subst, ExploreError, Layer};
 use crate::tv::{eval_b, BExpr, BSemantics};
-use allow::{load_allowances, matches_rule, Allowance, Direction};
+use allow::{bind_allowances, matches_rule, parse_allowance_files, Allowance, Direction};
 use certify::{
     certify_bounded_bmc, certify_inductive_closure, check_spec_atom_alignment, CertOutcome,
 };
@@ -17,7 +17,24 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use xiryu_decl_ir::{BoolExpr, DeclarativeSpec, EnumOperand, IntExpr, VarValues};
 
 type State = Vec<usize>;
-type Search<T> = Result<T, ExploreError>;
+type Search<T> = Result<T, SearchError>;
+
+#[derive(Debug)]
+enum SearchError {
+    Budget(String),
+    Unsupported(String),
+    DomainMismatch(String),
+    Tool(String),
+}
+
+impl From<ExploreError> for SearchError {
+    fn from(e: ExploreError) -> Self {
+        match e {
+            ExploreError::Budget(m) => Self::Budget(m),
+            ExploreError::Tool(m) => Self::Tool(m),
+        }
+    }
+}
 
 enum LoadErr {
     Cli(CliErr),
@@ -56,11 +73,102 @@ fn check_aliases<const N: usize>(
     Ok(())
 }
 
-fn load_validated_for_diff(
+struct ValidatedSide {
+    spec: Spec,
+    decl: DeclarativeSpec,
+    sem: BSemantics,
+}
+
+enum SideLoad {
+    Validated(ValidatedSide),
+    RejectedSyntax(String),
+    LoweringError(String),
+    TvFailed(String),
+    TvRejected(String),
+    ToolError(String),
+}
+
+impl SideLoad {
+    fn status_label(&self) -> &'static str {
+        match self {
+            SideLoad::Validated(_) => "accepted",
+            SideLoad::RejectedSyntax(_) => "rejected",
+            SideLoad::TvFailed(_) => "tv_failed",
+            SideLoad::TvRejected(_) => "tv_rejected",
+            SideLoad::LoweringError(_) | SideLoad::ToolError(_) => "error",
+        }
+    }
+
+    fn error_detail(&self) -> Option<String> {
+        match self {
+            SideLoad::Validated(_) => None,
+            SideLoad::RejectedSyntax(m)
+            | SideLoad::LoweringError(m)
+            | SideLoad::TvFailed(m)
+            | SideLoad::TvRejected(m)
+            | SideLoad::ToolError(m) => Some(tools::one_line(m)),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct DomainComparisonInfo {
+    old_domain: String,
+    new_domain: String,
+    old_schema_name: String,
+    new_schema_name: String,
+    spec: String,
+    old_status: &'static str,
+    new_status: &'static str,
+    old_error: Option<String>,
+    new_error: Option<String>,
+    comparable: Option<bool>,
+}
+
+impl DomainComparisonInfo {
+    fn to_json(&self) -> Json {
+        Json::Object(vec![
+            ("old_domain".into(), Json::Str(self.old_domain.clone())),
+            ("new_domain".into(), Json::Str(self.new_domain.clone())),
+            (
+                "old_schema_name".into(),
+                Json::Str(self.old_schema_name.clone()),
+            ),
+            (
+                "new_schema_name".into(),
+                Json::Str(self.new_schema_name.clone()),
+            ),
+            ("spec".into(), Json::Str(self.spec.clone())),
+            ("old_status".into(), Json::Str(self.old_status.into())),
+            ("new_status".into(), Json::Str(self.new_status.into())),
+            (
+                "old_error".into(),
+                self.old_error
+                    .as_deref()
+                    .map(|s| Json::Str(s.into()))
+                    .unwrap_or(Json::Null),
+            ),
+            (
+                "new_error".into(),
+                self.new_error
+                    .as_deref()
+                    .map(|s| Json::Str(s.into()))
+                    .unwrap_or(Json::Null),
+            ),
+            (
+                "comparable".into(),
+                self.comparable.map_or(Json::Null, Json::Bool),
+            ),
+        ])
+    }
+}
+
+fn load_side_independently(
     cfg: &SolverConfig,
     path: &Path,
+    text: &str,
     schema: &xiryu_decl_ir::DeclarativeSchema,
-) -> Result<(Spec, DeclarativeSpec, BSemantics), LoadErr> {
+) -> SideLoad {
     use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
     let (base, _) = include_base_for_path(path);
     let (_, source) = refine_source(path);
@@ -69,49 +177,85 @@ fn load_validated_for_diff(
         source_name: source.as_deref(),
         ..Default::default()
     };
-    let decl = parse_declarative_spec(schema, &read_utf8_file(path)?, &opts)
-        .map_err(|e| CliErr::spec(e.message))?;
-    let spec = crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl))
-        .map_err(CliErr::spec)?;
-    let sem = xiryu_decl_semantics::build_semantics(&decl).map_err(|e| CliErr::spec(e.message))?;
-    let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(CliErr::msg)?;
-    let tv = crate::tv::validate_translation_for(cfg, &sem, &spec, crate::tv::TvScope::IncludeTransitions)
-        .map_err(|e| CliErr::msg(e.message()))?;
-    if tv.status != "PASS" {
-        if tv.has_rejected() {
-            return Err(LoadErr::Rejected(format!(
-                "xiryu-kernel rejected 1-step translation validation proof on {} (declarative domain '{}'): {}",
-                path.display(),
-                schema.name,
-                tv.reason
-            )));
+    let decl = match parse_declarative_spec(schema, text, &opts) {
+        Ok(d) => d,
+        Err(e) if e.kind == xiryu_decl_ir::DeclErrorKind::Schema => {
+            return SideLoad::ToolError(e.message)
         }
-        return Err(LoadErr::Cli(CliErr::msg(format!(
-            "DOMAIN MISMATCH: 1-step translation validation failed on {} (declarative domain '{}'): {}",
-            path.display(),
+        Err(e) => return SideLoad::RejectedSyntax(e.message),
+    };
+    let spec = match crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)) {
+        Ok(s) => s,
+        Err(e) => return SideLoad::LoweringError(e),
+    };
+    let sem_raw = match xiryu_decl_semantics::build_semantics(&decl) {
+        Ok(s) => s,
+        Err(e) => match e.kind {
+            xiryu_decl_ir::DeclErrorKind::Spec => return SideLoad::RejectedSyntax(e.message),
+            xiryu_decl_ir::DeclErrorKind::Limit => return SideLoad::LoweringError(e.message),
+            xiryu_decl_ir::DeclErrorKind::Schema => return SideLoad::ToolError(e.message),
+        },
+    };
+    let (sem, _) = match crate::decl::sem_object_to_tv(&sem_raw) {
+        Ok(s) => s,
+        Err(e) => return SideLoad::ToolError(e),
+    };
+    let tv = match crate::tv::validate_translation_for(
+        cfg,
+        &sem,
+        &spec,
+        crate::tv::TvScope::IncludeTransitions,
+    ) {
+        Ok(r) => r,
+        Err(e) => return SideLoad::ToolError(e.message().to_owned()),
+    };
+    if tv.status != "PASS" {
+        let safe_path = tools::printable_str(&path.display().to_string());
+        let safe_reason = tools::one_line(&tv.reason);
+        if tv.has_rejected() {
+            return SideLoad::TvRejected(format!(
+                "xiryu-kernel rejected 1-step translation validation proof on {safe_path} (declarative domain '{}'): {safe_reason}",
+                schema.name,
+            ));
+        }
+        return SideLoad::TvFailed(format!(
+            "1-step translation validation failed on {safe_path} (declarative domain '{}'): {safe_reason}",
             schema.name,
-            tv.reason
-        ))));
+        ));
     }
-    Ok((spec, decl, sem))
+    SideLoad::Validated(ValidatedSide { spec, decl, sem })
+}
+
+fn load_validated_for_diff(
+    cfg: &SolverConfig,
+    path: &Path,
+    schema: &xiryu_decl_ir::DeclarativeSchema,
+) -> Result<ValidatedSide, LoadErr> {
+    let text = read_utf8_file(path)?;
+    match load_side_independently(cfg, path, &text, schema) {
+        SideLoad::Validated(v) => Ok(v),
+        SideLoad::RejectedSyntax(m) | SideLoad::LoweringError(m) => Err(LoadErr::Cli(CliErr::spec(m))),
+        SideLoad::TvFailed(m) => Err(LoadErr::Cli(CliErr::msg(format!("DOMAIN MISMATCH: {m}")))),
+        SideLoad::TvRejected(m) => Err(LoadErr::Rejected(m)),
+        SideLoad::ToolError(m) => Err(LoadErr::Cli(CliErr::msg(m))),
+    }
 }
 
 impl Model {
-    fn load(
-        cfg: &SolverConfig,
-        path: &Path,
-        schema: &xiryu_decl_ir::DeclarativeSchema,
-    ) -> Result<Self, LoadErr> {
-        let (spec, decl, sem) = load_validated_for_diff(cfg, path, schema)?;
+    fn from_validated(v: ValidatedSide) -> Result<Self, String> {
+        let ValidatedSide { spec, decl, sem } = v;
         if sem.transitions.is_empty() {
-            return Err(CliErr::msg("diff requires named operations").into());
+            return Err("diff requires named operations".into());
         }
         check_aliases(
             "action",
             sem.transitions
                 .iter()
                 .map(|t| [t.label.clone(), t.name.clone()]),
-        )?;
+        )
+        .map_err(|e| match e {
+            CliErr::Spec(m) | CliErr::Msg(m) => m,
+        })?;
         let actions = sem
             .transitions
             .iter()
@@ -127,7 +271,10 @@ impl Model {
                     d.xry_name.clone(),
                 ]
             }),
-        )?;
+        )
+        .map_err(|e| match e {
+            CliErr::Spec(m) | CliErr::Msg(m) => m,
+        })?;
         for d in &decl.decls {
             if let (VarValues::Strings(labels), VarValues::Strings(names)) =
                 (&d.values, &d.xry_values)
@@ -138,7 +285,10 @@ impl Model {
                         .iter()
                         .zip(names)
                         .map(|(l, n)| [l.clone(), n.clone()]),
-                )?;
+                )
+                .map_err(|e| match e {
+                    CliErr::Spec(m) | CliErr::Msg(m) => m,
+                })?;
             }
         }
         if spec
@@ -147,7 +297,7 @@ impl Model {
             .map(|d| &d.name)
             .ne(sem.vars.iter().map(|d| &d.name))
         {
-            return Err(CliErr::msg("ambiguous state correspondence").into());
+            return Err("ambiguous state correspondence".into());
         }
         Ok(Self {
             spec,
@@ -155,6 +305,15 @@ impl Model {
             sem,
             actions,
         })
+    }
+
+    fn load(
+        cfg: &SolverConfig,
+        path: &Path,
+        schema: &xiryu_decl_ir::DeclarativeSchema,
+    ) -> Result<Self, LoadErr> {
+        let validated = load_validated_for_diff(cfg, path, schema)?;
+        Self::from_validated(validated).map_err(|m| LoadErr::Cli(CliErr::msg(m)))
     }
 
     fn initial(&self, cap: usize) -> Search<BTreeSet<State>> {
@@ -173,10 +332,10 @@ impl Model {
         let mut result = None;
         for next in models(&self.sem, &rel, Layer::Next, cap, None)? {
             if eval_b(&self.sem.assume, &next, None, None, &self.sem.transitions)
-                .map_err(ExploreError::Tool)?
+                .map_err(SearchError::Tool)?
             {
                 if result.is_some() {
-                    return Err(ExploreError::Tool(format!(
+                    return Err(SearchError::Unsupported(format!(
                         "unsupported nondeterministic operation {label}"
                     )));
                 }
@@ -308,9 +467,9 @@ fn difference(
             depth,
         });
         for (j, m) in models.iter().enumerate() {
-            let rejected = m.replay(&prefix).map_err(ExploreError::Tool)?;
+            let rejected = m.replay(&prefix).map_err(SearchError::Tool)?;
             if rejected != (j != side).then_some(depth) {
-                return Err(ExploreError::Tool(
+                return Err(SearchError::DomainMismatch(
                     "DOMAIN MISMATCH: witness replay failed".into(),
                 ));
             }
@@ -365,7 +524,7 @@ fn search(
     let b = new.initial(cap)?;
     for (side, states) in [("old", &a), ("new", &b)] {
         if states.is_empty() {
-            return Err(ExploreError::Tool(format!(
+            return Err(SearchError::Unsupported(format!(
                 "empty legal initial set in {side} model"
             )));
         }
@@ -405,6 +564,9 @@ fn search(
     let mut max_common_depth = 0usize;
     let mut i = 0;
     while i < queue.len() {
+        if crate::solver::is_interrupted() {
+            return Err(SearchError::Tool("verification cancelled".into()));
+        }
         let d = queue[i].depth;
         if d > max_common_depth {
             max_common_depth = d;
@@ -446,14 +608,14 @@ fn search(
                         _ => None, // CHANGED is never exempted by removed/added allowances
                     };
                     if let Some((dir, post_model, post_state)) = allowed_dir {
-                        let pre_bits = old.state_bits(s).map_err(ExploreError::Tool)?;
+                        let pre_bits = old.state_bits(s).map_err(SearchError::Tool)?;
                         let post_bits = post_model
                             .state_bits(post_state)
-                            .map_err(ExploreError::Tool)?;
+                            .map_err(SearchError::Tool)?;
                         let mut any_match = false;
                         for (idx, rule) in allowances.iter().enumerate() {
                             if matches_rule(rule, dir, label, &pre_bits, &post_bits)
-                                .map_err(ExploreError::Tool)?
+                                .map_err(SearchError::Tool)?
                             {
                                 matched_counts[idx] += 1;
                                 any_match = true;
@@ -790,79 +952,545 @@ fn cert_json(cert: &CertOutcome) -> Json {
     }
 }
 
-fn emit_tv_rejected(json: bool, detail: &str) -> u8 {
+fn sanitize_cert(cert: CertOutcome) -> CertOutcome {
+    match cert {
+        CertOutcome::Accepted {
+            kind,
+            checked_steps,
+            obligations,
+            detail,
+        } => CertOutcome::Accepted {
+            kind,
+            checked_steps,
+            obligations,
+            detail: tools::one_line(&detail),
+        },
+        CertOutcome::Rejected { kind, detail } => CertOutcome::Rejected {
+            kind,
+            detail: tools::one_line(&detail),
+        },
+        CertOutcome::NotRun { detail } => CertOutcome::NotRun {
+            detail: tools::one_line(&detail),
+        },
+    }
+}
+
+fn format_decl_assumptions(decl: &DeclarativeSpec) -> Vec<String> {
+    let names = decl_display_map(decl);
+    decl.assumes
+        .iter()
+        .map(|e| format_bool_expr(e, &names))
+        .collect()
+}
+
+fn assumptions_json(old_assumes: &[String], new_assumes: &[String], changed: bool) -> Json {
+    Json::Object(vec![
+        ("old_count".into(), Json::Int(old_assumes.len() as i64)),
+        ("new_count".into(), Json::Int(new_assumes.len() as i64)),
+        ("changed".into(), Json::Bool(changed)),
+        (
+            "old".into(),
+            Json::Array(old_assumes.iter().cloned().map(Json::Str).collect()),
+        ),
+        (
+            "new".into(),
+            Json::Array(new_assumes.iter().cloned().map(Json::Str).collect()),
+        ),
+    ])
+}
+
+fn allowances_json_and_unused(allowances: &[Allowance], counts: &[usize]) -> (Vec<Json>, Vec<String>) {
+    let items = allowances
+        .iter()
+        .zip(counts.iter().copied().chain(std::iter::repeat(0)))
+        .map(|(r, matched)| {
+            Json::Object(vec![
+                ("id".into(), Json::Str(r.id.clone())),
+                ("direction".into(), Json::Str(r.direction.as_str().into())),
+                ("action".into(), Json::Str(r.action.clone())),
+                ("pre".into(), Json::Str(r.pre_raw.clone())),
+                ("pre_version".into(), Json::Str("common".into())),
+                ("post".into(), Json::Str(r.post_raw.clone())),
+                (
+                    "post_version".into(),
+                    Json::Str(r.direction.post_version().into()),
+                ),
+                ("reason".into(), Json::Str(r.reason.clone())),
+                ("matched".into(), Json::Int(matched as i64)),
+            ])
+        })
+        .collect();
+    let unused = allowances
+        .iter()
+        .zip(counts.iter().copied().chain(std::iter::repeat(0)))
+        .filter_map(|(r, c)| (c == 0).then(|| r.id.clone()))
+        .collect();
+    (items, unused)
+}
+
+fn describe_var_mismatch(
+    old_decls: &[xiryu_decl_ir::VarDecl],
+    new_decls: &[xiryu_decl_ir::VarDecl],
+) -> String {
+    let old_by_name: BTreeMap<String, &xiryu_decl_ir::VarDecl> = old_decls
+        .iter()
+        .map(|d| (decl_expr::display_name(d), d))
+        .collect();
+    let new_by_name: BTreeMap<String, &xiryu_decl_ir::VarDecl> = new_decls
+        .iter()
+        .map(|d| (decl_expr::display_name(d), d))
+        .collect();
+    let old_only: Vec<String> = old_by_name
+        .keys()
+        .filter(|k| !new_by_name.contains_key(*k))
+        .cloned()
+        .collect();
+    let new_only: Vec<String> = new_by_name
+        .keys()
+        .filter(|k| !old_by_name.contains_key(*k))
+        .cloned()
+        .collect();
+    let changed: Vec<String> = old_by_name
+        .iter()
+        .filter_map(|(name, od)| {
+            new_by_name
+                .get(name)
+                .filter(|nd| *nd != od)
+                .map(|nd| format!("{name} (old={:?}/{:?}, new={:?}/{:?})", od.kind, od.values, nd.kind, nd.values))
+        })
+        .collect();
+    if old_only.is_empty() && new_only.is_empty() && changed.is_empty() {
+        return "declaration order differs".into();
+    }
+    let mut parts = vec![];
+    if !old_only.is_empty() {
+        parts.push(format!("old only: {old_only:?}"));
+    }
+    if !new_only.is_empty() {
+        parts.push(format!("new only: {new_only:?}"));
+    }
+    if !changed.is_empty() {
+        parts.push(format!("differing: {}", changed.join("; ")));
+    }
+    tools::one_line(&parts.join(", "))
+}
+
+fn check_model_correspondence(old: &Model, new: &Model) -> Result<(), String> {
+    if old.decl.decls != new.decl.decls {
+        let diff = describe_var_mismatch(&old.decl.decls, &new.decl.decls);
+        return Err(format!(
+            "unsupported state declaration or domain mismatch between old and new domain interpretations ({diff})"
+        ));
+    }
+    if old.actions.keys().ne(new.actions.keys()) {
+        let old_only: Vec<&str> = old
+            .actions
+            .keys()
+            .filter(|k| !new.actions.contains_key(*k))
+            .map(String::as_str)
+            .collect();
+        let new_only: Vec<&str> = new
+            .actions
+            .keys()
+            .filter(|k| !old.actions.contains_key(*k))
+            .map(String::as_str)
+            .collect();
+        return Err(format!(
+            "unsupported operation label mismatch between old and new domain interpretations (old only: {old_only:?}, new only: {new_only:?})"
+        ));
+    }
+    check_spec_atom_alignment(&old.spec, &new.spec)
+}
+
+#[derive(Default)]
+struct NonSearchContext<'a> {
+    depth_limit: Option<usize>,
+    max_states: Option<usize>,
+    changes: &'a [&'static str],
+    old_assumes: &'a [String],
+    new_assumes: &'a [String],
+    assumes_changed: bool,
+    allowances: &'a [Allowance],
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_non_search_outcome(
+    json: bool,
+    status: &'static str,
+    exit_code: u8,
+    detail: &str,
+    scope: &str,
+    evidence: &str,
+    cert: CertOutcome,
+    domain_comp: Option<&DomainComparisonInfo>,
+    ctx: &NonSearchContext<'_>,
+) -> Result<u8, CliErr> {
+    if crate::solver::is_interrupted() {
+        return Err(CliErr::msg("verification cancelled"));
+    }
+    let detail = tools::one_line(detail);
+    let cert = sanitize_cert(cert);
+    if json {
+        let (allow_items, unused_ids) = allowances_json_and_unused(ctx.allowances, &[]);
+        let mut fields = vec![
+            ("schema".into(), Json::Str("xiryu-diff/v1".into())),
+            ("status".into(), Json::Str(status.into())),
+            ("detail".into(), Json::Str(detail)),
+            ("scope".into(), Json::Str(scope.into())),
+            ("evidence".into(), Json::Str(evidence.into())),
+            (
+                "changes".into(),
+                Json::Array(
+                    ctx.changes
+                        .iter()
+                        .map(|s| Json::Str((*s).to_string()))
+                        .collect(),
+                ),
+            ),
+            ("step".into(), Json::Null),
+            ("old_trace".into(), Json::Null),
+            ("new_trace".into(), Json::Null),
+            (
+                "bounds".into(),
+                Json::Object(vec![
+                    ("complete".into(), Json::Bool(false)),
+                    ("cutoff".into(), Json::Null),
+                    ("checked_steps".into(), Json::Null),
+                    (
+                        "depth_limit".into(),
+                        ctx.depth_limit
+                            .map(|n| Json::Int(n as i64))
+                            .unwrap_or(Json::Null),
+                    ),
+                    (
+                        "max_states".into(),
+                        ctx.max_states
+                            .map(|n| Json::Int(n as i64))
+                            .unwrap_or(Json::Null),
+                    ),
+                    ("explored_states".into(), Json::Int(0)),
+                ]),
+            ),
+            (
+                "assumptions".into(),
+                assumptions_json(ctx.old_assumes, ctx.new_assumes, ctx.assumes_changed),
+            ),
+            ("kernel_proof".into(), cert_json(&cert)),
+            ("allowances".into(), Json::Array(allow_items)),
+            (
+                "unused_allowances".into(),
+                Json::Array(unused_ids.into_iter().map(Json::Str).collect()),
+            ),
+        ];
+        if let Some(dc) = domain_comp {
+            fields.push(("domain_comparison".into(), dc.to_json()));
+        }
+        println!("{}", Json::Object(fields).to_json_string());
+    } else {
+        println!("[xiryu] Result: {status}");
+        println!("[xiryu] Detail: {detail}");
+        println!("[xiryu] Scope: {scope}");
+        println!("[xiryu] Evidence: {evidence}");
+        if let CertOutcome::Rejected { kind, .. } = &cert {
+            println!("[xiryu] Kernel proof: REJECTED ({kind})");
+        }
+        if let Some(dc) = domain_comp {
+            let old_note = dc.old_error.as_deref().unwrap_or("ok");
+            let new_note = dc.new_error.as_deref().unwrap_or("ok");
+            println!("[xiryu] Spec: {}", dc.spec);
+            println!(
+                "[xiryu] Old domain ({}, schema '{}'): {} ({old_note})",
+                dc.old_domain, dc.old_schema_name, dc.old_status
+            );
+            println!(
+                "[xiryu] New domain ({}, schema '{}'): {} ({new_note})",
+                dc.new_domain, dc.new_schema_name, dc.new_status
+            );
+        }
+    }
+    Ok(exit_code)
+}
+
+fn emit_tv_rejected(json: bool, detail: &str) -> Result<u8, CliErr> {
     let scope = "no verdict (1-step translation validation proof rejected by xiryu-kernel)";
     let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
     let cert = CertOutcome::Rejected {
         kind: "translation_validation",
         detail: detail.to_string(),
     };
-    if json {
-        println!(
-            "{}",
-            Json::Object(vec![
-                ("schema".into(), Json::Str("xiryu-diff/v1".into())),
-                ("status".into(), Json::Str("REJECTED".into())),
-                ("detail".into(), Json::Str(detail.into())),
-                ("scope".into(), Json::Str(scope.into())),
-                ("evidence".into(), Json::Str(evidence.into())),
-                ("changes".into(), Json::Array(vec![])),
-                ("step".into(), Json::Null),
-                ("old_trace".into(), Json::Null),
-                ("new_trace".into(), Json::Null),
-                (
-                    "bounds".into(),
-                    Json::Object(vec![
-                        ("complete".into(), Json::Bool(false)),
-                        ("cutoff".into(), Json::Null),
-                        ("checked_steps".into(), Json::Null),
-                        ("depth_limit".into(), Json::Null),
-                        ("max_states".into(), Json::Null),
-                        ("explored_states".into(), Json::Int(0)),
-                    ]),
-                ),
-                (
-                    "assumptions".into(),
-                    Json::Object(vec![
-                        ("old_count".into(), Json::Int(0)),
-                        ("new_count".into(), Json::Int(0)),
-                        ("changed".into(), Json::Bool(false)),
-                        ("old".into(), Json::Array(vec![])),
-                        ("new".into(), Json::Array(vec![])),
-                    ]),
-                ),
-                ("kernel_proof".into(), cert_json(&cert)),
-                ("allowances".into(), Json::Array(vec![])),
-                ("unused_allowances".into(), Json::Array(vec![])),
-            ])
-            .to_json_string()
-        );
-    } else {
-        println!("[xiryu] Result: REJECTED");
-        println!("[xiryu] Detail: {detail}");
-        println!("[xiryu] Scope: {scope}");
-        println!("[xiryu] Evidence: {evidence}");
-        println!("[xiryu] Kernel proof: REJECTED (translation_validation)");
+    emit_non_search_outcome(
+        json,
+        "REJECTED",
+        4,
+        detail,
+        scope,
+        evidence,
+        cert,
+        None,
+        &NonSearchContext::default(),
+    )
+}
+
+enum DualClassification {
+    Compare {
+        old: Box<Model>,
+        new: Box<Model>,
+        info: DomainComparisonInfo,
+    },
+    EarlyExit {
+        status: &'static str,
+        exit_code: u8,
+        detail: String,
+        scope: &'static str,
+        evidence: String,
+        cert: CertOutcome,
+        info: DomainComparisonInfo,
+        changes: Vec<&'static str>,
+        old_assumes: Vec<String>,
+        new_assumes: Vec<String>,
+        assumes_changed: bool,
+    },
+    ToolError(String),
+}
+
+fn classify_dual_domain_loads(
+    old_load: SideLoad,
+    new_load: SideLoad,
+    old_domain: &str,
+    new_domain: &str,
+    old_schema_name: &str,
+    new_schema_name: &str,
+    spec_label: &str,
+) -> DualClassification {
+    let old_status = old_load.status_label();
+    let new_status = new_load.status_label();
+    let old_error = old_load.error_detail();
+    let new_error = new_load.error_detail();
+    let make_info = |comparable: Option<bool>| DomainComparisonInfo {
+        old_domain: tools::printable_str(old_domain),
+        new_domain: tools::printable_str(new_domain),
+        old_schema_name: tools::printable_str(old_schema_name),
+        new_schema_name: tools::printable_str(new_schema_name),
+        spec: tools::printable_str(spec_label),
+        old_status,
+        new_status,
+        old_error: old_error.clone(),
+        new_error: new_error.clone(),
+        comparable,
+    };
+    let reject_scope = "no verdict (1-step translation validation proof rejected by xiryu-kernel). Property and fairness equivalence unchecked";
+
+    match (old_load, new_load) {
+        (SideLoad::TvRejected(_), _) | (_, SideLoad::TvRejected(_)) => {
+            let detail = match (old_error.as_deref(), new_error.as_deref()) {
+                (Some(oe), Some(ne))
+                    if old_status == "tv_rejected" && new_status == "tv_rejected" =>
+                {
+                    format!("xiryu-kernel rejected 1-step translation validation proof on both domains: old=({oe}); new=({ne})")
+                }
+                (Some(oe), _) if old_status == "tv_rejected" => oe.to_string(),
+                (_, Some(ne)) => ne.to_string(),
+                _ => "1-step translation validation proof rejected by xiryu-kernel".to_string(),
+            };
+            DualClassification::EarlyExit {
+                status: "REJECTED",
+                exit_code: 4,
+                detail: detail.clone(),
+                scope: reject_scope,
+                evidence: "1-step DRAT translation validation rejected by xiryu-kernel".into(),
+                cert: CertOutcome::Rejected {
+                    kind: "translation_validation",
+                    detail,
+                },
+                info: make_info(None),
+                changes: vec![],
+                old_assumes: vec![],
+                new_assumes: vec![],
+                assumes_changed: false,
+            }
+        }
+        (SideLoad::ToolError(m), _)
+        | (_, SideLoad::ToolError(m))
+        | (SideLoad::LoweringError(m), _)
+        | (_, SideLoad::LoweringError(m)) => DualClassification::ToolError(m),
+        (SideLoad::TvFailed(_), _) | (_, SideLoad::TvFailed(_)) => {
+            let detail = match (old_error.as_deref(), new_error.as_deref()) {
+                (Some(oe), Some(ne)) if old_status == "tv_failed" && new_status == "tv_failed" => {
+                    format!("translation validation failed on both domains: old=({oe}); new=({ne})")
+                }
+                (Some(oe), _) if old_status == "tv_failed" => oe.to_string(),
+                (_, Some(ne)) => ne.to_string(),
+                _ => "1-step translation validation failed".to_string(),
+            };
+            DualClassification::EarlyExit {
+                status: "TV_FAILED",
+                exit_code: 2,
+                detail: detail.clone(),
+                scope: "no verdict (translation validation failed; not a behavior match). Property and fairness equivalence unchecked",
+                evidence: format!("independent 1-step DRAT translation validation: old={old_status}, new={new_status}"),
+                cert: CertOutcome::NotRun { detail },
+                info: make_info(None),
+                changes: vec![],
+                old_assumes: vec![],
+                new_assumes: vec![],
+                assumes_changed: false,
+            }
+        }
+        (SideLoad::Validated(_), SideLoad::RejectedSyntax(_)) => {
+            let detail = format!(
+                "old domain accepted spec while new domain rejected it: {}",
+                new_error.as_deref().unwrap_or("parse/lowering error")
+            );
+            DualClassification::EarlyExit {
+                status: "OLD_ONLY_ACCEPTED",
+                exit_code: 1,
+                detail: detail.clone(),
+                scope: "input acceptance differs (old domain accepts SPEC with 1-step DRAT TV pass; new domain rejects SPEC); not comparable. Property and fairness equivalence unchecked",
+                evidence: "old passed parse + 1-step DRAT translation validation; new rejected SPEC during parsing/lowering".into(),
+                cert: CertOutcome::NotRun { detail },
+                info: make_info(None),
+                changes: vec![],
+                old_assumes: vec![],
+                new_assumes: vec![],
+                assumes_changed: false,
+            }
+        }
+        (SideLoad::RejectedSyntax(_), SideLoad::Validated(_)) => {
+            let detail = format!(
+                "new domain accepted spec while old domain rejected it: {}",
+                old_error.as_deref().unwrap_or("parse/lowering error")
+            );
+            DualClassification::EarlyExit {
+                status: "NEW_ONLY_ACCEPTED",
+                exit_code: 1,
+                detail: detail.clone(),
+                scope: "input acceptance differs (new domain accepts SPEC with 1-step DRAT TV pass; old domain rejects SPEC); not comparable. Property and fairness equivalence unchecked",
+                evidence: "new passed parse + 1-step DRAT translation validation; old rejected SPEC during parsing/lowering".into(),
+                cert: CertOutcome::NotRun { detail },
+                info: make_info(None),
+                changes: vec![],
+                old_assumes: vec![],
+                new_assumes: vec![],
+                assumes_changed: false,
+            }
+        }
+        (SideLoad::RejectedSyntax(_), SideLoad::RejectedSyntax(_)) => {
+            let detail = format!(
+                "both old and new domains rejected SPEC: old=({}); new=({})",
+                old_error.as_deref().unwrap_or("rejected"),
+                new_error.as_deref().unwrap_or("rejected")
+            );
+            DualClassification::EarlyExit {
+                status: "BOTH_REJECTED",
+                exit_code: 2,
+                detail: detail.clone(),
+                scope: "no verdict (both old and new domains rejected SPEC; not a behavior match). Property and fairness equivalence unchecked",
+                evidence: "both old and new domains failed parsing/lowering before behavior comparison".into(),
+                cert: CertOutcome::NotRun { detail },
+                info: make_info(None),
+                changes: vec![],
+                old_assumes: vec![],
+                new_assumes: vec![],
+                assumes_changed: false,
+            }
+        }
+        (SideLoad::Validated(old_v), SideLoad::Validated(new_v)) => {
+            let decl_changes = changes(&old_v.decl, &new_v.decl);
+            let old_assumes = format_decl_assumptions(&old_v.decl);
+            let new_assumes = format_decl_assumptions(&new_v.decl);
+            let assumes_changed = old_v.decl.assumes != new_v.decl.assumes;
+            let pair = Model::from_validated(old_v)
+                .map_err(|e| format!("old domain: {e}"))
+                .and_then(|old_m| {
+                    Model::from_validated(new_v)
+                        .map_err(|e| format!("new domain: {e}"))
+                        .map(|new_m| (old_m, new_m))
+                });
+            let (old_m, new_m) = match pair {
+                Ok(p) => p,
+                Err(reason) => {
+                    return DualClassification::EarlyExit {
+                        status: "INCOMPARABLE",
+                        exit_code: 2,
+                        detail: reason.clone(),
+                        scope: "no verdict (old and new domain interpretations cannot be compared; not a behavior match). Property and fairness equivalence unchecked",
+                        evidence: "both sides passed 1-step DRAT translation validation, but explicit state/action alignment is unsupported".into(),
+                        cert: CertOutcome::NotRun { detail: reason },
+                        info: make_info(Some(false)),
+                        changes: decl_changes,
+                        old_assumes,
+                        new_assumes,
+                        assumes_changed,
+                    };
+                }
+            };
+            if let Err(reason) = check_model_correspondence(&old_m, &new_m) {
+                return DualClassification::EarlyExit {
+                    status: "INCOMPARABLE",
+                    exit_code: 2,
+                    detail: reason.clone(),
+                    scope: "no verdict (old and new domain interpretations have incompatible states or operations; not a behavior match). Property and fairness equivalence unchecked",
+                    evidence: "both sides passed 1-step DRAT translation validation, but state/operation alignment failed".into(),
+                    cert: CertOutcome::NotRun { detail: reason },
+                    info: make_info(Some(false)),
+                    changes: decl_changes,
+                    old_assumes,
+                    new_assumes,
+                    assumes_changed,
+                };
+            }
+            DualClassification::Compare {
+                old: Box::new(old_m),
+                new: Box::new(new_m),
+                info: make_info(Some(true)),
+            }
+        }
     }
-    4
+}
+
+fn load_schema_by_arg(arg: &str) -> Result<xiryu_decl_ir::DeclarativeSchema, CliErr> {
+    xiryu_decl_ir::schema::load_declarative_schema_from_source(
+        &resolve_schema_source_arg(arg),
+        domains_dir_if_present().as_deref(),
+        templates_dir_if_present().as_deref(),
+    )
+    .map_err(|e| CliErr::msg(format!("diff requires a declarative domain: {}", e.message)))
+}
+
+fn take_opt_value<'a>(
+    args: &'a [String],
+    i: &mut usize,
+    inline: Option<&'a str>,
+    flag: &str,
+) -> Result<&'a str, CliErr> {
+    let val = take_opt_val(args, i, inline, flag)?;
+    if inline.is_none() && val.starts_with('-') && val != "-" {
+        return Err(CliErr::msg(format!("argument {flag}: expected one argument")));
+    }
+    Ok(val)
+}
+
+fn check_interrupted() -> Result<(), CliErr> {
+    if crate::solver::is_interrupted() {
+        Err(CliErr::msg("verification cancelled"))
+    } else {
+        Ok(())
+    }
 }
 
 fn run(args: &[String]) -> Result<u8, CliErr> {
-    let (mut files, mut domain, mut depth, mut json) = (vec![], None, None, false);
+    let (mut files, mut domain, mut old_domain, mut new_domain, mut depth, mut json) =
+        (vec![], None, None, None, None, false);
     let mut allow_files: Vec<&str> = vec![];
     let mut cap = crate::decl::DEFAULT_EXPLICIT_MAX_STATES;
     let mut i = 0;
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
-            "--domain" => domain = Some(take_opt_val(args, &mut i, inline, flag)?),
-            "--allow" => {
-                let val = take_opt_val(args, &mut i, inline, flag)?;
-                if inline.is_none() && val.starts_with('-') && val != "-" {
-                    return Err(CliErr::msg(format!("argument {flag}: expected one argument")));
-                }
-                allow_files.push(val);
-            }
+            "--domain" => domain = Some(take_opt_value(args, &mut i, inline, flag)?),
+            "--old-domain" => old_domain = Some(take_opt_value(args, &mut i, inline, flag)?),
+            "--new-domain" => new_domain = Some(take_opt_value(args, &mut i, inline, flag)?),
+            "--allow" => allow_files.push(take_opt_value(args, &mut i, inline, flag)?),
             "--depth" | "--max-states" => {
                 let n = take_opt_val(args, &mut i, inline, flag)?
                     .parse::<usize>()
@@ -873,7 +1501,14 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                     cap = n
                 }
             }
-            "--json" if inline.is_none() => json = true,
+            "--json" => {
+                if let Some(v) = inline {
+                    return Err(CliErr::msg(format!(
+                        "argument --json: ignored explicit argument '{v}'"
+                    )));
+                }
+                json = true;
+            }
             "--" if inline.is_none() => {
                 files.extend(args[i + 1..].iter());
                 break;
@@ -885,43 +1520,176 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         }
         i += 1;
     }
-    let [left, right] = files.as_slice() else {
-        return Err(CliErr::msg("diff requires OLD NEW"));
-    };
     if cap == 0 {
         return Err(CliErr::msg("--max-states must be positive"));
     }
-    let name = domain.ok_or_else(|| CliErr::msg("diff requires --domain DOMAIN_OR_TOML"))?;
-    let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
-        &resolve_schema_source_arg(name),
-        domains_dir_if_present().as_deref(),
-        templates_dir_if_present().as_deref(),
-    )
-    .map_err(|e| CliErr::msg(format!("diff requires a declarative domain: {}", e.message)))?;
-    let cfg = check_solver()?;
-    let old = match Model::load(&cfg, Path::new(left), &schema) {
-        Ok(m) => m,
-        Err(LoadErr::Rejected(detail)) => return Ok(emit_tv_rejected(json, &detail)),
-        Err(LoadErr::Cli(e)) => return Err(e),
-    };
-    let new = match Model::load(&cfg, Path::new(right), &schema) {
-        Ok(m) => m,
-        Err(LoadErr::Rejected(detail)) => return Ok(emit_tv_rejected(json, &detail)),
-        Err(LoadErr::Cli(e)) => return Err(e),
-    };
-    if old.decl.decls != new.decl.decls || old.actions.keys().ne(new.actions.keys()) {
+
+    if domain.is_some() && (old_domain.is_some() || new_domain.is_some()) {
         return Err(CliErr::msg(
-            "unsupported state or operation schema mismatch",
+            "cannot combine --domain with --old-domain / --new-domain",
         ));
     }
-    check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
-    let allowances = load_allowances(&allow_files, &schema, &old, &new)?;
+
+    enum DiffTarget<'a> {
+        Single {
+            schema_arg: &'a str,
+            left: &'a str,
+            right: &'a str,
+        },
+        Dual {
+            old_arg: &'a str,
+            new_arg: &'a str,
+            spec: &'a str,
+        },
+    }
+
+    let target = match (domain, old_domain, new_domain) {
+        (Some(schema_arg), None, None) => {
+            let [left, right] = files.as_slice() else {
+                return Err(CliErr::msg("diff requires OLD NEW"));
+            };
+            DiffTarget::Single {
+                schema_arg,
+                left,
+                right,
+            }
+        }
+        (None, Some(old_arg), Some(new_arg)) => {
+            let [spec] = files.as_slice() else {
+                return Err(CliErr::msg(
+                    "diff with --old-domain / --new-domain requires a single SPEC",
+                ));
+            };
+            DiffTarget::Dual {
+                old_arg,
+                new_arg,
+                spec,
+            }
+        }
+        (None, Some(_), None) | (None, None, Some(_)) => {
+            return Err(CliErr::msg(
+                "--old-domain and --new-domain must be specified together",
+            ));
+        }
+        (None, None, None) => {
+            return Err(CliErr::msg(
+                "diff requires --domain DOMAIN_OR_TOML (or --old-domain OLD --new-domain NEW)",
+            ));
+        }
+        _ => unreachable!(),
+    };
+
+    let raw_allowances = parse_allowance_files(&allow_files)?;
+    let cfg = check_solver()?;
+    let (old_schema, new_schema, old, new, domain_comp) = match target {
+        DiffTarget::Single {
+            schema_arg,
+            left,
+            right,
+        } => {
+            let schema = load_schema_by_arg(schema_arg)?;
+            let old = match Model::load(&cfg, Path::new(left), &schema) {
+                Ok(m) => m,
+                Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                Err(LoadErr::Cli(e)) => return Err(e),
+            };
+            check_interrupted()?;
+            let new = match Model::load(&cfg, Path::new(right), &schema) {
+                Ok(m) => m,
+                Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                Err(LoadErr::Cli(e)) => return Err(e),
+            };
+            if old.decl.decls != new.decl.decls || old.actions.keys().ne(new.actions.keys()) {
+                return Err(CliErr::msg(
+                    "unsupported state or operation schema mismatch",
+                ));
+            }
+            check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
+            (schema.clone(), schema, old, new, None)
+        }
+        DiffTarget::Dual {
+            old_arg,
+            new_arg,
+            spec,
+        } => {
+            let old_schema = load_schema_by_arg(old_arg)?;
+            let new_schema = load_schema_by_arg(new_arg)?;
+            let spec_path = Path::new(spec);
+            let spec_text = read_utf8_file(spec_path)?;
+            let old_load = load_side_independently(&cfg, spec_path, &spec_text, &old_schema);
+            check_interrupted()?;
+            let new_load = load_side_independently(&cfg, spec_path, &spec_text, &new_schema);
+            check_interrupted()?;
+            match classify_dual_domain_loads(
+                old_load,
+                new_load,
+                old_arg,
+                new_arg,
+                &old_schema.name,
+                &new_schema.name,
+                spec,
+            ) {
+                DualClassification::ToolError(m) => return Err(CliErr::msg(m)),
+                DualClassification::EarlyExit {
+                    status,
+                    exit_code,
+                    detail,
+                    scope,
+                    evidence,
+                    cert,
+                    info,
+                    changes: decl_changes,
+                    old_assumes,
+                    new_assumes,
+                    assumes_changed,
+                } => {
+                    let ctx = NonSearchContext {
+                        depth_limit: depth,
+                        max_states: Some(cap),
+                        changes: &decl_changes,
+                        old_assumes: &old_assumes,
+                        new_assumes: &new_assumes,
+                        assumes_changed,
+                        allowances: &[],
+                    };
+                    return emit_non_search_outcome(
+                        json,
+                        status,
+                        exit_code,
+                        &detail,
+                        scope,
+                        &evidence,
+                        cert,
+                        Some(&info),
+                        &ctx,
+                    );
+                }
+                DualClassification::Compare { old, new, info } => {
+                    (old_schema, new_schema, *old, *new, Some(info))
+                }
+            }
+        }
+    };
+
+    let allowances = bind_allowances(raw_allowances, &old_schema, &new_schema, &old, &new)?;
     let has_allow = !allowances.is_empty();
     let decl_changes = changes(&old.decl, &new.decl);
+    let old_assumes = format_decl_assumptions(&old.decl);
+    let new_assumes = format_decl_assumptions(&new.decl);
+    let assumes_changed = old.decl.assumes != new.decl.assumes;
+    let post_load_ctx = NonSearchContext {
+        depth_limit: depth,
+        max_states: Some(cap),
+        changes: &decl_changes,
+        old_assumes: &old_assumes,
+        new_assumes: &new_assumes,
+        assumes_changed,
+        allowances: &allowances,
+    };
 
     let mut report = match search(&old, &new, depth, cap, &allowances) {
         Ok(r) => r,
-        Err(ExploreError::Budget(m)) => SearchReport {
+        Err(SearchError::Budget(m)) => SearchReport {
             outcome: Outcome::plain("INCOMPLETE", &m),
             seen_states: vec![],
             explored_states: 0,
@@ -930,10 +1698,44 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
             cutoff: Some("state_budget"),
             matched_counts: vec![0; allowances.len()],
         },
-        Err(ExploreError::Tool(m)) => return Err(CliErr::msg(m)),
+        Err(SearchError::DomainMismatch(m)) => {
+            if let Some(mut info) = domain_comp {
+                info.comparable = None;
+                return emit_non_search_outcome(
+                    json,
+                    "TV_FAILED",
+                    2,
+                    &m,
+                    "no verdict (witness replay disagreed with translated model). Property and fairness equivalence unchecked",
+                    "explicit witness replay mismatched Path A vs Path B",
+                    CertOutcome::NotRun { detail: m.clone() },
+                    Some(&info),
+                    &post_load_ctx,
+                );
+            }
+            return Err(CliErr::msg(m));
+        }
+        Err(SearchError::Unsupported(m)) => {
+            if let Some(mut info) = domain_comp {
+                info.comparable = Some(false);
+                return emit_non_search_outcome(
+                    json,
+                    "INCOMPARABLE",
+                    2,
+                    &m,
+                    "no verdict (old and new domain interpretations are incomparable within finite explicit exploration; not a behavior match). Property and fairness equivalence unchecked",
+                    "both sides passed 1-step DRAT translation validation, but explicit state/transition exploration encountered an unsupported condition",
+                    CertOutcome::NotRun { detail: m.clone() },
+                    Some(&info),
+                    &post_load_ctx,
+                );
+            }
+            return Err(CliErr::msg(m));
+        }
+        Err(SearchError::Tool(m)) => return Err(CliErr::msg(m)),
     };
 
-    let cert = if has_allow {
+    let cert_res = if has_allow {
         match (report.outcome.status, report.cutoff) {
             ("MATCH" | "ALLOWED", None) => {
                 let common_bits: Vec<Vec<bool>> = report
@@ -950,23 +1752,45 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                     &common_bits,
                     report.checked_steps.unwrap_or(0),
                 )
-                .map_err(CliErr::msg)?
             }
             ("INCOMPLETE", Some("depth_limit")) => {
                 let d = report.checked_steps.unwrap_or(0);
-                certify_bounded_bmc(&cfg, &old, &new, &allowances, d).map_err(CliErr::msg)?
+                certify_bounded_bmc(&cfg, &old, &new, &allowances, d)
             }
-            ("INCOMPLETE", Some("state_budget")) => CertOutcome::NotRun {
+            ("INCOMPLETE", Some("state_budget")) => Ok(CertOutcome::NotRun {
                 detail: "search stopped by --max-states budget before closure".into(),
-            },
-            _ => CertOutcome::NotRun {
+            }),
+            _ => Ok(CertOutcome::NotRun {
                 detail: "disallowed difference witness found and replayed on both translated models"
                     .into(),
-            },
+            }),
         }
     } else {
-        CertOutcome::NotRun {
+        Ok(CertOutcome::NotRun {
             detail: "explicit comparison without diff certificate".into(),
+        })
+    };
+    let cert = match cert_res {
+        Ok(c) => sanitize_cert(c),
+        Err(m) => {
+            check_interrupted()?;
+            if let Some(mut info) = domain_comp {
+                if m.starts_with("DOMAIN MISMATCH:") {
+                    info.comparable = None;
+                    return emit_non_search_outcome(
+                        json,
+                        "TV_FAILED",
+                        2,
+                        &m,
+                        "no verdict (DRAT out-of-scope certification contradicted explicit search). Property and fairness equivalence unchecked",
+                        "DRAT out-of-scope certification disagreed with explicit common-prefix search",
+                        CertOutcome::NotRun { detail: m.clone() },
+                        Some(&info),
+                        &post_load_ctx,
+                    );
+                }
+            }
+            return Err(CliErr::msg(m));
         }
     };
 
@@ -974,10 +1798,19 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         report.outcome = Outcome::plain("REJECTED", detail);
     }
 
-    let scope = if has_allow {
-        "first divergence along common finite named execution prefixes under each model's assumptions; continuations after an allowed divergence are unchecked. Property and fairness equivalence unchecked"
-    } else {
-        "finite named executions under each model's assumptions. Property and fairness equivalence unchecked"
+    let scope = match (domain_comp.is_some(), has_allow) {
+        (true, true) => {
+            "first divergence along common finite named execution prefixes of the same spec under old vs new declarative domains (and each side's assumptions); continuations after an allowed divergence are unchecked. Property and fairness equivalence unchecked"
+        }
+        (true, false) => {
+            "finite named executions of the same spec under old vs new declarative domains (and each side's assumptions). Property and fairness equivalence unchecked"
+        }
+        (false, true) => {
+            "first divergence along common finite named execution prefixes under each model's assumptions; continuations after an allowed divergence are unchecked. Property and fairness equivalence unchecked"
+        }
+        (false, false) => {
+            "finite named executions under each model's assumptions. Property and fairness equivalence unchecked"
+        }
     };
     let evidence = if !has_allow {
         "1-step DRAT translation validation on both sides. Explicit comparison with no diff certificate".to_string()
@@ -1005,133 +1838,94 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         }
     };
 
-    let old_names = decl_display_map(&old.decl);
-    let new_names = decl_display_map(&new.decl);
-    let old_assumes: Vec<String> = old
-        .decl
-        .assumes
-        .iter()
-        .map(|e| format_bool_expr(e, &old_names))
-        .collect();
-    let new_assumes: Vec<String> = new
-        .decl
-        .assumes
-        .iter()
-        .map(|e| format_bool_expr(e, &new_names))
-        .collect();
-    let assumes_changed = old.decl.assumes != new.decl.assumes;
     let complete = report.cutoff.is_none()
         && matches!(report.outcome.status, "MATCH" | "ALLOWED");
 
-    let unused_ids: Vec<String> = allowances
-        .iter()
-        .zip(&report.matched_counts)
-        .filter_map(|(r, &c)| (c == 0).then(|| r.id.clone()))
-        .collect();
+    check_interrupted()?;
+    let (allowances_json, unused_ids) =
+        allowances_json_and_unused(&allowances, &report.matched_counts);
 
     if json {
         let step = match (&report.outcome.old, &report.outcome.new) {
             (Json::Array(t), _) | (_, Json::Array(t)) => Json::Int((t.len() - 1) as i64),
             _ => Json::Null,
         };
-        let allowances_json = allowances
-            .iter()
-            .zip(&report.matched_counts)
-            .map(|(r, &matched)| {
+        let mut doc_fields = vec![
+            ("schema".into(), Json::Str("xiryu-diff/v1".into())),
+            ("status".into(), Json::Str(report.outcome.status.into())),
+            ("detail".into(), Json::Str(tools::one_line(&report.outcome.reason))),
+            ("scope".into(), Json::Str(scope.into())),
+            ("evidence".into(), Json::Str(evidence)),
+            (
+                "changes".into(),
+                Json::Array(
+                    decl_changes
+                        .iter()
+                        .map(|s| Json::Str(s.to_string()))
+                        .collect(),
+                ),
+            ),
+            ("step".into(), step),
+            ("old_trace".into(), report.outcome.old),
+            ("new_trace".into(), report.outcome.new),
+            (
+                "bounds".into(),
                 Json::Object(vec![
-                    ("id".into(), Json::Str(r.id.clone())),
-                    ("direction".into(), Json::Str(r.direction.as_str().into())),
-                    ("action".into(), Json::Str(r.action.clone())),
-                    ("pre".into(), Json::Str(r.pre_raw.clone())),
-                    ("pre_version".into(), Json::Str("common".into())),
-                    ("post".into(), Json::Str(r.post_raw.clone())),
+                    ("complete".into(), Json::Bool(complete)),
                     (
-                        "post_version".into(),
-                        Json::Str(r.direction.post_version().into()),
+                        "cutoff".into(),
+                        report
+                            .cutoff
+                            .map(|c| Json::Str(c.into()))
+                            .unwrap_or(Json::Null),
                     ),
-                    ("reason".into(), Json::Str(r.reason.clone())),
-                    ("matched".into(), Json::Int(matched as i64)),
-                ])
-            })
-            .collect();
-        println!(
-            "{}",
-            Json::Object(vec![
-                ("schema".into(), Json::Str("xiryu-diff/v1".into())),
-                ("status".into(), Json::Str(report.outcome.status.into())),
-                ("detail".into(), Json::Str(report.outcome.reason)),
-                ("scope".into(), Json::Str(scope.into())),
-                ("evidence".into(), Json::Str(evidence)),
-                (
-                    "changes".into(),
-                    Json::Array(
-                        decl_changes
-                            .iter()
-                            .map(|s| Json::Str(s.to_string()))
-                            .collect()
-                    )
-                ),
-                ("step".into(), step),
-                ("old_trace".into(), report.outcome.old),
-                ("new_trace".into(), report.outcome.new),
-                (
-                    "bounds".into(),
-                    Json::Object(vec![
-                        ("complete".into(), Json::Bool(complete)),
-                        (
-                            "cutoff".into(),
-                            report
-                                .cutoff
-                                .map(|c| Json::Str(c.into()))
-                                .unwrap_or(Json::Null),
-                        ),
-                        (
-                            "checked_steps".into(),
-                            report
-                                .checked_steps
-                                .map(|n| Json::Int(n as i64))
-                                .unwrap_or(Json::Null),
-                        ),
-                        (
-                            "depth_limit".into(),
-                            depth.map(|n| Json::Int(n as i64)).unwrap_or(Json::Null),
-                        ),
-                        ("max_states".into(), Json::Int(cap as i64)),
-                        (
-                            "explored_states".into(),
-                            Json::Int(report.explored_states as i64),
-                        ),
-                    ]),
-                ),
-                (
-                    "assumptions".into(),
-                    Json::Object(vec![
-                        ("old_count".into(), Json::Int(old_assumes.len() as i64)),
-                        ("new_count".into(), Json::Int(new_assumes.len() as i64)),
-                        ("changed".into(), Json::Bool(assumes_changed)),
-                        (
-                            "old".into(),
-                            Json::Array(old_assumes.into_iter().map(Json::Str).collect()),
-                        ),
-                        (
-                            "new".into(),
-                            Json::Array(new_assumes.into_iter().map(Json::Str).collect()),
-                        ),
-                    ]),
-                ),
-                ("kernel_proof".into(), cert_json(&cert)),
-                ("allowances".into(), Json::Array(allowances_json)),
-                (
-                    "unused_allowances".into(),
-                    Json::Array(unused_ids.into_iter().map(Json::Str).collect()),
-                ),
-            ])
-            .to_json_string()
-        );
+                    (
+                        "checked_steps".into(),
+                        report
+                            .checked_steps
+                            .map(|n| Json::Int(n as i64))
+                            .unwrap_or(Json::Null),
+                    ),
+                    (
+                        "depth_limit".into(),
+                        depth.map(|n| Json::Int(n as i64)).unwrap_or(Json::Null),
+                    ),
+                    ("max_states".into(), Json::Int(cap as i64)),
+                    (
+                        "explored_states".into(),
+                        Json::Int(report.explored_states as i64),
+                    ),
+                ]),
+            ),
+            (
+                "assumptions".into(),
+                assumptions_json(&old_assumes, &new_assumes, assumes_changed),
+            ),
+            ("kernel_proof".into(), cert_json(&cert)),
+            ("allowances".into(), Json::Array(allowances_json)),
+            (
+                "unused_allowances".into(),
+                Json::Array(unused_ids.into_iter().map(Json::Str).collect()),
+            ),
+        ];
+        if let Some(ref info) = domain_comp {
+            doc_fields.push(("domain_comparison".into(), info.to_json()));
+        }
+        println!("{}", Json::Object(doc_fields).to_json_string());
     } else {
         println!("[xiryu] Result: {}", report.outcome.status);
-        println!("[xiryu] Detail: {}", report.outcome.reason);
+        println!("[xiryu] Detail: {}", tools::one_line(&report.outcome.reason));
         println!("[xiryu] Scope: {scope}\n[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");
+        if let Some(ref info) = domain_comp {
+            println!(
+                "[xiryu] Domains: old={} (schema '{}'), new={} (schema '{}'), spec={}",
+                info.old_domain,
+                info.old_schema_name,
+                info.new_domain,
+                info.new_schema_name,
+                info.spec
+            );
+        }
         if has_allow {
             let bounds_line = match report.cutoff {
                 None if complete => format!(
@@ -1313,7 +2107,9 @@ mod tests {
         let Ok(new) = Model::load(&cfg, &new_p, &schema) else {
             panic!("new load failed");
         };
-        let rules = load_allowances(&[allow_p.to_str().unwrap()], &schema, &old, &new).unwrap();
+        let rules =
+            allow::load_allowances(&[allow_p.to_str().unwrap()], &schema, &schema, &old, &new)
+                .unwrap();
         // Explicit search catches CHANGED.
         let rep = search(&old, &new, None, 100, &rules).unwrap();
         assert_eq!(rep.outcome.status, "CHANGED");
@@ -1323,5 +2119,325 @@ mod tests {
             .expect_err("CHANGED must be SAT in OutOfScopeDiff");
         assert!(cert_err.contains("OutOfScopeDiff"), "{cert_err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dual_domain_classification_covers_acceptance_tv_failure_rejection_and_incomparable() {
+        let Ok(cfg) = check_solver() else {
+            eprintln!("requires CaDiCaL and the kernel");
+            return;
+        };
+        let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+            "protocol",
+            domains_dir_if_present().as_deref(),
+            templates_dir_if_present().as_deref(),
+        )
+        .unwrap();
+        let spec_text =
+            "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n";
+        let dummy = Path::new("spec.dsl");
+        let load_ok = || load_side_independently(&cfg, dummy, spec_text, &schema);
+
+        // 1. OLD_ONLY_ACCEPTED / NEW_ONLY_ACCEPTED / BOTH_REJECTED
+        match classify_dual_domain_loads(
+            load_ok(),
+            SideLoad::RejectedSyntax("unknown keyword 'foo'".into()),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status, exit_code, info, ..
+            } => {
+                assert_eq!(status, "OLD_ONLY_ACCEPTED");
+                assert_eq!(exit_code, 1);
+                assert_eq!(info.old_status, "accepted");
+                assert_eq!(info.new_status, "rejected");
+            }
+            _ => panic!("expected OLD_ONLY_ACCEPTED"),
+        }
+
+        match classify_dual_domain_loads(
+            SideLoad::RejectedSyntax("bad old".into()),
+            load_ok(),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status, exit_code, ..
+            } => {
+                assert_eq!(status, "NEW_ONLY_ACCEPTED");
+                assert_eq!(exit_code, 1);
+            }
+            _ => panic!("expected NEW_ONLY_ACCEPTED"),
+        }
+
+        match classify_dual_domain_loads(
+            SideLoad::RejectedSyntax("bad old".into()),
+            SideLoad::RejectedSyntax("bad new".into()),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status, exit_code, ..
+            } => {
+                assert_eq!(status, "BOTH_REJECTED");
+                assert_eq!(exit_code, 2);
+            }
+            _ => panic!("expected BOTH_REJECTED"),
+        }
+
+        // 2. Real TV failure via validate_translation_for
+        let mismatch_sem = BSemantics::from_json(
+            &crate::json::parse_json(
+                r#"{
+            "mode":"bmc","horizon":1,"vars":[{"name":"x","kind":"bool"}],
+            "eventuallies":[],"always_eventuallies":[],"justices":[],"compassions":[],
+            "init":["cur","x",false],"assume":["const",true],"bad":["const",false],
+            "transitions":[{"name":"go","label":"go","rel":["next","x",false]}]
+        }"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let tv_res = validate_translation_for(
+            &cfg,
+            &mismatch_sem,
+            &crate::xry_parser::parse_xry_spec(
+                "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+            )
+            .unwrap(),
+            TvScope::IncludeTransitions,
+        )
+        .unwrap();
+        assert_ne!(tv_res.status, "PASS");
+        match classify_dual_domain_loads(
+            load_ok(),
+            SideLoad::TvFailed(tv_res.reason),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status, exit_code, info, ..
+            } => {
+                assert_eq!(status, "TV_FAILED");
+                assert_eq!(exit_code, 2);
+                assert_eq!(info.new_status, "tv_failed");
+            }
+            _ => panic!("expected TV_FAILED"),
+        }
+
+        // 3. INCOMPARABLE when operation labels differ or state declarations/domains differ
+        let other_spec =
+            "mode bmc\nsteps 1\nvar x\ninit not x\naction other: not x => next.x\nforbid false\n";
+        match classify_dual_domain_loads(
+            load_ok(),
+            load_side_independently(&cfg, dummy, other_spec, &schema),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status, exit_code, info, ..
+            } => {
+                assert_eq!(status, "INCOMPARABLE");
+                assert_eq!(exit_code, 2);
+                assert_eq!(info.comparable, Some(false));
+            }
+            _ => panic!("expected INCOMPARABLE"),
+        }
+
+        let range_a = "mode bmc\nsteps 1\nint n 0..2\ninit n == 0\naction go: n == 0 => next.n == 1\nforbid false\n";
+        let range_b = "mode bmc\nsteps 1\nint n 0..3\ninit n == 0\naction go: n == 0 => next.n == 1\nforbid false\n";
+        match classify_dual_domain_loads(
+            load_side_independently(&cfg, dummy, range_a, &schema),
+            load_side_independently(&cfg, dummy, range_b, &schema),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status,
+                exit_code,
+                detail,
+                info,
+                ..
+            } => {
+                assert_eq!(status, "INCOMPARABLE");
+                assert_eq!(exit_code, 2);
+                assert_eq!(info.comparable, Some(false));
+                assert!(detail.contains("n ("), "{detail}");
+            }
+            _ => panic!("expected INCOMPARABLE for int range mismatch"),
+        }
+
+        let extra_var = "mode bmc\nsteps 1\nvar x\nvar y\ninit not x\ninit not y\naction go: not x => next.x\nforbid false\n";
+        match classify_dual_domain_loads(
+            load_ok(),
+            load_side_independently(&cfg, dummy, extra_var, &schema),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status,
+                exit_code,
+                detail,
+                info,
+                ..
+            } => {
+                assert_eq!(status, "INCOMPARABLE");
+                assert_eq!(exit_code, 2);
+                assert_eq!(info.comparable, Some(false));
+                assert!(detail.contains("new only:") && detail.contains("\"y\""), "{detail}");
+            }
+            _ => panic!("expected INCOMPARABLE for extra state var"),
+        }
+
+        // 4. TvRejected priority, dual-side combining, TvFailed combinations, LoweringError, and control-char sanitization
+        match classify_dual_domain_loads(
+            load_ok(),
+            SideLoad::TvRejected("new rejected".into()),
+            "old\n.toml",
+            "new\x1b[31m.toml",
+            "old_s",
+            "new_s",
+            "dir\n/[xiryu] Result: MATCH/spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status,
+                exit_code,
+                info,
+                ..
+            } => {
+                assert_eq!(status, "REJECTED");
+                assert_eq!(exit_code, 4);
+                assert_eq!(info.old_status, "accepted");
+                assert_eq!(info.new_status, "tv_rejected");
+                assert!(!info.old_domain.contains('\n'));
+                assert!(!info.new_domain.contains('\x1b'));
+                assert!(!info.spec.contains('\n'));
+            }
+            _ => panic!("expected REJECTED for new-only TvRejected"),
+        }
+
+        match classify_dual_domain_loads(
+            SideLoad::TvRejected("old rup".into()),
+            SideLoad::TvRejected("new rup".into()),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status,
+                exit_code,
+                detail,
+                ..
+            } => {
+                assert_eq!(status, "REJECTED");
+                assert_eq!(exit_code, 4);
+                assert!(detail.contains("old=(old rup)"), "{detail}");
+                assert!(detail.contains("new=(new rup)"), "{detail}");
+            }
+            _ => panic!("expected REJECTED combining both errors"),
+        }
+
+        match classify_dual_domain_loads(
+            SideLoad::TvRejected("rup failed".into()),
+            SideLoad::LoweringError("buggy xry".into()),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status, exit_code, ..
+            } => {
+                assert_eq!(status, "REJECTED");
+                assert_eq!(exit_code, 4);
+            }
+            _ => panic!("expected TvRejected to take priority over LoweringError"),
+        }
+
+        match classify_dual_domain_loads(
+            SideLoad::TvFailed("old tv".into()),
+            SideLoad::TvFailed("new tv".into()),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status,
+                exit_code,
+                detail,
+                ..
+            } => {
+                assert_eq!(status, "TV_FAILED");
+                assert_eq!(exit_code, 2);
+                assert!(detail.contains("old=(old tv)"), "{detail}");
+                assert!(detail.contains("new=(new tv)"), "{detail}");
+            }
+            _ => panic!("expected combined TV_FAILED"),
+        }
+
+        match classify_dual_domain_loads(
+            SideLoad::TvFailed("old tv".into()),
+            SideLoad::RejectedSyntax("new syntax".into()),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::EarlyExit {
+                status,
+                exit_code,
+                info,
+                ..
+            } => {
+                assert_eq!(status, "TV_FAILED");
+                assert_eq!(exit_code, 2);
+                assert_eq!(info.old_status, "tv_failed");
+                assert_eq!(info.new_status, "rejected");
+            }
+            _ => panic!("expected TV_FAILED over RejectedSyntax"),
+        }
+
+        match classify_dual_domain_loads(
+            load_ok(),
+            SideLoad::LoweringError("codegen broke".into()),
+            "old.toml",
+            "new.toml",
+            "old_s",
+            "new_s",
+            "spec.dsl",
+        ) {
+            DualClassification::ToolError(m) => {
+                assert!(m.contains("codegen broke"), "{m}");
+            }
+            _ => panic!("expected ToolError for LoweringError"),
+        }
     }
 }

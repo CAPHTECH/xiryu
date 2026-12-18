@@ -41,6 +41,18 @@ impl Direction {
 }
 
 #[derive(Debug, Clone)]
+pub(super) struct RawAllowance {
+    pub file: String,
+    pub at: String,
+    pub id: String,
+    pub direction: Direction,
+    pub action: String,
+    pub pre_raw: String,
+    pub post_raw: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
 pub(super) struct Allowance {
     pub id: String,
     pub direction: Direction,
@@ -151,12 +163,7 @@ fn parse_state_condition(
     Ok((xry, ast))
 }
 
-pub(super) fn load_allowances(
-    paths: &[&str],
-    schema: &xiryu_decl_ir::DeclarativeSchema,
-    old: &Model,
-    new: &Model,
-) -> Result<Vec<Allowance>, CliErr> {
+pub(super) fn parse_allowance_files(paths: &[&str]) -> Result<Vec<RawAllowance>, CliErr> {
     let mut out = Vec::new();
     let mut seen_ids = BTreeSet::new();
     let mut next_auto = 1usize;
@@ -237,41 +244,12 @@ pub(super) fn load_allowances(
                 .map_err(CliErr::msg)?
                 .unwrap();
             check_printable(&format!("{at}.action"), action, 256, false).map_err(CliErr::msg)?;
-            if !old.actions.contains_key(action) {
-                let mut known: Vec<&str> = old.actions.keys().map(String::as_str).collect();
-                known.sort();
-                return Err(CliErr::msg(format!(
-                    "{at}.action: unknown action {action:?} (available: {})",
-                    known.join(", ")
-                )));
-            }
 
             let pre_raw = read_str(item, &at, "pre").map_err(CliErr::msg)?.unwrap();
-            let (pre_xry_old, pre_ast) =
-                parse_state_condition(old, schema, pre_raw, &format!("{at}.pre"), file)
-                    .map_err(CliErr::msg)?;
-            let (pre_xry_new, _) =
-                parse_state_condition(new, schema, pre_raw, &format!("{at}.pre"), file)
-                    .map_err(CliErr::msg)?;
-            if pre_xry_old != pre_xry_new {
-                return Err(CliErr::msg(format!(
-                    "{at}.pre: condition evaluates differently on old vs new schema context"
-                )));
-            }
+            check_printable(&format!("{at}.pre"), pre_raw, 500, false).map_err(CliErr::msg)?;
 
             let post_raw = read_str(item, &at, "post").map_err(CliErr::msg)?.unwrap();
-            let post_model = match direction {
-                Direction::Removed => old,
-                Direction::Added => new,
-            };
-            let (_, post_ast) = parse_state_condition(
-                post_model,
-                schema,
-                post_raw,
-                &format!("{at}.post (evaluated on {})", direction.post_version()),
-                file,
-            )
-            .map_err(CliErr::msg)?;
+            check_printable(&format!("{at}.post"), post_raw, 500, false).map_err(CliErr::msg)?;
 
             let reason = match read_str(item, &at, "reason").map_err(CliErr::msg)? {
                 Some(r) => {
@@ -281,19 +259,99 @@ pub(super) fn load_allowances(
                 None => String::new(),
             };
 
-            out.push(Allowance {
+            out.push(RawAllowance {
+                file: file.to_string(),
+                at,
                 id,
                 direction,
                 action: action.to_string(),
                 pre_raw: pre_raw.to_string(),
                 post_raw: post_raw.to_string(),
                 reason,
-                pre_ast,
-                post_ast,
             });
         }
     }
     Ok(out)
+}
+
+pub(super) fn bind_allowances(
+    raw: Vec<RawAllowance>,
+    old_schema: &xiryu_decl_ir::DeclarativeSchema,
+    new_schema: &xiryu_decl_ir::DeclarativeSchema,
+    old: &Model,
+    new: &Model,
+) -> Result<Vec<Allowance>, CliErr> {
+    let mut out = Vec::with_capacity(raw.len());
+    for entry in raw {
+        let RawAllowance {
+            file,
+            at,
+            id,
+            direction,
+            action,
+            pre_raw,
+            post_raw,
+            reason,
+        } = entry;
+
+        if !old.actions.contains_key(&action) {
+            let mut known: Vec<&str> = old.actions.keys().map(String::as_str).collect();
+            known.sort();
+            return Err(CliErr::msg(format!(
+                "{at}.action: unknown action {action:?} (available: {})",
+                known.join(", ")
+            )));
+        }
+
+        let (pre_xry_old, pre_ast) =
+            parse_state_condition(old, old_schema, &pre_raw, &format!("{at}.pre"), &file)
+                .map_err(CliErr::msg)?;
+        let (pre_xry_new, _) =
+            parse_state_condition(new, new_schema, &pre_raw, &format!("{at}.pre"), &file)
+                .map_err(CliErr::msg)?;
+        if pre_xry_old != pre_xry_new {
+            return Err(CliErr::msg(format!(
+                "{at}.pre: condition evaluates differently on old vs new schema context"
+            )));
+        }
+
+        let (post_model, post_schema) = match direction {
+            Direction::Removed => (old, old_schema),
+            Direction::Added => (new, new_schema),
+        };
+        let (_, post_ast) = parse_state_condition(
+            post_model,
+            post_schema,
+            &post_raw,
+            &format!("{at}.post (evaluated on {})", direction.post_version()),
+            &file,
+        )
+        .map_err(CliErr::msg)?;
+
+        out.push(Allowance {
+            id,
+            direction,
+            action,
+            pre_raw,
+            post_raw,
+            reason,
+            pre_ast,
+            post_ast,
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+pub(super) fn load_allowances(
+    paths: &[&str],
+    old_schema: &xiryu_decl_ir::DeclarativeSchema,
+    new_schema: &xiryu_decl_ir::DeclarativeSchema,
+    old: &Model,
+    new: &Model,
+) -> Result<Vec<Allowance>, CliErr> {
+    let raw = parse_allowance_files(paths)?;
+    bind_allowances(raw, old_schema, new_schema, old, new)
 }
 
 pub(super) fn matches_rule(

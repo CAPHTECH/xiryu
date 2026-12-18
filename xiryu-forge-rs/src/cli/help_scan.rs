@@ -195,18 +195,23 @@ pub(crate) const PROVE: Cmd = cmd(
 );
 
 pub(crate) const DIFF: Cmd = cmd(
-    r#"usage: xiryu diff [-h] --domain DOMAIN_OR_TOML [--allow FILE] [--depth N] [--max-states N] [--json] OLD NEW
+    r#"usage: xiryu diff [-h] (--domain DOMAIN_OR_TOML | --old-domain OLD_D --new-domain NEW_D) [--allow FILE] [--depth N] [--max-states N] [--json] (OLD NEW | SPEC)
 
-Find a shortest added, removed or changed finite execution in deterministic declarative models.
-  --domain DOMAIN_OR_TOML  Common declarative schema
-  --allow FILE             TOML file declaring allowed first-divergence changes (repeatable)
-  --depth N                Maximum number of actions (default: explore to closure)
-  --max-states N           State and per-enumeration budget (default: 50000)
-  --json                   Emit xiryu-diff/v1 with replayable steps
-  -h, --help               Show this help
-Exit 0 complete match or allowed, 1 disallowed difference, 2 error or unsupported, 3 incomplete, 4 proof rejected."#,
+Find a shortest added, removed or changed finite execution in deterministic declarative models,
+or compare how old and new declarative DSFL definitions interpret the same SPEC.
+  --domain DOMAIN_OR_TOML      Common declarative schema (compares OLD NEW)
+  --old-domain DOMAIN_OR_TOML  Old declarative schema (with --new-domain, compares SPEC)
+  --new-domain DOMAIN_OR_TOML  New declarative schema (with --old-domain, compares SPEC)
+  --allow FILE                 TOML file declaring allowed first-divergence changes (repeatable)
+  --depth N                    Maximum number of actions (default: explore to closure)
+  --max-states N               State and per-enumeration budget (default: 50000)
+  --json                       Emit xiryu-diff/v1 with replayable steps
+  -h, --help                   Show this help
+Exit 0 complete match or allowed, 1 disallowed difference or acceptance change, 2 error, unsupported, both rejected, TV failure or incomparable, 3 incomplete, 4 proof rejected."#,
     &[
         val(&["--domain"]),
+        val(&["--old-domain"]),
+        val(&["--new-domain"]),
         val(&["--allow"]),
         int(&["--depth"]),
         int(&["--max-states"]),
