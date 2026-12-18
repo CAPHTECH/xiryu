@@ -141,7 +141,9 @@ must reject the final step. Unreachable local changes do not count.
 | 0 | `ALLOWED` | With `--allow`: >= 1 declared allowance matched and complete exploration + DRAT proof found zero out-of-scope first divergences (post-allowance continuations and declaration changes remain unchecked). |
 | 1 | `REMOVED` / `ADDED` | A disallowed legal initial state or named step exists only on the old / new side. |
 | 1 | `CHANGED` | The same action at a common state leads to two different states. Both traces are shown. Never exempted by `--allow`. |
-| 2 | Error on stderr | Invalid input, invalid `--allow` file, unsupported correspondence, tool or validation failure. No verdict. |
+| 1 | `OLD_ONLY_ACCEPTED` / `NEW_ONLY_ACCEPTED` | Dual-domain only: syntax/lowering acceptance differs so only one declarative schema accepts `SPEC` (with 1-step TV passing on the accepted side). |
+| 2 | `BOTH_REJECTED` / `TV_FAILED` / `INCOMPARABLE` | Dual-domain structured stdout outcomes (empty stderr): both schemas rejected `SPEC`, translation validation / replay / certification failed (`DOMAIN MISMATCH`), or state declarations/labels/determinism/initial sets could not be aligned. Never reported as `MATCH`. |
+| 2 | Error on stderr (`[xiryu] ERROR:` / `[xiryu] SPEC ERROR:`) | Invalid CLI arguments, invalid schema or `--allow` file, Python DSFL passed to declarative diff, or tool/parse error without dual-domain classification. Empty stdout; no verdict. |
 | 3 | `INCOMPLETE` | A depth boundary or state budget stopped exploration. No complete match/allowed claim. |
 | 4 | `REJECTED` | `xiryu-kernel` rejected a DRAT proof (1-step TV or out-of-scope certification). No verdict. |
 
@@ -157,6 +159,55 @@ steps. A budget cutoff can interrupt a layer earlier.
 Absent witnesses and their step are null. Each trace starts with a full
 `state`, then records `action` and resulting `state` using domain labels.
 For another domain supply its own observation map when replaying JSONL.
+
+## Comparing old vs new declarative DSFL definitions (`--old-domain` / `--new-domain`)
+
+Before releasing a declarative `domain.toml` change, keep `SPEC` fixed and compare how the old and new schema definitions interpret it:
+
+```bash
+xiryu diff --old-domain OLD_DOMAIN_OR_TOML --new-domain NEW_DOMAIN_OR_TOML [--allow FILE] [--depth N] [--max-states N] [--json] SPEC
+```
+
+Runnable example comparing a tightened `[exprs.guard_ok]` macro (`n < 2` -> `n < 1`):
+
+```bash
+tmp=$(mktemp -d)
+cat >"$tmp/old.toml" <<'EOF'
+[domain]
+name = "d_old"
+extends = "protocol"
+[exprs.guard_ok]
+expr = "n < 2"
+EOF
+cat >"$tmp/new.toml" <<'EOF'
+[domain]
+name = "d_new"
+extends = "protocol"
+[exprs.guard_ok]
+expr = "n < 1"
+EOF
+cat >"$tmp/spec.dsl" <<'EOF'
+mode bmc
+steps 3
+int n 0..3
+init n == 0
+action step: guard_ok => next.n == n + 1
+forbid false
+EOF
+xiryu diff --old-domain "$tmp/old.toml" --new-domain "$tmp/new.toml" --json "$tmp/spec.dsl"
+```
+
+- **Independent loading & 1-step DRAT TV**: Each domain loads its own schema, parses `SPEC`, emits Path A `.xry` + Path B semantics independently, and runs `validate_translation_for` (`TvScope::IncludeTransitions`).
+- **Acceptance & comparison statuses**:
+  - `MATCH` (`0`) / `ALLOWED` (`0`) / `REMOVED` | `ADDED` | `CHANGED` (`1`) / `INCOMPLETE` (`3`): when both schemas accept `SPEC` with aligned state declarations and operation labels, runs the same finite execution search, witness replay, and `--allow` DRAT certification as single-domain `diff`.
+  - `OLD_ONLY_ACCEPTED` (`1`) / `NEW_ONLY_ACCEPTED` (`1`): syntax/lowering acceptance changed so only one schema accepts `SPEC` cleanly (with TV passing on the accepted side).
+  - `BOTH_REJECTED` (`2`): neither schema accepts `SPEC` (emitted on stdout, empty stderr).
+  - `TV_FAILED` (`2`): 1-step translation validation failed on either/both schemas, explicit witness replay hit `DOMAIN MISMATCH`, or DRAT out-of-scope certification contradicted explicit search (emitted on stdout, empty stderr).
+  - `INCOMPARABLE` (`2`): both passed TV, but state declarations, value domains, operation label sets, action presence (`diff requires named operations`), replay alias uniqueness (action/variable/enum value), empty legal initial sets, or determinism assumptions could not be aligned (emitted on stdout with `comparable: false`, empty stderr; never reported as `MATCH`).
+  - `REJECTED` (`4`): `xiryu-kernel` rejected a DRAT proof.
+- **`--allow` in dual-domain mode**: `--allow` file existence, size limits, UTF-8, TOML syntax, and `xiryu-diff-allow/v1` structure/key/ID checks run upfront before loading either domain (invalid `--allow` files exit `2` on stderr even on early exits such as `OLD_ONLY_ACCEPTED`). Once both schemas align, `pre` expressions must lower identically under both `old` and `new` schema contexts (divergent macro expansions exit `2`), while `post` lowers under `old` schema for `removed`/`old-only` and `new` schema for `added`/`new-only`.
+- **`--json` (`xiryu-diff/v1`)**: Dual-domain runs add `"domain_comparison": { old_domain, new_domain, old_schema_name, new_schema_name, spec, old_status, new_status, old_error, new_error, comparable }` without altering single-domain output. Allowed values for `old_status` / `new_status` are `"accepted"`, `"rejected"`, `"tv_failed"`, `"tv_rejected"`, or `"error"` (when paired with `"tv_rejected"` on the other side); `comparable` is `true` (comparable), `false` (incomparable), or `null` (acceptance/TV failure prior to model alignment or replay/certification mismatch).
+- **What remains unchecked**: Property (`forbid`, `eventually`, `always_eventually`) and fairness equivalence remain explicitly unchecked (`scope` always states `"Property and fairness equivalence unchecked"`). Cutoffs (`INCOMPLETE`) and non-alignable interpretations (`INCOMPARABLE`, `TV_FAILED`, `BOTH_REJECTED`) never count as behavior matches.
 
 Always report `changes`, `bounds`, `assumptions`, `kernel_proof`, and
 `unused_allowances`. `changes` lists structural differences in parsed

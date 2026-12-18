@@ -518,7 +518,7 @@ class CliCoverageContractTest(unittest.TestCase):
             bad = t / "bad.xry"
             bad.write_text("mode bmc\nsteps 1\nvar x\ninit nope(\n", encoding="utf-8")
             observed: dict[str, dict[str, int]] = {
-                "check": {}, "trace check": {}, "trace refine": {}, "trace attest": {}, "distinguish": {}, "guard": {},
+                "check": {}, "diff": {}, "trace check": {}, "trace refine": {}, "trace attest": {}, "distinguish": {}, "guard": {},
             }
             observed["check"]["VERIFIED"] = run_cli("check", str(spec)).returncode
             observed["check"]["VIOLATION"] = run_cli("check", str(EXAMPLES / "poc_ltl" / "liveness_approval.xry")).returncode
@@ -592,6 +592,64 @@ class CliCoverageContractTest(unittest.TestCase):
                 if status != "ERROR":
                     self.assertIn(f"[distinguish] Result: {status}", proc.stdout)
                 observed["distinguish"][status] = proc.returncode
+            # Observe live diff statuses across single-domain and dual-domain modes
+            ddir = t / "d"
+            ddir.mkdir()
+            d_old = ddir / "old.toml"
+            d_new = ddir / "new.toml"
+            d_stutter = ddir / "stutter.toml"
+            d_spec = ddir / "s.dsl"
+            d_bad = ddir / "bad.dsl"
+            d_old.write_text(
+                '[domain]\nname = "d_old"\nextends = "protocol"\n'
+                '[exprs.step_ok]\nexpr = "n < 2"\n',
+                encoding="utf-8",
+            )
+            d_new.write_text(
+                '[domain]\nname = "d_new"\nextends = "protocol"\n'
+                '[exprs.step_ok]\nexpr = "n < 1"\n',
+                encoding="utf-8",
+            )
+            d_acc = ddir / "acc.toml"
+            d_acc.write_text(
+                '[domain]\nname = "d_acc"\nextends = "protocol"\n'
+                '[exprs.acc_guard]\nexpr = "n < 2"\n',
+                encoding="utf-8",
+            )
+            d_stutter.write_text(
+                '[domain]\nname = "d_stutter"\nextends = "protocol"\n'
+                '[features]\nstutter = true\n',
+                encoding="utf-8",
+            )
+            d_spec.write_text(
+                "mode bmc\nsteps 3\nint n 0..3\ninit n == 0\n"
+                "action step: step_ok => next.n == n + 1\nforbid false\n",
+                encoding="utf-8",
+            )
+            d_acc_spec = ddir / "acc.dsl"
+            d_acc_spec.write_text(
+                "mode bmc\nsteps 2\nint n 0..2\ninit n == 0\n"
+                "action step: acc_guard => next.n == n + 1\nforbid false\n",
+                encoding="utf-8",
+            )
+            d_bad.write_text("unknown_directive foo\n", encoding="utf-8")
+            d_proto = ddir / "proto.dsl"
+            d_proto.write_text(
+                "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+                encoding="utf-8",
+            )
+            for status, args in (
+                ("MATCH", ["--old-domain", str(d_old), "--new-domain", str(d_old), str(d_spec)]),
+                ("REMOVED", ["--old-domain", str(d_old), "--new-domain", str(d_new), str(d_spec)]),
+                ("INCOMPLETE", ["--old-domain", str(d_old), "--new-domain", str(d_new), "--depth", "1", str(d_spec)]),
+                ("OLD_ONLY_ACCEPTED", ["--old-domain", str(d_acc), "--new-domain", "protocol", str(d_acc_spec)]),
+                ("NEW_ONLY_ACCEPTED", ["--old-domain", "protocol", "--new-domain", str(d_acc), str(d_acc_spec)]),
+                ("BOTH_REJECTED", ["--old-domain", str(d_old), "--new-domain", str(d_new), str(d_bad)]),
+                ("INCOMPARABLE", ["--old-domain", "protocol", "--new-domain", str(d_stutter), str(d_proto)]),
+            ):
+                proc = run_xiryu("diff", "--json", *args)
+                self.assertEqual(json.loads(proc.stdout)["status"], status, proc.stdout + proc.stderr)
+                observed["diff"][status] = proc.returncode
             self.assertEqual(exit_problems(self.en, observed), [])
             self.assertEqual(exit_problems(self.ja, observed), [])
 

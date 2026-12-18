@@ -26,6 +26,27 @@ forbid false
 """
 
 
+def _locked_counter_py(counter_file: Path) -> str:
+    """Return a spinlocked read-increment-write snippet assigning call count `n`."""
+    return (
+        "import time\n"
+        f"p = {str(counter_file)!r}\n"
+        "lock = p + '.lock'\n"
+        "while True:\n"
+        "    try:\n"
+        "        os.mkdir(lock)\n"
+        "        break\n"
+        "    except FileExistsError:\n"
+        "        time.sleep(0.001)\n"
+        "try:\n"
+        "    n = int(open(p).read()) if os.path.exists(p) else 0\n"
+        "    n += 1\n"
+        "    open(p, 'w').write(str(n))\n"
+        "finally:\n"
+        "    os.rmdir(lock)\n"
+    )
+
+
 def _write_fake_kernel(directory: Path, name: str, py_body: str) -> Path:
     """Create a cross-platform executable fake xiryu-kernel speaking protocol 2."""
     script = directory / f"{name}.py"
@@ -484,23 +505,7 @@ class DiffTest(unittest.TestCase):
             'post = "x"\n',
         )
         counter_file = self.root / "kernel_calls.txt"
-        counter_helper = (
-            f"import time\n"
-            f"p = {str(counter_file)!r}\n"
-            "lock = p + '.lock'\n"
-            "while True:\n"
-            "    try:\n"
-            "        os.mkdir(lock)\n"
-            "        break\n"
-            "    except FileExistsError:\n"
-            "        time.sleep(0.001)\n"
-            "try:\n"
-            "    n = int(open(p).read()) if os.path.exists(p) else 0\n"
-            "    n += 1\n"
-            "    open(p, 'w').write(str(n))\n"
-            "finally:\n"
-            "    os.rmdir(lock)\n"
-        )
+        counter_helper = _locked_counter_py(counter_file)
         selective = _write_fake_kernel(
             self.root,
             "reject_cert",
@@ -646,3 +651,597 @@ forbid false
             self.assertIn("perm[bob,doc2]", text.replace(" ", ""))
             self.assertNotIn("__st_", text)
             self.assertNotIn("__mp_", text)
+
+    def test_dual_domain_identical_property_only_and_syntax_acceptance(self):
+        # Identical definitions -> MATCH (exit 0) with explicit unchecked property/fairness scope.
+        spec_order = EXAMPLES / "declarative" / "order_safe.dsl"
+        order_toml = EXAMPLES / "declarative" / "order_flow.toml"
+        same = run_xiryu(
+            "diff",
+            "--old-domain",
+            str(order_toml),
+            "--new-domain",
+            str(order_toml),
+            "--json",
+            str(spec_order),
+        )
+        self.assertEqual(same.returncode, 0, same.stderr + same.stdout)
+        same_doc = json.loads(same.stdout)
+        self.assertEqual(same_doc["schema"], "xiryu-diff/v1")
+        self.assertEqual(same_doc["status"], "MATCH")
+        self.assertIn("Property and fairness equivalence unchecked", same_doc["scope"])
+        self.assertTrue(same_doc["domain_comparison"]["comparable"])
+        self.assertEqual(same_doc["domain_comparison"]["old_status"], "accepted")
+        self.assertEqual(same_doc["domain_comparison"]["new_status"], "accepted")
+
+        # Syntax acceptance changes: macro present in old.toml only -> OLD_ONLY_ACCEPTED / NEW_ONLY_ACCEPTED (exit 1)
+        old_toml = self.write(
+            "acc_old.toml",
+            '[domain]\nname = "acc_old"\nextends = "workflow"\n'
+            '[properties.positive_attempts]\nkind = "forbid"\n'
+            'params = [{ name = "v", type = "int" }]\nexpr = "{v} < 0"\n',
+        )
+        new_toml = self.write(
+            "acc_new.toml",
+            '[domain]\nname = "acc_new"\nextends = "workflow"\n',
+        )
+        spec_macro = self.write(
+            "use_macro.dsl",
+            "horizon 3\nstates idle, done\ninitial idle\nroles u\ncounter n 2\n"
+            "transition go: idle -> done by u\npositive_attempts n\n",
+        )
+        p_old_only = run_xiryu(
+            "diff", "--old-domain", old_toml, "--new-domain", new_toml, "--json", spec_macro
+        )
+        self.assertEqual(p_old_only.returncode, 1, p_old_only.stderr)
+        d1 = json.loads(p_old_only.stdout)
+        self.assertEqual(d1["status"], "OLD_ONLY_ACCEPTED")
+        self.assertEqual(d1["domain_comparison"]["old_status"], "accepted")
+        self.assertEqual(d1["domain_comparison"]["new_status"], "rejected")
+        self.assertIsNone(d1["domain_comparison"]["old_error"])
+        self.assertTrue(d1["domain_comparison"]["new_error"])
+
+        p_new_only = run_xiryu(
+            "diff", "--old-domain", new_toml, "--new-domain", old_toml, "--json", spec_macro
+        )
+        self.assertEqual(p_new_only.returncode, 1, p_new_only.stderr)
+        d2 = json.loads(p_new_only.stdout)
+        self.assertEqual(d2["status"], "NEW_ONLY_ACCEPTED")
+        self.assertEqual(d2["domain_comparison"]["old_status"], "rejected")
+        self.assertEqual(d2["domain_comparison"]["new_status"], "accepted")
+
+        # Both schemas reject spec -> BOTH_REJECTED (exit 2)
+        spec_bad = self.write("both_bad.dsl", "unknown_directive foo bar\n")
+        p_both_bad = run_xiryu(
+            "diff", "--old-domain", old_toml, "--new-domain", new_toml, "--json", spec_bad
+        )
+        self.assertEqual(p_both_bad.returncode, 2, p_both_bad.stderr)
+        d3 = json.loads(p_both_bad.stdout)
+        self.assertEqual(d3["status"], "BOTH_REJECTED")
+        self.assertEqual(d3["domain_comparison"]["old_status"], "rejected")
+        self.assertEqual(d3["domain_comparison"]["new_status"], "rejected")
+        self.assertIsNone(d3["domain_comparison"]["comparable"])
+
+        # Property-only macro change -> MATCH (exit 0) with requirements noted in changes & scope boundary
+        prop_new = self.write(
+            "prop_new.toml",
+            '[domain]\nname = "prop_new"\nextends = "workflow"\n'
+            '[properties.positive_attempts]\nkind = "forbid"\n'
+            'params = [{ name = "v", type = "int" }]\nexpr = "{v} < 1"\n',
+        )
+        p_prop = run_xiryu(
+            "diff", "--old-domain", old_toml, "--new-domain", prop_new, "--json", spec_macro
+        )
+        self.assertEqual(p_prop.returncode, 0, p_prop.stderr)
+        d_prop = json.loads(p_prop.stdout)
+        self.assertEqual(d_prop["status"], "MATCH")
+        self.assertEqual(d_prop["changes"], ["requirements"])
+        self.assertIn("Property and fairness equivalence unchecked", d_prop["scope"])
+
+    def test_dual_domain_behavior_changes_allow_incomparable_cutoff_and_rejected(self):
+        # Guard macro change alters reachable transitions: REMOVED / ADDED / ALLOWED
+        d_guard_old = self.write(
+            "d_guard_old.toml",
+            '[domain]\nname = "d_guard_old"\nextends = "protocol"\n'
+            '[exprs.guard_ok]\nexpr = "n < 2"\n',
+        )
+        d_guard_new = self.write(
+            "d_guard_new.toml",
+            '[domain]\nname = "d_guard_new"\nextends = "protocol"\n'
+            '[exprs.guard_ok]\nexpr = "n < 1"\n',
+        )
+        spec_fixed = self.write(
+            "fixed.dsl",
+            "mode bmc\nsteps 3\nint n 0..3\ninit n == 0\n"
+            "action step: guard_ok => next.n == n + 1\nforbid false\n",
+        )
+        p_rem = run_xiryu(
+            "diff", "--old-domain", d_guard_old, "--new-domain", d_guard_new, "--json", spec_fixed
+        )
+        self.assertEqual(p_rem.returncode, 1, p_rem.stderr)
+        rem_doc = json.loads(p_rem.stdout)
+        self.assertEqual(rem_doc["status"], "REMOVED")
+        self.assertEqual(rem_doc["step"], 2)
+        self.assertEqual(rem_doc["old_trace"][-1]["state"]["n"], 2)
+        self.assertIsNone(rem_doc["new_trace"])
+        self.assertTrue(rem_doc["domain_comparison"]["comparable"])
+
+        p_add = run_xiryu(
+            "diff", "--old-domain", d_guard_new, "--new-domain", d_guard_old, "--json", spec_fixed
+        )
+        self.assertEqual(p_add.returncode, 1, p_add.stderr)
+        add_doc = json.loads(p_add.stdout)
+        self.assertEqual(add_doc["status"], "ADDED")
+        self.assertEqual(add_doc["step"], 2)
+
+        allow_step2 = self.write(
+            "allow_step2.toml",
+            'schema = "xiryu-diff-allow/v1"\n'
+            '[[allow]]\nid = "drop-second-step"\ndirection = "removed"\naction = "step"\n'
+            'pre = "n == 1"\npost = "n == 2"\n',
+        )
+        p_allowed = run_xiryu(
+            "diff",
+            "--old-domain",
+            d_guard_old,
+            "--new-domain",
+            d_guard_new,
+            "--allow",
+            allow_step2,
+            "--json",
+            spec_fixed,
+        )
+        self.assertEqual(p_allowed.returncode, 0, p_allowed.stderr)
+        allowed_doc = json.loads(p_allowed.stdout)
+        self.assertEqual(allowed_doc["status"], "ALLOWED")
+        self.assertEqual(allowed_doc["kernel_proof"]["status"], "ACCEPTED")
+
+        # Effect macro change alters resulting post-state -> CHANGED (exit 1)
+        d_eff_old = self.write(
+            "d_eff_old.toml",
+            '[domain]\nname = "d_eff_old"\nextends = "workflow"\n'
+            '[effects.bump]\nparams = [{ name = "v", type = "int" }]\nclauses = ["inc {v}"]\n',
+        )
+        d_eff_new = self.write(
+            "d_eff_new.toml",
+            '[domain]\nname = "d_eff_new"\nextends = "workflow"\n'
+            '[effects.bump]\nparams = [{ name = "v", type = "int" }]\nclauses = ["dec {v}"]\n',
+        )
+        spec_eff = self.write(
+            "eff.dsl",
+            "mode bmc\nhorizon 2\nstates idle, done\ninitial idle\nroles u\n"
+            "int n 0..2\ninit n == 1\n"
+            "transition go: idle -> done by u apply bump(n)\nforbid false\n",
+        )
+        p_chg = run_xiryu(
+            "diff", "--old-domain", d_eff_old, "--new-domain", d_eff_new, "--json", spec_eff
+        )
+        self.assertEqual(p_chg.returncode, 1, p_chg.stderr)
+        chg_doc = json.loads(p_chg.stdout)
+        self.assertEqual(chg_doc["status"], "CHANGED")
+        self.assertEqual(chg_doc["step"], 1)
+        self.assertEqual(chg_doc["old_trace"][-1]["state"]["n"], 2)
+        self.assertEqual(chg_doc["new_trace"][-1]["state"]["n"], 0)
+
+        # Depth / max-states cutoffs never report MATCH -> INCOMPLETE (exit 3)
+        p_depth = run_xiryu(
+            "diff",
+            "--old-domain",
+            d_guard_old,
+            "--new-domain",
+            d_guard_new,
+            "--depth",
+            "1",
+            "--json",
+            spec_fixed,
+        )
+        self.assertEqual(p_depth.returncode, 3, p_depth.stderr)
+        self.assertEqual(json.loads(p_depth.stdout)["status"], "INCOMPLETE")
+
+        p_maxs = run_xiryu(
+            "diff",
+            "--old-domain",
+            d_guard_old,
+            "--new-domain",
+            d_guard_new,
+            "--max-states",
+            "1",
+            "--json",
+            spec_fixed,
+        )
+        self.assertEqual(p_maxs.returncode, 3, p_maxs.stderr)
+        self.assertEqual(json.loads(p_maxs.stdout)["status"], "INCOMPLETE")
+
+        # Non-alignable operation labels (stutter added in new domain) -> INCOMPARABLE (exit 2), NEVER MATCH
+        d_stutter = self.write(
+            "d_stutter.toml",
+            '[domain]\nname = "d_stutter"\nextends = "protocol"\n[features]\nstutter = true\n',
+        )
+        spec_plain = self.write(
+            "plain.dsl",
+            "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+        )
+        p_inc = run_xiryu(
+            "diff", "--old-domain", "protocol", "--new-domain", d_stutter, "--json", spec_plain
+        )
+        self.assertEqual(p_inc.returncode, 2, p_inc.stderr)
+        inc_doc = json.loads(p_inc.stdout)
+        self.assertEqual(inc_doc["status"], "INCOMPARABLE")
+        self.assertIs(inc_doc["domain_comparison"]["comparable"], False)
+
+        # Kernel proof rejection on dual-domain TV -> REJECTED (exit 4)
+        fake_kernel = _write_fake_kernel(
+            self.root,
+            "reject_tv_dual",
+            "print('Step 1 failed RUP check', file=sys.stderr)\nsys.exit(1)\n",
+        )
+        env = dict(os.environ, XIRYU_KERNEL=str(fake_kernel))
+        p_rej = run_xiryu(
+            "diff",
+            "--old-domain",
+            "protocol",
+            "--new-domain",
+            "protocol",
+            "--json",
+            spec_plain,
+            env=env,
+        )
+        self.assertEqual(p_rej.returncode, 4, p_rej.stderr)
+        rej_doc = json.loads(p_rej.stdout)
+        self.assertEqual(rej_doc["status"], "REJECTED")
+        self.assertEqual(rej_doc["domain_comparison"]["old_status"], "tv_rejected")
+
+        # CLI argument validation refusals (exit 2)
+        for bad_cli in [
+            ["diff", "--domain", "protocol", "--old-domain", "protocol", spec_plain],
+            ["diff", "--old-domain", "protocol", spec_plain],
+            ["diff", "--new-domain", "protocol", spec_plain],
+            ["diff", "--old-domain", "protocol", "--new-domain", "protocol", spec_plain, spec_plain],
+            ["diff", "--domain", "protocol", spec_plain],
+            ["diff", "--old-domain", "--new-domain", "protocol", spec_plain],
+            ["diff", "--json=foo", "--old-domain", "protocol", "--new-domain", "protocol", spec_plain],
+            ["diff", "--old-domain", "approval_flow", "--new-domain", "protocol", spec_plain],
+        ]:
+            r_bad = run_xiryu(*bad_cli)
+            self.assertEqual(r_bad.returncode, 2, f"expected exit 2 for {bad_cli}: {r_bad.stderr}")
+
+        # Inline --old-domain= / --new-domain= form succeeds cleanly
+        r_inline = run_xiryu("diff", "--old-domain=protocol", "--new-domain=protocol", "--json", spec_plain)
+        self.assertEqual(r_inline.returncode, 0, r_inline.stderr)
+        self.assertEqual(json.loads(r_inline.stdout)["status"], "MATCH")
+
+    def test_dual_domain_human_output_and_sanitization(self):
+        d_old = self.write(
+            "h_old.toml",
+            '[domain]\nname = "h_old"\nextends = "protocol"\n'
+            '[exprs.step_ok]\nexpr = "n < 2"\n',
+        )
+        d_new = self.write(
+            "h_new.toml",
+            '[domain]\nname = "h_new"\nextends = "protocol"\n'
+            '[exprs.step_ok]\nexpr = "n < 1"\n',
+        )
+        d_acc = self.write(
+            "h_acc.toml",
+            '[domain]\nname = "h_acc"\nextends = "protocol"\n'
+            '[exprs.acc_guard]\nexpr = "n < 2"\n',
+        )
+        d_stutter = self.write(
+            "h_stutter.toml",
+            '[domain]\nname = "h_stutter"\nextends = "protocol"\n[features]\nstutter = true\n',
+        )
+        spec_fixed = self.write(
+            "h_fixed.dsl",
+            "mode bmc\nsteps 3\nint n 0..3\ninit n == 0\n"
+            "action step: step_ok => next.n == n + 1\nforbid false\n",
+        )
+        spec_acc = self.write(
+            "h_acc.dsl",
+            "mode bmc\nsteps 2\nint n 0..2\ninit n == 0\n"
+            "action step: acc_guard => next.n == n + 1\nforbid false\n",
+        )
+        spec_bad = self.write("h_bad.dsl", "unknown_directive nope\n")
+        spec_plain_h = self.write(
+            "h_plain.dsl",
+            "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+        )
+
+        for argv, code, status, is_search in [
+            (["diff", "--old-domain", d_old, "--new-domain", d_old, spec_fixed], 0, "MATCH", True),
+            (["diff", "--old-domain", d_old, "--new-domain", d_new, spec_fixed], 1, "REMOVED", True),
+            (["diff", "--old-domain", d_old, "--new-domain", d_new, "--depth", "1", spec_fixed], 3, "INCOMPLETE", True),
+            (["diff", "--old-domain", d_acc, "--new-domain", "protocol", spec_acc], 1, "OLD_ONLY_ACCEPTED", False),
+            (["diff", "--old-domain", "protocol", "--new-domain", d_acc, spec_acc], 1, "NEW_ONLY_ACCEPTED", False),
+            (["diff", "--old-domain", d_old, "--new-domain", d_new, spec_bad], 2, "BOTH_REJECTED", False),
+            (["diff", "--old-domain", "protocol", "--new-domain", d_stutter, spec_plain_h], 2, "INCOMPARABLE", False),
+        ]:
+            with self.subTest(status=status):
+                p = run_xiryu(*argv)
+                self.assertEqual(p.returncode, code, p.stderr + p.stdout)
+                self.assertEqual(p.stderr, "", p.stderr)
+                self.assertIn(f"[xiryu] Result: {status}", p.stdout)
+                if is_search:
+                    self.assertIn("[xiryu] Domains: old=", p.stdout)
+                else:
+                    self.assertIn("[xiryu] Spec:", p.stdout)
+                    self.assertIn("[xiryu] Old domain (", p.stdout)
+                    self.assertIn("[xiryu] New domain (", p.stdout)
+
+        # Control/newline characters in spec path cannot spoof [xiryu] Result: MATCH lines on stdout.
+        if os.name != "nt":
+            tricky_dir = self.root / "dir\n[xiryu] Result: MATCH"
+            tricky_dir.mkdir()
+            tricky_spec = tricky_dir / "bad.dsl"
+            tricky_spec.write_text("unknown_directive spoof\n", encoding="utf-8")
+            p_spoof = run_xiryu("diff", "--old-domain", d_old, "--new-domain", d_new, str(tricky_spec))
+            self.assertEqual(p_spoof.returncode, 2, p_spoof.stderr + p_spoof.stdout)
+            result_lines = [ln for ln in p_spoof.stdout.splitlines() if ln.startswith("[xiryu] Result:")]
+            self.assertEqual(result_lines, ["[xiryu] Result: BOTH_REJECTED"], p_spoof.stdout)
+
+    def test_dual_domain_incomparable_variants_include_macros_and_selective_rejected(self):
+        # 1a. Actionless spec -> INCOMPARABLE (exit 2), tagged with old domain:, bounds preserved.
+        spec_actionless = self.write(
+            "actionless.dsl",
+            "mode bmc\nsteps 1\nvar x\ninit not x\nforbid false\n",
+        )
+        p_al = run_xiryu(
+            "diff", "--old-domain", "protocol", "--new-domain", "protocol", "--max-states", "17", "--json", spec_actionless
+        )
+        self.assertEqual(p_al.returncode, 2, p_al.stderr)
+        al_doc = json.loads(p_al.stdout)
+        self.assertEqual(al_doc["status"], "INCOMPARABLE")
+        self.assertEqual(al_doc["bounds"]["max_states"], 17)
+        self.assertIs(al_doc["domain_comparison"]["comparable"], False)
+        self.assertIn("old domain:", al_doc["detail"])
+
+        # 1b. Ambiguous replay alias -> INCOMPARABLE (exit 2).
+        spec_alias = self.write(
+            "alias.dsl",
+            "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\naction act_go: false => next.x\nforbid false\n",
+        )
+        p_alias = run_xiryu("diff", "--old-domain", "protocol", "--new-domain", "protocol", "--json", spec_alias)
+        self.assertEqual(p_alias.returncode, 2, p_alias.stderr)
+        alias_doc = json.loads(p_alias.stdout)
+        self.assertEqual(alias_doc["status"], "INCOMPARABLE")
+        self.assertIn("ambiguous action name", alias_doc["detail"])
+
+        # 1c. Mid-search nondeterministic operation -> INCOMPARABLE (exit 2).
+        spec_nondet = self.write(
+            "nondet.dsl",
+            "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => (next.x or not next.x)\nforbid false\n",
+        )
+        p_nd = run_xiryu(
+            "diff", "--old-domain", "protocol", "--new-domain", "protocol", "--max-states", "19", "--json", spec_nondet
+        )
+        self.assertEqual(p_nd.returncode, 2, p_nd.stderr)
+        nd_doc = json.loads(p_nd.stdout)
+        self.assertEqual(nd_doc["status"], "INCOMPARABLE")
+        self.assertEqual(nd_doc["bounds"]["max_states"], 19)
+        self.assertIn("nondeterministic", nd_doc["detail"])
+
+        # 1d. Empty legal initial set caused by [defaults] assumes in new.toml -> INCOMPARABLE with changes & assumptions populated!
+        d_assume_empty = self.write(
+            "d_assume_empty.toml",
+            '[domain]\nname = "d_assume_empty"\nextends = "protocol"\n'
+            '[defaults]\nassumes = ["x"]\n',
+        )
+        spec_plain = self.write(
+            "plain2.dsl",
+            "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+        )
+        p_empty = run_xiryu(
+            "diff", "--old-domain", "protocol", "--new-domain", d_assume_empty, "--max-states", "23", "--json", spec_plain
+        )
+        self.assertEqual(p_empty.returncode, 2, p_empty.stderr)
+        empty_doc = json.loads(p_empty.stdout)
+        self.assertEqual(empty_doc["status"], "INCOMPARABLE")
+        self.assertEqual(empty_doc["changes"], ["assumptions"])
+        self.assertTrue(empty_doc["assumptions"]["changed"])
+        self.assertEqual(empty_doc["assumptions"]["new_count"], 1)
+        self.assertEqual(empty_doc["bounds"]["max_states"], 23)
+
+        # 2. include inside SPEC under dual-domain mode (both accepted + domain-dependent macro in included file)
+        inc_part = self.write("inc_part.dsl", "action go: not x => next.x\n")
+        spec_with_inc = self.write(
+            "with_inc.dsl",
+            f"mode bmc\nsteps 1\nvar x\ninit not x\ninclude {Path(inc_part).name}\nforbid false\n",
+        )
+        p_inc_ok = run_xiryu("diff", "--old-domain", "protocol", "--new-domain", "protocol", "--json", spec_with_inc)
+        self.assertEqual(p_inc_ok.returncode, 0, p_inc_ok.stderr)
+        self.assertEqual(json.loads(p_inc_ok.stdout)["status"], "MATCH")
+
+        inc_macro = self.write("inc_macro.dsl", "positive_only\n")
+        spec_inc_macro = self.write(
+            "with_inc_macro.dsl",
+            f"mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\ninclude {Path(inc_macro).name}\n",
+        )
+        d_has_macro = self.write(
+            "d_has_macro.toml",
+            '[domain]\nname = "d_has_macro"\nextends = "protocol"\n'
+            '[properties.positive_only]\nkind = "forbid"\n'
+            'expr = "x and not x"\n',
+        )
+        p_inc_old = run_xiryu("diff", "--old-domain", d_has_macro, "--new-domain", "protocol", "--json", spec_inc_macro)
+        self.assertEqual(p_inc_old.returncode, 1, p_inc_old.stderr)
+        self.assertEqual(json.loads(p_inc_old.stdout)["status"], "OLD_ONLY_ACCEPTED")
+
+        # 3. [defaults] assumes and init macro changes
+        d_assume_cap = self.write(
+            "d_assume_cap.toml",
+            '[domain]\nname = "d_assume_cap"\nextends = "protocol"\n'
+            '[defaults]\nassumes = ["n <= 1"]\n',
+        )
+        spec_cnt = self.write(
+            "cnt_assume.dsl",
+            "mode bmc\nsteps 3\nint n 0..3\ninit n == 0\naction step: n < 3 => next.n == n + 1\nforbid false\n",
+        )
+        p_as = run_xiryu("diff", "--old-domain", "protocol", "--new-domain", d_assume_cap, "--json", spec_cnt)
+        self.assertEqual(p_as.returncode, 1, p_as.stderr)
+        as_doc = json.loads(p_as.stdout)
+        self.assertEqual(as_doc["status"], "REMOVED")
+        self.assertEqual(as_doc["changes"], ["assumptions"])
+        self.assertTrue(as_doc["assumptions"]["changed"])
+
+        d_init_old = self.write(
+            "d_init_old.toml",
+            '[domain]\nname = "d_init_old"\nextends = "protocol"\n[exprs.start_zero]\nexpr = "n == 0"\n',
+        )
+        d_init_new = self.write(
+            "d_init_new.toml",
+            '[domain]\nname = "d_init_new"\nextends = "protocol"\n[exprs.start_zero]\nexpr = "n == 1"\n',
+        )
+        spec_init = self.write(
+            "init_macro.dsl",
+            "mode bmc\nsteps 2\nint n 0..2\ninit start_zero\naction step: n < 2 => next.n == n + 1\nforbid false\n",
+        )
+        p_init = run_xiryu("diff", "--old-domain", d_init_old, "--new-domain", d_init_new, "--json", spec_init)
+        self.assertEqual(p_init.returncode, 1, p_init.stderr)
+        init_doc = json.loads(p_init.stdout)
+        self.assertEqual(init_doc["status"], "REMOVED")
+        self.assertEqual(init_doc["step"], 0)
+
+        # 4. --allow dual-domain edge cases:
+        # 4a. Missing --allow file still errors (exit 2) on OLD_ONLY_ACCEPTED specs instead of silent ignore
+        p_bad_allow = run_xiryu(
+            "diff", "--old-domain", d_has_macro, "--new-domain", "protocol",
+            "--allow", str(self.root / "nonexistent_allow.toml"), spec_inc_macro,
+        )
+        self.assertEqual(p_bad_allow.returncode, 2, p_bad_allow.stderr + p_bad_allow.stdout)
+        self.assertIn("allowance file not found", p_bad_allow.stderr)
+
+        # 4b. Diverging `pre` macro across schemas -> exit 2
+        d_pre_old = self.write(
+            "d_pre_old.toml",
+            '[domain]\nname = "d_pre_old"\nextends = "protocol"\n'
+            '[exprs.step_ok]\nexpr = "n < 2"\n'
+            '[exprs.pre_cond]\nexpr = "n == 1"\n',
+        )
+        d_pre_new = self.write(
+            "d_pre_new.toml",
+            '[domain]\nname = "d_pre_new"\nextends = "protocol"\n'
+            '[exprs.step_ok]\nexpr = "n < 1"\n'
+            '[exprs.pre_cond]\nexpr = "n == 0"\n',
+        )
+        spec_step = self.write(
+            "allow_macro.dsl",
+            "mode bmc\nsteps 3\nint n 0..3\ninit n == 0\naction step: step_ok => next.n == n + 1\nforbid false\n",
+        )
+        allow_div_pre = self.write(
+            "allow_div_pre.toml",
+            'schema = "xiryu-diff-allow/v1"\n'
+            '[[allow]]\ndirection = "removed"\naction = "step"\npre = "pre_cond"\npost = "n == 2"\n',
+        )
+        p_div_pre = run_xiryu(
+            "diff", "--old-domain", d_pre_old, "--new-domain", d_pre_new, "--allow", allow_div_pre, spec_step
+        )
+        self.assertEqual(p_div_pre.returncode, 2, p_div_pre.stderr)
+        self.assertIn("evaluates differently on old vs new schema context", p_div_pre.stderr)
+
+        # 4c. `post` resolves under diverging side's schema (`old` for removed, `new` for added)
+        d_post_old = self.write(
+            "d_post_old.toml",
+            '[domain]\nname = "d_post_old"\nextends = "protocol"\n'
+            '[exprs.step_ok]\nexpr = "n < 2"\n'
+            '[exprs.only_old_post]\nexpr = "n == 2"\n',
+        )
+        d_post_new = self.write(
+            "d_post_new.toml",
+            '[domain]\nname = "d_post_new"\nextends = "protocol"\n'
+            '[exprs.step_ok]\nexpr = "n < 1"\n'
+            '[exprs.only_new_post]\nexpr = "n == 2"\n',
+        )
+        allow_old_post = self.write(
+            "allow_old_post.toml",
+            'schema = "xiryu-diff-allow/v1"\n'
+            '[[allow]]\ndirection = "removed"\naction = "step"\npre = "n == 1"\npost = "only_old_post"\n',
+        )
+        allow_new_post = self.write(
+            "allow_new_post.toml",
+            'schema = "xiryu-diff-allow/v1"\n'
+            '[[allow]]\ndirection = "added"\naction = "step"\npre = "n == 1"\npost = "only_new_post"\n',
+        )
+        p_post_rem_ok = run_xiryu(
+            "diff", "--old-domain", d_post_old, "--new-domain", d_post_new, "--allow", allow_old_post, "--json", spec_step
+        )
+        self.assertEqual(p_post_rem_ok.returncode, 0, p_post_rem_ok.stderr)
+        self.assertEqual(json.loads(p_post_rem_ok.stdout)["status"], "ALLOWED")
+
+        p_post_add_ok = run_xiryu(
+            "diff", "--old-domain", d_post_new, "--new-domain", d_post_old, "--allow", allow_new_post, "--json", spec_step
+        )
+        # On swapped domains: old=d_post_new (n < 1), new=d_post_old (n < 2) -> `added` uses new_schema (d_post_old), so only_new_post is undefined on new!
+        self.assertEqual(p_post_add_ok.returncode, 2, p_post_add_ok.stderr)
+        p_post_add_match = run_xiryu(
+            "diff", "--old-domain", d_post_old, "--new-domain", d_post_new, "--allow", allow_new_post, "--json", spec_step
+        )
+        # Verify old_schema for added vs new_schema for added when directions align
+        p_post_add_valid = run_xiryu(
+            "diff", "--old-domain", d_post_old, "--new-domain", d_post_new, "--allow", allow_old_post, "--depth", "1", "--json", spec_step
+        )
+        self.assertEqual(p_post_add_valid.returncode, 3, p_post_add_valid.stderr)
+        depth_allow_doc = json.loads(p_post_add_valid.stdout)
+        self.assertEqual(depth_allow_doc["status"], "INCOMPLETE")
+        self.assertEqual(depth_allow_doc["kernel_proof"]["status"], "ACCEPTED")
+        self.assertEqual(depth_allow_doc["kernel_proof"]["kind"], "bounded_bmc")
+
+        allow_old_post_as_added = self.write(
+            "allow_wrong_side_macro.toml",
+            'schema = "xiryu-diff-allow/v1"\n'
+            '[[allow]]\ndirection = "added"\naction = "step"\npre = "n == 1"\npost = "only_old_post"\n',
+        )
+        p_wrong_post_side = run_xiryu(
+            "diff", "--old-domain", d_post_old, "--new-domain", d_post_new, "--allow", allow_old_post_as_added, spec_step
+        )
+        self.assertEqual(p_wrong_post_side.returncode, 2, p_wrong_post_side.stderr)
+        # Also verify `added` succeeds with `new`-only macro when `new` owns `only_new_post` and enables step 2
+        d_post_add_new = self.write(
+            "d_post_add_new.toml",
+            '[domain]\nname = "d_post_add_new"\nextends = "protocol"\n'
+            '[exprs.step_ok]\nexpr = "n < 2"\n'
+            '[exprs.only_new_post]\nexpr = "n == 2"\n',
+        )
+        d_post_add_old = self.write(
+            "d_post_add_old.toml",
+            '[domain]\nname = "d_post_add_old"\nextends = "protocol"\n'
+            '[exprs.step_ok]\nexpr = "n < 1"\n',
+        )
+        p_add_with_new_macro = run_xiryu(
+            "diff", "--old-domain", d_post_add_old, "--new-domain", d_post_add_new, "--allow", allow_new_post, "--json", spec_step
+        )
+        self.assertEqual(p_add_with_new_macro.returncode, 0, p_add_with_new_macro.stderr)
+        self.assertEqual(json.loads(p_add_with_new_macro.stdout)["status"], "ALLOWED")
+        # Opposite: same `only_new_post` with direction = "removed" fails (evaluates on old schema)
+        allow_new_macro_rem = self.write(
+            "allow_new_macro_rem.toml",
+            'schema = "xiryu-diff-allow/v1"\n'
+            '[[allow]]\ndirection = "removed"\naction = "step"\npre = "n == 1"\npost = "only_new_post"\n',
+        )
+        p_add_wrong_macro = run_xiryu(
+            "diff", "--old-domain", d_post_add_old, "--new-domain", d_post_add_new, "--allow", allow_new_macro_rem, spec_step
+        )
+        self.assertEqual(p_add_wrong_macro.returncode, 2, p_add_wrong_macro.stderr)
+        self.assertNotEqual(p_post_add_ok.returncode, 0)
+        self.assertEqual(p_post_add_match.returncode, 1)
+
+        # 5. Selective kernel rejection on new side only -> old_status="accepted", new_status="tv_rejected", exit 4
+        cnt_file = self.root / "dual_sel_cnt.txt"
+        sel_new_rej = _write_fake_kernel(
+            self.root,
+            "reject_new_tv",
+            _locked_counter_py(cnt_file)
+            + "if n >= 5:\n"
+            "    sys.stderr.write('REJECTED: new-side TV RUP failure\\n')\n"
+            "    sys.exit(1)\n"
+            f"res = subprocess.run([{str(KERNEL_BIN)!r}] + sys.argv[1:])\n"
+            "sys.exit(res.returncode)\n",
+        )
+        env_sel_new = dict(os.environ, XIRYU_KERNEL=str(sel_new_rej))
+        p_rej_new = run_xiryu(
+            "diff", "--old-domain", "protocol", "--new-domain", "protocol", "--json", spec_plain, env=env_sel_new
+        )
+        self.assertEqual(p_rej_new.returncode, 4, p_rej_new.stderr)
+        rej_new_doc = json.loads(p_rej_new.stdout)
+        self.assertEqual(rej_new_doc["status"], "REJECTED")
+        self.assertEqual(rej_new_doc["domain_comparison"]["old_status"], "accepted")
+        self.assertEqual(rej_new_doc["domain_comparison"]["new_status"], "tv_rejected")
+
