@@ -14,7 +14,7 @@ use certify::{
     certify_bounded_bmc, certify_inductive_closure, check_spec_atom_alignment, CertOutcome,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use xiryu_decl_ir::{BoolExpr, DeclarativeSpec, IntExpr, VarValues};
+use xiryu_decl_ir::{BoolExpr, DeclarativeSpec, EnumOperand, IntExpr, VarValues};
 
 type State = Vec<usize>;
 type Search<T> = Result<T, ExploreError>;
@@ -579,6 +579,7 @@ fn format_int_expr(e: &IntExpr, names: &HashMap<String, String>) -> String {
                 disp.to_string()
             }
         }
+        IntExpr::SymLookup(lk) => lk.display.clone(),
         IntExpr::Neg(sub) => format!("(-{})", format_int_expr(sub, names)),
         IntExpr::Bin { op, lhs, rhs } => {
             format!(
@@ -614,6 +615,7 @@ fn format_bool_expr(e: &BoolExpr, names: &HashMap<String, String>) -> String {
                 format!("not {}{disp}", pfx(*is_next))
             }
         }
+        BoolExpr::SymBoolRef { lookup } => lookup.display.clone(),
         BoolExpr::EnumEq {
             var,
             value,
@@ -623,6 +625,14 @@ fn format_bool_expr(e: &BoolExpr, names: &HashMap<String, String>) -> String {
             let disp = resolve_display(names, var);
             let op = if *positive { "==" } else { "!=" };
             format!("{}{disp} {op} {value}", pfx(*is_next))
+        }
+        BoolExpr::SymEnumEq {
+            lookup,
+            value,
+            positive,
+        } => {
+            let op = if *positive { "==" } else { "!=" };
+            format!("{} {op} {value}", lookup.display)
         }
         BoolExpr::EnumEqEnum {
             var1,
@@ -635,6 +645,16 @@ fn format_bool_expr(e: &BoolExpr, names: &HashMap<String, String>) -> String {
             let d2 = resolve_display(names, var2);
             let op = if *positive { "==" } else { "!=" };
             format!("{}{d1} {op} {}{d2}", pfx(*is_next1), pfx(*is_next2))
+        }
+        BoolExpr::SymEnumEqOp { lhs, rhs, positive } => {
+            let fmt_op = |op: &EnumOperand| match op {
+                EnumOperand::Var { name, is_next } => {
+                    format!("{}{}", pfx(*is_next), resolve_display(names, name))
+                }
+                EnumOperand::Sym(lk) => lk.display.clone(),
+            };
+            let op = if *positive { "==" } else { "!=" };
+            format!("{} {op} {}", fmt_op(lhs), fmt_op(rhs))
         }
         BoolExpr::RecEqUser {
             slot,
