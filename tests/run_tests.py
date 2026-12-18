@@ -82,9 +82,10 @@ SMOKE_TESTS = (
     "test_spec_ir",
     # Native formula size limits and memory cap (Issue #136)
     "test_native_property_limit",
-    # Finite data structures Phase 1c + 1d & Phase 2 (Issue #119)
+    # Finite data structures Phase 1c + 1d, Phase 2 & Phase 3 (Issue #119)
     "test_xry_maps_phase1cd",
     "test_declarative_maps_structs",
+    "test_trace_refine_maps",
 )
 HELP_TEST = "test_cli_coverage.CliArgumentAlignmentTest.test_help_detection_matches_argparse"
 CPU0_PINNED_TESTS = frozenset({

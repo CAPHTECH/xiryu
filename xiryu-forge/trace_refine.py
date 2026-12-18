@@ -104,6 +104,18 @@ _TOKEN_RE = re.compile(
     """,
     re.X,
 )
+_TOKEN_RE_EQ = re.compile(
+    r"""
+    (?P<ws>\s+)
+   |(?P<num>\d+(?:\.\d+)?)
+   |(?P<str>"(?:[^"\\\x00-\x1f]|\\.)*")
+   |(?P<root>\$prev\b|\$|@)
+   |(?P<ident>[A-Za-z_][A-Za-z0-9_]*)
+   |(?P<op>->|==|!=|<=|>=|[=<>+\-*(),.;{}\[\]])
+    """,
+    re.X,
+)
+_OBJECT_CALL_RE = re.compile(r"^\s*object\s*\(")
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _KEYWORDS = frozenset({"and", "or", "not", "true", "false", "null", "case", "else", "ghost"})
 _FUNCS = {
@@ -138,11 +150,12 @@ class _Tok:
     pos: int
 
 
-def _tokenize(src: str, where: str) -> list[_Tok]:
+def _tokenize(src: str, where: str, *, allow_eq: bool = False) -> list[_Tok]:
     toks: list[_Tok] = []
     pos = 0
+    pat = _TOKEN_RE_EQ if allow_eq else _TOKEN_RE
     while pos < len(src):
-        m = _TOKEN_RE.match(src, pos)
+        m = pat.match(src, pos)
         if m is None:
             raise ObsError(f"{where}: unexpected character {src[pos]!r} at offset {pos}")
         kind = m.lastgroup
@@ -177,9 +190,10 @@ class _Parser:
         allow_ghost: bool,
         allow_prev: bool,
         allow_wild: bool = False,
+        allow_eq: bool = False,
     ):
         self.where = where
-        self.toks = _tokenize(src, where)
+        self.toks = _tokenize(src, where, allow_eq=allow_eq)
         self.pos = 0
         self.ghosts = ghosts
         self.allow_ghost = allow_ghost
@@ -225,6 +239,57 @@ class _Parser:
         if _depth(node) > MAX_EXPR_DEPTH:
             raise ObsError(f"{self.where}: expression nested deeper than {MAX_EXPR_DEPTH}")
         return node
+
+    def parse_object(self) -> tuple:
+        """Parse whole-map `object($path, value_expr[, default = default_expr])` (Issue #119 Phase 3)."""
+        if not self.toks:
+            raise ObsError(f"{self.where}: empty expression")
+        try:
+            self.expect("object")
+            self.expect("(")
+            if self.at(")"):
+                raise self.err("object() requires at least 2 arguments: ($path, value_expr[, default = expr])")
+            path_node = self.parse_expr()
+            if path_node[0] != "path" or path_node[1] != "$":
+                raise ObsError(f"{self.where}: first argument of object() must be a `$...` JSON path")
+            if not self.at(","):
+                raise self.err("object() requires a value expression as its second argument")
+            self.pos += 1
+            self.elem_depth += 1
+            try:
+                val_node = self.parse_expr()
+            finally:
+                self.elem_depth -= 1
+            default_node: tuple | None = None
+            if self.at(","):
+                self.pos += 1
+                t = self.peek()
+                if t is None or t.kind != "ident" or t.text != "default":
+                    raise self.err("expected `default = <expr>` as the optional third argument of object()")
+                self.pos += 1
+                self.expect("=")
+                t_val = self.peek()
+                t_next = self.peek(1)
+                if (
+                    t_val is not None
+                    and t_val.kind == "ident"
+                    and t_val.text not in _KEYWORDS
+                    and t_next is not None
+                    and t_next.text == ")"
+                ):
+                    self.pos += 1
+                    default_node = ("sym", t_val.text)
+                else:
+                    default_node = self.parse_expr()
+            self.expect(")")
+        except RecursionError:
+            raise ObsError(f"{self.where}: expression nested too deeply") from None
+        if self.pos != len(self.toks):
+            raise self.err("unexpected trailing token")
+        for sub in (path_node, val_node, *([default_node] if default_node is not None else [])):
+            if _depth(sub) > MAX_EXPR_DEPTH:
+                raise ObsError(f"{self.where}: expression nested deeper than {MAX_EXPR_DEPTH}")
+        return ("object", path_node, val_node, default_node)
 
     def parse_expr(self) -> tuple:
         return self.parse_or()
@@ -286,7 +351,7 @@ class _Parser:
         root_tok = self.toks[self.pos]
         root = root_tok.text
         if root == "@" and self.elem_depth == 0:
-            raise self.err("`@` is only allowed inside the predicate of count/any/all")
+            raise self.err("`@` is only allowed inside the predicate of count/any/all or the value expression of object()")
         if root == "$prev" and not self.allow_prev:
             raise self.err("`$prev` is only allowed in ghost `next` expressions")
         self.pos += 1
@@ -404,6 +469,8 @@ class _Parser:
                     raise self.err(f"unknown ghost variable {nt.text!r}")
                 self.pos += 1
                 return ("ghost", nt.text)
+            if t.text == "object":
+                raise self.err("`object(...)` is only allowed as the top-level `[map]` expression for a 1-arg map/set")
             if t.text in _FUNCS:
                 return self.parse_call()
             raise self.err(
@@ -770,22 +837,50 @@ class _Ghost:
     next: tuple
 
 
+@dataclass(frozen=True)
+class _WholeMapSpec:
+    """A 1-arg map/set (or 1-arg record-map / pool field) eligible for `object(...)` projection."""
+
+    name: str
+    key_to_var: tuple[tuple[str, str], ...]  # ordered (canonical JSON key string, internal var name)
+    target: _Target
+    cell_labels: dict[str, str]  # internal var name -> public display name
+
+
+@dataclass(frozen=True)
+class _ObjectMap:
+    """Compiled whole-map `object($path, value_expr[, default = expr])` projection (Issue #119 Phase 3)."""
+
+    name: str
+    base_path: tuple  # ("path", "$", segs, text)
+    val_expr: tuple
+    default_expr: tuple | None
+    key_to_var: tuple[tuple[str, str], ...]
+    key_set: frozenset[str]
+    target: _Target
+    cell_labels: dict[str, str]
+
+
 @dataclass
 class ObsConfig:
-    maps: dict[str, tuple]  # abstract var -> expression AST
+    maps: dict[str, tuple]  # abstract var -> expression AST (or ("object_cell", map_name) for object()-mapped cells)
     hidden: tuple[str, ...]
     ghosts: tuple[_Ghost, ...]
     rank: tuple | None
     reject_unmapped: bool
     patterns: tuple[tuple[Any, ...], ...]  # referenced `$` paths (each covers its subtree) + ignore patterns
     targets: dict[str, _Target] = field(default_factory=dict)
-    read_patterns: tuple[tuple[Any, ...], ...] = ()  # referenced `$` paths only
+    read_patterns: tuple[tuple[Any, ...], ...] = ()  # referenced `$` paths only (subtree)
     ignore_patterns: tuple[tuple[Any, ...], ...] = ()
     partition_by: tuple | None = None  # `$...` path node
     audit: list[dict[str, str]] = field(default_factory=list)  # static soundness findings
     extra: dict[str, Any] = field(default_factory=dict)  # raw tables named by load_obs(extra_keys=...)
     # Issue #119: public names of map cells for the messages of `_project` (empty without maps).
     labels: dict[str, str] = field(default_factory=dict)
+    # Issue #119 Phase 3: whole-map `object(...)` projections and read-path-only coverage patterns.
+    object_maps: tuple[_ObjectMap, ...] = ()
+    exact_read_patterns: tuple[tuple[Any, ...], ...] = ()  # exact leaf paths (no subtree)
+    empty_read_patterns: tuple[tuple[Any, ...], ...] = ()  # empty container paths (`{}` / `[]` only)
 
 
 _OBS_TOP_KEYS = frozenset({"schema", "hidden", "rank", "@rank", "unmapped_fields", "ignore", "map", "ghost", "partition_by"})
@@ -886,6 +981,163 @@ def _collect_patterns(node: tuple) -> list[tuple[Any, ...]]:
         if n[0] == "path" and n[1] == "$":
             out.append(n[2])
     return out
+
+
+def _collect_object_patterns(
+    base_segs: tuple[Any, ...], val_expr: tuple
+) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    """Collect `(subtree_read, exact_read, empty_read)` patterns for `object(base, val_expr)`.
+
+    Unlike ordinary `$` paths (which cover their whole subtree), `@`-rooted paths inside `object(...)`
+    cover ONLY the read leaf paths (`exact_read`) and empty containers traversed along those paths
+    (`empty_read`), never unprojected sibling or nested fields (Issue #119 §5.6).
+    """
+    subtree_read: list[tuple[Any, ...]] = []
+    exact_read: list[tuple[Any, ...]] = []
+    empty_read: list[tuple[Any, ...]] = [base_segs]
+
+    def walk(node: tuple, cur_prefix: tuple[Any, ...] | None) -> None:
+        op = node[0]
+        if op == "path":
+            _, root, segs, _ = node
+            if root == "$":
+                subtree_read.append(segs)
+            elif root == "@" and cur_prefix is not None:
+                full = cur_prefix + segs
+                exact_read.append(full)
+                for k in range(len(cur_prefix), len(full)):
+                    empty_read.append(full[:k])
+            return
+        if op == "call":
+            fn, args = node[1], node[2]
+            if fn in _ELEM_FUNCS:
+                arr_expr, pred_expr = args[0], args[1]
+                if arr_expr[0] == "path" and arr_expr[1] == "@" and cur_prefix is not None:
+                    arr_prefix = cur_prefix + arr_expr[2]
+                    empty_read.append(arr_prefix)
+                    for k in range(len(cur_prefix), len(arr_prefix)):
+                        empty_read.append(arr_prefix[:k])
+                    walk(pred_expr, arr_prefix + (WILD,))
+                else:
+                    walk(arr_expr, cur_prefix)
+                    walk(pred_expr, None)
+                return
+            if fn == "contains":
+                arr_expr, needle_expr = args[0], args[1]
+                if arr_expr[0] == "path" and arr_expr[1] == "@" and cur_prefix is not None:
+                    arr_prefix = cur_prefix + arr_expr[2]
+                    empty_read.append(arr_prefix)
+                    for k in range(len(cur_prefix), len(arr_prefix)):
+                        empty_read.append(arr_prefix[:k])
+                    exact_read.append(arr_prefix + (WILD,))
+                else:
+                    walk(arr_expr, cur_prefix)
+                walk(needle_expr, cur_prefix)
+                return
+            for a in args:
+                walk(a, cur_prefix)
+            return
+        for ch in _children(node):
+            walk(ch, cur_prefix)
+
+    walk(val_expr, base_segs + (WILD,))
+    return subtree_read, exact_read, empty_read
+
+
+def _check_static_default(
+    node: tuple, target: _Target, where: str, ghost_targets: dict[str, _Target]
+) -> None:
+    """Statically validate an `object(..., default = expr)` expression against `target`."""
+    has_dynamic = any(n[0] in ("path", "ghost") for n in _walk_nodes(node))
+    if not has_dynamic:
+        try:
+            val = _eval(node, _Env(None, None, {}))
+            _to_target(val, target, where)
+        except (_EvalTypeError, _NotTotal, _WorkBudgetExceeded) as e:
+            raise ObsError(f"{where}: invalid default value: {e}") from None
+        return
+    op = node[0]
+    if op in ("and", "or", "not", "cmp") or (
+        op == "call" and node[1] in ("exists", "is_null", "any", "all", "contains")
+    ):
+        if target.kind != "bool":
+            raise ObsError(f"{where}: default expression produces bool, expected {target.describe()}")
+    elif op in ("arith", "neg") or (op == "call" and node[1] in ("len", "count", "clamp")):
+        if target.kind != "int":
+            raise ObsError(f"{where}: default expression produces number, expected {target.describe()}")
+    elif op == "ghost":
+        gt = ghost_targets.get(node[1])
+        if gt is not None and gt.kind != target.kind:
+            raise ObsError(
+                f"{where}: ghost.{node[1]} has type {gt.describe()}, expected {target.describe()}"
+            )
+
+
+_DSFL_MAP_1ARG_RE = re.compile(r"^mp_(\d+)_k(\d+)$")
+_DSFL_MAP_1ARG_REC_RE = re.compile(r"^mp_(\d+)_k(\d+)_f(\d+)$")
+_DSFL_MAP_MULTI_RE = re.compile(r"^mp_(\d+)_k(\d+(?:_\d+)+)(?:_f(\d+))?$")
+_DSFL_POOL_GEN_RE = re.compile(r"^pl_(\d+)_k(\d+)_f(\d+)$")
+_DSFL_POOL_LEG_RE = re.compile(r"^pl_(\d+)_(.+)__(\d+)__(.+)$")
+_DISP_1ARG_SCALAR_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\[([^\[\],]+)\]$")
+_DISP_1ARG_FIELD_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\[([^\[\],]+)\]\.([A-Za-z_][A-Za-z0-9_]*)$")
+_DISP_MULTI_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\[[^\]]+\](?:\.([A-Za-z_][A-Za-z0-9_]*))?$")
+
+
+def _whole_map_catalog(
+    spec: bc.Spec, decls: dict[str, bc.Decl], naming: "_Naming | None"
+) -> tuple[dict[str, _WholeMapSpec], set[str], set[str]]:
+    """Build `(whole_maps, multi_arg_maps, record_maps)` eligible for / rejected by `object(...)`."""
+    whole_maps: dict[str, _WholeMapSpec] = {}
+    multi_arg_maps: set[str] = set()
+    record_maps: set[str] = set()
+    if naming is None:
+        for m in spec.maps:
+            if m.key_kind == "tuple":
+                multi_arg_maps.add(m.name)
+                continue
+            key_to_var = tuple((str(k), cell) for k, cell in zip(m.keys, m.cells))
+            cell_labels = {cell: m.public(i) for i, cell in enumerate(m.cells)}
+            target = _decl_target(decls[m.cells[0]], None)
+            whole_maps[m.name] = _WholeMapSpec(m.name, key_to_var, target, cell_labels)
+        return whole_maps, multi_arg_maps, record_maps
+
+    grouped: dict[str, list[tuple[str, str, str]]] = {}
+    for vd in naming.decl_spec.decls:
+        disp = _decl_display_name(vd)
+        xn = vd.xry_name
+        if _DSFL_MAP_1ARG_RE.fullmatch(xn):
+            m = _DISP_1ARG_SCALAR_RE.fullmatch(disp)
+            if m is not None:
+                grouped.setdefault(m.group(1), []).append((m.group(2), xn, disp))
+        elif _DSFL_MAP_1ARG_REC_RE.fullmatch(xn) or _DSFL_POOL_GEN_RE.fullmatch(xn) or _DSFL_POOL_LEG_RE.fullmatch(xn):
+            m = _DISP_1ARG_FIELD_RE.fullmatch(disp)
+            if m is not None:
+                record_maps.add(m.group(1))
+                grouped.setdefault(f"{m.group(1)}.{m.group(3)}", []).append((m.group(2), xn, disp))
+        elif _DSFL_MAP_MULTI_RE.fullmatch(xn):
+            m = _DISP_MULTI_RE.fullmatch(disp)
+            if m is not None:
+                multi_arg_maps.add(m.group(1))
+                if m.group(2) is not None:
+                    multi_arg_maps.add(f"{m.group(1)}.{m.group(2)}")
+
+    for tname, entries in grouped.items():
+        if tname in naming.var:
+            continue
+        keys = [k for k, _, _ in entries]
+        if len(set(keys)) != len(keys):
+            continue
+        targets_seen = [_decl_target(decls[xn], naming) for _, xn, _ in entries]
+        first_t = targets_seen[0]
+        if any(t != first_t for t in targets_seen[1:]):
+            continue
+        whole_maps[tname] = _WholeMapSpec(
+            name=tname,
+            key_to_var=tuple((k, xn) for k, xn, _ in entries),
+            target=first_t,
+            cell_labels={xn: disp for _, xn, disp in entries},
+        )
+    return whole_maps, multi_arg_maps, record_maps
 
 
 def _decl_display_name(vd: Any) -> str:
@@ -1030,15 +1282,10 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
 
     decls = {d.name: d for d in spec.decls}
     pubn = _PublicNames(spec) if naming is None and spec.public_names else None
+    whole_maps, multi_arg_maps, record_maps = _whole_map_catalog(spec, decls, naming)
 
-    def resolve(name: str) -> str | None:
+    def resolve_scalar(name: str) -> str | None:
         if pubn is not None:
-            if name in pubn.map_names:
-                raise ObsError(
-                    f"{source}: {name!r} is a whole `map` / `set`; name its cells one by one "
-                    f"(`{name}[key]`). Projecting a whole map (one JSON object onto all cells) is not "
-                    "supported yet (Issue #119 Phase 3)"
-                )
             return pubn.var_in.get(name)
         if naming is None:
             return name if name in decls else None
@@ -1049,7 +1296,12 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         raise ObsError(f"{source}: `hidden` must be a list of abstract variable names")
     hidden_raw: list[str] = []
     for h in hidden_given:
-        xh = resolve(h)
+        if h in whole_maps or h in multi_arg_maps or h in record_maps:
+            raise ObsError(
+                f"{source}: {h!r} is a whole `map` / `set`; `hidden` must name its cells one by one "
+                f"(`{h}[key]`) (whole-map `hidden` is not supported; Issue #119 Phase 3 covers `[map]` `object(...)` only)"
+            )
+        xh = resolve_scalar(h)
         if xh is None:
             raise ObsError(f"{source}: `hidden` names undeclared abstract variable {h!r}")
         hidden_raw.append(xh)
@@ -1065,6 +1317,7 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         raise ObsError(f"{source}: `ghost` must be a table of `[ghost.NAME]` tables")
     ghost_names = frozenset(ghost_tbl)
     ghosts: list[_Ghost] = []
+    ghost_targets: dict[str, _Target] = {}
     for gname in sorted(ghost_tbl):
         tbl = ghost_tbl[gname]
         where = f"{source} [ghost.{gname}]"
@@ -1084,23 +1337,82 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         _check_syms(init_ast, target, f"{where} init")
         _check_syms(next_ast, target, f"{where} next")
         ghosts.append(_Ghost(gname, target, init_ast, next_ast))
+        ghost_targets[gname] = target
 
     map_tbl = doc.get("map")
     if not isinstance(map_tbl, dict):
         raise ObsError(f"{source}: `[map]` table is required")
     maps: dict[str, tuple] = {}
     targets: dict[str, _Target] = {}
+    object_maps: list[_ObjectMap] = []
     for given, expr in map_tbl.items():
         where = f"{source} [map] {given}"
-        vname = resolve(given)
+        if not isinstance(expr, str):
+            raise ObsError(f"{where}: mapping must be an expression string")
+        if given in whole_maps:
+            if not _OBJECT_CALL_RE.match(expr):
+                raise ObsError(
+                    f"{where}: {given!r} is a whole `map` / `set`; project it with `object($..., ...)` "
+                    f"(Issue #119 Phase 3) or name its cells one by one (`{given}[key]`)"
+                )
+            wm = whole_maps[given]
+            _, base_path, val_expr, default_expr = _Parser(
+                expr, where, ghosts=ghost_names, allow_ghost=True, allow_prev=False, allow_eq=True
+            ).parse_object()
+            for _, vname in wm.key_to_var:
+                cell_label = wm.cell_labels[vname]
+                if vname in maps:
+                    raise ObsError(
+                        f"{where}: cannot mix whole-map `object(...)` with per-cell mapping for {cell_label!r}"
+                    )
+                if vname in hidden_raw:
+                    raise ObsError(
+                        f"{where}: cannot mix whole-map `object(...)` with `hidden` cell {cell_label!r}"
+                    )
+            val_expr = _check_syms(val_expr, wm.target, where)
+            if default_expr is not None:
+                default_expr = _check_syms(default_expr, wm.target, f"{where} default")
+                _check_static_default(default_expr, wm.target, f"{where} default", ghost_targets)
+            om = _ObjectMap(
+                name=wm.name,
+                base_path=base_path,
+                val_expr=val_expr,
+                default_expr=default_expr,
+                key_to_var=wm.key_to_var,
+                key_set=frozenset(k for k, _ in wm.key_to_var),
+                target=wm.target,
+                cell_labels=wm.cell_labels,
+            )
+            object_maps.append(om)
+            for _, vname in wm.key_to_var:
+                maps[vname] = ("object_cell", wm.name)
+                targets[vname] = wm.target
+            continue
+        if given in multi_arg_maps:
+            raise ObsError(
+                f"{where}: {given!r} is a multi-argument `map` / `rel`; `object(...)` supports 1-arg maps only "
+                f"— name its cells one by one (`{given}[k1,k2]`)"
+            )
+        if given in record_maps:
+            raise ObsError(
+                f"{where}: {given!r} is a record-valued `map` / `pool`; project each field separately "
+                f"(`\"{given}.<field>\" = 'object(...)'`) or name its cells one by one"
+            )
+        vname = resolve_scalar(given)
         if vname is None:
             raise ObsError(f"{where}: undeclared abstract variable {given!r}")
         if vname in maps:
+            if maps[vname][0] == "object_cell":
+                raise ObsError(
+                    f"{where}: cannot mix per-cell mapping {given!r} with whole-map `object(...)` for {maps[vname][1]!r}"
+                )
             raise ObsError(f"{where}: variable is mapped twice")
         if vname in hidden_raw:
             raise ObsError(f"{where}: variable is both mapped and listed in `hidden`")
-        if not isinstance(expr, str):
-            raise ObsError(f"{where}: mapping must be an expression string")
+        if _OBJECT_CALL_RE.match(expr):
+            raise ObsError(
+                f"{where}: `object(...)` is only allowed for a 1-arg `map` / `set` (or 1-arg record-map field), not {given!r}"
+            )
         target = _decl_target(decls[vname], naming)
         ast = _Parser(expr, where, ghosts=ghost_names, allow_ghost=True, allow_prev=False).parse_full()
         ast = _check_syms(ast, target, where)
@@ -1141,8 +1453,21 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
             raise ObsError(f"{source}: `partition_by` must be a `$.field...` path (not `$` itself)")
 
     read: list[tuple[Any, ...]] = []
-    for ast in [*maps.values(), *(g.init for g in ghosts), *(g.next for g in ghosts)] + ([rank_ast] if rank_ast else []):
+    exact_read: list[tuple[Any, ...]] = []
+    empty_read: list[tuple[Any, ...]] = []
+    for ast in [
+        *(a for a in maps.values() if a[0] != "object_cell"),
+        *(g.init for g in ghosts),
+        *(g.next for g in ghosts),
+    ] + ([rank_ast] if rank_ast else []):
         read.extend(_collect_patterns(ast))
+    for om in object_maps:
+        sub_r, ex_r, emp_r = _collect_object_patterns(om.base_path[2], om.val_expr)
+        read.extend(sub_r)
+        exact_read.extend(ex_r)
+        empty_read.extend(emp_r)
+        if om.default_expr is not None:
+            read.extend(_collect_patterns(om.default_expr))
     if partition_ast is not None:
         read.append(partition_ast[2])
     ignored: list[tuple[Any, ...]] = []
@@ -1158,7 +1483,8 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
     hidden_t = tuple(h for h in (d.name for d in spec.decls) if h in hidden_raw)
     show = ((lambda x: naming.var_display[x]) if naming is not None
             else (lambda x: pubn.var_display[x]) if pubn is not None else (lambda x: x))
-    audit = _static_audit(spec, maps, ghosts, rank_ast, hidden_t, unm, ign, ignored, show)
+    object_maps_t = tuple(object_maps)
+    audit = _static_audit(spec, maps, ghosts, rank_ast, hidden_t, unm, ign, ignored, show, object_maps=object_maps_t)
     return ObsConfig(
         maps=maps,
         hidden=hidden_t,
@@ -1173,23 +1499,29 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         audit=audit,
         extra={k: doc[k] for k in extra_keys if k in doc},
         labels=dict(pubn.var_display) if pubn is not None else {},
+        object_maps=object_maps_t,
+        exact_read_patterns=tuple(dict.fromkeys(exact_read)),
+        empty_read_patterns=tuple(dict.fromkeys(empty_read)),
     )
 
 
 # ------------------------------------------------------------------ obs.toml soundness audit
-def _refs(node: tuple) -> tuple[bool, set[str]]:
-    """(reads the snapshot through `$` / `$prev`, ghost names read)."""
+def _refs(node: tuple, *, count_elem: bool = False) -> tuple[bool, set[str]]:
+    """(reads the snapshot through `$` / `$prev` [and `@` if `count_elem`], ghost names read)."""
     reads = False
     ghosts: set[str] = set()
+    roots = ("$", "$prev", "@") if count_elem else ("$", "$prev")
     for n in _walk_nodes(node):
-        if n[0] == "path" and n[1] in ("$", "$prev"):
+        if n[0] == "path" and n[1] in roots:
             reads = True
         elif n[0] == "ghost":
             ghosts.add(n[1])
     return reads, ghosts
 
 
-def _static_audit(spec, maps, ghosts, rank_ast, hidden, unm, ign_text, ignored, show) -> list[dict[str, str]]:
+def _static_audit(
+    spec, maps, ghosts, rank_ast, hidden, unm, ign_text, ignored, show, *, object_maps: tuple[_ObjectMap, ...] = ()
+) -> list[dict[str, str]]:
     """Findings that can weaken what CONFORMS means (syntactic, per obs.toml; see the docs)."""
     out: list[dict[str, str]] = []
     # A ghost observes the implementation if its init/next reads the snapshot, directly or via another such ghost.
@@ -1206,10 +1538,18 @@ def _static_audit(spec, maps, ghosts, rank_ast, hidden, unm, ign_text, ignored, 
                 observing.add(g.name)
                 changed = True
     for vname, ast in maps.items():
+        if ast[0] == "object_cell":
+            continue
         reads, gs = _refs(ast)
         if not reads and not (gs & observing):
             out.append({"code": "CONSTANT_PROJECTION", "severity": "warning",
                         "detail": f"[map] {show(vname)} reads no JSON value (directly or through a ghost): its value never depends on the implementation"})
+    for om in object_maps:
+        if om.default_expr is None:
+            reads, gs = _refs(om.val_expr, count_elem=True)
+            if not reads and not (gs & observing):
+                out.append({"code": "CONSTANT_PROJECTION", "severity": "warning",
+                            "detail": f"[map] {om.name} reads no JSON value (directly or through a ghost): its value never depends on the implementation"})
     if rank_ast is not None:
         reads, gs = _refs(rank_ast)
         if not reads and not (gs & observing):
@@ -1231,28 +1571,53 @@ def _static_audit(spec, maps, ghosts, rank_ast, hidden, unm, ign_text, ignored, 
     return out
 
 
-def _leaf_counts(raw: Any, read: tuple, ignored: tuple, acc: dict[str, int]) -> None:
-    """Count leaf values read by a mapping, covered only by `ignore`, or neither."""
-    def covered(path: tuple, pats: tuple) -> bool:
-        return any(
-            len(p) <= len(path) and all(ps is WILD or (type(ps) is type(s) and ps == s) for ps, s in zip(p, path))
-            for p in pats
-        )
+def _seg_match(ps: Any, s: Any) -> bool:
+    return ps is WILD or (type(ps) is type(s) and ps == s)
 
+
+def _pat_matches_prefix(path: tuple[Any, ...], pats: tuple[tuple[Any, ...], ...]) -> bool:
+    return any(
+        len(p) <= len(path) and all(_seg_match(ps, s) for ps, s in zip(p, path))
+        for p in pats
+    )
+
+
+def _pat_matches_exact(path: tuple[Any, ...], pats: tuple[tuple[Any, ...], ...]) -> bool:
+    return any(
+        len(p) == len(path) and all(_seg_match(ps, s) for ps, s in zip(p, path))
+        for p in pats
+    )
+
+
+def _leaf_counts(
+    raw: Any,
+    read: tuple,
+    ignored: tuple,
+    acc: dict[str, int],
+    *,
+    exact_read: tuple = (),
+    empty_read: tuple = (),
+) -> None:
+    """Count leaf values read by a mapping, covered only by `ignore`, or neither."""
     stack: list[tuple[tuple, Any, str | None]] = [((), raw, None)]
     while stack:
         path, node, cls = stack.pop()
         # `read` is inherited by the whole subtree; `ignored` is not final: a mapping may still read
         # a value below an ignored prefix (`ignore = ["$.obj"]`, `x = "$.obj.x"`), and then it is read.
-        if cls != "read" and covered(path, read):
+        if cls != "read" and _pat_matches_prefix(path, read):
             cls = "read"
-        elif cls is None and covered(path, ignored):
+        elif cls is None and _pat_matches_prefix(path, ignored):
             cls = "ignored"
         if isinstance(node, dict) and node:
             stack.extend((path + (k,), v, cls) for k, v in node.items())
         elif isinstance(node, list) and node:
             stack.extend((path + (i,), v, cls) for i, v in enumerate(node))
         else:
+            if cls != "read":
+                if exact_read and _pat_matches_exact(path, exact_read):
+                    cls = "read"
+                elif empty_read and isinstance(node, (dict, list)) and not node and _pat_matches_exact(path, empty_read):
+                    cls = "read"
             acc[cls or "unmapped"] += 1
 
 
@@ -1388,18 +1753,18 @@ def split_partitions(trace: _RawTrace, key_path: tuple) -> list[_RawTrace]:
 
 
 # ------------------------------------------------------------------ Projection
-def _unmapped_paths(raw: Any, patterns: tuple[tuple[Any, ...], ...]) -> list[str]:
-    def covered(path: tuple[Any, ...]) -> bool:
-        for p in patterns:
-            if len(p) <= len(path) and all(ps is WILD or (type(ps) is type(s) and ps == s) for ps, s in zip(p, path)):
-                return True
-        return False
-
+def _unmapped_paths(
+    raw: Any,
+    patterns: tuple[tuple[Any, ...], ...],
+    *,
+    exact_patterns: tuple[tuple[Any, ...], ...] = (),
+    empty_patterns: tuple[tuple[Any, ...], ...] = (),
+) -> list[str]:
     out: list[str] = []
     stack: list[tuple[tuple[Any, ...], Any]] = [((), raw)]
     while stack:
         path, node = stack.pop()
-        if covered(path):
+        if _pat_matches_prefix(path, patterns):
             continue
         if isinstance(node, dict) and node:
             for k in reversed(list(node)):
@@ -1408,6 +1773,10 @@ def _unmapped_paths(raw: Any, patterns: tuple[tuple[Any, ...], ...]) -> list[str
             for i in range(len(node) - 1, -1, -1):
                 stack.append((path + (i,), node[i]))
         else:
+            if exact_patterns and _pat_matches_exact(path, exact_patterns):
+                continue
+            if empty_patterns and isinstance(node, (dict, list)) and not node and _pat_matches_exact(path, empty_patterns):
+                continue
             out.append(_path_text("$", path))
     return out
 
@@ -1461,8 +1830,41 @@ def _guarded(fn, item: str, where: str):
 def _project(
     obs: ObsConfig, raw: Any, prev_raw: Any, prev_ghost: dict[str, Any] | None, where: str
 ) -> tuple[dict[str, Any], dict[str, Any], int | None]:
+    resolved_objs: list[tuple[_ObjectMap, dict[str, Any]]] = []
+    for om in obs.object_maps:
+        env_base = _Env(raw, None, {})
+        try:
+            obj_val = _resolve_path(om.base_path, env_base)
+        except _Undefined as e:
+            raise _StepFailure(
+                REASON_MAP_NOT_TOTAL,
+                f"map {om.name}: object path {e.path_text} is missing",
+                f"map {om.name}",
+            ) from None
+        if not isinstance(obj_val, dict):
+            raise _StepFailure(
+                REASON_MAP_NOT_TOTAL,
+                f"map {om.name}: object path {om.base_path[3]} must be a JSON object, got {_kind(obj_val)}",
+                f"map {om.name}",
+            )
+        extra_keys = sorted(k for k in obj_val if k not in om.key_set)
+        if extra_keys:
+            shown = ", ".join(repr(k) for k in extra_keys[:MAX_REPORTED_UNMAPPED])
+            more = f" (+{len(extra_keys) - MAX_REPORTED_UNMAPPED} more)" if len(extra_keys) > MAX_REPORTED_UNMAPPED else ""
+            raise _StepFailure(
+                REASON_MAP_NOT_TOTAL,
+                f"map {om.name}: unexpected key(s) in {om.base_path[3]} outside declared domain: {shown}{more}",
+                f"map {om.name}",
+            )
+        resolved_objs.append((om, obj_val))
+
     if obs.reject_unmapped:
-        unmapped = _unmapped_paths(raw, obs.patterns)
+        unmapped = _unmapped_paths(
+            raw,
+            obs.patterns,
+            exact_patterns=obs.exact_read_patterns,
+            empty_patterns=obs.empty_read_patterns,
+        )
         if unmapped:
             shown = ", ".join(unmapped[:MAX_REPORTED_UNMAPPED])
             more = f" (+{len(unmapped) - MAX_REPORTED_UNMAPPED} more)" if len(unmapped) > MAX_REPORTED_UNMAPPED else ""
@@ -1482,10 +1884,40 @@ def _project(
             ghost[g.name] = _guarded(lambda: _to_target(_eval(g.next, env), g.target, f"ghost.{g.name}"), f"ghost.{g.name} next", where)
     image: dict[str, Any] = {}
     for vname, ast in obs.maps.items():
+        if ast[0] == "object_cell":
+            continue
         env = _Env(raw, None, ghost, work)
         tgt = obs.targets[vname]
         label = obs.labels.get(vname, vname)
         image[vname] = _guarded(lambda: _to_target(_eval(ast, env), tgt, label), f"map {label}", where)
+    for om, obj_val in resolved_objs:
+        if om.default_expr is None:
+            missing_keys = [k for k, _ in om.key_to_var if k not in obj_val]
+            if missing_keys:
+                shown = ", ".join(repr(k) for k in missing_keys[:MAX_REPORTED_UNMAPPED])
+                more = f" (+{len(missing_keys) - MAX_REPORTED_UNMAPPED} more)" if len(missing_keys) > MAX_REPORTED_UNMAPPED else ""
+                raise _StepFailure(
+                    REASON_MAP_NOT_TOTAL,
+                    f"map {om.name}: missing key(s) in {om.base_path[3]} (no `default` specified): {shown}{more}",
+                    f"map {om.name}",
+                )
+        for k_str, vname in om.key_to_var:
+            cell_label = om.cell_labels[vname]
+            env = _Env(raw, None, ghost, work)
+            if k_str in obj_val:
+                env.spend(1)
+                env.elems.append(obj_val[k_str])
+                try:
+                    val = _guarded(lambda: _eval(om.val_expr, env), f"map {cell_label}", where)
+                finally:
+                    env.elems.pop()
+            else:
+                assert om.default_expr is not None
+                val = _guarded(lambda: _eval(om.default_expr, env), f"map {cell_label} default", where)
+            try:
+                image[vname] = _to_target(val, om.target, cell_label)
+            except (_EvalTypeError, _NotTotal) as e:
+                raise _StepFailure(REASON_MAP_NOT_TOTAL, f"map {cell_label}: {e}", f"map {cell_label}") from None
     rank_val: int | None = None
     if obs.rank is not None:
         env = _Env(raw, None, ghost, work)
@@ -1611,7 +2043,14 @@ def _check_one_trace(
         except _StepFailure as e:
             return fail(e.reason, t, e.detail, item=e.item, status="INVALID_TRACE")
         if leaves is not None:
-            _leaf_counts(raw, obs.read_patterns, obs.ignore_patterns, leaves)
+            _leaf_counts(
+                raw,
+                obs.read_patterns,
+                obs.ignore_patterns,
+                leaves,
+                exact_read=obs.exact_read_patterns,
+                empty_read=obs.empty_read_patterns,
+            )
         proj.append((image, rank_val))
         if rank_val is not None and rank_val < 0:
             return fail(REASON_RANK_NEGATIVE, t, f"rank = {rank_val} < 0 (RankNonNeg)", observed=image)
