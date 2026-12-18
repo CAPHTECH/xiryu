@@ -98,8 +98,8 @@ PARSER_FAULTS = {
     "A1": [("} else {\n                        clauses.push(RawBool::Ast(BoolAst::Lit {\n                            positive: false,",
             "} else if !FAULT {\n                        clauses.push(RawBool::Ast(BoolAst::Lit {\n                            positive: false,")],
     "A2": [("if falsified {", "if falsified && FAULT {continue;} if falsified {")],
-    "A3": [("if is_next {\n            self.next_vars.insert(name.clone());\n        }\n        Ok(IntAst::Var",
-            "if !FAULT && is_next {\n            self.next_vars.insert(name.clone());\n        }\n        Ok(IntAst::Var")],
+    "A3": [("if is_next {\n            self.next_vars.insert(name.clone());\n        }\n        Ok(SymIntAst::Var",
+            "if !FAULT && is_next {\n            self.next_vars.insert(name.clone());\n        }\n        Ok(SymIntAst::Var")],
     "A6": [("positive: false,\n                            is_next: t_next,",
             "positive: FAULT,\n                            is_next: t_next,")],
 }
@@ -147,7 +147,8 @@ CNF_FAULTS = {
             ("onehots.extend(extra_onehots[t].iter().cloned());",
              "if !FAULT { onehots.extend(extra_onehots[t].iter().cloned()); }")],
     "T1": [("if !*negated {", "if FAULT || !*negated {")],
-    "T2": [("self.emit_implies(&[z], &neg_nnf, t)?;", "if !FAULT { self.emit_implies(&[z], &neg_nnf, t)?; }")],
+    "T2": [("let neg_nnf = to_nnf(ast, true);\n        self.emit_implies(&[-z], &pos_nnf, t)?;\n        self.emit_implies(&[z], &neg_nnf, t)?;",
+            "let neg_nnf = to_nnf(ast, true);\n        self.emit_implies(&[-z], &pos_nnf, t)?;\n        if !FAULT { self.emit_implies(&[z], &neg_nnf, t)?; }")],
     "T3": [("self.emit_implies(&[-z], comp, t)?;", "self.emit_implies(&[if FAULT {z} else {-z}], comp, t)?;")],
     "T13": [("make_and(vec![\n                        make_or(vec![a_pos, b_pos]),",
              """if FAULT { return make_or(vec![make_and(vec![a_pos,b_pos]),make_and(vec![a_neg,b_neg])]); }
@@ -170,17 +171,16 @@ VERIFY_FAULTS = {
 def build_mutants(outdir: Path) -> None:
     root = HERE.parent.parent
     forge = outdir / "xiryu-forge-rs"
-    shutil.copytree(root / forge.name, forge, ignore=shutil.ignore_patterns("target", ".git"))
-    for name in ("declarative_templates", "guard_packs", "prompts"):
-        shutil.copytree(root / "xiryu-forge" / name, outdir / "xiryu-forge" / name)
-    for rel, faults in (
+    fault_specs = (
         ("src/xry_parser.rs", PARSER_FAULTS),
         ("crates/xiryu-decl-ir/src/expr.rs", INCLUDE_FAULTS),
         ("src/cnf.rs", CNF_FAULTS),
         ("src/verify.rs", VERIFY_FAULTS),
-    ):
-        path = forge / rel
-        src = path.read_text(encoding="utf-8")
+    )
+    # Validate and prepare patched sources before copying/building so a pattern mismatch never leaves partial dirs.
+    patched: list[tuple[str, str]] = []
+    for rel, faults in fault_specs:
+        src = (root / "xiryu-forge-rs" / rel).read_text(encoding="utf-8")
         for code, edits in faults.items():
             for old, new in edits:
                 if src.count(old) != 1:
@@ -192,7 +192,12 @@ fn inject(code: &str) -> bool {
     NAME.get_or_init(|| std::env::current_exe().unwrap().file_stem().unwrap().to_str().unwrap().to_owned()) == code
 }
 """
-        path.write_text(src, encoding="utf-8")
+        patched.append((rel, src))
+    shutil.copytree(root / forge.name, forge, ignore=shutil.ignore_patterns("target", ".git"))
+    for name in ("declarative_templates", "guard_packs", "prompts"):
+        shutil.copytree(root / "xiryu-forge" / name, outdir / "xiryu-forge" / name)
+    for rel, src in patched:
+        (forge / rel).write_text(src, encoding="utf-8")
     target = forge / "target"
     subprocess.run(["cargo", "build", "--offline", "--locked", "--bin", "xiryu-forge",
                     "--target-dir", str(target.resolve())], cwd=forge, check=True)
