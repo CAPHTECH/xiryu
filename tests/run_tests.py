@@ -51,6 +51,7 @@ SMOKE_TESTS = (
     "test_cli_coverage",
     "test_import_closure",
     "test_agent_output",
+    "test_check_evidence",
     "test_status_contract",
     "test_error_contract",
     "test_solver_output",

@@ -487,6 +487,13 @@ fn make_parent(file: &str) -> Result<(), CliErr> {
     Ok(())
 }
 
+/// Attach an opt-in `evidence` object to a JSON result record (`--evidence`).
+pub(super) fn push_evidence(rec: &mut Json, evidence: Json) {
+    if let Json::Object(pairs) = rec {
+        pairs.push(("evidence".into(), evidence));
+    }
+}
+
 /// On argument refusal only, discard the last explicit report if its prefix identifies a check document.
 pub(super) fn refused(args: &[String], err: CliErr) -> ExitCode {
     if !args
@@ -530,8 +537,8 @@ pub(super) fn refused(args: &[String], err: CliErr) -> ExitCode {
         eprintln!(
             "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH]
                    [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH]
-                   [--reference-timeout SECONDS] [--reference-memory MiB]
-                   [--require-reference]
+                   [--evidence] [--reference-timeout SECONDS]
+                   [--reference-memory MiB] [--require-reference]
                    spec [spec ...]
 xiryu check: error: {msg}"
         );

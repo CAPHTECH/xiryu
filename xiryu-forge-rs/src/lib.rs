@@ -7,6 +7,7 @@ pub mod compose;
 pub mod config_extract;
 pub mod decl;
 pub mod decl_meta;
+pub mod evidence;
 pub mod explore;
 pub mod json;
 pub mod mem_cap;

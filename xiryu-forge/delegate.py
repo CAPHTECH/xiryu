@@ -445,6 +445,11 @@ def _main() -> None:
         metavar="PATH",
         help="Also write the compact JSON to PATH ('-' = stdout, same as --json)",
     )
+    p_check.add_argument(
+        "--evidence",
+        action="store_true",
+        help="With --json or --json-out in native check (core .xry or declarative .toml), include per-stage trust assumptions and evidence (schema xiryu-evidence/v1)",
+    )
     _add_reference_budget_args(p_check)
 
     p_domain = sub.add_parser("domain", help="Manage, gate-check, forge, and verify DSFLs")
@@ -1182,6 +1187,12 @@ def _dispatch(args: argparse.Namespace) -> None:
         ):
             raise XiryuError(
                 "--reference-timeout / --reference-memory / --require-reference / --no-cache / --verbose require --domain"
+            )
+        if args.evidence:
+            if not (args.json or args.json_out is not None):
+                raise XiryuError("--evidence requires --json or --json-out")
+            raise XiryuError(
+                "--evidence is only supported by native `xiryu check` for core .xry and declarative .toml DSFLs"
             )
         if args.domain:
             sys.exit(_domain_guard(lambda: _check_domain_specs(args, args.specs, multi=len(args.specs) > 1)))

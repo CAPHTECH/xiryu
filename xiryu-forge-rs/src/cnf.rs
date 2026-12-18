@@ -478,6 +478,8 @@ pub struct Spec {
     /// Parallel to `inits` when built by the `.xry` parser: `None` for an `init` line, else the
     /// map whose `= <default>` produced it.
     pub init_origins: Vec<Option<InitOrigin>>,
+    /// True when the `.xry` source explicitly used `havoc(...)` or `unchanged(...)`.
+    pub used_havoc_or_unchanged: bool,
 }
 
 /// A map key: an integer (normalized, `m[007]` is key 7) or a label (`m[007]` is the label `007`).
@@ -929,6 +931,7 @@ impl Spec {
             public_names: BTreeMap::new(),
             action_origins: BTreeMap::new(),
             init_origins: Vec::new(),
+            used_havoc_or_unchanged: false,
         })
     }
 }

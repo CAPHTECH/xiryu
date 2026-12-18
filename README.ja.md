@@ -155,7 +155,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | :--- | :--- | :--- |
 | `check` | ネイティブ | `.xry` と宣言的 DSFL（`--domain` に組み込みテンプレートまたは `.toml`） |
 | `check --domain <Python DSFL>` | 委譲 | `domain.toml` のない `domains/<name>/`: 同梱の `sql_migration`（`.sqlm`）・`approval_flow`（`.aflow`）と `domain new` で作った DSFL |
-| `check --json` / `check --json-out` | ネイティブ | `.xry` の `xiryu-check/v1` と宣言的 DSFL の `xiryu-domain-check/v1` を出力。Python 製 DSFL は引き続き委譲（[JSON レポート](docs/agent-output.en.md)） |
+| `check --json` / `check --json-out` | ネイティブ | `.xry` の `xiryu-check/v1` と宣言的 DSFL の `xiryu-domain-check/v1` を出力（任意の `--evidence` で `xiryu-evidence/v1` を付与）。Python 製 DSFL は引き続き委譲（[JSON レポート](docs/agent-output.en.md)） |
 | `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否 |
 | `forge` | ネイティブ | |
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ |

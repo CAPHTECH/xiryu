@@ -16,6 +16,7 @@ use xiryu_decl_semantics::{build_semantics, SemExpr, SemObject, SemVal};
 use xiryu_decl_xry::emit_xry;
 
 use crate::cnf::{DeclKind, Mode, Spec, Val};
+use crate::evidence::{decl_evidence, DeclTvEvidence, ExplicitOutcome};
 use crate::explore::{check_deadline, fold, models, run_explore, subst, ExploreError, Layer};
 use crate::json::{parse_json, Json};
 use crate::solver::{verify_kernel_protocol, SolverConfig};
@@ -697,13 +698,33 @@ pub(crate) fn explore_reachability_b(
     })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ExplicitCheck {
+    Completed {
+        states: usize,
+        status: &'static str,
+        depth: Option<usize>,
+    },
+    Truncated(&'static str),
+}
+
+fn classify_budget_reason(msg: &str) -> &'static str {
+    if msg.contains("timed out") {
+        "timeout"
+    } else if msg.contains("assignments") {
+        "assignment_limit"
+    } else {
+        "state_limit"
+    }
+}
+
 pub(crate) fn cross_check_explicit(
     pipe_res: &VerifyOutput,
     sem: &BSemantics,
     final_steps: usize,
     max_states: usize,
     timeout_s: Option<f64>,
-) -> Result<Option<(usize, &'static str, Option<usize>)>, DeclRunErr> {
+) -> Result<ExplicitCheck, DeclRunErr> {
     let explore_mode = match sem.mode {
         Mode::Bmc => "explore",
         Mode::Induction => "explore_induction",
@@ -723,7 +744,7 @@ pub(crate) fn cross_check_explicit(
     };
     let exp = match run_explore(sem, explore_mode, max_states, timeout_ms) {
         Ok(o) => o,
-        Err(ExploreError::Budget(_)) => return Ok(None),
+        Err(ExploreError::Budget(m)) => return Ok(ExplicitCheck::Truncated(classify_budget_reason(&m))),
         Err(ExploreError::Tool(m)) => return Err(DeclRunErr::Tool(m)),
     };
 
@@ -817,7 +838,29 @@ pub(crate) fn cross_check_explicit(
     if let Some(m) = mismatch {
         return Err(DeclRunErr::DomainMismatch(m));
     }
-    Ok(Some((exp.states, exp.status, exp.depth)))
+    Ok(ExplicitCheck::Completed {
+        states: exp.states,
+        status: exp.status,
+        depth: exp.depth,
+    })
+}
+
+pub(crate) struct DeclFail {
+    pub(crate) err: DeclRunErr,
+    pub(crate) evidence: Option<Json>,
+}
+
+impl DeclFail {
+    fn plain(err: DeclRunErr) -> Self {
+        Self {
+            err,
+            evidence: None,
+        }
+    }
+
+    fn with_evidence(err: DeclRunErr, evidence: Option<Json>) -> Self {
+        Self { err, evidence }
+    }
 }
 
 pub(crate) struct CheckMeta {
@@ -840,6 +883,7 @@ pub(crate) struct CheckParams<'a> {
     pub(crate) expr_macro_overrides: HashMap<String, bool>,
     pub(crate) disabled_effect_macros: HashSet<String>,
     pub(crate) include_xry: bool,
+    pub(crate) include_evidence: bool,
 }
 
 impl Default for CheckParams<'_> {
@@ -855,6 +899,7 @@ impl Default for CheckParams<'_> {
             expr_macro_overrides: HashMap::new(),
             disabled_effect_macros: HashSet::new(),
             include_xry: false,
+            include_evidence: false,
         }
     }
 }
@@ -865,6 +910,15 @@ pub(crate) fn verify_one_decl(
     spec_text: &str,
     params: &CheckParams<'_>,
 ) -> Result<CheckMeta, DeclRunErr> {
+    verify_one_decl_with_evidence(cfg, schema, spec_text, params).map_err(|f| f.err)
+}
+
+pub(crate) fn verify_one_decl_with_evidence(
+    cfg: &SolverConfig,
+    schema: &DeclarativeSchema,
+    spec_text: &str,
+    params: &CheckParams<'_>,
+) -> Result<CheckMeta, DeclFail> {
     let popts = ParseOptions {
         base_dir: params.base_dir,
         source_name: params.source_name,
@@ -872,59 +926,209 @@ pub(crate) fn verify_one_decl(
         expr_macro_overrides: params.expr_macro_overrides.clone(),
         disabled_effect_macros: params.disabled_effect_macros.clone(),
     };
-    let mut decl_spec = parse_declarative_spec(schema, spec_text, &popts).map_err(DeclRunErr::from_decl)?;
+    let mut decl_spec = match parse_declarative_spec(schema, spec_text, &popts) {
+        Ok(s) => s,
+        Err(e) => {
+            let ev = params.include_evidence.then(|| {
+                decl_evidence(
+                    "failed",
+                    &DeclTvEvidence::NotRun,
+                    false,
+                    None,
+                    None,
+                    None,
+                    false,
+                    false,
+                    &ExplicitOutcome::NotRun,
+                )
+            });
+            return Err(DeclFail::with_evidence(DeclRunErr::from_decl(e), ev));
+        }
+    };
     let src_label = params.source_name.unwrap_or("<spec>");
 
     if let Some(auto_steps) = params.auto_steps {
         if decl_spec.mode != "ltl_complete" && decl_spec.mode != "induction" {
-            return Err(DeclRunErr::Tool(
-                "--auto-steps is only supported for `mode induction` and `mode ltl_complete`".to_string(),
+            let ev = params.include_evidence.then(|| {
+                decl_evidence(
+                    "executed",
+                    &DeclTvEvidence::NotRun,
+                    false,
+                    None,
+                    Some(&decl_spec),
+                    None,
+                    false,
+                    false,
+                    &ExplicitOutcome::NotRun,
+                )
+            });
+            return Err(DeclFail::with_evidence(
+                DeclRunErr::Tool(
+                    "--auto-steps is only supported for `mode induction` and `mode ltl_complete`"
+                        .to_string(),
+                ),
+                ev,
             ));
         }
         let start_st = decl_spec.steps.max(if decl_spec.mode == "ltl_complete" { 1 } else { 0 });
         if auto_steps < start_st {
-            return Err(DeclRunErr::Tool(format!(
-                "--auto-steps ({auto_steps}) must be >= starting steps ({start_st})"
-            )));
+            let ev = params.include_evidence.then(|| {
+                decl_evidence(
+                    "executed",
+                    &DeclTvEvidence::NotRun,
+                    false,
+                    None,
+                    Some(&decl_spec),
+                    None,
+                    false,
+                    false,
+                    &ExplicitOutcome::NotRun,
+                )
+            });
+            return Err(DeclFail::with_evidence(
+                DeclRunErr::Tool(format!(
+                    "--auto-steps ({auto_steps}) must be >= starting steps ({start_st})"
+                )),
+                ev,
+            ));
         }
     }
 
     let mut xry_text = emit_xry(&decl_spec);
-    let parsed_xry = parse_xry_spec(&xry_text).map_err(DeclRunErr::Spec)?;
-    let sem_obj = build_semantics(&decl_spec).map_err(DeclRunErr::from_decl)?;
-    let (mut sem_base, display_meta) = sem_object_to_tv(&sem_obj).map_err(DeclRunErr::Tool)?;
+    let lowering_fail = |err: DeclRunErr, decl: &DeclarativeSpec| -> DeclFail {
+        let ev = params.include_evidence.then(|| {
+            decl_evidence(
+                "executed",
+                &DeclTvEvidence::LoweringError,
+                false,
+                None,
+                Some(decl),
+                None,
+                false,
+                false,
+                &ExplicitOutcome::NotRun,
+            )
+        });
+        DeclFail::with_evidence(err, ev)
+    };
+    let parsed_xry = parse_xry_spec(&xry_text)
+        .map_err(|m| lowering_fail(DeclRunErr::Spec(m), &decl_spec))?;
+    let sem_obj = build_semantics(&decl_spec)
+        .map_err(|e| lowering_fail(DeclRunErr::from_decl(e), &decl_spec))?;
+    let (mut sem_base, display_meta) = sem_object_to_tv(&sem_obj)
+        .map_err(|m| lowering_fail(DeclRunErr::Tool(m), &decl_spec))?;
 
-    let tv_res = validate_translation(cfg, &sem_base, &parsed_xry).map_err(|e| match e {
-        crate::solver::SolveError::Solver(m) => DeclRunErr::Solver(m),
-        crate::solver::SolveError::Tool(m) => DeclRunErr::Tool(m),
-    })?;
-    match tv_res.status {
-        "PASS" => {}
+    let tv_res = match validate_translation(cfg, &sem_base, &parsed_xry) {
+        Ok(res) => res,
+        Err(e) => {
+            let err = match e {
+                crate::solver::SolveError::Solver(m) => DeclRunErr::Solver(m),
+                crate::solver::SolveError::Tool(m) => DeclRunErr::Tool(m),
+            };
+            let ev = params.include_evidence.then(|| {
+                decl_evidence(
+                    "executed",
+                    &DeclTvEvidence::Error {
+                        obligations_checked: 0,
+                        kernel_rejected: false,
+                    },
+                    false,
+                    Some(&parsed_xry),
+                    Some(&decl_spec),
+                    None,
+                    false,
+                    false,
+                    &ExplicitOutcome::NotRun,
+                )
+            });
+            return Err(DeclFail::with_evidence(err, ev));
+        }
+    };
+    let tv_ev = match tv_res.status {
+        "PASS" => DeclTvEvidence::Pass {
+            obligations_checked: tv_res.obligations_checked(),
+        },
         "FAIL" => {
-            return Err(DeclRunErr::DomainMismatch(format!(
-                "DOMAIN MISMATCH: 1-step translation validation failed on {src_label} (declarative domain '{}'): {}",
-                schema.name, tv_res.reason
-            )));
+            let ev_fail = DeclTvEvidence::Fail {
+                obligations_checked: tv_res.obligations_checked(),
+            };
+            let ev = params.include_evidence.then(|| {
+                decl_evidence(
+                    "executed",
+                    &ev_fail,
+                    false,
+                    Some(&parsed_xry),
+                    Some(&decl_spec),
+                    None,
+                    false,
+                    false,
+                    &ExplicitOutcome::NotRun,
+                )
+            });
+            return Err(DeclFail::with_evidence(
+                DeclRunErr::DomainMismatch(format!(
+                    "DOMAIN MISMATCH: 1-step translation validation failed on {src_label} (declarative domain '{}'): {}",
+                    schema.name, tv_res.reason
+                )),
+                ev,
+            ));
         }
         // Declarative `.xry` lowering never introduces auxiliary state or action references
         // outside action/fairness directives, so NOT_APPLICABLE is unreachable under valid
         // lowering; keep it as a non-verdict tool error matching `declarative_semantics.py`.
         "NOT_APPLICABLE" => {
-            return Err(DeclRunErr::Tool(format!(
-                "translation validation not applicable on {src_label} (declarative specs require 1-step TV PASS): {}",
-                tv_res.reason
-            )));
+            let ev = params.include_evidence.then(|| {
+                decl_evidence(
+                    "executed",
+                    &DeclTvEvidence::NotApplicable,
+                    false,
+                    Some(&parsed_xry),
+                    Some(&decl_spec),
+                    None,
+                    false,
+                    false,
+                    &ExplicitOutcome::NotRun,
+                )
+            });
+            return Err(DeclFail::with_evidence(
+                DeclRunErr::Tool(format!(
+                    "translation validation not applicable on {src_label} (declarative specs require 1-step TV PASS): {}",
+                    tv_res.reason
+                )),
+                ev,
+            ));
         }
         _ => {
-            return Err(DeclRunErr::Tool(format!(
-                "translation validation did not complete on {src_label}: {}",
-                tv_res.reason
-            )));
+            let ev_err = DeclTvEvidence::Error {
+                obligations_checked: tv_res.obligations_checked(),
+                kernel_rejected: tv_res.has_rejected(),
+            };
+            let ev = params.include_evidence.then(|| {
+                decl_evidence(
+                    "executed",
+                    &ev_err,
+                    false,
+                    Some(&parsed_xry),
+                    Some(&decl_spec),
+                    None,
+                    false,
+                    false,
+                    &ExplicitOutcome::NotRun,
+                )
+            });
+            return Err(DeclFail::with_evidence(
+                DeclRunErr::Tool(format!(
+                    "translation validation did not complete on {src_label}: {}",
+                    tv_res.reason
+                )),
+                ev,
+            ));
         }
-    }
+    };
     let tv_summary = tv_res.summary();
 
     let mut auto_steps_log: Vec<String> = Vec::new();
+    let mut final_xry = parsed_xry.clone();
     let (mut pipe_res, final_steps) = if let Some(auto_steps) = params.auto_steps {
         let start_st = decl_spec.steps.max(if decl_spec.mode == "ltl_complete" { 1 } else { 0 });
         let mut last_res: Option<VerifyOutput> = None;
@@ -933,10 +1137,29 @@ pub(crate) fn verify_one_decl(
             last_st = cur;
             let mut stepped = parsed_xry.clone();
             stepped.steps = cur;
-            let mut r = verify_spec(cfg, &stepped).map_err(|e| match e {
-                crate::solver::SolveError::Solver(m) => DeclRunErr::Solver(m),
-                crate::solver::SolveError::Tool(m) => DeclRunErr::Tool(m),
-            })?;
+            let mut r = match verify_spec(cfg, &stepped) {
+                Ok(r) => r,
+                Err(e) => {
+                    let err = match e {
+                        crate::solver::SolveError::Solver(m) => DeclRunErr::Solver(m),
+                        crate::solver::SolveError::Tool(m) => DeclRunErr::Tool(m),
+                    };
+                    let ev = params.include_evidence.then(|| {
+                        decl_evidence(
+                            "executed",
+                            &tv_ev,
+                            true,
+                            Some(&stepped),
+                            Some(&decl_spec),
+                            None,
+                            true,
+                            false,
+                            &ExplicitOutcome::NotRun,
+                        )
+                    });
+                    return Err(DeclFail::with_evidence(err, ev));
+                }
+            };
             if r.status == "VERIFIED" && decl_spec.mode == "induction" {
                 r.detail = format!("{} at steps={cur} (--auto-steps)", r.detail);
             }
@@ -956,13 +1179,33 @@ pub(crate) fn verify_one_decl(
         if last_st != decl_spec.steps {
             decl_spec.steps = last_st;
             xry_text = emit_xry(&decl_spec);
+            final_xry.steps = last_st;
         }
         (last_res.unwrap(), last_st)
     } else {
-        let r = verify_spec(cfg, &parsed_xry).map_err(|e| match e {
-            crate::solver::SolveError::Solver(m) => DeclRunErr::Solver(m),
-            crate::solver::SolveError::Tool(m) => DeclRunErr::Tool(m),
-        })?;
+        let r = match verify_spec(cfg, &parsed_xry) {
+            Ok(r) => r,
+            Err(e) => {
+                let err = match e {
+                    crate::solver::SolveError::Solver(m) => DeclRunErr::Solver(m),
+                    crate::solver::SolveError::Tool(m) => DeclRunErr::Tool(m),
+                };
+                let ev = params.include_evidence.then(|| {
+                    decl_evidence(
+                        "executed",
+                        &tv_ev,
+                        true,
+                        Some(&parsed_xry),
+                        Some(&decl_spec),
+                        None,
+                        true,
+                        false,
+                        &ExplicitOutcome::NotRun,
+                    )
+                });
+                return Err(DeclFail::with_evidence(err, ev));
+            }
+        };
         (r, decl_spec.steps)
     };
 
@@ -976,7 +1219,8 @@ pub(crate) fn verify_one_decl(
                           loop_j: Json,
                           witness: Option<Vec<Json>>,
                           witness_title: Option<&str>,
-                          assurance: &str|
+                          assurance: &str,
+                          ev: Option<Json>|
      -> Json {
         let mut pairs = vec![
             ("status".to_string(), Json::Str(status.to_string())),
@@ -1033,6 +1277,9 @@ pub(crate) fn verify_one_decl(
         if params.include_xry {
             pairs.push(("xry".to_string(), Json::Str(xry_text.clone())));
         }
+        if let Some(ev_json) = ev {
+            pairs.push(("evidence".to_string(), ev_json));
+        }
         Json::Object(pairs)
     };
 
@@ -1041,6 +1288,19 @@ pub(crate) fn verify_one_decl(
     let loop_j = raw_v_json.get("loop_start").cloned().unwrap_or(Json::Null);
 
     if pipe_res.status == "REJECTED" {
+        let ev = params.include_evidence.then(|| {
+            decl_evidence(
+                "executed",
+                &tv_ev,
+                true,
+                Some(&final_xry),
+                Some(&decl_spec),
+                Some(&pipe_res),
+                false,
+                false,
+                &ExplicitOutcome::NotRun,
+            )
+        });
         let j = build_res_json(
             pipe_res.status,
             &decl_spec.mode,
@@ -1051,6 +1311,7 @@ pub(crate) fn verify_one_decl(
             None,
             None,
             "none",
+            ev,
         );
         return Ok(CheckMeta {
             decl_spec,
@@ -1064,34 +1325,59 @@ pub(crate) fn verify_one_decl(
 
     let mut witness: Option<Vec<Json>> = None;
     let mut witness_title: Option<&'static str> = None;
+    let mut semantics_replayed = false;
+    let replay_fail = |msg: String| -> DeclFail {
+        let ev = params.include_evidence.then(|| {
+            decl_evidence(
+                "executed",
+                &tv_ev,
+                true,
+                Some(&final_xry),
+                Some(&decl_spec),
+                Some(&pipe_res),
+                true,
+                false,
+                &ExplicitOutcome::NotRun,
+            )
+        });
+        DeclFail::with_evidence(DeclRunErr::Tool(msg), ev)
+    };
     if pipe_res.status == "VIOLATION" {
         let Some(ref tr) = pipe_res.trace else {
-            return Err(DeclRunErr::Tool(format!(
+            return Err(replay_fail(format!(
                 "internal error: VIOLATION without trace on {src_label}"
             )));
         };
         let states = map_trace_to_sem_indices(&parsed_xry, &sem_base, tr).map_err(|e| {
-            DeclRunErr::Tool(format!("failed to replay counterexample against domain semantics: {e}"))
+            replay_fail(format!(
+                "failed to replay counterexample against domain semantics: {e}"
+            ))
         })?;
         if decl_spec.mode == "ltl" || decl_spec.mode == "ltl_complete" {
             witness = Some(
                 replay_lasso_b(&sem_base, &display_meta, &states, pipe_res.loop_start).map_err(|e| {
-                    DeclRunErr::Tool(format!("failed to replay counterexample against domain semantics: {e}"))
+                    replay_fail(format!(
+                        "failed to replay counterexample against domain semantics: {e}"
+                    ))
                 })?,
             );
             witness_title = Some("Counterexample lasso (confirmed in domain terms):");
         } else {
             witness = Some(replay_trace_b(&sem_base, &display_meta, &states).map_err(|e| {
-                DeclRunErr::Tool(format!("failed to replay counterexample against domain semantics: {e}"))
+                replay_fail(format!(
+                    "failed to replay counterexample against domain semantics: {e}"
+                ))
             })?);
             witness_title = Some("Counterexample (confirmed in domain terms):");
         }
+        semantics_replayed = true;
     } else if pipe_res.status == "INCONCLUSIVE" {
         if let Some(ref tr) = pipe_res.trace {
-            let states = map_trace_to_sem_indices(&parsed_xry, &sem_base, tr).map_err(DeclRunErr::Tool)?;
+            let states = map_trace_to_sem_indices(&parsed_xry, &sem_base, tr)
+                .map_err(replay_fail)?;
             witness = Some(
                 format_domain_trace_b(&sem_base, &display_meta, &states, pipe_res.loop_start)
-                    .map_err(DeclRunErr::Tool)?,
+                    .map_err(replay_fail)?,
             );
             witness_title = Some(if pipe_res.phase == "ltl_completeness" {
                 COMPLETENESS_TITLE
@@ -1101,88 +1387,156 @@ pub(crate) fn verify_one_decl(
         }
     }
 
-    let exp = cross_check_explicit(
+    let exp = match cross_check_explicit(
         &pipe_res,
         &sem_base,
         final_steps,
         params.max_states,
         params.reference_timeout_s,
-    )
-    .map_err(|e| match e {
-        DeclRunErr::DomainMismatch(m) => DeclRunErr::DomainMismatch(format!(
-            "DOMAIN MISMATCH on {src_label} (declarative domain '{}'): {m}",
-            schema.name
-        )),
-        other => other,
-    })?;
+    ) {
+        Ok(x) => x,
+        Err(e) => {
+            let (err, exp_out) = match e {
+                DeclRunErr::DomainMismatch(m) => (
+                    DeclRunErr::DomainMismatch(format!(
+                        "DOMAIN MISMATCH on {src_label} (declarative domain '{}'): {m}",
+                        schema.name
+                    )),
+                    ExplicitOutcome::Mismatch,
+                ),
+                other => (other, ExplicitOutcome::Error),
+            };
+            let ev = params.include_evidence.then(|| {
+                decl_evidence(
+                    "executed",
+                    &tv_ev,
+                    true,
+                    Some(&final_xry),
+                    Some(&decl_spec),
+                    Some(&pipe_res),
+                    false,
+                    semantics_replayed,
+                    &exp_out,
+                )
+            });
+            return Err(DeclFail::with_evidence(err, ev));
+        }
+    };
 
     let is_verdict = pipe_res.status == "VERIFIED" || pipe_res.status == "VIOLATION";
-    if exp.is_none() {
-        if params.require_reference {
-            let tout_str = match params.reference_timeout_s {
-                Some(t) => format!("{t}s"),
-                None => "infs".to_string(),
+    let (exp_states, exp_status, _exp_depth) = match exp {
+        ExplicitCheck::Truncated(cutoff_reason) => {
+            let ev = params.include_evidence.then(|| {
+                decl_evidence(
+                    "executed",
+                    &tv_ev,
+                    true,
+                    Some(&final_xry),
+                    Some(&decl_spec),
+                    Some(&pipe_res),
+                    false,
+                    semantics_replayed,
+                    &ExplicitOutcome::Truncated {
+                        reason: cutoff_reason,
+                        forced_no_verdict: params.require_reference,
+                    },
+                )
+            });
+            if params.require_reference {
+                let tout_str = match params.reference_timeout_s {
+                    Some(t) => format!("{t}s"),
+                    None => "infs".to_string(),
+                };
+                let detail = format!(
+                    "explicit search exceeded budget (max_states={}, timeout={tout_str}) under --require-reference; pipeline said {}; 1-step TV passed ({tv_summary})",
+                    params.max_states, pipe_res.status
+                );
+                let j = build_res_json(
+                    "INCONCLUSIVE",
+                    &decl_spec.mode,
+                    "explicit_budget",
+                    &detail,
+                    trace_j,
+                    loop_j,
+                    None,
+                    None,
+                    "none",
+                    ev,
+                );
+                return Ok(CheckMeta {
+                    decl_spec,
+                    sem_final: sem_base,
+                    result_json: j,
+                    status: "INCONCLUSIVE".to_string(),
+                    detail,
+                    auto_steps_log,
+                });
+            }
+            let (assurance, exp_note) = if is_verdict {
+                (
+                    "declarative_tv",
+                    format!("explicit search skipped (over budget; {tv_summary})"),
+                )
+            } else {
+                (
+                    "none",
+                    format!("explicit search skipped (over budget; 1-step TV passed; {tv_summary})"),
+                )
             };
-            let detail = format!(
-                "explicit search exceeded budget (max_states={}, timeout={tout_str}) under --require-reference; pipeline said {}; 1-step TV passed ({tv_summary})",
-                params.max_states, pipe_res.status
-            );
+            let detail = if pipe_res.detail.is_empty() {
+                exp_note
+            } else {
+                format!("{}; {exp_note}", pipe_res.detail)
+            };
             let j = build_res_json(
-                "INCONCLUSIVE",
+                pipe_res.status,
                 &decl_spec.mode,
-                "explicit_budget",
+                &pipe_res.phase,
                 &detail,
                 trace_j,
                 loop_j,
-                None,
-                None,
-                "none",
+                witness,
+                witness_title,
+                assurance,
+                ev,
             );
             return Ok(CheckMeta {
                 decl_spec,
                 sem_final: sem_base,
                 result_json: j,
-                status: "INCONCLUSIVE".to_string(),
+                status: pipe_res.status.to_string(),
                 detail,
                 auto_steps_log,
             });
         }
-        let (assurance, exp_note) = if is_verdict {
-            ("declarative_tv", format!("explicit search skipped (over budget; {tv_summary})"))
-        } else {
-            (
-                "none",
-                format!("explicit search skipped (over budget; 1-step TV passed; {tv_summary})"),
-            )
-        };
-        let detail = if pipe_res.detail.is_empty() {
-            exp_note
-        } else {
-            format!("{}; {exp_note}", pipe_res.detail)
-        };
-        let j = build_res_json(
-            pipe_res.status,
-            &decl_spec.mode,
-            &pipe_res.phase,
-            &detail,
-            trace_j,
-            loop_j,
-            witness,
-            witness_title,
-            assurance,
-        );
-        return Ok(CheckMeta {
-            decl_spec,
-            sem_final: sem_base,
-            result_json: j,
-            status: pipe_res.status.to_string(),
-            detail,
-            auto_steps_log,
-        });
-    }
+        ExplicitCheck::Completed {
+            states,
+            status,
+            depth,
+        } => (states, status, depth),
+    };
 
-    let (exp_states, exp_status, _exp_depth) = exp.unwrap();
-    if decl_spec.mode == "ltl" && exp_status == "VIOLATION" && pipe_res.status == "VERIFIED" {
+    let is_beyond_bound =
+        decl_spec.mode == "ltl" && exp_status == "VIOLATION" && pipe_res.status == "VERIFIED";
+    let exp_done_ev = params.include_evidence.then(|| {
+        decl_evidence(
+            "executed",
+            &tv_ev,
+            true,
+            Some(&final_xry),
+            Some(&decl_spec),
+            Some(&pipe_res),
+            false,
+            semantics_replayed,
+            &ExplicitOutcome::Completed {
+                states: exp_states,
+                verdict: exp_status,
+                beyond_bound: is_beyond_bound,
+            },
+        )
+    });
+
+    if is_beyond_bound {
         let detail = format!(
             "NO LASSO WITHIN {final_steps} STEPS (bounded LTL), but explicit search found an infinite fair counterexample beyond this bound ({exp_states} states); increase `{}` or use `mode ltl_complete`; 1-step TV passed ({tv_summary})",
             schema.keywords["steps"]
@@ -1197,6 +1551,7 @@ pub(crate) fn verify_one_decl(
             None,
             None,
             "none",
+            exp_done_ev,
         );
         return Ok(CheckMeta {
             decl_spec,
@@ -1248,6 +1603,7 @@ pub(crate) fn verify_one_decl(
         witness,
         witness_title,
         assurance,
+        exp_done_ev,
     );
     Ok(CheckMeta {
         decl_spec,
@@ -1400,7 +1756,11 @@ pub fn handle_decl_compile(payload: &Json) -> (bool, Json) {
 
 /// Full declarative single-spec check (`_verify_one_declarative`).
 pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
-    let res: Result<Json, DeclRunErr> = (|| {
+    let include_evidence = payload
+        .get("include_evidence")
+        .and_then(Json::as_bool)
+        .unwrap_or(false);
+    let res: Result<Json, DeclFail> = (|| -> Result<Json, DeclFail> {
         if !cfg.skip_protocol_check {
             verify_kernel_protocol(&cfg.kernel).map_err(|e| match e {
                 crate::solver::SolveError::Solver(m) => DeclRunErr::Solver(m),
@@ -1420,7 +1780,8 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             Some(_) => {
                 return Err(DeclRunErr::Tool(
                     "--auto-steps must be a non-negative integer".to_string(),
-                ))
+                )
+                .into())
             }
         };
         let require_reference = payload
@@ -1434,7 +1795,8 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 if f.is_nan() || *f < 0.0 {
                     return Err(DeclRunErr::Tool(
                         "--reference-timeout must be a non-negative number (not NaN)".to_string(),
-                    ));
+                    )
+                    .into());
                 }
                 if !f.is_finite() {
                     None
@@ -1446,14 +1808,16 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 if *n < 0 {
                     return Err(DeclRunErr::Tool(
                         "--reference-timeout must be a non-negative number (not NaN)".to_string(),
-                    ));
+                    )
+                    .into());
                 }
                 Some(*n as f64)
             }
             Some(_) => {
                 return Err(DeclRunErr::Tool(
                     "invalid 'reference_timeout_s' (expected float or null)".to_string(),
-                ))
+                )
+                .into())
             }
         };
         let max_states = match payload.get("max_states") {
@@ -1462,7 +1826,8 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             Some(_) => {
                 return Err(DeclRunErr::Tool(
                     "--max-states must be a non-negative integer".to_string(),
-                ))
+                )
+                .into())
             }
         };
         let include_xry = payload
@@ -1481,13 +1846,41 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             expr_macro_overrides: parse_bool_map(payload.get("expr_macro_overrides"))?,
             disabled_effect_macros: parse_string_set(payload.get("disabled_effect_macros"))?,
             include_xry,
+            include_evidence,
         };
-        let meta = verify_one_decl(cfg, &schema, spec_text, &params)?;
+        let meta = verify_one_decl_with_evidence(cfg, &schema, spec_text, &params)?;
         Ok(meta.result_json)
     })();
     match res {
         Ok(j) => (true, j),
-        Err(e) => e.to_json_pair(),
+        Err(fail) => {
+            let ev = fail.evidence.or_else(|| {
+                (include_evidence && !matches!(fail.err, DeclRunErr::Schema(_))).then(|| {
+                    decl_evidence(
+                        "not_run",
+                        &DeclTvEvidence::NotRun,
+                        false,
+                        None,
+                        None,
+                        None,
+                        true,
+                        false,
+                        &ExplicitOutcome::NotRun,
+                    )
+                })
+            });
+            let (ok, mut resp) = fail.err.to_json_pair();
+            if let (Json::Object(ref mut pairs), Some(ev)) = (&mut resp, ev) {
+                pairs.push(("evidence".to_string(), ev));
+            }
+            (ok, resp)
+        }
+    }
+}
+
+impl From<DeclRunErr> for DeclFail {
+    fn from(err: DeclRunErr) -> Self {
+        Self::plain(err)
     }
 }
 

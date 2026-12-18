@@ -694,6 +694,7 @@ pub(crate) fn antecedent_probe(base_spec: &Spec, trig_ast: &BoolAst, steps: usiz
         public_names: base_spec.public_names.clone(),
         action_origins: base_spec.action_origins.clone(),
         init_origins: base_spec.init_origins.clone(),
+        used_havoc_or_unchanged: base_spec.used_havoc_or_unchanged,
     }
 }
 

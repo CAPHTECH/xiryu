@@ -11,6 +11,13 @@ use crate::cnf::{
 use crate::json::Json;
 use crate::solver::{solve_and_certify, verify_kernel_protocol, SolveError, SolveOutcome, SolverConfig};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SolverEvidenceStats {
+    pub drat_checked_obligations: usize,
+    pub sat_witnesses_checked: usize,
+    pub rejected_obligations: usize,
+}
+
 pub struct VerifyOutput {
     pub status: &'static str,
     pub mode: &'static str,
@@ -18,6 +25,7 @@ pub struct VerifyOutput {
     pub trace: Option<Vec<Vec<Val>>>,
     pub loop_start: Option<usize>,
     pub detail: String,
+    pub solver_stats: SolverEvidenceStats,
 }
 
 impl VerifyOutput {
@@ -71,6 +79,7 @@ fn eval_single_phase(
             trace: None,
             loop_start: None,
             detail,
+            solver_stats: SolverEvidenceStats::default(),
         })),
         SolveOutcome::Sat(vals) => {
             let (trace, loop_start) = compiled
@@ -91,6 +100,7 @@ fn eval_single_phase(
                         spec.steps + 1,
                         spec.steps
                     ),
+                    solver_stats: SolverEvidenceStats::default(),
                 }))
             } else if phase_name == "ltl_completeness" {
                 Ok(Some(VerifyOutput {
@@ -105,6 +115,7 @@ fn eval_single_phase(
                          for an unbounded LTL proof.",
                         spec.steps, spec.steps
                     ),
+                    solver_stats: SolverEvidenceStats::default(),
                 }))
             } else {
                 Ok(Some(VerifyOutput {
@@ -114,17 +125,19 @@ fn eval_single_phase(
                     trace: Some(trace),
                     loop_start,
                     detail: String::new(),
+                    solver_stats: SolverEvidenceStats::default(),
                 }))
             }
         }
     }
 }
 
+/// Returns `(unsat_prefix_count, first_terminal)` in deterministic slot order.
 fn run_phases_parallel<F>(
     cfg: &SolverConfig,
     total: usize,
     build_and_eval: F,
-) -> Result<Option<VerifyOutput>, SolveError>
+) -> Result<(usize, Option<VerifyOutput>), SolveError>
 where
     F: Fn(usize) -> Result<Option<VerifyOutput>, SolveError> + Sync,
 {
@@ -132,18 +145,20 @@ where
         return Err(SolveError::Tool("verification cancelled".to_string()));
     }
     if total == 0 {
-        return Ok(None);
+        return Ok((0, None));
     }
     if cfg.threads <= 1 || total == 1 {
+        let mut unsat_prefix = 0usize;
         for idx in 0..total {
             if cfg.is_cancelled() {
                 return Err(SolveError::Tool("verification cancelled".to_string()));
             }
             if let Some(term) = build_and_eval(idx)? {
-                return Ok(Some(term));
+                return Ok((unsat_prefix, Some(term)));
             }
+            unsat_prefix += 1;
         }
-        return Ok(None);
+        return Ok((unsat_prefix, None));
     }
 
     let workers = cfg.threads.min(total);
@@ -170,20 +185,36 @@ where
         }
     });
 
+    let mut unsat_prefix = 0usize;
     for slot in slots {
         let Some(res) = slot.into_inner().ok().flatten() else {
             continue;
         };
         match res {
-            Ok(None) => continue,
-            Ok(Some(term)) => return Ok(Some(term)),
+            Ok(None) => unsat_prefix += 1,
+            Ok(Some(term)) => return Ok((unsat_prefix, Some(term))),
             Err(e) => return Err(e),
         }
     }
     if cfg.is_cancelled() {
         return Err(SolveError::Tool("verification cancelled".to_string()));
     }
-    Ok(None)
+    Ok((unsat_prefix, None))
+}
+
+fn finish_terminal_stats(
+    mut term: VerifyOutput,
+    drat_checked_obligations: usize,
+    sat_before: usize,
+) -> VerifyOutput {
+    let rejected = usize::from(term.status == "REJECTED");
+    let sat = sat_before + usize::from(term.status != "REJECTED");
+    term.solver_stats = SolverEvidenceStats {
+        drat_checked_obligations,
+        sat_witnesses_checked: sat,
+        rejected_obligations: rejected,
+    };
+    term
 }
 
 pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, SolveError> {
@@ -203,6 +234,11 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
                 trace: None,
                 loop_start: None,
                 detail,
+                solver_stats: SolverEvidenceStats {
+                    drat_checked_obligations: 0,
+                    sat_witnesses_checked: 0,
+                    rejected_obligations: 1,
+                },
             });
         }
         SolveOutcome::Unsat(sanity_detail) => {
@@ -216,14 +252,24 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
                     "init + rule constraints are contradictory (no initial state exists; \
                      kernel-certified: {sanity_detail}), so VERIFIED would be meaningless"
                 ),
+                solver_stats: SolverEvidenceStats {
+                    drat_checked_obligations: 1,
+                    sat_witnesses_checked: 0,
+                    rejected_obligations: 0,
+                },
             });
         }
     }
 
+    let mut drat_checked = 0usize;
+    let mut sat_checked = 1usize; // `sanity` SAT witness was checked against every clause
+
     if matches!(spec.mode, Mode::Ltl | Mode::LtlComplete) {
         let fair = build_ltl_lasso_cnf(spec, false).map_err(SolveError::Tool)?;
         match solve_and_certify(cfg, &fair)? {
-            SolveOutcome::Sat(_) => {}
+            SolveOutcome::Sat(_) => {
+                sat_checked += 1;
+            }
             SolveOutcome::Rejected(detail) => {
                 return Ok(VerifyOutput {
                     status: "REJECTED",
@@ -232,6 +278,11 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
                     trace: None,
                     loop_start: None,
                     detail,
+                    solver_stats: SolverEvidenceStats {
+                        drat_checked_obligations: drat_checked,
+                        sat_witnesses_checked: sat_checked,
+                        rejected_obligations: 1,
+                    },
                 });
             }
             SolveOutcome::Unsat(fair_detail) => {
@@ -249,18 +300,24 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
                          fair/weak_fair/strong_fair, rule and deadlocks, or increase `steps`.",
                         spec.steps
                     ),
+                    solver_stats: SolverEvidenceStats {
+                        drat_checked_obligations: drat_checked + 1,
+                        sat_witnesses_checked: sat_checked,
+                        rejected_obligations: 0,
+                    },
                 });
             }
         }
 
         let lasso = build_ltl_lasso_cnf(spec, true).map_err(SolveError::Tool)?;
         if let Some(term) = eval_single_phase(cfg, spec, "ltl_lasso", lasso)? {
-            return Ok(term);
+            return Ok(finish_terminal_stats(term, drat_checked, sat_checked));
         }
+        drat_checked += 1;
         if spec.mode == Mode::LtlComplete {
             let ev_count = spec.eventuallies.len();
             let total_comp = ev_count + spec.always_eventuallies.len();
-            if let Some(term) = run_phases_parallel(cfg, total_comp, |idx| {
+            let (unsat_prefix, term) = run_phases_parallel(cfg, total_comp, |idx| {
                 let cnf = if idx < ev_count {
                     build_ltl_completeness_cnf(spec, CompProp::Eventually(&spec.eventuallies[idx]))
                 } else {
@@ -269,8 +326,10 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
                 }
                 .map_err(SolveError::Tool)?;
                 eval_single_phase(cfg, spec, "ltl_completeness", cnf)
-            })? {
-                return Ok(term);
+            })?;
+            drat_checked += unsat_prefix;
+            if let Some(term) = term {
+                return Ok(finish_terminal_stats(term, drat_checked, sat_checked));
             }
         }
     } else {
@@ -279,7 +338,7 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
         let total = base_count + usize::from(has_ind);
         let base_name = if spec.mode == Mode::Bmc { "bmc" } else { "base_case" };
 
-        if let Some(term) = run_phases_parallel(cfg, total, |idx| {
+        let (unsat_prefix, term) = run_phases_parallel(cfg, total, |idx| {
             if idx < base_count {
                 let cnf = build_safety(spec, idx, true, false).map_err(SolveError::Tool)?;
                 eval_single_phase(cfg, spec, base_name, cnf)
@@ -287,8 +346,10 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
                 let cnf = build_safety(spec, spec.steps + 1, false, true).map_err(SolveError::Tool)?;
                 eval_single_phase(cfg, spec, "inductive_step", cnf)
             }
-        })? {
-            return Ok(term);
+        })?;
+        drat_checked += unsat_prefix;
+        if let Some(term) = term {
+            return Ok(finish_terminal_stats(term, drat_checked, sat_checked));
         }
     }
 
@@ -305,6 +366,11 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
         trace: None,
         loop_start: None,
         detail,
+        solver_stats: SolverEvidenceStats {
+            drat_checked_obligations: drat_checked,
+            sat_witnesses_checked: sat_checked,
+            rejected_obligations: 0,
+        },
     })
 }
 
@@ -328,8 +394,9 @@ fn serial_verification_stops_building_at_the_first_terminal_phase() {
             trace: None,
             loop_start: None,
             detail: String::new(),
+            solver_stats: SolverEvidenceStats::default(),
         }))
     });
-    assert!(matches!(result, Ok(Some(_))));
+    assert!(matches!(result, Ok((2, Some(_)))));
     assert_eq!(built.into_inner().unwrap(), [0, 1, 2]);
 }

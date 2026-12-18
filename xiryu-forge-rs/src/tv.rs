@@ -640,6 +640,10 @@ impl TvOutput {
         self.obligations.iter().any(|o| o.status == "REJECTED")
     }
 
+    pub fn obligations_checked(&self) -> usize {
+        self.obligations.iter().filter(|o| o.status == "UNSAT").count()
+    }
+
     pub fn summary(&self) -> String {
         let n = self.obligations.len();
         format!(
