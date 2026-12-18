@@ -126,9 +126,14 @@ lines exits 1 by default and 0 with this flag. F1 strengthened to `x > 0` fails
 at the initial state, so the non-triviality check passes. Liveness support
 checks can also run without weakening mutants. Inspect individual outcomes.
 Declarative `--strict` fails on property or liveness support failures too.
-A passing audit does not establish that all intended behaviors remain possible.
+A passing audit does not establish that all intended behaviors remain possible, nor does catching every weakening mutant prove observational uniqueness.
 For an old and a new declarative model use [diff](diff.md) to find a lost retry
-even when both the guard and its requirement changed together.
+even when both the guard and its requirement changed together, or pass `--allow FILE`
+to exempt a declared first-divergence change and DRAT-certify that no out-of-scope
+first divergence exists (post-allowance continuations and declaration changes remain unchecked); to pin positive
+requirements standalone without an older version use [capability](capability.md).
+For a single finite-state safety model use [ambiguity](ambiguity.md) to search for two requirement-satisfying executions with the same initial state and external inputs that diverge in observable outcomes (decision material for human review, not automatically a defect).
+To present concrete `diff` / `ambiguity` examples to stakeholders, store explicit human decisions (never treating `undecided` as approved), and re-check them against future spec changes and baseline tampering, use [judgment](judgment.md).
 
 ## `structure` output (native `xiryu structure`)
 
@@ -143,10 +148,20 @@ even when both the guard and its requirement changed together.
 | `scc` (`--max-states N`) | `reachable_states=..., scc_count=..., bottom_sccs=..., deadlocks=..., trap_sccs=...` / `TRAP SCC (...)` / `TRUNCATED at --max-states=N` | Bounded explicit BFS (default `50000`) + iterative Tarjan SCC decomposition. With `--terminal`, any bottom SCC containing a non-terminal state (`1-state non-terminal deadlock`, `1-state absorbing self-loop`, or `K-state absorbing livelock cycle`) is flagged as a `TRAP SCC`; when `--terminal` is omitted, non-deadlock bottom SCCs that contain **no** initial state are flagged as absorbing non-initial traps. Non-terminal deadlocks, `TRAP SCC`, and BFS truncation (`TRUNCATED` on any BFS-dependent check `coverage`, `commutativity`, or `scc`) exit `1` under `--strict`. |
 | `--conserve INT_EXPR` / `--monotone EXPR` / `--symmetry V1:W1,...` | `CONSERVED` / `MONOTONE (>=)` / `MONOTONE (latch: true -> true)` / `SYMMETRIC` vs `VIOLATION (conserve)` / `VIOLATION (monotone)` / `ASYMMETRIC` | 1-step inductive DRAT obligations ($\Phi(s') == \Phi(s)$, integer $\Phi(s') \ge \Phi(s)$ or boolean `true -> true` latch, and equivariance across `Assume`, `Init`, `Trans`, and safety `Property` including `pool[i]:pool[j]` slots). **Any failed algebraic obligation always exits `1` (`[structure] Result: FAIL`), even without `--strict`.** |
 
+## Distinguishing Lean Model Theorems, Rust Correspondence Checks, and Kernel-Accepted Proofs
+
+When explaining how much assurance a declarative DSFL `VERIFIED` result carries (see `xiryu-proof/DECL_MODEL_GAP.md`), keep these three artifacts separate:
+
+1. **Lean model theorems** (`xiryu-proof/XiryuSoundness.lean`, `XiryuTTSoundness.lean`, `XiryuDeclSoundness.lean`): universal proofs checked by the Lean 4 kernel (standard axioms only) over **models** of the DRAT/TT checkers and of the minimal post-`xiryu-decl-ir` Bool 1-step declarative fragment (`compileDeclStep1_sem_iff`, `compileDeclStep1_unsat_implies_safe`). They do **not** cover the shared `xiryu-decl-ir` frontend (parsing/macros/desugaring), non-Bool/container/multi-step/induction/LTL features, or Rust code directly.
+2. **Rust correspondence & fault-injection checks** (`xiryu-forge-rs/tests/decl_soundness_correspondence.rs`, `xiryu-proof/decl_correspondence.py`, `xiryu-proof/tt_difftest.py`): reproducible **finite** differential tests showing exact agreement between the Rust binaries and the Lean models on tested inputs and confirming that injected bugs (such as guard inversion or missing frame constraints) are caught. They provide empirical correspondence evidence, **not** a machine-checked refinement proof of the Rust implementation.
+3. **Kernel-accepted individual proofs** (`xiryu-kernel` / `xiryu-tt` at runtime): per-run certificates establishing UNSAT for one specific emitted CNF (plus per-run 1-step DRAT TV certifying Path A ↔ Path B on that spec's post-`xiryu-decl-ir` IR). They certify that run's formula—not other specs, not `xiryu-decl-ir`, and not real-world modeling fidelity.
+
+Never claim "full DSFL proved" or "entire implementation proved".
+
 ## REJECTED
 
-- From `check` or `structure` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed
-  RUP check` or `Proof ended without deriving empty clause`). Neither VERIFIED/PASS nor VIOLATION/FAIL; report it as an
+- From `check`, `structure`, `capability`, `diff`, or `judgment` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed
+  RUP check` or `Proof ended without deriving empty clause`). Neither VERIFIED/PASS/SATISFIED/MATCH/ALLOWED nor VIOLATION/FAIL/UNSATISFIED/REMOVED/ADDED/CHANGED/COLLISION; report it as an
   infrastructure problem. (The kernel checks RUP steps only, so a proof with RAT steps would also be rejected.)
 - From `prove` (exit 1): for standalone `<proof.xrytt>`, the proof term of the named def does not type-check (or the file did not parse) — this does **not** show the statement is false, though a false statement has no valid proof; for `prove --equiv` / `--implies` (including `--nat-var`), `REJECTED` prints a `Counterexample: ...` showing the equivalence or implication is false.
 

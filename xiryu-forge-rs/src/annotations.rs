@@ -104,8 +104,8 @@ const XRY_RESERVED: &[&str] = &["not", "and", "or", "next", "unchanged", "havoc"
 
 fn xry_annotatable(head: &str) -> Option<&'static str> {
     Some(match head {
-        // Issue #119: a `map` / `set` line is annotated like a variable; every cell inherits the block.
-        "var" | "enum" | "int" | "map" | "set" => "var",
+        // Issue #119: a `map` / `set` / `rel` line is annotated like a variable; every cell inherits the block.
+        "var" | "enum" | "int" | "map" | "set" | "rel" => "var",
         "action" => "action",
         "init" => "init",
         "rule" | "assume" => "assume",
@@ -120,7 +120,7 @@ fn dsl_annotatable(canon: &str) -> Option<&'static str> {
     Some(match canon {
         "states" | "flags" | "records" | "var" | "counter" | "int" | "enum" => "var",
         "user" => "user",
-        "pool" | "queue" | "bag" => "container",
+        "pool" | "queue" | "bag" | "map" | "set" | "rel" | "struct" => "container",
         "init" => "init",
         "assume" | "rule" => "assume",
         "deny" => "deny",
@@ -1079,7 +1079,7 @@ fn xry_line(
         match head {
             "var" | "int" => target_name = Some(first_word(after).to_owned()),
             "enum" => target_name = Some(py_strip(after.split_once('=').map_or(after, |(l, _)| l)).to_owned()),
-            "map" | "set" => {
+            "map" | "set" | "rel" => {
                 let Some(mi) = ctx.maps_at.get(&loc) else {
                     // Fail closed: a map line the parser's table does not know.
                     return Err(AnnotationError::new(
@@ -1148,7 +1148,7 @@ fn xry_line(
             ext: b.ext,
         };
         out.by_loc.insert((cur_file.map(str::to_owned), line_no), ann.clone());
-        if head == "map" || head == "set" {
+        if matches!(head, "map" | "set" | "rel") {
             // Issue #119: every cell (internal name) inherits the map's block; the map name itself is not
             // a variable of the expanded spec.
             for cell in &ctx.maps_at[&loc].cells {
@@ -1373,9 +1373,9 @@ fn ident_prefix(s: &str) -> Option<&str> {
 
 fn dsl_walk(w: &mut DslWalk<'_>, text: &str, cur_dir: Option<&Path>, cur_file: Option<&str>) -> AResult<()> {
     let mut pending: Vec<(usize, String)> = Vec::new();
-    let mut in_pool = false;
+    let mut block_depth: isize = 0;
     for (i, raw) in file_lines(text, cur_file)?.iter().enumerate() {
-        let Some(req) = dsl_line(w, i + 1, raw, cur_dir, cur_file, &mut pending, &mut in_pool)? else {
+        let Some(req) = dsl_line(w, i + 1, raw, cur_dir, cur_file, &mut pending, &mut block_depth)? else {
             continue;
         };
         w.inc.enter(&req)?;
@@ -1397,11 +1397,11 @@ fn dsl_line(
     cur_dir: Option<&Path>,
     cur_file: Option<&str>,
     pending: &mut Vec<(usize, String)>,
-    in_pool: &mut bool,
+    block_depth: &mut isize,
 ) -> AResult<Option<IncludeReq>> {
         let stripped = raw.trim_start_matches(py_isspace);
         if let Some(body) = stripped.strip_prefix("#:") {
-            if *in_pool {
+            if *block_depth > 0 {
                 return Err(AnnotationError::new(
                     cur_file,
                     line_no,
@@ -1419,7 +1419,7 @@ fn dsl_line(
             return Ok(None);
         }
         if stripped.is_empty() {
-            if !*in_pool {
+            if *block_depth == 0 {
                 if let Some(&(first, _)) = pending.first() {
                     return Err(AnnotationError::new(
                         cur_file,
@@ -1432,10 +1432,10 @@ fn dsl_line(
         }
         check_trailing_annotation(raw, cur_file, line_no)?;
         let code = py_strip(strip_line_comment(raw));
-        if *in_pool {
-            if code.contains('}') {
-                *in_pool = false;
-            }
+        if *block_depth > 0 {
+            let opens = code.matches('{').count() as isize;
+            let closes = code.matches('}').count() as isize;
+            *block_depth = (*block_depth + opens - closes).max(0);
             return Ok(None);
         }
         let head = first_word(code);
@@ -1491,8 +1491,12 @@ fn dsl_line(
                 return Ok(None);
             }
         }
-        if canon == Some("pool") && !code.contains('}') {
-            *in_pool = true;
+        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+            let opens = code.matches('{').count() as isize;
+            let closes = code.matches('}').count() as isize;
+            if opens > closes {
+                *block_depth = opens - closes;
+            }
         }
         let Some(target_kind) = canon.and_then(dsl_annotatable) else {
             if let Some(&(first, _)) = pending.first() {
@@ -1537,6 +1541,22 @@ fn dsl_line(
             "user" => target_name = Some(py_strip(rest.split_once(':').map_or(rest, |(l, _)| l)).to_owned()),
             "pool" => {
                 let t = first_word(rest.split_once('{').map_or(rest, |(l, _)| l)).to_owned();
+                w.extra_forbidden.insert(t.clone());
+                var_names = vec![t.clone()];
+                target_name = Some(t);
+            }
+            "struct" => {
+                let t = first_word(
+                    rest.split_once('{')
+                        .map_or_else(|| rest.split_once(':').map_or(rest, |(l, _)| l), |(l, _)| l),
+                )
+                .to_owned();
+                w.extra_forbidden.insert(t.clone());
+                var_names = vec![t.clone()];
+                target_name = Some(t);
+            }
+            "map" | "rel" | "set" => {
+                let t = first_word(rest.split_once(':').map_or(rest, |(l, _)| l)).to_owned();
                 w.extra_forbidden.insert(t.clone());
                 var_names = vec![t.clone()];
                 target_name = Some(t);
@@ -2093,9 +2113,10 @@ forbids = ["false", "false"]
         let py_non_renameable = [
             "action", "actor", "always_eventually", "and", "apply", "bag", "by", "clear", "clear_record", "count",
             "counter", "dec", "deny", "dequeue", "do", "drop", "duplicate", "enqueue", "enum", "eventually", "exists",
-            "fair", "false", "flags", "forall", "has_role", "havoc", "in", "inc", "include", "init", "int", "mode",
-            "next", "none", "not", "or", "pool", "queue", "record", "records", "reset", "roles", "rule", "set",
-            "state", "strong_fair", "trans", "true", "unchanged", "user", "var", "weak_fair", "when",
+            "fair", "false", "flags", "forall", "has_role", "havoc", "in", "inc", "include", "init", "insert", "int",
+            "map", "mode", "next", "none", "not", "or", "pool", "queue", "record", "records", "rel", "remove", "reset",
+            "roles", "rule", "set", "state", "strong_fair", "struct", "trans", "true", "type", "unchanged", "user",
+            "var", "weak_fair", "when",
         ];
         for w in py_non_renameable {
             assert!(is_non_renameable_keyword(w), "{w}");
@@ -2141,6 +2162,67 @@ forbids = ["false", "false"]
         assert!(matches!(
             read_dsl_annotations("mode bmc\nsteps 1\nbogus x\n", &schema, None, None),
             Err(DslAnnotationError::Spec(_))
+        ));
+    }
+
+    #[test]
+    fn dsl_phase2_maps_sets_rels_and_structs_annotations() {
+        let t = TmpDir::new();
+        t.write(
+            "maps.toml",
+            "[domain]\nname = \"maps_ann\"\nextends = \"cluster\"\ndefault_mode = \"induction\"\n\
+             allowed_modes = [\"bmc\", \"induction\"]\ndefault_steps = 1\n[features]\nmaps = true\npools = true\n",
+        );
+        let schema = schema_at(&t.0.join("maps.toml"));
+        let text = "mode induction\nsteps 1\n\
+            #: TLS config\nstruct cfg {\n  tls: bool = true\n}\n\
+            #: Active members\nset members of (alice, bob) = {alice}\n\
+            #: User records\nmap u : alice | bob -> {\n  active: bool = true\n}\n\
+            #: Permissions\nrel perm : alice | bob, doc1 | doc2 = false\n\
+            #: Generalized pool\npool workers {alice, bob} {\n  ready: bool = false\n}\n\
+            forbid not cfg.tls and members.empty and not u[alice].active and perm[alice, doc1] and workers[alice].ready\n";
+        let ann = read_dsl_annotations(text, &schema, Some(&t.0), Some("m.dsl")).unwrap();
+        for cname in ["cfg", "members", "u", "perm", "workers"] {
+            assert_eq!(ann.by_var[cname].target_kind, "container", "{cname}");
+        }
+    }
+
+    #[test]
+    fn dsl_multiline_map_brace_depth_annotations() {
+        let t = TmpDir::new();
+        t.write(
+            "maps.toml",
+            "[domain]\nname = \"maps_ann\"\nextends = \"cluster\"\ndefault_mode = \"bmc\"\n\
+             allowed_modes = [\"bmc\"]\ndefault_steps = 1\n[features]\nmaps = true\npools = true\n",
+        );
+        let schema = schema_at(&t.0.join("maps.toml"));
+        let text = "mode bmc\nsteps 1\n\
+            #: User map\n\
+            map u : {\n\
+              alice, bob # } comment brace must be ignored\n\
+            } -> {\n\
+              forbid : bool = false\n\
+              ok : bool = true\n\
+            }\n\
+            action flip(k in u): when not u[k].forbid set u[k].forbid\n\
+            #: Real forbid\n\
+            forbid u[alice].forbid and not u[alice].ok\n";
+        let ann = read_dsl_annotations(text, &schema, Some(&t.0), Some("ml.dsl")).unwrap();
+        assert_eq!(ann.by_var["u"].doc_label.as_deref(), Some("User map"));
+        assert_eq!(ann.by_property[&("forbid".to_owned(), 0)].doc_label.as_deref(), Some("Real forbid"));
+        assert!(!ann.by_property.contains_key(&("forbid".to_owned(), 1)));
+
+        let bad = "mode bmc\nsteps 1\n\
+            map u : {\n\
+              alice, bob\n\
+            } -> {\n\
+              #: illegal inside record body\n\
+              forbid : bool = false\n\
+            }\n\
+            forbid u[alice].forbid\n";
+        assert!(matches!(
+            read_dsl_annotations(bad, &schema, Some(&t.0), Some("bad.dsl")),
+            Err(DslAnnotationError::Annotation(_))
         ));
     }
 }

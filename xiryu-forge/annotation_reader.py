@@ -83,9 +83,10 @@ _XRY_ANNOTATABLE: dict[str, str] = {
     "var": "var",
     "enum": "var",
     "int": "var",
-    # Issue #119: a `map` / `set` line is annotated like a variable; every cell inherits the block.
+    # Issue #119: a `map` / `set` / `rel` line is annotated like a variable; every cell inherits the block.
     "map": "var",
     "set": "var",
+    "rel": "var",
     "action": "action",
     "init": "init",
     "rule": "assume",
@@ -112,6 +113,10 @@ _DSL_ANNOTATABLE: dict[str, str] = {
     "pool": "container",
     "queue": "container",
     "bag": "container",
+    "map": "container",
+    "set": "container",
+    "rel": "container",
+    "struct": "container",
     "init": "init",
     "assume": "assume",
     "rule": "assume",
@@ -665,7 +670,7 @@ def _read_validated_xry_annotations(
                 target_name = code[len(head):].strip().split()[0]
             elif head == "enum":
                 target_name = code[len(head):].strip().split("=", 1)[0].strip()
-            elif head in ("map", "set"):
+            elif head in ("map", "set", "rel"):
                 mi = maps_at.get((cur_file, line_no))
                 if mi is None:  # fail closed: a map line the compiler's table does not know
                     raise AnnotationError(cur_file, line_no, f"internal error: no `{head}` declared at this line")
@@ -727,7 +732,7 @@ def _read_validated_xry_annotations(
                 ext=ext,
             )
             by_loc[(cur_file, line_no)] = ann
-            if head in ("map", "set"):
+            if head in ("map", "set", "rel"):
                 # Issue #119: every cell (internal name) inherits the map's block; the map name
                 # itself is not a variable of the expanded spec.
                 for cell in maps_at[(cur_file, line_no)].cells:
@@ -821,12 +826,12 @@ def read_dsl_annotations(
 
     def walk(cur_text: str, cur_dir: Path | None, cur_file: str | None) -> None:
         pending: list[tuple[int, str]] = []
-        in_pool_block = False
+        block_depth = 0
 
         for line_no, raw in enumerate(_split_file_lines(cur_text, cur_file), start=1):
             stripped = raw.lstrip()
             if stripped.startswith("#:"):
-                if in_pool_block:
+                if block_depth > 0:
                     raise AnnotationError(
                         cur_file,
                         line_no,
@@ -840,7 +845,7 @@ def read_dsl_annotations(
             if stripped.startswith("#"):
                 continue
             if not stripped:
-                if not in_pool_block and pending:
+                if block_depth == 0 and pending:
                     raise AnnotationError(
                         cur_file,
                         pending[0][0],
@@ -851,9 +856,8 @@ def read_dsl_annotations(
             _check_trailing_annotation_in_code_line(raw, cur_file, line_no)
             code = _decl_strip_comment(raw).strip()
 
-            if in_pool_block:
-                if "}" in code:
-                    in_pool_block = False
+            if block_depth > 0:
+                block_depth = max(0, block_depth + code.count("{") - code.count("}"))
                 continue
 
             parts = code.split(None, 1)
@@ -920,9 +924,11 @@ def read_dsl_annotations(
                     macro_prop_list.append((prop_group, entry))
                 continue
 
-            if canon == "pool":
-                if "}" not in code:
-                    in_pool_block = True
+            if canon in ("pool", "struct", "map", "type"):
+                opens = code.count("{")
+                closes = code.count("}")
+                if opens > closes:
+                    block_depth = opens - closes
 
             if canon not in _DSL_ANNOTATABLE:
                 if pending:
@@ -965,6 +971,14 @@ def read_dsl_annotations(
                 target_name = rest.split(":", 1)[0].strip()
             elif canon == "pool":
                 target_name = rest.split("{", 1)[0].split()[0]
+                forbidden_ids.add(target_name)
+                var_names = (target_name,)
+            elif canon == "struct":
+                target_name = rest.split("{", 1)[0].split(":", 1)[0].split()[0]
+                forbidden_ids.add(target_name)
+                var_names = (target_name,)
+            elif canon in ("map", "rel", "set"):
+                target_name = rest.split(":", 1)[0].split()[0]
                 forbidden_ids.add(target_name)
                 var_names = (target_name,)
             elif canon in ("queue", "bag"):

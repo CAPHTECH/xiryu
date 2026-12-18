@@ -93,6 +93,9 @@ fn extract(text: &str, fmt: &str, label: &str, p: &Pack) -> Result<String, Strin
 }
 
 fn verify(solver: &Solver, spec: String) -> (String, String) {
+    if crate::solver::is_interrupted() {
+        return ("ERROR".into(), "verification cancelled".into());
+    }
     let cfg = match solver.get_or_init(check_solver) {
         Ok(c) => c,
         Err(tools::CliErr::Msg(m) | tools::CliErr::Spec(m)) => {
@@ -123,6 +126,9 @@ fn unit(a: &Args, p: &Pack, u: &mut Unit, checks: &[&Check], solver: &Solver) ->
     let mut inputs = vec![];
     let mut detected = String::new();
     for label in &u.files {
+        if crate::solver::is_interrupted() {
+            return vec![];
+        }
         let filename = if a.stdin && a.name.is_empty() {
             ""
         } else {
@@ -280,6 +286,9 @@ fn unit(a: &Args, p: &Pack, u: &mut Unit, checks: &[&Check], solver: &Solver) ->
         }
     }
     for (c, entity) in instances {
+        if crate::solver::is_interrupted() {
+            break;
+        }
         let spec = format!(
             "# xiryu guard: pack {}, check {}\nmode bmc\nsteps 0\n{facts}\n{} {}\n",
             p.name,
@@ -288,6 +297,9 @@ fn unit(a: &Args, p: &Pack, u: &mut Unit, checks: &[&Check], solver: &Solver) ->
             c.expr.replace("{var}", entity)
         );
         let (status, detail) = verify(solver, spec);
+        if crate::solver::is_interrupted() {
+            break;
+        }
         let (msg, hint) = match status.as_str() {
             "VIOLATION" => (c.msg.clone(), c.hint.clone()),
             "ERROR" | "SPEC ERROR" | "DOMAIN MISMATCH" => (
@@ -329,7 +341,13 @@ pub(super) fn run(
     let solver = OnceCell::new();
     let mut findings = vec![];
     for u in &mut d.units {
-        findings.extend(unit(a, p, u, checks, &solver))
+        if crate::solver::is_interrupted() {
+            return findings;
+        }
+        findings.extend(unit(a, p, u, checks, &solver));
+        if crate::solver::is_interrupted() {
+            return findings;
+        }
     }
     for (rel, why) in &d.skipped {
         let hint = if d.unreadable.contains(rel) {

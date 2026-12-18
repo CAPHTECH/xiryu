@@ -88,7 +88,7 @@ fn sem_val_to_val(v: &SemVal) -> Val {
 }
 
 /// Convert Path B `SemExpr` directly into `tv::BExpr` without JSON serialization overhead.
-fn sem_expr_to_bexpr(
+pub(crate) fn sem_expr_to_bexpr(
     e: &SemExpr,
     var_by_name: &HashMap<&str, usize>,
     vars: &[BVar],
@@ -1550,6 +1550,9 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         }
 
         for (ex_idx, ex) in schema.examples.iter().enumerate() {
+            if cfg.is_cancelled() {
+                return Err(DeclRunErr::Tool("verification cancelled".to_string()));
+            }
             let sname = format!("{schema_file_label}#example:{}", ex.name);
             if ex.expect == "SPEC ERROR" {
                 let err_res: Result<(), String> = (|| {
@@ -1606,6 +1609,9 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             let meta = match verify_one_decl(cfg, &schema, &ex.spec, &params) {
                 Ok(m) => m,
                 Err(e) => {
+                    if cfg.is_cancelled() {
+                        return Err(e);
+                    }
                     let msg = format!(
                         "example {:?}: expected {}, failed with {}",
                         ex.name,
@@ -1664,6 +1670,10 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             ));
         }
 
+        if cfg.is_cancelled() {
+            return Err(DeclRunErr::Tool("verification cancelled".to_string()));
+        }
+
         if !schema.examples.is_empty()
             && !(passed_expects.contains("VERIFIED") && passed_expects.contains("VIOLATION"))
         {
@@ -1683,6 +1693,9 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         }
 
         for pname in &schema.own_properties {
+            if cfg.is_cancelled() {
+                return Err(DeclRunErr::Tool("verification cancelled".to_string()));
+            }
             if !used_in_examples.contains(pname) {
                 let msg = format!("custom macro '{pname}' is not exercised by any passing [[examples]] entry");
                 log_line(format!("[domain]   FAIL: {msg}"));
@@ -1707,6 +1720,9 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 let mut caught = false;
                 let mut frozen_only = false;
                 for &ex_idx in ver_idxs {
+                    if cfg.is_cancelled() {
+                        return Err(DeclRunErr::Tool("verification cancelled".to_string()));
+                    }
                     let vex = &schema.examples[ex_idx];
                     let sname = format!("{schema_file_label}#macro_check:{pname}:{}", vex.name);
                     let mut disabled = HashSet::new();
@@ -1784,6 +1800,9 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             }
             let mut caught = false;
             for &ex_idx in viol_idxs {
+                if cfg.is_cancelled() {
+                    return Err(DeclRunErr::Tool("verification cancelled".to_string()));
+                }
                 let vex = &schema.examples[ex_idx];
                 let sname = format!("{schema_file_label}#macro_check:{pname}:{}", vex.name);
                 let mut disabled = HashSet::new();
@@ -1813,6 +1832,9 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         }
 
         for ename in &schema.own_expr_macros {
+            if cfg.is_cancelled() {
+                return Err(DeclRunErr::Tool("verification cancelled".to_string()));
+            }
             if !used_expr_in_examples.contains(ename) {
                 let msg = format!(
                     "expression macro '{ename}' is not exercised by any passing [[examples]] entry"
@@ -1829,6 +1851,9 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             let mut flipped_false = false;
             for ov_val in [true, false] {
                 for &ex_idx in exs_em {
+                    if cfg.is_cancelled() {
+                        return Err(DeclRunErr::Tool("verification cancelled".to_string()));
+                    }
                     let ex_item = &schema.examples[ex_idx];
                     let sname = format!(
                         "{schema_file_label}#expr_macro_check:{ename}={ov_val}:{}",
@@ -1864,6 +1889,9 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         }
 
         for efname in &schema.own_effect_macros {
+            if cfg.is_cancelled() {
+                return Err(DeclRunErr::Tool("verification cancelled".to_string()));
+            }
             if !used_effect_in_examples.contains(efname) {
                 let msg = format!(
                     "effect macro '{efname}' is not exercised by any passing [[examples]] entry"
@@ -1878,6 +1906,9 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 .unwrap_or(&[]);
             let mut flipped_eff = false;
             for &ex_idx in exs_ef {
+                if cfg.is_cancelled() {
+                    return Err(DeclRunErr::Tool("verification cancelled".to_string()));
+                }
                 let ex_item = &schema.examples[ex_idx];
                 let sname = format!(
                     "{schema_file_label}#effect_macro_check:{efname}:{}",

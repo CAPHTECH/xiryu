@@ -5,8 +5,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::ast::{
-    BagDef, BoolExpr, DeclError, DeclErrorKind, ExprMacro, IntExpr, PoolDef, PropertyParam,
-    QueueDef, SourceLine, VarDecl, VarKind, VarValues,
+    BagDef, BoolExpr, BoundSource, BoundVar, DeclError, DeclErrorKind, ExprMacro, IntExpr, MapDef,
+    MapKey, MapValueKind, PoolDef, PropertyParam, QueueDef, SourceLine, StructDef, VarDecl,
+    VarKind, VarValues,
 };
 use crate::schema::{
     alpha_rename_template, is_bound_var_ref_token, is_ident, spec_err, tokenize_expr, Tok, TokKind,
@@ -14,6 +15,17 @@ use crate::schema::{
 };
 
 pub const COUNT_AT_LEAST_MAX_TERMS: usize = 50_000;
+const MAX_QUANT_DEPTH: usize = 16;
+const MAX_QUANT_PRODUCT: usize = 4096;
+const MAX_QUANT_EXPANSION: u64 = 65_536;
+
+fn parse_signed_i64(digits: &str, neg: bool) -> Option<i64> {
+    if neg {
+        format!("-{digits}").parse::<i64>().ok()
+    } else {
+        digits.parse::<i64>().ok()
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ExprErr {
@@ -349,14 +361,14 @@ fn comb_u128(n: usize, k: usize) -> Option<usize> {
     usize::try_from(res).ok()
 }
 
-fn at_least_bool(bs: &[BoolExpr], m: i64, ln: Option<usize>, file: Option<&str>) -> Result<BoolExpr, DeclError> {
+fn at_least_bool(bs: &[BoolExpr], m: i128, ln: Option<usize>, file: Option<&str>) -> Result<BoolExpr, DeclError> {
     if m <= 0 {
         return Ok(BoolExpr::Const(true));
     }
-    let mu = m as usize;
-    if mu > bs.len() {
+    if m > bs.len() as i128 {
         return Ok(BoolExpr::Const(false));
     }
+    let mu = m as usize;
     if mu == 1 {
         return Ok(if bs.len() == 1 {
             bs[0].clone()
@@ -414,19 +426,29 @@ pub fn desugar_count(
     ln: Option<usize>,
     file: Option<&str>,
 ) -> Result<BoolExpr, DeclError> {
+    desugar_count_i128(conds, op, target as i128, ln, file)
+}
+
+fn desugar_count_i128(
+    conds: &[BoolExpr],
+    op: &str,
+    target: i128,
+    ln: Option<usize>,
+    file: Option<&str>,
+) -> Result<BoolExpr, DeclError> {
     let true_cnt = conds
         .iter()
         .filter(|c| matches!(c, BoolExpr::Const(true)))
-        .count() as i64;
+        .count() as i128;
     let rem: Vec<BoolExpr> = conds
         .iter()
         .filter(|c| !matches!(c, BoolExpr::Const(_)))
         .cloned()
         .collect();
     let k = target - true_cnt;
-    let n = rem.len() as i64;
+    let n = rem.len() as i128;
     if n == 0 {
-        return Ok(BoolExpr::Const(cmp_int_domain(op, 0, k as i128)));
+        return Ok(BoolExpr::Const(cmp_int_domain(op, 0, k)));
     }
     match op {
         ">=" => at_least_bool(&rem, k, ln, file),
@@ -447,7 +469,7 @@ pub fn desugar_count(
                 Ok(BoolExpr::Not(Box::new(at_least_bool(&rem, k + 1, ln, file)?)))
             }
         }
-        "<" => desugar_count(&rem, "<=", k - 1, ln, file),
+        "<" => desugar_count_i128(&rem, "<=", k - 1, ln, file),
         "==" => {
             if k < 0 || k > n {
                 Ok(BoolExpr::Const(false))
@@ -475,7 +497,7 @@ pub fn desugar_count(
             if k < 0 || k > n {
                 Ok(BoolExpr::Const(true))
             } else {
-                Ok(BoolExpr::Not(Box::new(desugar_count(&rem, "==", k, ln, file)?)))
+                Ok(BoolExpr::Not(Box::new(desugar_count_i128(&rem, "==", k, ln, file)?)))
             }
         }
         _ => unreachable!("unknown op {op}"),
@@ -607,25 +629,23 @@ pub fn rename_caller_bound_vars_in_arg(
     Ok(out)
 }
 
-fn parse_pool_index_expr(s: &str) -> Option<(&str, i64, Option<&str>)> {
-    // Matches `pname[ [-]digits ].fname` or `pname[ [-]digits ]`
+fn parse_bracket_ref(s: &str) -> Option<(&str, &str, Option<&str>)> {
     let lb = s.find('[')?;
     let rb = s.find(']')?;
-    if rb < lb {
+    if rb <= lb {
         return None;
     }
-    let pname = &s[..lb];
-    if !is_ident(pname) {
+    let name = s[..lb].trim();
+    if !is_ident(name) {
         return None;
     }
     let inner = s[lb + 1..rb].trim();
-    let idx: i64 = inner.parse().ok()?;
-    let tail = &s[rb + 1..];
+    let tail = s[rb + 1..].trim();
     if tail.is_empty() {
-        Some((pname, idx, None))
+        Some((name, inner, None))
     } else if let Some(fname) = tail.strip_prefix('.') {
         if is_ident(fname) {
-            Some((pname, idx, Some(fname)))
+            Some((name, inner, Some(fname)))
         } else {
             None
         }
@@ -634,11 +654,65 @@ fn parse_pool_index_expr(s: &str) -> Option<(&str, i64, Option<&str>)> {
     }
 }
 
+pub fn resolve_key_token_str(
+    raw: &str,
+    bound_vars: &HashMap<String, BoundVar>,
+    ln: Option<usize>,
+    file: Option<&str>,
+) -> Result<MapKey, DeclError> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err(spec_err("empty index key", ln, file));
+    }
+    if let Some(bv) = bound_vars.get(s) {
+        return Ok(bv.key.clone());
+    }
+    if let Ok(n) = s.parse::<i64>() {
+        return Ok(MapKey::Int(n));
+    }
+    if is_ident(s) {
+        return Ok(MapKey::Label(s.to_string()));
+    }
+    Err(spec_err(&format!("invalid index key {s:?}"), ln, file))
+}
+
+fn parse_bracket_keys_str(
+    inner: &str,
+    bound_vars: &HashMap<String, BoundVar>,
+    ln: Option<usize>,
+    file: Option<&str>,
+) -> Result<Vec<MapKey>, DeclError> {
+    let mut keys = Vec::new();
+    for piece in inner.split(',') {
+        keys.push(resolve_key_token_str(piece, bound_vars, ln, file)?);
+    }
+    Ok(keys)
+}
+
+fn format_key_domain_preview(dom: &[MapKey]) -> String {
+    if dom.is_empty() {
+        return "()".to_string();
+    }
+    if let (Some(MapKey::Int(lo)), Some(MapKey::Int(hi))) = (dom.first(), dom.last()) {
+        if dom.len() as i128 == (*hi as i128 - *lo as i128 + 1)
+            && dom
+                .iter()
+                .enumerate()
+                .all(|(i, k)| *k == MapKey::Int(*lo + i as i64))
+        {
+            return format!("{lo}..{hi}");
+        }
+    }
+    dom.iter().map(MapKey::display).collect::<Vec<_>>().join(", ")
+}
+
 pub fn resolve_target_ref_name(
     tok: &str,
     what: &str,
     pools: &HashMap<String, PoolDef>,
-    bound_vars: &HashMap<String, (String, usize)>,
+    maps: &HashMap<String, MapDef>,
+    structs: &HashMap<String, StructDef>,
+    bound_vars: &HashMap<String, BoundVar>,
     ln: Option<usize>,
     file: Option<&str>,
 ) -> Result<String, DeclError> {
@@ -655,48 +729,148 @@ pub fn resolve_target_ref_name(
         }
         return Ok(tok.to_string());
     }
-    if let Some((pname, idx_val, Some(fname))) = parse_pool_index_expr(tok) {
-        let Some(pool) = pools.get(pname) else {
-            let msg = format!(
-                "`{what}`: unknown pool {pname:?}{}",
-                did_you_mean(pname, pools.keys().map(String::as_str))
-            );
-            return Err(spec_err(&msg, ln, file));
-        };
-        if idx_val < 0 || (idx_val as usize) >= pool.size {
-            return Err(spec_err(
-                &format!("`{what}`: pool {pname:?} index {idx_val} out of bounds 0..{}", pool.size - 1),
-                ln,
-                file,
-            ));
-        }
-        if pool.field(fname).is_none() {
-            let msg = format!(
-                "`{what}`: unknown field {fname:?} on pool {pname:?}{}",
-                did_you_mean(fname, pool.fields.iter().map(|f| f.name.as_str()))
-            );
-            return Err(spec_err(&msg, ln, file));
-        }
-        return Ok(format!("{pname}__{idx_val}__{fname}"));
-    }
-    if let Some((vname, fname)) = tok.split_once('.') {
-        if !tok.contains('[') && is_ident(vname) && is_ident(fname) {
-            let Some((pname, slot_idx)) = bound_vars.get(vname) else {
+    if let Some((base, inner, field_opt)) = parse_bracket_ref(tok) {
+        if let Some(pool) = pools.get(base) {
+            let Some(fname) = field_opt else {
                 return Err(spec_err(
-                    &format!("`{what}`: unknown bound variable {vname:?}"),
+                    &format!("`{what}`: pool {base:?} requires `[<key>].<field>`"),
                     ln,
                     file,
                 ));
             };
-            let pool = &pools[pname];
-            if pool.field(fname).is_none() {
+            let keys = parse_bracket_keys_str(inner, bound_vars, ln, file)?;
+            if keys.len() != 1 {
+                return Err(spec_err(
+                    &format!("`{what}`: pool {base:?} expects 1 index key, got {}", keys.len()),
+                    ln,
+                    file,
+                ));
+            }
+            let Some(ki) = pool.key_index(&keys[0]) else {
+                return Err(spec_err(
+                    &format!(
+                        "`{what}`: pool {base:?} index {} out of bounds {}",
+                        keys[0].display(),
+                        format_key_domain_preview(&pool.keys)
+                    ),
+                    ln,
+                    file,
+                ));
+            };
+            let Some((fi, _)) = pool.field_index(fname) else {
                 let msg = format!(
-                    "`{what}`: unknown field {fname:?} on pool {pname:?}{}",
+                    "`{what}`: unknown field {fname:?} on pool {base:?}{}",
                     did_you_mean(fname, pool.fields.iter().map(|f| f.name.as_str()))
                 );
                 return Err(spec_err(&msg, ln, file));
+            };
+            return Ok(pool.cell_domain_name(ki, fi));
+        }
+        if let Some(m) = maps.get(base) {
+            let keys = parse_bracket_keys_str(inner, bound_vars, ln, file)?;
+            if keys.len() != m.arity() {
+                return Err(spec_err(
+                    &format!(
+                        "`{what}`: map {base:?} expects {} key(s), got {}",
+                        m.arity(),
+                        keys.len()
+                    ),
+                    ln,
+                    file,
+                ));
             }
-            return Ok(format!("{pname}__{slot_idx}__{fname}"));
+            let Some(kis) = m.key_indices(&keys) else {
+                let kdisp: Vec<String> = keys.iter().map(MapKey::display).collect();
+                return Err(spec_err(
+                    &format!("`{what}`: key [{}] out of domain for map {base:?}", kdisp.join(", ")),
+                    ln,
+                    file,
+                ));
+            };
+            match (&m.value, field_opt) {
+                (MapValueKind::Scalar(_, _), None) => {
+                    return Ok(m.cell_domain_name(&kis, None));
+                }
+                (MapValueKind::Scalar(_, _), Some(fname)) => {
+                    return Err(spec_err(
+                        &format!("`{what}`: scalar map {base:?} has no field {fname:?}"),
+                        ln,
+                        file,
+                    ));
+                }
+                (MapValueKind::Record(fields), Some(fname)) => {
+                    let Some((fi, _)) = m.field_index(fname) else {
+                        return Err(spec_err(
+                            &format!(
+                                "`{what}`: unknown field {fname:?} on map {base:?}{}",
+                                did_you_mean(fname, fields.iter().map(|f| f.name.as_str()))
+                            ),
+                            ln,
+                            file,
+                        ));
+                    };
+                    return Ok(m.cell_domain_name(&kis, Some(fi)));
+                }
+                (MapValueKind::Record(_), None) => {
+                    return Err(spec_err(
+                        &format!("`{what}`: record-valued map {base:?} requires `[...].<field>`"),
+                        ln,
+                        file,
+                    ));
+                }
+            }
+        }
+        let cands = pools.keys().chain(maps.keys()).map(String::as_str);
+        return Err(spec_err(
+            &format!("`{what}`: unknown pool/map {base:?}{}", did_you_mean(base, cands)),
+            ln,
+            file,
+        ));
+    }
+    if let Some((vname, fname)) = tok.split_once('.') {
+        if !tok.contains('[') && is_ident(vname) && is_ident(fname) {
+            if let Some(st) = structs.get(vname) {
+                let Some((fi, _)) = st.field_index(fname) else {
+                    return Err(spec_err(
+                        &format!(
+                            "`{what}`: unknown field {fname:?} on struct {vname:?}{}",
+                            did_you_mean(fname, st.fields.iter().map(|f| f.name.as_str()))
+                        ),
+                        ln,
+                        file,
+                    ));
+                };
+                return Ok(st.field_domain_name(fi));
+            }
+            if let Some(bv) = bound_vars.get(vname) {
+                match &bv.source {
+                    BoundSource::Pool(pname) => {
+                        let pool = &pools[pname];
+                        let Some((fi, _)) = pool.field_index(fname) else {
+                            let msg = format!(
+                                "`{what}`: unknown field {fname:?} on pool {pname:?}{}",
+                                did_you_mean(fname, pool.fields.iter().map(|f| f.name.as_str()))
+                            );
+                            return Err(spec_err(&msg, ln, file));
+                        };
+                        return Ok(pool.cell_domain_name(bv.key_idx, fi));
+                    }
+                    BoundSource::Map(mname) => {
+                        return Err(spec_err(
+                            &format!(
+                                "`{what}`: bound key variable {vname:?} cannot use `{vname}.{fname}`; use `{mname}[{vname}].{fname}`"
+                            ),
+                            ln,
+                            file,
+                        ));
+                    }
+                }
+            }
+            return Err(spec_err(
+                &format!("`{what}`: unknown struct or bound variable {vname:?}"),
+                ln,
+                file,
+            ));
         }
     }
     Err(spec_err(
@@ -770,10 +944,13 @@ pub struct ParseExprEnv<'a> {
     pub pools: &'a HashMap<String, PoolDef>,
     pub queues: &'a HashMap<String, QueueDef>,
     pub bags: &'a HashMap<String, BagDef>,
+    pub maps: &'a HashMap<String, MapDef>,
+    pub structs: &'a HashMap<String, StructDef>,
     pub expr_macros: &'a HashMap<String, ExprMacro>,
     pub pools_enabled: bool,
     pub queues_enabled: bool,
     pub bags_enabled: bool,
+    pub maps_enabled: bool,
     pub expr_macro_overrides: &'a HashMap<String, bool>,
 }
 
@@ -790,7 +967,7 @@ pub fn validate_macro_args(
     distinct_params: &[(String, String)],
     raw_args: &[String],
     env: &ParseExprEnv<'_>,
-    bound_vars: &HashMap<String, (String, usize)>,
+    bound_vars: &HashMap<String, BoundVar>,
     allow_slot_refs: bool,
     parse_expr_fn: &mut dyn FnMut(&str, &str) -> Result<(), ExprErr>,
     ln: Option<usize>,
@@ -812,7 +989,16 @@ pub fn validate_macro_args(
 
     let resolve_typed = |arg: &str, expected_kinds: &[VarKind], label: &str| -> Result<String, ExprErr> {
         if allow_slot_refs && (arg.contains('.') || arg.contains('[')) {
-            let dn = resolve_target_ref_name(arg, mname, env.pools, bound_vars, ln, file)?;
+            let dn = resolve_target_ref_name(
+                arg,
+                mname,
+                env.pools,
+                env.maps,
+                env.structs,
+                bound_vars,
+                ln,
+                file,
+            )?;
             let Some(d) = get_decl(&dn) else {
                 return Err(ExprErr::spec(format!("`{mname}`: unknown {label} {arg:?}"), ln, file));
             };
@@ -913,7 +1099,7 @@ pub fn validate_macro_args(
                 if env.pools.contains_key(arg) || (allow_slot_refs && bound_vars.contains_key(arg)) {
                     subs.insert(p.name.clone(), arg.clone());
                 } else if allow_slot_refs {
-                    if let Some((pname, idx_val, None)) = parse_pool_index_expr(arg) {
+                    if let Some((pname, inner, None)) = parse_bracket_ref(arg) {
                         let Some(pool) = env.pools.get(pname) else {
                             return Err(ExprErr::spec(
                                 format!(
@@ -924,9 +1110,13 @@ pub fn validate_macro_args(
                                 file,
                             ));
                         };
-                        if idx_val < 0 || (idx_val as usize) >= pool.size {
+                        let keys = parse_bracket_keys_str(inner, bound_vars, ln, file)?;
+                        if keys.len() != 1 || pool.key_index(&keys[0]).is_none() {
                             return Err(ExprErr::spec(
-                                format!("`{mname}`: pool {pname:?} index {idx_val} out of bounds 0..{}", pool.size - 1),
+                                format!(
+                                    "`{mname}`: pool {pname:?} index {inner} out of bounds {}",
+                                    format_key_domain_preview(&pool.keys)
+                                ),
                                 ln,
                                 file,
                             ));
@@ -950,6 +1140,43 @@ pub fn validate_macro_args(
                         file,
                     ));
                 }
+            }
+            "map" => {
+                if !env.maps.contains_key(arg) {
+                    return Err(ExprErr::spec(
+                        format!(
+                            "`{mname}`: unknown map {arg:?}{}",
+                            did_you_mean(arg, env.maps.keys().map(String::as_str))
+                        ),
+                        ln,
+                        file,
+                    ));
+                }
+                subs.insert(p.name.clone(), arg.clone());
+            }
+            "set" => {
+                if !env.maps.get(arg).map_or(false, |m| m.is_set) {
+                    let cands = env.maps.values().filter(|m| m.is_set).map(|m| m.name.as_str());
+                    return Err(ExprErr::spec(
+                        format!("`{mname}`: unknown set {arg:?}{}", did_you_mean(arg, cands)),
+                        ln,
+                        file,
+                    ));
+                }
+                subs.insert(p.name.clone(), arg.clone());
+            }
+            "struct" => {
+                if !env.structs.contains_key(arg) {
+                    return Err(ExprErr::spec(
+                        format!(
+                            "`{mname}`: unknown struct {arg:?}{}",
+                            did_you_mean(arg, env.structs.keys().map(String::as_str))
+                        ),
+                        ln,
+                        file,
+                    ));
+                }
+                subs.insert(p.name.clone(), arg.clone());
             }
             "queue" => {
                 if !env.queues.contains_key(arg) {
@@ -1104,10 +1331,11 @@ pub fn parse_expr(
     env: &ParseExprEnv<'_>,
     allow_next: bool,
     allow_actor: bool,
-    bound_vars: &HashMap<String, (String, usize)>,
+    bound_vars: &HashMap<String, BoundVar>,
     fresh_bv_counter: &mut usize,
     all_existing_syms: &HashSet<String>,
 ) -> Result<ExprResult, ExprErr> {
+    let mut quant_expansion: u64 = 0;
     parse_expr_inner(
         raw,
         ln,
@@ -1121,6 +1349,9 @@ pub fn parse_expr(
         fresh_bv_counter,
         all_existing_syms,
         0,
+        0,
+        1,
+        &mut quant_expansion,
     )
 }
 
@@ -1148,11 +1379,14 @@ fn parse_expr_inner(
     env: &ParseExprEnv<'_>,
     allow_next: bool,
     allow_actor: bool,
-    bound_vars: &HashMap<String, (String, usize)>,
+    bound_vars: &HashMap<String, BoundVar>,
     macro_stack: &[String],
     fresh_bv_counter: &mut usize,
     all_existing_syms: &HashSet<String>,
     depth_base: usize,
+    quant_depth: usize,
+    quant_product: usize,
+    quant_expansion: &mut u64,
 ) -> Result<ExprResult, ExprErr> {
     let toks = tokenize_expr(raw, ln, file)?;
     let nesting = check_nesting(&toks, depth_base, ln, file)?;
@@ -1168,6 +1402,9 @@ fn parse_expr_inner(
         pos: 0,
         depth: 0,
         nesting,
+        quant_depth,
+        quant_product,
+        quant_expansion,
         ln,
         file,
         where_ctx,
@@ -1195,12 +1432,16 @@ fn parse_expr_inner(
 pub fn parse_state_integer(raw: &str, env: &ParseExprEnv<'_>) -> Result<IntExpr, ExprErr> {
     let toks = tokenize_expr(raw, None, None)?;
     let nesting = check_nesting(&toks, 0, None, None)?;
+    let mut quant_expansion: u64 = 0;
     let mut p = ParserState {
         raw,
         toks,
         pos: 0,
         depth: 0,
         nesting,
+        quant_depth: 0,
+        quant_product: 1,
+        quant_expansion: &mut quant_expansion,
         ln: None,
         file: None,
         where_ctx: "state expression",
@@ -1231,6 +1472,9 @@ enum TargetRef {
     BagEmpty(String),
     BagFull(String),
     BagHas(String, String),
+    SetEmpty(String),
+    SetFull(String),
+    MapWhole(String),
 }
 
 const MAX_EXPR_DEPTH: usize = 256;
@@ -1242,13 +1486,16 @@ struct ParserState<'a, 'b> {
     depth: usize,
     /// Nesting depth of these tokens plus that of the expressions calling this macro body.
     nesting: usize,
+    quant_depth: usize,
+    quant_product: usize,
+    quant_expansion: &'b mut u64,
     ln: Option<usize>,
     file: Option<&'a str>,
     where_ctx: &'a str,
     env: &'a ParseExprEnv<'a>,
     allow_next: bool,
     allow_actor: bool,
-    bound_vars: HashMap<String, (String, usize)>,
+    bound_vars: HashMap<String, BoundVar>,
     macro_stack: Vec<String>,
     modified_xry: HashSet<String>,
     next_containers: HashSet<String>,
@@ -1429,9 +1676,40 @@ impl<'a, 'b> ParserState<'a, 'b> {
             )));
         }
 
-        let res = if let Some((pname, slot_idx)) = self.bound_vars.get(&base).cloned() {
+        let res = if let Some(bv) = self.bound_vars.get(&base).cloned() {
+            match bv.source {
+                BoundSource::Pool(pname) => {
+                    if self.peek(0).map_or(true, |t| t.kind != TokKind::Dot) {
+                        return Err(self.err(format!("bound pool variable {base:?} requires `.<field>`")));
+                    }
+                    self.pop();
+                    let Some(ft) = self.peek(0).cloned() else {
+                        return Err(self.err(format!("expected field name after `{base}.`")));
+                    };
+                    if ft.kind != TokKind::Ident {
+                        return Err(self.err(format!("expected field name after `{base}.`")));
+                    }
+                    self.pop();
+                    let pool = &self.env.pools[&pname];
+                    let Some((fi, _)) = pool.field_index(&ft.text) else {
+                        return Err(self.err(format!(
+                            "unknown field {:?} on pool {pname:?}{}",
+                            ft.text,
+                            did_you_mean(&ft.text, pool.fields.iter().map(|f| f.name.as_str()))
+                        )));
+                    };
+                    let dn = pool.cell_domain_name(bv.key_idx, fi);
+                    TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+                }
+                BoundSource::Map(mname) => {
+                    return Err(self.err(format!(
+                        "bound key variable {base:?} cannot be used as a state variable; index `{mname}[{base}]` instead"
+                    )));
+                }
+            }
+        } else if let Some(st) = self.env.structs.get(&base) {
             if self.peek(0).map_or(true, |t| t.kind != TokKind::Dot) {
-                return Err(self.err(format!("bound pool variable {base:?} requires `.<field>`")));
+                return Err(self.err(format!("struct {base:?} requires `.<field>`")));
             }
             self.pop();
             let Some(ft) = self.peek(0).cloned() else {
@@ -1441,71 +1719,157 @@ impl<'a, 'b> ParserState<'a, 'b> {
                 return Err(self.err(format!("expected field name after `{base}.`")));
             }
             self.pop();
-            let pool = &self.env.pools[&pname];
-            if pool.field(&ft.text).is_none() {
+            let Some((fi, _)) = st.field_index(&ft.text) else {
                 return Err(self.err(format!(
-                    "unknown field {:?} on pool {pname:?}{}",
+                    "unknown field {:?} on struct {base:?}{}",
                     ft.text,
-                    did_you_mean(&ft.text, pool.fields.iter().map(|f| f.name.as_str()))
+                    did_you_mean(&ft.text, st.fields.iter().map(|f| f.name.as_str()))
                 )));
-            }
-            let dn = format!("{pname}__{slot_idx}__{}", ft.text);
+            };
+            let dn = st.field_domain_name(fi);
             TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
         } else if let Some(pool) = self.env.pools.get(&base) {
             if self.peek(0).map_or(true, |t| t.kind != TokKind::LBrack) {
                 return Err(self.err(format!("pool {base:?} requires `[<index>].<field>`")));
             }
-            self.pop();
-            let mut neg = false;
-            if self
-                .peek(0)
-                .map_or(false, |t| t.kind == TokKind::Op && t.text == "-")
-            {
-                neg = true;
-                self.pop();
+            let keys = self.parse_bracket_key_list(&format!("pool {base:?}"))?;
+            if keys.len() != 1 {
+                return Err(self.err(format!("pool {base:?} expects 1 index key, got {}", keys.len())));
             }
-            let Some(it) = self.peek(0).cloned() else {
-                return Err(self.err(format!("pool {base:?} index must be a constant integer, got '<eof>'")));
+            let key = &keys[0];
+            let Some(ki) = pool.key_index(key) else {
+                return Err(self.err(format!(
+                    "pool {base:?} index {} out of bounds {}",
+                    key.display(),
+                    format_key_domain_preview(&pool.keys)
+                )));
             };
-            if it.kind != TokKind::Int {
-                return Err(self.err(format!(
-                    "pool {base:?} index must be a constant integer, got {:?}",
-                    it.text
-                )));
-            }
-            self.pop();
-            let iv_raw: i64 = it.text.parse().map_err(|_| self.err("integer overflow in pool index"))?;
-            let idx_val = if neg { -iv_raw } else { iv_raw };
-            if self.peek(0).map_or(true, |t| t.kind != TokKind::RBrack) {
-                return Err(self.err(format!("expected ']' after pool index in `{base}[{idx_val}`")));
-            }
-            self.pop();
-            if idx_val < 0 || (idx_val as usize) >= pool.size {
-                return Err(self.err(format!(
-                    "pool {base:?} index {idx_val} out of bounds 0..{}",
-                    pool.size - 1
-                )));
-            }
             if self.peek(0).map_or(true, |t| t.kind != TokKind::Dot) {
-                return Err(self.err(format!("expected `.<field>` after `{base}[{idx_val}]`")));
+                return Err(self.err(format!("expected `.<field>` after `{base}[{}]`", key.display())));
             }
             self.pop();
             let Some(ft) = self.peek(0).cloned() else {
-                return Err(self.err(format!("expected field name after `{base}[{idx_val}].`")));
+                return Err(self.err(format!("expected field name after `{base}[{}].`", key.display())));
             };
             if ft.kind != TokKind::Ident {
-                return Err(self.err(format!("expected field name after `{base}[{idx_val}].`")));
+                return Err(self.err(format!("expected field name after `{base}[{}].`", key.display())));
             }
             self.pop();
-            if pool.field(&ft.text).is_none() {
+            let Some((fi, _)) = pool.field_index(&ft.text) else {
                 return Err(self.err(format!(
                     "unknown field {:?} on pool {base:?}{}",
                     ft.text,
                     did_you_mean(&ft.text, pool.fields.iter().map(|f| f.name.as_str()))
                 )));
-            }
-            let dn = format!("{base}__{idx_val}__{}", ft.text);
+            };
+            let dn = pool.cell_domain_name(ki, fi);
             TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+        } else if let Some(m) = self.env.maps.get(&base) {
+            if self.peek(0).map_or(false, |t| t.kind == TokKind::LBrack) {
+                let keys = self.parse_bracket_key_list(&format!("map {base:?}"))?;
+                if keys.len() != m.arity() {
+                    return Err(self.err(format!(
+                        "map {base:?} expects {} key(s), got {}",
+                        m.arity(),
+                        keys.len()
+                    )));
+                }
+                let Some(kis) = m.key_indices(&keys) else {
+                    let kdisp: Vec<String> = keys.iter().map(MapKey::display).collect();
+                    return Err(self.err(format!(
+                        "key [{}] out of domain for map {base:?}",
+                        kdisp.join(", ")
+                    )));
+                };
+                match &m.value {
+                    MapValueKind::Scalar(_, _) => {
+                        if self.peek(0).map_or(false, |t| t.kind == TokKind::Dot) {
+                            return Err(self.err(format!("scalar map {base:?} cell has no fields")));
+                        }
+                        let dn = m.cell_domain_name(&kis, None);
+                        TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+                    }
+                    MapValueKind::Record(fields) => {
+                        if self.peek(0).map_or(true, |t| t.kind != TokKind::Dot) {
+                            return Err(self.err(format!(
+                                "record-valued map {base:?} requires `[...].<field>`"
+                            )));
+                        }
+                        self.pop();
+                        let Some(ft) = self.peek(0).cloned() else {
+                            return Err(self.err(format!("expected field name after `{base}[...].`")));
+                        };
+                        if ft.kind != TokKind::Ident {
+                            return Err(self.err(format!("expected field name after `{base}[...].`")));
+                        }
+                        self.pop();
+                        let Some((fi, _)) = m.field_index(&ft.text) else {
+                            return Err(self.err(format!(
+                                "unknown field {:?} on map {base:?}{}",
+                                ft.text,
+                                did_you_mean(&ft.text, fields.iter().map(|f| f.name.as_str()))
+                            )));
+                        };
+                        let dn = m.cell_domain_name(&kis, Some(fi));
+                        TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+                    }
+                }
+            } else if m.is_set && self.peek(0).map_or(false, |t| t.kind == TokKind::Dot) {
+                self.pop();
+                let Some(at) = self.peek(0).cloned() else {
+                    return Err(self.err(format!("expected attribute after `{base}.`")));
+                };
+                if at.kind != TokKind::Ident {
+                    return Err(self.err(format!("expected attribute after `{base}.`")));
+                }
+                self.pop();
+                match at.text.as_str() {
+                    "empty" => TargetRef::SetEmpty(base),
+                    "full" => TargetRef::SetFull(base),
+                    "has" => {
+                        if self.peek(0).map_or(true, |t| t.kind != TokKind::LParen) {
+                            return Err(self.err(format!(
+                                "`{base}.has` requires parentheses: `{base}.has(<key>)`"
+                            )));
+                        }
+                        self.pop();
+                        let key = self.parse_single_key(&format!("`{base}.has(...)`"))?;
+                        if self.peek(0).map_or(true, |t| t.kind != TokKind::RParen) {
+                            return Err(self.err(format!("expected ')' closing `{base}.has(...)`")));
+                        }
+                        self.pop();
+                        let Some(kis) = m.key_indices(&[key.clone()]) else {
+                            return Err(self.err(format!(
+                                "unknown key {} for set {base:?} (domain: {})",
+                                key.display(),
+                                format_key_domain_preview(&m.key_domains[0])
+                            )));
+                        };
+                        let dn = m.cell_domain_name(&kis, None);
+                        TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+                    }
+                    other => {
+                        return Err(self.err(format!(
+                            "unknown set attribute `{base}.{other}`{}",
+                            did_you_mean(other, ["has", "empty", "full"])
+                        )));
+                    }
+                }
+            } else if (!had_parens || self.peek(0).map_or(false, |t| t.kind == TokKind::RParen))
+                && self
+                    .peek(usize::from(had_parens))
+                    .map_or(false, |t| t.kind == TokKind::Op && matches!(t.text.as_str(), "==" | "!="))
+            {
+                TargetRef::MapWhole(base)
+            } else if m.is_set {
+                return Err(self.err(format!(
+                    "set {base:?} requires `.has(<key>)`, `.empty`, `.full`, `[<key>]`, or `==`/`!=`"
+                )));
+            } else {
+                return Err(self.err(format!(
+                    "map {base:?} requires `[<key>...]` or `==`/`!=`"
+                )));
+            }
         } else if let Some(q) = self.env.queues.get(&base) {
             if is_next {
                 self.next_containers.insert(base.clone());
@@ -1646,6 +2010,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     for k in self.env.pools.keys() { cands.push(k.as_str()); }
                     for k in self.env.queues.keys() { cands.push(k.as_str()); }
                     for k in self.env.bags.keys() { cands.push(k.as_str()); }
+                    for k in self.env.maps.keys() { cands.push(k.as_str()); }
+                    for k in self.env.structs.keys() { cands.push(k.as_str()); }
                     cands.push("true");
                     cands.push("false");
                     return Err(self.err(format!(
@@ -1665,13 +2031,61 @@ impl<'a, 'b> ParserState<'a, 'b> {
         Ok(res)
     }
 
-    fn parse_quantifier_body(&mut self, kind_kw: &str) -> Result<(&'a PoolDef, Vec<BoolExpr>), ExprErr> {
-        if !self.env.pools_enabled {
-            return Err(self.err(format!("`{kind_kw}(...)` requires `pools` feature to be enabled")));
+    fn parse_single_key(&mut self, ctx: &str) -> Result<MapKey, ExprErr> {
+        let mut neg = false;
+        if self.peek(0).map_or(false, |t| t.kind == TokKind::Op && t.text == "-") {
+            neg = true;
+            self.pop();
+        }
+        let Some(tok) = self.peek(0).cloned() else {
+            return Err(self.err(format!("expected key in {ctx}, got '<eof>'")));
+        };
+        if tok.kind == TokKind::Int {
+            self.pop();
+            let iv = parse_signed_i64(&tok.text, neg)
+                .ok_or_else(|| self.err(format!("integer overflow in {ctx}")))?;
+            return Ok(MapKey::Int(iv));
+        }
+        if !neg && tok.kind == TokKind::Ident {
+            self.pop();
+            if let Some(bv) = self.bound_vars.get(&tok.text) {
+                return Ok(bv.key.clone());
+            }
+            return Ok(MapKey::Label(tok.text));
+        }
+        Err(self.err(format!("expected constant key or bound variable in {ctx}, got {:?}", tok.text)))
+    }
+
+    fn parse_bracket_key_list(&mut self, ctx: &str) -> Result<Vec<MapKey>, ExprErr> {
+        if self.peek(0).map_or(true, |t| t.kind != TokKind::LBrack) {
+            return Err(self.err(format!("expected '[' in {ctx}")));
+        }
+        self.pop();
+        let mut keys = Vec::new();
+        loop {
+            keys.push(self.parse_single_key(ctx)?);
+            let Some(nxt) = self.peek(0).cloned() else {
+                return Err(self.err(format!("expected ']' in {ctx}")));
+            };
+            if nxt.kind == TokKind::Comma {
+                self.pop();
+            } else if nxt.kind == TokKind::RBrack {
+                self.pop();
+                break;
+            } else {
+                return Err(self.err(format!("expected ',' or ']' in {ctx}, got {:?}", nxt.text)));
+            }
+        }
+        Ok(keys)
+    }
+
+    fn parse_quantifier_body(&mut self, kind_kw: &str) -> Result<Vec<BoolExpr>, ExprErr> {
+        if !self.env.pools_enabled && !self.env.maps_enabled {
+            return Err(self.err(format!("`{kind_kw}(...)` requires `pools` or `maps` feature to be enabled")));
         }
         self.pop(); // kind_kw
         if self.peek(0).map_or(true, |t| t.kind != TokKind::LParen) {
-            return Err(self.err(format!("`{kind_kw}` requires `(<var> in <pool>: <expr>)`")));
+            return Err(self.err(format!("`{kind_kw}` requires `(<var> in <domain>: <expr>)`")));
         }
         self.pop();
         let Some(vt) = self.peek(0).cloned() else {
@@ -1699,6 +2113,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
             || self.env.pools.contains_key(&vname)
             || self.env.queues.contains_key(&vname)
             || self.env.bags.contains_key(&vname)
+            || self.env.maps.contains_key(&vname)
+            || self.env.structs.contains_key(&vname)
             || self.env.expr_macros.contains_key(&vname)
             || self.env.states.contains(&vname)
             || self.env.roles.contains(&vname)
@@ -1713,35 +2129,92 @@ impl<'a, 'b> ParserState<'a, 'b> {
             .peek(0)
             .map_or(true, |t| t.kind != TokKind::Ident || t.text != "in")
         {
-            return Err(self.err(format!("`{kind_kw}` expected `in <pool>` after {vname:?}")));
+            return Err(self.err(format!("`{kind_kw}` expected `in <pool|map|set>` after {vname:?}")));
         }
         self.pop();
         let Some(pt) = self.peek(0).cloned() else {
-            return Err(self.err(format!("`{kind_kw}`: unknown pool '<eof>'")));
+            return Err(self.err(format!("`{kind_kw}`: unknown pool/map/set '<eof>'")));
         };
-        if pt.kind != TokKind::Ident || !self.env.pools.contains_key(&pt.text) {
+        if pt.kind != TokKind::Ident {
+            return Err(self.err(format!("`{kind_kw}`: unknown pool/map/set {:?}", pt.text)));
+        }
+        let (source, keys): (BoundSource, Vec<MapKey>) = if let Some(pool) = self.env.pools.get(&pt.text) {
+            (BoundSource::Pool(pool.name.clone()), pool.keys.clone())
+        } else if let Some(m) = self.env.maps.get(&pt.text) {
+            if m.arity() != 1 {
+                return Err(self.err(format!(
+                    "`{kind_kw}` cannot quantify directly over multi-key map/rel {:?} (arity {}); bind each single-key domain separately",
+                    m.name, m.arity()
+                )));
+            }
+            (BoundSource::Map(m.name.clone()), m.key_domains[0].clone())
+        } else {
+            let cands = self
+                .env
+                .pools
+                .keys()
+                .chain(self.env.maps.keys())
+                .map(String::as_str);
             return Err(self.err(format!(
                 "`{kind_kw}`: unknown pool {:?}{}",
                 pt.text,
-                did_you_mean(&pt.text, self.env.pools.keys().map(String::as_str))
+                did_you_mean(&pt.text, cands)
             )));
-        }
+        };
+        let dom_name = pt.text.clone();
         self.pop();
-        let pool = &self.env.pools[&pt.text];
         if self.peek(0).map_or(true, |t| t.kind != TokKind::Colon) {
             return Err(self.err(format!("`{kind_kw}` expected `:` before body expression")));
         }
         self.pop();
 
+        if self.quant_depth >= MAX_QUANT_DEPTH {
+            return Err(DeclError::limit(format!(
+                "quantifiers are nested more than {MAX_QUANT_DEPTH} deep (at `{kind_kw}({vname} in {dom_name}: ...)`)"
+            ))
+            .into());
+        }
+        let next_product = self.quant_product.saturating_mul(keys.len());
+        if next_product > MAX_QUANT_PRODUCT {
+            return Err(DeclError::limit(format!(
+                "nested quantifiers range over more than {MAX_QUANT_PRODUCT} key combinations (at `{kind_kw}({vname} in {dom_name}: ...)`)"
+            ))
+            .into());
+        }
+        let next_exp = self.quant_expansion.saturating_add(keys.len() as u64);
+        if next_exp > MAX_QUANT_EXPANSION {
+            return Err(DeclError::limit(format!(
+                "quantifiers in `{}` expand to more than {MAX_QUANT_EXPANSION} terms (at `{kind_kw}({vname} in {dom_name}: ...)`)",
+                self.where_ctx
+            ))
+            .into());
+        }
+        *self.quant_expansion = next_exp;
+
+        let prev_qdepth = self.quant_depth;
+        let prev_qprod = self.quant_product;
+        self.quant_depth += 1;
+        self.quant_product = next_product;
+
         let body_start = self.pos;
-        let mut results = Vec::with_capacity(pool.size);
+        let mut results = Vec::with_capacity(keys.len());
         let mut body_end = None;
-        for idx in 0..pool.size {
+        for (idx, key) in keys.iter().enumerate() {
             self.pos = body_start;
-            self.bound_vars.insert(vname.clone(), (pool.name.clone(), idx));
+            self.bound_vars.insert(
+                vname.clone(),
+                BoundVar {
+                    source: source.clone(),
+                    key_idx: idx,
+                    key: key.clone(),
+                    domain: keys.clone(),
+                },
+            );
             let res = self.parse_iff();
             if res.is_err() {
                 self.bound_vars.remove(&vname);
+                self.quant_depth = prev_qdepth;
+                self.quant_product = prev_qprod;
                 return Err(res.unwrap_err());
             }
             if body_end.is_none() {
@@ -1750,12 +2223,14 @@ impl<'a, 'b> ParserState<'a, 'b> {
             results.push(res.unwrap());
         }
         self.bound_vars.remove(&vname);
+        self.quant_depth = prev_qdepth;
+        self.quant_product = prev_qprod;
         self.pos = body_end.unwrap();
         if self.peek(0).map_or(true, |t| t.kind != TokKind::RParen) {
-            return Err(self.err(format!("missing ')' closing `{kind_kw}({vname} in {}: ...)`", pool.name)));
+            return Err(self.err(format!("missing ')' closing `{kind_kw}({vname} in {dom_name}: ...)`")));
         }
         self.pop();
-        Ok((pool, results))
+        Ok(results)
     }
 
     fn parse_int_const(&mut self, ctx: &str) -> Result<i64, ExprErr> {
@@ -1774,12 +2249,11 @@ impl<'a, 'b> ParserState<'a, 'b> {
             return Err(self.err(format!("expected integer constant {ctx}, got {:?}", nt.text)));
         }
         self.pop();
-        let v: i64 = nt.text.parse().map_err(|_| self.err("integer overflow"))?;
-        Ok(if neg { -v } else { v })
+        parse_signed_i64(&nt.text, neg).ok_or_else(|| self.err("integer overflow"))
     }
 
     fn try_parse_int_const_before_count(&mut self) -> Result<Option<BoolExpr>, ExprErr> {
-        if !self.env.pools_enabled {
+        if !self.env.pools_enabled && !self.env.maps_enabled {
             return Ok(None);
         }
         let saved = self.pos;
@@ -1799,8 +2273,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
             self.pos = saved;
             return Ok(None);
         }
-        let iv: i64 = t.text.parse().map_err(|_| self.err("integer overflow"))?;
-        let val = if neg { -iv } else { iv };
+        let val = parse_signed_i64(&t.text, neg).ok_or_else(|| self.err("integer overflow"))?;
         self.pop();
         let op_ok = self.peek(0).map_or(false, |o| {
             o.kind == TokKind::Op && matches!(o.text.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=")
@@ -1811,7 +2284,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
         let lp_ok = self.peek(2).map_or(false, |l| l.kind == TokKind::LParen);
         if op_ok && cnt_ok && lp_ok {
             let op_text = self.pop().unwrap().text;
-            let (_pool, conds) = self.parse_quantifier_body("count")?;
+            let conds = self.parse_quantifier_body("count")?;
             return Ok(Some(desugar_count(&conds, flip_cmp(&op_text), val, self.ln, self.file)?));
         }
         self.pos = saved;
@@ -1825,8 +2298,9 @@ impl<'a, 'b> ParserState<'a, 'b> {
                 let lo = *vals.first().unwrap();
                 let hi = *vals.last().unwrap();
                 if cval < lo || cval > hi {
+                    let dname = self.env.decls[idx].display_name.as_deref().unwrap_or(name);
                     return Err(ExprErr::range(format!(
-                        "{}{}: integer literal {cval} is outside `{name}` bounds {lo}..{hi}",
+                        "{}{}: integer literal {cval} is outside `{dname}` bounds {lo}..{hi}",
                         self.format_loc_prefix(),
                         self.where_ctx
                     )));
@@ -1951,70 +2425,154 @@ impl<'a, 'b> ParserState<'a, 'b> {
                 if base.contains("__") {
                     return Err(self.err(format!("identifier {base:?} in `unchanged(...)` must not contain '__'")));
                 }
-                if let Some((pname, slot_idx)) = self.bound_vars.get(&base).cloned() {
-                    if self.peek(0).map_or(true, |d| d.kind != TokKind::Dot) {
-                        return Err(self.err(format!("bound pool variable {base:?} in `unchanged(...)` requires `.<field>`")));
-                    }
-                    self.pop();
-                    let Some(ft) = self.peek(0).cloned() else {
-                        return Err(self.err(format!("expected field name after `{base}.` in `unchanged(...)`")));
-                    };
-                    if ft.kind != TokKind::Ident {
-                        return Err(self.err(format!("expected field name after `{base}.` in `unchanged(...)`")));
-                    }
-                    self.pop();
-                    let pool = &self.env.pools[&pname];
-                    if pool.field(&ft.text).is_none() {
-                        return Err(self.err(format!(
-                            "unknown field {:?} on pool {pname:?}{}",
-                            ft.text,
-                            did_you_mean(&ft.text, pool.fields.iter().map(|f| f.name.as_str()))
-                        )));
-                    }
-                    push_var(format!("{pname}__{slot_idx}__{}", ft.text), &mut self.modified_xry);
-                } else if let Some(pool) = self.env.pools.get(&base) {
-                    if self.peek(0).map_or(false, |d| d.kind == TokKind::LBrack) {
-                        self.pop();
-                        let mut neg = false;
-                        if self.peek(0).map_or(false, |m| m.kind == TokKind::Op && m.text == "-") {
-                            neg = true;
+                if let Some(bv) = self.bound_vars.get(&base).cloned() {
+                    match bv.source {
+                        BoundSource::Pool(pname) => {
+                            if self.peek(0).map_or(true, |d| d.kind != TokKind::Dot) {
+                                return Err(self.err(format!("bound pool variable {base:?} in `unchanged(...)` requires `.<field>`")));
+                            }
                             self.pop();
+                            let Some(ft) = self.peek(0).cloned() else {
+                                return Err(self.err(format!("expected field name after `{base}.` in `unchanged(...)`")));
+                            };
+                            if ft.kind != TokKind::Ident {
+                                return Err(self.err(format!("expected field name after `{base}.` in `unchanged(...)`")));
+                            }
+                            self.pop();
+                            let pool = &self.env.pools[&pname];
+                            let Some((fi, _)) = pool.field_index(&ft.text) else {
+                                return Err(self.err(format!(
+                                    "unknown field {:?} on pool {pname:?}{}",
+                                    ft.text,
+                                    did_you_mean(&ft.text, pool.fields.iter().map(|f| f.name.as_str()))
+                                )));
+                            };
+                            push_var(pool.cell_domain_name(bv.key_idx, fi), &mut self.modified_xry);
                         }
-                        let Some(it) = self.peek(0).cloned() else {
-                            return Err(self.err(format!("pool {base:?} index in `unchanged(...)` must be integer")));
-                        };
-                        if it.kind != TokKind::Int {
-                            return Err(self.err(format!("pool {base:?} index in `unchanged(...)` must be integer")));
+                        BoundSource::Map(mname) => {
+                            return Err(self.err(format!(
+                                "bound key variable {base:?} cannot be passed directly to `unchanged(...)`; use `unchanged({mname}[{base}])`"
+                            )));
                         }
-                        self.pop();
-                        let iv_raw: i64 = it.text.parse().map_err(|_| self.err("pool index overflow"))?;
-                        let iv = if neg { -iv_raw } else { iv_raw };
-                        if self.peek(0).map_or(true, |r| r.kind != TokKind::RBrack) {
-                            return Err(self.err(format!("expected ']' in `{base}[{iv}`")));
-                        }
-                        self.pop();
-                        if iv < 0 || (iv as usize) >= pool.size {
-                            return Err(self.err(format!("pool {base:?} index {iv} out of bounds 0..{}", pool.size - 1)));
-                        }
-                        if self.peek(0).map_or(true, |d| d.kind != TokKind::Dot) {
-                            return Err(self.err(format!("expected `.<field>` after `{base}[{iv}]`")));
-                        }
+                    }
+                } else if let Some(st) = self.env.structs.get(&base) {
+                    if self.peek(0).map_or(false, |d| d.kind == TokKind::Dot) {
                         self.pop();
                         let Some(ft) = self.peek(0).cloned() else {
-                            return Err(self.err(format!("expected field name after `{base}[{iv}].`")));
+                            return Err(self.err(format!("expected field name after `{base}.` in `unchanged(...)`")));
                         };
                         if ft.kind != TokKind::Ident {
-                            return Err(self.err(format!("expected field name after `{base}[{iv}].`")));
+                            return Err(self.err(format!("expected field name after `{base}.` in `unchanged(...)`")));
                         }
                         self.pop();
-                        if pool.field(&ft.text).is_none() {
-                            return Err(self.err(format!("unknown field {:?} on pool {base:?}", ft.text)));
-                        }
-                        push_var(format!("{base}__{iv}__{}", ft.text), &mut self.modified_xry);
+                        let Some((fi, _)) = st.field_index(&ft.text) else {
+                            return Err(self.err(format!(
+                                "unknown field {:?} on struct {base:?}{}",
+                                ft.text,
+                                did_you_mean(&ft.text, st.fields.iter().map(|f| f.name.as_str()))
+                            )));
+                        };
+                        push_var(st.field_domain_name(fi), &mut self.modified_xry);
                     } else {
-                        for idx in 0..pool.size {
-                            for pf in &pool.fields {
-                                push_var(format!("{base}__{idx}__{}", pf.name), &mut self.modified_xry);
+                        for fi in 0..st.fields.len() {
+                            push_var(st.field_domain_name(fi), &mut self.modified_xry);
+                        }
+                    }
+                } else if let Some(pool) = self.env.pools.get(&base) {
+                    if self.peek(0).map_or(false, |d| d.kind == TokKind::LBrack) {
+                        let keys = self.parse_bracket_key_list(&format!("`unchanged({base}[...])`"))?;
+                        if keys.len() != 1 {
+                            return Err(self.err(format!("pool {base:?} expects 1 index key in `unchanged(...)`")));
+                        }
+                        let Some(ki) = pool.key_index(&keys[0]) else {
+                            return Err(self.err(format!(
+                                "pool {base:?} index {} out of bounds {}",
+                                keys[0].display(),
+                                format_key_domain_preview(&pool.keys)
+                            )));
+                        };
+                        if self.peek(0).map_or(false, |d| d.kind == TokKind::Dot) {
+                            self.pop();
+                            let Some(ft) = self.peek(0).cloned() else {
+                                return Err(self.err(format!("expected field name after `{base}[{}].`", keys[0].display())));
+                            };
+                            if ft.kind != TokKind::Ident {
+                                return Err(self.err(format!("expected field name after `{base}[{}].`", keys[0].display())));
+                            }
+                            self.pop();
+                            let Some((fi, _)) = pool.field_index(&ft.text) else {
+                                return Err(self.err(format!("unknown field {:?} on pool {base:?}", ft.text)));
+                            };
+                            push_var(pool.cell_domain_name(ki, fi), &mut self.modified_xry);
+                        } else {
+                            for fi in 0..pool.fields.len() {
+                                push_var(pool.cell_domain_name(ki, fi), &mut self.modified_xry);
+                            }
+                        }
+                    } else {
+                        for ki in 0..pool.keys.len() {
+                            for fi in 0..pool.fields.len() {
+                                push_var(pool.cell_domain_name(ki, fi), &mut self.modified_xry);
+                            }
+                        }
+                    }
+                } else if let Some(m) = self.env.maps.get(&base) {
+                    if self.peek(0).map_or(false, |d| d.kind == TokKind::LBrack) {
+                        let keys = self.parse_bracket_key_list(&format!("`unchanged({base}[...])`"))?;
+                        if keys.len() != m.arity() {
+                            return Err(self.err(format!(
+                                "map {base:?} expects {} key(s) in `unchanged(...)`, got {}",
+                                m.arity(),
+                                keys.len()
+                            )));
+                        }
+                        let Some(kis) = m.key_indices(&keys) else {
+                            let kdisp: Vec<String> = keys.iter().map(MapKey::display).collect();
+                            return Err(self.err(format!(
+                                "key [{}] out of domain for map {base:?}",
+                                kdisp.join(", ")
+                            )));
+                        };
+                        match &m.value {
+                            MapValueKind::Scalar(_, _) => {
+                                push_var(m.cell_domain_name(&kis, None), &mut self.modified_xry);
+                            }
+                            MapValueKind::Record(fields) => {
+                                if self.peek(0).map_or(false, |d| d.kind == TokKind::Dot) {
+                                    self.pop();
+                                    let Some(ft) = self.peek(0).cloned() else {
+                                        return Err(self.err(format!("expected field name after `{base}[...].`")));
+                                    };
+                                    if ft.kind != TokKind::Ident {
+                                        return Err(self.err(format!("expected field name after `{base}[...].`")));
+                                    }
+                                    self.pop();
+                                    let Some((fi, _)) = m.field_index(&ft.text) else {
+                                        return Err(self.err(format!(
+                                            "unknown field {:?} on map {base:?}{}",
+                                            ft.text,
+                                            did_you_mean(&ft.text, fields.iter().map(|f| f.name.as_str()))
+                                        )));
+                                    };
+                                    push_var(m.cell_domain_name(&kis, Some(fi)), &mut self.modified_xry);
+                                } else {
+                                    for fi in 0..fields.len() {
+                                        push_var(m.cell_domain_name(&kis, Some(fi)), &mut self.modified_xry);
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        for kis in m.all_key_combos() {
+                            match &m.value {
+                                MapValueKind::Scalar(_, _) => {
+                                    push_var(m.cell_domain_name(&kis, None), &mut self.modified_xry);
+                                }
+                                MapValueKind::Record(fields) => {
+                                    for fi in 0..fields.len() {
+                                        push_var(m.cell_domain_name(&kis, Some(fi)), &mut self.modified_xry);
+                                    }
+                                }
                             }
                         }
                     }
@@ -2091,11 +2649,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
 
         if t.kind == TokKind::Ident
             && matches!(t.text.as_str(), "forall" | "exists")
-            && self.env.pools_enabled
+            && (self.env.pools_enabled || self.env.maps_enabled)
         {
             let is_all = t.text == "forall";
-            let (pool, items) = self.parse_quantifier_body(&t.text)?;
-            let _ = pool;
+            let items = self.parse_quantifier_body(&t.text)?;
             if items.len() == 1 {
                 return Ok(items.into_iter().next().unwrap());
             }
@@ -2110,7 +2667,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
             && t.text == "count"
             && self.peek(1).map_or(false, |n| n.kind == TokKind::LParen)
         {
-            let (_pool, conds) = self.parse_quantifier_body("count")?;
+            let conds = self.parse_quantifier_body("count")?;
             let Some(op_tok) = self.peek(0).cloned() else {
                 return Err(self.err("`count(...)` must be compared with ==, !=, <, <=, >, or >="));
             };
@@ -2193,7 +2750,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
             }
         }
 
-        // Bound pool variable compile-time slot equality: `<v1> ==/!= <v2>`
+        // Bound variable compile-time key/slot equality: `<v1> ==/!= <v2>` (or `<v1> ==/!= <const_key>` when maps enabled)
         if t.kind == TokKind::Ident
             && self.bound_vars.contains_key(&t.text)
             && self.peek(1).map_or(true, |n| n.kind != TokKind::Dot)
@@ -2212,28 +2769,59 @@ impl<'a, 'b> ParserState<'a, 'b> {
                 )));
             }
             self.pop();
+            let bv1 = self.bound_vars[&t.text].clone();
             let Some(rhs_tok) = self.peek(0).cloned() else {
                 return Err(self.err(format!(
                     "expected bound pool variable after `{} {}`, got '<eof>'",
                     t.text, op_tok.text
                 )));
             };
-            if rhs_tok.kind != TokKind::Ident || !self.bound_vars.contains_key(&rhs_tok.text) {
-                return Err(self.err(format!(
-                    "expected bound pool variable after `{} {}`, got {:?}",
-                    t.text, op_tok.text, rhs_tok.text
-                )));
+            if rhs_tok.kind == TokKind::Ident {
+                if let Some(bv2) = self.bound_vars.get(&rhs_tok.text).cloned() {
+                    self.pop();
+                    if !self.env.maps_enabled {
+                        if bv1.source != bv2.source {
+                            let p1 = match &bv1.source {
+                                BoundSource::Pool(p) | BoundSource::Map(p) => p,
+                            };
+                            let p2 = match &bv2.source {
+                                BoundSource::Pool(p) | BoundSource::Map(p) => p,
+                            };
+                            return Err(self.err(format!(
+                                "cannot compare bound variables {:?} (pool {p1:?}) and {:?} (pool {p2:?}) from different pools",
+                                t.text, rhs_tok.text
+                            )));
+                        }
+                    } else if bv1.domain != bv2.domain {
+                        return Err(self.err(format!(
+                            "cannot compare bound variables {:?} and {:?} with incompatible key domains ({} vs {})",
+                            t.text,
+                            rhs_tok.text,
+                            format_key_domain_preview(&bv1.domain),
+                            format_key_domain_preview(&bv2.domain),
+                        )));
+                    }
+                    let eq = bv1.key == bv2.key;
+                    return Ok(BoolExpr::Const(if op_tok.text == "==" { eq } else { !eq }));
+                }
             }
-            self.pop();
-            let (p1, idx1) = &self.bound_vars[&t.text];
-            let (p2, idx2) = &self.bound_vars[&rhs_tok.text];
-            if p1 != p2 {
-                return Err(self.err(format!(
-                    "cannot compare bound variables {:?} (pool {p1:?}) and {:?} (pool {p2:?}) from different pools",
-                    t.text, rhs_tok.text
-                )));
+            if self.env.maps_enabled {
+                let rhs_key = self.parse_single_key(&format!("`{} {}`", t.text, op_tok.text))?;
+                if !bv1.domain.contains(&rhs_key) {
+                    return Err(self.err(format!(
+                        "key {} is outside domain ({}) of bound variable {:?}",
+                        rhs_key.display(),
+                        format_key_domain_preview(&bv1.domain),
+                        t.text
+                    )));
+                }
+                let eq = bv1.key == rhs_key;
+                return Ok(BoolExpr::Const(if op_tok.text == "==" { eq } else { !eq }));
             }
-            return Ok(BoolExpr::Const(if op_tok.text == "==" { idx1 == idx2 } else { idx1 != idx2 }));
+            return Err(self.err(format!(
+                "expected bound pool variable after `{} {}`, got {:?}",
+                t.text, op_tok.text, rhs_tok.text
+            )));
         }
 
         if t.kind == TokKind::Ident {
@@ -2332,6 +2920,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
                 let allow_actor = self.allow_actor;
                 let macro_stack = self.macro_stack.clone();
                 let bvars_snap = self.bound_vars.clone();
+                let qdepth = self.quant_depth;
+                let qprod = self.quant_product;
                 let subs = validate_macro_args(
                     &mname,
                     &macro_def.params,
@@ -2354,6 +2944,9 @@ impl<'a, 'b> ParserState<'a, 'b> {
                             self.fresh_bv_counter,
                             &self.existing_idents,
                             0,
+                            qdepth,
+                            qprod,
+                            self.quant_expansion,
                         )
                         .map(|_| ())
                     },
@@ -2426,6 +3019,9 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     self.fresh_bv_counter,
                     &self.existing_idents,
                     self.nesting,
+                    self.quant_depth,
+                    self.quant_product,
+                    self.quant_expansion,
                 )?;
                 self.modified_xry.extend(sub_res.modified_xry);
                 self.next_containers.extend(sub_res.next_containers);
@@ -2559,9 +3155,181 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         rhs: IntExpr::Const(0),
                     });
                 }
+                TargetRef::SetEmpty(sname) => {
+                    if let Some(nt) = self.peek(0) {
+                        if nt.kind == TokKind::Op && matches!(nt.text.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
+                            return Err(self.err(format!("boolean `{sname}.empty` cannot be compared with `{}`", nt.text)));
+                        }
+                    }
+                    let m = &self.env.maps[&sname];
+                    let mut terms = Vec::with_capacity(m.key_domains[0].len());
+                    for ki in 0..m.key_domains[0].len() {
+                        let dn = m.cell_domain_name(&[ki], None);
+                        if is_next {
+                            let didx = self.env.decl_idx_by_domain[&dn];
+                            self.modified_xry.insert(self.env.decls[didx].xry_name.clone());
+                        }
+                        terms.push(BoolExpr::BoolRef {
+                            name: dn,
+                            positive: false,
+                            is_next,
+                        });
+                    }
+                    return Ok(if terms.len() == 1 {
+                        terms.into_iter().next().unwrap()
+                    } else {
+                        BoolExpr::And(terms)
+                    });
+                }
+                TargetRef::SetFull(sname) => {
+                    if let Some(nt) = self.peek(0) {
+                        if nt.kind == TokKind::Op && matches!(nt.text.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
+                            return Err(self.err(format!("boolean `{sname}.full` cannot be compared with `{}`", nt.text)));
+                        }
+                    }
+                    let m = &self.env.maps[&sname];
+                    let mut terms = Vec::with_capacity(m.key_domains[0].len());
+                    for ki in 0..m.key_domains[0].len() {
+                        let dn = m.cell_domain_name(&[ki], None);
+                        if is_next {
+                            let didx = self.env.decl_idx_by_domain[&dn];
+                            self.modified_xry.insert(self.env.decls[didx].xry_name.clone());
+                        }
+                        terms.push(BoolExpr::BoolRef {
+                            name: dn,
+                            positive: true,
+                            is_next,
+                        });
+                    }
+                    return Ok(if terms.len() == 1 {
+                        terms.into_iter().next().unwrap()
+                    } else {
+                        BoolExpr::And(terms)
+                    });
+                }
+                TargetRef::MapWhole(mname1) => {
+                    let Some(op_tok) = self.peek(0).cloned() else {
+                        return Err(self.err(format!("map {mname1:?} requires `[...]` or `==`/`!=`")));
+                    };
+                    if op_tok.kind != TokKind::Op || !matches!(op_tok.text.as_str(), "==" | "!=") {
+                        return Err(self.err(format!("map {mname1:?} only supports `==` or `!=`")));
+                    }
+                    self.pop();
+                    let (is_next2, had_parens2) = self.parse_next_prefix()?;
+                    let Some(rhs_tok) = self.peek(0).cloned() else {
+                        return Err(self.err(format!("expected map name after `{mname1} {}`", op_tok.text)));
+                    };
+                    if rhs_tok.kind != TokKind::Ident {
+                        return Err(self.err(format!("expected map name after `{mname1} {}`", op_tok.text)));
+                    }
+                    self.pop();
+                    if had_parens2 {
+                        if self.peek(0).map_or(true, |r| r.kind != TokKind::RParen) {
+                            return Err(self.err("expected ')' after variable inside `next(...)`"));
+                        }
+                        self.pop();
+                    }
+                    let Some(m2) = self.env.maps.get(&rhs_tok.text) else {
+                        return Err(self.err(format!(
+                            "unknown map {:?} in `{mname1} {}`{}",
+                            rhs_tok.text,
+                            op_tok.text,
+                            did_you_mean(&rhs_tok.text, self.env.maps.keys().map(String::as_str))
+                        )));
+                    };
+                    let m1 = &self.env.maps[&mname1];
+                    if m1.key_domains != m2.key_domains {
+                        return Err(self.err(format!(
+                            "cannot compare maps {mname1:?} and {:?} with different key domains",
+                            m2.name
+                        )));
+                    }
+                    let cell_eq = |dn1: String, dn2: String, kind: &crate::ast::PoolFieldKind| -> BoolExpr {
+                        match kind {
+                            crate::ast::PoolFieldKind::Bool => BoolExpr::Iff(
+                                Box::new(BoolExpr::BoolRef { name: dn1, positive: true, is_next }),
+                                Box::new(BoolExpr::BoolRef { name: dn2, positive: true, is_next: is_next2 }),
+                            ),
+                            crate::ast::PoolFieldKind::Enum(_) => BoolExpr::EnumEqEnum {
+                                var1: dn1,
+                                var2: dn2,
+                                positive: true,
+                                is_next1: is_next,
+                                is_next2,
+                            },
+                            crate::ast::PoolFieldKind::Int(_, _) => BoolExpr::IntCmp {
+                                op: "==".to_string(),
+                                lhs: IntExpr::Var { name: dn1, is_next },
+                                rhs: IntExpr::Var { name: dn2, is_next: is_next2 },
+                            },
+                        }
+                    };
+                    let mut eq_terms = Vec::new();
+                    match (&m1.value, &m2.value) {
+                        (MapValueKind::Scalar(k1, _), MapValueKind::Scalar(k2, _)) => {
+                            if k1 != k2 {
+                                return Err(self.err(format!(
+                                    "cannot compare maps {mname1:?} and {:?} with incompatible value types",
+                                    m2.name
+                                )));
+                            }
+                            for kis in m1.all_key_combos() {
+                                let dn1 = m1.cell_domain_name(&kis, None);
+                                let dn2 = m2.cell_domain_name(&kis, None);
+                                if is_next {
+                                    self.modified_xry.insert(self.env.decls[self.env.decl_idx_by_domain[&dn1]].xry_name.clone());
+                                }
+                                if is_next2 {
+                                    self.modified_xry.insert(self.env.decls[self.env.decl_idx_by_domain[&dn2]].xry_name.clone());
+                                }
+                                eq_terms.push(cell_eq(dn1, dn2, k1));
+                            }
+                        }
+                        (MapValueKind::Record(f1), MapValueKind::Record(f2)) => {
+                            let compatible = f1.len() == f2.len()
+                                && f1.iter().zip(f2.iter()).all(|(a, b)| a.name == b.name && a.kind == b.kind);
+                            if !compatible {
+                                return Err(self.err(format!(
+                                    "cannot compare record maps {mname1:?} and {:?} with incompatible record fields",
+                                    m2.name
+                                )));
+                            }
+                            for kis in m1.all_key_combos() {
+                                for (fi, fdef) in f1.iter().enumerate() {
+                                    let dn1 = m1.cell_domain_name(&kis, Some(fi));
+                                    let dn2 = m2.cell_domain_name(&kis, Some(fi));
+                                    if is_next {
+                                        self.modified_xry.insert(self.env.decls[self.env.decl_idx_by_domain[&dn1]].xry_name.clone());
+                                    }
+                                    if is_next2 {
+                                        self.modified_xry.insert(self.env.decls[self.env.decl_idx_by_domain[&dn2]].xry_name.clone());
+                                    }
+                                    eq_terms.push(cell_eq(dn1, dn2, &fdef.kind));
+                                }
+                            }
+                        }
+                        _ => {
+                            return Err(self.err(format!(
+                                "cannot compare scalar map {mname1:?} and record map {:?}",
+                                m2.name
+                            )));
+                        }
+                    }
+                    let conj = if eq_terms.len() == 1 {
+                        eq_terms.into_iter().next().unwrap()
+                    } else {
+                        BoolExpr::And(eq_terms)
+                    };
+                    return Ok(if op_tok.text == "==" {
+                        conj
+                    } else {
+                        BoolExpr::Not(Box::new(conj))
+                    });
+                }
                 TargetRef::Decl(didx) => {
                     let decl = &self.env.decls[didx];
                     let vname = &decl.domain_name;
+                    let vdisp = decl.display_name.as_deref().unwrap_or(vname);
                     match decl.kind {
                         VarKind::Flag | VarKind::Var => {
                             if is_next {
@@ -2569,7 +3337,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                             }
                             if let Some(nt) = self.peek(0) {
                                 if nt.kind == TokKind::Op && matches!(nt.text.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
-                                    return Err(self.err(format!("boolean `{vname}` cannot be compared with `{}`", nt.text)));
+                                    return Err(self.err(format!("boolean `{vdisp}` cannot be compared with `{}`", nt.text)));
                                 }
                             }
                             return Ok(BoolExpr::BoolRef {
@@ -2580,51 +3348,98 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         }
                         VarKind::State | VarKind::Enum => {
                             let Some(op_tok) = self.peek(0).cloned() else {
-                                return Err(self.err(format!("`{vname}` requires `== <value>` or `!= <value>`")));
+                                return Err(self.err(format!("`{vdisp}` requires `== <value>` or `!= <value>`")));
                             };
                             if op_tok.kind != TokKind::Op || !matches!(op_tok.text.as_str(), "==" | "!=") {
-                                return Err(self.err(format!("`{vname}` requires `== <value>` or `!= <value>`")));
+                                return Err(self.err(format!("`{vdisp}` requires `== <value>` or `!= <value>`")));
                             }
                             self.pop();
+                            let pos = op_tok.text == "==";
+                            // First try literal value when not prefixed by `next.` / `next(` and not followed by `[` or `.`
+                            let is_plain_lit_cand = self.peek(0).map_or(false, |t| {
+                                (t.kind == TokKind::Ident || t.kind == TokKind::Int)
+                                    && !(t.text == "next"
+                                        && self.peek(1).map_or(false, |n| n.kind == TokKind::Dot || n.kind == TokKind::LParen))
+                                    && self.peek(1).map_or(true, |n| n.kind != TokKind::LBrack && n.kind != TokKind::Dot)
+                            });
+                            if is_plain_lit_cand {
+                                let vt = self.peek(0).cloned().unwrap();
+                                let valid = match &decl.values {
+                                    VarValues::Strings(vs) => vs.contains(&vt.text),
+                                    _ => false,
+                                };
+                                if valid {
+                                    self.pop();
+                                    if is_next {
+                                        self.modified_xry.insert(decl.xry_name.clone());
+                                    }
+                                    if decl.kind == VarKind::State {
+                                        return Ok(BoolExpr::StateEq {
+                                            state: vt.text,
+                                            positive: pos,
+                                            is_next,
+                                        });
+                                    }
+                                    return Ok(BoolExpr::EnumEq {
+                                        var: vname.clone(),
+                                        value: vt.text,
+                                        positive: pos,
+                                        is_next,
+                                    });
+                                }
+                            }
+                            // Allow enum-to-enum variable comparison when RHS is an enum target ref with identical values
+                            if decl.kind == VarKind::Enum {
+                                let rhs_saved = self.pos;
+                                let rhs_saved_mod = self.modified_xry.clone();
+                                let rhs_saved_nc = self.next_containers.clone();
+                                if let Ok((is_next2, had_parens2)) = self.parse_next_prefix() {
+                                    if let Ok(TargetRef::Decl(didx2)) = self.parse_target_ref(is_next2, had_parens2) {
+                                        let decl2 = &self.env.decls[didx2];
+                                        if decl2.kind == VarKind::Enum {
+                                            if decl.values != decl2.values {
+                                                return Err(self.err(format!(
+                                                    "cannot compare enum `{}` and `{}` with different value sets",
+                                                    decl.display_name.as_deref().unwrap_or(vname),
+                                                    decl2.display_name.as_deref().unwrap_or(&decl2.domain_name),
+                                                )));
+                                            }
+                                            if is_next {
+                                                self.modified_xry.insert(decl.xry_name.clone());
+                                            }
+                                            if is_next2 {
+                                                self.modified_xry.insert(decl2.xry_name.clone());
+                                            }
+                                            return Ok(BoolExpr::EnumEqEnum {
+                                                var1: vname.clone(),
+                                                var2: decl2.domain_name.clone(),
+                                                positive: pos,
+                                                is_next1: is_next,
+                                                is_next2,
+                                            });
+                                        }
+                                    }
+                                }
+                                self.pos = rhs_saved;
+                                self.modified_xry = rhs_saved_mod;
+                                self.next_containers = rhs_saved_nc;
+                            }
                             let Some(vt) = self.peek(0).cloned() else {
-                                return Err(self.err(format!("expected value after `{vname} {}`", op_tok.text)));
+                                return Err(self.err(format!("expected value after `{vdisp} {}`", op_tok.text)));
                             };
                             if vt.kind != TokKind::Ident && vt.kind != TokKind::Int {
-                                return Err(self.err(format!("expected value after `{vname} {}`", op_tok.text)));
+                                return Err(self.err(format!("expected value after `{vdisp} {}`", op_tok.text)));
                             }
-                            self.pop();
-                            let valid = match &decl.values {
-                                VarValues::Strings(vs) => vs.contains(&vt.text),
-                                _ => false,
+                            let cands: Vec<&str> = match &decl.values {
+                                VarValues::Strings(vs) => vs.iter().map(String::as_str).collect(),
+                                _ => Vec::new(),
                             };
-                            if !valid {
-                                let cands: Vec<&str> = match &decl.values {
-                                    VarValues::Strings(vs) => vs.iter().map(String::as_str).collect(),
-                                    _ => Vec::new(),
-                                };
-                                return Err(self.err(format!(
-                                    "unknown value {:?} for `{vname}`{}",
-                                    vt.text,
-                                    did_you_mean(&vt.text, cands)
-                                )));
-                            }
-                            if is_next {
-                                self.modified_xry.insert(decl.xry_name.clone());
-                            }
-                            let pos = op_tok.text == "==";
-                            if decl.kind == VarKind::State {
-                                return Ok(BoolExpr::StateEq {
-                                    state: vt.text,
-                                    positive: pos,
-                                    is_next,
-                                });
-                            }
-                            return Ok(BoolExpr::EnumEq {
-                                var: vname.clone(),
-                                value: vt.text,
-                                positive: pos,
-                                is_next,
-                            });
+                            return Err(self.err(format!(
+                                "unknown value {:?} for `{}`{}",
+                                vt.text,
+                                decl.display_name.as_deref().unwrap_or(vname),
+                                did_you_mean(&vt.text, cands)
+                            )));
                         }
                         VarKind::Record => {
                             if self
@@ -2792,6 +3607,14 @@ impl<'a, 'b> ParserState<'a, 'b> {
         };
         if t.kind == TokKind::Op && t.text == "-" {
             self.pop();
+            if let Some(nt) = self.peek(0).cloned() {
+                if nt.kind == TokKind::Int {
+                    self.pop();
+                    let v = parse_signed_i64(&nt.text, true)
+                        .ok_or_else(|| self.err("integer constant overflow"))?;
+                    return Ok(IntExpr::Const(v));
+                }
+            }
             let sub = self.parse_int_term()?;
             return match sub {
                 IntExpr::Const(v) => Ok(IntExpr::Const(
@@ -2829,16 +3652,16 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         is_next,
                     });
                 }
+                let vdisp = decl.display_name.as_deref().unwrap_or(&decl.domain_name);
                 let cands = self
                     .env
                     .decls
                     .iter()
-                    .filter(|d| matches!(d.kind, VarKind::Counter | VarKind::Int))
-                    .map(|d| d.domain_name.as_str());
+                    .filter(|d| !d.is_internal && matches!(d.kind, VarKind::Counter | VarKind::Int))
+                    .map(|d| d.display_name.as_deref().unwrap_or(d.domain_name.as_str()));
                 return Err(self.err(format!(
-                    "{:?} is not an integer/counter variable{}",
-                    decl.domain_name,
-                    did_you_mean(&decl.domain_name, cands)
+                    "{vdisp:?} is not an integer/counter variable{}",
+                    did_you_mean(vdisp, cands)
                 )));
             }
             return Err(self.err("container attribute is not an integer/counter variable"));

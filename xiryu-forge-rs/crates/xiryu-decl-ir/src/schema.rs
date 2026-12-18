@@ -40,6 +40,11 @@ pub const CANONICAL_KEYWORDS: &[&str] = &[
     "pool",
     "queue",
     "bag",
+    "map",
+    "set",
+    "rel",
+    "struct",
+    "type",
     "init",
     "assume",
     "rule",
@@ -84,6 +89,7 @@ pub const CLAUSE_KEYWORDS: &[&str] = &[
 
 pub const QUEUE_CLAUSE_KEYWORDS: &[&str] = &["enqueue", "dequeue"];
 pub const BAG_CLAUSE_KEYWORDS: &[&str] = &["enqueue", "dequeue", "drop", "duplicate"];
+pub const MAP_CLAUSE_KEYWORDS: &[&str] = &["insert", "remove"];
 
 const VALID_PARAM_TYPES: &[&str] = &[
     "state",
@@ -98,6 +104,9 @@ const VALID_PARAM_TYPES: &[&str] = &[
     "pool",
     "queue",
     "bag",
+    "map",
+    "set",
+    "struct",
 ];
 
 const VALID_EXPECTS: &[&str] = &[
@@ -150,6 +159,7 @@ pub fn is_non_renameable_keyword(s: &str) -> bool {
         || CLAUSE_KEYWORDS.contains(&s)
         || QUEUE_CLAUSE_KEYWORDS.contains(&s)
         || BAG_CLAUSE_KEYWORDS.contains(&s)
+        || MAP_CLAUSE_KEYWORDS.contains(&s)
         || matches!(
             s,
             "forall" | "exists" | "count" | "in" | "actor" | "has_role" | "none" | "state" | "by"
@@ -808,6 +818,10 @@ pub fn default_limits() -> LimitsConfig {
         max_bags: 4,
         max_bag_cap: 6,
         max_bag_items: 16,
+        max_maps: 8,
+        max_map_cells: 256,
+        max_structs: 8,
+        max_types: 16,
     }
 }
 
@@ -835,6 +849,7 @@ pub fn default_features() -> FeaturesConfig {
         pools: false,
         queues: false,
         bags: false,
+        maps: false,
     }
 }
 
@@ -863,6 +878,13 @@ pub fn active_directives(f: &FeaturesConfig) -> Vec<&'static str> {
     if f.pools { out.push("pool"); }
     if f.queues { out.push("queue"); }
     if f.bags { out.push("bag"); }
+    if f.maps {
+        out.push("map");
+        out.push("set");
+        out.push("rel");
+        out.push("struct");
+        out.push("type");
+    }
     out
 }
 
@@ -1787,6 +1809,10 @@ pub fn load_declarative_schema_from_source(
             "max_bags" => limits.max_bags = nu,
             "max_bag_cap" => limits.max_bag_cap = nu,
             "max_bag_items" => limits.max_bag_items = nu,
+            "max_maps" => limits.max_maps = nu,
+            "max_map_cells" => limits.max_map_cells = nu,
+            "max_structs" => limits.max_structs = nu,
+            "max_types" => limits.max_types = nu,
             _ => return Err(DeclError::schema(format!("{ctx_path}: unknown `[limits]` key {lk:?}"))),
         }
     }
@@ -1847,6 +1873,7 @@ pub fn load_declarative_schema_from_source(
                 "pools" => features.pools = b,
                 "queues" => features.queues = b,
                 "bags" => features.bags = b,
+                "maps" => features.maps = b,
                 _ => return Err(DeclError::schema(format!("{ctx_path}: unknown `[features]` key {fk:?}"))),
             }
         }
@@ -2025,6 +2052,7 @@ pub fn load_declarative_schema_from_source(
         .chain(CLAUSE_KEYWORDS.iter())
         .chain(QUEUE_CLAUSE_KEYWORDS.iter())
         .chain(BAG_CLAUSE_KEYWORDS.iter())
+        .chain(MAP_CLAUSE_KEYWORDS.iter())
         .chain(CANONICAL_KEYWORDS.iter())
     {
         macro_forbidden.insert((*s).to_string());
@@ -2172,6 +2200,11 @@ pub fn load_declarative_schema_from_source(
         }
         if features.bags {
             for k in BAG_CLAUSE_KEYWORDS {
+                active_ckws.insert((*k).to_string());
+            }
+        }
+        if features.maps {
+            for k in MAP_CLAUSE_KEYWORDS {
                 active_ckws.insert((*k).to_string());
             }
         }

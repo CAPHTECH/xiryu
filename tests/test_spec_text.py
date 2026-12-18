@@ -114,5 +114,119 @@ class IncludeAndLimitsTest(unittest.TestCase):
             self.assertIn("requires a file-backed spec", r.stderr)
 
 
+@requires_cadical
+@requires_kernel
+class IntDeclarationBoundsTest(unittest.TestCase):
+    """Issue #134: out-of-i64 and >4300-digit `int` declaration bounds (including 4301 zeros)
+    must produce identical, clean SPEC ERROR verdicts across native `xiryu`, `delegate.py`,
+    `bmc_compiler.parse_spec`, and the differential reference oracle (never `ValueError` or
+    `req_id mismatch`)."""
+
+    def test_issue_134_int_decl_bounds_across_frontends(self):
+        import json
+        import subprocess
+        import tempfile
+
+        from native_cli import run_native
+
+        repo = Path(__file__).resolve().parent.parent
+        delegate = repo / "xiryu-forge/delegate.py"
+        sys.path.insert(0, str(repo / "tests" / "differential"))
+        import reference as diff_ref  # noqa: E402
+
+        cases = [
+            (
+                "out_of_i64_pos",
+                "mode bmc\nsteps 0\nint c 9223372036854775808..9223372036854775809\nforbid false\n",
+                "does not fit in a signed 64-bit integer",
+            ),
+            (
+                "out_of_i64_neg",
+                "mode bmc\nsteps 0\nint c -9223372036854775810..-9223372036854775809\nforbid false\n",
+                "does not fit in a signed 64-bit integer",
+            ),
+            (
+                "over_4300_nines",
+                f"mode bmc\nsteps 0\nint c 0..{'9' * 4301}\nforbid false\n",
+                "exceeds the 4300-digit limit (4301 digits)",
+            ),
+            (
+                "over_4300_zeros",
+                f"mode bmc\nsteps 0\nint c 0..{'0' * 4301}\nforbid false\n",
+                "exceeds the 4300-digit limit (4301 digits)",
+            ),
+            (
+                "over_4300_lo_zeros",
+                f"mode bmc\nsteps 0\nint c -{'0' * 4301}..0\nforbid false\n",
+                "exceeds the 4300-digit limit (4301 digits)",
+            ),
+            (
+                "out_of_i64_hi_only",
+                "mode bmc\nsteps 0\nint c 9223372036854775807..9223372036854775808\nforbid false\n",
+                "does not fit in a signed 64-bit integer",
+            ),
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            for name, text, expected_substr in cases:
+                with self.subTest(case=name):
+                    p = Path(td) / f"{name}.xry"
+                    p.write_text(text, encoding="utf-8")
+
+                    r_native = run_native(["check", str(p)])
+                    r_del = subprocess.run(
+                        [sys.executable, str(delegate), "check", str(p)],
+                        capture_output=True, text=True, timeout=60,
+                    )
+                    r_del_json = subprocess.run(
+                        [sys.executable, str(delegate), "check", "--json", str(p)],
+                        capture_output=True, text=True, timeout=60,
+                    )
+
+                    for label, r in (("native", r_native), ("delegate", r_del)):
+                        self.assertEqual(r.returncode, 2, f"{label}: {r.stdout + r.stderr}")
+                        self.assertEqual(r.stdout, "", f"{label}: unexpected stdout: {r.stdout!r}")
+                        self.assertTrue(r.stderr.startswith("[xiryu] SPEC ERROR: "), f"{label}: {r.stderr!r}")
+                        self.assertIn(expected_substr, r.stderr, f"{label}: {r.stderr!r}")
+                        self.assertNotIn("Traceback", r.stderr)
+                        self.assertNotIn("ValueError", r.stderr)
+                        self.assertNotIn("req_id mismatch", r.stderr)
+                    self.assertEqual(r_native.stderr, r_del.stderr)
+
+                    r_native_json = run_native(["check", "--json", str(p)])
+                    self.assertEqual(r_del_json.returncode, 2, r_del_json.stdout + r_del_json.stderr)
+                    self.assertEqual(r_native_json.returncode, 2, r_native_json.stdout + r_native_json.stderr)
+                    self.assertEqual(r_native_json.stdout, r_del_json.stdout)
+                    doc = json.loads(r_del_json.stdout)
+                    self.assertEqual(doc["results"][0]["status"], "SPEC ERROR", doc)
+                    self.assertIn(expected_substr, doc["results"][0]["error"], doc)
+
+                    with self.assertRaises(XrySpecError) as cm:
+                        bmc_compiler.parse_spec(text)
+                    self.assertIn(expected_substr, str(cm.exception))
+
+                    with self.assertRaises(diff_ref.SpecError):
+                        diff_ref.parse_spec(text)
+
+            # Exact boundaries remain accepted and agree across native and delegate.
+            for name, text in (
+                ("i64_max", "mode bmc\nsteps 0\nint c 9223372036854775807..9223372036854775807\nforbid false\n"),
+                ("i64_min", "mode bmc\nsteps 0\nint c -9223372036854775808..-9223372036854775808\nforbid false\n"),
+                ("exact_4300_zeros", f"mode bmc\nsteps 0\nint c 0..{'0' * 4300}\nforbid false\n"),
+            ):
+                with self.subTest(valid=name):
+                    p = Path(td) / f"{name}.xry"
+                    p.write_text(text, encoding="utf-8")
+                    r_native = run_native(["check", str(p)])
+                    r_del = subprocess.run(
+                        [sys.executable, str(delegate), "check", str(p)],
+                        capture_output=True, text=True, timeout=60,
+                    )
+                    self.assertEqual(r_native.returncode, 0, r_native.stdout + r_native.stderr)
+                    self.assertEqual(r_del.returncode, 0, r_del.stdout + r_del.stderr)
+                    self.assertEqual(r_native.stdout, r_del.stdout)
+                    self.assertIsNotNone(diff_ref.parse_spec(text))
+
+
 if __name__ == "__main__":
     unittest.main()

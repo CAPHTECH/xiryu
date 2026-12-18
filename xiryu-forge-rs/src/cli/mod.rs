@@ -4,8 +4,11 @@
 //! `attest`, `conformance` and SQL `guard` packs to `xiryu-forge/delegate.py` when present (coverage contract:
 //! README.md "Native `xiryu` vs `python3 xiryu-forge/delegate.py`", enforced by tests/test_cli_coverage.py).
 
+mod ambiguity;
+mod capability;
 mod decl_expr;
 mod diff;
+mod judgment;
 mod refine_cmd;
 mod structure_audit;
 mod trace_cmd;
@@ -301,10 +304,11 @@ fn check_solver() -> Result<SolverConfig, CliErr> {
     let cadical = find_cadical()?;
     let kernel = find_kernel("XIRYU_KERNEL", "xiryu-kernel")?;
     verify_kernel_protocol(&kernel).map_err(|e| CliErr::msg(e.message()))?;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
     Ok(SolverConfig {
         cadical,
         kernel,
-        threads: 1,
+        threads,
         skip_protocol_check: true,
         cancel: None,
         parent_cancel: None,
@@ -439,6 +443,9 @@ fn check_decl_specs(
         }
         let payload = Json::Object(pvec);
         let (ok, resp) = handle_decl_check(cfg, &payload);
+        if crate::solver::is_interrupted() {
+            return ExitCode::from(130);
+        }
         if !ok {
             let ekind = resp
                 .get("error_kind")
@@ -735,6 +742,9 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             .as_ref()
             .map_err(Clone::clone)
             .and_then(|_| run_single_xry_check(&source, auto_steps));
+        if crate::solver::is_interrupted() {
+            return ExitCode::from(130);
+        }
         if output.enabled() {
             let (rec, warning) = check_json::record(
                 &label,
@@ -1028,7 +1038,7 @@ fn cmd_meta(args: &[String]) -> ExitCode {
     let cfg = SolverConfig {
         cadical,
         kernel,
-        threads: 4,
+        threads: std::thread::available_parallelism().map_or(1, |n| n.get().min(16)),
         skip_protocol_check: false,
         cancel: None,
         parent_cancel: None,
@@ -1397,7 +1407,7 @@ fn cmd_domain_check(args: &[String], raw_args: &[String]) -> ExitCode {
     let cfg = SolverConfig {
         cadical,
         kernel,
-        threads: 4,
+        threads: std::thread::available_parallelism().map_or(1, |n| n.get().min(16)),
         skip_protocol_check: false,
         cancel: None,
         parent_cancel: None,
@@ -1414,6 +1424,9 @@ fn cmd_domain_check(args: &[String], raw_args: &[String]) -> ExitCode {
     }
     let payload = Json::Object(pvec);
     let (ok, resp) = handle_decl_gate(&cfg, &payload);
+    if crate::solver::is_interrupted() {
+        return ExitCode::from(130);
+    }
     if !ok {
         let msg = resp
             .get("message")
@@ -1985,13 +1998,13 @@ fn cmd_domain_new(args: &[String]) -> ExitCode {
 }
 
 fn print_top_help() {
-    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,structure,domain,trace,conformance,guard}} ...");
+    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard}} ...");
     println!();
     println!("xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)");
 }
 
 fn print_top_help_err() {
-    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,structure,domain,trace,conformance,guard}} ...");
+    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard}} ...");
 }
 
 pub fn run_xiryu_cli() -> ExitCode {
@@ -2039,6 +2052,9 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "forge" => cmd_forge(&raw_args[1..]),
         "prove" => cmd_prove(&raw_args[1..]),
         "diff" => diff::cmd_diff(&raw_args[1..]),
+        "capability" => capability::cmd_capability(&raw_args[1..]),
+        "ambiguity" => ambiguity::cmd_ambiguity(&raw_args[1..]),
+        "judgment" => judgment::cmd_judgment(&raw_args[1..]),
         "refine" => refine_cmd::cmd_refine(&raw_args[1..]),
         "structure" => structure_audit::cmd_structure(&raw_args[1..]),
         // `trace check` is native (Issue #137 P4b), also as `trace -- check` (argparse drops that `--` before
@@ -2054,7 +2070,7 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
             trace_cmd::cmd_trace_check(&raw_args[3..])
         }
         "guard" => guard::run(raw_args),
-        "trace" | "conformance" => {
+        "trace" | "conformance" | "distinguish" => {
             delegate_to_python(raw_args, &format!("`xiryu {first}`"))
         }
         "domain" => {

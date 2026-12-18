@@ -5,6 +5,9 @@ use xiryu_decl_ir::{BoolExpr, DeclarativeSchema, DeclarativeSpec, VarDecl};
 use xiryu_decl_xry::{expr_to_xry, int_to_xry};
 
 pub(super) fn display_name(v: &VarDecl) -> String {
+    if let Some(ref dn) = v.display_name {
+        return dn.clone();
+    }
     if v.is_internal {
         // Length prefix disambiguates underscores inside container names.
         if let Some((kind, len, rest)) = v
@@ -54,12 +57,11 @@ fn unchanged(e: &BoolExpr) -> bool {
     }
 }
 
-pub(super) fn to_xry_expr(
+pub(super) fn parse_state_bool_expr(
     decl: &DeclarativeSpec,
     schema: &DeclarativeSchema,
     raw: &str,
-    integer: bool,
-) -> Result<String, String> {
+) -> Result<BoolExpr, String> {
     let env = ParseExprEnv {
         decls: &decl.decls,
         decl_idx_by_domain: &decl.decl_idx_by_domain,
@@ -70,22 +72,23 @@ pub(super) fn to_xry_expr(
         pools: &decl.pools,
         queues: &decl.queues,
         bags: &decl.bags,
+        maps: &decl.maps,
+        structs: &decl.structs,
         expr_macros: &schema.expr_macros,
         pools_enabled: schema.features.pools,
         queues_enabled: schema.features.queues,
         bags_enabled: schema.features.bags,
+        maps_enabled: schema.features.maps,
         expr_macro_overrides: &HashMap::new(),
     };
-    if integer {
-        let value = parse_state_integer(raw, &env).map_err(|e| e.decl.message)?;
-        return Ok(int_to_xry(&value, decl));
-    }
     let syms = decl
         .decl_idx_by_domain
         .keys()
         .chain(decl.pools.keys())
         .chain(decl.queues.keys())
         .chain(decl.bags.keys())
+        .chain(decl.maps.keys())
+        .chain(decl.structs.keys())
         .cloned()
         .collect();
     let expr = parse_expr(
@@ -105,5 +108,38 @@ pub(super) fn to_xry_expr(
     if unchanged(&expr) {
         return Err("unchanged(...) is not allowed in state expressions".into());
     }
-    Ok(expr_to_xry(&expr, decl))
+    Ok(expr)
+}
+
+pub(super) fn to_xry_expr(
+    decl: &DeclarativeSpec,
+    schema: &DeclarativeSchema,
+    raw: &str,
+    integer: bool,
+) -> Result<String, String> {
+    if !integer {
+        let expr = parse_state_bool_expr(decl, schema, raw)?;
+        return Ok(expr_to_xry(&expr, decl));
+    }
+    let env = ParseExprEnv {
+        decls: &decl.decls,
+        decl_idx_by_domain: &decl.decl_idx_by_domain,
+        states: &decl.states.iter().cloned().collect(),
+        roles: &decl.roles.iter().cloned().collect(),
+        users: &decl.users.iter().map(|(name, _)| name.clone()).collect(),
+        records: &decl.records.iter().cloned().collect(),
+        pools: &decl.pools,
+        queues: &decl.queues,
+        bags: &decl.bags,
+        maps: &decl.maps,
+        structs: &decl.structs,
+        expr_macros: &schema.expr_macros,
+        pools_enabled: schema.features.pools,
+        queues_enabled: schema.features.queues,
+        bags_enabled: schema.features.bags,
+        maps_enabled: schema.features.maps,
+        expr_macro_overrides: &HashMap::new(),
+    };
+    let value = parse_state_integer(raw, &env).map_err(|e| e.decl.message)?;
+    Ok(int_to_xry(&value, decl))
 }

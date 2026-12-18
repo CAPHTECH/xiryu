@@ -29,7 +29,7 @@ what the PR tier runs:
 PYTHONDONTWRITEBYTECODE=1 python3 tests/run_tests.py --smoke
 ```
 
-The Rust implementation is canonical (Issue #137). `meta`, `forge`, `prove`, `refine`, `diff`, `structure`, `domain init` / `extract` /
+The Rust implementation is canonical (Issue #137). `meta`, `forge`, `prove`, `refine`, `diff`, `capability`, `ambiguity`, `judgment`, `structure`, `domain init` / `extract` /
 `sql-extract` / `new` and the declarative gate run only in the native `xiryu` (`xiryu-forge-rs/target/release/xiryu`);
 `xiryu-forge/delegate.py` hosts only what the native binary delegates (README cli-coverage table), and
 `tests/test_import_closure.py` fails on a `xiryu-forge/*.py` module that xiryu-forge/delegate.py no longer reaches. The verifying
@@ -45,7 +45,7 @@ also run what the PR's `verify-tcb` job and the Lean job run (needs `elan`; the 
 `xiryu-proof/lean-toolchain`):
 
 ```sh
-(cd xiryu-proof && lean XiryuSoundness.lean && lean XiryuTTSoundness.lean)
+(cd xiryu-proof && lean XiryuSoundness.lean && lean XiryuTTSoundness.lean && lean XiryuDeclSoundness.lean)
 python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000 --extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs
 ```
 

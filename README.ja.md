@@ -146,7 +146,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 
 ## ネイティブ `xiryu` と `python3 xiryu-forge/delegate.py`
 
-すべてのコマンドを `xiryu` から実行します。ルートの `xiryu.py` は #137 P11 で廃止しました。`python3 xiryu-forge/delegate.py`（Python 3.11+、標準ライブラリのみ）は **委譲** の行を実行する内部のホストです。`check` では .xry と宣言的 DSFL も扱え、JSON 出力にも対応しています。`meta`、`forge`、`prove`、`refine`、`diff`、`structure`、`domain init` / `extract` / `sql-extract` / `new` と宣言的 DSFL の受け入れゲート（`domain check <宣言的 DSFL>`）はネイティブバイナリだけで動きます。その検証の中核は Rust の `xiryu-forge` ワーカーで、検証するコマンドはこれを必須とします。
+すべてのコマンドを `xiryu` から実行します。ルートの `xiryu.py` は #137 P11 で廃止しました。`python3 xiryu-forge/delegate.py`（Python 3.11+、標準ライブラリのみ）は **委譲** の行を実行する内部のホストです。`check` では .xry と宣言的 DSFL も扱え、JSON 出力にも対応しています。`meta`、`forge`、`prove`、`refine`、`diff`、`capability`、`ambiguity`、`judgment`、`structure`、`domain init` / `extract` / `sql-extract` / `new` と宣言的 DSFL の受け入れゲート（`domain check <宣言的 DSFL>`）はネイティブバイナリだけで動きます。その検証の中核は Rust の `xiryu-forge` ワーカーで、検証するコマンドはこれを必須とします。
 Python 側では、宣言的スキーマの読み込み（`domain list` でのローカルの `domain.toml` の確認を含む）と `.dsl` のコンパイルにもワーカーを使います。
 `trace refine`、`trace attest`、`conformance` は、ワーカーが include を展開して仕様を解析し、Python がその結果（`xiryu-spec-ir/v1`）を使ってトレースの検査や契約の書き出しを行います。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu-forge/delegate.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu-forge/delegate.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行ではネイティブバイナリが基準です。その終了コードと出力は `tests/golden/` のゴールデン（`tests/test_golden.py` が検査。[tests/golden/README.md](tests/golden/README.md) を参照）とネイティブ専用のテストで固定しています。`python3 xiryu-forge/delegate.py` はゴールデンを記録した時点（Phase 1a）でそのコーパスについて同じ終了コードを返しましたが、現在も JSON を含む一部の `check` の出力を両 CLI で比較しています。委譲の行は `xiryu-forge/delegate.py` そのものです。
 
@@ -159,13 +159,17 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否 |
 | `forge` | ネイティブ | |
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ |
-| `diff` | ネイティブ | 宣言的 DSFL の新旧仕様で最初に異なる操作列を探索 |
+| `diff` | ネイティブ | 宣言的 DSFL の新旧仕様で最初に異なる操作列を探索（`--allow` による許容変更宣言と DRAT 証明検査に対応） |
+| `capability` | ネイティブ | 宣言的 DSFL 単体での操作列到達可能性（`capability`）と条件付き実行可能性（`must_enable`）検査 |
+| `ambiguity` | ネイティブ | 単一の有限状態安全モデル（`.xry`・宣言的 DSFL）で同一初期状態・同一外部入力列から観測結果が分かれる実行対を探索 |
+| `judgment` | ネイティブ | `diff`/`ambiguity` の具体例を人間判断用に提示・保存（`xiryu-judgments/v1`）し、将来の仕様変更での再検査とベースライン改ざん検知（`--baseline`）を実行 |
 | `refine` | ネイティブ | `.xry` と宣言的 DSFL。ランキング関数・デッドロック・活性の検査を含む |
 | `structure` | ネイティブ | `.xry` と宣言的 DSFL。Python DSFL は終了コード 2: `check --domain NAME --emit-xry` の `.xry` を監査 |
 | `trace check` | ネイティブ | トレース照合（Issue #13）。Issue #137 P4b からネイティブ。`--help` と使い方の誤り（`trace check --bogus`）もネイティブ。`trace check` または `trace -- check` で始まらない `trace` の行（`xiryu trace --help`、サブコマンドの欠落・不明、その前のオプション）は引き続き `xiryu-forge/delegate.py` 経由 |
 | `trace refine` | 委譲 | Rust で仕様を解析し、Python で行うトレース詳細化 |
 | `trace attest` | 委譲 | Rust で仕様を解析し、Python で行う `#: src:` × LCOV によるソース実行証跡ゲート（Issue #29 Phase 2） |
-| `conformance` | 委譲 | Rust で仕様を解析し、Python で行う stdio 適合ドライバとアクション契約の書き出し（Issue #29 Phase 4） |
+| `conformance` | 委譲 | Rust で仕様を解析し（`--domain` は 1-step DRAT 翻訳検証付き）、Python で行う stdio 適合ドライバとアクション契約の書き出し（Issue #29 Phase 4、Issue #163） |
+| `distinguish` | 委譲 | `obs.toml` 下で 2 つの決定論的モデルや `#4` `meta` 変異を観測で区別する最短入力列を生成し、`#29` stdio で再生（Issue #163） |
 | `guard` | ネイティブ | 組み込み・カスタムの `config_policy` パック（Compose、Kubernetes、Terraform）。JSON、SARIF、免除に対応。[guard](docs/guard.en.md) を参照。 |
 | `guard <SQL pack>` | 委譲 | `postgres`、`mysql` と `sql_migration` のカスタムパックは Python DSFL とその受け入れゲートを使用。 |
 | `domain list` | ネイティブ | 組み込みテンプレートと宣言的 `domains/*/domain.toml` |
@@ -202,12 +206,16 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `meta` | ベースが `VERIFIED` で、検査を実行し、失敗条件に該当しない | 未許可の `SURVIVED`、検査対象なし、`--strict` での指摘など | `SPEC ERROR` / `ERROR`（`--domain` に Python DSFL を渡した場合を含む） | ベースが `INCONCLUSIVE` / `VACUOUS`（`--domain`） | ベースが `REJECTED`（`--domain`） | |
 | `prove` | `VERIFIED` | `REJECTED` | `ERROR` | | | |
 | `structure` | `PASS` | `FAIL` | `SPEC ERROR` / `ERROR` | `VACUOUS` | `REJECTED` | |
-| `diff` | `MATCH` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | | |
+| `diff` | `MATCH` / `ALLOWED` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | `REJECTED` | |
+| `capability` | `SATISFIED` | `UNSATISFIED` | `SPEC ERROR` / `ERROR` | `UNREACHABLE` / `INCOMPLETE` | `REJECTED` | |
+| `ambiguity` | `NO_DIVERGENCE` | `DIVERGENT`（人間判断の材料であり自動欠陥ではない） | `SPEC ERROR` / `ERROR`（`DOMAIN MISMATCH` を含む） | `UNEXECUTABLE` / `INCOMPLETE` | | |
+| `judgment` | `SATISFIED` / `RECORDED` / `PRESENTED` | `COLLISION` / `CONTRADICTORY` / `TAMPERED` | `SPEC ERROR` / `ERROR`（`DOMAIN MISMATCH` を含む） | `UNDECIDED` / `UNREACHABLE` / `INCOMPLETE` | `REJECTED` | |
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |
 | `trace check` | `CONFORMS` | `PROPERTY_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | | `INVALID_TRACE` |
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` / `PROPERTY_VIOLATED` / `NON_LINEARIZABLE` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
 | `trace attest` | `ATTESTED` | `REFINEMENT_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | `UNATTESTED_SOURCE_EXECUTION` | `INVALID_TRACE` |
 | `conformance` | `CONFORMS`（`--export-contracts`: 書き出し完了） | `CONFORMANCE_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
+| `distinguish` | `DISTINGUISHED` / `MUTANTS_LISTED` | `REPLAY_MISMATCH` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `NO_DIFFERENCE` / `INCOMPLETE` | | `INVALID_TRACE` |
 | `guard` | `PASS`（全検査が `VERIFIED`、または有効な waiver が付いた `VIOLATION`） | `FAIL`（`VIOLATION`、`WAIVER EXPIRED`） | `ERROR` / `SPEC ERROR` / `DOMAIN MISMATCH`（抽出・パック・waiver ファイルのエラーを含む） | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
 | `domain check`, `domain new` | ゲート合格 | ゲート不合格 | エラー | | | |
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | 完了 | | エラー | | | |
@@ -249,7 +257,7 @@ SARIF 2.1.0 を書き出し、[`action.yml`](action.yml) で GitHub Actions か�
 | **有界モデル検査（BMC）** | `xiryu-kernel` (DRAT) | 状態遷移・業務フローの $K$ ステップ以内のバグ探索（深さ $0..K$ をすべて検査）・最短の深さの反例トレース出力 |
 | **k-帰納法（k-Induction）** | `xiryu-kernel` (DRAT) | 初期状態から**無限ステップ先まで**の安全性証明（`enum`・有界 `int` の算術 `+`/`-` と比較 `<`/`<=`/`>`/`>=`/`==`/`!=` 対応）。帰納ステップが失敗した場合は証明とも違反ともせず `INCONCLUSIVE` と報告 |
 | **線形時相論理（LTL）** | `xiryu-kernel` (DRAT) | 公平性（`fair`, `weak_fair`, `strong_fair`）付きの有界・**無界**活性検証（`eventually`, `always_eventually`）。`mode ltl` は遷移 $N$ 回以内の公平 Lasso を探索し、`mode ltl_complete` は直積グラフの単純パス完全性検査を DRAT 証明付きで行い無界の活性を証明する（`--auto-steps` で自動増加可） |
-| **アクションと複数ファイル分割** | `xiryu-forge` (Tseitin CNF) | 一般のブール式（`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`）、`var ==/!= var`・`enum ==/!= enum`、有界整数算術・比較（範囲外定数との直接比較は両辺対称で `SPEC ERROR`）、`rule`/`assume`、`forbid`/`invariant`、`unchanged(...)` と正のトップレベル連言の `havoc(...)`、自動フレーム条件付きの `action name: guard => effect`、有限の `map`/`set`（定数キーのセル `m[k]`、添字付き action `action a(k in m)`、量化子 `forall` / `exists` / `count(k in m: ...) <op> c`。`check` / `trace check` / `meta` / `structure` / `refine` / `conformance` / `trace refine` / `trace attest` で利用可）、行末 `#` コメント（`include` 行では直前の空白が必須）、`include` によるモデル共有と複数 `.xry` の一括 `check` |
+| **アクションと複数ファイル分割** | `xiryu-forge` (Tseitin CNF) | 一般のブール式（`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`）、`var ==/!= var`・`enum ==/!= enum`、有界整数算術・比較（範囲外定数との直接比較は両辺対称で `SPEC ERROR`）、`rule`/`assume`、`forbid`/`invariant`、`unchanged(...)` と正のトップレベル連言の `havoc(...)`、自動フレーム条件付きの `action name: guard => effect`、有限の `map`/`set`/`rel`（単一・多引数セル `m[k]` / `r[k1,k2]`、map 全体の `m ==/!= n`、単一・複数引数の添字付き action `action a(k1 in m1, ...)` と束縛変数比較 `u ==/!= v`、明示的な添字付き公平性 `a(k)` / `some a` / `each a`、量化子 `forall` / `exists` / `count(k in m: ...) <op> c`。`check` / `trace check` / `meta` / `structure` / `refine` / `conformance` / `trace refine` / `trace attest` で利用可）、行末 `#` コメント（`include` 行では直前の空白が必須）、`include` によるモデル共有と複数 `.xry` の一括 `check` |
 | **メタ検証（Mutation Testing）** | `xiryu-forge-rs/src/xry_meta.rs` & `decl_meta.rs` | `.xry`（`rule`/`assume`/`trans`/`action`/公平性の欠損）および宣言的 `.dsl`（`meta --domain`: 到達可能性検査＋ガード・条件節・`apply` 効果・抽出設定のミューテーション、`# meta:allow-redundant` 対応）で検証の甘さや死んだ分岐を検知 |
 | **数理的構造監査（Structural Auditor）** | `xiryu-forge-rs/src/cli/structure_audit.rs` + `xiryu-kernel` | 6 つの数理的構造特性を DRAT 証明付きで監査（`structure [--domain D] [--strict]`）: 1 状態ガード分割網羅性 `coverage`＋到達可能デッドロック検出（`--terminal`）、3 状態アクション内決定性 `determinism`＋対ごとの `DISJOINT`/`CONFLUENT OVERLAP`/`CONFLICT`、3 状態半束べき等性 `idempotence`（`stutter: {action}({action}(s)) == {action}(s)` vs `dedup-guarded` vs `mixed`）、5 状態 DRAT ダイヤモンド可換性 `commutativity`（`COMMUTES (diamond + universal enablement, DRAT-certified)`、`COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, DRAT-certified)`、または `COMMUTES (DRAT diamond + reachable enablement)` vs 静的 `assume`/`rule` 充足状態全体〔到達不能状態を含む〕の順序依存有効化や BFS 打ち切り時の `DIAMOND-SAFE` vs `NON-COMMUTATIVE`）、非再帰 Tarjan `scc` と終端／非初期吸収 `TRAP SCC` 検出（`--max-states`）、および 1 ステップ帰納的 DRAT 保存量・単調性・対称性検証（`--conserve`, `--monotone`, `--symmetry`） |
 | **安全性詳細化（Refinement）** | `xiryu-forge-rs/src/cli/refine_cmd.rs` + `xiryu-kernel` | `.xry` 同士・宣言的 `.dsl` 同士・混在仕様（`refine [--domain D] [--design-domain D1] [--req-domain D2]`）のスタッタリング安全性詳細化を、1 ステップ DRAT 翻訳検証＋DRAT 証明で検査 |
@@ -464,7 +472,11 @@ CI で [tests/test_tcb_budget.py](tests/test_tcb_budget.py) を実行し、カ�
    [さらに5件の Kani 検証](xiryu-proof/TT_MODEL_GAP.md#reflexivity-shadowing-and-a-nonempty-context-37)で、`Refl Nat 0` の推論結果、
    等式の各要素の比較、`Eq Nat 0 1` の弱頭正規形、`Pi` のシャドーイングを調べます。
    5件目では `x : Nat` だけを 0 と定義した文脈で `infer` と `check` が `y` を拒否することを、
-   `x` と `y` を入れ替えた場合も含めて検証します。選んだ具体例は CLI テストで最終判定まで確認します。
+   `x` と `y` を入れ替えた場合も含めて検証します。同じ `kani-bounded-terms` 機能の
+   [12件の構成的 Kani 検証](xiryu-proof/TT_MODEL_GAP.md#compositional-kani-proofs-for-nonempty-contexts-refleq-and-32-case-shadowing-37)では、
+   非空文脈での `Var v` と `Succⁿ(Var v)`（n = 1〜3、`b, v ∈ {x, y}` の束縛・未束縛の両方）、記号的な `whnf(Eq Nat x y)`（`x, y ∈ {0, 1}`）、
+   `infer(Refl Nat n)`（`n ∈ {0, 1, 2}`）、記号的な外側束縛子の下での `Lam`/`Pi` 32通りすべてのシャドーイングを検証します。
+   CLI テスト（`tt_cli.rs` と `tt_bounded_soundness.rs`）で深さ3までの最終判定を確認します。
 
    Kani は、これらのハーネスが通るコードでのパニックと算術オーバーフローも検査します。`verify()`（追加・削除のループ）、
    CNF/DRAT のパーサ、`main`、上記以外の `xiryu-tt` の `infer`/`check`/`def_eq` は**対象外**で、これらはテスト
@@ -484,7 +496,7 @@ CI で [tests/test_tcb_budget.py](tests/test_tcb_budget.py) を実行し、カ�
    型の付くプログラムしか受理しないこと。
    **モデルの無矛盾性を証明しています**（第3部。すべての宇宙レベルにわたる論理関係）。整合なプログラムでも、
    アルゴリズムのモデルが受理するプログラムでも、型が `Eq Nat 0 1` や `Pi (A : Type 0), A` の定義はなく、
-   `Type u : Type u` も導けません。この証明は宇宙の規則に依存します。規則とアルゴリズムの `Type u : Type (u+1)` を
+   `Type u : Type u` も導けず受理もされません（`accepted_program_no_type_in_type`）。この証明は宇宙の規則に依存します。規則とアルゴリズムの `Type u : Type (u+1)` を
    （矛盾する体系である）`Type u : Type u` に置き換えると `lean` が失敗します。型の付く項すべての正規化は**証明していません**
    （閉じた `Nat` の項が数字に簡約されることだけ）。これは Lean のモデルについての結果で、Rust の実行ファイルがモデルと
    一致することは議論しているだけで証明していません。パーサはモデル化しておらず、Lean のモデルと

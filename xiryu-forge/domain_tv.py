@@ -142,6 +142,7 @@ class _ExprReader:
     def __init__(self, var_by_name: dict):
         self.var_by_name = var_by_name
         self.nodes = 0
+        self._intern: dict[tuple, tuple] = {}
 
     def read(
         self,
@@ -187,16 +188,30 @@ class _ExprReader:
                 ok = isinstance(val, str) and val in var.values
             if not ok:
                 raise SemanticsError(f"{where}: {str(val)[:80]!r} is not a value of {var.kind} {var.name!r}")
-            return (op, var.name, val)
+            ikey = (op, var.name, type(val), val)
+            cached = self._intern.get(ikey)
+            if cached is None:
+                cached = (op, var.name, val)
+                self._intern[ikey] = cached
+            return cached
         if op == "not":
             if len(e) != 2:
                 raise SemanticsError(f"{where}: ['not', e] needs exactly 1 argument")
-            return ("not", self.read(e[1], allow_next, where, depth + 1, allow_action, action_names))
+            sub = self.read(e[1], allow_next, where, depth + 1, allow_action, action_names)
+            ikey = ("not", id(sub))
+            cached = self._intern.get(ikey)
+            if cached is None:
+                cached = ("not", sub)
+                self._intern[ikey] = cached
+            return cached
         if op in ("and", "or"):
-            return (
-                op,
-                tuple(self.read(x, allow_next, where, depth + 1, allow_action, action_names) for x in e[1:]),
-            )
+            items = tuple(self.read(x, allow_next, where, depth + 1, allow_action, action_names) for x in e[1:])
+            ikey = (op, tuple(id(x) for x in items))
+            cached = self._intern.get(ikey)
+            if cached is None:
+                cached = (op, items)
+                self._intern[ikey] = cached
+            return cached
         if op == "havoc":
             if not allow_next or allow_action:
                 raise SemanticsError(f"{where}: `havoc` is only allowed in transition relations")
@@ -232,14 +247,36 @@ class _ExprReader:
             self.nodes += 3 * len(l_var.values)
             if self.nodes > MAX_EXPR_NODES:
                 raise SemanticsError(f"semantics too large (> {MAX_EXPR_NODES} expression nodes)")
-            eq_node = (
-                "or",
-                tuple(
-                    ("and", ((l_layer, l_var.name, val), (r_layer, r_var.name, val)))
-                    for val in l_var.values
-                ),
-            )
-            return eq_node if op == "==" else ("not", eq_node)
+            eq_key = ("==", l_layer, l_var.name, r_layer, r_var.name)
+            eq_node = self._intern.get(eq_key)
+            if eq_node is None:
+                intern = self._intern
+                eq_node = (
+                    "or",
+                    tuple(
+                        (
+                            "and",
+                            (
+                                intern.setdefault(
+                                    (l_layer, l_var.name, type(val), val), (l_layer, l_var.name, val)
+                                ),
+                                intern.setdefault(
+                                    (r_layer, r_var.name, type(val), val), (r_layer, r_var.name, val)
+                                ),
+                            ),
+                        )
+                        for val in l_var.values
+                    ),
+                )
+                intern[eq_key] = eq_node
+            if op == "==":
+                return eq_node
+            neq_key = ("!=", l_layer, l_var.name, r_layer, r_var.name)
+            neq_node = self._intern.get(neq_key)
+            if neq_node is None:
+                neq_node = ("not", eq_node)
+                self._intern[neq_key] = neq_node
+            return neq_node
         raise SemanticsError(f"{where}: unknown operator {op[:40]!r}")
 
 
@@ -455,8 +492,42 @@ def _eval_a(node, s: dict, s2: dict | None, action: str | None = None) -> bool:
     raise ValueError(f"unexpected AST node {type(node).__name__}")
 
 
-def _has_action_taken(node) -> bool:
-    return any(isinstance(n, bc.ActionTaken) for n in bc._walk_ast(node))
+def _has_action_taken(node, seen: set[int] | None = None) -> bool:
+    if seen is None:
+        seen = set()
+    stack = [node]
+    act_t = bc.ActionTaken
+    and_t = bc.AndNode
+    or_t = bc.OrNode
+    not_t = bc.NotNode
+    imp_t = bc.ImpNode
+    iff_t = bc.IffNode
+    while stack:
+        n = stack.pop()
+        nid = id(n)
+        if nid in seen:
+            continue
+        seen.add(nid)
+        t = type(n)
+        if t is act_t:
+            return True
+        if t is and_t or t is or_t:
+            stack.extend(n.items)
+        elif t is not_t:
+            stack.append(n.sub)
+        elif t is imp_t or t is iff_t:
+            stack.append(n.lhs)
+            stack.append(n.rhs)
+        elif isinstance(n, act_t):
+            return True
+        elif isinstance(n, (and_t, or_t)):
+            stack.extend(n.items)
+        elif isinstance(n, not_t):
+            stack.append(n.sub)
+        elif isinstance(n, (imp_t, iff_t)):
+            stack.append(n.lhs)
+            stack.append(n.rhs)
+    return False
 
 
 # ----------------------------------------------------------------- Results
@@ -516,11 +587,12 @@ def check_correspondence(sem: BSemantics, spec: bc.Spec) -> TVResult | None:
                 f"state variable {v.name!r} has domain {sorted(map(str, d.values))[:12]} in the .xry but "
                 f"{sorted(map(str, v.values))[:12]} in the domain semantics",
             )
+    seen_ast: set[int] = set()
     ae_asts = [x for pair in spec.always_eventuallies for x in pair]
     for group in (spec.inits, spec.rules, spec.transitions, spec.forbids, spec.eventuallies, ae_asts):
-        if any(_has_action_taken(x) for x in group):
+        if any(_has_action_taken(x, seen_ast) for x in group):
             return TVResult(TV_NOT_APPLICABLE, "TV not applicable: the .xry refers to actions outside `action` / fairness lines")
-    if any(_has_action_taken(a.guard) or _has_action_taken(a.effect) for a in spec.actions):
+    if any(_has_action_taken(a.guard, seen_ast) or _has_action_taken(a.effect, seen_ast) for a in spec.actions):
         return TVResult(TV_NOT_APPLICABLE, "TV not applicable: an `action` refers to other actions")
     act_names = {a.name for a in spec.actions}
     tr_names = {t.name for t in sem.transitions}
@@ -584,7 +656,7 @@ def domain_state(sem: BSemantics, s: dict) -> dict:
 
 
 # ------------------------------------------------------------------- Obligations
-def validate_translation(sem: BSemantics, spec: bc.Spec) -> TVResult:
+def validate_translation(sem: BSemantics, spec: bc.Spec, *, include_transitions: bool = False) -> TVResult:
     """Run the structural check and every 1-step obligation; stop at the first failure."""
     t_start = time.monotonic()
     bad_corr = check_correspondence(sem, spec)
@@ -600,7 +672,7 @@ def validate_translation(sem: BSemantics, spec: bc.Spec) -> TVResult:
         ("Init", "init", 1, bc._make_and(tuple(spec.inits)), sem.init, False),
         ("Assume", "rule", 1, bc._make_and(tuple(spec.rules)), sem.assume, False),
     ]
-    if sem.mode == "bmc" and sem.horizon == 0:
+    if sem.mode == "bmc" and sem.horizon == 0 and not include_transitions:
         # No step is ever taken (BMC phase 0 only): the step relation cannot affect the verdict,
         # so no Trans obligation is needed (the correspondence above is still required).
         pass
@@ -635,7 +707,7 @@ def validate_translation(sem: BSemantics, spec: bc.Spec) -> TVResult:
     forge_bin = rust_bridge.active_forge_bin()
     return rust_bridge.validate_translation_rust(
         sem, spec, jobs, runner.find_cadical(), runner._require_kernel(runner.KERNEL_BIN, "xiryu-kernel"),
-        t_start, forge_bin_path=forge_bin,
+        t_start, include_transitions=include_transitions, forge_bin_path=forge_bin,
     )
 
 

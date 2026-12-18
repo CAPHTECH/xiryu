@@ -200,18 +200,6 @@ fn split_top_level(raw: &str) -> Option<Vec<&str>> {
     Some(parts)
 }
 
-/// `pool_slot_re` of `structure_audit._parse_symmetry_cli_spec`
-/// (`^([A-Za-z_][A-Za-z0-9_]*)\[\s*(-?\d+)\s*\]$`): the pool name and the index.
-fn pool_slot(s: &str) -> Option<(&str, crate::py_text::PyInt)> {
-    let (name, rest) = s.split_once('[')?;
-    let inner = rest.strip_suffix(']')?;
-    let ws = crate::py_text::py_isspace;
-    let idx = crate::py_text::py_int_fullmatch(inner.trim_start_matches(ws).trim_end_matches(ws))?;
-    let ok = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    ok.then_some((name, idx))
-}
-
 /// `structure_audit._canonical_ref_key`: `re.sub(r"\[\s*(-?\d+)\s*\]", r"[\1]", text.strip())`.
 fn canonical_ref_key(text: &str) -> String {
     let s = crate::py_text::py_strip(text);
@@ -264,7 +252,11 @@ pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
             return tools::unknown_domain_err(domain).print_and_exit();
         }
     }
-    let (code, stdout, stderr) = render(audit(options));
+    let res = audit(options);
+    if crate::solver::is_interrupted() {
+        return ExitCode::from(130);
+    }
+    let (code, stdout, stderr) = render(res);
     print!("{stdout}");
     eprint!("{stderr}");
     ExitCode::from(code)
@@ -1778,8 +1770,12 @@ impl Model {
             if l.is_empty() || r.is_empty() {
                 return Err(format!("invalid --symmetry pair {}: expected non-empty `v:w`", py_repr(part)).into());
             }
-            // Whole pool-slot shorthand `pool[i]:pool[j]` when `--domain` has pools.
-            if let (Some((d, _)), Some((pl, il)), Some((pr, ir))) = (&self.domain, pool_slot(&l), pool_slot(&r)) {
+            // Whole pool-slot or record-map-slot shorthand `pool[k1]:pool[k2]` / `u[k1]:u[k2]`
+            if let (Some((d, _)), Some((pl, kl)), Some((pr, kr))) = (
+                &self.domain,
+                l.strip_suffix(']').and_then(|s| s.split_once('[')),
+                r.strip_suffix(']').and_then(|s| s.split_once('[')),
+            ) {
                 if let Some(pool) = d.pools.get(pl) {
                     if !d.pools.contains_key(pr) || pl != pr {
                         return Err(format!(
@@ -1788,19 +1784,18 @@ impl Model {
                         )
                         .into());
                     }
-                    let size = pool.size as i128;
-                    let index = |x: &crate::py_text::PyInt| {
-                        let v: Option<i128> = if x.digits.len() > 30 {
-                            None
+                    let resolve_key = |ks: &str| {
+                        let ks = ks.trim();
+                        if let Ok(n) = ks.parse::<i64>() {
+                            pool.key_index(&xiryu_decl_ir::MapKey::Int(n))
                         } else {
-                            x.digits.parse::<i128>().ok().or(Some(0)).map(|m| if x.neg { -m } else { m })
-                        };
-                        v.filter(|&v| (0..size).contains(&v))
+                            pool.key_index(&xiryu_decl_ir::MapKey::Label(ks.to_string()))
+                        }
                     };
-                    let (Some(il), Some(ir)) = (index(&il), index(&ir)) else {
+                    let (Some(il), Some(ir)) = (resolve_key(kl), resolve_key(kr)) else {
                         return Err(format!(
                             "--symmetry pool index out of range 0..{} in {}",
-                            size - 1,
+                            pool.size - 1,
                             py_repr(part)
                         )
                         .into());
@@ -1808,9 +1803,11 @@ impl Model {
                     if il == ir {
                         return Err(distinct(part).into());
                     }
+                    let kl_disp = pool.keys[il].display();
+                    let kr_disp = pool.keys[ir].display();
                     for f in &pool.fields {
-                        let i = lookup(&format!("{pl}[{il}].{}", f.name)).ok_or("missing translated variable")?;
-                        let j = lookup(&format!("{pr}[{ir}].{}", f.name)).ok_or("missing translated variable")?;
+                        let i = lookup(&format!("{pl}[{kl_disp}].{}", f.name)).ok_or("missing translated variable")?;
+                        let j = lookup(&format!("{pr}[{kr_disp}].{}", f.name)).ok_or("missing translated variable")?;
                         if seen.contains(&i) || seen.contains(&j) {
                             return Err(disjoint().into());
                         }
@@ -1818,6 +1815,53 @@ impl Model {
                         pairs.push((i, j));
                     }
                     continue;
+                }
+                if let Some(m) = d.maps.get(pl) {
+                    if let xiryu_decl_ir::MapValueKind::Record(ref fields) = m.value {
+                        if !d.maps.contains_key(pr) || pl != pr {
+                            return Err(format!(
+                                "--symmetry record map pair {} must reference the same declared map",
+                                py_repr(part)
+                            )
+                            .into());
+                        }
+                        let parse_ks = |ks: &str| -> Option<Vec<usize>> {
+                            let keys: Vec<xiryu_decl_ir::MapKey> = ks
+                                .split(',')
+                                .map(|s| {
+                                    let s = s.trim();
+                                    if let Ok(n) = s.parse::<i64>() {
+                                        xiryu_decl_ir::MapKey::Int(n)
+                                    } else {
+                                        xiryu_decl_ir::MapKey::Label(s.to_string())
+                                    }
+                                })
+                                .collect();
+                            m.key_indices(&keys)
+                        };
+                        let (Some(kil), Some(kir)) = (parse_ks(kl), parse_ks(kr)) else {
+                            return Err(format!(
+                                "--symmetry map key out of domain in {}",
+                                py_repr(part)
+                            )
+                            .into());
+                        };
+                        if kil == kir {
+                            return Err(distinct(part).into());
+                        }
+                        for f in fields {
+                            let i = lookup(&m.cell_display_name(&kil, Some(&f.name)))
+                                .ok_or("missing translated variable")?;
+                            let j = lookup(&m.cell_display_name(&kir, Some(&f.name)))
+                                .ok_or("missing translated variable")?;
+                            if seen.contains(&i) || seen.contains(&j) {
+                                return Err(disjoint().into());
+                            }
+                            seen.extend([i, j]);
+                            pairs.push((i, j));
+                        }
+                        continue;
+                    }
                 }
             }
             let i = lookup(&l)

@@ -1137,10 +1137,9 @@ class ExplicitExploreTest(unittest.TestCase):
             )
             reaped = False
             try:
-                # Interrupt while the solver runs, not at the first entry in TMPDIR: that entry can be one being
-                # created right then (the stdlib's gettempdir() probe file, or the run's `xiryu-*` directory
-                # before its cleanup is armed). A SIGINT in that creation window can leave the entry behind; that
-                # is a known limitation (#113), and this sync keeps the test from firing into it by chance.
+                # Synchronize on the solver starting so this test specifically exercises cleanup on an
+                # interrupt while the solver subprocess is in flight (tempdir creation windows are tested
+                # deterministically in `test_issue_113_sigint_during_tempdir_setup_windows_leaks_nothing`).
                 deadline = time.monotonic() + 15.0
                 while time.monotonic() < deadline and not started.exists() and p.poll() is None:
                     time.sleep(0.02)
@@ -1169,6 +1168,292 @@ class ExplicitExploreTest(unittest.TestCase):
                 os.environ.pop("XIRYU_FORGE_THREADS", None)
             else:
                 os.environ["XIRYU_FORGE_THREADS"] = old_th
+
+    @unittest.skipIf(os.name == "nt", "POSIX pthread_sigmask / SIGINT")
+    @requires_rust_forge
+    @requires_cadical
+    def test_issue_113_sigint_during_tempdir_setup_windows_leaks_nothing(self) -> None:
+        """Issue #113: SIGINT arriving inside W1 (gettempdir probe) or W2a-W2d (mkdtemp / setup /
+        cleanup) leaves zero files or directories in TMPDIR while still terminating by SIGINT (130),
+        for Python `runner._private_dir`, `runner._gettempdir_atomic`, `domain_engine._tracked_tempdir`,
+        and native `xiryu check`."""
+        from native_cli import native_xiryu
+
+        def _default_sigint() -> None:
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+        forge_dir = str(REPO / "xiryu-forge")
+        driver = """
+import os, signal, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+import runner
+import domain_engine
+import delegate
+
+mode = sys.argv[2]
+iso = os.environ["TMPDIR"]
+tempfile.tempdir = None
+fired = False
+
+def fire_once():
+    global fired
+    if not fired:
+        fired = True
+        os.kill(os.getpid(), signal.SIGINT)
+
+if mode == "w1_gettempdir":
+    orig_open = tempfile._os.open
+    def hook_open(path, *a, **kw):
+        fd = orig_open(path, *a, **kw)
+        if os.path.dirname(str(path)) == iso:
+            fire_once()
+        return fd
+    tempfile._os.open = hook_open
+    try:
+        runner._gettempdir_atomic()
+    except KeyboardInterrupt:
+        delegate._exit_by_sigint()
+    sys.exit(99)
+elif mode == "w1_private_dir":
+    orig_open = tempfile._os.open
+    def hook_open(path, *a, **kw):
+        fd = orig_open(path, *a, **kw)
+        if os.path.dirname(str(path)) == iso:
+            fire_once()
+        return fd
+    tempfile._os.open = hook_open
+    try:
+        with runner._private_dir():
+            pass
+    except KeyboardInterrupt:
+        delegate._exit_by_sigint()
+    sys.exit(99)
+elif mode == "w2a_mkdir":
+    orig_mkdir = tempfile._os.mkdir
+    def hook_mkdir(path, *a, **kw):
+        orig_mkdir(path, *a, **kw)
+        if os.path.dirname(str(path)) == iso:
+            fire_once()
+    tempfile._os.mkdir = hook_mkdir
+    try:
+        with runner._private_dir():
+            pass
+    except KeyboardInterrupt:
+        delegate._exit_by_sigint()
+    sys.exit(99)
+elif mode == "w2b_mkdtemp_return":
+    orig_mkdtemp = runner.tempfile.mkdtemp
+    def hook_mkdtemp(*a, **kw):
+        d = orig_mkdtemp(*a, **kw)
+        fire_once()
+        return d
+    runner.tempfile.mkdtemp = hook_mkdtemp
+    try:
+        with runner._private_dir():
+            pass
+    except KeyboardInterrupt:
+        delegate._exit_by_sigint()
+    sys.exit(99)
+elif mode == "w2d_rmtree":
+    orig_rmtree = runner.shutil.rmtree
+    def hook_rmtree(path, *a, **kw):
+        fire_once()
+        return orig_rmtree(path, *a, **kw)
+    runner.shutil.rmtree = hook_rmtree
+    try:
+        with runner._private_dir():
+            pass
+    except KeyboardInterrupt:
+        delegate._exit_by_sigint()
+    sys.exit(99)
+elif mode == "w2a_domain_tracked":
+    orig_mkdir = tempfile._os.mkdir
+    def hook_mkdir(path, *a, **kw):
+        orig_mkdir(path, *a, **kw)
+        if os.path.dirname(str(path)) == iso:
+            fire_once()
+    tempfile._os.mkdir = hook_mkdir
+    try:
+        with domain_engine._tracked_tempdir("xiryu-dom-"):
+            pass
+    except KeyboardInterrupt:
+        delegate._exit_by_sigint()
+    sys.exit(99)
+"""
+
+        for mode in (
+            "w1_gettempdir",
+            "w1_private_dir",
+            "w2a_mkdir",
+            "w2b_mkdtemp_return",
+            "w2d_rmtree",
+            "w2a_domain_tracked",
+        ):
+            with self.subTest(window=mode), tempfile.TemporaryDirectory() as td:
+                iso_tmp = Path(td) / "iso_tmp"
+                iso_tmp.mkdir()
+                env = {**os.environ, "TMPDIR": str(iso_tmp)}
+                proc = subprocess.run(
+                    [sys.executable, "-c", driver, forge_dir, mode],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    preexec_fn=_default_sigint,
+                )
+                self.assertEqual(proc.returncode, -signal.SIGINT, f"{mode}: err={proc.stderr!r}")
+                self.assertEqual(proc.stderr, f"[xiryu] ERROR: terminated by signal {int(signal.SIGINT)}\n")
+                self.assertEqual(list(iso_tmp.iterdir()), [], f"{mode} leaked: {list(iso_tmp.iterdir())}")
+
+        # Native `xiryu check` must also unwind `TempDirGuard`, reap solver children, and exit by SIGINT (130).
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            iso_tmp = td_p / "iso_tmp"
+            iso_tmp.mkdir()
+            spec_p = td_p / "s.xry"
+            spec_p.write_text("mode bmc\nsteps 1\nvar a\ninit not a\ntrans next.a -> a\nforbid a\n", encoding="utf-8")
+            slow_cad = td_p / "slow_cad.sh"
+            started = td_p / "cad_started"
+            slow_cad.write_text(
+                f"#!/bin/sh\n: > {shlex.quote(str(started))}\nexec sleep 5\n",
+                encoding="utf-8",
+            )
+            slow_cad.chmod(0o755)
+            env = {**os.environ, "TMPDIR": str(iso_tmp), "XIRYU_CADICAL": str(slow_cad)}
+            p = subprocess.Popen(
+                [str(native_xiryu()), "check", str(spec_p)],
+                cwd=REPO,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+                preexec_fn=_default_sigint,
+            )
+            reaped = False
+            try:
+                deadline = time.monotonic() + 15.0
+                while time.monotonic() < deadline and not started.exists() and p.poll() is None:
+                    time.sleep(0.02)
+                if not started.exists():
+                    _, err = self._stop_cli_group(p)
+                    reaped = True
+                    self.fail(f"native solver never started (rc={p.returncode}); err={err.strip()[-2000:]!r}")
+                p.send_signal(signal.SIGINT)
+                out, err = p.communicate(timeout=15)
+                reaped = True
+            finally:
+                if not reaped:
+                    self._stop_cli_group(p)
+            time.sleep(0.1)
+            self.assertEqual(p.returncode, -signal.SIGINT, f"out={out!r} err={err!r}")
+            self.assertEqual(err, f"[xiryu] ERROR: terminated by signal {int(signal.SIGINT)}\n")
+            self.assertEqual(list(iso_tmp.iterdir()), [], f"native leaked tempdirs on SIGINT: {list(iso_tmp.iterdir())}")
+
+    if os.name != "nt":
+
+        @requires_rust_forge
+        @requires_cadical
+        def test_issue_113_sigint_native_domain_check_guard_and_structure(self) -> None:
+            """Issue #113: native `domain check`, `guard`, and `structure` exit by SIGINT (130) with
+            empty stdout, a single `[xiryu] ERROR: terminated by signal 2` stderr line, zero TMPDIR
+            leftovers, and no false verdicts/reports or post-interrupt `--json-out`/`--sarif` writes."""
+            from native_cli import native_xiryu
+
+            def _default_sigint() -> None:
+                signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+            xiryu_bin = str(native_xiryu())
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                spec_p = td_p / "struct.xry"
+                spec_p.write_text(
+                    "mode bmc\nsteps 1\nvar a\ninit not a\naction toggle: not a => next.a\nforbid a\n",
+                    encoding="utf-8",
+                )
+                json_out = td_p / "guard.json"
+                sarif_out = td_p / "guard.sarif"
+                cases = [
+                    ("domain_check", [xiryu_bin, "domain", "check", "workflow"]),
+                    (
+                        "guard",
+                        [
+                            xiryu_bin,
+                            "guard",
+                            "--json-out",
+                            str(json_out),
+                            "--sarif",
+                            str(sarif_out),
+                            "compose",
+                            str(EXAMPLES / "guard" / "compose_safe"),
+                        ],
+                    ),
+                    ("structure", [xiryu_bin, "structure", str(spec_p)]),
+                ]
+                for label, argv in cases:
+                    with self.subTest(cmd=label):
+                        iso_tmp = td_p / f"iso_tmp_{label}"
+                        iso_tmp.mkdir()
+                        started = td_p / f"cad_started_{label}"
+                        slow_cad = td_p / f"slow_cad_{label}.sh"
+                        slow_cad.write_text(
+                            f"#!/bin/sh\n: > {shlex.quote(str(started))}\nexec sleep 5\n",
+                            encoding="utf-8",
+                        )
+                        slow_cad.chmod(0o755)
+                        env = {**os.environ, "TMPDIR": str(iso_tmp), "XIRYU_CADICAL": str(slow_cad)}
+                        p = subprocess.Popen(
+                            argv,
+                            cwd=REPO,
+                            env=env,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            start_new_session=True,
+                            preexec_fn=_default_sigint,
+                        )
+                        reaped = False
+                        try:
+                            deadline = time.monotonic() + 15.0
+                            while time.monotonic() < deadline and not started.exists() and p.poll() is None:
+                                time.sleep(0.02)
+                            if not started.exists():
+                                _, err = self._stop_cli_group(p)
+                                reaped = True
+                                self.fail(
+                                    f"{label}: solver never started (rc={p.returncode}); err={err.strip()[-2000:]!r}"
+                                )
+                            p.send_signal(signal.SIGINT)
+                            out, err = p.communicate(timeout=15)
+                            reaped = True
+                        finally:
+                            if not reaped:
+                                self._stop_cli_group(p)
+                        time.sleep(0.1)
+                        self.assertEqual(p.returncode, -signal.SIGINT, f"{label}: out={out!r} err={err!r}")
+                        self.assertEqual(out, "", f"{label}: unexpected stdout={out!r}")
+                        self.assertEqual(
+                            err,
+                            f"[xiryu] ERROR: terminated by signal {int(signal.SIGINT)}\n",
+                            f"{label}: unexpected stderr={err!r}",
+                        )
+                        self.assertEqual(
+                            list(iso_tmp.iterdir()),
+                            [],
+                            f"{label}: leaked tempdirs on SIGINT: {list(iso_tmp.iterdir())}",
+                        )
+                        if label == "guard":
+                            self.assertFalse(sarif_out.exists(), "guard must not write --sarif on SIGINT")
+                            self.assertTrue(json_out.exists(), "guard pre-writes no-verdict sentinel before checking")
+                            raw_json = json_out.read_text(encoding="utf-8")
+                            self.assertNotIn("cancelled", raw_json.lower(), raw_json)
+                            doc = json.loads(raw_json)
+                            self.assertEqual(
+                                (doc["result"], doc["exit_code"], doc["error"]),
+                                ("ERROR", 2, "guard did not finish: no report was written"),
+                                doc,
+                            )
+                            self.assertEqual((doc["units"], doc["results"]), ([], []), doc)
 
 
 class Phase3RefineAndStructureTest(unittest.TestCase):

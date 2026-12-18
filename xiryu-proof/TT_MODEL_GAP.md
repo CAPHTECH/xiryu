@@ -13,7 +13,7 @@ would be wrong); **[U]** = not verified. Everything else was observed (command +
 | Toolchain | `leanprover/lean4:v4.36.0`, pinned in `xiryu-proof/lean-toolchain` |
 | Check | `cd xiryu-proof && lean XiryuTTSoundness.lean` → exit 0 (5–9 s, 1.7 GB on this machine; was 2.4 s before Part 3) |
 | Axioms | every audited theorem: `[propext, Classical.choice, Quot.sound]` (`open_env_not_confluent`: `[propext]`). No `sorryAx`, no custom axiom |
-| Enforcement | `set_option warningAsError true` + `#assert_std_axioms` for the 21 main theorems (end of file) |
+| Enforcement | `set_option warningAsError true` + `#assert_std_axioms` for the 22 main theorems (end of file) |
 | Calibration | replacing the proof of `checkProgramImpl_sound` by `sorry` → exit 1 (`declaration uses 'sorry'`); proving it from `axiom cheat : False` → exit 1 (`depends on non-standard axiom TT.cheat`) |
 
 ## 1. What the Lean file proves
@@ -61,7 +61,7 @@ cumulativity in `ℓ`. `Mem E A t` = `t` is in every extension of `A`; `SemCtx` 
 | `consistency_pi_type_var` | `WfEnv E → ¬ HasType E [] t (Pi (A : Type 0), A)` |
 | `no_type_in_type` | `WfEnv E → ¬ HasType E [] (Type u) (Type u)` |
 | `closed_nat_numeral` | `WfEnv E → HasType E [] t Nat → NatV E t` (reduces to a numeral) |
-| `accepted_program_no_proof_of_zero_eq_one`, `..._pi_type_var` | `checkProgramImpl fuel prog = true → prog[c]? = some (T, d) → ¬ Conv prog T (Eq Nat 0 1)` (resp. `Pi (A : Type 0), A`) |
+| `accepted_program_no_proof_of_zero_eq_one`, `..._pi_type_var`, `accepted_program_no_type_in_type` | `checkProgramImpl fuel prog = true → prog[c]? = some (T, d) → ¬ Conv prog T (Eq Nat 0 1)` (resp. `Pi (A : Type 0), A`; resp. `Conv prog d (Type u) → ¬ Conv prog T (Type u)`) |
 
 Non-vacuity: six `decide` examples. The model accepts `add` + `0 + n = n` and `Pi A:Type 0. A → A`, and rejects
 `n + 0 = n` by `Refl`, `Type 0 : Type 0`, `Refl` as a proof of `0 = 1`, and `λA. A` as a proof of `Pi A:Type 0. A`.
@@ -404,15 +404,79 @@ capture at depth 3" properties of the Rust code rest on the tests and on the Lea
 Fault injection (after the exit-code change): `fresh` changed back to `exit(1)` → `prove_fresh_never_wraps`
 `VERIFICATION:- FAILED` (`fail-closed internal-error exit must use code 2`); with `exit(2)` it passes (0.07 s).
 
-### Whole `Eq`, nested binders and successors in a nonempty context: not checked (#37)
+### Compositional Kani proofs for nonempty contexts, `Refl`/`Eq` and 32-case shadowing (#37)
 
-These three properties are **not** Kani-checked. The harnesses below were written and run, but none
-of them finished. None was added to the code. Kani 0.68.0 with CBMC 6.11.0, one harness at a time,
-`ulimit -v 14000000` unless stated otherwise, and several runs in parallel. Each row was run once.
-Besides the usual formatting and fresh-name stubs, most attempts replaced `Term::clone` with a
-hand-written clone restricted to a few small shapes, and replaced `subst` with a function that
-panics. Either stub panics outside its range, so reaching it would fail verification. Neither
-stub hides a path.
+Replacing the derived recursive `Term::clone` with a **non-recursive, checked** clone stub
+(`stub_clone_bounded`, which panics on any unhandled constructor so no reachable path can be
+silently skipped), keeping the root `Term` constructor concrete per harness, and splitting
+`check` into verified `infer` + `def_eq` leaves removes the `Term::clone` / `Ok`–`Err` merge
+blow-up without touching production checker code or `kani_map::VecMap`. Twelve additional
+harnesses under `--features kani-bounded-terms` now verify cleanly with default CBMC exploration:
+
+```sh
+cd xiryu-kernel
+(ulimit -v 14000000
+ for h in \
+   prove_infer_var_nonempty prove_def_eq_nat_nonempty prove_check_bound_var_nonempty prove_succ_nonempty \
+   prove_whnf_eq_sym prove_expect_type_nat prove_check_zero_nat prove_infer_succ_zero \
+   prove_check_nat_bounded prove_infer_refl_bounded \
+   prove_rename_lam_shadowing_16 prove_rename_pi_shadowing_16; do
+   cargo kani --features kani-bounded-terms --bin xiryu-tt --exact \
+     --harness "kani_proofs::$h" --output-format terse || exit 1
+ done)
+```
+
+Kani 0.68.0 with CBMC 6.11.0 verified all 12 harnesses with 0 failures and every cover property
+satisfied (77.9 s verification time total; 115 s wall):
+
+| Harness | Property | Unwind | Covers | Time |
+|---|---|---:|---:|---:|
+| `prove_infer_var_nonempty` | Real `infer(Var v)` in `{b : Nat}`, `{b := 0}` for all symbolic `b, v ∈ {x, y}` returns `Ok(Nat)` iff `v = b`, else `Err("")`, `c = 0` | 3 | 4/4 | 8.8 s |
+| `prove_def_eq_nat_nonempty` | Real `def_eq(Nat, Nat)` in `{b := 0}` for symbolic `b ∈ {x, y}` returns `true`, `c = 0` | 3 | 2/2 | 0.8 s |
+| `prove_check_bound_var_nonempty` | Real `check(Var b, Nat)` in `{b : Nat}`, `{b := 0}` (symbolic `b ∈ {x, y}`, using verified `infer` + `def_eq` contracts) returns `Ok(())`, `c = 0`; combined with `prove_unbound_nonempty` covers all 4 `(b, v) ∈ {x, y}²` | 3 | 2/2 | 3.6 s |
+| `prove_succ_nonempty` | Real `infer(Succⁿ(Var v))` for `n ∈ {1, 2, 3}` and all symbolic `b, v ∈ {x, y}` in `{b : Nat}`, `{b := 0}` (using the combined verified `check(Var v, Nat)` contract) succeeds with `Ok(Nat)` iff `v = b`, `c = 0` | 3 | 3/3 | 8.3 s |
+| `prove_whnf_eq_sym` | Real `whnf(Eq Nat x y)` for all symbolic `x, y ∈ {0, 1}` (empty defs) preserves head, type and both endpoints, `c = 0` | 2 | 4/4 | 2.2 s |
+| `prove_expect_type_nat` | Real `expect_type(Nat)` (empty ctx/defs) returns `Ok(0)`, `c = 0` | 2 | 1/1 | 0.9 s |
+| `prove_check_zero_nat` | Real `infer(Zero) = Ok(Nat)` and `check(Zero, Nat) = Ok(())` (empty ctx/defs), `c = 0` | 2 | 1/1 | 1.3 s |
+| `prove_infer_succ_zero` | Real `infer(Succⁿ(Zero))` for symbolic `n ∈ {1, 2}` (using verified `check(Zero, Nat)`) returns `Ok(Nat)`, `c = 0` | 3 | 2/2 | 2.2 s |
+| `prove_check_nat_bounded` | Real `check(n, Nat)` for symbolic `n ∈ {0, 1, 2}` (using verified `infer(n)` + `def_eq(Nat, Nat)`) returns `Ok(())`, `c = 0` | 4 | 3/3 | 0.5 s |
+| `prove_infer_refl_bounded` | Real `infer(Refl Nat n)` for symbolic `n ∈ {0, 1, 2}` (depth ≤ 3, using verified `expect_type(Nat)` + `check(n, Nat)`) returns `Ok(Eq Nat n n)`, `c = 0` | 4 | 3/3 | 10.2 s |
+| `prove_rename_lam_shadowing_16` | Real `rename_binders(Lam n2 (Var d) (Var b))` under symbolic enclosing `{n1 → n1;1}`, `c = 1`, for all 16 `(n1, n2, d, b) ∈ {x, y}⁴`: domain uses outer scope, body uses innermost binder, inner binder equals exact fresh `n2;2` (distinct from outer), `c = 2` | 4 | 3/3 | 18.8 s |
+| `prove_rename_pi_shadowing_16` | Same 16 combinations for `Pi n2 (Var d) (Var b)` | 4 | 3/3 | 20.3 s |
+
+Calibration (6 separate mutations on temporary copies of `xiryu-tt.rs`; all returned
+`VERIFICATION:- FAILED`, exit 1): `infer(Var)` returning `Nat` on a lookup miss
+(`prove_infer_var_nonempty`), `infer(Succ)` skipping `check` (`prove_succ_nonempty`),
+`whnf` copying the left endpoint of `Eq` over the right (`prove_whnf_eq_sym`), `infer(Refl)`
+returning `Zero` as the right endpoint (`prove_infer_refl_bounded`), `rename_binders`
+renaming a binder's domain in the inner scope (`prove_rename_lam_shadowing_16`), and
+`rename_binders` renaming a binder's body in the outer scope (`prove_rename_pi_shadowing_16`).
+As with `prove_unbound_succ`, Kani verifies each harness independently and stub–leaf
+correspondence is checked by hand.
+
+End-to-end Rust CLI tests in `xiryu-kernel/tests/tt_bounded_soundness.rs` complement these
+Kani proofs by running the compiled `xiryu-tt` binary across: the 7 × 7 universe-level grid
+`{0, 1, 2, 3, MAX−2, MAX−1, MAX}²` plus depth 2–3 beta/impredicative `Pi` attempts; 130 distinct
+closed depth ≤ 3 candidate proofs against both `Eq Nat 0 1` and `Pi (A : Type 0), A`; unbound
+variables in `{x, y}` at every AST position (`Var`, `Succ¹..³`, `Lam`, `Pi`, `App`, `Eq`,
+`Refl`, `NatRec`, `EqRec`) under empty and nonempty contexts; and all 16 two-binder
+`(n1, n2, d, b) ∈ {x, y}⁴` plus all 8 three-binder `(n1, n2, n3) ∈ {x, y}³` shadowing
+combinations and global-def shadowing.
+
+### Still not Kani-checked: whole `Eq` comparison and direct 2-level nested binders (#37)
+
+The compositional proofs above close the nonempty-context successor chain, symbolic
+`whnf(Eq Nat x y)`, bounded `infer(Refl Nat n)` (n ≤ 2), and all 32 single-inner-binder
+shadowing cases under a symbolic outer scope. Two direct properties remain **not** Kani-checked
+(covered instead by the Lean consistency proof in §1, the differential test in §3, and the
+Rust CLI tests in `tt_cli.rs` and `tt_bounded_soundness.rs`):
+* Direct `def_eq(Eq Nat x1 y1, Eq Nat x2 y2)` (and end-to-end `check(Refl Nat n, Eq Nat 0 1)`):
+  even with `whnf` stubbed, `def_eq` creates and drops depth-3 local `Term`s (`w1`, `w2`), so
+  CBMC unwinds `drop_glue::<Box<Term>>` across all 12 `Term` variants.
+* Direct 2-level nested `rename_binders(Lam n1 Nat (Lam n2 (Var d) (Var b)))` from an empty
+  scope: `rename_binders` is self-recursive across all 17 recursive subterm calls per level.
+
+The historical direct attempts recorded below remain unfinished (none added to the code):
 
 | Property | Harness shape | Bound | Result |
 |---|---|---|---|

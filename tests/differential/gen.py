@@ -1161,11 +1161,11 @@ def _invalid_map(rng, lines, V: _MapVars, mode, tags):
     elif k == 13:  # n[k] with a different key domain
         ins("map d_o : zz1 | zz2 -> bool")
         lines.append(f"action bad_x(k in {name}): true => next.d_o[k]")
-    elif k == 14:  # two parameters (Phase 1c)
-        lines.append(f"action bad_two(k in {name}, j in {name}): true => true")
+    elif k == 14:  # duplicate parameter in a multi-parameter indexed action
+        lines.append(f"action bad_dup(k in {name}, k in {name}): true => true")
     elif k == 15 and mode not in ("ltl", "ltl_complete"):  # fairness lines are an ltl-mode error anyway
-        lines.append(f"action bad_two(k in {name}, j in {name}): true => true")
-    elif k == 15:  # fairness naming an indexed action
+        lines.append(f"action bad_dup(k in {name}, k in {name}): true => true")
+    elif k == 15:  # bare fairness naming an indexed action (must be a(k), some a, or each a)
         lines.append(f"action fam(k in {name}): true => true")
         lines.append(f"{rng.choice(('fair', 'weak_fair', 'strong_fair'))} fam")
     elif k == 16:  # name clashes

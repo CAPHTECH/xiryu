@@ -212,7 +212,7 @@ each `xiryu.py` process starts its own `xiryu-forge serve` worker, but that was 
 | 1-step TV: Side B encoder, correspondence check, per-action obligations | done | `src/tv.rs` (`check_correspondence`, `validate_translation`, threads). `tests/test_rust_forge_parity.py::test_tv_parity_pass_fail_and_ltl_fairness`, `test_m1_tv_verifies_obligations_and_init_kernel_rejection`. |
 | Acceptance: `test_encoder_differential`, `test_domain_tv`, error-contract tests agree with Python | done | `--fast` (includes `test_encoder_differential`, `test_error_contract`): 645/645 in both modes. `test_domain_tv` (heavy, not in `--fast`): 39/39 ok, skipped=0 in both modes (`tests/run_tests.py -p test_domain_tv.py`, 3 runs each). |
 | Acceptance: CNF generation throughput ≥ 5–10× | met | 11.6× / 13.8× / 14.9× (table above, CNF rows). |
-| Acceptance: 1-step TV throughput ≥ 5–10× | met for approval flow, not for SQL [R] | On 2026-12-14, with the AST DAG request encoding (forge protocol 9), 4.4× for 21 obligations (SQL) and 6.2× for 152 (approval flow), load average 8–11; see "AST DAG request encoding". On 2026-12-13, six alternating runs gave 4.1× and 5.4×, load average 16–18; see "Short child polling and alternating runs". The audit measured 2.3× and 2.9×. The end-to-end target remains 5–10× (#81). |
+| Acceptance: 1-step TV throughput ≥ 5–10× | met on 16-core Linux [R]; [U] on 4-vCPU / macOS / Windows | On 2026-12-18 (see below), alternating 7-repeat A/B runs against `main` @ `cd04f00` cut cold TV by 1.38× on SQL (35.23 → 25.55 ms; warm 29.09 → 19.90 ms, 1.46×) and 1.75× on 16-flag approval flow (167.43 → 95.65 ms; warm 1.97×) under load 27.9 [R], while native `xiryu check --domain cluster` sped up 2.30×. Pure-Python TV was removed in #137 P1b; composing with the 2026-12-14 Python/Rust ratios (4.38–4.55× SQL, 6.18–6.71× approval flow) puts the combined speedup at ~6.0–6.4× (SQL) and ~10.8× (approval flow) [R]. Directly against same-load 1-thread sequential Rust (`XIRYU_FORGE_THREADS=1`), ratios are 4.34× cold / 5.57× warm (SQL) and 7.71× cold (approval flow). Earlier 2026-12-14 figures (protocol 9): 4.4× SQL, 6.2× approval flow. |
 
 #### TV measurement decision (#81)
 
@@ -380,6 +380,85 @@ There the SQL Rust medians do not differ (the ranges overlap), and the SQL
 speedup moved with the Python side. The native `refine` CLI does not use the
 forge request; its native / Python ratio stayed 0.057–0.079 for both builds.
 SQL is still below 5× [R].
+
+#### Zero-thread `poll(2)` child wait, DAG memoization and 16-thread default on 2026-12-18
+
+Every obligation is still solved individually by CaDiCaL (`--no-binary`) and
+DRAT-certified via stdin by the untouched `xiryu-kernel` binary (identical
+obligation counts and CNF sizes: `sqlm_expand_contract` 21 obligations, mean
+223 vars / 617 clauses; `aflow_16f_2c` 152 obligations, mean 206 vars / 643
+clauses). Four TCB-preserving bottlenecks were removed:
+
+1. **Zero-thread Unix child multiplexing (`xiryu-forge-rs/src/solver.rs`)**:
+   previously `wait_child_cancellable_pred` spawned 2–3 helper OS threads per
+   child (5 thread spawns per obligation — 760 per 152-obligation TV run) and
+   polled exit status every 50 µs. On Linux/macOS/BSD it now multiplexes
+   non-blocking `stdin`/`stdout`/`stderr` in the calling worker thread with
+   `poll(2)` (2 ms cancellation timeout, immediate wakeup on pipe EOF), and
+   `TempDirGuard::drop` unlinks known files before falling back to
+   `remove_dir_all`. Windows and other targets keep the scoped-thread fallback.
+2. **End-to-end DAG sharing and cached decoding**: `xiryu-forge-rs/src/spec_ir.rs`
+   now hash-conses `ast_nodes` (24,005 → 674 nodes on `aflow_16f_2c`),
+   `xiryu-forge/domain_tv.py::_ExprReader` interns canonical `BExpr` tuples,
+   `domain_tv.py::check_correspondence` and `rust_bridge.py` (`_ast_to_dag` /
+   `_bexpr_to_dag`) memoize visited Python object IDs (cutting Python
+   correspondence + serialization on `aflow_16f_2c` from ~24.5 ms to ~2.0 ms),
+   and `cnf.rs` / `tv.rs` cache decoded `ast_nodes` entries while preserving
+   exact `MAX_AST_DEPTH` and `MAX_AST_EXPANDED_BYTES` checks.
+3. **Zero-clone TV jobs and fast DIMACS writer (`src/tv.rs`, `src/cnf.rs`)**:
+   `TvJob` borrows transition ASTs / `BExpr` references, 1-layer and 2-layer
+   one-hot domain clauses are built once per `validate_translation` call instead
+   of per obligation, and `CompiledCnf::to_dimacs_bytes` formats `i32` literals
+   directly into the byte buffer without `core::fmt`.
+4. **Default thread cap raised to `min(16, CPUs)`**: with helper-thread
+   explosion removed, scaling no longer degrades at 16 threads. Default worker
+   threads were raised from `min(8, CPUs)` to `min(16, CPUs)` in
+   `rust_bridge.py::_default_threads`, `xiryu-forge-rs/src/main.rs`,
+   `src/cli/refine_cmd.rs`, and `src/cli/mod.rs` (where `check_solver` had
+   previously hardcoded `threads: 1`, leaving native `xiryu check --domain` TV
+   single-threaded).
+
+Alternating 7-repeat A/B runs on the 32-vCPU (16 physical cores, AMD Ryzen 9
+9955HX) Linux host comparing `main` @ `cd04f00` ("Before") against this branch
+("After"), both with release builds of `xiryu-kernel` and `xiryu-forge-rs` and
+CaDiCaL 2.1.3 under concurrent swarm load (load average 27.9 [R]). Times are
+medians in milliseconds (min–max):
+
+| Workload | Mode | Before (`cd04f00`) | After | Before / After |
+|---|---|---:|---:|---:|
+| `sqlm_expand_contract` (21 obs) | cold `validate_translation` (default threads) | 35.23 (29.98–41.51) | 25.55 (22.82–52.43) | 1.38× |
+| `sqlm_expand_contract` (21 obs) | warm worker (default threads) | 29.09 (26.56–34.12) | 19.90 (18.43–30.36) | 1.46× |
+| `sqlm_expand_contract` (21 obs) | cold 1-thread (`XIRYU_FORGE_THREADS=1`) | 110.79 (103.13–113.25) | 98.21 (95.05–131.40) | 1.13× |
+| `aflow_16f_2c` (152 obs) | cold `validate_translation` (default threads) | 167.43 (151.84–231.05) | 95.65 (88.39–114.67) | 1.75× |
+| `aflow_16f_2c` (152 obs) | warm worker (default threads) | 330.99 (204.13–440.96) | 167.78 (107.68–217.64) | 1.97× |
+| `aflow_16f_2c` (152 obs) | cold 1-thread (`XIRYU_FORGE_THREADS=1`) | 737.53 (671.76–957.11) | 688.52 (611.71–878.63) | 1.07× |
+| `xiryu check --domain cluster` (safe) | native CLI | 192.18 (171.70–206.46) | 83.69 (63.85–111.61) | 2.30× |
+| `xiryu domain check cluster` | native CLI gate | 797.66 (602.87–839.68) | 528.51 (473.89–573.51) | 1.51× |
+
+Pure-Python TV was deleted in #137 P1b (`293338cf`), so a direct Python-vs-Rust
+A/B on the same revision is no longer possible. Against the same-load 1-thread
+sequential baseline on `cd04f00`, default parallel TV achieves **4.34×** cold
+/ **5.57×** warm on SQL (`110.79 / 25.55`, `110.79 / 19.90`) and **7.71×** cold
+on approval flow (`737.53 / 95.65`). Composing the 2026-12-14 pre-#137
+Python-vs-Rust ratios (4.38–4.55× SQL, 6.18–6.71× approval flow) with the
+1.38× / 1.75× alternating improvement above gives an estimated **~6.0× cold
+(~6.4× warm) on SQL** and **~10.8× cold on approval flow** [R] — clearing the
+5–10× target on both workloads on a 16-core host. Remaining per-obligation time
+is dominated by OS process creation and startup of `cadical` (~1.16 ms) and
+`xiryu-kernel` (~1.27 ms); keeping each obligation isolated and independently
+certified by the untouched TCB binary sets that floor.
+
+## Post-#137 phase summary (2026-12-18)
+
+| Phase | Current status | Notes |
+| :--- | :--- | :--- |
+| Design principles (TCB isolation, line budget, `--protocol` + stdin CNF, Path A/B crate split) | **done** | Enforced in CI (`test_tcb_budget.py`, `test_kernel_protocol.py`, `cargo metadata`). |
+| Phase 1 (`.xry` parser/CNF, solver runner, 1-step DRAT TV) | **done** (5–10× TV met on 16-core Linux [R]; [U] on 4-vCPU / macOS / Windows) | Rust is canonical (#137); 2026-12-18 TV optimizations push both SQL (~6.0×) and approval flow (~10.8×) into/past 5–10× without touching `xiryu-kernel`. |
+| Phase 2 (explicit-state search, bit-packed states, 16-flag case) | **done** (partial for >64-bit states) | 16-flag case verified in 1.51–2.02 s and 46 MiB (< 1/5 Python memory); >64-bit / >64-value domains fall back to `Vec<usize>`. |
+| Phase 3 (`structure` and `refine`) | **done** | Both native in `xiryu` (#53); Python implementations deleted in #137 P2b/P2c; native/Python CLI ratio 0.026. |
+| Phase 4 (declarative TOML DSFL engine and `meta`) | **done** | All declarative templates/gates and `meta` run natively without Python; Python implementations deleted in #137 P2b. |
+| Phase 5 (`tt_bridge` proof bridge, Windows native, DSFL gate) | **done** (`domain_engine.py` gate superseded by #54) | Native `prove` (`xiryu-tt`), Linux/macOS/Windows single-archive releases published (`v0.3.3`–`v0.3.5`); Python DSFLs stay in `xiryu-forge/delegate.py` + `domain_engine.py` (#54). |
+| Phase 6 (SQL/config extractors, unified `xiryu` CLI, Python-free installers) | **done** (delegated boundary settled by #54/#137) | SQL and config extractors native in Rust; `install.sh` / `install.ps1` Python-free; delegated Python surface pinned by README `cli-coverage` and `tests/test_cli_coverage.py`. |
 
 ### Phase 2: explicit-state search
 

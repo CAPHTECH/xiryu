@@ -1,0 +1,6 @@
+# Independent positive business requirements for examples/api/payment_v2_design.dsl.
+# Keep these fixed independently of the design's guards and forbid limits so
+# simultaneous guard + upper-bound reductions (like shrinking 2 retries to 1)
+# are caught standalone without needing an older spec version.
+capability second_retry_path: submit_payment -> dispatch_async_checks -> retry_gateway_timeout -> retry_gateway_timeout
+must_enable retry_available_before_limit: retry_gateway_timeout when state == gateway_retry and auth_retries < 2

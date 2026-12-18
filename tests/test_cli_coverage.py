@@ -286,6 +286,9 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`forge`": Probe(["forge", req, "-o", str(work / "forged.xry"), "--llm-cmd", " ".join(llm + ["xry"])]),
         "`prove`": Probe(["prove", "--equiv", "a and b", "b and a"]),
         "`diff`": Probe(["diff", "--domain", "workflow", dsl, dsl]),
+        "`capability`": Probe(["capability", "--domain", "workflow", "--capability", "go", dsl]),
+        "`ambiguity`": Probe(["ambiguity", "--domain", "workflow", "--input-actions", "go", "--observe", "state", dsl]),
+        "`judgment`": Probe(["judgment", "--decide", "J1", "--create", "--outcome", "capability", "--capability", "go", "--store", str(work / "j.json")]),
         "`refine`": Probe(["refine", spec, spec, str(work / "map.txt")]),
         "`structure`": Probe(["structure", spec]),
         "`trace check`": Probe(["trace", "check", spec, str(work / "t.json")]),
@@ -294,6 +297,7 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
             ["trace", "attest", spec, str(work / "obs.toml"), str(work / "t.json"), "--lcov", str(work / "c.lcov")]
         ),
         "`conformance`": Probe(["conformance", spec, str(work / "obs.toml"), "--cmd", "impl"]),
+        "`distinguish`": Probe(["distinguish", spec, "--list-mutants"]),
         "`guard`": Probe(["guard", "compose", "--from-stdin"], stdin="services:\n  web:\n    image: nginx\n"),
         "`guard <SQL pack>`": Probe(["guard", "postgres", str(work)]),
         "`domain list`": Probe(["domain", "list"]),
@@ -389,7 +393,7 @@ class CliCoverageContractTest(unittest.TestCase):
     def test_xiryu_py_hosts_exactly_the_delegated_commands(self):
         """Issue #137 P2b: the native-only commands are gone from xiryu-forge/delegate.py; what is left is what the native binary
         delegates (the gate of `domain new` included: it hands over `domain check <name>`)."""
-        for gone in ("meta", "forge", "prove", "refine", "diff", "domain init", "domain extract", "domain sql-extract",
+        for gone in ("meta", "forge", "prove", "refine", "diff", "capability", "ambiguity", "judgment", "domain init", "domain extract", "domain sql-extract",
                      "domain new"):
             self.assertNotIn(gone, self.py_tree)
         self.assertEqual(delegation_problems(coverage(self.en), probes(Path("/w"), ["llm"]), self.py_tree), [])
@@ -452,6 +456,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "--jsonl", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
                 (["conformance", "a", "b", "--cmd", "c"], "`xiryu conformance`"),
+                (["distinguish", "a", "--list-mutants"], "`xiryu distinguish`"),
                 (["guard", "postgres", "."], "`xiryu guard` with a SQL pack"),
             ):
                 with self.subTest(argv=argv):
@@ -512,7 +517,9 @@ class CliCoverageContractTest(unittest.TestCase):
             spec.write_text(_SPEC, encoding="utf-8")
             bad = t / "bad.xry"
             bad.write_text("mode bmc\nsteps 1\nvar x\ninit nope(\n", encoding="utf-8")
-            observed: dict[str, dict[str, int]] = {"check": {}, "trace check": {}, "trace refine": {}, "trace attest": {}, "guard": {}}
+            observed: dict[str, dict[str, int]] = {
+                "check": {}, "trace check": {}, "trace refine": {}, "trace attest": {}, "distinguish": {}, "guard": {},
+            }
             observed["check"]["VERIFIED"] = run_cli("check", str(spec)).returncode
             observed["check"]["VIOLATION"] = run_cli("check", str(EXAMPLES / "poc_ltl" / "liveness_approval.xry")).returncode
             observed["check"]["SPEC ERROR"] = run_cli("check", str(bad)).returncode
@@ -569,6 +576,22 @@ class CliCoverageContractTest(unittest.TestCase):
                 proc = run_cli("guard", "compose", str(gdir / "compose.yml"))
                 self.assertIn(f"[guard] Result: {status}", proc.stdout)
                 observed["guard"][status] = proc.returncode
+            for status, args in (
+                ("MUTANTS_LISTED", ["--list-mutants", str(EXAMPLES / "conformance" / "booking.xry")]),
+                ("DISTINGUISHED", ["--mutant", "M1", "--env", "close",
+                                   str(EXAMPLES / "conformance" / "booking.xry"),
+                                   str(EXAMPLES / "conformance" / "obs.toml")]),
+                ("NO_DIFFERENCE", ["--mutant", "P1",
+                                   str(EXAMPLES / "conformance" / "booking.xry"),
+                                   str(EXAMPLES / "conformance" / "obs.toml")]),
+                ("ERROR", ["--mutant", "M999",
+                           str(EXAMPLES / "conformance" / "booking.xry"),
+                           str(EXAMPLES / "conformance" / "obs.toml")]),
+            ):
+                proc = run_cli("distinguish", *args)
+                if status != "ERROR":
+                    self.assertIn(f"[distinguish] Result: {status}", proc.stdout)
+                observed["distinguish"][status] = proc.returncode
             self.assertEqual(exit_problems(self.en, observed), [])
             self.assertEqual(exit_problems(self.ja, observed), [])
 
@@ -598,7 +621,7 @@ _IND_XRY = "mode induction\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid
 _IND_DSL = "mode induction\nhorizon 2\nstates a, b, c\ninitial a\nroles u\ntransition go: a -> b by u\nforbid state == c\n"
 # Commands the native binary parses itself; `--help` must print their usage and exit 0 without a checkout.
 _NATIVE_HELP = (
-    ["check"], ["check", "--json"], ["meta"], ["forge"], ["prove"], ["refine"], ["diff"], ["structure"], ["domain"], ["domain", "list"],
+    ["check"], ["check", "--json"], ["meta"], ["forge"], ["prove"], ["refine"], ["diff"], ["capability"], ["ambiguity"], ["judgment"], ["structure"], ["domain"], ["domain", "list"],
     ["domain", "check"], ["domain", "verify"], ["domain", "new"], ["domain", "init"], ["domain", "extract"],
     ["domain", "sql-extract"],
 )
@@ -663,7 +686,7 @@ _HELP_CASES = (
 # (`HELP_GOLDEN`). The native-only commands left xiryu.py in P2b, so the native binary is now checked against the
 # frozen outcomes, and xiryu.py against them for the commands it still hosts (`structure` left it in P2c).
 HELP_GOLDEN = REPO / "tests" / "golden" / "help_detection.json"
-_PY_GONE = ("meta", "forge", "prove", "refine", "diff", "structure", "domain init", "domain extract", "domain sql-extract",
+_PY_GONE = ("meta", "forge", "prove", "refine", "diff", "capability", "ambiguity", "judgment", "structure", "domain init", "domain extract", "domain sql-extract",
             "domain new")
 
 

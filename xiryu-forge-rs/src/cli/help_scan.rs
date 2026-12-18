@@ -114,6 +114,9 @@ pub(crate) const TOP: Cmd = Cmd {
         ("prove", &PROVE),
         ("refine", &REFINE),
         ("diff", &DIFF),
+        ("capability", &CAPABILITY),
+        ("ambiguity", &AMBIGUITY),
+        ("judgment", &JUDGMENT),
         ("structure", &STRUCTURE),
         ("domain", &DOMAIN),
     ],
@@ -187,16 +190,141 @@ pub(crate) const PROVE: Cmd = cmd(
 );
 
 pub(crate) const DIFF: Cmd = cmd(
-    r#"usage: xiryu diff [-h] --domain DOMAIN_OR_TOML [--depth N] [--max-states N] [--json] OLD NEW
+    r#"usage: xiryu diff [-h] --domain DOMAIN_OR_TOML [--allow FILE] [--depth N] [--max-states N] [--json] OLD NEW
 
 Find a shortest added, removed or changed finite execution in deterministic declarative models.
   --domain DOMAIN_OR_TOML  Common declarative schema
+  --allow FILE             TOML file declaring allowed first-divergence changes (repeatable)
   --depth N                Maximum number of actions (default: explore to closure)
   --max-states N           State and per-enumeration budget (default: 50000)
   --json                   Emit xiryu-diff/v1 with replayable steps
   -h, --help               Show this help
-Exit 0 complete match, 1 difference, 2 error or unsupported, 3 incomplete."#,
-    &[val(&["--domain"]), int(&["--depth"]), int(&["--max-states"]), flag(&["--json"])],
+Exit 0 complete match or allowed, 1 disallowed difference, 2 error or unsupported, 3 incomplete, 4 proof rejected."#,
+    &[
+        val(&["--domain"]),
+        val(&["--allow"]),
+        int(&["--depth"]),
+        int(&["--max-states"]),
+        flag(&["--json"]),
+    ],
+);
+
+pub(crate) const CAPABILITY: Cmd = cmd(
+    r#"usage: xiryu capability [-h] --domain DOMAIN_OR_TOML [--req FILE] [--capability SPEC] [--must-enable SPEC] [--depth N] [--max-states N] [--json] SPEC
+
+Check declarative action-sequence capabilities and conditional action enabledness.
+  --domain DOMAIN_OR_TOML  Declarative schema (built-in template or .toml file)
+  --req FILE               Requirement file with capability / must_enable rules (repeatable)
+  --capability SPEC        Action sequence "[name:] a1 -> a2 -> ..." (repeatable)
+  --must-enable SPEC       Enabledness rule "[name:] action when expr" (repeatable)
+  --depth N                Maximum BFS depth for must_enable (default: explore to closure)
+  --max-states N           State and per-enumeration budget for must_enable (default: 50000)
+  --json                   Emit xiryu-capability/v1 JSON
+  -h, --help               Show this help
+Exit 0 all satisfied, 1 unsatisfied, 2 error or unsupported, 3 unreachable or incomplete, 4 proof rejected."#,
+    &[
+        val(&["--domain"]),
+        val(&["--req"]),
+        val(&["--capability"]),
+        val(&["--must-enable"]),
+        int(&["--depth"]),
+        int(&["--max-states"]),
+        flag(&["--json"]),
+    ],
+);
+
+pub(crate) const AMBIGUITY: Cmd = cmd(
+    r#"usage: xiryu ambiguity [-h] [--domain DOMAIN_OR_TOML] [--input-actions ACT1,ACT2,...] [--env-actions ACT1,ACT2,...] [--internal-actions ACT1,ACT2,...] --observe VAR1,VAR2,... [--compare-when EXPR] [--inputs ACT1,ACT2,... | --depth N] [--max-internal-steps N] [--max-states N] [--json] SPEC
+
+Search a single finite-state safety model for two requirement-satisfying executions with the same initial state and external inputs that diverge in observable outcomes (decision material, not automatically a defect).
+  --domain DOMAIN_OR_TOML         Declarative .toml DSFL (omit for core .xry)
+  --input-actions ACT1,ACT2,...   External input actions (repeatable, comma-separated)
+  --env-actions ACT1,ACT2,...     External environment actions (repeatable, comma-separated)
+  --internal-actions ACT1,...     Internal system choice actions (repeatable, comma-separated)
+  --observe VAR1,VAR2,...         Observed state variables compared at comparison points (required)
+  --compare-when EXPR             Explicit comparison-point predicate (repeatable, OR-ed; default: internal quiescence)
+  --inputs ACT1,ACT2,...          Fixed external action sequence to check (mutually exclusive with --depth)
+  --depth N                       Maximum external sequence length to search (default: spec horizon)
+  --max-internal-steps N          Maximum internal steps per round (default: unbounded within --max-states)
+  --max-states N                  Search-node and per-enumeration budget (default: 50000)
+  --json                          Emit xiryu-ambiguity/v1 JSON with both replayed traces
+  -h, --help                      Show this help
+Exit 0 no divergence within horizon, 1 observational divergence (decision material), 2 error or unsupported, 3 unexecutable or incomplete."#,
+    &[
+        val(&["--domain"]),
+        val(&["--input-actions"]),
+        val(&["--env-actions"]),
+        val(&["--internal-actions"]),
+        val(&["--observe"]),
+        val(&["--compare-when"]),
+        Opt { names: &["--inputs"], nargs: Nargs::One, ty: Ty::Str, group: 1 },
+        Opt { names: &["--depth"], nargs: Nargs::One, ty: Ty::Int, group: 1 },
+        int(&["--max-internal-steps"]),
+        int(&["--max-states"]),
+        flag(&["--json"]),
+    ],
+);
+
+pub(crate) const JUDGMENT: Cmd = cmd(
+    r#"usage: xiryu judgment [-h] [--domain DOMAIN_OR_TOML] --store FILE [--from-ambiguity FILE | --from-diff FILE | --present | --decide ID] [--spec SPEC_PATH] [--outcome {permitted,forbidden,capability,must_enable,undecided}] [--choice ID] [--expr EXPR] [--expr-kind {forbid,invariant}] [--capability SPEC] [--must-enable SPEC] [--generalize {exact,all_states}] [--when EXPR] [--annotation-id ID] [--decided-by WHO] [--rationale TEXT] [--title TEXT] [--create] [--baseline FILE_OR_REF] [--spec-baseline FILE_OR_REF] [--allow-judgment-change] [--depth N] [--max-states N] [--json] [SPEC]
+
+Present concrete execution examples from diff/ambiguity to human stakeholders, store explicit decisions in a version-controlled artifact, and re-check them against spec changes (with baseline tampering detection).
+  --domain DOMAIN_OR_TOML         Declarative .toml DSFL (omit for core .xry)
+  --store FILE                    Version-controlled judgment store JSON file (required)
+  --from-ambiguity FILE           Import a DIVERGENT xiryu-ambiguity/v1 JSON as undecided
+  --from-diff FILE                Import a xiryu-diff/v1 JSON as undecided
+  --present                       Print stakeholder view of all entries in --store
+  --decide ID                     Record an explicit human decision for entry ID
+  --spec SPEC_PATH                Spec path provenance when importing diff or creating entry
+  --outcome OUTCOME               Decision outcome: permitted, forbidden, capability, must_enable, or undecided
+  --choice ID                     Select choice ID (e.g. A or B) from extracted options
+  --expr EXPR                     Spec expression (forbid/invariant) for forbidden decisions
+  --expr-kind KIND                Expression kind: forbid (default) or invariant
+  --capability SPEC               Capability sequence "[name:] a1 -> a2 -> ..."
+  --must-enable SPEC              Conditional enabledness "[name:] action when expr"
+  --generalize SCOPE              Generalization scope: exact (default) or all_states
+  --when EXPR                     Explicit precondition scope when --generalize all_states
+  --annotation-id ID              Optional #: id: annotation identifier in the spec
+  --decided-by WHO                Human stakeholder identifier
+  --rationale TEXT                Human business rationale
+  --title TEXT                    Human-readable title for the judgment entry
+  --create                        Allow --decide ID to create a new manual entry
+  --baseline FILE_OR_REF          Baseline judgment store file or git ref for regression and tampering checks
+  --spec-baseline FILE_OR_REF     Baseline spec file or git ref for change and annotation attribution
+  --allow-judgment-change         Explicitly acknowledge intentional baseline judgment modifications
+  --depth N                       Optional search depth bound
+  --max-states N                  State and per-enumeration budget (default: 50000)
+  --json                          Emit xiryu-judgment/v1 JSON
+  -h, --help                      Show this help
+Exit 0 satisfied/recorded/presented, 1 collision/contradictory/tampered, 2 error, 3 undecided/unreachable/incomplete, 4 proof rejected."#,
+    &[
+        val(&["--domain"]),
+        val(&["--store"]),
+        Opt { names: &["--from-ambiguity"], nargs: Nargs::One, ty: Ty::Str, group: 1 },
+        Opt { names: &["--from-diff"], nargs: Nargs::One, ty: Ty::Str, group: 1 },
+        Opt { names: &["--present"], nargs: Nargs::Zero, ty: Ty::Str, group: 1 },
+        Opt { names: &["--decide"], nargs: Nargs::One, ty: Ty::Str, group: 1 },
+        val(&["--spec"]),
+        opt(&["--outcome"], Nargs::One, Ty::Choice(&["permitted", "forbidden", "capability", "must_enable", "undecided"])),
+        val(&["--choice"]),
+        val(&["--expr"]),
+        opt(&["--expr-kind"], Nargs::One, Ty::Choice(&["forbid", "invariant"])),
+        val(&["--capability"]),
+        val(&["--must-enable"]),
+        opt(&["--generalize"], Nargs::One, Ty::Choice(&["exact", "all_states"])),
+        val(&["--when"]),
+        val(&["--annotation-id"]),
+        val(&["--decided-by"]),
+        val(&["--rationale"]),
+        val(&["--title"]),
+        flag(&["--create"]),
+        val(&["--baseline"]),
+        val(&["--spec-baseline"]),
+        flag(&["--allow-judgment-change"]),
+        int(&["--depth"]),
+        int(&["--max-states"]),
+        flag(&["--json"]),
+    ],
 );
 
 pub(crate) const REFINE: Cmd = cmd(

@@ -21,6 +21,7 @@ _CLAUSE_KEYWORDS = frozenset(
 )
 _QUEUE_CLAUSE_KEYWORDS = frozenset({"enqueue", "dequeue"})
 _BAG_CLAUSE_KEYWORDS = frozenset({"enqueue", "dequeue", "drop", "duplicate"})
+_MAP_CLAUSE_KEYWORDS = frozenset({"insert", "remove"})
 
 CANONICAL_KEYWORDS: tuple[str, ...] = (
     "mode",
@@ -38,6 +39,11 @@ CANONICAL_KEYWORDS: tuple[str, ...] = (
     "pool",
     "queue",
     "bag",
+    "map",
+    "set",
+    "rel",
+    "struct",
+    "type",
     "init",
     "assume",
     "rule",
@@ -71,6 +77,7 @@ _NON_RENAMEABLE_KEYWORDS: frozenset[str] = (
     | _CLAUSE_KEYWORDS
     | _QUEUE_CLAUSE_KEYWORDS
     | _BAG_CLAUSE_KEYWORDS
+    | _MAP_CLAUSE_KEYWORDS
     | frozenset({"forall", "exists", "count", "in", "actor", "has_role", "none", "state", "by"})
 )
 

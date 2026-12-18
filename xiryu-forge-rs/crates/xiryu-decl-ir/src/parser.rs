@@ -4,19 +4,21 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use crate::ast::{
-    ActionDef, BagDef, BoolExpr, DeclError, DeclarativeSchema, DeclarativeSpec, FairImpItem,
-    FairItem, IntExpr, PoolDef, PoolFieldDef, PoolFieldDefault, PoolFieldKind, QueueDef,
-    TransitionMeta, VarDecl, VarKind, VarValues,
+    ActionDef, BagDef, BoolExpr, BoundSource, BoundVar, DeclError, DeclarativeSchema,
+    DeclarativeSpec, FairImpItem, FairItem, IntExpr, MapDef, MapKey, MapValueKind, PoolDef,
+    PoolFieldDef, PoolFieldDefault, PoolFieldKind, QueueDef, StructDef, TransitionMeta, TypeDef,
+    VarDecl, VarKind, VarValues,
 };
 use crate::expr::{
     did_you_mean, expand_alpha_template, parse_expr, rename_caller_bound_vars_in_arg,
-    resolve_includes, resolve_target_ref_name, split_top_level_arrow, strip_line_comment,
-    strip_optional_when, substitute_placeholders, validate_macro_args, ParseExprEnv,
+    resolve_includes, resolve_key_token_str, resolve_target_ref_name, split_top_level_arrow,
+    strip_line_comment, strip_optional_when, substitute_placeholders, validate_macro_args,
+    ParseExprEnv,
 };
 use crate::schema::{
     is_enum_val_ident, is_ident, parse_transition_clauses, spec_err, split_balanced_call,
-    BAG_CLAUSE_KEYWORDS, CLAUSE_KEYWORDS, MAX_DOMAIN_VALUES, MODES, QUEUE_CLAUSE_KEYWORDS,
-    RESERVED_BASE,
+    BAG_CLAUSE_KEYWORDS, CLAUSE_KEYWORDS, MAP_CLAUSE_KEYWORDS, MAX_DOMAIN_VALUES, MODES,
+    QUEUE_CLAUSE_KEYWORDS, RESERVED_BASE,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -132,6 +134,484 @@ fn b_and(items: Vec<BoolExpr>) -> BoolExpr {
     }
 }
 
+fn brace_balance(s: &str) -> Result<i32, &'static str> {
+    let mut bal = 0i32;
+    for ch in s.chars() {
+        if ch == '{' {
+            bal += 1;
+            if bal > 1 {
+                return Err("nested '{' is not allowed");
+            }
+        } else if ch == '}' {
+            bal -= 1;
+            if bal < 0 {
+                return Err("unmatched '}'");
+            }
+        }
+    }
+    Ok(bal)
+}
+
+/// Split `<header> { <body> }` where `<header>` itself may contain a `{a, b}` key set before the
+/// final `{ <body> }` block, rejecting nested `{` inside any block.
+fn split_last_brace_block<'a>(
+    block_text: &'a str,
+    what: &str,
+    ln: usize,
+    fn_opt: Option<&str>,
+) -> Result<(&'a str, &'a str), DeclError> {
+    let mut depth = 0i32;
+    let mut last_pair: Option<(usize, usize)> = None;
+    let mut cur_open: Option<usize> = None;
+    for (idx, ch) in block_text.char_indices() {
+        if ch == '{' {
+            depth += 1;
+            if depth > 1 {
+                return Err(spec_err(
+                    &format!("nested '{{' is not allowed inside `{what}` body"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            cur_open = Some(idx);
+        } else if ch == '}' {
+            if depth == 0 {
+                return Err(spec_err(&format!("unmatched '}}' in `{what}`"), Some(ln), fn_opt));
+            }
+            depth -= 1;
+            if let Some(op) = cur_open.take() {
+                last_pair = Some((op, idx));
+            }
+        }
+    }
+    if depth != 0 {
+        return Err(spec_err(&format!("unclosed '{{' in `{what}`"), Some(ln), fn_opt));
+    }
+    let Some((lb, rb)) = last_pair else {
+        return Err(spec_err(&format!("`{what}` requires `{{ <fields> }}`"), Some(ln), fn_opt));
+    };
+    let trail = block_text[rb + 1..].trim();
+    if !trail.is_empty() {
+        return Err(spec_err(
+            &format!("unexpected trailing text {trail:?} after `{what}` '}}'"),
+            Some(ln),
+            fn_opt,
+        ));
+    }
+    Ok((block_text[..lb].trim(), block_text[lb + 1..rb].trim()))
+}
+
+fn split_top_level_commas(raw: &str) -> Result<Vec<String>, DeclError> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut pdepth = 0usize;
+    let mut bdepth = 0usize;
+    for ch in raw.chars() {
+        match ch {
+            '(' => {
+                pdepth += 1;
+                cur.push(ch);
+            }
+            ')' => {
+                if pdepth == 0 {
+                    return Err(DeclError::spec(format!("unmatched ')' in {raw:?}")));
+                }
+                pdepth -= 1;
+                cur.push(ch);
+            }
+            '{' => {
+                bdepth += 1;
+                cur.push(ch);
+            }
+            '}' => {
+                if bdepth == 0 {
+                    return Err(DeclError::spec(format!("unmatched '}}' in {raw:?}")));
+                }
+                bdepth -= 1;
+                cur.push(ch);
+            }
+            ',' if pdepth == 0 && bdepth == 0 => {
+                out.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if pdepth != 0 || bdepth != 0 {
+        return Err(DeclError::spec(format!("unclosed delimiter in {raw:?}")));
+    }
+    let tail = cur.trim();
+    if !tail.is_empty() || !out.is_empty() {
+        out.push(tail.to_string());
+    }
+    Ok(out)
+}
+
+fn parse_key_domain(
+    raw: &str,
+    types: &HashMap<String, TypeDef>,
+    ctx: &str,
+    ln: usize,
+    fn_opt: Option<&str>,
+) -> Result<Vec<MapKey>, DeclError> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err(spec_err(&format!("empty key domain in {ctx}"), Some(ln), fn_opt));
+    }
+    if is_ident(s) {
+        if let Some(td) = types.get(s) {
+            return match td {
+                TypeDef::KeyDomain(ks) => Ok(ks.clone()),
+                TypeDef::Enum(vs) => Ok(vs.iter().map(|v| MapKey::Label(v.clone())).collect()),
+                TypeDef::Int(lo, hi) => Ok((*lo..=*hi).map(MapKey::Int).collect()),
+                TypeDef::Bool | TypeDef::Struct(_) => Err(spec_err(
+                    &format!("type {s:?} cannot be used as a key domain in {ctx}"),
+                    Some(ln),
+                    fn_opt,
+                )),
+            };
+        }
+    }
+    // Signed integer range `lo..hi`
+    if let Some((lo_s, hi_s)) = s.split_once("..") {
+        let (Ok(lo), Ok(hi)) = (lo_s.trim().parse::<i64>(), hi_s.trim().parse::<i64>()) else {
+            return Err(spec_err(&format!("invalid integer key range {s:?} in {ctx}"), Some(ln), fn_opt));
+        };
+        if lo > hi {
+            return Err(spec_err(&format!("key range has lo > hi ({lo}..{hi}) in {ctx}"), Some(ln), fn_opt));
+        }
+        let width = hi as i128 - lo as i128 + 1;
+        if width > MAX_DOMAIN_VALUES as i128 {
+            return Err(DeclError::limit(format!(
+                "key domain {s:?} width {width} exceeds {MAX_DOMAIN_VALUES} in {ctx}"
+            )));
+        }
+        return Ok((lo..=hi).map(MapKey::Int).collect());
+    }
+    // Label list: `(a, b)`, `{a, b}`, or `a | b`
+    let inner = if let Some(x) = s.strip_prefix('{').and_then(|x| x.strip_suffix('}')) {
+        x.trim()
+    } else if let Some(x) = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
+        x.trim()
+    } else {
+        s
+    };
+    let norm_inner = inner.replace('|', " ").replace(',', " ");
+    let parts: Vec<&str> = norm_inner.split_whitespace().collect();
+    if parts.is_empty() {
+        return Err(spec_err(&format!("empty key domain in {ctx}"), Some(ln), fn_opt));
+    }
+    if parts.len() > MAX_DOMAIN_VALUES {
+        return Err(DeclError::limit(format!(
+            "key domain size {} exceeds {MAX_DOMAIN_VALUES} in {ctx}",
+            parts.len()
+        )));
+    }
+    let mut keys = Vec::with_capacity(parts.len());
+    let mut seen = HashSet::new();
+    for p in parts {
+        if !is_ident(p) || p.contains("__") {
+            return Err(spec_err(&format!("invalid key label {p:?} in {ctx}"), Some(ln), fn_opt));
+        }
+        if RESERVED_BASE.contains(&p) {
+            return Err(spec_err(&format!("key label {p:?} in {ctx} is reserved"), Some(ln), fn_opt));
+        }
+        if !seen.insert(p) {
+            return Err(spec_err(&format!("duplicate key {p:?} in {ctx}"), Some(ln), fn_opt));
+        }
+        keys.push(MapKey::Label(p.to_string()));
+    }
+    Ok(keys)
+}
+
+fn parse_scalar_type_and_default(
+    tpart: &str,
+    def_part: Option<&str>,
+    types: &HashMap<String, TypeDef>,
+    schema: &DeclarativeSchema,
+    ctx: &str,
+    ln: usize,
+    fn_opt: Option<&str>,
+) -> Result<(PoolFieldKind, PoolFieldDefault), DeclError> {
+    let kind = if tpart == "bool" {
+        PoolFieldKind::Bool
+    } else if tpart.starts_with("enum(") && tpart.ends_with(')') {
+        let raw_vals = tpart[5..tpart.len() - 1].trim();
+        let mut evals = Vec::new();
+        for v in raw_vals.replace('|', " ").replace(',', " ").split_whitespace() {
+            evals.push(v.to_string());
+        }
+        if evals.is_empty() {
+            return Err(spec_err(&format!("enum type in {ctx} needs >= 1 value"), Some(ln), fn_opt));
+        }
+        let ev_limit = schema.limits.max_enum_values.min(MAX_DOMAIN_VALUES);
+        if evals.len() > ev_limit {
+            return Err(DeclError::limit(format!("enum in {ctx} exceeds {ev_limit} values")));
+        }
+        let mut seen_ev = HashSet::new();
+        for v in &evals {
+            if !is_enum_val_ident(v) {
+                return Err(spec_err(&format!("invalid enum value {v:?} in {ctx}"), Some(ln), fn_opt));
+            }
+            if v.contains("__") {
+                return Err(spec_err(&format!("enum value {v:?} in {ctx} must not contain '__'"), Some(ln), fn_opt));
+            }
+            if RESERVED_BASE.contains(&v.as_str()) {
+                return Err(spec_err(&format!("enum value {v:?} in {ctx} is reserved"), Some(ln), fn_opt));
+            }
+            if !seen_ev.insert(v.as_str()) {
+                return Err(spec_err(&format!("duplicate enum value {v:?} in {ctx}"), Some(ln), fn_opt));
+            }
+        }
+        PoolFieldKind::Enum(evals)
+    } else if tpart.starts_with("int")
+        && tpart[3..].chars().next().map_or(false, char::is_whitespace)
+        && tpart.contains("..")
+    {
+        let rng = tpart[3..].trim();
+        let Some((lo_s, hi_s)) = rng.split_once("..") else {
+            return Err(spec_err(&format!("invalid int range in {ctx}"), Some(ln), fn_opt));
+        };
+        let (Ok(lo), Ok(hi)) = (lo_s.trim().parse::<i64>(), hi_s.trim().parse::<i64>()) else {
+            return Err(spec_err(&format!("invalid int range in {ctx}"), Some(ln), fn_opt));
+        };
+        if lo > hi {
+            return Err(spec_err(&format!("{ctx} has lo > hi ({lo}..{hi})"), Some(ln), fn_opt));
+        }
+        let max_iw = schema.limits.max_int_width.min(MAX_DOMAIN_VALUES) as i128;
+        if (hi as i128 - lo as i128 + 1) > max_iw {
+            return Err(DeclError::limit(format!("{ctx} width exceeds max_int_width ({max_iw})")));
+        }
+        PoolFieldKind::Int(lo, hi)
+    } else if is_ident(tpart) {
+        let Some(td) = types.get(tpart) else {
+            return Err(spec_err(
+                &format!("invalid field/value type {tpart:?} in {ctx}; use `bool`, `enum(...)`, `int <lo>..<hi>`, or a declared `type`"),
+                Some(ln),
+                fn_opt,
+            ));
+        };
+        match td {
+            TypeDef::Bool => PoolFieldKind::Bool,
+            TypeDef::Enum(vs) => PoolFieldKind::Enum(vs.clone()),
+            TypeDef::Int(lo, hi) => PoolFieldKind::Int(*lo, *hi),
+            TypeDef::KeyDomain(ks) if ks.iter().all(|k| matches!(k, MapKey::Label(_))) => {
+                let evals: Vec<String> = ks.iter().map(MapKey::display).collect();
+                let ev_limit = schema.limits.max_enum_values.min(MAX_DOMAIN_VALUES);
+                if evals.len() > ev_limit {
+                    return Err(DeclError::limit(format!("enum in {ctx} exceeds {ev_limit} values")));
+                }
+                PoolFieldKind::Enum(evals)
+            }
+            TypeDef::KeyDomain(_) | TypeDef::Struct(_) => {
+                return Err(spec_err(
+                    &format!("type {tpart:?} cannot be used as a scalar value type in {ctx}"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+        }
+    } else {
+        return Err(spec_err(
+            &format!("invalid field/value type {tpart:?} in {ctx}; use `bool`, `enum(...)`, or `int <lo>..<hi>`"),
+            Some(ln),
+            fn_opt,
+        ));
+    };
+
+    let def_val = match (&kind, def_part) {
+        (_, None) => PoolFieldDefault::None,
+        (PoolFieldKind::Bool, Some("true")) => PoolFieldDefault::Bool(true),
+        (PoolFieldKind::Bool, Some("false")) => PoolFieldDefault::Bool(false),
+        (PoolFieldKind::Bool, Some(other)) => {
+            return Err(spec_err(
+                &format!("bool {ctx} default must be 'true' or 'false', got {other:?}"),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        (PoolFieldKind::Enum(evals), Some(dv)) => {
+            if !evals.iter().any(|x| x == dv) {
+                return Err(spec_err(
+                    &format!("unknown enum default {dv:?} for {ctx}"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            PoolFieldDefault::Str(dv.to_string())
+        }
+        (PoolFieldKind::Int(lo, hi), Some(ds)) => {
+            let Ok(dv) = ds.parse::<i64>() else {
+                return Err(spec_err(
+                    &format!("int {ctx} default must be an integer, got {ds:?}"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            };
+            if dv < *lo || dv > *hi {
+                return Err(spec_err(
+                    &format!("default {dv} outside bounds {lo}..{hi} for {ctx}"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            PoolFieldDefault::Int(dv)
+        }
+    };
+    Ok((kind, def_val))
+}
+
+fn parse_record_fields(
+    body: &str,
+    types: &HashMap<String, TypeDef>,
+    schema: &DeclarativeSchema,
+    owner_kind: &str,
+    owner_name: &str,
+    max_fields: usize,
+    ln: usize,
+    fn_opt: Option<&str>,
+) -> Result<Vec<PoolFieldDef>, DeclError> {
+    let mut field_specs = Vec::new();
+    let mut cur_f = String::new();
+    let mut pdepth = 0usize;
+    for ch in body.chars() {
+        if ch == '(' {
+            pdepth += 1;
+            cur_f.push(ch);
+        } else if ch == ')' {
+            if pdepth == 0 {
+                return Err(spec_err(&format!("unmatched ')' in {owner_kind} {owner_name:?}"), Some(ln), fn_opt));
+            }
+            pdepth -= 1;
+            cur_f.push(ch);
+        } else if (ch == ',' || ch == ';' || ch == '\n') && pdepth == 0 {
+            let s = cur_f.trim();
+            if !s.is_empty() {
+                field_specs.push(s.to_string());
+            }
+            cur_f.clear();
+        } else {
+            cur_f.push(ch);
+        }
+    }
+    if pdepth != 0 {
+        return Err(spec_err(&format!("unclosed '(' in {owner_kind} {owner_name:?}"), Some(ln), fn_opt));
+    }
+    let tail_s = cur_f.trim();
+    if !tail_s.is_empty() {
+        field_specs.push(tail_s.to_string());
+    }
+    if field_specs.is_empty() {
+        return Err(spec_err(
+            &format!("{owner_kind} {owner_name:?} must declare at least one field"),
+            Some(ln),
+            fn_opt,
+        ));
+    }
+    if field_specs.len() > max_fields {
+        return Err(DeclError::limit(format!(
+            "{owner_kind} {owner_name:?} has {} fields (> `max_pool_fields`={max_fields})",
+            field_specs.len()
+        )));
+    }
+    let mut fields = Vec::with_capacity(field_specs.len());
+    let mut seen_fn = HashSet::new();
+    for fspec in field_specs {
+        let Some((fleft, fright)) = fspec.split_once(':') else {
+            return Err(spec_err(
+                &format!("invalid field {fspec:?} in {owner_kind} {owner_name:?}; expected `<field>: <type>[=<default>]`"),
+                Some(ln),
+                fn_opt,
+            ));
+        };
+        let fname = fleft.trim();
+        if !is_ident(fname) {
+            return Err(spec_err(
+                &format!("invalid field name {fname:?} in {owner_kind} {owner_name:?}"),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        if fname.contains("__") {
+            return Err(spec_err(
+                &format!("field {fname:?} in {owner_kind} {owner_name:?} must not contain '__'"),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        if !seen_fn.insert(fname.to_string()) {
+            return Err(spec_err(
+                &format!("duplicate field {fname:?} in {owner_kind} {owner_name:?}"),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        let (tpart, def_part): (&str, Option<&str>) = if let Some((tl, dl)) = fright.split_once('=') {
+            (tl.trim(), Some(dl.trim()))
+        } else {
+            (fright.trim(), None)
+        };
+        let (kind, default) = parse_scalar_type_and_default(
+            tpart,
+            def_part,
+            types,
+            schema,
+            &format!("`{owner_name}.{fname}`"),
+            ln,
+            fn_opt,
+        )?;
+        fields.push(PoolFieldDef {
+            name: fname.to_string(),
+            kind,
+            default,
+        });
+    }
+    Ok(fields)
+}
+
+fn push_field_default_init(dname: String, def: &PoolFieldDefault, inits: &mut Vec<BoolExpr>) {
+    match def {
+        PoolFieldDefault::Bool(b) => {
+            inits.push(BoolExpr::BoolRef {
+                name: dname,
+                positive: *b,
+                is_next: false,
+            });
+        }
+        PoolFieldDefault::Str(s) => {
+            inits.push(BoolExpr::EnumEq {
+                var: dname,
+                value: s.clone(),
+                positive: true,
+                is_next: false,
+            });
+        }
+        PoolFieldDefault::Int(n) => {
+            inits.push(BoolExpr::IntCmp {
+                op: "==".to_string(),
+                lhs: IntExpr::Var { name: dname, is_next: false },
+                rhs: IntExpr::Const(*n),
+            });
+        }
+        PoolFieldDefault::None => {}
+    }
+}
+
+fn field_kind_to_var_decl_parts(kind: &PoolFieldKind) -> (VarKind, VarValues, VarValues) {
+    match kind {
+        PoolFieldKind::Bool => (VarKind::Var, VarValues::Empty, VarValues::Empty),
+        PoolFieldKind::Enum(evs) => (
+            VarKind::Enum,
+            VarValues::Strings(evs.clone()),
+            VarValues::Strings(evs.iter().map(|v| format!("ev_{v}")).collect()),
+        ),
+        PoolFieldKind::Int(lo, hi) => {
+            let iv: Vec<i64> = (*lo..=*hi).collect();
+            (VarKind::Int, VarValues::Ints(iv.clone()), VarValues::Ints(iv))
+        }
+    }
+}
+
 pub fn parse_declarative_spec(
     schema: &DeclarativeSchema,
     text: &str,
@@ -166,6 +646,11 @@ pub fn parse_declarative_spec(
     let mut queue_map: HashMap<String, usize> = HashMap::new();
     let mut bags: Vec<BagDef> = Vec::new();
     let mut bag_map: HashMap<String, usize> = HashMap::new();
+    let mut types: HashMap<String, TypeDef> = HashMap::new();
+    let mut maps: Vec<MapDef> = Vec::new();
+    let mut map_map: HashMap<String, usize> = HashMap::new();
+    let mut structs: Vec<StructDef> = Vec::new();
+    let mut struct_map: HashMap<String, usize> = HashMap::new();
 
     struct RawLine {
         ln: usize,
@@ -197,46 +682,32 @@ pub fn parse_declarative_spec(
     let mut macro_calls: Vec<RawMacroCall> = Vec::new();
     let mut fair_raw: Vec<(String, usize, Option<String>, String)> = Vec::new();
 
-    // Multi-line pool accumulator
-    let mut pool_acc: Option<(usize, Option<String>, String)> = None;
+    // Multi-line `{ ... }` block accumulator (pool / struct / map / type)
+    let mut block_acc: Option<(&'static str, usize, Option<String>, String)> = None;
 
     let parse_pool_block = |block_text: &str,
                             ln: usize,
                             fn_opt: Option<&str>,
+                            types: &HashMap<String, TypeDef>,
                             pools: &mut Vec<PoolDef>,
                             pool_map: &mut HashMap<String, usize>|
      -> Result<(), DeclError> {
-        let lb = block_text
-            .find('{')
-            .ok_or_else(|| spec_err("`pool` requires `{ <fields> }`", Some(ln), fn_opt))?;
-        let rb = block_text
-            .rfind('}')
-            .ok_or_else(|| spec_err("unclosed '{' in `pool`", Some(ln), fn_opt))?;
-        let hdr = block_text[..lb].trim();
-        let body = block_text[lb + 1..rb].trim();
-        let trail = block_text[rb + 1..].trim();
-        if !trail.is_empty() {
+        let (hdr, body) = split_last_brace_block(block_text, "pool", ln, fn_opt)?;
+        let Some((pname, key_spec_raw)) = hdr.split_once(char::is_whitespace) else {
             return Err(spec_err(
-                &format!("unexpected trailing text {trail:?} after `pool` '}}'"),
+                "invalid `pool` header; use `pool <name> <size> { <field>: <type>[=<def>], ... }`",
                 Some(ln),
                 fn_opt,
             ));
-        }
-        if body.contains('{') {
-            return Err(spec_err("nested '{' is not allowed inside `pool` body", Some(ln), fn_opt));
-        }
-        let hp: Vec<&str> = hdr.split_whitespace().collect();
-        if hp.len() != 2 || !is_ident(hp[0]) || !hp[1].bytes().all(|b| b.is_ascii_digit()) {
+        };
+        let key_spec = key_spec_raw.trim();
+        if !is_ident(pname) || key_spec.is_empty() {
             return Err(spec_err(
                 "invalid `pool` header; use `pool <name> <size> { <field>: <type>[=<def>], ... }`",
                 Some(ln),
                 fn_opt,
             ));
         }
-        let pname = hp[0];
-        let psize: usize = hp[1]
-            .parse()
-            .map_err(|_| spec_err("pool size overflow", Some(ln), fn_opt))?;
         if pname.contains("__") {
             return Err(spec_err(&format!("pool name {pname:?} must not contain '__'"), Some(ln), fn_opt));
         }
@@ -249,253 +720,518 @@ pub fn parse_declarative_spec(
                 schema.limits.max_pools
             )));
         }
-        if psize < 1 || psize > schema.limits.max_pool_size {
-            return Err(spec_err(
-                &format!(
-                    "pool {pname:?} size {psize} must be in 1..{}",
-                    schema.limits.max_pool_size
-                ),
-                Some(ln),
-                fn_opt,
-            ));
-        }
-
-        let mut field_specs = Vec::new();
-        let mut cur_f = String::new();
-        let mut pdepth = 0usize;
-        for ch in body.chars() {
-            if ch == '(' {
-                pdepth += 1;
-                cur_f.push(ch);
-            } else if ch == ')' {
-                if pdepth == 0 {
-                    return Err(spec_err(&format!("unmatched ')' in pool {pname:?}"), Some(ln), fn_opt));
+        let (keys, is_legacy_numeric): (Vec<MapKey>, bool) =
+            if key_spec.bytes().all(|b| b.is_ascii_digit()) {
+                let psize: usize = key_spec
+                    .parse()
+                    .map_err(|_| spec_err("pool size overflow", Some(ln), fn_opt))?;
+                if psize < 1 || psize > schema.limits.max_pool_size {
+                    return Err(spec_err(
+                        &format!(
+                            "pool {pname:?} size {psize} must be in 1..{}",
+                            schema.limits.max_pool_size
+                        ),
+                        Some(ln),
+                        fn_opt,
+                    ));
                 }
-                pdepth -= 1;
-                cur_f.push(ch);
-            } else if (ch == ',' || ch == ';' || ch == '\n') && pdepth == 0 {
-                let s = cur_f.trim();
-                if !s.is_empty() {
-                    field_specs.push(s.to_string());
+                ((0..psize as i64).map(MapKey::Int).collect(), true)
+            } else if schema.features.maps {
+                let ks = parse_key_domain(key_spec, types, &format!("pool {pname:?}"), ln, fn_opt)?;
+                if ks.len() > schema.limits.max_pool_size {
+                    return Err(spec_err(
+                        &format!(
+                            "pool {pname:?} size {} must be in 1..{}",
+                            ks.len(),
+                            schema.limits.max_pool_size
+                        ),
+                        Some(ln),
+                        fn_opt,
+                    ));
                 }
-                cur_f.clear();
+                (ks, false)
             } else {
-                cur_f.push(ch);
-            }
-        }
-        if pdepth != 0 {
-            return Err(spec_err(&format!("unclosed '(' in pool {pname:?}"), Some(ln), fn_opt));
-        }
-        let tail_s = cur_f.trim();
-        if !tail_s.is_empty() {
-            field_specs.push(tail_s.to_string());
-        }
-        if field_specs.is_empty() {
-            return Err(spec_err(&format!("pool {pname:?} must declare at least one field"), Some(ln), fn_opt));
-        }
-        if field_specs.len() > schema.limits.max_pool_fields {
-            return Err(DeclError::limit(format!(
-                "pool {pname:?} has {} fields (> `max_pool_fields`={})",
-                field_specs.len(),
-                schema.limits.max_pool_fields
-            )));
-        }
-
-        let mut pfields = Vec::new();
-        let mut seen_fn = HashSet::new();
-        for fspec in field_specs {
-            let Some((fleft, fright)) = fspec.split_once(':') else {
                 return Err(spec_err(
-                    &format!("invalid pool field {fspec:?} in pool {pname:?}; expected `<field>: <type>[=<default>]`"),
+                    "invalid `pool` header; use `pool <name> <size> { <field>: <type>[=<def>], ... }` (generalized key domains require `features.maps = true`)",
                     Some(ln),
                     fn_opt,
                 ));
             };
-            let fname = fleft.trim();
-            if !is_ident(fname) {
-                return Err(spec_err(
-                    &format!("invalid pool field name {fname:?} in pool {pname:?}"),
-                    Some(ln),
-                    fn_opt,
-                ));
-            }
-            if fname.contains("__") {
-                return Err(spec_err(
-                    &format!("pool field {fname:?} in pool {pname:?} must not contain '__'"),
-                    Some(ln),
-                    fn_opt,
-                ));
-            }
-            if !seen_fn.insert(fname.to_string()) {
-                return Err(spec_err(
-                    &format!("duplicate field {fname:?} in pool {pname:?}"),
-                    Some(ln),
-                    fn_opt,
-                ));
-            }
-            let (tpart, def_part): (&str, Option<&str>) = if let Some((tl, dl)) = fright.split_once('=') {
-                (tl.trim(), Some(dl.trim()))
-            } else {
-                (fright.trim(), None)
-            };
 
-            if tpart == "bool" {
-                let def_val = match def_part {
-                    None => PoolFieldDefault::None,
-                    Some("true") => PoolFieldDefault::Bool(true),
-                    Some("false") => PoolFieldDefault::Bool(false),
-                    Some(other) => {
-                        return Err(spec_err(
-                            &format!("bool field `{pname}.{fname}` default must be 'true' or 'false', got {other:?}"),
-                            Some(ln),
-                            fn_opt,
-                        ));
-                    }
-                };
-                pfields.push(PoolFieldDef {
-                    name: fname.to_string(),
-                    kind: PoolFieldKind::Bool,
-                    default: def_val,
-                });
-            } else if tpart.starts_with("enum(") && tpart.ends_with(')') {
-                let raw_vals = tpart[5..tpart.len() - 1].trim();
-                let mut evals = Vec::new();
-                for v in raw_vals.replace('|', " ").replace(',', " ").split_whitespace() {
-                    evals.push(v.to_string());
-                }
-                if evals.is_empty() {
-                    return Err(spec_err(
-                        &format!("enum field `{pname}.{fname}` needs >= 1 value"),
-                        Some(ln),
-                        fn_opt,
-                    ));
-                }
-                let ev_limit = schema.limits.max_enum_values.min(MAX_DOMAIN_VALUES);
-                if evals.len() > ev_limit {
-                    return Err(DeclError::limit(format!(
-                        "enum field `{pname}.{fname}` exceeds {ev_limit} values"
-                    )));
-                }
-                let mut seen_ev = HashSet::new();
-                for v in &evals {
-                    if !is_enum_val_ident(v) {
-                        return Err(spec_err(
-                            &format!("invalid enum value {v:?} in `{pname}.{fname}`"),
-                            Some(ln),
-                            fn_opt,
-                        ));
-                    }
-                    if v.contains("__") {
-                        return Err(spec_err(
-                            &format!("enum value {v:?} in `{pname}.{fname}` must not contain '__'"),
-                            Some(ln),
-                            fn_opt,
-                        ));
-                    }
-                    if RESERVED_BASE.contains(&v.as_str()) {
-                        return Err(spec_err(
-                            &format!("enum value {v:?} in `{pname}.{fname}` is reserved"),
-                            Some(ln),
-                            fn_opt,
-                        ));
-                    }
-                    if !seen_ev.insert(v.as_str()) {
-                        return Err(spec_err(
-                            &format!("duplicate enum value {v:?} in `{pname}.{fname}`"),
-                            Some(ln),
-                            fn_opt,
-                        ));
-                    }
-                }
-                let def_val = match def_part {
-                    None => PoolFieldDefault::None,
-                    Some(dv) => {
-                        if !evals.iter().any(|x| x == dv) {
-                            return Err(spec_err(
-                                &format!("unknown enum default {dv:?} for `{pname}.{fname}`"),
-                                Some(ln),
-                                fn_opt,
-                            ));
-                        }
-                        PoolFieldDefault::Str(dv.to_string())
-                    }
-                };
-                pfields.push(PoolFieldDef {
-                    name: fname.to_string(),
-                    kind: PoolFieldKind::Enum(evals),
-                    default: def_val,
-                });
-            } else if tpart.starts_with("int")
-                && tpart[3..].chars().next().map_or(false, char::is_whitespace)
-                && tpart.contains("..")
-            {
-                let rng = tpart[3..].trim();
-                let Some((lo_s, hi_s)) = rng.split_once("..") else {
-                    return Err(spec_err(
-                        &format!("invalid int range in pool field `{pname}.{fname}`"),
-                        Some(ln),
-                        fn_opt,
-                    ));
-                };
-                let (Ok(lo), Ok(hi)) = (lo_s.trim().parse::<i64>(), hi_s.trim().parse::<i64>()) else {
-                    return Err(spec_err(
-                        &format!("invalid int range in pool field `{pname}.{fname}`"),
-                        Some(ln),
-                        fn_opt,
-                    ));
-                };
-                if lo > hi {
-                    return Err(spec_err(
-                        &format!("pool field `{pname}.{fname}` has lo > hi ({lo}..{hi})"),
-                        Some(ln),
-                        fn_opt,
-                    ));
-                }
-                let max_iw = schema.limits.max_int_width.min(MAX_DOMAIN_VALUES) as i128;
-                if (hi as i128 - lo as i128 + 1) > max_iw {
-                    return Err(DeclError::limit(format!(
-                        "pool field `{pname}.{fname}` width exceeds max_int_width ({max_iw})"
-                    )));
-                }
-                let def_val = match def_part {
-                    None => PoolFieldDefault::None,
-                    Some(ds) => {
-                        let Ok(dv) = ds.parse::<i64>() else {
-                            return Err(spec_err(
-                                &format!("int field `{pname}.{fname}` default must be an integer, got {ds:?}"),
-                                Some(ln),
-                                fn_opt,
-                            ));
-                        };
-                        if dv < lo || dv > hi {
-                            return Err(spec_err(
-                                &format!("default {dv} outside bounds {lo}..{hi} for `{pname}.{fname}`"),
-                                Some(ln),
-                                fn_opt,
-                            ));
-                        }
-                        PoolFieldDefault::Int(dv)
-                    }
-                };
-                pfields.push(PoolFieldDef {
-                    name: fname.to_string(),
-                    kind: PoolFieldKind::Int(lo, hi),
-                    default: def_val,
-                });
-            } else {
-                return Err(spec_err(
-                    &format!("invalid field type {tpart:?} in pool `{pname}.{fname}`; use `bool`, `enum(...)`, or `int <lo>..<hi>`"),
-                    Some(ln),
-                    fn_opt,
-                ));
-            }
-        }
+        let pfields = parse_record_fields(
+            body,
+            types,
+            schema,
+            "pool",
+            pname,
+            schema.limits.max_pool_fields,
+            ln,
+            fn_opt,
+        )?;
         let pidx = pools.len();
         pool_map.insert(pname.to_string(), pidx);
         pools.push(PoolDef {
             name: pname.to_string(),
-            size: psize,
+            size: keys.len(),
             fields: pfields,
+            keys,
+            decl_idx: pidx,
+            is_legacy_numeric,
+        });
+        Ok(())
+    };
+
+    let parse_type_decl = |raw: &str,
+                           ln: usize,
+                           fn_opt: Option<&str>,
+                           types: &mut HashMap<String, TypeDef>|
+     -> Result<(), DeclError> {
+        let Some((lhs, rhs)) = raw.split_once('=') else {
+            return Err(spec_err(
+                "`type` syntax: `type <Name> = <keys | bool | enum(...) | int lo..hi | struct { ... }>`",
+                Some(ln),
+                fn_opt,
+            ));
+        };
+        let tname = lhs.trim();
+        let rhs = rhs.trim();
+        if !is_ident(tname) || tname.contains("__") {
+            return Err(spec_err(&format!("invalid type name {tname:?}"), Some(ln), fn_opt));
+        }
+        const RESERVED_TYPE_NAMES: &[&str] = &[
+            "bool", "int", "enum", "struct", "map", "set", "rel", "pool", "type",
+            "queue", "bag", "var", "flag", "flags", "counter", "record", "records",
+            "state", "states", "user", "role", "roles", "action", "transition",
+            "init", "forbid", "eventually", "always_eventually", "fair", "weak_fair",
+            "strong_fair", "assume", "deny", "mode", "steps", "trans",
+            "forall", "exists", "count", "in", "none", "actor", "has_role",
+        ];
+        if RESERVED_BASE.contains(&tname)
+            || RESERVED_TYPE_NAMES.contains(&tname)
+            || schema.surface_to_canonical.contains_key(tname)
+        {
+            return Err(spec_err(&format!("type name {tname:?} is reserved"), Some(ln), fn_opt));
+        }
+        if types.contains_key(tname) {
+            return Err(spec_err(&format!("duplicate type {tname:?}"), Some(ln), fn_opt));
+        }
+        if types.len() >= schema.limits.max_types {
+            return Err(DeclError::limit(format!(
+                "type count exceeds `max_types`={}",
+                schema.limits.max_types
+            )));
+        }
+        let td = if let Some(rest_st) = rhs.strip_prefix("struct").filter(|r| {
+            r.trim_start().starts_with('{')
+        }) {
+            let (_, body) = split_last_brace_block(rest_st.trim(), "type struct", ln, fn_opt)?;
+            let fields = parse_record_fields(
+                body,
+                types,
+                schema,
+                "struct type",
+                tname,
+                schema.limits.max_pool_fields,
+                ln,
+                fn_opt,
+            )?;
+            TypeDef::Struct(fields)
+        } else if rhs.starts_with('{') && rhs.ends_with('}') && rhs.contains(':') {
+            let (_, body) = split_last_brace_block(rhs, "type struct", ln, fn_opt)?;
+            let fields = parse_record_fields(
+                body,
+                types,
+                schema,
+                "struct type",
+                tname,
+                schema.limits.max_pool_fields,
+                ln,
+                fn_opt,
+            )?;
+            TypeDef::Struct(fields)
+        } else if rhs == "bool" {
+            TypeDef::Bool
+        } else if (rhs.starts_with("enum(") && rhs.ends_with(')'))
+            || (rhs.starts_with("int")
+                && rhs[3..].chars().next().map_or(false, char::is_whitespace)
+                && rhs.contains(".."))
+        {
+            let (kind, _) =
+                parse_scalar_type_and_default(rhs, None, types, schema, &format!("type {tname:?}"), ln, fn_opt)?;
+            match kind {
+                PoolFieldKind::Bool => TypeDef::Bool,
+                PoolFieldKind::Enum(vs) => TypeDef::Enum(vs),
+                PoolFieldKind::Int(lo, hi) => TypeDef::Int(lo, hi),
+            }
+        } else if is_ident(rhs) {
+            if rhs == tname {
+                return Err(spec_err(
+                    &format!("type {tname:?} cannot reference itself"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            if let Some(existing) = types.get(rhs) {
+                existing.clone()
+            } else {
+                return Err(spec_err(
+                    &format!(
+                        "unknown type {rhs:?} in `type {tname} = {rhs}` (for a 1-element key domain, wrap in `{{{rhs}}}`)"
+                    ),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+        } else {
+            let ks = parse_key_domain(rhs, types, &format!("type {tname:?}"), ln, fn_opt)?;
+            TypeDef::KeyDomain(ks)
+        };
+        types.insert(tname.to_string(), td);
+        Ok(())
+    };
+
+    let parse_struct_decl = |raw: &str,
+                             ln: usize,
+                             fn_opt: Option<&str>,
+                             types: &HashMap<String, TypeDef>,
+                             structs: &mut Vec<StructDef>,
+                             struct_map: &mut HashMap<String, usize>|
+     -> Result<(), DeclError> {
+        let (sname, fields) = if raw.contains('{') {
+            let (hdr, body) = split_last_brace_block(raw, "struct", ln, fn_opt)?;
+            let sname = hdr.trim();
+            if !is_ident(sname) || sname.contains("__") {
+                return Err(spec_err(&format!("invalid struct name {sname:?}"), Some(ln), fn_opt));
+            }
+            let fields = parse_record_fields(
+                body,
+                types,
+                schema,
+                "struct",
+                sname,
+                schema.limits.max_pool_fields,
+                ln,
+                fn_opt,
+            )?;
+            (sname.to_string(), fields)
+        } else if let Some((lhs, rhs)) = raw.split_once(':') {
+            let sname = lhs.trim();
+            let tname = rhs.trim();
+            if !is_ident(sname) || sname.contains("__") {
+                return Err(spec_err(&format!("invalid struct name {sname:?}"), Some(ln), fn_opt));
+            }
+            let Some(TypeDef::Struct(fields)) = types.get(tname) else {
+                return Err(spec_err(
+                    &format!("struct {sname:?}: unknown struct type {tname:?}"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            };
+            (sname.to_string(), fields.clone())
+        } else {
+            return Err(spec_err(
+                "`struct` syntax: `struct <name> { <field>: <type>[=<default>], ... }` or `struct <name> : <StructType>`",
+                Some(ln),
+                fn_opt,
+            ));
+        };
+        if struct_map.contains_key(&sname) {
+            return Err(spec_err(&format!("duplicate struct {sname:?}"), Some(ln), fn_opt));
+        }
+        if structs.len() >= schema.limits.max_structs {
+            return Err(DeclError::limit(format!(
+                "struct count exceeds `max_structs`={}",
+                schema.limits.max_structs
+            )));
+        }
+        let sidx = structs.len();
+        struct_map.insert(sname.clone(), sidx);
+        structs.push(StructDef {
+            name: sname,
+            decl_idx: sidx,
+            fields,
+        });
+        Ok(())
+    };
+
+    let parse_map_decl = |raw: &str,
+                          ln: usize,
+                          fn_opt: Option<&str>,
+                          types: &HashMap<String, TypeDef>,
+                          maps: &mut Vec<MapDef>,
+                          map_map: &mut HashMap<String, usize>|
+     -> Result<(), DeclError> {
+        let Some((lhs_name, after_colon)) = raw.split_once(':') else {
+            return Err(spec_err(
+                "`map` syntax: `map <name> : <key_domain>[, ...] -> <val_type | { fields }>[ = <default>]`",
+                Some(ln),
+                fn_opt,
+            ));
+        };
+        let mname = lhs_name.trim();
+        if !is_ident(mname) || mname.contains("__") {
+            return Err(spec_err(&format!("invalid map name {mname:?}"), Some(ln), fn_opt));
+        }
+        if map_map.contains_key(mname) {
+            return Err(spec_err(&format!("duplicate map/set/rel {mname:?}"), Some(ln), fn_opt));
+        }
+        if maps.len() >= schema.limits.max_maps {
+            return Err(DeclError::limit(format!(
+                "map/set/rel count exceeds `max_maps`={}",
+                schema.limits.max_maps
+            )));
+        }
+        let Some((keys_raw, val_raw)) = split_top_level_arrow(after_colon) else {
+            return Err(spec_err(
+                "`map` syntax: `map <name> : <key_domain>[, ...] -> <val_type | { fields }>[ = <default>]`",
+                Some(ln),
+                fn_opt,
+            ));
+        };
+        let key_parts = split_top_level_commas(&keys_raw).map_err(|e| spec_err(&e.message, Some(ln), fn_opt))?;
+        if key_parts.is_empty() {
+            return Err(spec_err(&format!("map {mname:?} requires at least one key domain"), Some(ln), fn_opt));
+        }
+        let mut key_domains = Vec::with_capacity(key_parts.len());
+        for (ki, kp) in key_parts.iter().enumerate() {
+            key_domains.push(parse_key_domain(
+                kp,
+                types,
+                &format!("map {mname:?} key {}", ki + 1),
+                ln,
+                fn_opt,
+            )?);
+        }
+        let val_trim = val_raw.trim();
+        let value = if val_trim.contains('{') {
+            let (vhdr, vbody) = split_last_brace_block(val_trim, "map record value", ln, fn_opt)?;
+            if !vhdr.is_empty() && vhdr != "struct" {
+                return Err(spec_err(
+                    &format!("unexpected header {vhdr:?} before record body in map {mname:?}"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            let fields = parse_record_fields(
+                vbody,
+                types,
+                schema,
+                "map",
+                mname,
+                schema.limits.max_pool_fields,
+                ln,
+                fn_opt,
+            )?;
+            MapValueKind::Record(fields)
+        } else if is_ident(val_trim) && matches!(types.get(val_trim), Some(TypeDef::Struct(_))) {
+            let Some(TypeDef::Struct(fields)) = types.get(val_trim) else { unreachable!() };
+            MapValueKind::Record(fields.clone())
+        } else {
+            let (tpart, def_part): (&str, Option<&str>) = if let Some((tl, dl)) = val_trim.split_once('=') {
+                (tl.trim(), Some(dl.trim()))
+            } else {
+                (val_trim, None)
+            };
+            let (kind, default) = parse_scalar_type_and_default(
+                tpart,
+                def_part,
+                types,
+                schema,
+                &format!("map {mname:?}"),
+                ln,
+                fn_opt,
+            )?;
+            MapValueKind::Scalar(kind, default)
+        };
+        let midx = maps.len();
+        map_map.insert(mname.to_string(), midx);
+        maps.push(MapDef {
+            name: mname.to_string(),
+            decl_idx: midx,
+            key_domains,
+            value,
+            is_set: false,
+            is_rel: false,
+            set_init: None,
+        });
+        Ok(())
+    };
+
+    let parse_rel_decl = |raw: &str,
+                          ln: usize,
+                          fn_opt: Option<&str>,
+                          types: &HashMap<String, TypeDef>,
+                          maps: &mut Vec<MapDef>,
+                          map_map: &mut HashMap<String, usize>|
+     -> Result<(), DeclError> {
+        let Some((lhs_name, after_colon)) = raw.split_once(':') else {
+            return Err(spec_err(
+                "`rel` syntax: `rel <name> : <key_domain>, <key_domain>[, ...][ = true|false]`",
+                Some(ln),
+                fn_opt,
+            ));
+        };
+        let rname = lhs_name.trim();
+        if !is_ident(rname) || rname.contains("__") {
+            return Err(spec_err(&format!("invalid rel name {rname:?}"), Some(ln), fn_opt));
+        }
+        if map_map.contains_key(rname) {
+            return Err(spec_err(&format!("duplicate map/set/rel {rname:?}"), Some(ln), fn_opt));
+        }
+        if maps.len() >= schema.limits.max_maps {
+            return Err(DeclError::limit(format!(
+                "map/set/rel count exceeds `max_maps`={}",
+                schema.limits.max_maps
+            )));
+        }
+        let (keys_raw, def_part): (&str, Option<&str>) = if let Some((kl, dl)) = after_colon.split_once('=') {
+            (kl.trim(), Some(dl.trim()))
+        } else {
+            (after_colon.trim(), None)
+        };
+        let key_parts = split_top_level_commas(keys_raw).map_err(|e| spec_err(&e.message, Some(ln), fn_opt))?;
+        if key_parts.is_empty() {
+            return Err(spec_err(&format!("rel {rname:?} requires at least one key domain"), Some(ln), fn_opt));
+        }
+        let mut key_domains = Vec::with_capacity(key_parts.len());
+        for (ki, kp) in key_parts.iter().enumerate() {
+            key_domains.push(parse_key_domain(
+                kp,
+                types,
+                &format!("rel {rname:?} key {}", ki + 1),
+                ln,
+                fn_opt,
+            )?);
+        }
+        let def_val = match def_part {
+            None => PoolFieldDefault::None,
+            Some("true") => PoolFieldDefault::Bool(true),
+            Some("false") => PoolFieldDefault::Bool(false),
+            Some(other) => {
+                return Err(spec_err(
+                    &format!("rel {rname:?} default must be 'true' or 'false', got {other:?}"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+        };
+        let midx = maps.len();
+        map_map.insert(rname.to_string(), midx);
+        maps.push(MapDef {
+            name: rname.to_string(),
+            decl_idx: midx,
+            key_domains,
+            value: MapValueKind::Scalar(PoolFieldKind::Bool, def_val),
+            is_set: false,
+            is_rel: true,
+            set_init: None,
+        });
+        Ok(())
+    };
+
+    let parse_set_decl = |raw: &str,
+                          ln: usize,
+                          fn_opt: Option<&str>,
+                          types: &HashMap<String, TypeDef>,
+                          maps: &mut Vec<MapDef>,
+                          map_map: &mut HashMap<String, usize>|
+     -> Result<(), DeclError> {
+        // Supports:
+        //   `set <name> of (<k1>, <k2>, ...)[ = {<k>...}]`
+        //   `set <name> of <lo>..<hi>[ = {<k>...}]`
+        //   `set <name> of <Type>[ = {<k>...}]`
+        //   `set <name> : <key_domain>[ = {<k>...} | true | false]`
+        let (sname, domain_and_def): (&str, &str) = if let Some((l, r)) = raw.split_once(':') {
+            (l.trim(), r.trim())
+        } else {
+            let mut it = raw.split_whitespace();
+            let Some(sn) = it.next() else {
+                return Err(spec_err(
+                    "`set` syntax: `set <name> of (<item1>, ...)` or `set <name> : <key_domain>`",
+                    Some(ln),
+                    fn_opt,
+                ));
+            };
+            let Some(kw) = it.next() else {
+                return Err(spec_err(
+                    "`set` syntax: `set <name> of (<item1>, ...)` or `set <name> : <key_domain>`",
+                    Some(ln),
+                    fn_opt,
+                ));
+            };
+            if kw != "of" {
+                return Err(spec_err(
+                    "`set` syntax: `set <name> of (<item1>, ...)` or `set <name> : <key_domain>`",
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+            let after_sn = raw[sn.len()..].trim_start();
+            let after_of = after_sn["of".len()..].trim();
+            (sn, after_of)
+        };
+        if !is_ident(sname) || sname.contains("__") {
+            return Err(spec_err(&format!("invalid set name {sname:?}"), Some(ln), fn_opt));
+        }
+        if map_map.contains_key(sname) {
+            return Err(spec_err(&format!("duplicate map/set/rel {sname:?}"), Some(ln), fn_opt));
+        }
+        if maps.len() >= schema.limits.max_maps {
+            return Err(DeclError::limit(format!(
+                "map/set/rel count exceeds `max_maps`={}",
+                schema.limits.max_maps
+            )));
+        }
+        let (dom_raw, init_raw_opt): (&str, Option<&str>) =
+            if let Some((dl, ir)) = domain_and_def.split_once('=') {
+                (dl.trim(), Some(ir.trim()))
+            } else {
+                (domain_and_def.trim(), None)
+            };
+        let keys = parse_key_domain(dom_raw, types, &format!("set {sname:?}"), ln, fn_opt)?;
+        let (def_val, set_init) = match init_raw_opt {
+            None => (PoolFieldDefault::Bool(false), None),
+            Some("false") => (PoolFieldDefault::Bool(false), None),
+            Some("true") => (PoolFieldDefault::Bool(true), None),
+            Some(ir) if ir.starts_with('{') && ir.ends_with('}') => {
+                let inner = ir[1..ir.len() - 1].trim();
+                let mut chosen = Vec::new();
+                if !inner.is_empty() {
+                    let empty_bv = HashMap::new();
+                    for piece in inner.split(',') {
+                        let k = resolve_key_token_str(piece, &empty_bv, Some(ln), fn_opt)?;
+                        if !keys.contains(&k) {
+                            return Err(spec_err(
+                                &format!("initial element {} is outside domain of set {sname:?}", k.display()),
+                                Some(ln),
+                                fn_opt,
+                            ));
+                        }
+                        if !chosen.contains(&k) {
+                            chosen.push(k);
+                        }
+                    }
+                }
+                (PoolFieldDefault::None, Some(chosen))
+            }
+            Some(other) => {
+                return Err(spec_err(
+                    &format!("set {sname:?} initial value must be `{{...}}`, `true`, or `false`, got {other:?}"),
+                    Some(ln),
+                    fn_opt,
+                ));
+            }
+        };
+        let midx = maps.len();
+        map_map.insert(sname.to_string(), midx);
+        maps.push(MapDef {
+            name: sname.to_string(),
+            decl_idx: midx,
+            key_domains: vec![keys],
+            value: MapValueKind::Scalar(PoolFieldKind::Bool, def_val),
+            is_set: true,
+            is_rel: false,
+            set_init,
         });
         Ok(())
     };
@@ -505,19 +1241,25 @@ pub fn parse_declarative_spec(
         let fn_opt = sl.file.as_deref();
         let stripped = strip_line_comment(&sl.text).trim();
 
-        if let Some((p_ln, ref p_fn, ref mut p_buf)) = pool_acc {
-            if stripped.contains('{') {
-                return Err(spec_err("nested '{' is not allowed inside `pool` body", Some(ln), fn_opt));
-            }
+        if let Some((bkind, b_ln, ref b_fn, ref mut b_buf)) = block_acc {
             if !stripped.is_empty() {
-                p_buf.push('\n');
-                p_buf.push_str(stripped);
+                b_buf.push('\n');
+                b_buf.push_str(stripped);
             }
-            if stripped.contains('}') {
-                let taken = std::mem::take(p_buf);
-                let saved_fn = p_fn.clone();
-                pool_acc = None;
-                parse_pool_block(&taken, p_ln, saved_fn.as_deref(), &mut pools, &mut pool_map)?;
+            let bal = brace_balance(b_buf).map_err(|msg| {
+                spec_err(&format!("{msg} inside `{bkind}` body"), Some(ln), fn_opt)
+            })?;
+            if bal == 0 {
+                let taken = std::mem::take(b_buf);
+                let saved_fn = b_fn.clone();
+                block_acc = None;
+                match bkind {
+                    "pool" => parse_pool_block(&taken, b_ln, saved_fn.as_deref(), &types, &mut pools, &mut pool_map)?,
+                    "type" => parse_type_decl(&taken, b_ln, saved_fn.as_deref(), &mut types)?,
+                    "struct" => parse_struct_decl(&taken, b_ln, saved_fn.as_deref(), &types, &mut structs, &mut struct_map)?,
+                    "map" => parse_map_decl(&taken, b_ln, saved_fn.as_deref(), &types, &mut maps, &mut map_map)?,
+                    _ => unreachable!(),
+                }
             }
             continue;
         }
@@ -846,13 +1588,52 @@ pub fn parse_declarative_spec(
                 enums.push((ename.to_string(), evals));
             }
             "pool" => {
-                if rest.contains('{') && rest.contains('}') {
-                    parse_pool_block(rest, ln, fn_opt, &mut pools, &mut pool_map)?;
-                } else if rest.contains('{') {
-                    pool_acc = Some((ln, sl.file.clone(), rest.to_string()));
+                let bal = brace_balance(rest).map_err(|msg| {
+                    spec_err(&format!("{msg} inside `pool` body"), Some(ln), fn_opt)
+                })?;
+                if rest.contains('{') && bal == 0 {
+                    parse_pool_block(rest, ln, fn_opt, &types, &mut pools, &mut pool_map)?;
+                } else if bal > 0 {
+                    block_acc = Some(("pool", ln, sl.file.clone(), rest.to_string()));
                 } else {
                     return Err(spec_err("`pool` requires `{ <fields> }`", Some(ln), fn_opt));
                 }
+            }
+            "type" => {
+                let bal = brace_balance(rest).map_err(|msg| {
+                    spec_err(&format!("{msg} inside `type` body"), Some(ln), fn_opt)
+                })?;
+                if bal > 0 {
+                    block_acc = Some(("type", ln, sl.file.clone(), rest.to_string()));
+                } else {
+                    parse_type_decl(rest, ln, fn_opt, &mut types)?;
+                }
+            }
+            "struct" => {
+                let bal = brace_balance(rest).map_err(|msg| {
+                    spec_err(&format!("{msg} inside `struct` body"), Some(ln), fn_opt)
+                })?;
+                if bal > 0 {
+                    block_acc = Some(("struct", ln, sl.file.clone(), rest.to_string()));
+                } else {
+                    parse_struct_decl(rest, ln, fn_opt, &types, &mut structs, &mut struct_map)?;
+                }
+            }
+            "map" => {
+                let bal = brace_balance(rest).map_err(|msg| {
+                    spec_err(&format!("{msg} inside `map` body"), Some(ln), fn_opt)
+                })?;
+                if bal > 0 {
+                    block_acc = Some(("map", ln, sl.file.clone(), rest.to_string()));
+                } else {
+                    parse_map_decl(rest, ln, fn_opt, &types, &mut maps, &mut map_map)?;
+                }
+            }
+            "rel" => {
+                parse_rel_decl(rest, ln, fn_opt, &types, &mut maps, &mut map_map)?;
+            }
+            "set" => {
+                parse_set_decl(rest, ln, fn_opt, &types, &mut maps, &mut map_map)?;
             }
             "queue" => {
                 let parts: Vec<&str> = rest.split_whitespace().collect();
@@ -1078,8 +1859,8 @@ pub fn parse_declarative_spec(
         }
     }
 
-    if let Some((p_ln, p_fn, _)) = pool_acc {
-        return Err(spec_err("unclosed '{' in `pool`", Some(p_ln), p_fn.as_deref()));
+    if let Some((bkind, b_ln, b_fn, _)) = block_acc {
+        return Err(spec_err(&format!("unclosed '{{' in `{bkind}`"), Some(b_ln), b_fn.as_deref()));
     }
 
     let final_mode = mode.unwrap_or_else(|| schema.default_mode.clone());
@@ -1187,6 +1968,27 @@ pub fn parse_declarative_spec(
             schema.limits.max_enums
         )));
     }
+    let mut total_map_struct_cells: usize = 0;
+    for m in &maps {
+        let mut prod: usize = 1;
+        for dom in &m.key_domains {
+            prod = prod.saturating_mul(dom.len());
+        }
+        let mult = match &m.value {
+            MapValueKind::Scalar(_, _) => 1,
+            MapValueKind::Record(fields) => fields.len(),
+        };
+        total_map_struct_cells = total_map_struct_cells.saturating_add(prod.saturating_mul(mult));
+    }
+    for st in &structs {
+        total_map_struct_cells = total_map_struct_cells.saturating_add(st.fields.len());
+    }
+    if total_map_struct_cells > schema.limits.max_map_cells {
+        return Err(DeclError::limit(format!(
+            "{total_map_struct_cells} expanded map/set/struct cells exceeds `max_map_cells`={}",
+            schema.limits.max_map_cells
+        )));
+    }
 
     // Identifier disjointness
     let mut reserved_vars: HashSet<String> = RESERVED_BASE.iter().map(|s| (*s).to_string()).collect();
@@ -1195,7 +1997,7 @@ pub fn parse_declarative_spec(
             reserved_vars.insert(s.to_string());
         }
     }
-    if schema.features.pools {
+    if schema.features.pools || schema.features.maps {
         for s in ["forall", "exists", "count", "in"] {
             reserved_vars.insert(s.to_string());
         }
@@ -1219,6 +2021,11 @@ pub fn parse_declarative_spec(
         }
         if schema.features.bags {
             for k in BAG_CLAUSE_KEYWORDS {
+                reserved_vars.insert((*k).to_string());
+            }
+        }
+        if schema.features.maps {
+            for k in MAP_CLAUSE_KEYWORDS {
                 reserved_vars.insert((*k).to_string());
             }
         }
@@ -1309,6 +2116,57 @@ pub fn parse_declarative_spec(
             return Err(spec_err(&format!("duplicate variable/container name {:?}", b.name), None, opts.source_name));
         }
     }
+    for m in &maps {
+        if reserved_vars.contains(&m.name) {
+            return Err(spec_err(&format!("map/set/rel name {:?} is reserved", m.name), None, opts.source_name));
+        }
+        if schema.expr_macros.contains_key(&m.name) {
+            return Err(spec_err(
+                &format!("identifier {:?} collides with expression macro `{}`", m.name, m.name),
+                None,
+                opts.source_name,
+            ));
+        }
+        if !all_names.insert(m.name.clone()) {
+            return Err(spec_err(&format!("duplicate variable/container name {:?}", m.name), None, opts.source_name));
+        }
+    }
+    for st in &structs {
+        if reserved_vars.contains(&st.name) {
+            return Err(spec_err(&format!("struct name {:?} is reserved", st.name), None, opts.source_name));
+        }
+        if schema.expr_macros.contains_key(&st.name) {
+            return Err(spec_err(
+                &format!("identifier {:?} collides with expression macro `{}`", st.name, st.name),
+                None,
+                opts.source_name,
+            ));
+        }
+        if !all_names.insert(st.name.clone()) {
+            return Err(spec_err(&format!("duplicate variable/container name {:?}", st.name), None, opts.source_name));
+        }
+    }
+    let mut type_names: Vec<&String> = types.keys().collect();
+    type_names.sort();
+    for tname in type_names {
+        if reserved_vars.contains(tname) {
+            return Err(spec_err(&format!("type name {tname:?} is reserved"), None, opts.source_name));
+        }
+        if schema.expr_macros.contains_key(tname) {
+            return Err(spec_err(
+                &format!("identifier {tname:?} collides with expression macro `{tname}`"),
+                None,
+                opts.source_name,
+            ));
+        }
+        if !all_names.insert(tname.clone()) {
+            return Err(spec_err(
+                &format!("type name {tname:?} collides with declared variable/container name"),
+                None,
+                opts.source_name,
+            ));
+        }
+    }
     for (uname, _) in &users {
         if all_names.contains(uname) {
             return Err(spec_err(&format!("user {uname:?} collides with variable name"), None, opts.source_name));
@@ -1354,6 +2212,7 @@ pub fn parse_declarative_spec(
                 xry_values: VarValues::Strings(xvals),
                 is_internal: false,
                 is_container_internal: false,
+                display_name: None,
             },
             &mut decls,
             &mut decl_idx_by_domain,
@@ -1369,6 +2228,7 @@ pub fn parse_declarative_spec(
                 xry_values: VarValues::Empty,
                 is_internal: false,
                 is_container_internal: false,
+                display_name: None,
             },
             &mut decls,
             &mut decl_idx_by_domain,
@@ -1384,6 +2244,7 @@ pub fn parse_declarative_spec(
                 xry_values: VarValues::Empty,
                 is_internal: false,
                 is_container_internal: false,
+                display_name: None,
             },
             &mut decls,
             &mut decl_idx_by_domain,
@@ -1400,6 +2261,7 @@ pub fn parse_declarative_spec(
                 xry_values: VarValues::Ints(vals),
                 is_internal: false,
                 is_container_internal: false,
+                display_name: None,
             },
             &mut decls,
             &mut decl_idx_by_domain,
@@ -1416,6 +2278,7 @@ pub fn parse_declarative_spec(
                 xry_values: VarValues::Ints(vals),
                 is_internal: false,
                 is_container_internal: false,
+                display_name: None,
             },
             &mut decls,
             &mut decl_idx_by_domain,
@@ -1432,6 +2295,7 @@ pub fn parse_declarative_spec(
                 xry_values: VarValues::Strings(xvals),
                 is_internal: false,
                 is_container_internal: false,
+                display_name: None,
             },
             &mut decls,
             &mut decl_idx_by_domain,
@@ -1452,31 +2316,21 @@ pub fn parse_declarative_spec(
                 xry_values: VarValues::Strings(xvals),
                 is_internal: false,
                 is_container_internal: false,
+                display_name: None,
             },
             &mut decls,
             &mut decl_idx_by_domain,
         );
     }
     for p in &pools {
-        for idx in 0..p.size {
-            for pf in &p.fields {
-                let dname = format!("{}__{idx}__{}", p.name, pf.name);
-                let xname = format!("pl_{}_{}__{idx}__{}", p.name.len(), p.name, pf.name);
+        for idx in 0..p.keys.len() {
+            for (fi, pf) in p.fields.iter().enumerate() {
+                let dname = p.cell_domain_name(idx, fi);
+                let xname = p.cell_xry_name(idx, fi);
                 if !all_xry.insert(xname.clone()) {
                     return Err(spec_err(&format!("internal pool variable collision: {xname:?}"), None, opts.source_name));
                 }
-                let (vk, vals, xvals) = match &pf.kind {
-                    PoolFieldKind::Bool => (VarKind::Var, VarValues::Empty, VarValues::Empty),
-                    PoolFieldKind::Enum(evs) => (
-                        VarKind::Enum,
-                        VarValues::Strings(evs.clone()),
-                        VarValues::Strings(evs.iter().map(|v| format!("ev_{v}")).collect()),
-                    ),
-                    PoolFieldKind::Int(lo, hi) => {
-                        let iv: Vec<i64> = (*lo..=*hi).collect();
-                        (VarKind::Int, VarValues::Ints(iv.clone()), VarValues::Ints(iv))
-                    }
-                };
+                let (vk, vals, xvals) = field_kind_to_var_decl_parts(&pf.kind);
                 add_decl(
                     VarDecl {
                         domain_name: dname,
@@ -1486,6 +2340,7 @@ pub fn parse_declarative_spec(
                         xry_values: xvals,
                         is_internal: true,
                         is_container_internal: false,
+                        display_name: p.cell_display_name(idx, fi),
                     },
                     &mut decls,
                     &mut decl_idx_by_domain,
@@ -1509,6 +2364,7 @@ pub fn parse_declarative_spec(
                 xry_values: VarValues::Ints(lvals),
                 is_internal: true,
                 is_container_internal: true,
+                display_name: None,
             },
             &mut decls,
             &mut decl_idx_by_domain,
@@ -1531,6 +2387,7 @@ pub fn parse_declarative_spec(
                     xry_values: VarValues::Strings(sxvals.clone()),
                     is_internal: true,
                     is_container_internal: true,
+                    display_name: None,
                 },
                 &mut decls,
                 &mut decl_idx_by_domain,
@@ -1553,6 +2410,7 @@ pub fn parse_declarative_spec(
                 xry_values: VarValues::Ints(bvals.clone()),
                 is_internal: true,
                 is_container_internal: true,
+                display_name: None,
             },
             &mut decls,
             &mut decl_idx_by_domain,
@@ -1572,6 +2430,83 @@ pub fn parse_declarative_spec(
                     xry_values: VarValues::Ints(bvals.clone()),
                     is_internal: true,
                     is_container_internal: true,
+                    display_name: None,
+                },
+                &mut decls,
+                &mut decl_idx_by_domain,
+            );
+        }
+    }
+    for m in &maps {
+        for kis in m.all_key_combos() {
+            match &m.value {
+                MapValueKind::Scalar(kind, _) => {
+                    let dname = m.cell_domain_name(&kis, None);
+                    let xname = m.cell_xry_name(&kis, None);
+                    if !all_xry.insert(xname.clone()) {
+                        return Err(spec_err(&format!("internal map variable collision: {xname:?}"), None, opts.source_name));
+                    }
+                    let (vk, vals, xvals) = field_kind_to_var_decl_parts(kind);
+                    add_decl(
+                        VarDecl {
+                            domain_name: dname,
+                            xry_name: xname,
+                            kind: vk,
+                            values: vals,
+                            xry_values: xvals,
+                            is_internal: true,
+                            is_container_internal: false,
+                            display_name: Some(m.cell_display_name(&kis, None)),
+                        },
+                        &mut decls,
+                        &mut decl_idx_by_domain,
+                    );
+                }
+                MapValueKind::Record(fields) => {
+                    for (fi, pf) in fields.iter().enumerate() {
+                        let dname = m.cell_domain_name(&kis, Some(fi));
+                        let xname = m.cell_xry_name(&kis, Some(fi));
+                        if !all_xry.insert(xname.clone()) {
+                            return Err(spec_err(&format!("internal map variable collision: {xname:?}"), None, opts.source_name));
+                        }
+                        let (vk, vals, xvals) = field_kind_to_var_decl_parts(&pf.kind);
+                        add_decl(
+                            VarDecl {
+                                domain_name: dname,
+                                xry_name: xname,
+                                kind: vk,
+                                values: vals,
+                                xry_values: xvals,
+                                is_internal: true,
+                                is_container_internal: false,
+                                display_name: Some(m.cell_display_name(&kis, Some(&pf.name))),
+                            },
+                            &mut decls,
+                            &mut decl_idx_by_domain,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    for st in &structs {
+        for (fi, pf) in st.fields.iter().enumerate() {
+            let dname = st.field_domain_name(fi);
+            let xname = st.field_xry_name(fi);
+            if !all_xry.insert(xname.clone()) {
+                return Err(spec_err(&format!("internal struct variable collision: {xname:?}"), None, opts.source_name));
+            }
+            let (vk, vals, xvals) = field_kind_to_var_decl_parts(&pf.kind);
+            add_decl(
+                VarDecl {
+                    domain_name: dname,
+                    xry_name: xname,
+                    kind: vk,
+                    values: vals,
+                    xry_values: xvals,
+                    is_internal: true,
+                    is_container_internal: false,
+                    display_name: Some(st.field_display_name(fi)),
                 },
                 &mut decls,
                 &mut decl_idx_by_domain,
@@ -1597,6 +2532,8 @@ pub fn parse_declarative_spec(
     let pools_by_name: HashMap<String, PoolDef> = pools.iter().map(|p| (p.name.clone(), p.clone())).collect();
     let queues_by_name: HashMap<String, QueueDef> = queues.iter().map(|q| (q.name.clone(), q.clone())).collect();
     let bags_by_name: HashMap<String, BagDef> = bags.iter().map(|b| (b.name.clone(), b.clone())).collect();
+    let maps_by_name: HashMap<String, MapDef> = maps.iter().map(|m| (m.name.clone(), m.clone())).collect();
+    let structs_by_name: HashMap<String, StructDef> = structs.iter().map(|s| (s.name.clone(), s.clone())).collect();
 
     let mut active_container_kws = HashSet::new();
     if schema.features.queues {
@@ -1606,6 +2543,11 @@ pub fn parse_declarative_spec(
     }
     if schema.features.bags {
         for k in BAG_CLAUSE_KEYWORDS {
+            active_container_kws.insert((*k).to_string());
+        }
+    }
+    if schema.features.maps {
+        for k in MAP_CLAUSE_KEYWORDS {
             active_container_kws.insert((*k).to_string());
         }
     }
@@ -1619,6 +2561,8 @@ pub fn parse_declarative_spec(
     for p in &pools { existing_syms_bt.insert(p.name.clone()); }
     for q in &queues { existing_syms_bt.insert(q.name.clone()); }
     for b in &bags { existing_syms_bt.insert(b.name.clone()); }
+    for m in &maps { existing_syms_bt.insert(m.name.clone()); }
+    for st in &structs { existing_syms_bt.insert(st.name.clone()); }
     for em in schema.expr_macros.keys() { existing_syms_bt.insert(em.clone()); }
     let existing_syms_hs: HashSet<String> = existing_syms_bt.iter().cloned().collect();
 
@@ -1632,10 +2576,13 @@ pub fn parse_declarative_spec(
         pools: &pools_by_name,
         queues: &queues_by_name,
         bags: &bags_by_name,
+        maps: &maps_by_name,
+        structs: &structs_by_name,
         expr_macros: &schema.expr_macros,
         pools_enabled: schema.features.pools,
         queues_enabled: schema.features.queues,
         bags_enabled: schema.features.bags,
+        maps_enabled: schema.features.maps,
         expr_macro_overrides: &opts.expr_macro_overrides,
     };
 
@@ -1651,7 +2598,7 @@ pub fn parse_declarative_spec(
         where_ctx: &str,
         allow_next: bool,
         allow_actor: bool,
-        bvs: &HashMap<String, (String, usize)>,
+        bvs: &HashMap<String, BoundVar>,
         fctr: &mut usize,
         parse_env: &ParseExprEnv<'_>,
         existing_syms_hs: &HashSet<String>,
@@ -1717,35 +2664,43 @@ pub fn parse_declarative_spec(
         });
     }
     for p in &pools {
-        for idx in 0..p.size {
-            for pf in &p.fields {
-                let dname = format!("{}__{idx}__{}", p.name, pf.name);
-                match &pf.default {
-                    PoolFieldDefault::Bool(b) => {
-                        inits.push(BoolExpr::BoolRef {
-                            name: dname,
-                            positive: *b,
-                            is_next: false,
-                        });
+        for idx in 0..p.keys.len() {
+            for (fi, pf) in p.fields.iter().enumerate() {
+                let dname = p.cell_domain_name(idx, fi);
+                push_field_default_init(dname, &pf.default, &mut inits);
+            }
+        }
+    }
+    for m in &maps {
+        if m.is_set {
+            if let Some(ref init_keys) = m.set_init {
+                for (ki, k) in m.key_domains[0].iter().enumerate() {
+                    let dname = m.cell_domain_name(&[ki], None);
+                    inits.push(BoolExpr::BoolRef {
+                        name: dname,
+                        positive: init_keys.contains(k),
+                        is_next: false,
+                    });
+                }
+                continue;
+            }
+        }
+        for kis in m.all_key_combos() {
+            match &m.value {
+                MapValueKind::Scalar(_, def) => {
+                    push_field_default_init(m.cell_domain_name(&kis, None), def, &mut inits);
+                }
+                MapValueKind::Record(fields) => {
+                    for (fi, pf) in fields.iter().enumerate() {
+                        push_field_default_init(m.cell_domain_name(&kis, Some(fi)), &pf.default, &mut inits);
                     }
-                    PoolFieldDefault::Str(s) => {
-                        inits.push(BoolExpr::EnumEq {
-                            var: dname,
-                            value: s.clone(),
-                            positive: true,
-                            is_next: false,
-                        });
-                    }
-                    PoolFieldDefault::Int(n) => {
-                        inits.push(BoolExpr::IntCmp {
-                            op: "==".to_string(),
-                            lhs: IntExpr::Var { name: dname, is_next: false },
-                            rhs: IntExpr::Const(*n),
-                        });
-                    }
-                    PoolFieldDefault::None => {}
                 }
             }
+        }
+    }
+    for st in &structs {
+        for (fi, pf) in st.fields.iter().enumerate() {
+            push_field_default_init(st.field_domain_name(fi), &pf.default, &mut inits);
         }
     }
     for q in &queues {
@@ -1840,7 +2795,14 @@ pub fn parse_declarative_spec(
     }
 
     // Helper: _parse_tr_params
-    let parse_tr_params = |hdr: &str, ln: usize, fn_opt: Option<&str>| -> Result<(String, Vec<(String, String)>), DeclError> {
+    #[derive(Clone)]
+    struct TrParamDef {
+        var_name: String,
+        source: BoundSource,
+        keys: Vec<MapKey>,
+        is_legacy_pool: bool,
+    }
+    let parse_tr_params = |hdr: &str, ln: usize, fn_opt: Option<&str>| -> Result<(String, Vec<TrParamDef>), DeclError> {
         let Some(lp) = hdr.find('(') else {
             let nm = hdr.trim();
             if !is_ident(nm) {
@@ -1858,9 +2820,9 @@ pub fn parse_declarative_spec(
         if !hdr.ends_with(')') {
             return Err(spec_err(&format!("invalid parameterized header {hdr:?}"), Some(ln), fn_opt));
         }
-        if !schema.features.pools {
+        if !schema.features.pools && !schema.features.maps {
             return Err(spec_err(
-                "parameterized transitions/actions require `pools` feature to be enabled",
+                "parameterized transitions/actions require `pools` or `maps` feature to be enabled",
                 Some(ln),
                 fn_opt,
             ));
@@ -1887,7 +2849,7 @@ pub fn parse_declarative_spec(
             let toks: Vec<&str> = p_str.split_whitespace().collect();
             if toks.len() != 3 || !is_ident(toks[0]) || toks[1] != "in" || !is_ident(toks[2]) {
                 return Err(spec_err(
-                    &format!("invalid parameter {p_str:?} in `{nm}(...)`; expected `<var> in <pool>`"),
+                    &format!("invalid parameter {p_str:?} in `{nm}(...)`; expected `<var> in <pool|map|set>`"),
                     Some(ln),
                     fn_opt,
                 ));
@@ -1899,22 +2861,42 @@ pub fn parse_declarative_spec(
             if !seen_pv.insert(vname.to_string()) {
                 return Err(spec_err(&format!("duplicate parameter {vname:?} in `{nm}`"), Some(ln), fn_opt));
             }
-            if !pools_by_name.contains_key(pname) {
+            let (source, keys, is_legacy_pool) = if let Some(pool) = pools_by_name.get(pname) {
+                (BoundSource::Pool(pool.name.clone()), pool.keys.clone(), pool.is_legacy_numeric)
+            } else if let Some(m) = maps_by_name.get(pname) {
+                if m.arity() != 1 {
+                    return Err(spec_err(
+                        &format!(
+                            "parameterized `{nm}`: cannot bind parameter over multi-key map/rel {pname:?} (arity {}); bind each single-key domain separately",
+                            m.arity()
+                        ),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                (BoundSource::Map(m.name.clone()), m.key_domains[0].clone(), false)
+            } else {
+                let cands = pools_by_name
+                    .keys()
+                    .chain(maps_by_name.keys())
+                    .map(String::as_str);
                 return Err(spec_err(
                     &format!(
-                        "parameterized `{nm}`: unknown pool {pname:?}{}",
-                        did_you_mean(pname, pools_by_name.keys().map(String::as_str))
+                        "parameterized `{nm}`: unknown pool/map/set {pname:?}{}",
+                        did_you_mean(pname, cands)
                     ),
                     Some(ln),
                     fn_opt,
                 ));
-            }
+            };
             if reserved_vars.contains(vname)
                 || matches!(vname, "in" | "forall" | "exists" | "count" | "actor" | "none" | "has_role" | "state")
                 || decl_idx_by_domain.contains_key(vname)
                 || pools_by_name.contains_key(vname)
                 || queues_by_name.contains_key(vname)
                 || bags_by_name.contains_key(vname)
+                || maps_by_name.contains_key(vname)
+                || structs_by_name.contains_key(vname)
                 || schema.expr_macros.contains_key(vname)
                 || state_set.contains(vname)
                 || role_set.contains(vname)
@@ -1927,7 +2909,12 @@ pub fn parse_declarative_spec(
                     fn_opt,
                 ));
             }
-            pdefs.push((vname.to_string(), pname.to_string()));
+            pdefs.push(TrParamDef {
+                var_name: vname.to_string(),
+                source,
+                keys,
+                is_legacy_pool,
+            });
         }
         Ok((nm.to_string(), pdefs))
     };
@@ -1938,7 +2925,7 @@ pub fn parse_declarative_spec(
         clauses: HashMap<String, String>,
         container_ops: Vec<(String, String)>,
         apply_calls: Vec<String>,
-        bound_vars: &HashMap<String, (String, usize)>,
+        bound_vars: &HashMap<String, BoundVar>,
         allow_actor: bool,
         ln: Option<usize>,
         fn_opt: Option<&str>,
@@ -1954,16 +2941,19 @@ pub fn parse_declarative_spec(
         fresh_bv_counter: &mut usize,
     ) -> Result<
         (
-            HashMap<String, Vec<(String, HashMap<String, (String, usize)>)>>,
-            Vec<(String, String)>,
+            HashMap<String, Vec<(String, HashMap<String, BoundVar>)>>,
+            Vec<(String, String, HashMap<String, BoundVar>)>,
         ),
         DeclError,
     > {
-        let mut grouped: HashMap<String, Vec<(String, HashMap<String, (String, usize)>)>> = HashMap::new();
+        let mut grouped: HashMap<String, Vec<(String, HashMap<String, BoundVar>)>> = HashMap::new();
         for (k, v) in clauses {
             grouped.entry(k).or_default().push((v, bound_vars.clone()));
         }
-        let mut all_cops = container_ops;
+        let mut all_cops: Vec<(String, String, HashMap<String, BoundVar>)> = container_ops
+            .into_iter()
+            .map(|(k, v)| (k, v, bound_vars.clone()))
+            .collect();
         let apply_kw_surf = &schema.keywords["apply"];
         for ac in apply_calls {
             let Some((ename, raw_args)) = split_balanced_call(&ac) else {
@@ -2119,7 +3109,7 @@ pub fn parse_declarative_spec(
     fn compile_clauses_fn(
         who_label: &str,
         body: &str,
-        bound_vars: &HashMap<String, (String, usize)>,
+        bound_vars: &HashMap<String, BoundVar>,
         allow_records: bool,
         allow_actor: bool,
         pre_mod_xry: &[&str],
@@ -2141,6 +3131,8 @@ pub fn parse_declarative_spec(
         let pools_by_name = parse_env.pools;
         let queues_by_name = parse_env.queues;
         let bags_by_name = parse_env.bags;
+        let maps_by_name = parse_env.maps;
+        let structs_by_name = parse_env.structs;
         let mut guard_parts = Vec::new();
         let mut eff_parts = Vec::new();
         let mut mod_xry: HashSet<String> = pre_mod_xry.iter().map(|s| (*s).to_string()).collect();
@@ -2173,11 +3165,20 @@ pub fn parse_declarative_spec(
             fresh_bv_counter,
         )?;
 
-        let parse_target_list = |txt: &str, what: &str, bvs: &HashMap<String, (String, usize)>| -> Result<Vec<String>, DeclError> {
+        let parse_target_list = |txt: &str, what: &str, bvs: &HashMap<String, BoundVar>| -> Result<Vec<String>, DeclError> {
             let raw_items = split_target_refs(txt).map_err(|e| spec_err(&e.message, Some(ln), fn_opt))?;
             let mut out = Vec::with_capacity(raw_items.len());
             for tok in raw_items {
-                out.push(resolve_target_ref_name(&tok, what, pools_by_name, bvs, Some(ln), fn_opt)?);
+                out.push(resolve_target_ref_name(
+                    &tok,
+                    what,
+                    pools_by_name,
+                    maps_by_name,
+                    structs_by_name,
+                    bvs,
+                    Some(ln),
+                    fn_opt,
+                )?);
             }
             Ok(out)
         };
@@ -2217,7 +3218,26 @@ pub fn parse_declarative_spec(
                 }
             }
         }
-        let mut overlap_b: Vec<&str> = set_bools.intersection(&clr_bools).map(String::as_str).collect();
+        let display_for_domain = |dname: &str| -> String {
+            decl_idx_by_domain
+                .get(dname)
+                .map(|&i| decls[i].display_name.as_deref().unwrap_or(decls[i].domain_name.as_str()))
+                .unwrap_or(dname)
+                .to_string()
+        };
+        let display_for_xry = |xn: &str| -> String {
+            decls
+                .iter()
+                .find(|d| d.xry_name == xn)
+                .map(|d| d.display_name.as_deref().unwrap_or(d.domain_name.as_str()))
+                .unwrap_or(xn)
+                .to_string()
+        };
+
+        let mut overlap_b: Vec<String> = set_bools
+            .intersection(&clr_bools)
+            .map(|s| display_for_domain(s))
+            .collect();
         overlap_b.sort_unstable();
         if !overlap_b.is_empty() {
             return Err(spec_err(
@@ -2234,7 +3254,8 @@ pub fn parse_declarative_spec(
             };
             let bd = &decls[didx];
             if !matches!(bd.kind, VarKind::Flag | VarKind::Var) {
-                return Err(spec_err(&format!("{who_label}: unknown boolean {bname:?}"), Some(ln), fn_opt));
+                let bdisp = bd.display_name.as_deref().unwrap_or(&bname);
+                return Err(spec_err(&format!("{who_label}: unknown boolean {bdisp:?}"), Some(ln), fn_opt));
             }
             mod_xry.insert(bd.xry_name.clone());
             eff_parts.push(BoolExpr::BoolRef {
@@ -2260,8 +3281,9 @@ pub fn parse_declarative_spec(
         for (kind_op, lst) in [("inc", inc_ints), ("dec", dec_ints), ("reset", rst_ints)] {
             for iname in lst {
                 if !seen_int_ops.insert(iname.clone()) {
+                    let idisp = display_for_domain(&iname);
                     return Err(spec_err(
-                        &format!("{who_label} modifies counter/int {iname:?} multiple times"),
+                        &format!("{who_label} modifies counter/int {idisp:?} multiple times"),
                         Some(ln),
                         fn_opt,
                     ));
@@ -2271,7 +3293,8 @@ pub fn parse_declarative_spec(
                 };
                 let id_decl = &decls[didx];
                 if !matches!(id_decl.kind, VarKind::Counter | VarKind::Int) {
-                    return Err(spec_err(&format!("{who_label}: unknown counter/int {iname:?}"), Some(ln), fn_opt));
+                    let idisp = id_decl.display_name.as_deref().unwrap_or(&iname);
+                    return Err(spec_err(&format!("{who_label}: unknown counter/int {idisp:?}"), Some(ln), fn_opt));
                 }
                 let VarValues::Ints(ref vals) = id_decl.values else { unreachable!() };
                 let (lo, hi) = (*vals.first().unwrap(), *vals.last().unwrap());
@@ -2372,15 +3395,64 @@ pub fn parse_declarative_spec(
             });
         }
 
-        // Container ops
+        // Container ops (queue, bag, and set insert/remove)
         let mut seen_containers = HashSet::new();
-        for (kw, val) in all_cops {
+        let mut seen_set_cells: HashSet<String> = HashSet::new();
+        for (kw, val, cop_bvs) in all_cops {
             let val_norm = val.replace(',', " ");
             let toks: Vec<&str> = val_norm.split_whitespace().collect();
             if toks.is_empty() {
                 return Err(spec_err(&format!("{who_label}: `{kw}` requires a container name"), Some(ln), fn_opt));
             }
             let cname = toks[0];
+            if kw == "insert" || kw == "remove" {
+                let Some(m) = maps_by_name.get(cname).filter(|m| m.is_set) else {
+                    let cands = maps_by_name.values().filter(|m| m.is_set).map(|m| m.name.as_str());
+                    return Err(spec_err(
+                        &format!("{who_label}: `{kw}` target {cname:?} is not a declared `set`{}", did_you_mean(cname, cands)),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                };
+                if toks.len() != 2 {
+                    return Err(spec_err(
+                        &format!("{who_label}: `{kw} {cname} <key>` expects exactly 1 key"),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                let key = resolve_key_token_str(toks[1], &cop_bvs, Some(ln), fn_opt)?;
+                let Some(kis) = m.key_indices(&[key.clone()]) else {
+                    return Err(spec_err(
+                        &format!("{who_label}: key {} is outside domain of set {cname:?}", key.display()),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                };
+                let cell_dn = m.cell_domain_name(&kis, None);
+                if !seen_set_cells.insert(cell_dn.clone())
+                    || set_bools.contains(&cell_dn)
+                    || clr_bools.contains(&cell_dn)
+                {
+                    return Err(spec_err(
+                        &format!(
+                            "{who_label} modifies set element `{}[{}]` multiple times",
+                            cname,
+                            key.display()
+                        ),
+                        Some(ln),
+                        fn_opt,
+                    ));
+                }
+                let didx = decl_idx_by_domain[&cell_dn];
+                mod_xry.insert(decls[didx].xry_name.clone());
+                eff_parts.push(BoolExpr::BoolRef {
+                    name: cell_dn,
+                    positive: kw == "insert",
+                    is_next: true,
+                });
+                continue;
+            }
             if !seen_containers.insert(cname.to_string()) {
                 return Err(spec_err(
                     &format!("{who_label} modifies container {cname:?} multiple times"),
@@ -2617,7 +3689,11 @@ pub fn parse_declarative_spec(
                     existing_syms_hs,
                     used_expr_macros,
                 )?;
-                let overlap_do_s: Vec<&str> = do_mods.intersection(&structured_mod_xry).map(String::as_str).collect();
+                let mut overlap_do_s: Vec<String> = do_mods
+                    .intersection(&structured_mod_xry)
+                    .map(|xn| display_for_xry(xn))
+                    .collect();
+                overlap_do_s.sort_unstable();
                 if !overlap_do_s.is_empty() {
                     return Err(spec_err(
                         &format!("{who_label}: `do` updates variable(s) already updated by structured clauses: {overlap_do_s:?}"),
@@ -2652,9 +3728,14 @@ pub fn parse_declarative_spec(
         if let Some(havs) = grouped.get("havoc") {
             for (hv, h_bvs) in havs {
                 for hname in parse_target_list(hv, havoc_surf, h_bvs)? {
-                    if queues_by_name.contains_key(&hname) || bags_by_name.contains_key(&hname) || pools_by_name.contains_key(&hname) {
+                    if queues_by_name.contains_key(&hname)
+                        || bags_by_name.contains_key(&hname)
+                        || pools_by_name.contains_key(&hname)
+                        || maps_by_name.contains_key(&hname)
+                        || structs_by_name.contains_key(&hname)
+                    {
                         return Err(spec_err(
-                            &format!("{who_label}: `{havoc_surf}` cannot target container/pool {hname:?}; list a specific `<pool>[idx].<field>`"),
+                            &format!("{who_label}: `{havoc_surf}` cannot target container/pool/map/struct {hname:?}; list a specific cell or field"),
                             Some(ln),
                             fn_opt,
                         ));
@@ -2673,16 +3754,17 @@ pub fn parse_declarative_spec(
                         ));
                     };
                     let hd = &decls[didx];
+                    let hdisp = hd.display_name.as_deref().unwrap_or(&hname);
                     if hd.is_container_internal || !matches!(hd.kind, VarKind::Flag | VarKind::Var | VarKind::Counter | VarKind::Int | VarKind::Enum | VarKind::Record) {
                         return Err(spec_err(
-                            &format!("{who_label}: {hname:?} is not a mutable state variable for `{havoc_surf}`"),
+                            &format!("{who_label}: {hdisp:?} is not a mutable state variable for `{havoc_surf}`"),
                             Some(ln),
                             fn_opt,
                         ));
                     }
                     if explicit_mod_xry.contains(&hd.xry_name) {
                         return Err(spec_err(
-                            &format!("{who_label}: variable {hname:?} cannot be both explicitly updated and in `{havoc_surf}`"),
+                            &format!("{who_label}: variable {hdisp:?} cannot be both explicitly updated and in `{havoc_surf}`"),
                             Some(ln),
                             fn_opt,
                         ));
@@ -2704,6 +3786,7 @@ pub fn parse_declarative_spec(
     struct ParsedTrEntry {
         tname: String,
         inst_name: String,
+        inst_label: String,
         tr_roles: Vec<String>,
         raw_guard: BoolExpr,
         eff_parts: Vec<BoolExpr>,
@@ -2712,6 +3795,7 @@ pub fn parse_declarative_spec(
     }
     struct ParsedArrowAct {
         inst_name: String,
+        inst_label: String,
         guard: BoolExpr,
         effect: BoolExpr,
         mod_xry: HashSet<String>,
@@ -2720,7 +3804,8 @@ pub fn parse_declarative_spec(
     let mut parsed_tr_entries: Vec<ParsedTrEntry> = Vec::new();
     let mut parsed_arrow_actions: Vec<ParsedArrowAct> = Vec::new();
     let mut seen_tr_names: HashSet<String> = HashSet::new();
-    let mut param_tr_instances: HashMap<String, Vec<String>> = HashMap::new();
+    let mut param_tr_instances: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut planned_actions: usize = 0;
 
     for tr in &tr_raw {
         let Some((hdr_r, rest_r)) = tr.rest.split_once(':') else {
@@ -2837,10 +3922,36 @@ pub fn parse_declarative_spec(
             ));
         }
 
-        // Cartesian product of pool sizes
+        // Cartesian product of parameter key domains (checked against max_transitions before allocation)
+        let all_legacy = pdefs.iter().all(|pd| pd.is_legacy_pool);
+        let mut total_combos: usize = 1;
+        for pd in &pdefs {
+            match total_combos.checked_mul(pd.keys.len()) {
+                Some(n) if n <= schema.limits.max_transitions => total_combos = n,
+                Some(n) => {
+                    return Err(DeclError::limit(format!(
+                        "{n} expanded actions exceeds `max_transitions`={}",
+                        schema.limits.max_transitions
+                    )));
+                }
+                None => {
+                    return Err(DeclError::limit(format!(
+                        "expanded actions exceed `max_transitions`={}",
+                        schema.limits.max_transitions
+                    )));
+                }
+            }
+        }
+        planned_actions = planned_actions.saturating_add(total_combos);
+        if planned_actions > schema.limits.max_transitions {
+            return Err(DeclError::limit(format!(
+                "{planned_actions} expanded actions exceeds `max_transitions`={}",
+                schema.limits.max_transitions
+            )));
+        }
         let mut combos: Vec<Vec<usize>> = vec![Vec::new()];
-        for (_, pname) in &pdefs {
-            let psize = pools_by_name[pname].size;
+        for pd in &pdefs {
+            let psize = pd.keys.len();
             let mut nxt = Vec::with_capacity(combos.len() * psize);
             for c in &combos {
                 for iv in 0..psize {
@@ -2853,20 +3964,38 @@ pub fn parse_declarative_spec(
         }
         let mut inst_names = Vec::new();
         for combo in combos {
-            let (inst_name, bvs): (String, HashMap<String, (String, usize)>) = if pdefs.is_empty() {
-                (tname.clone(), HashMap::new())
+            let (inst_name, inst_label, bvs): (String, String, HashMap<String, BoundVar>) = if pdefs.is_empty() {
+                (tname.clone(), tname.clone(), HashMap::new())
             } else {
-                let suf: Vec<String> = combo.iter().map(|i| i.to_string()).collect();
                 let mut m = HashMap::new();
-                for ((vn, pn), iv) in pdefs.iter().zip(combo.iter()) {
-                    m.insert(vn.clone(), (pn.clone(), *iv));
+                let mut key_disps = Vec::with_capacity(pdefs.len());
+                for (pd, &iv) in pdefs.iter().zip(combo.iter()) {
+                    let k = pd.keys[iv].clone();
+                    key_disps.push(k.display());
+                    m.insert(
+                        pd.var_name.clone(),
+                        BoundVar {
+                            source: pd.source.clone(),
+                            key_idx: iv,
+                            key: k,
+                            domain: pd.keys.clone(),
+                        },
+                    );
                 }
-                (format!("{tname}__{}", suf.join("__")), m)
+                let suf: Vec<String> = combo.iter().map(|i| i.to_string()).collect();
+                if all_legacy {
+                    let iname = format!("{tname}__{}", suf.join("__"));
+                    (iname.clone(), iname, m)
+                } else {
+                    let iname = format!("{tname}__k{}", suf.join("_"));
+                    let ilabel = format!("{tname}({})", key_disps.join(", "));
+                    (iname, ilabel, m)
+                }
             };
-            inst_names.push(inst_name.clone());
+            inst_names.push((inst_name.clone(), inst_label.clone()));
             let pre_mods: &[&str] = if dst != "*" { &["wf_state"] } else { &[] };
             let cc = compile_clauses_fn(
-                &format!("transition {inst_name:?}"),
+                &format!("transition {inst_label:?}"),
                 &tail,
                 &bvs,
                 !users.is_empty(),
@@ -2897,6 +4026,7 @@ pub fn parse_declarative_spec(
             parsed_tr_entries.push(ParsedTrEntry {
                 tname: tname.clone(),
                 inst_name,
+                inst_label,
                 tr_roles: tr_roles.clone(),
                 raw_guard: b_and(guard_parts),
                 eff_parts,
@@ -2927,9 +4057,35 @@ pub fn parse_declarative_spec(
             ));
         }
         let body = rest_r.trim();
+        let all_legacy = pdefs.iter().all(|pd| pd.is_legacy_pool);
+        let mut total_combos: usize = 1;
+        for pd in &pdefs {
+            match total_combos.checked_mul(pd.keys.len()) {
+                Some(n) if n <= schema.limits.max_transitions => total_combos = n,
+                Some(n) => {
+                    return Err(DeclError::limit(format!(
+                        "{n} expanded actions exceeds `max_transitions`={}",
+                        schema.limits.max_transitions
+                    )));
+                }
+                None => {
+                    return Err(DeclError::limit(format!(
+                        "expanded actions exceed `max_transitions`={}",
+                        schema.limits.max_transitions
+                    )));
+                }
+            }
+        }
+        planned_actions = planned_actions.saturating_add(total_combos);
+        if planned_actions > schema.limits.max_transitions {
+            return Err(DeclError::limit(format!(
+                "{planned_actions} expanded actions exceeds `max_transitions`={}",
+                schema.limits.max_transitions
+            )));
+        }
         let mut combos: Vec<Vec<usize>> = vec![Vec::new()];
-        for (_, pname) in &pdefs {
-            let psize = pools_by_name[pname].size;
+        for pd in &pdefs {
+            let psize = pd.keys.len();
             let mut nxt = Vec::with_capacity(combos.len() * psize);
             for c in &combos {
                 for iv in 0..psize {
@@ -2942,28 +4098,46 @@ pub fn parse_declarative_spec(
         }
         let mut inst_names = Vec::new();
         for combo in combos {
-            let (inst_name, bvs): (String, HashMap<String, (String, usize)>) = if pdefs.is_empty() {
-                (aname.clone(), HashMap::new())
+            let (inst_name, inst_label, bvs): (String, String, HashMap<String, BoundVar>) = if pdefs.is_empty() {
+                (aname.clone(), aname.clone(), HashMap::new())
             } else {
-                let suf: Vec<String> = combo.iter().map(|i| i.to_string()).collect();
                 let mut m = HashMap::new();
-                for ((vn, pn), iv) in pdefs.iter().zip(combo.iter()) {
-                    m.insert(vn.clone(), (pn.clone(), *iv));
+                let mut key_disps = Vec::with_capacity(pdefs.len());
+                for (pd, &iv) in pdefs.iter().zip(combo.iter()) {
+                    let k = pd.keys[iv].clone();
+                    key_disps.push(k.display());
+                    m.insert(
+                        pd.var_name.clone(),
+                        BoundVar {
+                            source: pd.source.clone(),
+                            key_idx: iv,
+                            key: k,
+                            domain: pd.keys.clone(),
+                        },
+                    );
                 }
-                (format!("{aname}__{}", suf.join("__")), m)
+                let suf: Vec<String> = combo.iter().map(|i| i.to_string()).collect();
+                if all_legacy {
+                    let iname = format!("{aname}__{}", suf.join("__"));
+                    (iname.clone(), iname, m)
+                } else {
+                    let iname = format!("{aname}__k{}", suf.join("_"));
+                    let ilabel = format!("{aname}({})", key_disps.join(", "));
+                    (iname, ilabel, m)
+                }
             };
-            inst_names.push(inst_name.clone());
+            inst_names.push((inst_name.clone(), inst_label.clone()));
             if let Some((g_str, e_str)) = body.split_once("=>") {
                 let g_trim = g_str.trim();
                 let e_trim = e_str.trim();
                 if g_trim.is_empty() || e_trim.is_empty() {
-                    return Err(spec_err(&format!("action {inst_name:?} needs `<guard> => <effect>`"), Some(act.ln), act.fn_opt.as_deref()));
+                    return Err(spec_err(&format!("action {inst_label:?} needs `<guard> => <effect>`"), Some(act.ln), act.fn_opt.as_deref()));
                 }
                 let (g_ast, _, _) = run_parse_expr_fn(
                     g_trim,
                     Some(act.ln),
                     act.fn_opt.as_deref(),
-                    &format!("action {inst_name:?} guard"),
+                    &format!("action {inst_label:?} guard"),
                     false,
                     false,
                     &bvs,
@@ -2976,7 +4150,7 @@ pub fn parse_declarative_spec(
                     e_trim,
                     Some(act.ln),
                     act.fn_opt.as_deref(),
-                    &format!("action {inst_name:?} effect"),
+                    &format!("action {inst_label:?} effect"),
                     true,
                     false,
                     &bvs,
@@ -2987,13 +4161,14 @@ pub fn parse_declarative_spec(
                 )?;
                 parsed_arrow_actions.push(ParsedArrowAct {
                     inst_name,
+                    inst_label,
                     guard: g_ast,
                     effect: e_ast,
                     mod_xry: e_mods,
                 });
             } else {
                 let cc = compile_clauses_fn(
-                    &format!("action {inst_name:?}"),
+                    &format!("action {inst_label:?}"),
                     body,
                     &bvs,
                     false,
@@ -3013,6 +4188,7 @@ pub fn parse_declarative_spec(
                 )?;
                 parsed_arrow_actions.push(ParsedArrowAct {
                     inst_name,
+                    inst_label,
                     guard: b_and(cc.guard_parts),
                     effect: b_and(cc.eff_parts),
                     mod_xry: cc.mod_xry,
@@ -3058,6 +4234,7 @@ pub fn parse_declarative_spec(
     let mut actions: Vec<ActionDef> = Vec::new();
     let mut action_xry_set: HashSet<String> = HashSet::new();
     let mut transition_meta: HashMap<String, TransitionMeta> = HashMap::new();
+    let mut internal_tr_names: HashSet<String> = HashSet::new();
     let mut param_children_actions: HashMap<String, Vec<String>> = HashMap::new();
 
     for pe in parsed_tr_entries {
@@ -3080,22 +4257,31 @@ pub fn parse_declarative_spec(
                 }
                 actions.push(ActionDef {
                     xry_name: xname,
-                    label: pe.inst_name.clone(),
+                    label: pe.inst_label.clone(),
                     guard: BoolExpr::Const(false),
                     effect: BoolExpr::Const(true),
                     modified: Vec::new(),
                     is_stutter: false,
                 });
-                transition_meta.insert(
-                    pe.inst_name.clone(),
-                    TransitionMeta {
-                        name: pe.inst_name,
-                        roles: pe.tr_roles,
-                        raw_guard: pe.raw_guard,
-                        action_names: Vec::new(),
-                    },
-                );
+                let tm = TransitionMeta {
+                    name: pe.inst_name.clone(),
+                    roles: pe.tr_roles,
+                    raw_guard: pe.raw_guard,
+                    action_names: Vec::new(),
+                };
+                if pe.inst_label != pe.inst_name {
+                    internal_tr_names.insert(pe.inst_name.clone());
+                    transition_meta.insert(pe.inst_label.clone(), tm.clone());
+                }
+                transition_meta.insert(pe.inst_name.clone(), tm);
             } else {
+                if actions.len().saturating_add(elig_users.len()) > schema.limits.max_transitions {
+                    return Err(DeclError::limit(format!(
+                        "{} expanded actions exceeds `max_transitions`={}",
+                        actions.len().saturating_add(elig_users.len()),
+                        schema.limits.max_transitions
+                    )));
+                }
                 let mut act_list = Vec::new();
                 for uname in elig_users {
                     let xname = format!("act_{}_{}__{uname}", pe.inst_name.len(), pe.inst_name);
@@ -3114,7 +4300,7 @@ pub fn parse_declarative_spec(
                     }
                     actions.push(ActionDef {
                         xry_name: xname.clone(),
-                        label: format!("{} by {uname}", pe.inst_name),
+                        label: format!("{} by {uname}", pe.inst_label),
                         guard: u_guard,
                         effect: b_and(u_eff_parts),
                         modified: mod_sorted.clone(),
@@ -3123,15 +4309,17 @@ pub fn parse_declarative_spec(
                     act_list.push(xname);
                 }
                 param_children_actions.entry(pe.tname.clone()).or_default().extend(act_list.iter().cloned());
-                transition_meta.insert(
-                    pe.inst_name.clone(),
-                    TransitionMeta {
-                        name: pe.inst_name,
-                        roles: pe.tr_roles,
-                        raw_guard: pe.raw_guard,
-                        action_names: act_list,
-                    },
-                );
+                let tm = TransitionMeta {
+                    name: pe.inst_name.clone(),
+                    roles: pe.tr_roles,
+                    raw_guard: pe.raw_guard,
+                    action_names: act_list,
+                };
+                if pe.inst_label != pe.inst_name {
+                    internal_tr_names.insert(pe.inst_name.clone());
+                    transition_meta.insert(pe.inst_label.clone(), tm.clone());
+                }
+                transition_meta.insert(pe.inst_name.clone(), tm);
             }
         } else {
             let disabled = pe
@@ -3153,21 +4341,23 @@ pub fn parse_declarative_spec(
             let mod_fin = mod_sorted;
             actions.push(ActionDef {
                 xry_name: xname,
-                label: pe.inst_name.clone(),
+                label: pe.inst_label.clone(),
                 guard: guard_fin.clone(),
                 effect: eff_fin,
                 modified: mod_fin,
                 is_stutter: false,
             });
-            transition_meta.insert(
-                pe.inst_name.clone(),
-                TransitionMeta {
-                    name: pe.inst_name,
-                    roles: pe.tr_roles,
-                    raw_guard: guard_fin,
-                    action_names: act_list,
-                },
-            );
+            let tm = TransitionMeta {
+                name: pe.inst_name.clone(),
+                roles: pe.tr_roles,
+                raw_guard: guard_fin,
+                action_names: act_list,
+            };
+            if pe.inst_label != pe.inst_name {
+                internal_tr_names.insert(pe.inst_name.clone());
+                transition_meta.insert(pe.inst_label.clone(), tm.clone());
+            }
+            transition_meta.insert(pe.inst_name.clone(), tm);
         }
     }
 
@@ -3180,26 +4370,28 @@ pub fn parse_declarative_spec(
         }
         actions.push(ActionDef {
             xry_name: xname.clone(),
-            label: pa.inst_name.clone(),
+            label: pa.inst_label.clone(),
             guard: pa.guard.clone(),
             effect: pa.effect,
             modified: mod_sorted,
             is_stutter: false,
         });
-        transition_meta.insert(
-            pa.inst_name.clone(),
-            TransitionMeta {
-                name: pa.inst_name,
-                roles: Vec::new(),
-                raw_guard: pa.guard,
-                action_names: vec![xname],
-            },
-        );
+        let tm = TransitionMeta {
+            name: pa.inst_name.clone(),
+            roles: Vec::new(),
+            raw_guard: pa.guard,
+            action_names: vec![xname],
+        };
+        if pa.inst_label != pa.inst_name {
+            internal_tr_names.insert(pa.inst_name.clone());
+            transition_meta.insert(pa.inst_label.clone(), tm.clone());
+        }
+        transition_meta.insert(pa.inst_name.clone(), tm);
     }
 
     for (pname, inst_names) in &param_tr_instances {
         let mut agg_acts = Vec::new();
-        for inst in inst_names {
+        for (inst, _) in inst_names {
             if let Some(tm) = transition_meta.get(inst) {
                 agg_acts.extend(tm.action_names.iter().cloned());
             }
@@ -3548,24 +4740,33 @@ pub fn parse_declarative_spec(
     if matches!(final_mode.as_str(), "ltl" | "ltl_complete") {
         let resolve_fair_actions = |arg: &str, fkw: &str, ln: Option<usize>, fn_opt: Option<&str>| -> Result<Option<Vec<String>>, DeclError> {
             if let Some((tn, un)) = arg.split_once('@') {
-                if !is_ident(tn) || !is_ident(un) {
+                let tn_valid = is_ident(tn)
+                    || (tn.ends_with(')')
+                        && tn
+                            .split_once('(')
+                            .map_or(false, |(head, inner)| is_ident(head) && !inner.trim().is_empty()));
+                if !tn_valid || !is_ident(un) {
                     return Err(spec_err(&format!("invalid `{fkw}` target {arg:?}"), ln, fn_opt));
                 }
                 if let Some(insts) = param_tr_instances.get(tn) {
-                    let samp = insts.first().map(|s| format!("{s}@{un}")).unwrap_or_default();
+                    let samp = insts.first().map(|(_, lbl)| format!("{lbl}@{un}")).unwrap_or_default();
                     return Err(spec_err(
                         &format!("cannot target parameterized transition {tn:?} with `@{un}` directly; target a concrete instance like `{samp}`"),
                         ln,
                         fn_opt,
                     ));
                 }
-                if !transition_meta.contains_key(tn) {
+                let Some(tm) = transition_meta.get(tn).filter(|_| !internal_tr_names.contains(tn)) else {
+                    let pub_cands = transition_meta
+                        .keys()
+                        .filter(|k| !internal_tr_names.contains(*k))
+                        .map(String::as_str);
                     return Err(spec_err(
-                        &format!("`{fkw}`: unknown transition {tn:?}{}", did_you_mean(tn, transition_meta.keys().map(String::as_str))),
+                        &format!("`{fkw}`: unknown transition {tn:?}{}", did_you_mean(tn, pub_cands)),
                         ln,
                         fn_opt,
                     ));
-                }
+                };
                 if !user_set.contains(un) {
                     return Err(spec_err(
                         &format!("`{fkw}`: unknown user {un:?}{}", did_you_mean(un, user_set.iter().map(String::as_str))),
@@ -3573,14 +4774,16 @@ pub fn parse_declarative_spec(
                         fn_opt,
                     ));
                 }
-                let xact = format!("act_{}_{}__{un}", tn.len(), tn);
+                let xact = format!("act_{}_{}__{un}", tm.name.len(), tm.name);
                 if action_xry_set.contains(&xact) {
                     return Ok(Some(vec![xact]));
                 }
                 return Ok(Some(Vec::new()));
             }
-            if let Some(tm) = transition_meta.get(arg) {
-                return Ok(Some(tm.action_names.clone()));
+            if !internal_tr_names.contains(arg) {
+                if let Some(tm) = transition_meta.get(arg) {
+                    return Ok(Some(tm.action_names.clone()));
+                }
             }
             if action_xry_set.contains(arg) {
                 return Ok(Some(vec![arg.to_string()]));
@@ -3649,8 +4852,12 @@ pub fn parse_declarative_spec(
                 fairs.push(FairItem::Expr(e));
             } else {
                 if is_ident(rest) && !RESERVED_BASE.contains(&rest.as_str()) {
+                    let pub_cands = transition_meta
+                        .keys()
+                        .filter(|k| !internal_tr_names.contains(*k))
+                        .map(String::as_str);
                     return Err(spec_err(
-                        &format!("`{fkw}`: unknown transition/action {rest:?}{}", did_you_mean(rest, transition_meta.keys().map(String::as_str))),
+                        &format!("`{fkw}`: unknown transition/action {rest:?}{}", did_you_mean(rest, pub_cands)),
                         Some(*ln),
                         fn_opt,
                     ));
@@ -3719,6 +4926,8 @@ pub fn parse_declarative_spec(
         pools: pools_by_name,
         queues: queues_by_name,
         bags: bags_by_name,
+        maps: maps_by_name,
+        structs: structs_by_name,
         states: state_list,
         initial_state,
         roles: role_list,
@@ -3790,6 +4999,123 @@ mod tests {
                     res.unwrap_or_else(|e| panic!("{sname} failed to parse: {e}"));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn phase2_maps_sets_rels_structs_types_and_per_field_framing() {
+        let schema_toml = r#"
+[domain]
+name = "phase2_test"
+extends = "cluster"
+default_mode = "induction"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+default_steps = 1
+
+[features]
+maps = true
+pools = true
+"#;
+        let tmp_path = std::env::temp_dir().join(format!("xiryu-phase2-test-{}.toml", std::process::id()));
+        std::fs::write(&tmp_path, schema_toml).unwrap();
+        let schema = load_declarative_schema_from_source(tmp_path.to_str().unwrap(), None, None).unwrap();
+        let _ = std::fs::remove_file(&tmp_path);
+        let spec_text = r#"
+mode induction
+steps 1
+type User = alice | bob
+type Peer = alice | bob
+type Slot = -1..1
+type Status = enum(active, locked)
+type UserRec = struct {
+    status: Status = active
+    failed: int 0..3 = 0
+}
+struct cfg {
+    tls: bool = true
+    level: enum(low, high) = low
+}
+map u : User -> UserRec
+map holder : Slot -> enum(none, alice, bob) = none
+rel perm : User, doc1 | doc2 = false
+set members of (alice, bob) = {alice}
+pool workers {alice, bob} {
+    ready: bool = false
+}
+
+action lock(k in u): u[k].status == active => next.u[k].status == locked
+action toggle_tls: when cfg.tls clear cfg.tls
+action add_member(k in members): insert members k
+action grant(k in u): when not perm[k, doc1] set perm[k, doc1]
+action wake(w in workers): when not w.ready set w.ready
+
+forbid forall(k in u: u[k].failed > 0) and not cfg.tls and members.empty and holder[-1] == bob
+"#;
+        let spec = parse_declarative_spec(&schema, spec_text, &ParseOptions::default()).unwrap();
+
+        // Display names are preserved on every Phase 2 variable.
+        let disp_names: HashSet<String> = spec
+            .decls
+            .iter()
+            .filter_map(|d| d.display_name.clone())
+            .collect();
+        for expected in [
+            "cfg.tls",
+            "cfg.level",
+            "u[alice].status",
+            "u[alice].failed",
+            "u[bob].status",
+            "u[bob].failed",
+            "holder[-1]",
+            "holder[0]",
+            "holder[1]",
+            "perm[alice,doc1]",
+            "perm[bob,doc2]",
+            "members[alice]",
+            "members[bob]",
+            "workers[alice].ready",
+            "workers[bob].ready",
+        ] {
+            assert!(disp_names.contains(expected), "missing display name {expected:?} in {disp_names:?}");
+        }
+
+        // Per-field frame check: `lock(alice)` modifies ONLY `u[alice].status`!
+        let lock_alice = spec.actions.iter().find(|a| a.label == "lock(alice)").unwrap();
+        let u_alice_status = spec.decls.iter().find(|d| d.display_name.as_deref() == Some("u[alice].status")).unwrap();
+        assert_eq!(lock_alice.modified, vec![u_alice_status.xry_name.clone()]);
+
+        // Per-field frame check: `toggle_tls` modifies ONLY `cfg.tls`, keeping `cfg.level` fixed!
+        let toggle = spec.actions.iter().find(|a| a.label == "toggle_tls").unwrap();
+        let cfg_tls = spec.decls.iter().find(|d| d.display_name.as_deref() == Some("cfg.tls")).unwrap();
+        assert_eq!(toggle.modified, vec![cfg_tls.xry_name.clone()]);
+
+        // Per-key frame check: `add_member(bob)` modifies ONLY `members[bob]`!
+        let add_bob = spec.actions.iter().find(|a| a.label == "add_member(bob)").unwrap();
+        let mem_bob = spec.decls.iter().find(|d| d.display_name.as_deref() == Some("members[bob]")).unwrap();
+        assert_eq!(add_bob.modified, vec![mem_bob.xry_name.clone()]);
+
+        // Structural type matching: `u` (User) and `p2` (Peer) compare cleanly.
+        let struct_match_spec = r#"
+mode induction
+steps 1
+type User = alice | bob
+type Peer = alice | bob
+map a : User -> bool = false
+map b : Peer -> bool = false
+action flip(x in a, y in b): x == y and not a[x] => next.a[x] and next.b[y]
+forbid a != b
+"#;
+        parse_declarative_spec(&schema, struct_match_spec, &ParseOptions::default()).unwrap();
+
+        // Disabled `features.maps = false` rejects map/set/rel/struct/type cleanly.
+        let no_maps = load_declarative_schema_from_source("cluster", None, None).unwrap();
+        for bad in [
+            "mode induction\nsteps 1\nmap m : 0..1 -> bool = false\nforbid m[0]\n",
+            "mode induction\nsteps 1\nstruct cfg { tls: bool = true }\nforbid cfg.tls\n",
+            "mode induction\nsteps 1\nset s of (a, b)\nforbid s.has(a)\n",
+            "mode induction\nsteps 1\npool p {a, b} { ok: bool = true }\nforbid p[a].ok\n",
+        ] {
+            assert!(parse_declarative_spec(&no_maps, bad, &ParseOptions::default()).is_err(), "expected failure for {bad:?}");
         }
     }
 }

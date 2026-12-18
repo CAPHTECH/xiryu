@@ -269,7 +269,7 @@ class _VerdictGate:
 # trace / conformance / guard compose their whole report before printing it, so every line of theirs is part of the
 # verdict block (`_REPORT_TAGS`). The native-only commands (meta, prove, refine, structure, the declarative gate;
 # Issue #137 P2b/P2c) print nothing through xiryu-forge/delegate.py.
-_REPORT_TAGS = ("trace", "conformance", "guard")
+_REPORT_TAGS = ("trace", "conformance", "distinguish", "guard")
 VERDICT_LINES = (
     (r"\[[A-Za-z][\w-]*\] (Result|Summary):", "[xiryu] Result: VIOLATION",
      "runner.print_check_result, domain_engine.print_domain_check_result, the multi-spec summaries, all reports"),
@@ -683,9 +683,20 @@ def _main() -> None:
             "3 COVERAGE_INSUFFICIENT, 5 INVALID_TRACE)"
         ),
     )
-    p_conf.add_argument("spec", type=str, metavar="SPEC", help="Path to the abstract `.xry` spec")
+    p_conf.add_argument("spec", type=str, metavar="SPEC", help="Path to the abstract `.xry` spec (or declarative `.dsl` with --domain)")
     p_conf.add_argument("obs", type=str, nargs="?", default=None, metavar="OBS",
                         help="Path to the observation projection (obs.toml); required with --cmd")
+    p_conf.add_argument(
+        "--domain",
+        dest="domain",
+        type=str,
+        default=None,
+        metavar="DOMAIN_OR_TOML",
+        help=(
+            "SPEC is a declarative `.dsl` of this declarative domain (validates 1-step DRAT TV including "
+            "transitions and maps domain action labels <-> emitted `.xry` names)"
+        ),
+    )
     conf_mode = p_conf.add_mutually_exclusive_group(required=True)
     conf_mode.add_argument(
         "--cmd",
@@ -718,6 +729,79 @@ def _main() -> None:
                         help="Write the JSON report (`xiryu-conformance/v1`) to PATH, or '-' for stdout-only JSON")
     p_conf.add_argument("--json", dest="json_compact", action="store_true",
                         help="Print the `xiryu-conformance/v1` report as one compact single-line JSON on stdout")
+
+    p_dist = sub.add_parser(
+        "distinguish",
+        help=(
+            "Find a shortest input sequence observationally distinguishing two finite deterministic models "
+            "(either --compare OTHER or an existing `#4` meta mutation via --mutant ID) under obs.toml, "
+            "and optionally replay it against an implementation over xiryu-stdio/v1 "
+            "(exits 0 DISTINGUISHED/MUTANTS_LISTED, 1 REPLAY_MISMATCH, 2 ERROR, 3 NO_DIFFERENCE/INCOMPLETE, 5 INVALID_TRACE)"
+        ),
+    )
+    p_dist.add_argument("spec", type=str, metavar="SPEC", help="Path to the base/old `.xry` spec (or declarative `.dsl` with --domain)")
+    p_dist.add_argument("obs", type=str, nargs="?", default=None, metavar="OBS",
+                        help="Path to the observation projection (obs.toml); required unless --list-mutants")
+    p_dist.add_argument(
+        "--domain",
+        dest="domain",
+        type=str,
+        default=None,
+        metavar="DOMAIN_OR_TOML",
+        help="Common declarative domain (built-in template or `.toml`) for SPEC (and --compare OTHER)",
+    )
+    dist_mode = p_dist.add_mutually_exclusive_group(required=True)
+    dist_mode.add_argument(
+        "--compare",
+        dest="compare",
+        type=str,
+        default=None,
+        metavar="OTHER",
+        help="Compare SPEC against OTHER (old vs new specification)",
+    )
+    dist_mode.add_argument(
+        "--mutant",
+        dest="mutant",
+        type=str,
+        default=None,
+        metavar="ID",
+        help="Compare SPEC against the existing `#4` meta mutation with structured ID (e.g. M1, L1, P1)",
+    )
+    dist_mode.add_argument(
+        "--list-mutants",
+        dest="list_mutants",
+        action="store_true",
+        help="List existing `#4` meta mutations of SPEC with IDs, kinds, locations, and transition-change flags",
+    )
+    p_dist.add_argument("--depth", type=int, default=8, help="Maximum input-sequence length (horizon) to search (default 8)")
+    p_dist.add_argument("--max-states", dest="max_states", type=int, default=50_000,
+                        help="Maximum visited product states during BFS (default 50000)")
+    p_dist.add_argument(
+        "--env",
+        dest="allow_env",
+        type=str,
+        default=None,
+        metavar="ACTIONS",
+        help="In model-only mode (without --cmd), comma-separated env-role actions to treat as drivable, or 'all'",
+    )
+    p_dist.add_argument(
+        "--cmd",
+        dest="impl_cmd",
+        type=str,
+        default=None,
+        metavar="CMD",
+        help="Replay the generated sequence against an implementation command over xiryu-stdio/v1",
+    )
+    p_dist.add_argument("--timeout", type=float, default=10.0,
+                        help="Seconds to wait for each stdio answer and for clean exit after stdin closes (default 10)")
+    p_dist.add_argument("--no-check-init", action="store_true",
+                        help="Do not require the reset state to satisfy `init` in conformance semantics (`assume` still checked)")
+    p_dist.add_argument("--trace-out", dest="trace_out", type=str, default=None, metavar="PATH",
+                        help="With --cmd, write the measured replay trace as JSONL compatible with `trace refine --jsonl`")
+    p_dist.add_argument("--json-out", dest="json_out", type=str, default=None, metavar="PATH",
+                        help="Write the JSON report (`xiryu-distinguish/v1`) to PATH, or '-' for stdout-only JSON")
+    p_dist.add_argument("--json", dest="json_compact", action="store_true",
+                        help="Print the `xiryu-distinguish/v1` report as one compact single-line JSON on stdout")
 
     import guard
 
@@ -1202,6 +1286,7 @@ def _dispatch(args: argparse.Namespace) -> None:
                 args.obs,
                 cmd=args.impl_cmd,
                 export_contracts_to=args.export_contracts,
+                domain=args.domain,
                 episodes=args.episodes,
                 depth=args.depth,
                 seed=args.seed,
@@ -1209,6 +1294,29 @@ def _dispatch(args: argparse.Namespace) -> None:
                 parallel_rate=args.parallel_rate,
                 check_init=not bool(args.no_check_init),
                 require_action_coverage=bool(args.require_action_coverage),
+                json_out=args.json_out,
+                json_compact=bool(args.json_compact),
+            )
+        )
+
+    elif args.cmd == "distinguish":
+        import distinguish
+
+        sys.exit(
+            distinguish.run_distinguish_cli(
+                args.spec,
+                args.obs,
+                compare_arg=args.compare,
+                mutant_id=args.mutant,
+                list_mutants=bool(args.list_mutants),
+                domain=args.domain,
+                depth=args.depth,
+                max_states=args.max_states,
+                allow_env=args.allow_env,
+                cmd=args.impl_cmd,
+                timeout=args.timeout,
+                check_init=not bool(args.no_check_init),
+                trace_out=args.trace_out,
                 json_out=args.json_out,
                 json_compact=bool(args.json_compact),
             )

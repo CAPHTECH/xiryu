@@ -29,7 +29,6 @@ import os
 import re
 import stat
 import sys
-import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -954,8 +953,7 @@ def _sql_prepare(pack: Pack, unit: Unit, checks: tuple[Check, ...], work: Path, 
 def evaluate_units(pack: Pack, units: list[Unit], checks: tuple[Check, ...], opts: dict) -> list[Finding]:
     """All findings, unit by unit. sql_migration units share one acceptance-gate run."""
     out: list[Finding] = []
-    with tempfile.TemporaryDirectory(prefix="xiryu-guard-") as td:
-        root = Path(td)
+    with runner._private_dir(prefix="xiryu-guard-") as root:
         pending: list[tuple[Unit, list[Path]]] = []
         for n, unit in enumerate(units):
             work = root / f"u{n:05d}"

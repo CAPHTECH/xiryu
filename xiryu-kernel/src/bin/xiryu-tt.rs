@@ -940,7 +940,7 @@ mod kani_map {
         pub fn new() -> Self {
             VecMap(Vec::new())
         }
-        #[cfg(feature = "kani-unbound-succ")]
+        #[cfg(any(feature = "kani-unbound-succ", feature = "kani-bounded-terms"))]
         pub(super) fn is_empty(&self) -> bool {
             self.0.is_empty()
         }
@@ -1524,6 +1524,573 @@ mod kani_proofs {
         std::mem::forget(ty);
         std::mem::forget(ctx);
         std::mem::forget(defs);
+    }
+
+    // #37 compositional bounded proofs: non-recursive checked Term::clone stub (panics on any
+    // unhandled variant so no path can be silently skipped) plus loop-free byte helpers keep
+    // CBMC within modest unwind bounds without modifying the checker or VecMap.
+
+    #[cfg(feature = "kani-bounded-terms")]
+    fn clone_nat012_nonrec(t: &Term) -> Term {
+        match t {
+            Term::Nat => Term::Nat,
+            Term::Zero => Term::Zero,
+            Term::Succ(n) => match n.as_ref() {
+                Term::Zero => Term::Succ(bx(Term::Zero)),
+                Term::Succ(m) => match m.as_ref() {
+                    Term::Zero => Term::Succ(bx(Term::Succ(bx(Term::Zero)))),
+                    _ => panic!("unexpected deep Succ in clone_nat012_nonrec"),
+                },
+                _ => panic!("unexpected Succ child in clone_nat012_nonrec"),
+            },
+            _ => panic!("unexpected leaf in clone_nat012_nonrec"),
+        }
+    }
+
+    #[cfg(feature = "kani-bounded-terms")]
+    fn stub_clone_bounded(t: &Term) -> Term {
+        match t {
+            Term::Type(u) => Term::Type(*u),
+            Term::Nat => Term::Nat,
+            Term::Zero => Term::Zero,
+            Term::Succ(_) => clone_nat012_nonrec(t),
+            Term::Eq(a, x, y) => Term::Eq(
+                bx(clone_nat012_nonrec(a)),
+                bx(clone_nat012_nonrec(x)),
+                bx(clone_nat012_nonrec(y)),
+            ),
+            Term::Var(s) => Term::Var(s.clone()),
+            _ => panic!("unexpected Term variant in stub_clone_bounded"),
+        }
+    }
+
+    #[cfg(feature = "kani-bounded-terms")]
+    fn stub_fresh_name_small(base: &str, n: usize) -> String {
+        match (base, n) {
+            ("x", 1) => String::from("x;1"),
+            ("x", 2) => String::from("x;2"),
+            ("y", 1) => String::from("y;1"),
+            ("y", 2) => String::from("y;2"),
+            _ => panic!("unexpected fresh_name args in stub_fresh_name_small"),
+        }
+    }
+
+    #[cfg(feature = "kani-bounded-terms")]
+    fn eq_short_name(a: &str, b: &str) -> bool {
+        let ab = a.as_bytes();
+        let bb = b.as_bytes();
+        if ab.len() != bb.len() {
+            return false;
+        }
+        match ab.len() {
+            1 => ab[0] == bb[0],
+            3 => ab[0] == bb[0] && ab[1] == bb[1] && ab[2] == bb[2],
+            _ => panic!("unexpected name length in eq_short_name"),
+        }
+    }
+
+    /// Real `infer(Var v)` in nonempty `{b : Nat}`, `{b := 0}` for all symbolic `b, v in {x, y}`:
+    /// succeeds with `Ok(Nat)` iff `v == b`, rejects with `Err("")` iff `v != b`, counter stays 0.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(<crate::Term as std::clone::Clone>::clone, stub_clone_bounded)]
+    fn prove_infer_var_nonempty() {
+        let b_is_x: bool = kani::any();
+        let v_is_x: bool = kani::any();
+        let bound = if b_is_x { "x" } else { "y" };
+        let var = if v_is_x { "x" } else { "y" };
+        let mut ctx = Map::new();
+        ctx.insert(bound.to_string(), Term::Nat);
+        let mut defs = Map::new();
+        defs.insert(bound.to_string(), Term::Zero);
+        let t = v(var);
+        let mut c = 0usize;
+        let r = infer(&t, &ctx, &defs, &mut c);
+        if b_is_x == v_is_x {
+            assert!(matches!(&r, Ok(Term::Nat)), "bound variable failed to infer Nat");
+        } else {
+            assert!(matches!(&r, Err(e) if e.is_empty()), "unbound variable inferred");
+        }
+        assert!(c == 0, "fresh counter changed");
+        kani::cover!(b_is_x && v_is_x && r.is_ok());
+        kani::cover!(!b_is_x && !v_is_x && r.is_ok());
+        kani::cover!(b_is_x && !v_is_x && r.is_err());
+        kani::cover!(!b_is_x && v_is_x && r.is_err());
+        std::mem::forget(r);
+        std::mem::forget(t);
+        std::mem::forget(ctx);
+        std::mem::forget(defs);
+    }
+
+    /// Real `def_eq(Nat, Nat)` in nonempty `{b := 0}` for symbolic `b in {x, y}`: true, counter 0.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(<crate::Term as std::clone::Clone>::clone, stub_clone_bounded)]
+    fn prove_def_eq_nat_nonempty() {
+        let b_is_x: bool = kani::any();
+        let bound = if b_is_x { "x" } else { "y" };
+        let mut defs = Map::new();
+        defs.insert(bound.to_string(), Term::Zero);
+        let mut c = 0usize;
+        assert!(def_eq(&Term::Nat, &Term::Nat, &defs, &mut c), "Nat != Nat");
+        assert!(c == 0, "fresh counter changed");
+        kani::cover!(b_is_x);
+        kani::cover!(!b_is_x);
+        std::mem::forget(defs);
+    }
+
+    /// Exact contract of `prove_infer_var_nonempty` restricted to the bound case `v == b`.
+    #[cfg(feature = "kani-bounded-terms")]
+    fn stub_infer_bound_var_nonempty(
+        t: &Term,
+        ctx: &Map<Term>,
+        defs: &Map<Term>,
+        c: &mut usize,
+    ) -> Result<Term, String> {
+        assert!(*c == 0);
+        let var = match t {
+            Term::Var(s) if s == "x" || s == "y" => s.as_str(),
+            _ => panic!("unexpected term in stub_infer_bound_var_nonempty"),
+        };
+        let ok_x = var == "x"
+            && matches!(ctx.get("x"), Some(Term::Nat))
+            && ctx.get("y").is_none()
+            && matches!(defs.get("x"), Some(Term::Zero))
+            && defs.get("y").is_none();
+        let ok_y = var == "y"
+            && matches!(ctx.get("y"), Some(Term::Nat))
+            && ctx.get("x").is_none()
+            && matches!(defs.get("y"), Some(Term::Zero))
+            && defs.get("x").is_none();
+        assert!(ok_x || ok_y, "bound var domain violated");
+        Ok(Term::Nat)
+    }
+
+    /// Exact contract of `prove_def_eq_nat_nonempty`.
+    #[cfg(feature = "kani-bounded-terms")]
+    fn stub_def_eq_nat_nonempty(t1: &Term, t2: &Term, defs: &Map<Term>, c: &mut usize) -> bool {
+        assert!(matches!(t1, Term::Nat) && matches!(t2, Term::Nat) && *c == 0);
+        let b_x = matches!(defs.get("x"), Some(Term::Zero)) && defs.get("y").is_none();
+        let b_y = matches!(defs.get("y"), Some(Term::Zero)) && defs.get("x").is_none();
+        assert!(b_x || b_y, "defs domain violated");
+        true
+    }
+
+    /// Real `check(Var b, Nat)` in `{b : Nat}`, `{b := 0}` for symbolic `b in {x, y}` using the
+    /// verified `infer` and `def_eq` leaves above. Combined with `prove_unbound_nonempty`, this
+    /// establishes `check(Var v, Nat)` for all 4 `(b, v) in {x, y}^2`.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(crate::infer, stub_infer_bound_var_nonempty)]
+    #[kani::stub(crate::def_eq, stub_def_eq_nat_nonempty)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    fn prove_check_bound_var_nonempty() {
+        let b_is_x: bool = kani::any();
+        let bound = if b_is_x { "x" } else { "y" };
+        let mut ctx = Map::new();
+        ctx.insert(bound.to_string(), Term::Nat);
+        let mut defs = Map::new();
+        defs.insert(bound.to_string(), Term::Zero);
+        let t = v(bound);
+        let mut c = 0usize;
+        let r = check(&t, &Term::Nat, &ctx, &defs, &mut c);
+        assert!(r.is_ok(), "bound variable rejected by check");
+        assert!(c == 0, "fresh counter changed");
+        kani::cover!(b_is_x && r.is_ok());
+        kani::cover!(!b_is_x && r.is_ok());
+        std::mem::forget(r);
+        std::mem::forget(t);
+        std::mem::forget(ctx);
+        std::mem::forget(defs);
+    }
+
+    /// Combined contract of `prove_check_bound_var_nonempty` (`v == b`) and
+    /// `prove_unbound_nonempty` (`v != b`) over `{b : Nat}`, `{b := 0}`.
+    #[cfg(feature = "kani-bounded-terms")]
+    fn stub_check_var_nonempty(
+        t: &Term,
+        expected: &Term,
+        ctx: &Map<Term>,
+        defs: &Map<Term>,
+        c: &mut usize,
+    ) -> Result<(), String> {
+        assert!(matches!(expected, Term::Nat) && *c == 0);
+        let var = match t {
+            Term::Var(s) if s == "x" || s == "y" => s.as_str(),
+            _ => panic!("unexpected term in stub_check_var_nonempty"),
+        };
+        let b_x = matches!(ctx.get("x"), Some(Term::Nat))
+            && ctx.get("y").is_none()
+            && matches!(defs.get("x"), Some(Term::Zero))
+            && defs.get("y").is_none();
+        let b_y = matches!(ctx.get("y"), Some(Term::Nat))
+            && ctx.get("x").is_none()
+            && matches!(defs.get("y"), Some(Term::Zero))
+            && defs.get("x").is_none();
+        assert!(b_x || b_y, "ctx/defs domain violated");
+        if (b_x && var == "x") || (b_y && var == "y") {
+            Ok(())
+        } else {
+            Err(String::new())
+        }
+    }
+
+    /// Real `infer(Succ^n(Var v))` for `n in {1, 2, 3}` and all symbolic `b, v in {x, y}` in
+    /// `{b : Nat}`, `{b := 0}`, using the verified `check(Var v, Nat)` leaf contract above.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(crate::check, stub_check_var_nonempty)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    fn prove_succ_nonempty() {
+        let b_is_x: bool = kani::any();
+        let v_is_x: bool = kani::any();
+        let depth: u8 = kani::any();
+        kani::assume(1 <= depth && depth <= 3);
+        let bound = if b_is_x { "x" } else { "y" };
+        let var = if v_is_x { "x" } else { "y" };
+        let mut ctx = Map::new();
+        ctx.insert(bound.to_string(), Term::Nat);
+        let mut defs = Map::new();
+        defs.insert(bound.to_string(), Term::Zero);
+        let mut inner = v(var);
+        if depth >= 2 {
+            inner = Term::Succ(bx(inner));
+        }
+        if depth == 3 {
+            inner = Term::Succ(bx(inner));
+        }
+        let t = Term::Succ(bx(inner));
+        let mut c = 0usize;
+        let r = infer(&t, &ctx, &defs, &mut c);
+        assert!(r.is_ok() == (b_is_x == v_is_x), "wrong successor judgment in nonempty context");
+        if b_is_x == v_is_x {
+            assert!(matches!(&r, Ok(Term::Nat)), "expected Nat");
+        }
+        assert!(c == 0, "fresh counter changed");
+        kani::cover!(b_is_x == v_is_x && depth == 1);
+        kani::cover!(b_is_x == v_is_x && depth == 3);
+        kani::cover!(b_is_x != v_is_x && depth == 3);
+        std::mem::forget(r);
+        std::mem::forget(t);
+        std::mem::forget(ctx);
+        std::mem::forget(defs);
+    }
+
+    /// Real `whnf(Eq Nat x y)` for all symbolic `x, y in {0, 1}` in empty defs: unchanged, counter 0.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(<crate::Term as std::clone::Clone>::clone, stub_clone_bounded)]
+    fn prove_whnf_eq_sym() {
+        let x_one: bool = kani::any();
+        let y_one: bool = kani::any();
+        let x = if x_one { Term::Succ(bx(Term::Zero)) } else { Term::Zero };
+        let y = if y_one { Term::Succ(bx(Term::Zero)) } else { Term::Zero };
+        let t = Term::Eq(bx(Term::Nat), bx(x), bx(y));
+        let mut c = 0usize;
+        let defs = Map::new();
+        let r = whnf(&t, &defs, &mut c);
+        assert!(c == 0, "fresh counter changed");
+        match &r {
+            Term::Eq(a, rx, ry) => {
+                assert!(matches!(a.as_ref(), Term::Nat), "type changed");
+                assert!(
+                    matches!(rx.as_ref(), Term::Succ(k) if matches!(k.as_ref(), Term::Zero)) == x_one
+                        && matches!(rx.as_ref(), Term::Zero) == !x_one,
+                    "left endpoint changed"
+                );
+                assert!(
+                    matches!(ry.as_ref(), Term::Succ(k) if matches!(k.as_ref(), Term::Zero)) == y_one
+                        && matches!(ry.as_ref(), Term::Zero) == !y_one,
+                    "right endpoint changed"
+                );
+            }
+            _ => panic!("whnf changed Eq head"),
+        }
+        kani::cover!(!x_one && !y_one);
+        kani::cover!(!x_one && y_one);
+        kani::cover!(x_one && !y_one);
+        kani::cover!(x_one && y_one);
+        std::mem::forget(r);
+        std::mem::forget(t);
+    }
+
+    /// Real `expect_type(Nat)` in empty ctx/defs: returns `Ok(0)`, counter stays 0.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(<crate::Term as std::clone::Clone>::clone, stub_clone_bounded)]
+    fn prove_expect_type_nat() {
+        let mut c = 0usize;
+        let r = expect_type(&Term::Nat, &Map::new(), &Map::new(), &mut c);
+        assert!(matches!(r, Ok(0)), "expect_type(Nat) != Ok(0)");
+        assert!(c == 0, "fresh counter changed");
+        kani::cover!(matches!(r, Ok(0)));
+    }
+
+    /// Real `infer(Zero)` and `check(Zero, Nat)` in empty ctx/defs: `Ok(Nat)` and `Ok(())`, counter 0.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(2)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(<crate::Term as std::clone::Clone>::clone, stub_clone_bounded)]
+    fn prove_check_zero_nat() {
+        let mut c = 0usize;
+        let ty = infer(&Term::Zero, &Map::new(), &Map::new(), &mut c);
+        assert!(matches!(&ty, Ok(Term::Nat)) && c == 0, "infer(Zero) != Ok(Nat)");
+        let r = check(&Term::Zero, &Term::Nat, &Map::new(), &Map::new(), &mut c);
+        assert!(r.is_ok() && c == 0, "check(Zero, Nat) failed");
+        kani::cover!(r.is_ok());
+        std::mem::forget(ty);
+    }
+
+    /// Exact contract of `prove_check_zero_nat`.
+    #[cfg(feature = "kani-bounded-terms")]
+    fn stub_check_zero_nat(
+        t: &Term,
+        expected: &Term,
+        ctx: &Map<Term>,
+        defs: &Map<Term>,
+        c: &mut usize,
+    ) -> Result<(), String> {
+        assert!(matches!(t, Term::Zero) && matches!(expected, Term::Nat));
+        assert!(ctx.is_empty() && defs.is_empty() && *c == 0);
+        Ok(())
+    }
+
+    /// Real `infer(Succ^d(Zero))` for symbolic `d in {1, 2}` using verified `check(Zero, Nat)`.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(crate::check, stub_check_zero_nat)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    fn prove_infer_succ_zero() {
+        let d: u8 = kani::any();
+        kani::assume(d == 1 || d == 2);
+        let mut inner = Term::Zero;
+        if d == 2 {
+            inner = Term::Succ(bx(inner));
+        }
+        let t = Term::Succ(bx(inner));
+        let mut c = 0usize;
+        let r = infer(&t, &Map::new(), &Map::new(), &mut c);
+        assert!(matches!(&r, Ok(Term::Nat)) && c == 0, "infer(Succ^d(Zero)) != Ok(Nat)");
+        kani::cover!(d == 1);
+        kani::cover!(d == 2);
+        std::mem::forget(r);
+        std::mem::forget(t);
+    }
+
+    /// Combined contract of `prove_check_zero_nat` (`d == 0`) and `prove_infer_succ_zero` (`d in {1, 2}`).
+    #[cfg(feature = "kani-bounded-terms")]
+    fn stub_infer_nat_012(
+        t: &Term,
+        ctx: &Map<Term>,
+        defs: &Map<Term>,
+        c: &mut usize,
+    ) -> Result<Term, String> {
+        assert!(ctx.is_empty() && defs.is_empty() && *c == 0);
+        assert!(matches!(as_nat_literal(t), Some(0 | 1 | 2)));
+        Ok(Term::Nat)
+    }
+
+    /// Exact contract of `prove_refl_components` (`def_eq(Nat, Nat) == true`, empty defs, counter 0).
+    #[cfg(feature = "kani-bounded-terms")]
+    fn stub_def_eq_nat_empty(t1: &Term, t2: &Term, defs: &Map<Term>, c: &mut usize) -> bool {
+        assert!(matches!(t1, Term::Nat) && matches!(t2, Term::Nat) && defs.is_empty() && *c == 0);
+        true
+    }
+
+    /// Real `check(n, Nat)` for symbolic `n in {0, 1, 2}` using verified `infer(n)` and `def_eq(Nat, Nat)`.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    #[kani::stub(crate::infer, stub_infer_nat_012)]
+    #[kani::stub(crate::def_eq, stub_def_eq_nat_empty)]
+    #[kani::stub(crate::pretty_single, stub_pretty_single)]
+    #[kani::stub(crate::reduction_hint, stub_reduction_hint)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    fn prove_check_nat_bounded() {
+        let d: u8 = kani::any();
+        kani::assume(d <= 2);
+        let mut n = Term::Zero;
+        if d >= 1 {
+            n = Term::Succ(bx(n));
+        }
+        if d == 2 {
+            n = Term::Succ(bx(n));
+        }
+        let mut c = 0usize;
+        let r = check(&n, &Term::Nat, &Map::new(), &Map::new(), &mut c);
+        assert!(r.is_ok() && c == 0, "check(n, Nat) failed");
+        kani::cover!(d == 0);
+        kani::cover!(d == 1);
+        kani::cover!(d == 2);
+        std::mem::forget(n);
+    }
+
+    #[cfg(feature = "kani-bounded-terms")]
+    fn stub_expect_type_nat(
+        t: &Term,
+        ctx: &Map<Term>,
+        defs: &Map<Term>,
+        c: &mut usize,
+    ) -> Result<usize, String> {
+        assert!(matches!(t, Term::Nat) && ctx.is_empty() && defs.is_empty() && *c == 0);
+        Ok(0)
+    }
+
+    #[cfg(feature = "kani-bounded-terms")]
+    fn stub_check_nat_bounded(
+        t: &Term,
+        expected: &Term,
+        ctx: &Map<Term>,
+        defs: &Map<Term>,
+        c: &mut usize,
+    ) -> Result<(), String> {
+        assert!(matches!(expected, Term::Nat) && ctx.is_empty() && defs.is_empty() && *c == 0);
+        assert!(matches!(as_nat_literal(t), Some(0 | 1 | 2)));
+        Ok(())
+    }
+
+    /// Real `infer(Refl Nat n)` for symbolic `n in {0, 1, 2}` (depth <= 3) using verified
+    /// `expect_type(Nat)` and `check(n, Nat)`: returns `Ok(Eq Nat n n)`, counter stays 0.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    #[kani::stub(crate::expect_type, stub_expect_type_nat)]
+    #[kani::stub(crate::check, stub_check_nat_bounded)]
+    #[kani::stub(<crate::Term as std::clone::Clone>::clone, stub_clone_bounded)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    fn prove_infer_refl_bounded() {
+        let d: u8 = kani::any();
+        kani::assume(d <= 2);
+        let mut n = Term::Zero;
+        if d >= 1 {
+            n = Term::Succ(bx(n));
+        }
+        if d == 2 {
+            n = Term::Succ(bx(n));
+        }
+        let p = Term::Refl(bx(Term::Nat), bx(n));
+        let mut c = 0usize;
+        let r = infer(&p, &Map::new(), &Map::new(), &mut c);
+        match &r {
+            Ok(Term::Eq(a, x, y)) => {
+                assert!(matches!(a.as_ref(), Term::Nat), "wrong Refl type");
+                assert!(as_nat_literal(x) == Some(d as usize), "wrong left endpoint");
+                assert!(as_nat_literal(y) == Some(d as usize), "wrong right endpoint");
+            }
+            _ => panic!("infer(Refl Nat n) failed"),
+        }
+        assert!(c == 0, "fresh counter changed");
+        kani::cover!(d == 0);
+        kani::cover!(d == 1);
+        kani::cover!(d == 2);
+        std::mem::forget(r);
+        std::mem::forget(p);
+    }
+
+    /// Real `rename_binders(Lam n2 (Var d) (Var b))` under symbolic enclosing `{n1 -> n1;1}`,
+    /// `c = 1`, for all 16 combinations of `(n1, n2, d, b) in {x, y}^4`: domain uses the outer
+    /// scope, body uses the innermost binder, fresh name differs from outer, free names stay free.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name_small)]
+    fn prove_rename_lam_shadowing_16() {
+        let (n1, n2, d, b) = (any_name(), any_name(), any_name(), any_name());
+        let outer = if eq_short_name(&n1, "x") { "x;1" } else { "y;1" };
+        let mut scope = Map::new();
+        scope.insert(n1.clone(), outer.to_string());
+        let t = Term::Lam(n2.clone(), bx(Term::Var(d.clone())), bx(Term::Var(b.clone())));
+        let mut c = 1usize;
+        let r = rename_binders(&t, &scope, &mut c);
+        assert!(c == 2, "unexpected fresh counter");
+        match &r {
+            Term::Lam(m2, dom, body) => {
+                let exp_m2 = if eq_short_name(&n2, "x") { "x;2" } else { "y;2" };
+                assert!(eq_short_name(m2, exp_m2), "inner binder did not get fresh ;2 name");
+                assert!(!eq_short_name(m2, outer), "binder name collided with outer");
+                let exp_d = if eq_short_name(&d, &n1) { outer } else { d.as_str() };
+                assert!(matches!(dom.as_ref(), Term::Var(s) if eq_short_name(s, exp_d)), "domain scope wrong");
+                let exp_b = if eq_short_name(&b, &n2) {
+                    m2.as_str()
+                } else if eq_short_name(&b, &n1) {
+                    outer
+                } else {
+                    b.as_str()
+                };
+                assert!(matches!(body.as_ref(), Term::Var(s) if eq_short_name(s, exp_b)), "body scope wrong");
+            }
+            _ => panic!("binder lost"),
+        }
+        kani::cover!(eq_short_name(&n1, &n2) && eq_short_name(&d, &n1) && eq_short_name(&b, &n2));
+        kani::cover!(!eq_short_name(&n1, &n2) && eq_short_name(&d, &n1) && eq_short_name(&b, &n1));
+        kani::cover!(eq_short_name(&n1, &n2) && !eq_short_name(&d, &n1) && !eq_short_name(&b, &n2));
+        std::mem::forget(r);
+        std::mem::forget(t);
+        std::mem::forget(scope);
+    }
+
+    /// Real `rename_binders(Pi n2 (Var d) (Var b))` under symbolic enclosing `{n1 -> n1;1}`,
+    /// `c = 1`, for all 16 combinations of `(n1, n2, d, b) in {x, y}^4`.
+    #[cfg(feature = "kani-bounded-terms")]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    #[kani::stub(std::fmt::format, stub_format)]
+    #[kani::stub(crate::fresh_name, stub_fresh_name_small)]
+    fn prove_rename_pi_shadowing_16() {
+        let (n1, n2, d, b) = (any_name(), any_name(), any_name(), any_name());
+        let outer = if eq_short_name(&n1, "x") { "x;1" } else { "y;1" };
+        let mut scope = Map::new();
+        scope.insert(n1.clone(), outer.to_string());
+        let t = Term::Pi(n2.clone(), bx(Term::Var(d.clone())), bx(Term::Var(b.clone())));
+        let mut c = 1usize;
+        let r = rename_binders(&t, &scope, &mut c);
+        assert!(c == 2, "unexpected fresh counter");
+        match &r {
+            Term::Pi(m2, dom, body) => {
+                let exp_m2 = if eq_short_name(&n2, "x") { "x;2" } else { "y;2" };
+                assert!(eq_short_name(m2, exp_m2), "inner binder did not get fresh ;2 name");
+                assert!(!eq_short_name(m2, outer), "binder name collided with outer");
+                let exp_d = if eq_short_name(&d, &n1) { outer } else { d.as_str() };
+                assert!(matches!(dom.as_ref(), Term::Var(s) if eq_short_name(s, exp_d)), "domain scope wrong");
+                let exp_b = if eq_short_name(&b, &n2) {
+                    m2.as_str()
+                } else if eq_short_name(&b, &n1) {
+                    outer
+                } else {
+                    b.as_str()
+                };
+                assert!(matches!(body.as_ref(), Term::Var(s) if eq_short_name(s, exp_b)), "body scope wrong");
+            }
+            _ => panic!("binder lost"),
+        }
+        kani::cover!(eq_short_name(&n1, &n2) && eq_short_name(&d, &n1) && eq_short_name(&b, &n2));
+        kani::cover!(!eq_short_name(&n1, &n2) && eq_short_name(&d, &n1) && eq_short_name(&b, &n1));
+        kani::cover!(eq_short_name(&n1, &n2) && !eq_short_name(&d, &n1) && !eq_short_name(&b, &n2));
+        std::mem::forget(r);
+        std::mem::forget(t);
+        std::mem::forget(scope);
     }
 
     // ---------------------------------------------------------------- bounded soundness

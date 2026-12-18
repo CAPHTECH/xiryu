@@ -131,6 +131,7 @@ pub struct FeaturesConfig {
     pub pools: bool,
     pub queues: bool,
     pub bags: bool,
+    pub maps: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -154,6 +155,10 @@ pub struct LimitsConfig {
     pub max_bags: usize,
     pub max_bag_cap: usize,
     pub max_bag_items: usize,
+    pub max_maps: usize,
+    pub max_map_cells: usize,
+    pub max_structs: usize,
+    pub max_types: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -265,6 +270,7 @@ pub struct VarDecl {
     pub xry_values: VarValues,
     pub is_internal: bool,
     pub is_container_internal: bool,
+    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,16 +305,220 @@ pub struct PoolFieldDef {
     pub default: PoolFieldDefault,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum MapKey {
+    Int(i64),
+    Label(String),
+}
+
+impl MapKey {
+    pub fn display(&self) -> String {
+        match self {
+            MapKey::Int(n) => n.to_string(),
+            MapKey::Label(s) => s.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeDef {
+    KeyDomain(Vec<MapKey>),
+    Bool,
+    Enum(Vec<String>),
+    Int(i64, i64),
+    Struct(Vec<PoolFieldDef>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MapValueKind {
+    Scalar(PoolFieldKind, PoolFieldDefault),
+    Record(Vec<PoolFieldDef>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapDef {
+    pub name: String,
+    pub decl_idx: usize,
+    pub key_domains: Vec<Vec<MapKey>>,
+    pub value: MapValueKind,
+    pub is_set: bool,
+    pub is_rel: bool,
+    pub set_init: Option<Vec<MapKey>>,
+}
+
+impl MapDef {
+    pub fn arity(&self) -> usize {
+        self.key_domains.len()
+    }
+
+    pub fn field_index(&self, name: &str) -> Option<(usize, &PoolFieldDef)> {
+        match &self.value {
+            MapValueKind::Record(fields) => fields.iter().enumerate().find(|(_, f)| f.name == name),
+            MapValueKind::Scalar(_, _) => None,
+        }
+    }
+
+    pub fn key_indices(&self, keys: &[MapKey]) -> Option<Vec<usize>> {
+        if keys.len() != self.key_domains.len() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(keys.len());
+        for (dom, k) in self.key_domains.iter().zip(keys.iter()) {
+            let pos = dom.iter().position(|x| x == k)?;
+            out.push(pos);
+        }
+        Some(out)
+    }
+
+    pub fn cell_domain_name(&self, key_indices: &[usize], field_idx: Option<usize>) -> String {
+        let kpart: String = key_indices
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join("_");
+        match field_idx {
+            Some(fi) => format!("__mp_{}__k{kpart}__f{fi}", self.decl_idx),
+            None => format!("__mp_{}__k{kpart}", self.decl_idx),
+        }
+    }
+
+    pub fn cell_xry_name(&self, key_indices: &[usize], field_idx: Option<usize>) -> String {
+        let kpart: String = key_indices
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join("_");
+        match field_idx {
+            Some(fi) => format!("mp_{}_k{kpart}_f{fi}", self.decl_idx),
+            None => format!("mp_{}_k{kpart}", self.decl_idx),
+        }
+    }
+
+    pub fn cell_display_name(&self, key_indices: &[usize], field_name: Option<&str>) -> String {
+        let kdisp: String = self
+            .key_domains
+            .iter()
+            .zip(key_indices.iter())
+            .map(|(dom, &ki)| dom[ki].display())
+            .collect::<Vec<_>>()
+            .join(",");
+        match field_name {
+            Some(fname) => format!("{}[{kdisp}].{fname}", self.name),
+            None => format!("{}[{kdisp}]", self.name),
+        }
+    }
+
+    pub fn all_key_combos(&self) -> Vec<Vec<usize>> {
+        let mut combos: Vec<Vec<usize>> = vec![Vec::new()];
+        for dom in &self.key_domains {
+            let mut nxt = Vec::with_capacity(combos.len() * dom.len());
+            for c in &combos {
+                for ki in 0..dom.len() {
+                    let mut c2 = c.clone();
+                    c2.push(ki);
+                    nxt.push(c2);
+                }
+            }
+            combos = nxt;
+        }
+        combos
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructDef {
+    pub name: String,
+    pub decl_idx: usize,
+    pub fields: Vec<PoolFieldDef>,
+}
+
+impl StructDef {
+    pub fn field_index(&self, name: &str) -> Option<(usize, &PoolFieldDef)> {
+        self.fields.iter().enumerate().find(|(_, f)| f.name == name)
+    }
+
+    pub fn field_domain_name(&self, field_idx: usize) -> String {
+        format!("__st_{}__f{field_idx}", self.decl_idx)
+    }
+
+    pub fn field_xry_name(&self, field_idx: usize) -> String {
+        format!("st_{}_f{field_idx}", self.decl_idx)
+    }
+
+    pub fn field_display_name(&self, field_idx: usize) -> String {
+        format!("{}.{}", self.name, self.fields[field_idx].name)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoundSource {
+    Pool(String),
+    Map(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundVar {
+    pub source: BoundSource,
+    pub key_idx: usize,
+    pub key: MapKey,
+    pub domain: Vec<MapKey>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoolDef {
     pub name: String,
     pub size: usize,
     pub fields: Vec<PoolFieldDef>,
+    pub keys: Vec<MapKey>,
+    pub decl_idx: usize,
+    pub is_legacy_numeric: bool,
 }
 
 impl PoolDef {
     pub fn field(&self, name: &str) -> Option<&PoolFieldDef> {
         self.fields.iter().find(|f| f.name == name)
+    }
+
+    pub fn field_index(&self, name: &str) -> Option<(usize, &PoolFieldDef)> {
+        self.fields.iter().enumerate().find(|(_, f)| f.name == name)
+    }
+
+    pub fn key_index(&self, key: &MapKey) -> Option<usize> {
+        self.keys.iter().position(|k| k == key)
+    }
+
+    pub fn cell_domain_name(&self, key_idx: usize, field_idx: usize) -> String {
+        if self.is_legacy_numeric {
+            format!("{}__{key_idx}__{}", self.name, self.fields[field_idx].name)
+        } else {
+            format!("__pl_{}__k{key_idx}__f{field_idx}", self.decl_idx)
+        }
+    }
+
+    pub fn cell_xry_name(&self, key_idx: usize, field_idx: usize) -> String {
+        if self.is_legacy_numeric {
+            format!(
+                "pl_{}_{}__{key_idx}__{}",
+                self.name.len(),
+                self.name,
+                self.fields[field_idx].name
+            )
+        } else {
+            format!("pl_{}_k{key_idx}_f{field_idx}", self.decl_idx)
+        }
+    }
+
+    pub fn cell_display_name(&self, key_idx: usize, field_idx: usize) -> Option<String> {
+        if self.is_legacy_numeric {
+            None
+        } else {
+            Some(format!(
+                "{}[{}].{}",
+                self.name,
+                self.keys[key_idx].display(),
+                self.fields[field_idx].name
+            ))
+        }
     }
 }
 
@@ -344,6 +554,8 @@ pub struct DeclarativeSpec {
     pub pools: HashMap<String, PoolDef>,
     pub queues: HashMap<String, QueueDef>,
     pub bags: HashMap<String, BagDef>,
+    pub maps: HashMap<String, MapDef>,
+    pub structs: HashMap<String, StructDef>,
     pub states: Vec<String>,
     pub initial_state: Option<String>,
     pub roles: Vec<String>,

@@ -135,8 +135,8 @@ AMBIGUITIES = {
                           "folded (counts as non-constant), as in the product's expansion. A comparison over two "
                           "or more variables is never folded here; the product folds some of those that hold for "
                           "every value (not modelled).",
-    "M12-fair-instance": "Phase 1: `fair lock(alice)` is not parsed as an instance name (rejected like any bad "
-                         "fairness expression); naming the family `fair lock` is a SPEC ERROR.",
+    "M12-fair-instance": "Phase 1d: `fair a(k)`, `fair some a`, `fair each a` (and weak_fair / strong_fair "
+                         "variants) are supported explicitly; bare `fair a` on an indexed action stays a SPEC ERROR.",
 }
 
 
@@ -191,11 +191,16 @@ class Cell:
 class MapDecl:
     name: str
     is_set: bool
-    key_kind: str  # "int" | "label"
+    key_kind: str  # "int" | "label" | "tuple"
     keys: tuple
     val_kind: str  # "bool" | "enum" | "int"
     values: tuple
     default: object = None  # None | ("value", v) | ("set", frozenset of keys)
+    key_domains: tuple = ()  # ((axis_kind, axis_keys), ...)
+
+    @property
+    def arity(self) -> int:
+        return len(self.key_domains) if self.key_domains else 1
 
     @property
     def key_set(self) -> frozenset:
@@ -371,21 +376,24 @@ def _walk(e):
 # ---------------------------------------------------------------- parser
 _TOKEN_RE = re.compile(
     r"\s*(?:(?P<op><->|->|==|!=|<=|>=|[(),+\-<>:])"
-    r"|(?P<cell>(?:next\.)?[A-Za-z_][A-Za-z0-9_]*\[\s*[^\]\s]*\s*\])"
+    r"|(?P<cell>(?:next\.)?[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\])"
     r"|(?P<word>[\w.]+))"
 )
-_CELL_RE = re.compile(rf"(next\.)?({IDENT})\[\s*([^\]\s]*)\s*\]")
+_CELL_RE = re.compile(rf"(next\.)?({IDENT})\[([^\]]*)\]")
+_KEY_PART_RE = re.compile(r"[+-]?[A-Za-z0-9_]+")
 
 
 def _ref_tok(tok: str):
-    """(is_next, ref) for `x`, `next.x`, `m[k]`, `next.m[k]` (ref = name or Cell with a RawKey);
-    None for anything else."""
+    """(is_next, ref) for `x`, `next.x`, `m[k]`, `m[k1,k2]`, `next.m[k1,k2]`; None for anything else."""
     m = re.fullmatch(rf"(next\.)?({IDENT})", tok)
     if m:
         return bool(m.group(1)), m.group(2)
     m = _CELL_RE.fullmatch(tok)
     if m:
-        return bool(m.group(1)), Cell(m.group(2), RawKey(m.group(3)))
+        parts = [p.strip() for p in m.group(3).split(",")]
+        if not parts or any(not _KEY_PART_RE.fullmatch(p) for p in parts):
+            raise SpecError(f"invalid map key in {tok!r}")
+        return bool(m.group(1)), Cell(m.group(2), RawKey(",".join(parts)))
     return None
 _CMP_OPS = ("==", "!=", "<", "<=", ">", ">=")
 _NON_VAL = {"(", ")", ",", "+", "-", "<", ">", "<=", ">=", "==", "!=", "->", "<->", "and", "or", "not"}
@@ -713,7 +721,9 @@ def _getter(ref, nxt: bool):
 
 
 def key_text(key) -> str:
-    """Public spelling of a normalized key (decimal for int keys, the label otherwise)."""
+    """Public spelling of a normalized key (decimal for int keys, label otherwise; comma-joined for tuples)."""
+    if isinstance(key, tuple):
+        return ",".join(str(x) for x in key)
     return str(key)
 
 
@@ -764,6 +774,13 @@ def _check_expr(spec: Spec, root):
                 if node.var not in spec.kinds:
                     raise SpecError(f"undeclared variable {node.var!r}")
                 if spec.kinds[node.var] == "map":
+                    if node.op in ("==", "!=") and isinstance(node.val, str) and spec.kinds.get(node.val) == "map":
+                        ml, mr = spec.maps[node.var], spec.maps[node.val]
+                        if ml.key_domains != mr.key_domains:
+                            raise SpecError(f"map key domain mismatch between {node.var!r} and {node.val!r}")
+                        if ml.val_kind != mr.val_kind or ml.values != mr.values:
+                            raise SpecError(f"map value domain mismatch between {node.var!r} and {node.val!r}")
+                        continue
                     raise SpecError(f"map {node.var!r} used as a value (write {node.var}[<key>])")
             kind = _kind_of(spec, node.var)
             what = public_name(node.var)
@@ -937,14 +954,26 @@ def _parse_map_decl(kw: str, rest: str) -> MapDecl:
         name, keys_t, vals_t, dflt = mm.group(1), mm.group(2), mm.group(3), mm.group(4)
         val_kind, values = _parse_value_domain(vals_t)
     else:
+        if "->" in rest:
+            raise SpecError(f"bad {kw} declaration {rest!r}")
         mm = re.fullmatch(rf"({IDENT})\s*:\s*(.*?)\s*(?:=\s*(.*?))?", rest)
         if not mm:
-            raise SpecError(f"bad set declaration {rest!r}")
+            raise SpecError(f"bad {kw} declaration {rest!r}")
         name, keys_t, dflt = mm.group(1), mm.group(2), mm.group(3)
         val_kind, values = "bool", (False, True)
     if name in KEYWORDS:
         raise SpecError(f"reserved word {name!r} as map name")
-    key_kind, keys = _parse_key_domain(keys_t)
+    axis_texts = [p.strip() for p in keys_t.split(",")]
+    if not axis_texts or any(not p for p in axis_texts):
+        raise SpecError(f"bad key domain {keys_t!r}")
+    if kw == "set" and len(axis_texts) != 1:
+        raise SpecError(f"set {name!r} takes a single key domain")
+    key_domains = tuple(_parse_key_domain(p) for p in axis_texts)
+    if len(key_domains) == 1:
+        key_kind, keys = key_domains[0]
+    else:
+        key_kind = "tuple"
+        keys = tuple(itertools.product(*(ax_keys for _, ax_keys in key_domains)))
     default = None
     if dflt is not None:
         if kw == "set":
@@ -974,7 +1003,7 @@ def _parse_map_decl(kw: str, rest: str) -> MapDecl:
                 if dflt not in values:
                     raise SpecError(f"default {dflt!r} not a declared value")
                 default = ("value", dflt)
-    return MapDecl(name, kw == "set", key_kind, keys, val_kind, values, default)
+    return MapDecl(name, kw == "set", key_kind, keys, val_kind, values, default, key_domains)
 
 
 def _default_init(md: MapDecl):
@@ -1088,6 +1117,8 @@ def _resolve(spec: Spec, e, bind=None, prod: int = 1, depth: int = 0):
     def ref(r):
         if isinstance(r, Cell) and isinstance(r.key, RawKey):
             return Cell(r.map, _resolve_key(spec, r.map, r.key.text, bind))
+        if isinstance(r, str) and r in bind:
+            raise SpecError(f"bound variable {r!r} can only be used as a map key or compared with another bound variable")
         return r
 
     def rint(x):
@@ -1098,6 +1129,14 @@ def _resolve(spec: Spec, e, bind=None, prod: int = 1, depth: int = 0):
         return x
 
     if isinstance(e, Lit):
+        if isinstance(e.var, str) and e.var in bind:
+            if e.nxt or e.val_nxt or e.op not in ("==", "!=") or not (isinstance(e.val, str) and e.val in bind):
+                raise SpecError(f"bound variable {e.var!r} can only be used as a map key or compared with ==/!= against another bound variable")
+            bm_l, kl = spec.maps[bind[e.var][0]], bind[e.var][1]
+            bm_r, kr = spec.maps[bind[e.val][0]], bind[e.val][1]
+            if bm_l.key_domains != bm_r.key_domains:
+                raise SpecError(f"cannot compare bound variables {e.var!r} and {e.val!r}: key domains differ")
+            return BoolConst((kl == kr) == (e.op == "=="))
         return Lit(e.nxt, ref(e.var), e.op, ref(e.val), e.val_nxt, e.const)
     if isinstance(e, IntCmp):
         return IntCmp(e.op, rint(e.a), rint(e.b))
@@ -1113,6 +1152,8 @@ def _resolve(spec: Spec, e, bind=None, prod: int = 1, depth: int = 0):
         md = spec.maps.get(e.map)
         if md is None:
             raise SpecError(f"{e.kind}({e.var} in {e.map}): not a declared map/set")
+        if md.arity != 1:
+            raise SpecError(f"{e.kind}({e.var} in {e.map}): multi-argument map requires 1-key map per axis")
         enum_values = {v for n, k in spec.kinds.items() if k == "enum" for v in spec.domains[n]}
         enum_values |= {v for m in spec.maps.values() if m.val_kind == "enum" for v in m.values}
         if (e.var in KEYWORDS or e.var in spec.kinds or (md.key_kind == "label" and e.var in md.key_set)
@@ -1130,21 +1171,32 @@ def _resolve(spec: Spec, e, bind=None, prod: int = 1, depth: int = 0):
     return e
 
 
+def _resolve_axis_key(spec: Spec, mname: str, axis_kind: str, axis_keys: tuple, text: str, bind, check_ambig: bool = True):
+    if bind and text in bind:
+        bmap, bkey = bind[text]
+        bm = spec.maps[bmap]
+        if (axis_kind, axis_keys) != bm.key_domains[0]:
+            raise SpecError(f"{mname}[{text}]: {text!r} is bound to {bmap!r}, whose key domain differs from {mname!r}")
+        return bkey
+    if check_ambig and axis_kind == "label" and text in spec.kinds:
+        raise SpecError(f"{mname}[{text}]: key {text!r} is also a declared name (ambiguous)")
+    return _norm_key(axis_kind, frozenset(axis_keys), text, mname)
+
+
 def _resolve_key(spec: Spec, mname: str, text: str, bind):
     md = spec.maps.get(mname)
     if md is None:
         if mname in spec.kinds:
             raise SpecError(f"{mname!r} is not a map/set and cannot be indexed")
         raise SpecError(f"undeclared map {mname!r}")
-    if bind and text in bind:
-        bmap, bkey = bind[text]
-        bm = spec.maps[bmap]
-        if (md.key_kind, md.keys) != (bm.key_kind, bm.keys):
-            raise SpecError(f"{mname}[{text}]: {text!r} is bound to {bmap!r}, whose key domain differs from {mname!r}")
-        return bkey
-    if md.key_kind == "label" and text in spec.kinds:
-        raise SpecError(f"{mname}[{text}]: key {text!r} is also a declared name (ambiguous)")
-    return _norm_key(md.key_kind, md.key_set, text, mname)
+    parts = [p.strip() for p in text.split(",")]
+    if len(parts) != md.arity:
+        raise SpecError(f"{mname} expects {md.arity} key(s), got {len(parts)}")
+    resolved = tuple(
+        _resolve_axis_key(spec, mname, ak, aks, part, bind)
+        for (ak, aks), part in zip(md.key_domains, parts)
+    )
+    return resolved[0] if md.arity == 1 else resolved
 
 
 def _expand_includes(text: str, base_dir: Path | None, source_name: str | None) -> list[str]:
@@ -1270,18 +1322,23 @@ def parse_spec(
                 mm = re.fullmatch(rf"({IDENT})\s+(-?\d+)\.\.(-?\d+)", rest)
                 if not mm:
                     raise SpecError(f"bad int {rest!r}")
-                name, lo, hi = mm.group(1), int(mm.group(2)), int(mm.group(3))
+                lo_raw, hi_raw = mm.group(2), mm.group(3)
+                if len(lo_raw.lstrip("-")) > 4300 or len(hi_raw.lstrip("-")) > 4300:
+                    raise SpecError("int endpoint exceeds the 4300-digit limit")
+                name, lo, hi = mm.group(1), int(lo_raw), int(hi_raw)
                 if lo > hi:
                     raise SpecError("empty int range")
                 if hi - lo + 1 > MAX_DOMAIN_VALUES:
                     raise SpecError(f"int {name!r} has more than {MAX_DOMAIN_VALUES} values")
+                if not (-(1 << 63) <= lo <= (1 << 63) - 1 and -(1 << 63) <= hi <= (1 << 63) - 1):
+                    raise SpecError("int range endpoint does not fit in a signed 64-bit integer")
                 dom = tuple(range(lo, hi + 1))
             if name in spec.kinds or name in KEYWORDS:
                 raise SpecError(f"bad/duplicate declaration {name!r}")
             spec.kinds[name] = "bool" if kw == "var" else kw
             spec.domains[name] = dom
             spec.order.append(name)
-        elif kw in ("map", "set"):
+        elif kw in ("map", "set", "rel"):
             md = _parse_map_decl(kw, rest)
             if md.name in spec.kinds:
                 raise SpecError(f"bad/duplicate declaration {md.name!r}")
@@ -1293,23 +1350,29 @@ def parse_spec(
                 raise SpecError(f"bad action {rest!r}")
             aname, body = rest.split(":", 1)
             aname = aname.strip()
-            param = None
+            params_parsed = None
             hm = re.fullmatch(rf"({IDENT})\s*\((.*)\)", aname)
             if hm:
                 aname = hm.group(1)
-                params = [x.strip() for x in hm.group(2).split(",")]
-                if len(params) != 1:
-                    raise SpecError(f"indexed action {aname!r}: exactly one parameter in Phase 1")
-                pm = re.fullmatch(rf"({IDENT})\s+in\s+({IDENT})", params[0])
-                if not pm:
-                    raise SpecError(f"bad action parameter {params[0]!r} (write `k in <map>`)")
-                param = (pm.group(1), pm.group(2))
+                raw_params = [x.strip() for x in hm.group(2).split(",")]
+                parsed_list = []
+                seen_p = set()
+                for rp in raw_params:
+                    pm = re.fullmatch(rf"({IDENT})\s+in\s+({IDENT})", rp)
+                    if not pm:
+                        raise SpecError(f"bad action parameter {rp!r} (write `k in <map>`)")
+                    p_name, m_name = pm.group(1), pm.group(2)
+                    if p_name in seen_p:
+                        raise SpecError(f"duplicate parameter {p_name!r} in action {aname!r}")
+                    seen_p.add(p_name)
+                    parsed_list.append((p_name, m_name))
+                params_parsed = tuple(parsed_list)
             if not re.fullmatch(IDENT, aname) or aname in KEYWORDS:
                 raise SpecError(f"bad action name {aname!r}")
             if "=>" not in body:
                 raise SpecError(f"bad action {rest!r}")
             g_str, e_str = body.split("=>", 1)
-            actions_raw.append((aname, param, g_str.strip(), e_str.strip()))
+            actions_raw.append((aname, params_parsed, g_str.strip(), e_str.strip()))
         elif kw in ("fair", "weak_fair", "strong_fair"):
             fair_raw.append((kw, rest))
         elif kw in ("init", "rule", "assume", "trans", "forbid", "invariant", "eventually", "always_eventually"):
@@ -1386,44 +1449,120 @@ def parse_spec(
 
     atoms = all_atoms(spec)
     actions_map: dict[str, Action] = {}
-    for aname, param, g_str, e_str in actions_raw:
+    plain_actions: dict[str, Action] = {}
+    indexed_params: dict[str, tuple] = {}
+    for aname, params_parsed, g_str, e_str in actions_raw:
         g = parse_expr(g_str, prec, imp)
         _check_havoc_placement(g, allow_top=False)
         if uses_next(g):
             raise SpecError(f"`next.` in action guard {aname!r}")
         eff = parse_expr(e_str, prec, imp)
         _check_havoc_placement(eff, allow_top=True)
-        if param is None:
+        if params_parsed is None:
             instances = [(aname, None)]
         else:
-            binder, mname = param
-            if binder in KEYWORDS or binder in spec.kinds or binder in action_names:
-                raise SpecError(f"action {aname!r}: binder {binder!r} collides with a declared name")
-            if mname not in spec.maps:
-                raise SpecError(f"action {aname!r}: {mname!r} is not a declared map/set")
-            md = spec.maps[mname]
-            if md.key_kind == "label" and binder in md.key_set:
-                raise SpecError(f"action {aname!r}: binder {binder!r} is a key of {mname!r}")
-            if binder in enum_values:
-                raise SpecError(f"action {aname!r}: binder {binder!r} is an enum value")
-            instances = [(f"{aname}({key_text(k)})", {binder: (mname, k)}) for k in md.keys]
+            axis_lists = []
+            decl_prod = 1
+            for binder, mname in params_parsed:
+                if binder in KEYWORDS or binder in spec.kinds or binder in action_names:
+                    raise SpecError(f"action {aname!r}: binder {binder!r} collides with a declared name")
+                if mname not in spec.maps:
+                    raise SpecError(f"action {aname!r}: {mname!r} is not a declared map/set")
+                md = spec.maps[mname]
+                if md.arity != 1:
+                    raise SpecError(f"action {aname!r}: {mname!r} is multi-argument; range over a 1-key map")
+                if md.key_kind == "label" and binder in md.key_set:
+                    raise SpecError(f"action {aname!r}: binder {binder!r} is a key of {mname!r}")
+                if binder in enum_values:
+                    raise SpecError(f"action {aname!r}: binder {binder!r} is an enum value")
+                decl_prod *= len(md.keys)
+                axis_lists.append((binder, mname, md.keys))
+            if decl_prod > MAX_DOMAIN_VALUES:
+                raise SpecError(f"indexed action {aname!r} exceeds {MAX_DOMAIN_VALUES} instances")
+            instances = []
+            for combo in itertools.product(*(ks for _, _, ks in axis_lists)):
+                lbl = f"{aname}({','.join(key_text(k) for k in combo)})"
+                bind = {binder: (mname, k) for (binder, mname, _), k in zip(axis_lists, combo)}
+                instances.append((lbl, bind))
             spec.indexed[aname] = tuple(lbl for lbl, _ in instances)
+            indexed_params[aname] = params_parsed
         for label, bind in instances:
             gi = _resolve(spec, g, bind)
             ei = _resolve(spec, eff, bind)
             modified = modified_atoms(ei)
             frame = tuple(a for a in atoms if a not in modified)
             act = Action(label, gi, ei, frame)
+            actions_map[label] = act
             if bind is None:
-                actions_map[label] = act
+                plain_actions[label] = act
             spec.actions.append(act)
 
+    def _or_all(items):
+        out = items[0]
+        for x in items[1:]:
+            out = Or(out, x)
+        return out
+
+    def _resolve_indexed_fair(kw: str, arg: str):
+        # Quantifier expressions like `fair exists(k in m: ...)` take precedence.
+        hm = re.fullmatch(rf"({IDENT})\s*\((.*)\)", arg)
+        if hm and hm.group(1) in ("forall", "exists", "count") and ":" in hm.group(2):
+            return None
+        words = arg.split()
+        if len(words) == 2 and words[0] in ("some", "each") and re.fullmatch(IDENT, words[1]):
+            quant, target = words[0], words[1]
+            if target in spec.indexed:
+                return (quant, [actions_map[lbl] for lbl in spec.indexed[target]])
+            if target in plain_actions:
+                raise SpecError(f"{kw} {quant} {target}: not an indexed action")
+            raise SpecError(f"unknown indexed action {target!r} in {kw} {quant}")
+        if re.fullmatch(IDENT, arg) and arg in spec.indexed:
+            raise SpecError(f"{kw} {arg}: fairness on an indexed action must be explicit (`{kw} {arg}(<key>)`, `{kw} some {arg}`, or `{kw} each {arg}`)")
+        if hm:
+            iname, inner = hm.group(1), hm.group(2)
+            if iname in spec.indexed:
+                params = indexed_params[iname]
+                raw_keys = [] if not inner.strip() else [p.strip() for p in inner.split(",")]
+                if len(raw_keys) != len(params):
+                    raise SpecError(f"{kw} {arg}: indexed action {iname!r} expects {len(params)} key(s), got {len(raw_keys)}")
+                norm_ks = []
+                for rk, (_, mname) in zip(raw_keys, params):
+                    if not _KEY_PART_RE.fullmatch(rk):
+                        raise SpecError(f"invalid key {rk!r} in {arg!r}")
+                    md = spec.maps[mname]
+                    norm_ks.append(_resolve_axis_key(spec, mname, md.key_domains[0][0], md.key_domains[0][1], rk, None, check_ambig=False))
+                lbl = f"{iname}({','.join(key_text(k) for k in norm_ks)})"
+                return ("one", [actions_map[lbl]])
+            if iname in plain_actions:
+                raise SpecError(f"action {iname!r} is not an indexed action")
+        return None
+
     for kw, arg in fair_raw:
+        idx_target = _resolve_indexed_fair(kw, arg)
+        if idx_target is not None:
+            mode_f, acts = idx_target
+            if kw == "fair":
+                if mode_f == "some":
+                    spec.justices.append(_or_all([ActionTaken(a.name) for a in acts]))
+                else:
+                    for a in acts:
+                        spec.justices.append(ActionTaken(a.name))
+            elif kw == "weak_fair":
+                if mode_f == "some":
+                    spec.justices.append(Or(Not(_or_all([a.guard for a in acts])), _or_all([ActionTaken(a.name) for a in acts])))
+                else:
+                    for a in acts:
+                        spec.justices.append(Or(Not(a.guard), ActionTaken(a.name)))
+            else:
+                if mode_f == "some":
+                    spec.compassions.append((_or_all([a.guard for a in acts]), _or_all([ActionTaken(a.name) for a in acts])))
+                else:
+                    for a in acts:
+                        spec.compassions.append((a.guard, ActionTaken(a.name)))
+            continue
         is_ident = bool(re.fullmatch(IDENT, arg)) and arg not in KEYWORDS
-        if is_ident and arg in spec.indexed:
-            raise SpecError(f"{kw} {arg}: fairness of an indexed action is not supported (Phase 1)")
         if kw == "fair":
-            if is_ident and arg in actions_map:
+            if is_ident and arg in plain_actions:
                 spec.justices.append(ActionTaken(arg))
             elif is_ident and arg not in spec.kinds:
                 raise SpecError(f"undeclared var/action {arg!r} in fair")
@@ -1432,8 +1571,8 @@ def parse_spec(
                 _check_havoc_placement(fe, allow_top=False)
                 spec.justices.append(fe)
         elif kw == "weak_fair":
-            if is_ident and arg in actions_map:
-                act = actions_map[arg]
+            if is_ident and arg in plain_actions:
+                act = plain_actions[arg]
                 spec.justices.append(Or(Not(act.guard), ActionTaken(arg)))
             elif is_ident:
                 raise SpecError(f"unknown action {arg!r} in weak_fair")
@@ -1444,8 +1583,8 @@ def parse_spec(
                     raise SpecError("weak_fair needs action or `<enabled> -> <taken>`")
                 spec.justices.append(Or(Not(e.a), e.b))
         elif kw == "strong_fair":
-            if is_ident and arg in actions_map:
-                act = actions_map[arg]
+            if is_ident and arg in plain_actions:
+                act = plain_actions[arg]
                 spec.compassions.append((act.guard, ActionTaken(arg)))
             elif is_ident:
                 raise SpecError(f"unknown action {arg!r} in strong_fair")
@@ -1531,7 +1670,7 @@ def _compile(spec: Spec, e):
         is_var_rhs = (
             e.val_nxt
             or isinstance(e.val, Cell)
-            or kind == "bool"
+            or kind in ("bool", "map")
             or (kind == "enum" and e.val not in _dom_of(spec, e.var))
             or (kind == "int" and not re.fullmatch(r"-?\d+", e.val))
         )

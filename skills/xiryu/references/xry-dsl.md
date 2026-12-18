@@ -17,7 +17,7 @@ followed by a space.
 | `steps N` | Number of transitions N (states 0..N) | Default 0. Non-negative integer. `ltl` and `ltl_complete` need N ≥ 1. `induction` accepts 0. Pass `--auto-steps [MAX]` (default 32) to `check` to search upward on `INCONCLUSIVE` / `VACUOUS (fair_run)`. |
 | `var x` | Boolean variable | Name: letters, digits, `_` (not first a digit); not `not`/`and`/`or`/`next`/`unchanged`/`havoc`/`true`/`false`. Declared once. |
 | `enum s = a \| b \| c` | One-hot enum; exactly one value holds at each step | Referenced as `s==a`, `s!=a`, or `s1==s2` / `s1!=s2` when `s1` and `s2` declare the exact same `values` tuple. Values: letters, digits, `_`; 1..1024 values; no duplicates; not a reserved word. |
-| `int c lo..hi` | Bounded integer, one-hot over lo..hi | Supports `+`, `-` and comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), e.g. `next.c == c + 1`, `c < 3`. `lo <= hi`, at most 1024 values; negative bounds work (`int t -2..1`). Direct comparisons between bare `c` / `next.c` (incl. `(c)`) and an out-of-range integer constant literal (incl. `-1` / `(-1)`) raise `SPEC ERROR` **symmetrically** on LHS or RHS; multi-term arithmetic (`c + 1 == 5`) and two-var comparisons remain valid and evaluate to false when out of range (no wrap-around). Multi-var comparison product capped at `MAX_INT_CMP_PRODUCT` (4096). |
+| `int c lo..hi` | Bounded integer, one-hot over lo..hi | Supports `+`, `-` and comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), e.g. `next.c == c + 1`, `c < 3`. `lo <= hi`, both bounds within signed 64 bits and at most 4300 digits, at most 1024 values; negative bounds work (`int t -2..1`). Direct comparisons between bare `c` / `next.c` (incl. `(c)`) and an out-of-range integer constant literal (incl. `-1` / `(-1)`) raise `SPEC ERROR` **symmetrically** on LHS or RHS; multi-term arithmetic (`c + 1 == 5`) and two-var comparisons remain valid and evaluate to false when out of range (no wrap-around). Multi-var comparison product capped at `MAX_INT_CMP_PRODUCT` (4096). |
 | `map m : <keys> -> <values> [= <default>]` | Finite map: one variable (*cell*) per key | Keys: a signed range `lo..hi` (`0..3`, `-1..1`; both ends within signed 64 bits, 1..1024 keys) or labels `a \| b \| c` (enum-value syntax, 1..1024, no duplicates). Values: `bool`, labels `idle \| busy`, or `lo..hi`. Read a cell as `m[k]` / `next.m[k]` with a constant key (see [Finite maps and sets](#finite-maps-and-sets)). `= <default>` sets every cell at step 0 (`true`/`false`, a label, or an integer). |
 | `set s : <keys> [= {k1, k2}]` | Finite set = map from the keys to `bool` | `= {a, b}` makes the listed keys true and every other key false; `= {}` all false. |
 | `init <expr>` | Constraint at step 0 | No `next.`, `unchanged(...)`, or `havoc(...)`. |
@@ -132,36 +132,51 @@ forbid pc1==crit and pc0==wait and turn==0
 Weaken `p0_enter`'s guard to `pc0==wait` and check only the first `forbid` with `mode bmc`, `steps 6`:
 the result is a VIOLATION whose last step has both processes in `crit`.
 
-## Finite maps and sets
+## Finite maps, sets and relations
 
-A `map` / `set` is a family of ordinary variables, one per key, so everything above applies to each
-cell: `m[k]` of a `bool` map is a literal (`m[a]`, `not next.m[a]`), an enum/int-valued cell is compared
+A `map` / `set` / `rel` is a family of ordinary variables, one per key tuple, so everything above applies to each
+cell: `m[k]` or `r[k1, k2]` of a `bool` map/rel is a literal (`m[a]`, `not next.r[a, d1]`), an enum/int-valued cell is compared
 like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <= n[b]`), and
 `unchanged(m)` / `havoc(m)` cover all cells (`unchanged(m[a])` one cell).
 
-- **Keys.** `m[k]` takes one constant key, the parameter of the indexed action it is in, or the bound
-  variable of an enclosing quantifier. Integer keys
+- **Multi-argument maps & `rel` sugar (Phase 1c).** Write `map perm : alice | bob, doc1 | doc2 -> bool = false`
+  or `rel owns : alice | bob, doc1 | doc2 = false` (`rel` is sugar for `map ... -> bool`; `set` stays single-key).
+  Index with comma-separated keys `owns[alice, doc1]` (public name `owns[alice,doc1]`; internal `@<decl>.<i0>.<i1>`).
+  Wrong arity (`owns[alice]`) is a SPEC ERROR.
+- **Whole-map equality (Phase 1c).** `m == n`, `m != n`, `next.m == m`, `next.m != m`, `next.m == next.n` are
+  supported whenever both maps have identical key domains and value domains, expanding to a per-cell conjunction
+  (negated for `!=`). Every cell of a `next.`-prefixed map is added to the action's written set, so
+  `action copy: true => next.b == a` frees `b` and frames `a`, while `action bump: true => next.m != m` frees `m`.
+  Comparing maps with mismatched keys or values, or with `<`/`<=`/`>`/`>=`, is a SPEC ERROR.
+- **Keys.** `m[k]` (or `r[k1, k2]`) takes constant keys, parameters of the indexed action it is in, or bound
+  variables of enclosing quantifiers. Integer keys
   are compared as numbers (`m[007]`, `m[7]` and `m[+7]` are the same cell); label keys are compared as
   written (`007` and `7` are two different labels). An unknown or out-of-range key, a label that is
   also a declared name (ambiguous), a bare `m` where a cell is expected, and `x[k]` on a non-map are
-  SPEC ERRORs. No `m[x]` with a variable `x`, no arithmetic in brackets. Spaces inside the brackets
-  are allowed (`m[ a ]`), not before `[`. Very long integer keys are compared by value (`m[0001]` is `m[1]`).
+  SPEC ERRORs. No `m[x]` with a state variable `x` (symbolic indexing is deferred), no arithmetic in brackets. Spaces inside the brackets
+  are allowed (`m[ a ]`, `r[a, b]`), not before `[`. Very long integer keys are compared by value (`m[0001]` is `m[1]`).
 - **Frames.** As for plain variables: in each action (each instance of an indexed action), a cell
   that does not appear under `next.`, in `unchanged(...)` or in `havoc(...)` keeps its value.
   `unchanged(m)` together with `havoc(m[a])` is a SPEC ERROR. `trans` gets no frame.
-- **Indexed actions.** `action a(k in m): ...` is one action per key of `m`, named `a(<key>)`. The
-  parameter name must not be a declared name, an action name, a key label of `m`, an enum value or a
-  reserved word.
+- **Indexed actions (single or multi-parameter).** `action a(k1 in m1[, k2 in m2, ...]): ...` expands to one
+  action per key tuple across the 1-key maps/sets `m1, ...` (at most 1024 instances per declaration, 4096 total),
+  named `a(k1)` or `a(k1,k2)`. Parameter names must be distinct and must not be a declared name, an action name,
+  a key label of the bound map, an enum value or a reserved word.
+- **Bound-variable comparisons (Phase 1c).** Bound variables from indexed-action parameters and/or enclosing
+  quantifiers can be compared with `u == v` and `u != v` whenever they range over the exact same key domain
+  (for example `action move(u in st, v in st): u != v and ...` or `forall(v in m: v != u -> not m[v])`). Comparing
+  bound variables from different key domains, ordered `<` / `<=`, `next.u`, `u == constant`, or bare `u` are SPEC ERRORs.
 - **Quantifiers.** `forall(k in m: body)`, `exists(k in m: body)` and `count(k in m: body) <op> c` (`<op>` one of
-  `== != < <= > >=`, `c` an integer constant, possibly negative) range over the keys of map/set `m`; the body is
-  re-read once per key with `m[k]` (and `n[k]` for a map with exactly the same keys) naming that key's cell, and the
+  `== != < <= > >=`, `c` an integer constant, possibly negative) range over the keys of a 1-key map/set `m`; the body is
+  re-read once per key with `m[k]` (and `n[k]` for a map with the same keys on that axis) naming that key's cell, and the
   copies are joined by `and` (`forall`), `or` (`exists`) or "at least / exactly c of them are true" (`count`).
   They may appear in any formula (guards, effects, `init`, `rule`, `assume`, `trans`, properties, `fair`,
   `map.txt` right sides, `structure --terminal` / `--monotone`) and nest. Rules (each a SPEC ERROR):
   - The binder must not be a declared name, a key label of `m`, an enum value, a reserved word, or a name already
-    bound by an enclosing quantifier or the action's parameter. `m` must be a declared map or set.
-  - The bound variable is only a key: `m[k]`. Using it as a value or comparing bound variables (`k`, `m[k] == k`,
-    `k != j`) is not supported yet (Phase 1c). `n[k]` on a map with other keys is an error.
+    bound by an enclosing quantifier or the action's parameter. `m` must be a declared 1-key map or set.
+  - A bound variable may only appear as a map key (`m[k]`, `r[u, d]`) or in `u == v` / `u != v` with another bound
+    variable of the same key domain; bare `k`, `m[k] == k`, `next.k`, `k < j`, or `n[k]` on a map with different keys
+    is an error.
   - `count(...)` must be written `count(...) <op> <integer>`; `1 <= count(...)`, `count(...) + 1` or a comparison
     with a variable is an error. A threshold whose expansion needs more than 50,000 terms is an error (as in DSFL).
   - `havoc(...)` inside a quantifier is an error (write it outside).
@@ -219,10 +234,10 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   `true => next.m[a]` are estimated at 250,278 clauses, while 249,572 are emitted, because a `true`
   guard emits no clause). In a spec with a map, the estimate's action-exclusivity part alone (C(n, 2) + 1 for
   n actions) allows at most 707 actions in total, counting each indexed-action instance.
-- **Annotations.** A `#:` block on a `map` / `set` line applies to every cell, and one on an indexed action
-  `action a(k in m)` to every instance `a(key)`: `label`, `ref`, `src` and `x.*` keys (such as
+- **Annotations.** A `#:` block on a `map` / `set` / `rel` line applies to every cell, and one on an indexed action
+  `action a(k1 in m1, ...)` to every instance `a(k1[,k2...])`: `label`, `ref`, `src` and `x.*` keys (such as
   `x.conformance.role`) are inherited. `id` is not allowed there (as on any named declaration), so cells and
-  instances never share an id; a property `id` may not be a map, set or action name.
+  instances never share an id; a property `id` may not be a map, set, rel or action name.
 - **Commands.** `check`, `trace check`, `meta`, `structure`, `refine`, `conformance`, `trace refine` and `trace attest` support maps; a `--domain` translator that emits `map` / `set` is a SPEC ERROR (not compared with the domain's reference).
   `meta` mutates source lines: one `[guard -> true]` per indexed-action declaration, never a `map` / `set` line;
   `--check-reachability` reports each instance (`lock(carol)`).
@@ -280,6 +295,22 @@ action unlock(k in locked): locked[k] => not next.locked[k]
 invariant count(j in locked: locked[j]) <= 1
 ```
 
+Multi-argument relation, multi-parameter indexed action, bound-variable inequality and whole-map equality (Phase 1c):
+
+```xry
+# expect: VERIFIED (exit 0), Detail: VERIFIED UP TO 3 STEPS (BMC)
+mode bmc
+steps 3
+set users : alice | bob = {alice}
+set docs : d1 | d2 = {}
+rel owns : alice | bob, d1 | d2 = false
+rel mirror : alice | bob, d1 | d2 = false
+action grant(u in users, d in docs): not owns[u, d] => next.owns[u, d] and next.mirror[u, d]
+action move(u in users, v in users): u != v and users[u] and not users[v] => not next.users[u] and next.users[v]
+action sync: true => next.mirror == owns
+invariant owns == mirror and count(u in users: users[u]) == 1
+```
+
 ## Liveness: `ltl`, `ltl_complete` and fairness
 
 | | Meaning |
@@ -289,6 +320,26 @@ invariant count(j in locked: locked[j]) <= 1
 | `fair P` | only runs where `P` holds infinitely often count (justice, GF P) |
 | `weak_fair A` / `weak_fair E -> K` | if `A`'s guard (`E`) holds continuously from some point, `A` is taken (`K` holds) infinitely often |
 | `strong_fair A` / `strong_fair E -> K` | if `A`'s guard (`E`) holds infinitely often, `A` is taken (`K` holds) infinitely often |
+| `fair a(k)` / `fair some a` / `fair each a` | indexed-action justice (one instance / family OR / every instance; also `weak_fair` and `strong_fair` variants) |
+
+- **Indexed-action fairness (Phase 1d):** bare `fair a` / `weak_fair a` / `strong_fair a` on an indexed action is a
+  SPEC ERROR (no implicit expansion). Choose explicitly among:
+  - `a(k1[, k2, ...])` — one instance (`fair lock(alice)`, `weak_fair move(a, b)`).
+  - `some a` — family-level (`fair some a`: $\mathbf{G}\mathbf{F}(\bigvee_i T_i)$; `weak_fair some a`:
+    $\mathbf{F}\mathbf{G}(\bigvee_i G_i) \to \mathbf{G}\mathbf{F}(\bigvee_i T_i)$; `strong_fair some a`:
+    $\mathbf{G}\mathbf{F}(\bigvee_i G_i) \to \mathbf{G}\mathbf{F}(\bigvee_i T_i)$).
+  - `each a` — per-instance (one justice or compassion per instance).
+  - **Warning (`fair each` can mask violations or cause `VACUOUS`):** `fair each a` is an assumption demanding that
+    *every* instance fires infinitely often regardless of its guard. If even one instance is permanently disabled
+    (for example `u == v` in `action move(u in m, v in m): u != v and ...`), no fair run exists and `check` returns
+    `VACUOUS` (exit 3); prefer `weak_fair each` or `strong_fair each` when some instances can be disabled. Even when a
+    fair loop exists, `fair each` excludes violating loops that starve one instance and can turn a real `VIOLATION`
+    into `VERIFIED`; run `xiryu meta` to verify whether removing the fairness line breaks `VERIFIED`.
+  - **Unchecked / deferred:** Symbolic indexing `m[x]` and whole-map `trace refine` projection remain out of scope
+    (later phases of #119); declarative DSFL `type`, `map`, `set`, `rel`, standalone `struct`, and generalized
+    label/signed-int `pool` key domains are shipped under `[features] maps = true` (see `references/domain-dsl.md` and
+    `docs/declarative-dsfl.en.md`). Expansion of `.xry` maps sits in the untrusted frontend outside `xiryu-kernel`
+    certification (cross-checked against an independent unexpanded dict oracle in the test suite).
 
 - Counterexamples are fair lassos: a stem plus a loop that repeats forever; fairness is judged on the loop.
 - `mode ltl`: one lasso search with exactly `steps` transitions. Detail `NO LASSO WITHIN N STEPS (bounded LTL)`:

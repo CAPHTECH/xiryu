@@ -20,7 +20,7 @@ use json::{parse_json, Json};
 use refine::{run_refine, RefineRequest};
 use solver::SolverConfig;
 use structure::{parse_batch_problems, run_structure_bfs, solve_cnf_batch, StructureBfsRequest};
-use tv::{validate_translation, BSemantics};
+use tv::{validate_translation, validate_translation_for, BSemantics, TvScope};
 use verify::verify_spec;
 
 const PROTOCOL_LINE: &str = "xiryu-forge protocol 9";
@@ -39,7 +39,7 @@ fn err_obj(kind: &str, msg: &str) -> Json {
 
 fn default_threads() -> usize {
     std::thread::available_parallelism()
-        .map(|n| n.get().min(8))
+        .map(|n| n.get().min(16))
         .unwrap_or(1)
 }
 
@@ -153,9 +153,27 @@ fn handle_tv(cfg: &SolverConfig, j: &Json, depth: usize) -> (bool, Json) {
         Ok(s) => s,
         Err(m) => return (false, err_obj("tool", &m)),
     };
-    match validate_translation(cfg, &sem, &spec) {
+    let include_transitions = match j.get("include_transitions") {
+        None | Some(Json::Null) => false,
+        Some(Json::Bool(b)) => *b,
+        Some(_) => return (false, err_obj("tool", "invalid 'include_transitions' in tv request")),
+    };
+    let result = if include_transitions {
+        validate_translation_for(cfg, &sem, &spec, TvScope::IncludeTransitions)
+    } else {
+        validate_translation(cfg, &sem, &spec)
+    };
+    match result {
         Ok(out) => (true, out.to_json(&sem)),
         Err(e) => (false, err_obj(e.kind(), e.message())),
+    }
+}
+
+fn handle_meta_generate(j: &Json) -> (bool, Json) {
+    match j.get("schema_source") {
+        Some(Json::Str(_)) => decl_meta::handle_decl_meta_generate(j),
+        None | Some(Json::Null) => xry_meta::handle_xry_meta_generate(j),
+        Some(_) => (false, err_obj("tool", "invalid 'schema_source' in meta-generate request")),
     }
 }
 
@@ -278,6 +296,7 @@ fn dispatch_serve_line(line: &str, cancel: Option<Arc<AtomicBool>>) -> String {
             Ok(cfg) => decl_meta::handle_decl_meta(&cfg, payload).1,
             Err(m) => err_obj("tool", &m),
         },
+        "meta-generate" => handle_meta_generate(payload).1,
         "tt-prove" => tt_bridge::handle_tt_prove(payload, cancel.as_deref()).1,
         "tt-bundle" => tt_bridge::handle_tt_bundle(payload, cancel.as_deref()).1,
         "sql-extract" => sql_extract::handle_sql_extract(payload).1,
@@ -464,6 +483,16 @@ fn run_main() -> ExitCode {
         Some("decl-gate") => decl::run_decl_gate_cli(&args[1..]),
         Some("meta-xry") => xry_meta::run_meta_xry_cli(&args[1..]),
         Some("decl-meta") => decl_meta::run_decl_meta_cli(&args[1..]),
+        Some("meta-generate") => {
+            let j = match read_stdin_json() {
+                Ok(v) => v,
+                Err(m) => {
+                    println!("{}", err_obj("tool", &m).to_json_string());
+                    return ExitCode::from(2);
+                }
+            };
+            exit_with_handled(handle_meta_generate(&j))
+        }
         Some("tt-prove") => tt_bridge::run_tt_prove_cli(&args[1..]),
         Some("sql-extract") => sql_extract::run_sql_extract_cli(&args[1..]),
         Some("config-extract") => config_extract::run_config_extract_cli(&args[1..]),
@@ -531,5 +560,38 @@ mod tests {
         assert_eq!(cok.get("ok").and_then(Json::as_bool), Some(true));
         assert_eq!(cok.get("req_id").and_then(Json::as_i64), Some(101));
         assert!(cok.get("dsl").and_then(Json::as_str).unwrap().contains("int cfg_web_replicas 0..4"));
+
+        let mg_xry = r#"{"req_id":102,"cmd":"meta-generate","payload":{"spec_text":"mode bmc\nsteps 2\nint c 0..2\ninit c == 0\naction inc: c < 2 => next.c == c + 1\nforbid c > 2\n","source_name":"t.xry"}}"#;
+        let mg_xry_ok = parse_json(&dispatch_serve_line(mg_xry, None)).unwrap();
+        assert_eq!(mg_xry_ok.get("ok").and_then(Json::as_bool), Some(true));
+        assert_eq!(mg_xry_ok.get("format").and_then(Json::as_str), Some("xry"));
+        let xry_muts = mg_xry_ok.get("mutants").and_then(Json::as_array).unwrap();
+        assert!(xry_muts.iter().any(|m| {
+            m.get("id").and_then(Json::as_str) == Some("M1")
+                && m.get("kind").and_then(Json::as_str) == Some("weaken_action_guard")
+                && m.get("leaves_transitions_unchanged").and_then(Json::as_bool) == Some(false)
+                && m.get("location").and_then(|l| l.get("line")).and_then(Json::as_i64) == Some(5)
+        }));
+        assert!(xry_muts.iter().any(|m| {
+            m.get("category").and_then(Json::as_str) == Some("property_strengthening")
+                && m.get("leaves_transitions_unchanged").and_then(Json::as_bool) == Some(true)
+                && m.get("mutation_scope").and_then(Json::as_str) == Some("property_only")
+        }));
+
+        let mg_decl = r#"{"req_id":103,"cmd":"meta-generate","payload":{"schema_source":"workflow","spec_text":"mode bmc\nhorizon 3\nstates s0, s1\ninitial s0\nroles u\ncounter c 2\ntransition go: s0 -> s1 by u when c < 1 inc c\nforbid c > 1\n","source_name":"t.dsl"}}"#;
+        let mg_decl_ok = parse_json(&dispatch_serve_line(mg_decl, None)).unwrap();
+        assert_eq!(mg_decl_ok.get("ok").and_then(Json::as_bool), Some(true));
+        assert_eq!(mg_decl_ok.get("format").and_then(Json::as_str), Some("declarative"));
+        let decl_muts = mg_decl_ok.get("mutants").and_then(Json::as_array).unwrap();
+        assert!(decl_muts.iter().any(|m| {
+            m.get("id").and_then(Json::as_str) == Some("M1")
+                && m.get("kind").and_then(Json::as_str) == Some("weaken_guard_drop")
+                && m.get("leaves_transitions_unchanged").and_then(Json::as_bool) == Some(false)
+                && m.get("location").and_then(|l| l.get("line")).and_then(Json::as_i64) == Some(7)
+        }));
+        assert!(decl_muts.iter().any(|m| {
+            m.get("category").and_then(Json::as_str) == Some("property_strengthening")
+                && m.get("leaves_transitions_unchanged").and_then(Json::as_bool) == Some(true)
+        }));
     }
 }

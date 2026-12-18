@@ -13,7 +13,8 @@ use xiryu_decl_ir::ast::{DeclarativeSchema, DeclarativeSpec, SourceLine, VarKind
 use xiryu_decl_ir::expr::{resolve_includes, strip_optional_when};
 use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
 use xiryu_decl_ir::schema::{
-    split_balanced_call, BAG_CLAUSE_KEYWORDS, CLAUSE_KEYWORDS, QUEUE_CLAUSE_KEYWORDS,
+    split_balanced_call, BAG_CLAUSE_KEYWORDS, CLAUSE_KEYWORDS, MAP_CLAUSE_KEYWORDS,
+    QUEUE_CLAUSE_KEYWORDS,
 };
 use xiryu_decl_ir::DeclErrorKind;
 use xiryu_decl_semantics::build_semantics;
@@ -258,6 +259,7 @@ struct MutantCase {
     allow_redundant: bool,
     kind: String,
     assume_target: String,
+    line_idx: usize,
 }
 
 fn add_decl_mutant(
@@ -268,6 +270,7 @@ fn add_decl_mutant(
     allow_mode: Option<AllowMode>,
     kind: &str,
     assume_target: String,
+    line_idx: usize,
 ) {
     if !seen_texts.insert(m_text.clone()) {
         return;
@@ -278,6 +281,7 @@ fn add_decl_mutant(
         allow_redundant: allows_mutant_kind(allow_mode, kind),
         kind: kind.to_string(),
         assume_target,
+        line_idx,
     });
 }
 
@@ -354,6 +358,7 @@ fn mutate_clauses_when(
                 allow_mode,
                 "weaken_guard_drop",
                 String::new(),
+                idx,
             );
 
             let conjuncts = split_top_level_and(when_expr);
@@ -385,6 +390,7 @@ fn mutate_clauses_when(
                         allow_mode,
                         "weaken_guard_conjunct",
                         String::new(),
+                        idx,
                     );
                 }
             }
@@ -433,6 +439,7 @@ fn mutate_clauses_when(
             allow_mode,
             "drop_apply",
             String::new(),
+            idx,
         );
 
         if let Some((ef_name, ef_args)) = split_balanced_call(apply_call) {
@@ -481,6 +488,7 @@ fn mutate_clauses_when(
                             allow_mode,
                             "weaken_guard_drop",
                             String::new(),
+                            idx,
                         );
                         let e_conjs = split_top_level_and(e_arg);
                         if e_conjs.len() >= 2 {
@@ -517,6 +525,7 @@ fn mutate_clauses_when(
                                     allow_mode,
                                     "weaken_guard_conjunct",
                                     String::new(),
+                                    idx,
                                 );
                             }
                         }
@@ -553,6 +562,11 @@ fn generate_decl_mutants(
             allowed_kws.insert(k);
         }
     }
+    if schema.features.maps {
+        for &k in MAP_CLAUSE_KEYWORDS {
+            allowed_kws.insert(k);
+        }
+    }
     let apply_kw = schema
         .keywords
         .get("apply")
@@ -563,7 +577,7 @@ fn generate_decl_mutants(
         allowed_kws.insert(hk.as_str());
     }
 
-    let mut in_pool_block = false;
+    let mut block_depth: isize = 0;
     let mut pending_allow_mode: Option<AllowMode> = None;
 
     for (idx, sl) in resolved_lines.iter().enumerate() {
@@ -573,11 +587,11 @@ fn generate_decl_mutants(
             None => (raw.as_str(), ""),
         };
         let stripped = code_part.trim();
-        if in_pool_block {
+        if block_depth > 0 {
             pending_allow_mode = None;
-            if stripped.contains('}') {
-                in_pool_block = false;
-            }
+            let opens = stripped.matches('{').count() as isize;
+            let closes = stripped.matches('}').count() as isize;
+            block_depth = (block_depth + opens - closes).max(0);
             continue;
         }
         if stripped.is_empty() && comment_part.is_empty() {
@@ -596,11 +610,11 @@ fn generate_decl_mutants(
         let (head, rest) = split_head_rest(stripped);
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
 
-        if canon == Some("pool") {
-            if let Some((_, after_brace)) = rest.split_once('{') {
-                if !after_brace.contains('}') {
-                    in_pool_block = true;
-                }
+        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+            let opens = rest.matches('{').count() as isize;
+            let closes = rest.matches('}').count() as isize;
+            if opens > closes {
+                block_depth = opens - closes;
             }
             continue;
         }
@@ -686,6 +700,7 @@ fn generate_decl_mutants(
                             line_allow_mode,
                             "weaken_guard_drop",
                             String::new(),
+                            idx,
                         );
                         let conjuncts = split_top_level_and(guard_s);
                         if conjuncts.len() >= 2 {
@@ -712,6 +727,7 @@ fn generate_decl_mutants(
                                     line_allow_mode,
                                     "weaken_guard_conjunct",
                                     String::new(),
+                                    idx,
                                 );
                             }
                         }
@@ -762,6 +778,7 @@ fn generate_decl_mutants(
                 line_allow_mode,
                 &format!("remove_{tag}"),
                 target,
+                idx,
             );
         }
 
@@ -776,6 +793,7 @@ fn generate_decl_mutants(
                         line_allow_mode,
                         "remove_assume_macro",
                         format!("assume macro {head}"),
+                        idx,
                     );
                     continue;
                 }
@@ -807,6 +825,7 @@ fn generate_decl_mutants(
                                 line_allow_mode,
                                 "degrade_config_bool",
                                 String::new(),
+                                idx,
                             );
                         }
                     }
@@ -827,6 +846,7 @@ fn generate_decl_mutants(
                                             line_allow_mode,
                                             "degrade_config_replicas",
                                             String::new(),
+                                            idx,
                                         );
                                     }
                                 }
@@ -846,6 +866,7 @@ fn generate_decl_mutants(
                                             line_allow_mode,
                                             "degrade_config_max_unavailable",
                                             String::new(),
+                                            idx,
                                         );
                                     }
                                 }
@@ -879,7 +900,7 @@ fn extract_declarative_properties(
     let mut raw_ae: Vec<(usize, String, String, bool)> = Vec::new();
     let mut macro_props: Vec<(&str, usize, String, String, bool)> = Vec::new();
 
-    let mut in_pool = false;
+    let mut block_depth: isize = 0;
     let mut pending_stronger = false;
 
     for (idx, sl) in resolved_lines.iter().enumerate() {
@@ -889,11 +910,11 @@ fn extract_declarative_properties(
             None => (raw.as_str(), ""),
         };
         let stripped = code_part.trim();
-        if in_pool {
+        if block_depth > 0 {
             pending_stronger = false;
-            if stripped.contains('}') {
-                in_pool = false;
-            }
+            let opens = stripped.matches('{').count() as isize;
+            let closes = stripped.matches('}').count() as isize;
+            block_depth = (block_depth + opens - closes).max(0);
             continue;
         }
         if stripped.is_empty() && comment_part.is_empty() {
@@ -909,11 +930,11 @@ fn extract_declarative_properties(
 
         let (head, rest) = split_head_rest(stripped);
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
-        if canon == Some("pool") {
-            if let Some((_, after_brace)) = rest.split_once('{') {
-                if !after_brace.contains('}') {
-                    in_pool = true;
-                }
+        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+            let opens = rest.matches('{').count() as isize;
+            let closes = rest.matches('}').count() as isize;
+            if opens > closes {
+                block_depth = opens - closes;
             }
             continue;
         }
@@ -1111,6 +1132,7 @@ fn generate_decl_prop_strengthening_mutants(
             allow_redundant: ps.entry.allow_stronger,
             kind: kind.to_string(),
             assume_target: String::new(),
+            line_idx: lidx,
         };
         cases.push((ps.clone(), kind, lbl, mc));
     };
@@ -1362,7 +1384,7 @@ fn generate_decl_liveness_support_mutants(
         .unwrap_or("apply");
     allowed_kws.insert(apply_kw);
 
-    let mut in_pool = false;
+    let mut block_depth: isize = 0;
     let mut pending_allow: Option<AllowMode> = None;
 
     for (idx, sl) in resolved_lines.iter().enumerate() {
@@ -1372,11 +1394,11 @@ fn generate_decl_liveness_support_mutants(
             None => (raw.as_str(), ""),
         };
         let stripped = code_part.trim();
-        if in_pool {
+        if block_depth > 0 {
             pending_allow = None;
-            if stripped.contains('}') {
-                in_pool = false;
-            }
+            let opens = stripped.matches('{').count() as isize;
+            let closes = stripped.matches('}').count() as isize;
+            block_depth = (block_depth + opens - closes).max(0);
             continue;
         }
         if stripped.is_empty() && comment_part.is_empty() {
@@ -1393,11 +1415,11 @@ fn generate_decl_liveness_support_mutants(
 
         let (head, rest) = split_head_rest(stripped);
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
-        if canon == Some("pool") {
-            if let Some((_, after_brace)) = rest.split_once('{') {
-                if !after_brace.contains('}') {
-                    in_pool = true;
-                }
+        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+            let opens = rest.matches('{').count() as isize;
+            let closes = rest.matches('}').count() as isize;
+            if opens > closes {
+                block_depth = opens - closes;
             }
             continue;
         }
@@ -1423,6 +1445,7 @@ fn generate_decl_liveness_support_mutants(
                 allow_redundant: is_allowed,
                 kind: "disable_transition".to_string(),
                 assume_target: String::new(),
+                line_idx: idx,
             });
         };
 
@@ -2891,6 +2914,146 @@ pub fn run_decl_meta_cli(args: &[String]) -> ExitCode {
     ExitCode::from(code)
 }
 
+fn decl_mutant_location_json(resolved_lines: &[SourceLine], line_idx: usize) -> Json {
+    if let Some(sl) = resolved_lines.get(line_idx) {
+        Json::Object(vec![
+            (
+                "file".to_string(),
+                sl.file.clone().map(Json::Str).unwrap_or(Json::Null),
+            ),
+            ("line".to_string(), Json::Int(sl.line_no as i64)),
+            ("original_line".to_string(), Json::Str(sl.text.clone())),
+        ])
+    } else {
+        Json::Object(vec![
+            ("file".to_string(), Json::Null),
+            ("line".to_string(), Json::Int(0)),
+            ("original_line".to_string(), Json::Str(String::new())),
+        ])
+    }
+}
+
+fn decl_mutant_scope(category: &str, kind: &str) -> (&'static str, bool) {
+    if category == "property_strengthening" {
+        ("property_only", true)
+    } else if matches!(kind, "remove_fair" | "remove_weak_fair" | "remove_strong_fair") {
+        ("fairness_only", true)
+    } else {
+        ("transitions", false)
+    }
+}
+
+/// Generate existing `#4` declarative `meta` mutations as structured records (original spec,
+/// mutation location, kind, category, `leaves_transitions_unchanged`, and mutated spec body)
+/// without solving or parsing display labels (Issue #163).
+pub fn handle_decl_meta_generate(payload: &Json) -> (bool, Json) {
+    let res: Result<Json, DeclRunErr> = (|| {
+        let schema = load_schema_from_payload(payload)?;
+        let spec_text = payload
+            .get("spec_text")
+            .and_then(Json::as_str)
+            .ok_or_else(|| DeclRunErr::Tool("missing 'spec_text'".to_string()))?;
+        let base_dir = payload.get("base_dir").and_then(Json::as_str).map(PathBuf::from);
+        let source_name = payload
+            .get("source_name")
+            .and_then(Json::as_str)
+            .unwrap_or("<spec>");
+
+        let resolved_lines = resolve_includes(
+            spec_text,
+            &schema.keywords["include"],
+            schema.features.includes,
+            base_dir.as_deref(),
+            Some(source_name),
+        )
+        .map_err(DeclRunErr::from_decl)?;
+        let snapshot_text = if resolved_lines.is_empty() {
+            "\n".to_string()
+        } else {
+            format!(
+                "{}\n",
+                resolved_lines
+                    .iter()
+                    .map(|sl| sl.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        };
+        let parse_opts = ParseOptions {
+            base_dir: None,
+            source_name: Some(source_name),
+            ..Default::default()
+        };
+        let decl_spec =
+            parse_declarative_spec(&schema, &snapshot_text, &parse_opts).map_err(DeclRunErr::from_decl)?;
+
+        let weakening = generate_decl_mutants(&schema, &decl_spec, &resolved_lines, Some(source_name));
+        let liveness = generate_decl_liveness_support_mutants(&schema, &resolved_lines);
+        let prop_sources = extract_declarative_properties(&schema, &decl_spec, &resolved_lines);
+        let strengthening =
+            generate_decl_prop_strengthening_mutants(&schema, &decl_spec, &resolved_lines, &prop_sources);
+
+        let mut rows: Vec<Json> = Vec::with_capacity(weakening.len() + liveness.len() + strengthening.len());
+
+        for (i, mc) in weakening.into_iter().enumerate() {
+            let (scope, unchanged) = decl_mutant_scope("weakening", &mc.kind);
+            rows.push(Json::Object(vec![
+                ("id".to_string(), Json::Str(format!("M{}", i + 1))),
+                ("category".to_string(), Json::Str("weakening".to_string())),
+                ("kind".to_string(), Json::Str(mc.kind)),
+                ("mutation_scope".to_string(), Json::Str(scope.to_string())),
+                ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
+                ("allow_redundant".to_string(), Json::Bool(mc.allow_redundant)),
+                ("location".to_string(), decl_mutant_location_json(&resolved_lines, mc.line_idx)),
+                ("label".to_string(), Json::Str(mc.label)),
+                ("mutated_text".to_string(), Json::Str(mc.mutated_text)),
+            ]));
+        }
+        for (i, mc) in liveness.into_iter().enumerate() {
+            let (scope, unchanged) = decl_mutant_scope("liveness_support", &mc.kind);
+            rows.push(Json::Object(vec![
+                ("id".to_string(), Json::Str(format!("L{}", i + 1))),
+                ("category".to_string(), Json::Str("liveness_support".to_string())),
+                ("kind".to_string(), Json::Str(mc.kind)),
+                ("mutation_scope".to_string(), Json::Str(scope.to_string())),
+                ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
+                ("allow_redundant".to_string(), Json::Bool(mc.allow_redundant)),
+                ("location".to_string(), decl_mutant_location_json(&resolved_lines, mc.line_idx)),
+                ("label".to_string(), Json::Str(mc.label)),
+                ("mutated_text".to_string(), Json::Str(mc.mutated_text)),
+            ]));
+        }
+        for (i, (ps, kind, _lbl, mc)) in strengthening.into_iter().enumerate() {
+            let (scope, unchanged) = decl_mutant_scope("property_strengthening", kind);
+            rows.push(Json::Object(vec![
+                ("id".to_string(), Json::Str(format!("P{}", i + 1))),
+                ("category".to_string(), Json::Str("property_strengthening".to_string())),
+                ("kind".to_string(), Json::Str(kind.to_string())),
+                ("mutation_scope".to_string(), Json::Str(scope.to_string())),
+                ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
+                ("allow_redundant".to_string(), Json::Bool(mc.allow_redundant)),
+                ("property_id".to_string(), Json::Str(ps.entry.id)),
+                ("location".to_string(), decl_mutant_location_json(&resolved_lines, mc.line_idx)),
+                ("label".to_string(), Json::Str(mc.label)),
+                ("mutated_text".to_string(), Json::Str(mc.mutated_text)),
+            ]));
+        }
+
+        Ok(Json::Object(vec![
+            ("ok".to_string(), Json::Bool(true)),
+            ("format".to_string(), Json::Str("declarative".to_string())),
+            ("domain".to_string(), Json::Str(schema.name.clone())),
+            ("original_text".to_string(), Json::Str(snapshot_text)),
+            ("mutants".to_string(), Json::Array(rows)),
+        ]))
+    })();
+
+    match res {
+        Ok(obj) => (true, obj),
+        Err(e) => e.to_json_pair(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2971,6 +3134,7 @@ mod tests {
             mutated_text: dsl_a.to_string(),
             allow_redundant: false,
             assume_target: String::new(),
+            line_idx: 0,
         }];
         let cerr = match eval_mutants_parallel(
             &cancelled_cfg,

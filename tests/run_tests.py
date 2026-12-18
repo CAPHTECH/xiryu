@@ -44,6 +44,10 @@ SMOKE_TESTS = (
     # CLI, skill and output contracts
     "test_skill_contract",
     "test_diff",
+    "test_capability",
+    "test_ambiguity",
+    "test_judgment",
+    "test_distinguish",
     "test_cli_coverage",
     "test_import_closure",
     "test_agent_output",
@@ -78,6 +82,9 @@ SMOKE_TESTS = (
     "test_spec_ir",
     # Native formula size limits and memory cap (Issue #136)
     "test_native_property_limit",
+    # Finite data structures Phase 1c + 1d & Phase 2 (Issue #119)
+    "test_xry_maps_phase1cd",
+    "test_declarative_maps_structs",
 )
 HELP_TEST = "test_cli_coverage.CliArgumentAlignmentTest.test_help_detection_matches_argparse"
 CPU0_PINNED_TESTS = frozenset({

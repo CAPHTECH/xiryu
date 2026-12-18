@@ -3,7 +3,6 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::io::Write as _;
 
 use crate::json::{Json, MAX_AST_DEPTH};
@@ -198,6 +197,11 @@ impl<'a> AstNodes<'a> {
         Ok((&self.nodes[idx], idx))
     }
 
+    /// Remaining memory budget in bytes.
+    pub fn remaining(&self) -> usize {
+        self.budget.get()
+    }
+
     /// Account for `bytes` of decoded AST memory before it is allocated.
     pub fn charge(&self, what: &str, bytes: usize) -> Result<(), String> {
         let left = self.budget.get();
@@ -285,6 +289,34 @@ impl BoolAst {
         bound: usize,
         depth: usize,
     ) -> Result<Self, String> {
+        Self::from_json_cached(j, tab, bound, depth, None).map(|(e, _)| e)
+    }
+
+    pub(crate) fn from_json_cached<'a>(
+        j: &'a Json,
+        tab: Option<&AstNodes<'a>>,
+        bound: usize,
+        depth: usize,
+        mut cache: Option<&mut [Option<(BoolAst, usize, usize)>]>,
+    ) -> Result<(Self, usize), String> {
+        let cache_idx = if let (Some(t), Json::Int(i)) = (tab, j) {
+            let idx = usize::try_from(*i)
+                .ok()
+                .filter(|&x| x < bound)
+                .ok_or_else(|| format!("BoolAst node reference {i} out of range (must be in 0..{bound})"))?;
+            if let Some(Some((expr, cost, rel_depth))) = cache.as_deref().and_then(|c| c.get(idx)) {
+                if depth + *rel_depth > MAX_AST_DEPTH {
+                    return Err(format!(
+                        "BoolAst nesting too deep: its inline JSON form exceeds the nesting depth {MAX_AST_DEPTH}"
+                    ));
+                }
+                t.charge("BoolAst", *cost)?;
+                return Ok((expr.clone(), *rel_depth));
+            }
+            Some((idx, t.remaining()))
+        } else {
+            None
+        };
         let (j, bound) = resolve_ast_node("BoolAst", j, tab, bound, depth, std::mem::size_of::<BoolAst>())?;
         let arr = j
             .as_array()
@@ -293,13 +325,13 @@ impl BoolAst {
             .first()
             .and_then(Json::as_str)
             .ok_or_else(|| "BoolAst missing string tag".to_string())?;
-        match tag {
+        let (node, rel_depth) = match tag {
             "const" => {
                 let v = arr
                     .get(1)
                     .and_then(Json::as_bool)
                     .ok_or_else(|| "invalid const BoolAst".to_string())?;
-                Ok(BoolAst::Const(v))
+                (BoolAst::Const(v), 1usize)
             }
             "lit" => {
                 let pos = arr
@@ -315,11 +347,14 @@ impl BoolAst {
                     .and_then(Json::as_i64)
                     .and_then(|x| usize::try_from(x).ok())
                     .ok_or_else(|| "invalid lit atom_idx".to_string())?;
-                Ok(BoolAst::Lit {
-                    positive: pos,
-                    is_next,
-                    atom_idx,
-                })
+                (
+                    BoolAst::Lit {
+                        positive: pos,
+                        is_next,
+                        atom_idx,
+                    },
+                    1,
+                )
             }
             "act" => {
                 let pos = arr
@@ -336,15 +371,19 @@ impl BoolAst {
                     .and_then(Json::as_i64)
                     .and_then(|x| usize::try_from(x).ok())
                     .ok_or_else(|| "invalid act_idx".to_string())?;
-                Ok(BoolAst::ActionTaken {
-                    positive: pos,
-                    name,
-                    act_idx,
-                })
+                (
+                    BoolAst::ActionTaken {
+                        positive: pos,
+                        name,
+                        act_idx,
+                    },
+                    1,
+                )
             }
             "not" => {
                 let sub = arr.get(1).ok_or_else(|| "missing not sub".to_string())?;
-                Ok(BoolAst::Not(Box::new(BoolAst::from_json_in(sub, tab, bound, depth + 1)?)))
+                let (e, d) = BoolAst::from_json_cached(sub, tab, bound, depth + 1, cache.as_deref_mut())?;
+                (BoolAst::Not(Box::new(e)), d + 1)
             }
             "and" => {
                 let items_j = arr
@@ -352,10 +391,13 @@ impl BoolAst {
                     .and_then(Json::as_array)
                     .ok_or_else(|| "missing and items".to_string())?;
                 let mut items = Vec::with_capacity(items_j.len());
+                let mut max_d = 1usize;
                 for item in items_j {
-                    items.push(BoolAst::from_json_in(item, tab, bound, depth + 2)?);
+                    let (e, d) = BoolAst::from_json_cached(item, tab, bound, depth + 2, cache.as_deref_mut())?;
+                    max_d = max_d.max(d + 2);
+                    items.push(e);
                 }
-                Ok(BoolAst::And(items))
+                (BoolAst::And(items), max_d)
             }
             "or" => {
                 let items_j = arr
@@ -363,31 +405,43 @@ impl BoolAst {
                     .and_then(Json::as_array)
                     .ok_or_else(|| "missing or items".to_string())?;
                 let mut items = Vec::with_capacity(items_j.len());
+                let mut max_d = 1usize;
                 for item in items_j {
-                    items.push(BoolAst::from_json_in(item, tab, bound, depth + 2)?);
+                    let (e, d) = BoolAst::from_json_cached(item, tab, bound, depth + 2, cache.as_deref_mut())?;
+                    max_d = max_d.max(d + 2);
+                    items.push(e);
                 }
-                Ok(BoolAst::Or(items))
+                (BoolAst::Or(items), max_d)
             }
             "imp" => {
                 let lhs = arr.get(1).ok_or_else(|| "missing imp lhs".to_string())?;
                 let rhs = arr.get(2).ok_or_else(|| "missing imp rhs".to_string())?;
-                Ok(BoolAst::Imp(
-                    Box::new(BoolAst::from_json_in(lhs, tab, bound, depth + 1)?),
-                    Box::new(BoolAst::from_json_in(rhs, tab, bound, depth + 1)?),
-                ))
+                let (l, dl) = BoolAst::from_json_cached(lhs, tab, bound, depth + 1, cache.as_deref_mut())?;
+                let (r, dr) = BoolAst::from_json_cached(rhs, tab, bound, depth + 1, cache.as_deref_mut())?;
+                (BoolAst::Imp(Box::new(l), Box::new(r)), dl.max(dr) + 1)
             }
             "iff" => {
                 let lhs = arr.get(1).ok_or_else(|| "missing iff lhs".to_string())?;
                 let rhs = arr.get(2).ok_or_else(|| "missing iff rhs".to_string())?;
                 let negated = arr.get(3).and_then(Json::as_bool).unwrap_or(false);
-                Ok(BoolAst::Iff {
-                    lhs: Box::new(BoolAst::from_json_in(lhs, tab, bound, depth + 1)?),
-                    rhs: Box::new(BoolAst::from_json_in(rhs, tab, bound, depth + 1)?),
-                    negated,
-                })
+                let (l, dl) = BoolAst::from_json_cached(lhs, tab, bound, depth + 1, cache.as_deref_mut())?;
+                let (r, dr) = BoolAst::from_json_cached(rhs, tab, bound, depth + 1, cache.as_deref_mut())?;
+                (
+                    BoolAst::Iff {
+                        lhs: Box::new(l),
+                        rhs: Box::new(r),
+                        negated,
+                    },
+                    dl.max(dr) + 1,
+                )
             }
-            other => Err(format!("unknown BoolAst tag {other:?}")),
+            other => return Err(format!("unknown BoolAst tag {other:?}")),
+        };
+        if let (Some((idx, before)), Some(t), Some(c)) = (cache_idx, tab, cache) {
+            let cost = before.saturating_sub(t.remaining());
+            c[idx] = Some((node.clone(), cost, rel_depth));
         }
+        Ok((node, rel_depth))
     }
 }
 
@@ -442,30 +496,67 @@ impl std::fmt::Display for MapKey {
     }
 }
 
-/// A `map` / `set` declaration (mirrors `bmc_compiler.MapInfo`). Each key is one ordinary variable
-/// (a *cell*) whose internal name is `@<decl_index>.<key_index>` and public name `name[key]`.
+/// A `map` / `set` / `rel` declaration (mirrors `bmc_compiler.MapInfo`). Each key tuple is one
+/// ordinary variable (a *cell*) whose internal name is `@<decl_index>.<i0>[.<i1>...]` and public
+/// name `name[k0]` or `name[k0,k1,...]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapInfo {
     pub name: String,
     pub decl_index: usize,
     pub is_set: bool,
-    /// All `Int` or all `Label`, in declaration order.
-    pub keys: Vec<MapKey>,
+    /// Per-axis key domains (non-empty; arity = `key_domains.len()`). Each axis is all `Int` or
+    /// all `Label`, in declaration order.
+    pub key_domains: Vec<Vec<MapKey>>,
     pub value_kind: DeclKind,
     /// As `Decl::values` (empty for bool values).
     pub values: Vec<Val>,
-    /// Internal cell names, parallel to `keys`.
+    /// Internal cell names, in row-major Cartesian-product order of `key_domains`.
     pub cells: Vec<String>,
     pub line_no: usize,
     pub file: Option<String>,
 }
 
 impl MapInfo {
-    pub fn int_keys(&self) -> bool {
-        matches!(self.keys.first(), Some(MapKey::Int(_)))
+    pub fn arity(&self) -> usize {
+        self.key_domains.len()
     }
+    pub fn axis_int_keys(&self, axis: usize) -> bool {
+        matches!(self.key_domains[axis].first(), Some(MapKey::Int(_)))
+    }
+    pub fn int_keys(&self) -> bool {
+        self.axis_int_keys(0)
+    }
+    /// Single-axis key domain (panics if arity != 1).
+    pub fn single_keys(&self) -> &[MapKey] {
+        debug_assert_eq!(self.key_domains.len(), 1);
+        &self.key_domains[0]
+    }
+    /// Flat cell index for a key-index tuple (one index per axis).
+    pub fn cell_index(&self, indices: &[usize]) -> usize {
+        debug_assert_eq!(indices.len(), self.key_domains.len());
+        let mut flat = 0usize;
+        for (idx, dom) in indices.iter().zip(&self.key_domains) {
+            flat = flat * dom.len() + idx;
+        }
+        flat
+    }
+    /// Public cell name `name[k0]` or `name[k0,k1,...]` for a key-index tuple.
+    pub fn public_tuple(&self, indices: &[usize]) -> String {
+        debug_assert_eq!(indices.len(), self.key_domains.len());
+        let mut out = format!("{}[", self.name);
+        for (a, (&idx, dom)) in indices.iter().zip(&self.key_domains).enumerate() {
+            if a > 0 {
+                out.push(',');
+            }
+            use std::fmt::Write as _;
+            let _ = write!(out, "{}", dom[idx]);
+        }
+        out.push(']');
+        out
+    }
+    /// Public cell name for a 1-arg map at `key_index`.
     pub fn public(&self, key_index: usize) -> String {
-        format!("{}[{}]", self.name, self.keys[key_index])
+        self.public_tuple(&[key_index])
     }
 }
 
@@ -473,7 +564,7 @@ impl MapInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActionOrigin {
     pub template: String,
-    pub key: MapKey,
+    pub keys: Vec<MapKey>,
     pub line_no: usize,
     pub file: Option<String>,
 }
@@ -493,7 +584,7 @@ impl Spec {
     }
 }
 
-/// Length of an internal name (`@a?[0-9]+\.[0-9]+`, greedy) starting at byte `at` of `text`.
+/// Length of an internal name (`@a?[0-9]+(\.[0-9]+)+`, greedy) starting at byte `at` of `text`.
 fn internal_name_len(text: &str, at: usize) -> Option<usize> {
     let b = text.as_bytes();
     if b.get(at) != Some(&b'@') {
@@ -511,12 +602,20 @@ fn internal_name_len(text: &str, at: usize) -> Option<usize> {
     }
     let d0 = i;
     i = digits(i);
-    if i == d0 || b.get(i) != Some(&b'.') {
+    if i == d0 {
         return None;
     }
-    let d1 = i + 1;
-    i = digits(d1);
-    (i > d1).then_some(i - at)
+    let mut segs = 0usize;
+    while b.get(i) == Some(&b'.') {
+        let ds = i + 1;
+        let de = digits(ds);
+        if de == ds {
+            break;
+        }
+        i = de;
+        segs += 1;
+    }
+    (segs >= 1).then_some(i - at)
 }
 
 /// The first internal name in `text` (`_INTERNAL_NAME_RE.search`).
@@ -557,6 +656,7 @@ fn parse_ast_list<'a>(
     j: Option<&'a Json>,
     tab: Option<&AstNodes<'a>>,
     depth: usize,
+    mut cache: Option<&mut [Option<(BoolAst, usize, usize)>]>,
 ) -> Result<Vec<BoolAst>, String> {
     let bound = tab.map_or(0, AstNodes::len);
     let arr = j
@@ -565,7 +665,7 @@ fn parse_ast_list<'a>(
     charge_reservation(tab, "BoolAst", arr.len(), std::mem::size_of::<BoolAst>())?;
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
-        out.push(BoolAst::from_json_in(item, tab, bound, depth)?);
+        out.push(BoolAst::from_json_cached(item, tab, bound, depth, cache.as_deref_mut())?.0);
     }
     Ok(out)
 }
@@ -575,6 +675,7 @@ fn parse_pair_list<'a>(
     j: Option<&'a Json>,
     tab: Option<&AstNodes<'a>>,
     depth: usize,
+    mut cache: Option<&mut [Option<(BoolAst, usize, usize)>]>,
 ) -> Result<Vec<(BoolAst, BoolAst)>, String> {
     let bound = tab.map_or(0, AstNodes::len);
     let arr = j
@@ -589,10 +690,9 @@ fn parse_pair_list<'a>(
         if pair.len() != 2 {
             return Err("pair item must have length 2".to_string());
         }
-        out.push((
-            BoolAst::from_json_in(&pair[0], tab, bound, depth)?,
-            BoolAst::from_json_in(&pair[1], tab, bound, depth)?,
-        ));
+        let a = BoolAst::from_json_cached(&pair[0], tab, bound, depth, cache.as_deref_mut())?.0;
+        let b = BoolAst::from_json_cached(&pair[1], tab, bound, depth, cache.as_deref_mut())?.0;
+        out.push((a, b));
     }
     Ok(out)
 }
@@ -744,6 +844,7 @@ impl Spec {
             }
         }
 
+        let mut ast_cache = tab.map(|t| vec![None; t.len()]);
         let raw_actions = j
             .get("actions")
             .and_then(Json::as_array)
@@ -756,20 +857,24 @@ impl Spec {
                 .and_then(Json::as_str)
                 .ok_or_else(|| "action missing name".to_string())?
                 .to_string();
-            let guard = BoolAst::from_json_in(
+            let guard = BoolAst::from_json_cached(
                 aj.get("guard")
                     .ok_or_else(|| "action missing guard".to_string())?,
                 tab,
                 bound,
                 depth + 3,
-            )?;
-            let effect = BoolAst::from_json_in(
+                ast_cache.as_deref_mut(),
+            )?
+            .0;
+            let effect = BoolAst::from_json_cached(
                 aj.get("effect")
                     .ok_or_else(|| "action missing effect".to_string())?,
                 tab,
                 bound,
                 depth + 3,
-            )?;
+                ast_cache.as_deref_mut(),
+            )?
+            .0;
             for step in [&guard, &effect] {
                 validate_ast(step, raw_atoms.len(), raw_actions.len())?;
             }
@@ -782,14 +887,14 @@ impl Spec {
 
         let num_atoms = raw_atoms.len();
         let num_actions = actions.len();
-        let inits = parse_ast_list(j.get("inits"), tab, depth + 2)?;
-        let rules = parse_ast_list(j.get("rules"), tab, depth + 2)?;
-        let transitions = parse_ast_list(j.get("transitions"), tab, depth + 2)?;
-        let forbids = parse_ast_list(j.get("forbids"), tab, depth + 2)?;
-        let eventuallies = parse_ast_list(j.get("eventuallies"), tab, depth + 2)?;
-        let always_eventuallies = parse_pair_list(j.get("always_eventuallies"), tab, depth + 3)?;
-        let justices = parse_ast_list(j.get("justices"), tab, depth + 2)?;
-        let compassions = parse_pair_list(j.get("compassions"), tab, depth + 3)?;
+        let inits = parse_ast_list(j.get("inits"), tab, depth + 2, ast_cache.as_deref_mut())?;
+        let rules = parse_ast_list(j.get("rules"), tab, depth + 2, ast_cache.as_deref_mut())?;
+        let transitions = parse_ast_list(j.get("transitions"), tab, depth + 2, ast_cache.as_deref_mut())?;
+        let forbids = parse_ast_list(j.get("forbids"), tab, depth + 2, ast_cache.as_deref_mut())?;
+        let eventuallies = parse_ast_list(j.get("eventuallies"), tab, depth + 2, ast_cache.as_deref_mut())?;
+        let always_eventuallies = parse_pair_list(j.get("always_eventuallies"), tab, depth + 3, ast_cache.as_deref_mut())?;
+        let justices = parse_ast_list(j.get("justices"), tab, depth + 2, ast_cache.as_deref_mut())?;
+        let compassions = parse_pair_list(j.get("compassions"), tab, depth + 3, ast_cache.as_deref_mut())?;
 
         for ast in inits
             .iter()
@@ -840,16 +945,34 @@ pub struct CompiledCnf {
 impl CompiledCnf {
     /// Writes DIMACS CNF directly into a byte buffer without intermediate string per clause.
     pub fn to_dimacs_bytes(&self) -> Vec<u8> {
+        #[inline]
+        fn push_i32(buf: &mut Vec<u8>, v: i32) {
+            let mut tmp = [0u8; 12];
+            let mut n = v.unsigned_abs();
+            let mut i = tmp.len();
+            loop {
+                i -= 1;
+                tmp[i] = b'0' + (n % 10) as u8;
+                n /= 10;
+                if n == 0 {
+                    break;
+                }
+            }
+            if v < 0 {
+                i -= 1;
+                tmp[i] = b'-';
+            }
+            buf.extend_from_slice(&tmp[i..]);
+        }
+
         let mut buf = Vec::with_capacity(64 + self.clauses.len() * 16);
         let _ = writeln!(buf, "p cnf {} {}", self.num_vars, self.clauses.len());
-        let mut tmp = String::with_capacity(64);
         for clause in &self.clauses {
-            tmp.clear();
             for &lit in clause {
-                let _ = write!(tmp, "{lit} ");
+                push_i32(&mut buf, lit);
+                buf.push(b' ');
             }
-            tmp.push_str("0\n");
-            buf.extend_from_slice(tmp.as_bytes());
+            buf.extend_from_slice(b"0\n");
         }
         buf
     }
@@ -1068,6 +1191,16 @@ impl<'a, E: EmitterEnv> CnfEmitter<'a, E> {
         let z = self.fresh();
         let pos_nnf = to_nnf(ast, false);
         let neg_nnf = to_nnf(ast, true);
+        self.emit_implies(&[-z], &pos_nnf, t)?;
+        self.emit_implies(&[z], &neg_nnf, t)?;
+        Ok(z)
+    }
+
+    /// Equivalent to `tseitin_bool(&BoolAst::And(parts_cloned), t)` without cloning `parts`.
+    pub fn tseitin_and_refs(&mut self, parts: &[&BoolAst], t: usize) -> Result<i32, String> {
+        let z = self.fresh();
+        let pos_nnf = make_and(parts.iter().map(|x| to_nnf(x, false)).collect());
+        let neg_nnf = make_or(parts.iter().map(|x| to_nnf(x, true)).collect());
         self.emit_implies(&[-z], &pos_nnf, t)?;
         self.emit_implies(&[z], &neg_nnf, t)?;
         Ok(z)
@@ -1327,6 +1460,113 @@ pub fn build_action_reachability_cnf(
     emitter.clauses.push(fire_clause);
     Ok(CompiledCnf {
         steps: k,
+        num_atoms: spec.num_atoms,
+        num_vars: (emitter.next_id - 1) as usize,
+        clauses: emitter.clauses,
+        loop_vars: Vec::new(),
+    })
+}
+
+/// Assert that there exists a legal execution from `init` following the exact action sequence `action_indices`.
+pub fn build_action_sequence_cnf(
+    spec: &Spec,
+    action_indices: &[usize],
+) -> Result<CompiledCnf, String> {
+    let k = action_indices.len();
+    let env = make_base_env(spec, k)?;
+    let mut emitter = build_base_system(k, spec, true, &env)?;
+    for (t, &action_idx) in action_indices.iter().enumerate() {
+        if action_idx >= spec.actions.len() {
+            return Err("action index out of range".to_string());
+        }
+        emitter.clauses.push(vec![env.act_vid(t, action_idx)]);
+    }
+    Ok(CompiledCnf {
+        steps: k,
+        num_atoms: spec.num_atoms,
+        num_vars: (emitter.next_id - 1) as usize,
+        clauses: emitter.clauses,
+        loop_vars: Vec::new(),
+    })
+}
+
+/// Assert that there exists a legal execution starting from `init` (if `include_init`)
+/// constrained by `initial_atoms` at `t = 0`, following `action_indices` at `0..k`,
+/// and satisfying `final_atoms` at `t = k`. When `enforce_safety` is true, every
+/// `spec.forbids` must be false at every step `0..=k`.
+pub fn build_concrete_sequence_cnf(
+    spec: &Spec,
+    include_init: bool,
+    initial_atoms: &[(usize, bool)],
+    action_indices: &[usize],
+    final_atoms: &[(usize, bool)],
+    enforce_safety: bool,
+) -> Result<CompiledCnf, String> {
+    let k = action_indices.len();
+    let env = make_base_env(spec, k)?;
+    let mut emitter = build_base_system(k, spec, include_init, &env)?;
+    for &(atom_idx, val) in initial_atoms {
+        if atom_idx >= spec.num_atoms {
+            return Err("initial atom index out of range".to_string());
+        }
+        emitter
+            .clauses
+            .push(vec![env.lit_id(0, val, false, atom_idx)?]);
+    }
+    for (t, &action_idx) in action_indices.iter().enumerate() {
+        if action_idx >= spec.actions.len() {
+            return Err("action index out of range".to_string());
+        }
+        emitter.clauses.push(vec![env.act_vid(t, action_idx)]);
+    }
+    for &(atom_idx, val) in final_atoms {
+        if atom_idx >= spec.num_atoms {
+            return Err("final atom index out of range".to_string());
+        }
+        emitter
+            .clauses
+            .push(vec![env.lit_id(k, val, false, atom_idx)?]);
+    }
+    if enforce_safety {
+        for forbid_expr in &spec.forbids {
+            let neg_forbid = to_nnf(forbid_expr, true);
+            for t in 0..=k {
+                emitter.emit_implies(&[], &neg_forbid, t)?;
+            }
+        }
+    }
+    Ok(CompiledCnf {
+        steps: k,
+        num_atoms: spec.num_atoms,
+        num_vars: (emitter.next_id - 1) as usize,
+        clauses: emitter.clauses,
+        loop_vars: Vec::new(),
+    })
+}
+
+/// Assert that concrete state `state_atoms` has at least one legal successor under `action_idx`
+/// (satisfying rules at both states, transitions, action guard, effect, and frames).
+pub fn build_state_action_successor_cnf(
+    spec: &Spec,
+    state_atoms: &[bool],
+    action_idx: usize,
+) -> Result<CompiledCnf, String> {
+    if state_atoms.len() != spec.num_atoms {
+        return Err("state atom length mismatch".to_string());
+    }
+    if action_idx >= spec.actions.len() {
+        return Err("action index out of range".to_string());
+    }
+    let env = make_base_env(spec, 1)?;
+    let mut emitter = build_base_system(1, spec, false, &env)?;
+    for (atom_idx, &val) in state_atoms.iter().enumerate() {
+        emitter
+            .clauses
+            .push(vec![env.lit_id(0, val, false, atom_idx)?]);
+    }
+    emitter.clauses.push(vec![env.act_vid(0, action_idx)]);
+    Ok(CompiledCnf {
+        steps: 1,
         num_atoms: spec.num_atoms,
         num_vars: (emitter.next_id - 1) as usize,
         clauses: emitter.clauses,

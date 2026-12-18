@@ -889,8 +889,10 @@ def _collect_patterns(node: tuple) -> list[tuple[Any, ...]]:
 
 
 def _decl_display_name(vd: Any) -> str:
-    """Display name of a declarative variable (pool / queue / bag slots), as `refine` printed it (moved from the
+    """Display name of a declarative variable (pool / queue / bag / map / set / struct slots), as `refine` printed it (moved from the
     removed `refine.py`, Issue #137 P2b)."""
+    if getattr(vd, "display_name", None):
+        return vd.display_name
     if not vd.is_internal:
         return vd.domain_name
     if (m := re.fullmatch(r"pl_(\d+)_(.+)", vd.xry_name)) is not None:

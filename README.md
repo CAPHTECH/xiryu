@@ -191,7 +191,7 @@ usage), and xiryu stops with `[xiryu] ERROR: kernel binary is stale or incompati
 
 Use `xiryu` for all commands. The root `xiryu.py` script was retired in Issue #137 P11. `python3 xiryu-forge/delegate.py` (Python 3.11+, standard library only) is the internal
 host of the **delegated** rows. Its `check` command also accepts core and declarative specs, including JSON output.
-Only the native binary runs `meta`, `forge`, `prove`, `refine`, `diff`, `structure`, `domain init` / `extract` /
+Only the native binary runs `meta`, `forge`, `prove`, `refine`, `diff`, `capability`, `ambiguity`, `judgment`, `structure`, `domain init` / `extract` /
 `sql-extract` / `new` and the declarative gate (`domain check <declarative DSFL>`). The Python CLI’s
 verification core is the Rust `xiryu-forge` worker, which the verifying commands require.
 Python clients also use the worker to load declarative schemas (including local `domain.toml` files in `domain list`) and compile `.dsl` specs.
@@ -217,13 +217,17 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2 |
 | `forge` | native | |
 | `prove` | native | `--domain` accepts declarative DSFLs only |
-| `diff` | native | Shortest distinguishing finite history for two declarative DSFL versions |
+| `diff` | native | Shortest distinguishing finite history for two declarative DSFL versions (optional `--allow` with DRAT certification) |
+| `capability` | native | Action-sequence reachability (`capability`) and conditional enabledness (`must_enable`) on a declarative DSFL |
+| `ambiguity` | native | Search one finite-state safety model (`.xry` or declarative DSFL) for observationally diverging execution pairs on identical initial state and external inputs |
+| `judgment` | native | Present `diff`/`ambiguity` examples to stakeholders, store explicit human decisions (`xiryu-judgments/v1`), re-check against future specs, and detect baseline tampering (`--baseline`) |
 | `refine` | native | `.xry` and declarative DSFLs, including ranking, deadlock freedom and liveness |
 | `structure` | native | `.xry` and declarative DSFLs. A Python DSFL exits 2: audit the `.xry` of `check --domain NAME --emit-xry` |
 | `trace check` | native | trace conformance (Issue #13), native since Issue #137 P4b, including its `--help` and usage errors (`trace check --bogus`); every other `trace` line, i.e. one that does not start `trace check` or `trace -- check` (`xiryu trace --help`, a missing or unknown subcommand, an option before it), still goes through `xiryu-forge/delegate.py` |
 | `trace refine` | delegated | Python (Rust spec parser) trace refinement |
 | `trace attest` | delegated | Python (Rust spec parser) `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
-| `conformance` | delegated | Python (Rust spec parser) stdio conformance driver and action-contract export (Issue #29 Phase 4) |
+| `conformance` | delegated | Python (Rust spec parser + 1-step DRAT TV for `--domain`) stdio conformance driver and action-contract export (Issue #29 Phase 4, Issue #163) |
+| `distinguish` | delegated | Shortest observationally distinguishing input sequence for two deterministic models or `#4` `meta` mutations under `obs.toml`, plus `#29` stdio replay (Issue #163) |
 | `guard` | native | Built-in and custom `config_policy` packs (Compose, Kubernetes, Terraform), including JSON, SARIF and waivers. See [guard](docs/guard.en.md). |
 | `guard <SQL pack>` | delegated | `postgres`, `mysql` and custom `sql_migration` packs use the Python DSFL and its acceptance gate. |
 | `domain list` | native | built-in templates and declarative `domains/*/domain.toml` |
@@ -280,12 +284,16 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 | `meta` | Base `VERIFIED`, checks executed, no failing findings | Unallowed `SURVIVED`, no checks executed, `--strict` findings or other audit failure | `SPEC ERROR` / `ERROR` (incl. a Python DSFL given to `--domain`) | base `INCONCLUSIVE` / `VACUOUS` (`--domain`) | base `REJECTED` (`--domain`) | |
 | `prove` | `VERIFIED` | `REJECTED` | `ERROR` | | | |
 | `structure` | `PASS` | `FAIL` | `SPEC ERROR` / `ERROR` | `VACUOUS` | `REJECTED` | |
-| `diff` | `MATCH` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | | |
+| `diff` | `MATCH` / `ALLOWED` | `REMOVED` / `ADDED` / `CHANGED` | `SPEC ERROR` / `ERROR` | `INCOMPLETE` | `REJECTED` | |
+| `capability` | `SATISFIED` | `UNSATISFIED` | `SPEC ERROR` / `ERROR` | `UNREACHABLE` / `INCOMPLETE` | `REJECTED` | |
+| `ambiguity` | `NO_DIVERGENCE` | `DIVERGENT` (decision material, not automatically a defect) | `SPEC ERROR` / `ERROR` (incl. `DOMAIN MISMATCH`) | `UNEXECUTABLE` / `INCOMPLETE` | | |
+| `judgment` | `SATISFIED` / `RECORDED` / `PRESENTED` | `COLLISION` / `CONTRADICTORY` / `TAMPERED` | `SPEC ERROR` / `ERROR` (incl. `DOMAIN MISMATCH`) | `UNDECIDED` / `UNREACHABLE` / `INCOMPLETE` | `REJECTED` | |
 | `refine` | `REFINES` | `REFINEMENT VIOLATION` | `SPEC ERROR` / `ERROR` | | | |
 | `trace check` | `CONFORMS` | `PROPERTY_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | | `INVALID_TRACE` |
 | `trace refine` | `CONFORMS` | `REFINEMENT_VIOLATED` / `PROPERTY_VIOLATED` / `NON_LINEARIZABLE` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
 | `trace attest` | `ATTESTED` | `REFINEMENT_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | | `UNATTESTED_SOURCE_EXECUTION` | `INVALID_TRACE` |
 | `conformance` | `CONFORMS` (`--export-contracts`: written) | `CONFORMANCE_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |
+| `distinguish` | `DISTINGUISHED` / `MUTANTS_LISTED` | `REPLAY_MISMATCH` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `NO_DIFFERENCE` / `INCOMPLETE` | | `INVALID_TRACE` |
 | `guard` | `PASS` (every check `VERIFIED`, or `VIOLATION` covered by a valid waiver) | `FAIL` (`VIOLATION`, `WAIVER EXPIRED`) | `ERROR` / `SPEC ERROR` / `DOMAIN MISMATCH` (incl. extraction, pack, waiver file errors) | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
 | `domain check`, `domain new` | gate passed | gate failed | error | | | |
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | done | | error | | | |
@@ -342,7 +350,7 @@ By separating synthesis from verification (the **de Bruijn criterion** applied t
 | **Bounded Model Checking (BMC)** | `xiryu-kernel` (DRAT) | State-transition safety within $K$ steps (every depth $0..K$ is checked) with shortest-depth counterexample traces |
 | **k-Induction** | `xiryu-kernel` (DRAT) | **Infinite-step** safety proofs with `enum` and bounded `int` arithmetic (`+`, `-`, `<`, `<=`, `>`, `>=`, `==`, `!=`); a failed inductive step is reported `INCONCLUSIVE`, never as a proof or a violation |
 | **Linear Temporal Logic (LTL)** | `xiryu-kernel` (DRAT) | Fair bounded & **unbounded** liveness (`eventually`, `always_eventually`, `fair`, `weak_fair`, `strong_fair`): `mode ltl` searches fair lassos within $N$ transitions; `mode ltl_complete` adds a DRAT-certified simple product-path completeness check for `INFINITE-STEP VERIFIED` proofs (`--auto-steps` finds `steps` automatically) |
-| **Action Modeling & Modular Specs** | `xiryu-forge` (Tseitin CNF) | Full boolean expressions (`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`), `var ==/!= var` & `enum ==/!= enum`, bounded `int` arithmetic/comparisons (symmetric out-of-range constant `SPEC ERROR`), `rule`/`assume`, `forbid`/`invariant`, `unchanged(...)` & positive top-level `havoc(...)`, `action name: guard => effect` with automatic frames, finite `map`/`set` with constant-key cells `m[k]`, indexed actions `action a(k in m)` and quantifiers `forall` / `exists` / `count(k in m: ...) <op> c` (`check` / `trace check` / `meta` / `structure` / `refine` / `conformance` / `trace refine` / `trace attest`), trailing `#` comments (whitespace-separated on `include`), and multi-file `include` / `check spec1.xry spec2.xry` |
+| **Action Modeling & Modular Specs** | `xiryu-forge` (Tseitin CNF) | Full boolean expressions (`and`, `or`, `not`, `->`, `<->`, `()`, `true`, `false`), `var ==/!= var` & `enum ==/!= enum`, bounded `int` arithmetic/comparisons (symmetric out-of-range constant `SPEC ERROR`), `rule`/`assume`, `forbid`/`invariant`, `unchanged(...)` & positive top-level `havoc(...)`, `action name: guard => effect` with automatic frames, finite `map`/`set`/`rel` (single- and multi-key cells `m[k]` / `r[k1,k2]`, whole-map `m ==/!= n`), single- and multi-parameter indexed actions `action a(k1 in m1, ...)` with bound-variable `u ==/!= v` and explicit indexed-action fairness (`a(k)`, `some a`, `each a` for `fair`/`weak_fair`/`strong_fair`), quantifiers `forall` / `exists` / `count(k in m: ...) <op> c` (`check` / `trace check` / `meta` / `structure` / `refine` / `conformance` / `trace refine` / `trace attest`), trailing `#` comments (whitespace-separated on `include`), and multi-file `include` / `check spec1.xry spec2.xry` |
 | **Meta-Verification** | `xiryu-forge-rs/src/xry_meta.rs` & `decl_meta.rs` | Mutation testing of `.xry` (`rule`/`assume`/`trans`/`action`/fairness) and declarative `.dsl` (`meta --domain`: BFS reachability + guard/conjunct/`apply`-effect/config mutations, `# meta:allow-redundant`) to catch weak, redundant, or vacuous checks |
 | **Mathematical Structural Auditor** | `xiryu-forge-rs/src/cli/structure_audit.rs` + `xiryu-kernel` | DRAT-certified structural & algebraic auditing (`structure [--domain D] [--strict]`) across 6 pillars: 1-state guard partition `coverage` + reachable BFS deadlocks (`--terminal`), 3-state intra-action `determinism` & pairwise `DISJOINT`/`CONFLUENT OVERLAP`/`CONFLICT`, 3-state semilattice `idempotence` (`stutter: {action}({action}(s)) == {action}(s)` vs `dedup-guarded` vs `mixed`), 5-state DRAT diamond `commutativity` (`COMMUTES (diamond + universal enablement, DRAT-certified)`, `COMMUTES (diamond + universal enablement; vacuously empty 2-step composition, DRAT-certified)`, or `COMMUTES (DRAT diamond + reachable enablement)` vs `DIAMOND-SAFE` — on order-dependent enablement across static-`assume`/`rule` states incl. unreachable states, or on truncated BFS — vs `NON-COMMUTATIVE`), iterative Tarjan `scc` & terminal / non-initial absorbing `TRAP SCC` detection (`--max-states`), and 1-step inductive DRAT obligations (`--conserve`, `--monotone`, `--symmetry`) |
 | **Safety Refinement** | `xiryu-forge-rs/src/cli/refine_cmd.rs` + `xiryu-kernel` | Stuttering safety simulation between `.xry` or declarative `.dsl` specs (`refine [--domain D] [--design-domain D1] [--req-domain D2]`), enforcing 1-step DRAT TV on declarative sides and certifying obligations via DRAT |
@@ -569,7 +577,12 @@ CI enforces the kernel line budgets in [tests/test_tcb_budget.py](tests/test_tcb
    [Five more Kani checks](xiryu-proof/TT_MODEL_GAP.md#reflexivity-shadowing-and-a-nonempty-context-37) cover the inferred
    type of `Refl Nat 0`, the components of the equality comparison, the weak head normal form of
    `Eq Nat 0 1` and shadowing in `Pi`. The fifth checks that `infer` and `check` reject `y` when
-   only `x : Nat` is defined as 0, and vice versa. CLI tests exercise the complete verdicts on selected terms.
+   only `x : Nat` is defined as 0, and vice versa. [Twelve compositional Kani checks](xiryu-proof/TT_MODEL_GAP.md#compositional-kani-proofs-for-nonempty-contexts-refleq-and-32-case-shadowing-37)
+   under the same `kani-bounded-terms` feature complete the nonempty-context chain for `Var v` and `Succⁿ(Var v)`
+   (n = 1…3, both bound and unbound `b, v ∈ {x, y}`), symbolic `whnf(Eq Nat x y)` (`x, y ∈ {0, 1}`),
+   `infer(Refl Nat n)` (`n ∈ {0, 1, 2}`), and all 32 inner-binder `Lam`/`Pi` shadowing combinations
+   `(n1, n2, d, b) ∈ {x, y}⁴` under a symbolic enclosing binder. CLI tests (`tt_cli.rs` and
+   `tt_bounded_soundness.rs`) exercise the complete verdicts through depth 3 across all four properties.
 
    Kani also checks for panics and arithmetic overflow in the code these harnesses reach. It does **not** cover `verify()`
    (the add/delete loop), the CNF/DRAT parsers, `main`, or `infer`/`check`/`def_eq` of `xiryu-tt` beyond the cases
@@ -590,7 +603,7 @@ CI enforces the kernel line budgets in [tests/test_tcb_budget.py](tests/test_tcb
    definition loop) only accepts well-typed programs, for every recursion fuel.
    **Consistency of the model is proved** (Part 3, a logical relation over every universe level): in a well-formed
    program, and in every program the algorithm model accepts, no definition has the type `Eq Nat 0 1` or
-   `Pi (A : Type 0), A`, and `Type u : Type u` is not derivable. The proof depends on the universe rules: replacing
+   `Pi (A : Type 0), A`, and `Type u : Type u` is neither derivable nor accepted (`accepted_program_no_type_in_type`). The proof depends on the universe rules: replacing
    `Type u : Type (u+1)` by `Type u : Type u` (an inconsistent system) in the rules and the algorithm makes `lean`
    fail. Normalization of all well-typed terms is **not** proved (only that closed `Nat` terms reduce to numerals).
    This is about the Lean model; that the Rust binary matches it is argued, not proved. The parser is not modeled, and the link between the Lean model and the Rust code is

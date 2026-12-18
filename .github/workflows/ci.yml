@@ -496,6 +496,7 @@ jobs:
           lean --version
           lean XiryuSoundness.lean
           lean XiryuTTSoundness.lean
+          lean XiryuDeclSoundness.lean
 
   full-suite:
     name: Domain DSL, TV, gates and differential tests

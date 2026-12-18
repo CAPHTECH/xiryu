@@ -2,6 +2,7 @@ import contextlib
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -237,15 +238,71 @@ def _abnormal(tool: str, code: int, stderr: str) -> str:
     return f"{tool} {how}" + (f": {last}" if last else "") + "; no verdict"
 
 
+_TEMP_BLOCK_SIGNALS = tuple(
+    s
+    for s in (
+        getattr(signal, "SIGINT", None),
+        getattr(signal, "SIGTERM", None),
+        getattr(signal, "SIGHUP", None),
+    )
+    if s is not None
+)
+
+
 @contextlib.contextmanager
-def _private_dir():
-    """A private temporary directory; an OSError while creating, using or removing it
-    (e.g. a full disk) becomes an ERROR instead of a traceback."""
+def _signals_blocked(sigs=_TEMP_BLOCK_SIGNALS):
+    """Hold SIGINT/SIGTERM/SIGHUP across a short atomic setup/teardown section on POSIX."""
+    if not (hasattr(signal, "pthread_sigmask") and sigs):
+        yield
+        return
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, sigs)
     try:
-        with tempfile.TemporaryDirectory(prefix="xiryu-") as tmp:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+
+def _gettempdir_atomic() -> str:
+    """Call `tempfile.gettempdir()` with SIGINT/SIGTERM/SIGHUP masked so the stdlib writability
+    probe cannot be interrupted between creating and unlinking its probe file (Issue #113)."""
+    with _signals_blocked():
+        return tempfile.gettempdir()
+
+
+@contextlib.contextmanager
+def _private_dir(prefix: str = "xiryu-"):
+    """A private temporary directory; an OSError while creating, using or removing it
+    (e.g. a full disk) becomes an ERROR instead of a traceback.
+
+    On POSIX, SIGINT/SIGTERM/SIGHUP are masked across `mkdtemp()` (including any initial
+    `gettempdir()` writability probe) until cleanup is armed in the outer `try`/`finally`,
+    and again while removing the directory on exit, so an interrupt cannot leave behind a
+    probe file or an empty `xiryu-*` directory (Issue #113)."""
+    tmp: str | None = None
+    has_mask = hasattr(signal, "pthread_sigmask") and bool(_TEMP_BLOCK_SIGNALS)
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _TEMP_BLOCK_SIGNALS) if has_mask else None
+    try:
+        try:
+            tmp = tempfile.mkdtemp(prefix=prefix)
+        except OSError as e:
+            raise ToolError(f"temporary file error: {e.strerror or e}") from e
+        finally:
+            if has_mask and old_mask is not None:
+                signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+        try:
             yield Path(tmp)
-    except OSError as e:
-        raise ToolError(f"temporary file error: {e.strerror or e}") from e
+        except OSError as e:
+            raise ToolError(f"temporary file error: {e.strerror or e}") from e
+    finally:
+        if tmp is not None:
+            with _signals_blocked():
+                try:
+                    shutil.rmtree(tmp)
+                except FileNotFoundError:
+                    pass
+                except OSError as e:
+                    if sys.exc_info()[0] is None:
+                        raise ToolError(f"temporary file error: {e.strerror or e}") from e
 
 
 def _dimacs(compiled: CompiledCNF) -> bytes:

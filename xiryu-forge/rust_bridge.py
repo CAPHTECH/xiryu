@@ -23,7 +23,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from collections.abc import Collection, Sequence
@@ -278,10 +277,10 @@ def _default_threads() -> int:
         try:
             n = len(os.sched_getaffinity(0))
             if n > 0:
-                return min(8, n)
+                return min(16, n)
         except OSError:
             pass
-    return min(8, os.cpu_count() or 1)
+    return min(16, os.cpu_count() or 1)
 
 
 def _ast_to_json(root: Any, atom_slot: dict[Any, int], act_slot: dict[str, int]) -> Any:
@@ -345,36 +344,46 @@ def _ast_to_json(root: Any, atom_slot: dict[Any, int], act_slot: dict[str, int])
 
 
 def _ast_to_dag(
-    root: Any, atom_slot: dict[Any, int], act_slot: dict[str, int], tab: list[Any], memo: dict[Any, int]
+    root: Any,
+    atom_slot: dict[Any, int],
+    act_slot: dict[str, int],
+    tab: list[Any],
+    memo: dict[Any, int],
+    id_memo: dict[int, int] | None = None,
 ) -> int:
     """Protocol 9: hash-cons `root` into the shared `ast_nodes` table and return its index.
 
     Each table entry has the inline `_ast_to_json` shape with child positions replaced by the
     indices of earlier entries (post-order), so the Rust side expands it to the same tree.
     """
+    if id_memo is not None:
+        cached = id_memo.get(id(root))
+        if cached is not None:
+            return cached
+    lit_t = bc.LitNode
+    and_t = bc.AndNode
+    or_t = bc.OrNode
+    not_t = bc.NotNode
+    const_t = bc.BoolConst
+    act_t = bc.ActionTaken
+    imp_t = bc.ImpNode
+    iff_t = bc.IffNode
     stack: list[tuple[Any, int]] = [(root, 0)]
     results: list[int] = []
     while stack:
         node, state = stack.pop()
-        if isinstance(node, bc.BoolConst):
-            key: Any = ("const", bool(node.value))
-        elif isinstance(node, bc.LitNode):
+        if state == 0 and id_memo is not None:
+            cached = id_memo.get(id(node))
+            if cached is not None:
+                results.append(cached)
+                continue
+        t = type(node)
+        if t is lit_t:
             idx = atom_slot.get(node.atom)
             if idx is None:
                 raise _CannotSerialize(f"unindexed atom {node.atom!r}")
-            key = ("lit", bool(node.positive), bool(node.is_next), idx)
-        elif isinstance(node, bc.ActionTaken):
-            idx = act_slot.get(node.name)
-            if idx is None:
-                raise _CannotSerialize(f"unindexed action {node.name!r}")
-            key = ("act", bool(node.positive), node.name, idx)
-        elif isinstance(node, bc.NotNode):
-            if state == 0:
-                stack.append((node, 1))
-                stack.append((node.sub, 0))
-                continue
-            key = ("not", results.pop())
-        elif isinstance(node, (bc.AndNode, bc.OrNode)):
+            key: Any = ("lit", bool(node.positive), bool(node.is_next), idx)
+        elif t is and_t or t is or_t:
             if state == 0:
                 stack.append((node, 1))
                 for child in reversed(node.items):
@@ -384,8 +393,21 @@ def _ast_to_dag(
             items = tuple(results[-n:]) if n else ()
             if n:
                 del results[-n:]
-            key = ("and" if isinstance(node, bc.AndNode) else "or", items)
-        elif isinstance(node, (bc.ImpNode, bc.IffNode)):
+            key = ("and" if t is and_t else "or", items)
+        elif t is not_t:
+            if state == 0:
+                stack.append((node, 1))
+                stack.append((node.sub, 0))
+                continue
+            key = ("not", results.pop())
+        elif t is const_t:
+            key = ("const", bool(node.value))
+        elif t is act_t:
+            idx = act_slot.get(node.name)
+            if idx is None:
+                raise _CannotSerialize(f"unindexed action {node.name!r}")
+            key = ("act", bool(node.positive), node.name, idx)
+        elif t is imp_t or t is iff_t:
             if state == 0:
                 stack.append((node, 1))
                 stack.append((node.rhs, 0))
@@ -393,7 +415,45 @@ def _ast_to_dag(
                 continue
             rhs = results.pop()
             lhs = results.pop()
-            key = ("imp", lhs, rhs) if isinstance(node, bc.ImpNode) else ("iff", lhs, rhs, bool(node.negated))
+            key = ("imp", lhs, rhs) if t is imp_t else ("iff", lhs, rhs, bool(node.negated))
+        elif isinstance(node, const_t):
+            key = ("const", bool(node.value))
+        elif isinstance(node, lit_t):
+            idx = atom_slot.get(node.atom)
+            if idx is None:
+                raise _CannotSerialize(f"unindexed atom {node.atom!r}")
+            key = ("lit", bool(node.positive), bool(node.is_next), idx)
+        elif isinstance(node, act_t):
+            idx = act_slot.get(node.name)
+            if idx is None:
+                raise _CannotSerialize(f"unindexed action {node.name!r}")
+            key = ("act", bool(node.positive), node.name, idx)
+        elif isinstance(node, not_t):
+            if state == 0:
+                stack.append((node, 1))
+                stack.append((node.sub, 0))
+                continue
+            key = ("not", results.pop())
+        elif isinstance(node, (and_t, or_t)):
+            if state == 0:
+                stack.append((node, 1))
+                for child in reversed(node.items):
+                    stack.append((child, 0))
+                continue
+            n = len(node.items)
+            items = tuple(results[-n:]) if n else ()
+            if n:
+                del results[-n:]
+            key = ("and" if isinstance(node, and_t) else "or", items)
+        elif isinstance(node, (imp_t, iff_t)):
+            if state == 0:
+                stack.append((node, 1))
+                stack.append((node.rhs, 0))
+                stack.append((node.lhs, 0))
+                continue
+            rhs = results.pop()
+            lhs = results.pop()
+            key = ("imp", lhs, rhs) if isinstance(node, imp_t) else ("iff", lhs, rhs, bool(node.negated))
         else:
             raise _CannotSerialize(f"unsupported AST node {type(node).__name__}")
         i = memo.get(key)
@@ -401,6 +461,8 @@ def _ast_to_dag(
             i = len(tab)
             memo[key] = i
             tab.append(key)  # tuples encode as JSON arrays
+        if id_memo is not None:
+            id_memo[id(node)] = i
         results.append(i)
     return results[0]
 
@@ -410,9 +472,10 @@ def serialize_spec(spec: bc.Spec) -> dict[str, Any]:
     act_slot = {a.name: i for i, a in enumerate(spec.actions)}
     tab: list[Any] = []
     memo: dict[Any, int] = {}
+    id_memo: dict[int, int] = {}
 
     def ast(x: Any) -> int:
-        return _ast_to_dag(x, atom_slot, act_slot, tab, memo)
+        return _ast_to_dag(x, atom_slot, act_slot, tab, memo, id_memo)
 
     out = {
         "mode": spec.mode,
@@ -477,30 +540,34 @@ def _bexpr_to_json(root: tuple) -> Any:
 _SHAREABLE_LEAF_TYPES = (bool, int, str)
 
 
-def _bexpr_to_dag(root: tuple, tab: list[Any], memo: dict[Any, int]) -> int:
+def _bexpr_to_dag(
+    root: tuple, tab: list[Any], memo: dict[Any, int], id_memo: dict[int, int] | None = None
+) -> int:
     """Protocol 9: hash-cons a Side B `BExpr` into the shared `ast_nodes` table (see `_ast_to_dag`)."""
+    if id_memo is not None:
+        cached = id_memo.get(id(root))
+        if cached is not None:
+            return cached
     stack: list[tuple[tuple, int]] = [(root, 0)]
     results: list[int] = []
     while stack:
         node, state = stack.pop()
+        if state == 0 and id_memo is not None:
+            cached = id_memo.get(id(node))
+            if cached is not None:
+                results.append(cached)
+                continue
         op = node[0]
-        if op in ("const", "action"):
-            entry: Any = [op, node[1]]
-            key: Any = (op, type(node[1]), node[1]) if type(node[1]) in _SHAREABLE_LEAF_TYPES else None
-        elif op in ("cur", "next"):
-            entry = [op, node[1], node[2]]
-            key = (
-                (op, type(node[1]), node[1], type(node[2]), node[2])
-                if type(node[1]) in _SHAREABLE_LEAF_TYPES and type(node[2]) in _SHAREABLE_LEAF_TYPES
+        if op == "cur" or op == "next":
+            v1, v2 = node[1], node[2]
+            entry: Any = (op, v1, v2)
+            t1, t2 = type(v1), type(v2)
+            key: Any = (
+                (op, t1, v1, t2, v2)
+                if t1 in _SHAREABLE_LEAF_TYPES and t2 in _SHAREABLE_LEAF_TYPES
                 else None
             )
-        elif op == "not":
-            if state == 0:
-                stack.append((node, 1))
-                stack.append((node[1], 0))
-                continue
-            key = entry = ("not", results.pop())
-        elif op in ("and", "or"):
+        elif op == "and" or op == "or":
             args = node[1]
             if state == 0:
                 stack.append((node, 1))
@@ -512,6 +579,17 @@ def _bexpr_to_dag(root: tuple, tab: list[Any], memo: dict[Any, int]) -> int:
             if n:
                 del results[-n:]
             key = entry = (op, items)
+        elif op == "not":
+            if state == 0:
+                stack.append((node, 1))
+                stack.append((node[1], 0))
+                continue
+            key = entry = ("not", results.pop())
+        elif op == "const" or op == "action":
+            v1 = node[1]
+            entry = (op, v1)
+            t1 = type(v1)
+            key = (op, t1, v1) if t1 in _SHAREABLE_LEAF_TYPES else None
         else:
             raise _CannotSerialize(f"unsupported BExpr op {op!r}")
         i = memo.get(key) if key is not None else None
@@ -520,6 +598,8 @@ def _bexpr_to_dag(root: tuple, tab: list[Any], memo: dict[Any, int]) -> int:
             if key is not None:
                 memo[key] = i
             tab.append(entry)
+        if id_memo is not None and key is not None:
+            id_memo[id(node)] = i
         results.append(i)
     return results[0]
 
@@ -527,9 +607,10 @@ def _bexpr_to_dag(root: tuple, tab: list[Any], memo: dict[Any, int]) -> int:
 def serialize_semantics(sem: Any) -> dict[str, Any]:
     tab: list[Any] = []
     memo: dict[Any, int] = {}
+    id_memo: dict[int, int] = {}
 
     def bx(x: tuple) -> int:
-        return _bexpr_to_dag(x, tab, memo)
+        return _bexpr_to_dag(x, tab, memo, id_memo)
 
     out = {
         "mode": sem.mode,
@@ -570,7 +651,7 @@ def _invoke_forge(
 
     pid = os.getpid()
     try:
-        py_tempdir = tempfile.gettempdir()
+        py_tempdir = runner._gettempdir_atomic()
     except OSError as e:  # no usable temporary directory: an ERROR (exit 2), not a traceback
         raise ToolError(f"temporary file error: no usable temporary directory ({e.strerror or e})") from e
     env_tmpdir = (
@@ -747,12 +828,29 @@ def _decode_spec_ir(data: dict[str, Any]) -> bc.Spec:
 
     actions = tuple(bc.Action(name, node(g), node(e), tuple(frame), line, file)
                     for name, g, e, frame, line, file in data["actions"])
-    maps = tuple(bc.MapInfo(name, index, is_set, key_kind, tuple(keys), kind, tuple(values), tuple(cells), line, file)
-                 for name, index, is_set, key_kind, keys, kind, values, cells, line, file in data["maps"])
+
+    def _decode_map(row):
+        name, index, is_set, key_kind, keys, kind, values, cells, line, file, *rest = row
+        norm_keys = tuple(tuple(k) if isinstance(k, list) else k for k in keys)
+        domains = tuple((ak, tuple(aks)) for ak, aks in rest[0]) if rest else ((key_kind, norm_keys),)
+        return bc.MapInfo(name, index, is_set, key_kind, norm_keys, kind, tuple(values), tuple(cells),
+                          line, file, domains)
+
+    def _decode_origin(row):
+        template, key, line, file, param = row
+        return (
+            template,
+            tuple(key) if isinstance(key, list) else key,
+            line,
+            file,
+            tuple(param) if isinstance(param, list) else param,
+        )
+
+    maps = tuple(_decode_map(row) for row in data["maps"])
     return bc.Spec(
         mode=data["mode"], steps=data["steps"], decls=decls, atoms=atoms, actions=actions, maps=maps,
         public_names=data["public_names"],
-        action_origins={k: tuple(v) for k, v in data["action_origins"].items()},
+        action_origins={k: _decode_origin(v) for k, v in data["action_origins"].items()},
         init_origins=[None if x is None else tuple(x) for x in data["init_origins"]],
         inits=[node(i) for i in data["inits"]],
         rules=[node(i) for i in data["rules"]],
@@ -816,6 +914,7 @@ def validate_translation_rust(
     kernel_path: str,
     t_start: float,
     *,
+    include_transitions: bool = False,
     forge_bin_path: Path | None = None,
 ) -> Any:
     """Run `tv` via `xiryu-forge`; returns a TVResult (an input it cannot serialize is a `ToolError`)."""
@@ -825,6 +924,8 @@ def validate_translation_rust(
         payload = {"semantics": serialize_semantics(sem), "spec": serialize_spec(spec)}
     except _CannotSerialize as e:
         raise ToolError(f"xiryu-forge cannot serialize TV input ({e})") from e
+    if include_transitions:
+        payload["include_transitions"] = True
     data = _invoke_forge(
         "tv",
         payload,
@@ -1047,6 +1148,30 @@ def decl_compile_rust(
     if include_metadata:
         payload["include_metadata"] = True
     return _invoke_forge("decl-compile", payload, forge_bin_path=forge_bin_path)
+
+
+def meta_generate_rust(
+    spec_text: str,
+    *,
+    schema_source: str | Path | None = None,
+    base_dir: Path | None = None,
+    source_name: str | None = None,
+    templates_dir: Path | None = None,
+    forge_bin_path: Path | None = None,
+) -> dict[str, Any]:
+    """Generate existing `#4` `meta` mutations directly via `xiryu-forge` (without solving or parsing labels)."""
+    payload: dict[str, Any] = {
+        "spec_text": spec_text,
+        "base_dir": str(base_dir.absolute()) if base_dir is not None else None,
+        "source_name": source_name,
+    }
+    if schema_source is not None:
+        import declarative_schema
+
+        tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
+        payload["schema_source"] = str(schema_source.absolute() if isinstance(schema_source, Path) else schema_source)
+        payload["templates_dir"] = str(tdir)
+    return _invoke_forge("meta-generate", payload, forge_bin_path=forge_bin_path)
 
 
 def decl_check_rust(

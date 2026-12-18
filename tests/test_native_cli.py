@@ -110,7 +110,7 @@ class NativePanicTest(unittest.TestCase):
         r, w = os.pipe()
         os.close(r)
         with os.fdopen(w, "wb") as broken:
-            for command in ("check", "meta", "forge", "prove", "refine", "diff", "structure", "domain",
+            for command in ("check", "meta", "forge", "prove", "refine", "diff", "capability", "ambiguity", "judgment", "structure", "domain",
                             "domain init", "domain extract", "domain sql-extract", "domain new",
                             "domain list", "domain check", "domain verify", "trace check"):
                 with self.subTest(command=command):
@@ -430,7 +430,7 @@ _MAP_ERROR_BODIES = (
     "enum e = k | z\nmap m : a -> bool\naction x(k in m): true => true\n",
     "map m : a -> bool\naction x(not in m): true => true\n",
     "map m : a -> bool\naction y: true => true\naction x(y in m): true => true\n",
-    "map m : a -> bool\naction x(k in q): true => true\n", "map m : a -> bool\naction x(k in m, j in m): true => true\n",
+    "map m : a -> bool\naction x(k in q): true => true\n", "map m : a -> bool\naction x(k in m, k in m): true => true\n",
     "map m : a -> bool\naction x(k): true => true\n",
     "map m : a | b -> bool\nmap n : a | c -> bool\naction x(k in m): true => next.n[k]\n",
     "map m : 0..1 -> bool\nmap n : 0..2 -> bool\naction x(k in m): true => next.n[k]\n",
@@ -471,7 +471,7 @@ _MAP_FAIRNESS_BASE = "mode ltl\nsteps 2\nmap m : a | b -> bool\naction x(k in m)
 
 def _map_error_specs() -> list[str]:
     specs = [_map_bmc(body + "forbid false\n") for body in _MAP_ERROR_BODIES]
-    specs += [_MAP_FAIRNESS_BASE + line + "\n" for line in ("fair x", "weak_fair x", "strong_fair x", "fair x(a)")]
+    specs += [_MAP_FAIRNESS_BASE + line + "\n" for line in ("fair x", "weak_fair x", "strong_fair x", "fair x(a, b)")]
     return specs
 
 
@@ -787,7 +787,8 @@ class XryQuantifierCliTest(unittest.TestCase):
             (fair.format("fair exists(j in m: m[j])"), 1, None),
             (fair.format("weak_fair exists(j in m: m[j]) -> m[a]"), 0, None),
             (fair.format("strong_fair exists (j in m: m[j]) -> m[b]"), 1, None),
-            (fair.format("fair exists(a)"), 2, "`fair` on indexed action 'exists' is not supported yet"),
+            (fair.format("fair exists(a)"), 0, None),
+            (fair.format("fair exists"), 2, "`fair` on indexed action 'exists' must be explicit"),
             (_map_bmc("set m : a | b\nint ni 0..3\nforbid ni == count(k in m: m[k])\n", 1), 2,
              "`count(...)` cannot be used in an integer expression"),
         )
