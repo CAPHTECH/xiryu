@@ -12,6 +12,7 @@ pub mod explore;
 pub mod json;
 pub mod mem_cap;
 pub mod meta_common;
+pub mod proof_bundle;
 pub mod py_text;
 pub mod refine;
 pub mod solver;

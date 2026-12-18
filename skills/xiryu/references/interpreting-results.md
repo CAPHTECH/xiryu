@@ -182,6 +182,17 @@ A CI gate requiring `status == "VERIFIED" and evidence.stages.explicit_search.st
 
 **What remains unchecked:** `--evidence` summarizes trust boundaries for that invocation only; it does not prove `xiryu-decl-ir`, `xry_parser`, Rust CNF emission, `explore.rs`, or system-to-model fidelity.
 
+## BMC UNSAT proof bundles (`--proof-bundle` / `--recheck-bundle`)
+
+For core `.xry` `mode bmc` specs that pass as `VERIFIED`, `--proof-bundle DIR` saves an offline self-contained bundle (`manifest.json`, `schema: "xiryu-proof-bundle/v1"`): exact root spec and resolved `include` bytes under `inputs/`, every `bmc@0..=bmc@N` DIMACS CNF + DRAT proof pair under `obligations/`, and SHA-256 digests (`manifest.json` is written via `manifest.json.tmp` and renamed atomically only after `VERIFIED`). Non-`VERIFIED` outcomes (`VIOLATION`, `VACUOUS`, `REJECTED`, errors) write no `manifest.json` and preserve their normal exit codes. Normal `check` without `--proof-bundle` writes nothing.
+
+To re-verify a bundle on another host or CI runner **without CaDiCaL**:
+```sh
+xiryu check --recheck-bundle --manifest-sha256 <SHA256> [--kernel PATH] [--json --evidence] BUNDLE_DIR [SPEC.xry]
+```
+- **What this establishes:** verifies that `BUNDLE_DIR/manifest.json` matches `--manifest-sha256`, contains no duplicate JSON keys, leftover `*.tmp` files, symlinks, or unreferenced files/directories, is marked `complete: true` with exact sequential `bmc@0..=bmc@N` obligations, every input/dependency/CNF/DRAT file matches its SHA-256 digest (and optional live `SPEC.xry` + resolved `include`s parse as `mode bmc` with matching `steps` and match byte-for-byte), and every saved `(cnf, drat)` pair is certified UNSAT by `xiryu-kernel` alone (`0` `VERIFIED`, `4` `REJECTED`, `2` `ERROR` on tampering or mismatch).
+- **What remains unchecked:** rechecking proves **only** that the saved CNF formulas are UNSAT under `xiryu-kernel` and the pinned `manifest.json` digest (`evidence.surface == "core_xry_proof_bundle"`, `stages.cnf_encoding.status == "not_run"`). It does **not** verify spec-to-CNF translation soundness (`xry_parser` / `cnf.rs`), initial-state non-vacuity (`sanity` SAT check), producer authenticity (trust rests on the externally pinned `--manifest-sha256`), or behavior beyond `steps`.
+
 ## REJECTED
 
 - From `check`, `structure`, `capability`, `diff`, or `judgment` (exit 4): the solver said UNSAT but `xiryu-kernel` refused the DRAT proof (`Detail: REJECTED: Step k failed

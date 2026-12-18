@@ -367,8 +367,27 @@ pub fn print_check_result_opts(spec: &Spec, out: &VerifyOutput, full_trace: bool
     check_exit_code(out.status)
 }
 
+pub fn print_check_result_with_extra(
+    spec: &Spec,
+    out: &VerifyOutput,
+    full_trace: bool,
+    extra_line: Option<&str>,
+) -> i32 {
+    print!("{}", render_check_result_inner(spec, out, full_trace, extra_line));
+    check_exit_code(out.status)
+}
+
 /// The text [`print_check_result_opts`] writes.
 fn render_check_result(spec: &Spec, out: &VerifyOutput, full_trace: bool) -> String {
+    render_check_result_inner(spec, out, full_trace, None)
+}
+
+fn render_check_result_inner(
+    spec: &Spec,
+    out: &VerifyOutput,
+    full_trace: bool,
+    extra_line: Option<&str>,
+) -> String {
     let mut text = format!("[xiryu] Result: {}\n", out.status);
     if let Some(ref trace) = out.trace {
         if !trace.is_empty() {
@@ -387,6 +406,10 @@ fn render_check_result(spec: &Spec, out: &VerifyOutput, full_trace: bool) -> Str
     }
     if !out.detail.is_empty() {
         text.push_str(&format!("[xiryu] Detail: {}\n", out.detail));
+    }
+    if let Some(extra) = extra_line {
+        text.push_str(extra);
+        text.push('\n');
     }
     let trace_len = out.trace.as_ref().filter(|t| !t.is_empty()).map(Vec::len);
     let (scope, unmodeled) =

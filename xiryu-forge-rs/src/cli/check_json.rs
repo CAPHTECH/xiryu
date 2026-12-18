@@ -494,6 +494,161 @@ pub(super) fn push_evidence(rec: &mut Json, evidence: Json) {
     }
 }
 
+/// Attach `proof_bundle` metadata when exporting `--proof-bundle DIR` with JSON output.
+pub(super) fn attach_proof_bundle(rec: &mut Json, summary: &crate::proof_bundle::BundleExportSummary) {
+    if let Json::Object(pairs) = rec {
+        pairs.push((
+            "proof_bundle".into(),
+            Json::Object(vec![
+                ("schema".into(), Json::Str(summary.schema.into())),
+                ("action".into(), Json::Str("export".into())),
+                ("bundle_dir".into(), Json::Str(summary.bundle_dir.clone())),
+                (
+                    "manifest_sha256".into(),
+                    Json::Str(summary.manifest_sha256.clone()),
+                ),
+                ("spec_sha256".into(), Json::Str(summary.spec_sha256.clone())),
+                ("dependency_count".into(), Json::Int(summary.dep_count as i64)),
+                (
+                    "obligation_count".into(),
+                    Json::Int(summary.obligation_count as i64),
+                ),
+                ("steps".into(), Json::Int(summary.steps as i64)),
+            ]),
+        ));
+    }
+}
+
+/// Honest `(scope, unmodeled)` contract shared by `--recheck-bundle` human and JSON outputs.
+pub(super) fn recheck_scope_contract(status: &str, steps: Option<usize>) -> (String, String) {
+    match status {
+        "VERIFIED" => {
+            let n = steps.unwrap_or(0);
+            let noun = if n == 1 { "step" } else { "steps" };
+            (
+                format!(
+                    "bounded: saved BMC CNF/DRAT obligations for runs of <= {n} {noun} rechecked by xiryu-kernel against pinned manifest SHA-256 (kernel-certified), not a proof beyond {n} {noun} or of spec-to-CNF translation"
+                ),
+                format!(
+                    "runs longer than {n} {noun}, spec-to-CNF translation soundness, initial-state non-vacuity, bundle producer authenticity, anything not declared in the spec"
+                ),
+            )
+        }
+        "REJECTED" => (
+            "not a proof (no conclusion): xiryu-kernel rejected a saved proof bundle certificate"
+                .to_owned(),
+            "everything".to_owned(),
+        ),
+        _ => ("not a proof (no verdict)".to_owned(), "everything".to_owned()),
+    }
+}
+
+/// Build one `xiryu-check/v1` result record for `--recheck-bundle`.
+pub(super) fn recheck_record(
+    bundle_label: &str,
+    result: Result<&crate::proof_bundle::RecheckSummary, &CliErr>,
+) -> Json {
+    match result {
+        Ok(sum) => {
+            let rejected = sum.status == "REJECTED";
+            let (scope, unmodeled) = recheck_scope_contract(sum.status, Some(sum.steps));
+            let phase = if rejected {
+                Json::Str(
+                    sum.rejected_id
+                        .clone()
+                        .unwrap_or_else(|| "bmc".to_string()),
+                )
+            } else {
+                Json::Null
+            };
+            let advice = if rejected {
+                "tool problem (kernel refused saved DRAT proof): no conclusion; inspect bundle integrity"
+            } else {
+                "kernel rechecked saved CNF/DRAT proofs only; run `xiryu check SPEC.xry` to re-verify spec-to-CNF translation and non-vacuity"
+            };
+            Json::Object(vec![
+                ("spec".into(), Json::Str(bundle_label.into())),
+                ("status".into(), Json::Str(sum.status.into())),
+                (
+                    "exit_code".into(),
+                    Json::Int(check_exit_code(sum.status).into()),
+                ),
+                ("mode".into(), Json::Str("bmc".into())),
+                ("steps".into(), Json::Int(sum.steps as i64)),
+                ("phase".into(), phase),
+                ("detail".into(), Json::Str(sum.detail.clone())),
+                ("scope".into(), Json::Str(scope)),
+                ("unmodeled".into(), Json::Str(unmodeled)),
+                ("trace".into(), Json::Null),
+                ("violated".into(), Json::Null),
+                ("hint".into(), Json::Str(advice.into())),
+                ("error".into(), Json::Null),
+                (
+                    "proof_bundle".into(),
+                    Json::Object(vec![
+                        ("schema".into(), Json::Str(sum.schema.into())),
+                        ("action".into(), Json::Str("recheck".into())),
+                        ("bundle_dir".into(), Json::Str(bundle_label.into())),
+                        (
+                            "manifest_sha256".into(),
+                            Json::Str(sum.manifest_sha256.clone()),
+                        ),
+                        ("spec_sha256".into(), Json::Str(sum.spec_sha256.clone())),
+                        (
+                            "spec_matched_live_input".into(),
+                            sum.spec_matched_live_input
+                                .map_or(Json::Null, Json::Bool),
+                        ),
+                        (
+                            "obligation_count".into(),
+                            Json::Int(sum.obligation_count as i64),
+                        ),
+                        (
+                            "obligations_checked".into(),
+                            Json::Int(sum.obligations_checked as i64),
+                        ),
+                        (
+                            "drat_checked_obligations".into(),
+                            Json::Int(sum.drat_checked_obligations as i64),
+                        ),
+                        (
+                            "rejected_obligations".into(),
+                            Json::Int(sum.rejected_obligations as i64),
+                        ),
+                        ("steps".into(), Json::Int(sum.steps as i64)),
+                        ("rechecked_by_kernel_only".into(), Json::Bool(true)),
+                    ]),
+                ),
+            ])
+        }
+        Err(e) => {
+            let (status, msg) = match e {
+                CliErr::Spec(m) => ("SPEC ERROR", one_line(m)),
+                CliErr::Msg(m) => ("ERROR", one_line(m)),
+            };
+            let (scope, unmodeled) = recheck_scope_contract(status, None);
+            Json::Object(vec![
+                ("spec".into(), Json::Str(bundle_label.into())),
+                ("status".into(), Json::Str(status.into())),
+                ("exit_code".into(), Json::Int(2)),
+                ("mode".into(), Json::Null),
+                ("steps".into(), Json::Null),
+                ("phase".into(), Json::Null),
+                ("detail".into(), Json::Str(String::new())),
+                ("scope".into(), Json::Str(scope)),
+                ("unmodeled".into(), Json::Str(unmodeled)),
+                ("trace".into(), Json::Null),
+                ("violated".into(), Json::Null),
+                (
+                    "hint".into(),
+                    hint(status, "", "").map_or(Json::Null, |s| Json::Str(s.into())),
+                ),
+                ("error".into(), Json::Str(msg)),
+            ])
+        }
+    }
+}
+
 /// On argument refusal only, discard the last explicit report if its prefix identifies a check document.
 pub(super) fn refused(args: &[String], err: CliErr) -> ExitCode {
     if !args
@@ -537,8 +692,10 @@ pub(super) fn refused(args: &[String], err: CliErr) -> ExitCode {
         eprintln!(
             "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH]
                    [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH]
-                   [--evidence] [--reference-timeout SECONDS]
-                   [--reference-memory MiB] [--require-reference]
+                   [--evidence] [--proof-bundle DIR] [--recheck-bundle]
+                   [--manifest-sha256 HEX] [--kernel PATH]
+                   [--reference-timeout SECONDS] [--reference-memory MiB]
+                   [--require-reference]
                    spec [spec ...]
 xiryu check: error: {msg}"
         );

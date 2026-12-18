@@ -163,7 +163,7 @@ def flag_problems(block: str, help_texts: dict[str, str]) -> list[str]:
         if not m:
             continue
         cmd, rest = m.groups()
-        for flag in re.findall(r"--[a-z][a-z-]*", rest):
+        for flag in re.findall(r"--[a-z][a-z0-9-]*", rest):
             if not re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])", help_texts[cmd]):
                 problems.append(f"`{cmd}` has no flag {flag}")
     return problems

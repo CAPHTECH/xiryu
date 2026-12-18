@@ -9,7 +9,19 @@ use crate::cnf::{
     CompiledCnf, CompProp, Mode, Spec, Val,
 };
 use crate::json::Json;
-use crate::solver::{solve_and_certify, verify_kernel_protocol, SolveError, SolveOutcome, SolverConfig};
+use crate::solver::{
+    solve_and_certify, solve_and_certify_capturing, verify_kernel_protocol, SolveError,
+    SolveOutcome, SolverConfig, UnsatArtifact,
+};
+
+#[derive(Debug, Clone)]
+pub struct CapturedObligation {
+    pub id: String,
+    pub phase: String,
+    pub depth: usize,
+    pub cnf_bytes: Vec<u8>,
+    pub drat_bytes: Vec<u8>,
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SolverEvidenceStats {
@@ -69,64 +81,92 @@ fn eval_single_phase(
     phase_name: &'static str,
     compiled: CompiledCnf,
 ) -> Result<Option<VerifyOutput>, SolveError> {
+    let (term, _) = eval_single_phase_inner(cfg, spec, phase_name, compiled, false)?;
+    Ok(term)
+}
+
+fn eval_single_phase_inner(
+    cfg: &SolverConfig,
+    spec: &Spec,
+    phase_name: &'static str,
+    compiled: CompiledCnf,
+    capture_unsat: bool,
+) -> Result<(Option<VerifyOutput>, Option<UnsatArtifact>), SolveError> {
     let mode_s = spec.mode.as_str();
-    match solve_and_certify(cfg, &compiled)? {
-        SolveOutcome::Unsat(_) => Ok(None),
-        SolveOutcome::Rejected(detail) => Ok(Some(VerifyOutput {
-            status: "REJECTED",
-            mode: mode_s,
-            phase: phase_name.to_string(),
-            trace: None,
-            loop_start: None,
-            detail,
-            solver_stats: SolverEvidenceStats::default(),
-        })),
+    let (outcome, artifact) = if capture_unsat {
+        solve_and_certify_capturing(cfg, &compiled)?
+    } else {
+        (solve_and_certify(cfg, &compiled)?, None)
+    };
+    match outcome {
+        SolveOutcome::Unsat(_) => Ok((None, artifact)),
+        SolveOutcome::Rejected(detail) => Ok((
+            Some(VerifyOutput {
+                status: "REJECTED",
+                mode: mode_s,
+                phase: phase_name.to_string(),
+                trace: None,
+                loop_start: None,
+                detail,
+                solver_stats: SolverEvidenceStats::default(),
+            }),
+            None,
+        )),
         SolveOutcome::Sat(vals) => {
             let (trace, loop_start) = compiled
                 .decode_trace(&spec.decls, &vals)
                 .map_err(SolveError::Solver)?;
             if phase_name == "inductive_step" {
-                Ok(Some(VerifyOutput {
-                    status: "INCONCLUSIVE",
-                    mode: mode_s,
-                    phase: phase_name.to_string(),
-                    trace: Some(trace),
-                    loop_start: None,
-                    detail: format!(
-                        "k-induction step failed (k={}): no violation within {} steps \
-                         from init (kernel-certified), but no unbounded proof either. The trace above \
-                         is a counterexample to induction (CTI) and may start from an unreachable \
-                         state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.",
-                        spec.steps + 1,
-                        spec.steps
-                    ),
-                    solver_stats: SolverEvidenceStats::default(),
-                }))
+                Ok((
+                    Some(VerifyOutput {
+                        status: "INCONCLUSIVE",
+                        mode: mode_s,
+                        phase: phase_name.to_string(),
+                        trace: Some(trace),
+                        loop_start: None,
+                        detail: format!(
+                            "k-induction step failed (k={}): no violation within {} steps \
+                             from init (kernel-certified), but no unbounded proof either. The trace above \
+                             is a counterexample to induction (CTI) and may start from an unreachable \
+                             state. Add a helper `forbid` that excludes its Step 0, or increase `steps`.",
+                            spec.steps + 1,
+                            spec.steps
+                        ),
+                        solver_stats: SolverEvidenceStats::default(),
+                    }),
+                    None,
+                ))
             } else if phase_name == "ltl_completeness" {
-                Ok(Some(VerifyOutput {
-                    status: "INCONCLUSIVE",
-                    mode: mode_s,
-                    phase: phase_name.to_string(),
-                    trace: Some(trace),
-                    loop_start: None,
-                    detail: format!(
-                        "no fair lasso within {} steps (kernel-certified), but a simple product \
-                         path of length {} exists; increase `steps` (or pass `--auto-steps`) \
-                         for an unbounded LTL proof.",
-                        spec.steps, spec.steps
-                    ),
-                    solver_stats: SolverEvidenceStats::default(),
-                }))
+                Ok((
+                    Some(VerifyOutput {
+                        status: "INCONCLUSIVE",
+                        mode: mode_s,
+                        phase: phase_name.to_string(),
+                        trace: Some(trace),
+                        loop_start: None,
+                        detail: format!(
+                            "no fair lasso within {} steps (kernel-certified), but a simple product \
+                             path of length {} exists; increase `steps` (or pass `--auto-steps`) \
+                             for an unbounded LTL proof.",
+                            spec.steps, spec.steps
+                        ),
+                        solver_stats: SolverEvidenceStats::default(),
+                    }),
+                    None,
+                ))
             } else {
-                Ok(Some(VerifyOutput {
-                    status: "VIOLATION",
-                    mode: mode_s,
-                    phase: phase_name.to_string(),
-                    trace: Some(trace),
-                    loop_start,
-                    detail: String::new(),
-                    solver_stats: SolverEvidenceStats::default(),
-                }))
+                Ok((
+                    Some(VerifyOutput {
+                        status: "VIOLATION",
+                        mode: mode_s,
+                        phase: phase_name.to_string(),
+                        trace: Some(trace),
+                        loop_start,
+                        detail: String::new(),
+                        solver_stats: SolverEvidenceStats::default(),
+                    }),
+                    None,
+                ))
             }
         }
     }
@@ -141,30 +181,47 @@ fn run_phases_parallel<F>(
 where
     F: Fn(usize) -> Result<Option<VerifyOutput>, SolveError> + Sync,
 {
+    let (unsat_prefix, term, _) =
+        run_phases_parallel_with_data(cfg, total, |idx| build_and_eval(idx).map(|t| (t, ())))?;
+    Ok((unsat_prefix, term))
+}
+
+fn run_phases_parallel_with_data<T, F>(
+    cfg: &SolverConfig,
+    total: usize,
+    build_and_eval: F,
+) -> Result<(usize, Option<VerifyOutput>, Vec<T>), SolveError>
+where
+    T: Send,
+    F: Fn(usize) -> Result<(Option<VerifyOutput>, T), SolveError> + Sync,
+{
     if cfg.is_cancelled() {
         return Err(SolveError::Tool("verification cancelled".to_string()));
     }
     if total == 0 {
-        return Ok((0, None));
+        return Ok((0, None, Vec::new()));
     }
     if cfg.threads <= 1 || total == 1 {
         let mut unsat_prefix = 0usize;
+        let mut items = Vec::with_capacity(total);
         for idx in 0..total {
             if cfg.is_cancelled() {
                 return Err(SolveError::Tool("verification cancelled".to_string()));
             }
-            if let Some(term) = build_and_eval(idx)? {
-                return Ok((unsat_prefix, Some(term)));
+            let (term_opt, item) = build_and_eval(idx)?;
+            if let Some(term) = term_opt {
+                return Ok((unsat_prefix, Some(term), Vec::new()));
             }
             unsat_prefix += 1;
+            items.push(item);
         }
-        return Ok((unsat_prefix, None));
+        return Ok((unsat_prefix, None, items));
     }
 
     let workers = cfg.threads.min(total);
     let next_idx = AtomicUsize::new(0);
     let earliest_term = AtomicUsize::new(usize::MAX);
-    let slots: Vec<Mutex<Option<Result<Option<VerifyOutput>, SolveError>>>> =
+    let slots: Vec<Mutex<Option<Result<(Option<VerifyOutput>, T), SolveError>>>> =
         (0..total).map(|_| Mutex::new(None)).collect();
 
     run_scoped_workers(workers, || loop {
@@ -176,7 +233,7 @@ where
             break;
         }
         let res = build_and_eval(idx);
-        let is_non_unsat = matches!(&res, Ok(Some(_)) | Err(_));
+        let is_non_unsat = matches!(&res, Ok((Some(_), _)) | Err(_));
         if is_non_unsat {
             earliest_term.fetch_min(idx, Ordering::AcqRel);
         }
@@ -186,20 +243,24 @@ where
     });
 
     let mut unsat_prefix = 0usize;
+    let mut items = Vec::with_capacity(total);
     for slot in slots {
         let Some(res) = slot.into_inner().ok().flatten() else {
             continue;
         };
         match res {
-            Ok(None) => unsat_prefix += 1,
-            Ok(Some(term)) => return Ok((unsat_prefix, Some(term))),
+            Ok((None, item)) => {
+                unsat_prefix += 1;
+                items.push(item);
+            }
+            Ok((Some(term), _)) => return Ok((unsat_prefix, Some(term), Vec::new())),
             Err(e) => return Err(e),
         }
     }
     if cfg.is_cancelled() {
         return Err(SolveError::Tool("verification cancelled".to_string()));
     }
-    Ok((unsat_prefix, None))
+    Ok((unsat_prefix, None, items))
 }
 
 fn finish_terminal_stats(
@@ -218,6 +279,22 @@ fn finish_terminal_stats(
 }
 
 pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, SolveError> {
+    let (out, _) = verify_spec_inner(cfg, spec, false)?;
+    Ok(out)
+}
+
+pub fn verify_spec_with_artifacts(
+    cfg: &SolverConfig,
+    spec: &Spec,
+) -> Result<(VerifyOutput, Vec<CapturedObligation>), SolveError> {
+    verify_spec_inner(cfg, spec, true)
+}
+
+fn verify_spec_inner(
+    cfg: &SolverConfig,
+    spec: &Spec,
+    capture_bmc: bool,
+) -> Result<(VerifyOutput, Vec<CapturedObligation>), SolveError> {
     if !cfg.skip_protocol_check {
         verify_kernel_protocol(&cfg.kernel)?;
     }
@@ -227,42 +304,49 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
     match solve_and_certify(cfg, &sanity)? {
         SolveOutcome::Sat(_) => {}
         SolveOutcome::Rejected(detail) => {
-            return Ok(VerifyOutput {
-                status: "REJECTED",
-                mode: mode_s,
-                phase: "sanity".to_string(),
-                trace: None,
-                loop_start: None,
-                detail,
-                solver_stats: SolverEvidenceStats {
-                    drat_checked_obligations: 0,
-                    sat_witnesses_checked: 0,
-                    rejected_obligations: 1,
+            return Ok((
+                VerifyOutput {
+                    status: "REJECTED",
+                    mode: mode_s,
+                    phase: "sanity".to_string(),
+                    trace: None,
+                    loop_start: None,
+                    detail,
+                    solver_stats: SolverEvidenceStats {
+                        drat_checked_obligations: 0,
+                        sat_witnesses_checked: 0,
+                        rejected_obligations: 1,
+                    },
                 },
-            });
+                Vec::new(),
+            ));
         }
         SolveOutcome::Unsat(sanity_detail) => {
-            return Ok(VerifyOutput {
-                status: "VACUOUS",
-                mode: mode_s,
-                phase: "sanity".to_string(),
-                trace: None,
-                loop_start: None,
-                detail: format!(
-                    "init + rule constraints are contradictory (no initial state exists; \
-                     kernel-certified: {sanity_detail}), so VERIFIED would be meaningless"
-                ),
-                solver_stats: SolverEvidenceStats {
-                    drat_checked_obligations: 1,
-                    sat_witnesses_checked: 0,
-                    rejected_obligations: 0,
+            return Ok((
+                VerifyOutput {
+                    status: "VACUOUS",
+                    mode: mode_s,
+                    phase: "sanity".to_string(),
+                    trace: None,
+                    loop_start: None,
+                    detail: format!(
+                        "init + rule constraints are contradictory (no initial state exists; \
+                         kernel-certified: {sanity_detail}), so VERIFIED would be meaningless"
+                    ),
+                    solver_stats: SolverEvidenceStats {
+                        drat_checked_obligations: 1,
+                        sat_witnesses_checked: 0,
+                        rejected_obligations: 0,
+                    },
                 },
-            });
+                Vec::new(),
+            ));
         }
     }
 
     let mut drat_checked = 0usize;
     let mut sat_checked = 1usize; // `sanity` SAT witness was checked against every clause
+    let mut captured_bmc = Vec::new();
 
     if matches!(spec.mode, Mode::Ltl | Mode::LtlComplete) {
         let fair = build_ltl_lasso_cnf(spec, false).map_err(SolveError::Tool)?;
@@ -271,47 +355,53 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
                 sat_checked += 1;
             }
             SolveOutcome::Rejected(detail) => {
-                return Ok(VerifyOutput {
-                    status: "REJECTED",
-                    mode: mode_s,
-                    phase: "fair_run".to_string(),
-                    trace: None,
-                    loop_start: None,
-                    detail,
-                    solver_stats: SolverEvidenceStats {
-                        drat_checked_obligations: drat_checked,
-                        sat_witnesses_checked: sat_checked,
-                        rejected_obligations: 1,
+                return Ok((
+                    VerifyOutput {
+                        status: "REJECTED",
+                        mode: mode_s,
+                        phase: "fair_run".to_string(),
+                        trace: None,
+                        loop_start: None,
+                        detail,
+                        solver_stats: SolverEvidenceStats {
+                            drat_checked_obligations: drat_checked,
+                            sat_witnesses_checked: sat_checked,
+                            rejected_obligations: 1,
+                        },
                     },
-                });
+                    Vec::new(),
+                ));
             }
             SolveOutcome::Unsat(fair_detail) => {
-                return Ok(VerifyOutput {
-                    status: "VACUOUS",
-                    mode: mode_s,
-                    phase: "fair_run".to_string(),
-                    trace: None,
-                    loop_start: None,
-                    detail: format!(
-                        "no fair infinite run (lasso) with {} transitions exists from init \
-                         (kernel-certified: {fair_detail}), so nothing was checked against the property \
-                         and VERIFIED would be meaningless. Causes: fairness that cannot hold on any \
-                         loop, every run deadlocks, or `steps` too small for a fair loop. Check \
-                         fair/weak_fair/strong_fair, rule and deadlocks, or increase `steps`.",
-                        spec.steps
-                    ),
-                    solver_stats: SolverEvidenceStats {
-                        drat_checked_obligations: drat_checked + 1,
-                        sat_witnesses_checked: sat_checked,
-                        rejected_obligations: 0,
+                return Ok((
+                    VerifyOutput {
+                        status: "VACUOUS",
+                        mode: mode_s,
+                        phase: "fair_run".to_string(),
+                        trace: None,
+                        loop_start: None,
+                        detail: format!(
+                            "no fair infinite run (lasso) with {} transitions exists from init \
+                             (kernel-certified: {fair_detail}), so nothing was checked against the property \
+                             and VERIFIED would be meaningless. Causes: fairness that cannot hold on any \
+                             loop, every run deadlocks, or `steps` too small for a fair loop. Check \
+                             fair/weak_fair/strong_fair, rule and deadlocks, or increase `steps`.",
+                            spec.steps
+                        ),
+                        solver_stats: SolverEvidenceStats {
+                            drat_checked_obligations: drat_checked + 1,
+                            sat_witnesses_checked: sat_checked,
+                            rejected_obligations: 0,
+                        },
                     },
-                });
+                    Vec::new(),
+                ));
             }
         }
 
         let lasso = build_ltl_lasso_cnf(spec, true).map_err(SolveError::Tool)?;
         if let Some(term) = eval_single_phase(cfg, spec, "ltl_lasso", lasso)? {
-            return Ok(finish_terminal_stats(term, drat_checked, sat_checked));
+            return Ok((finish_terminal_stats(term, drat_checked, sat_checked), Vec::new()));
         }
         drat_checked += 1;
         if spec.mode == Mode::LtlComplete {
@@ -329,7 +419,7 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
             })?;
             drat_checked += unsat_prefix;
             if let Some(term) = term {
-                return Ok(finish_terminal_stats(term, drat_checked, sat_checked));
+                return Ok((finish_terminal_stats(term, drat_checked, sat_checked), Vec::new()));
             }
         }
     } else {
@@ -337,19 +427,32 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
         let has_ind = spec.mode == Mode::Induction;
         let total = base_count + usize::from(has_ind);
         let base_name = if spec.mode == Mode::Bmc { "bmc" } else { "base_case" };
+        let capture = capture_bmc && spec.mode == Mode::Bmc;
 
-        let (unsat_prefix, term) = run_phases_parallel(cfg, total, |idx| {
+        let (unsat_prefix, term, obls) = run_phases_parallel_with_data(cfg, total, |idx| {
             if idx < base_count {
                 let cnf = build_safety(spec, idx, true, false).map_err(SolveError::Tool)?;
-                eval_single_phase(cfg, spec, base_name, cnf)
+                let (term, art) = eval_single_phase_inner(cfg, spec, base_name, cnf, capture)?;
+                let cap = art.map(|a| CapturedObligation {
+                    id: format!("bmc@{idx}"),
+                    phase: base_name.to_string(),
+                    depth: idx,
+                    cnf_bytes: a.cnf_bytes,
+                    drat_bytes: a.drat_bytes,
+                });
+                Ok((term, cap))
             } else {
                 let cnf = build_safety(spec, spec.steps + 1, false, true).map_err(SolveError::Tool)?;
-                eval_single_phase(cfg, spec, "inductive_step", cnf)
+                let (term, _) = eval_single_phase_inner(cfg, spec, "inductive_step", cnf, false)?;
+                Ok((term, None))
             }
         })?;
         drat_checked += unsat_prefix;
         if let Some(term) = term {
-            return Ok(finish_terminal_stats(term, drat_checked, sat_checked));
+            return Ok((finish_terminal_stats(term, drat_checked, sat_checked), Vec::new()));
+        }
+        if capture {
+            captured_bmc = obls.into_iter().flatten().collect();
         }
     }
 
@@ -359,19 +462,22 @@ pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, Solv
         Mode::Ltl => format!("NO LASSO WITHIN {} STEPS (bounded LTL)", spec.steps),
         Mode::Bmc => format!("VERIFIED UP TO {} STEPS (BMC)", spec.steps),
     };
-    Ok(VerifyOutput {
-        status: "VERIFIED",
-        mode: mode_s,
-        phase: String::new(),
-        trace: None,
-        loop_start: None,
-        detail,
-        solver_stats: SolverEvidenceStats {
-            drat_checked_obligations: drat_checked,
-            sat_witnesses_checked: sat_checked,
-            rejected_obligations: 0,
+    Ok((
+        VerifyOutput {
+            status: "VERIFIED",
+            mode: mode_s,
+            phase: String::new(),
+            trace: None,
+            loop_start: None,
+            detail,
+            solver_stats: SolverEvidenceStats {
+                drat_checked_obligations: drat_checked,
+                sat_witnesses_checked: sat_checked,
+                rejected_obligations: 0,
+            },
         },
-    })
+        captured_bmc,
+    ))
 }
 
 #[test]
