@@ -730,12 +730,12 @@ def _invalid(rng, lines, V, mode, tags):
 
 
 def _build(rng: random.Random, probes: bool, mode: str | None, maps: bool = False,
-           quants: bool = False) -> tuple[str, dict]:
+           quants: bool = False, sym: bool = False) -> tuple[str, dict]:
     tags: set = set()
     mode = mode or rng.choice(MODES)
     V = None
     if maps:
-        return _build_maps(rng, probes, mode, tags, quants)
+        return _build_maps(rng, probes, mode, tags, quants, sym)
     if mode in ("ltl", "ltl_complete") and rng.random() < (0.4 if mode == "ltl_complete" else 0.25):
         lines = _graph_spec(rng, mode, tags)
     else:
@@ -859,13 +859,14 @@ def _include_tree(rng, text: str, meta: dict, probes: bool) -> tuple[str, dict]:
 
 
 def gen_spec(rng: random.Random, probes: bool = True, mode: str | None = None,
-             includes: bool = True, maps: bool = False, quants: bool = False) -> tuple[str, dict]:
+             includes: bool = True, maps: bool = False, quants: bool = False,
+             sym: bool = False) -> tuple[str, dict]:
     """(text, meta). With `includes`, about INCLUDE_SHARE of the specs are multi-file:
     meta["files"] maps relative paths to file texts, `text` is `main.xry`; such a spec
     must be checked from files on disk (harness.classify(..., files=meta["files"])).
     With `maps`, every spec declares maps / sets (tag `maps`)."""
     for _ in range(8):
-        text, meta = _build(rng, probes, mode, maps, quants)
+        text, meta = _build(rng, probes, mode, maps, quants, sym)
         if "invalid" in meta["tags"] or not _vacuous(text) or rng.random() < VACUOUS_KEEP:
             break
     if includes and rng.random() < INCLUDE_SHARE:
@@ -874,16 +875,17 @@ def gen_spec(rng: random.Random, probes: bool = True, mode: str | None = None,
 
 
 def spec_at(seed: int, index: int, probes: bool = True, mode: str | None = None,
-            includes: bool = True, maps: bool = False, quants: bool = False) -> tuple[str, dict]:
-    text, meta = gen_spec(random.Random(seed * 1_000_003 + index), probes, mode, includes, maps, quants)
+            includes: bool = True, maps: bool = False, quants: bool = False,
+            sym: bool = False) -> tuple[str, dict]:
+    text, meta = gen_spec(random.Random(seed * 1_000_003 + index), probes, mode, includes, maps, quants, sym)
     meta["index"] = index
     return text, meta
 
 
 def gen_many(seed: int, count: int, probes: bool = True, mode: str | None = None, includes: bool = True,
-             maps: bool = False, quants: bool = False):
+             maps: bool = False, quants: bool = False, sym: bool = False):
     for i in range(count):
-        yield spec_at(seed, i, probes, mode, includes, maps, quants)
+        yield spec_at(seed, i, probes, mode, includes, maps, quants, sym)
 
 
 # ------------------------------------------------------------ finite maps / sets (issue #119)
@@ -1175,10 +1177,10 @@ def _invalid_map(rng, lines, V: _MapVars, mode, tags):
     elif k == 18:  # bad defaults
         ins(rng.choice(("set d_s : a | b = {c}", "set d_s : a | b = {a, a}", "map d_s : a | b -> bool = idle",
                         "map d_s : a | b -> 0..2 = 3", "set d_s : a | b = true", "map d_s : a | b -> bool = {a}")))
-    elif k == 19:  # symbolic index (Phase 3) / empty / multi-key
+    elif k == 19:  # compound/empty/wrong-arity/float map key
         ins("int d_x 0..1")
         ins("map d_y : 0..1 -> bool")
-        lines.append(f"{prop} {rng.choice(('d_y[d_x]', 'd_y[]', 'd_y[0,1]', 'd_y[1.0]'))}")
+        lines.append(f"{prop} {rng.choice(('d_y[d_x + 1]', 'd_y[]', 'd_y[0,1]', 'd_y[1.0]'))}")
     elif k == 20:  # indexing a scalar
         ins("var d_v")
         lines.append(f"{prop} d_v[0]")
@@ -1300,9 +1302,125 @@ def _invalid_quant(rng, lines, V: _MapVars, mode, tags):
         lines.append(f"{prop} count(q in {name}: {_quant_cell_lit(rng, m, 'q')}) >= {rng.choice(('x', '1.5', 'true'))}")
 
 
-def _build_maps(rng, probes, mode, tags, quants: bool = False) -> tuple[str, dict]:
+def _sym_read_atom(rng, m: dict, idx_var: str) -> str:
+    cell = f"{m['name']}[{idx_var}]"
+    if m["val_kind"] == "bool":
+        return rng.choice((cell, f"not {cell}"))
+    if m["val_kind"] == "enum":
+        return f"{cell} {rng.choice(('==', '!='))} {rng.choice(m['vals'])}"
+    r = rng.random()
+    if r < 0.5:
+        return f"{cell} {rng.choice(('==', '!=', '<=', '>='))} {rng.choice(m['vals'])}"
+    return f"{cell} + 1 <= {m['vals'][-1] + 1}"
+
+
+def _sym_lines(rng, V: _MapVars, mode, lines, tags):
+    """Add symbolic index variable + symbolic map read expressions (Issue #119 Phase 3)."""
+    tags.add("sym")
+    m = V.maps[0]
+    idx_var = "idx_s"
+    if m["key_kind"] == "label":
+        idx_dom = list(m["keys"])
+        idx_decl = f"enum {idx_var} = {' | '.join(idx_dom)}"
+    else:
+        lo, hi = m["keys"][0], m["keys"][-1]
+        if len(m["keys"]) >= 3 and rng.random() < 0.5:
+            # strict subrange contained in [lo..hi]
+            if rng.random() < 0.5:
+                hi -= 1
+            else:
+                lo += 1
+        idx_dom = list(range(lo, hi + 1))
+        idx_decl = f"int {idx_var} {lo}..{hi}"
+    # Insert index declaration right after header
+    lines.insert(3, idx_decl)
+    # Add an output variable of the same value kind when budget allows
+    out_var = "out_s"
+    if m["val_kind"] == "bool":
+        lines.insert(4, f"var {out_var}")
+    elif m["val_kind"] == "enum":
+        lines.insert(4, f"enum {out_var} = {' | '.join(m['vals'])}")
+    else:
+        lines.insert(4, f"int {out_var} {m['vals'][0]}..{m['vals'][-1]}")
+
+    cell = f"{m['name']}[{idx_var}]"
+    k0 = m["keys"][0]
+    # Action updating idx_s
+    lines.append(f"action set_idx: true => next.{idx_var} == {rng.choice(idx_dom)}")
+    # Action reading m[idx_s] into out_s or constant cell m[k0] (preserves framing of m!)
+    eff_choice = rng.choice((
+        f"next.{out_var} == {cell}",
+        f"next.{m['name']}[{k0}] == {cell}",
+        f"{_sym_read_atom(rng, m, idx_var)} -> next.{out_var} == {cell}",
+    ))
+    guard = "true" if rng.random() < 0.4 else _sym_read_atom(rng, m, idx_var)
+    lines.append(f"action sym_rd: {guard} => {eff_choice}")
+    if rng.random() < 0.4:
+        lines.append(f"init {_sym_read_atom(rng, m, idx_var)}")
+    prop = "forbid" if mode in ("bmc", "induction") else "eventually"
+    lines.append(f"{prop} {_sym_read_atom(rng, m, idx_var)}")
+    if mode in ("ltl", "ltl_complete") and rng.random() < 0.5:
+        lines.append(f"fair {_sym_read_atom(rng, m, idx_var)}")
+
+
+def _invalid_sym(rng, lines, V: _MapVars, mode, tags):
+    """One symbolic indexing form that Phase 3 rejects as SPEC ERROR."""
+    tags.add("invalid")
+    prop = "forbid" if mode in ("bmc", "induction") else "eventually"
+    m = V.maps[0]
+    name = m["name"]
+    k = rng.randint(0, 8)
+    if k == 0:  # symbolic write next.m[idx_s]
+        if m["val_kind"] == "bool":
+            lines.append(f"action bad_sw: true => next.{name}[idx_s]")
+        else:
+            lines.append(f"action bad_sw: true => next.{name}[idx_s] == {m['vals'][0]}")
+    elif k == 1:  # unchanged(m[idx_s])
+        lines.append(f"action bad_su: true => unchanged({name}[idx_s])")
+    elif k == 2:  # havoc(m[idx_s])
+        lines.append(f"action bad_sh: true => havoc({name}[idx_s])")
+    elif k == 3:  # primed index m[next.idx_s]
+        lines.append(f"action bad_sp: true => {name}[next.idx_s]" + ("" if m["val_kind"] == "bool" else f" == {m['vals'][0]}"))
+    elif k == 4:  # arithmetic index m[idx_s + 1]
+        lines.append(f"{prop} {name}[idx_s + 1]" + ("" if m["val_kind"] == "bool" else f" == {m['vals'][0]}"))
+    elif k == 5:  # unary minus index m[-idx_s]
+        lines.append(f"{prop} {name}[-idx_s]" + ("" if m["val_kind"] == "bool" else f" == {m['vals'][0]}"))
+    elif k == 6:  # bool variable used as index
+        lines.insert(3, "var bad_bidx")
+        lines.append(f"{prop} {name}[bad_bidx]" + ("" if m["val_kind"] == "bool" else f" == {m['vals'][0]}"))
+    elif k == 7:  # mismatched enum domain
+        lines.insert(3, "map bad_lm : p1 | p2 -> bool")
+        lines.insert(4, "enum bad_le = p2 | p1")
+        lines.append(f"{prop} bad_lm[bad_le]")
+    else:  # out-of-range int index
+        lines.insert(3, "map bad_im : 0..2 -> bool")
+        lines.insert(4, "int bad_ii 0..3")
+        lines.append(f"{prop} bad_im[bad_ii]")
+
+
+def _build_maps(rng, probes, mode, tags, quants: bool = False, sym: bool = False) -> tuple[str, dict]:
     tags.add("maps")
     V = _MapVars(rng)
+    if sym:
+        # Leave headroom in STATE_BUDGET for the symbolic index var and output var.
+        while V.n_states_total() > 32:
+            min_b = 0 if any(m["val_kind"] == "bool" for m in V.maps) else 1
+            if len(V.scalar_bools) > min_b:
+                V.scalar_bools.pop()
+            elif V.scalar_ints:
+                V.scalar_ints.pop()
+            elif V.scalar_enums:
+                V.scalar_enums.pop()
+            elif len(V.maps) > 1:
+                V.maps.pop()
+                if not any(m["val_kind"] == "bool" for m in V.maps) and not V.scalar_bools:
+                    V.scalar_bools = ["b0"]
+            else:
+                V.maps[0]["keys"] = V.maps[0]["keys"][:2]
+                V.maps[0]["vals"] = V.maps[0]["vals"][:2]
+                V.maps[0]["default"] = None
+                break
+        V._fill()
     steps = rng.randint(0, 3) if mode == "bmc" else rng.randint(1, 3)
     lines = ["# generated", f"mode {mode}", f"steps {steps}"] + V.decls()
     n_decl = len(lines)
@@ -1310,8 +1428,13 @@ def _build_maps(rng, probes, mode, tags, quants: bool = False) -> tuple[str, dic
     if quants:
         _quant_lines(rng, V, mode, lines, tags)
     lines = lines[:n_decl] + [_spell_keys(rng, l, V, tags) for l in lines[n_decl:]]
+    if sym:
+        _sym_lines(rng, V, mode, lines, tags)
     if probes and rng.random() < 0.2:
-        _invalid_map(rng, lines, V, mode, tags)
+        if sym and rng.random() < 0.6:
+            _invalid_sym(rng, lines, V, mode, tags)
+        else:
+            _invalid_map(rng, lines, V, mode, tags)
     elif quants and probes and rng.random() < 0.2:
         _invalid_quant(rng, lines, V, mode, tags)
     return "\n".join(lines) + "\n", {"mode": mode, "tags": sorted(tags)}

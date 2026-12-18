@@ -148,13 +148,18 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   (negated for `!=`). Every cell of a `next.`-prefixed map is added to the action's written set, so
   `action copy: true => next.b == a` frees `b` and frames `a`, while `action bump: true => next.m != m` frees `m`.
   Comparing maps with mismatched keys or values, or with `<`/`<=`/`>`/`>=`, is a SPEC ERROR.
-- **Keys.** `m[k]` (or `r[k1, k2]`) takes constant keys, parameters of the indexed action it is in, or bound
-  variables of enclosing quantifiers. Integer keys
+- **Keys & symbolic reads (Phase 3).** `m[k]` (or `r[k1, k2]`) takes constant keys, parameters of the indexed action it is in, bound
+  variables of enclosing quantifiers, or — in **read** positions — symbolic index state variables `m[x]` / `r[k1, x]` / `r[x, y]` / `s[x]`. Integer keys
   are compared as numbers (`m[007]`, `m[7]` and `m[+7]` are the same cell); label keys are compared as
   written (`007` and `7` are two different labels). An unknown or out-of-range key, a label that is
   also a declared name (ambiguous), a bare `m` where a cell is expected, and `x[k]` on a non-map are
-  SPEC ERRORs. No `m[x]` with a state variable `x` (symbolic indexing is deferred), no arithmetic in brackets. Spaces inside the brackets
-  are allowed (`m[ a ]`, `r[a, b]`), not before `[`. Very long integer keys are compared by value (`m[0001]` is `m[1]`).
+  SPEC ERRORs. For symbolic reads:
+  - A label-key axis requires a declared `enum` variable whose declared values match that axis's labels in the same order.
+  - A signed-int key axis `k_lo..k_hi` requires a declared `int` variable whose range `x_lo..x_hi` satisfies `x_lo >= k_lo` and `x_hi <= k_hi`; lowering enumerates only `dom(x)`.
+  - Supported in all read positions (`init`, `rule`/`assume`, `trans`, action guards, action effects like `next.out == m[x]` / `next.m[a] == m[x]` / `m[x] -> next.ok`, `forbid`, `invariant`, `eventually`, `always_eventually`, fairness, and quantifier bodies) for `bool`, `enum`, and `int` value maps (including arithmetic `m[x] + 1 <= n[y]`). Symbolic reads never add cells of `m` to an action's written set, so `next.out == m[x]` keeps every cell of `m` auto-framed.
+  - Each atomic expression with symbolic reads is capped at `4096` distinct index-variable combinations (`MAX_SYM_INDEX_PRODUCT`) in addition to `NodeBudget` and `ClauseBudget`.
+  - **Rejected (`SPEC ERROR`, exit 2):** symbolic writes (`next.m[x]`, `unchanged(m[x])`, `havoc(m[x])` — symbolic writes remain deferred), primed indices (`m[next.x]`), arithmetic or unary-sign indices (`m[x + 1]`, `m[-x]`), `bool` index variables, mismatched `enum` domains, out-of-range `int` domains, and symbolic indices on `refine` mapping left-hand sides or `structure --conserve`.
+  Spaces inside the brackets are allowed (`m[ a ]`, `r[a, b]`), not before `[`. Very long integer keys are compared by value (`m[0001]` is `m[1]`).
 - **Frames.** As for plain variables: in each action (each instance of an indexed action), a cell
   that does not appear under `next.`, in `unchanged(...)` or in `havoc(...)` keeps its value.
   `unchanged(m)` together with `havoc(m[a])` is a SPEC ERROR. `trans` gets no frame.
@@ -311,6 +316,22 @@ action sync: true => next.mirror == owns
 invariant owns == mirror and count(u in users: users[u]) == 1
 ```
 
+Symbolic indexing reads (`m[x]` / `s[x]`, Phase 3; read-only, preserving exact auto-framing of `active` and `score`):
+
+```xry
+# expect: VERIFIED (exit 0), Detail: VERIFIED UP TO 3 STEPS (BMC)
+mode bmc
+steps 3
+enum cur = alice | bob
+set active : alice | bob = {alice}
+map score : alice | bob -> 0..3
+int last_score 0..3
+init cur == alice and score[alice] == 2 and score[bob] == 1 and last_score == 0
+action read_cur: active[cur] => next.last_score == score[cur]
+action switch_bob: cur == alice => next.cur == bob
+forbid last_score == 1
+```
+
 ## Liveness: `ltl`, `ltl_complete` and fairness
 
 | | Meaning |
@@ -335,11 +356,12 @@ invariant owns == mirror and count(u in users: users[u]) == 1
     `VACUOUS` (exit 3); prefer `weak_fair each` or `strong_fair each` when some instances can be disabled. Even when a
     fair loop exists, `fair each` excludes violating loops that starve one instance and can turn a real `VIOLATION`
     into `VERIFIED`; run `xiryu meta` to verify whether removing the fairness line breaks `VERIFIED`.
-  - **Unchecked / deferred:** Symbolic indexing `m[x]` and whole-map `trace refine` projection remain out of scope
-    (later phases of #119); declarative DSFL `type`, `map`, `set`, `rel`, standalone `struct`, and generalized
-    label/signed-int `pool` key domains are shipped under `[features] maps = true` (see `references/domain-dsl.md` and
-    `docs/declarative-dsfl.en.md`). Expansion of `.xry` maps sits in the untrusted frontend outside `xiryu-kernel`
-    certification (cross-checked against an independent unexpanded dict oracle in the test suite).
+  - **Unchecked / deferred:** Symbolic **writes** (`next.m[x]`, `unchanged(m[x])`, `havoc(m[x])`) remain deferred
+    (symbolic **reads** `m[x]` / `s[x]` / `r[x, y]` are shipped in Phase 3); declarative DSFL `type`, `map`, `set`,
+    `rel`, standalone `struct`, and generalized label/signed-int `pool` key domains are shipped under
+    `[features] maps = true` (see `references/domain-dsl.md` and `docs/declarative-dsfl.en.md`). Expansion of `.xry`
+    maps and symbolic reads sits in the untrusted frontend outside `xiryu-kernel` certification (cross-checked
+    against an independent unexpanded dict oracle in the test suite).
 
 - Counterexamples are fair lassos: a stem plus a loop that repeats forever; fairness is judged on the loop.
 - `mode ltl`: one lasso search with exactly `steps` transitions. Detail `NO LASSO WITHIN N STEPS (bounded LTL)`:
