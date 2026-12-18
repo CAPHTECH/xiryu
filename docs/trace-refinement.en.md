@@ -77,7 +77,7 @@ next = 'ghost.was_rejected or ($prev.status == "PENDING" and $.status == "DRAFT"
 ### Expressions
 
 - Literals: integers, decimals (`12.50`), double-quoted JSON strings, `true`, `false`, `null`.
-- Paths: `$` is the current snapshot, `$.a.b`, `$.items[0]`, `$["key with spaces"]`. `$prev` (previous snapshot) is allowed only in ghost `next`; `@` (current element) only inside the predicate of `count` / `any` / `all`. `ghost.NAME` reads a ghost (the previous value inside `next`, the current value elsewhere).
+- Paths: `$` is the current snapshot, `$.a.b`, `$.items[0]`, `$["key with spaces"]`. `$prev` (previous snapshot) is allowed only in ghost `next`; `@` (current element) only inside the predicate of `count` / `any` / `all` or the value expression of whole-map `object($path, value_expr[, default = expr])`. `ghost.NAME` reads a ghost (the previous value inside `next`, the current value elsewhere).
 - Operators: `and`, `or`, `not` (boolean operands only, short-circuit left to right, so a type error in an operand that is not evaluated is not reported; `any`, `all` and `contains` also stop at the first decisive element), `==`, `!=` (scalars of the same kind, or `null`; comparing a string with a number, or arrays/objects, is an error), `<`, `<=`, `>`, `>=` (numbers), `+`, `-`, `*` (exact), unary `-`. Comparisons do not chain.
 - Functions: `exists(path)`, `is_null(e)`, `coalesce(e1, e2, ...)` (first non-null argument, where only an argument that is itself a path may be undefined; an undefined path deeper inside an argument is still an error; all null/undefined gives `null`), `len(e)` (array, object or string), `count(arr, pred)`, `any(arr, pred)`, `all(arr, pred)`, `contains(arr, e)`, `clamp(e, lo, hi)`.
 - `case { cond -> value; ...; else -> value }`: all conditions are evaluated; exactly one must hold (or none, with `else`). For an enum target a result may be a bare value name (`draft`); a string expression is also accepted if it names a declared value.
@@ -88,8 +88,8 @@ next = 'ghost.was_rejected or ($prev.status == "PENDING" and $.status == "DRAFT"
 | :--- | :--- |
 | A path does not resolve (missing key, index out of range, field of a non-object) outside `exists` / `coalesce` | `ERROR`, exit 2 (names trace, step, item and path) |
 | Type error (e.g. `len` of a number, string compared with number, non-boolean `and` operand, string for a `bool` variable) | `ERROR`, exit 2 |
-| `case` with two true branches, or none and no `else`; int outside the declared range (no implicit saturation, use `clamp` explicitly); non-integral number for an int; string outside an enum; int ghost outside its `range` or enum ghost outside its `values` | `INVALID_TRACE` `MAP_NOT_TOTAL`, exit 5 |
-| A JSON value that no mapping, ghost or `rank` expression references through a `$` path (a referenced path covers its whole subtree; `$prev` paths do not cover the current snapshot; a JSON key named `*` is an ordinary key) and that is not under an `ignore` pattern; empty arrays/objects count as values | `INVALID_TRACE` `UNMAPPED_FIELD`, exit 5 |
+| `case` with two true branches, or none and no `else`; int outside the declared range (no implicit saturation, use `clamp` explicitly); non-integral number for an int; string outside an enum; int ghost outside its `range` or enum ghost outside its `values`; whole-map `object($path, ...)` where `$path` is missing or not a JSON object, has any extra/unknown key outside `dom(m)` (even with `default`), misses a key in `dom(m)` without `default`, uses a non-canonical decimal key (such as `"007"`) for an integer key domain, or produces a cell value outside the cell's type/enum/range | `INVALID_TRACE` `MAP_NOT_TOTAL`, exit 5 |
+| A JSON value that no mapping, ghost or `rank` expression references through a `$` path (an ordinary `$` path covers its whole subtree, whereas `object($path, expr)` covers only the leaf paths read through `@` — never unprojected sibling or nested fields; `$prev` paths do not cover the current snapshot; a JSON key named `*` is an ordinary key) and that is not under an `ignore` pattern; empty arrays/objects count as values | `INVALID_TRACE` `UNMAPPED_FIELD`, exit 5 |
 
 Totality and exclusivity are checked on every observed snapshot, not statically for all possible JSON.
 
@@ -124,7 +124,28 @@ After a trace conforms, belief states and steps that lie on no complete explanat
 
 ## Specs with `map` / `set` (Issue #119)
 
-Serial `trace refine` accepts a `.xry` spec that declares a `map` / `set` and indexed actions (`--concurrent` still stops with exit 2). Inputs use public names, converted once to internal names: a step's `action` names an instance as printed (`lock(alice)`), and `[map]` keys and `hidden` entries name cells (`"locked[alice]" = 'contains($.held, "alice")'`; the key needs TOML quotes). Every cell must be mapped or `hidden`, like any other variable. An internal name (`@a0.0`, `@0.1`), an unknown key, a template name without its key (`lock`) or a whole map name (`locked = '...'`) is an error (exit 2): projecting one JSON object onto all cells of a map is not supported yet (Phase 3 of the design, [finite-data-structures.md](proposals/finite-data-structures.md) §5.6). Reports (text, `--json`, `--json-out`) show public names in states, `diff`, `near_miss`, coverage, `hidden`, the obs audit and `forbid` text; the internal names appear only in each step's `internal` field.
+Serial `trace refine` (and `trace attest`, `conformance`, `distinguish`) accepts `.xry` specs and declarative `--domain` specs with `map` / `set` and indexed actions (`trace refine --concurrent` still stops with exit 2 for `.xry` maps). Inputs use public names, converted once to internal names: a step's `action` names an instance as printed (`lock(alice)`), and `[map]` keys and `hidden` entries name cells (`"locked[alice]" = 'contains($.held, "alice")'`; the key needs TOML quotes). Every cell must be mapped or `hidden`, like any other variable. An internal name (`@a0.0`, `@0.1`), an unknown key, a template name without its key (`lock`), a whole map in `hidden`, or a whole map mapped without `object(...)` is an error (exit 2). Reports (text, `--json`, `--json-out`) show public names in states, `diff`, `near_miss`, coverage, `hidden`, the obs audit and `forbid` text; the internal names appear only in each step's `internal` field.
+
+### Whole-map JSON object projection (`object(...)`, Phase 3)
+
+Instead of writing one `[map]` entry per cell, a 1-arg `map` / `set` (in `.xry` or declarative `--domain`, including per-field projection `"u.status"` of a 1-arg record-valued DSFL map or pool) can project a JSON object onto all cells at once ([finite-data-structures.md](proposals/finite-data-structures.md) §5.6):
+
+```toml
+[map]
+locked = 'object($.locks, @)'                              # scalar values directly under $.locks[k]
+status = 'object($.users, @.status)'                       # nested field per key
+counts = 'object($.users, @.n, default = 0)'               # optional explicit default for missing keys
+```
+
+- **Syntax and static checks (exit 2 on failure):** `object($path, value_expr[, default = default_expr])` is allowed only at the top level of a `[map]` entry for a 1-arg `map` / `set` (or 1-arg record-map / pool field). Using `object(...)` on a scalar variable, undeclared name, multi-arg `map` / `rel`, bare record-valued map, or mixing whole-map `object(...)` with per-cell `[map]` or `hidden` entries for the same map is an `ObsError` (exit 2). The first argument must be a `$...` JSON path; `@` is allowed inside `value_expr` (not inside `default`); `default` is checked against the cell's type, enum values, and integer range.
+- **Total key-domain checking (`MAP_NOT_TOTAL`, exit 5):** at runtime, `$path` must exist and be a JSON object (`dict`), else `INVALID_TRACE` (`MAP_NOT_TOTAL`, exit 5).
+  - **Extra/unknown keys** outside the declared finite key domain `dom(m)` ALWAYS fail with `MAP_NOT_TOTAL` (exit 5), even when `default` is specified.
+  - **Missing keys** (`k ∈ dom(m)` absent from the JSON object) fail with `MAP_NOT_TOTAL` (exit 5) unless `default = ...` was explicitly given, in which case `default_expr` supplies the value.
+  - **Integer key domains** (e.g. `-1..2`) match exact canonical decimal strings (`"-1"`, `"0"`, `"1"`, `"2"`): non-canonical keys such as `"007"`, `"+1"`, or `"-0"` are rejected as unknown keys (`MAP_NOT_TOTAL`, exit 5), never silently normalized. Label key domains match literally (`"007"` and `"7"` stay distinct).
+  - Each projected cell value is validated against the cell's type, enum members, and integer bounds (mismatch → `INVALID_TRACE` `MAP_NOT_TOTAL`, exit 5).
+- **Read-path-only unprojected-field coverage:** unlike ordinary `$` paths (which cover their whole subtree), `object($path, value_expr)` covers **only the exact leaf paths read through `@`** (plus empty containers along those paths). For example, `locked = 'object($.locks, @)'` covers only scalar leaves at `$.locks[*]` (not nested fields if a value is an object), and `status = 'object($.users, @.status)'` covers only `$.users[*].status` — an unprojected sibling field like `$.users.alice.secret` still triggers `UNMAPPED_FIELD` (exit 5) when `unmapped_fields = "reject"`.
+- **Soundness audit:** `object($.locks, @)` counts as reading `$` (no false `CONSTANT_PROJECTION` warning, so `--strict-obs` passes). Only a `default`-less `object(...)` whose `value_expr` reads neither `@`, `$`, nor an observing ghost triggers `CONSTANT_PROJECTION`.
+- **Infinite / dynamic keys:** for independent entities use `partition_by`; for cross-entity properties fix a finite test domain in the spec (automatic slot assignment / `first_seen` is deferred).
 
 ### Diagnostics for agents (near miss, `--json`)
 
