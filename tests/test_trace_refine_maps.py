@@ -13,6 +13,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
@@ -678,6 +679,25 @@ locked = 'object($["lock table"].cur, @)'
             self.assertEqual(cert["status"], "KERNEL_ACCEPTED")
             self.assertTrue(Path(cert["cnf"]).is_file())
             self.assertTrue(Path(cert["drat"]).is_file())
+
+    def test_work_budget_exhaustion_in_object_projection_is_guarded(self):
+        # Exhausting MAX_AGGREGATE_STEPS on an earlier expression must surface as a clean guarded
+        # XiryuError naming the object map cell (exit 2), never an unguarded internal _WorkBudgetExceeded.
+        obs_budget = """\
+schema = "xiryu-obs/v1"
+
+[map]
+busy = 'count($.big, @ > 0) >= 0'
+locked = 'object($.locks, @)'
+"""
+        snap = {"big": [1, 2], "locks": {"alice": False, "bob": False, "carol": False}}
+        with mock.patch.object(tr, "MAX_AGGREGATE_STEPS", 2):
+            with self.assertRaises(runner.XiryuError) as cm:
+                _run_api(LOCKS_SPEC, obs_budget, {"steps": [{"state": snap}]})
+        msg = str(cm.exception)
+        self.assertIn("map locked[alice]", msg)
+        self.assertIn("aggregate element visits", msg)
+        self.assertNotIn("internal error", msg)
 
 
 class WholeMapProjectionDsflTest(unittest.TestCase):

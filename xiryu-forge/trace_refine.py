@@ -1905,10 +1905,13 @@ def _project(
             cell_label = om.cell_labels[vname]
             env = _Env(raw, None, ghost, work)
             if k_str in obj_val:
-                env.spend(1)
                 env.elems.append(obj_val[k_str])
                 try:
-                    val = _guarded(lambda: _eval(om.val_expr, env), f"map {cell_label}", where)
+                    def _eval_cell() -> Any:
+                        env.spend(1)
+                        return _eval(om.val_expr, env)
+
+                    val = _guarded(_eval_cell, f"map {cell_label}", where)
                 finally:
                     env.elems.pop()
             else:
