@@ -997,7 +997,108 @@ fn wait_child_cancellable(
     wait_child_cancellable_pred(tool_name, child, stdin_bytes, || cfg.is_cancelled())
 }
 
+/// Verified UNSAT obligation artifacts returned when capturing proof bundles.
+#[derive(Debug, Clone)]
+pub struct UnsatArtifact {
+    pub cnf_bytes: Vec<u8>,
+    pub drat_bytes: Vec<u8>,
+    pub detail: String,
+}
+
+fn verify_drat_path_with_kernel<F>(
+    kernel: &Path,
+    cnf_bytes: &[u8],
+    drat_path: &Path,
+    is_cancelled: F,
+) -> Result<Result<String, String>, SolveError>
+where
+    F: Fn() -> bool,
+{
+    let child = Command::new(kernel)
+        .arg("-")
+        .arg(drat_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn_tracked()
+        .map_err(|e| {
+            SolveError::Tool(format!(
+                "cannot run xiryu-kernel ({}): {e}",
+                kernel.display()
+            ))
+        })?;
+
+    let (k_status, k_out_b, k_err_b) =
+        wait_child_cancellable_pred("xiryu-kernel", child, Some(cnf_bytes), is_cancelled)?;
+    let k_stdout = String::from_utf8(k_out_b).map_err(|_| {
+        SolveError::Tool(format!(
+            "xiryu-kernel wrote non-UTF-8 output (exit code {})",
+            format_exit_code(k_status)
+        ))
+    })?;
+    let k_stderr = String::from_utf8(k_err_b).map_err(|_| {
+        SolveError::Tool(format!(
+            "xiryu-kernel wrote non-UTF-8 output (exit code {})",
+            format_exit_code(k_status)
+        ))
+    })?;
+
+    match k_status.code() {
+        Some(0) => {
+            let trimmed = k_stdout.trim();
+            let verified = trimmed.lines().any(|l| {
+                let t = l.trim();
+                t == "VERIFIED (UNSAT)" || t == "VERIFIED"
+            });
+            if !verified {
+                Ok(Err(
+                    "xiryu-kernel exited 0 without VERIFIED confirmation".to_string(),
+                ))
+            } else {
+                Ok(Ok(trimmed.to_string()))
+            }
+        }
+        Some(1) | Some(2) => Ok(Err(k_stderr.trim().to_string())),
+        _ => Err(SolveError::Tool(abnormal_msg(
+            "xiryu-kernel",
+            k_status,
+            &k_stderr,
+        ))),
+    }
+}
+
+/// Re-verify a saved CNF + DRAT proof pair using `xiryu-kernel` only (no SAT solver).
+/// Returns `Ok(Ok(detail))` for VERIFIED, `Ok(Err(reason))` for REJECTED (exit 1/2),
+/// and `Err(SolveError::Tool(_))` for kernel invocation or abnormal-exit errors.
+pub fn verify_drat_with_kernel(
+    kernel: &Path,
+    cnf_bytes: &[u8],
+    drat_bytes: &[u8],
+) -> Result<Result<String, String>, SolveError> {
+    let tmp = TempDirGuard::new()?;
+    let drat_path = tmp.path().join("proof.drat");
+    fs::write(&drat_path, drat_bytes)
+        .map_err(|e| SolveError::Tool(format!("temporary file error: {e}")))?;
+    verify_drat_path_with_kernel(kernel, cnf_bytes, &drat_path, is_interrupted)
+}
+
 pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<SolveOutcome, SolveError> {
+    let (outcome, _) = solve_and_certify_inner(cfg, compiled, false)?;
+    Ok(outcome)
+}
+
+pub fn solve_and_certify_capturing(
+    cfg: &SolverConfig,
+    compiled: &CompiledCnf,
+) -> Result<(SolveOutcome, Option<UnsatArtifact>), SolveError> {
+    solve_and_certify_inner(cfg, compiled, true)
+}
+
+fn solve_and_certify_inner(
+    cfg: &SolverConfig,
+    compiled: &CompiledCnf,
+    capture_unsat: bool,
+) -> Result<(SolveOutcome, Option<UnsatArtifact>), SolveError> {
     if cfg.is_cancelled() {
         return Err(SolveError::Tool("verification cancelled".to_string()));
     }
@@ -1047,7 +1148,7 @@ pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<S
     match cad_status.code() {
         Some(10) => {
             let vals = validated_model(&cad_stdout, compiled)?;
-            Ok(SolveOutcome::Sat(vals))
+            Ok((SolveOutcome::Sat(vals), None))
         }
         Some(20) => {
             if cfg.is_cancelled() {
@@ -1058,56 +1159,26 @@ pub fn solve_and_certify(cfg: &SolverConfig, compiled: &CompiledCnf) -> Result<S
                     "CaDiCaL answered UNSAT but wrote no proof file; no verdict".to_string(),
                 ));
             }
-            let child = Command::new(&cfg.kernel)
-                .arg("-")
-                .arg(&drat_path)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn_tracked()
-                .map_err(|e| {
-                    SolveError::Tool(format!(
-                        "cannot run xiryu-kernel ({}): {e}",
-                        cfg.kernel.display()
-                    ))
-                })?;
-
-            let (k_status, k_out_b, k_err_b) =
-                wait_child_cancellable("xiryu-kernel", child, Some(&data), cfg)?;
-            let k_stdout = String::from_utf8(k_out_b).map_err(|_| {
-                SolveError::Tool(format!(
-                    "xiryu-kernel wrote non-UTF-8 output (exit code {})",
-                    format_exit_code(k_status)
-                ))
+            let kernel_res = verify_drat_path_with_kernel(&cfg.kernel, &data, &drat_path, || {
+                cfg.is_cancelled()
             })?;
-            let k_stderr = String::from_utf8(k_err_b).map_err(|_| {
-                SolveError::Tool(format!(
-                    "xiryu-kernel wrote non-UTF-8 output (exit code {})",
-                    format_exit_code(k_status)
-                ))
-            })?;
-
-            match k_status.code() {
-                Some(0) => {
-                    let trimmed = k_stdout.trim();
-                    let verified = trimmed.lines().any(|l| {
-                        let t = l.trim();
-                        t == "VERIFIED (UNSAT)" || t == "VERIFIED"
-                    });
-                    if !verified {
-                        Ok(SolveOutcome::Rejected(
-                            "xiryu-kernel exited 0 without VERIFIED confirmation".to_string(),
-                        ))
+            match kernel_res {
+                Ok(detail) => {
+                    let artifact = if capture_unsat {
+                        let drat_bytes = fs::read(&drat_path).map_err(|e| {
+                            SolveError::Tool(format!("cannot read CaDiCaL DRAT proof: {e}"))
+                        })?;
+                        Some(UnsatArtifact {
+                            cnf_bytes: data,
+                            drat_bytes,
+                            detail: detail.clone(),
+                        })
                     } else {
-                        Ok(SolveOutcome::Unsat(trimmed.to_string()))
-                    }
+                        None
+                    };
+                    Ok((SolveOutcome::Unsat(detail), artifact))
                 }
-                Some(1) | Some(2) => Ok(SolveOutcome::Rejected(k_stderr.trim().to_string())),
-                _ => Err(SolveError::Tool(abnormal_msg(
-                    "xiryu-kernel",
-                    k_status,
-                    &k_stderr,
-                ))),
+                Err(reason) => Ok((SolveOutcome::Rejected(reason), None)),
             }
         }
         Some(c) => {

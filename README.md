@@ -211,7 +211,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 <!-- cli-coverage:begin -->
 | Command | Native `xiryu` | Notes |
 | :--- | :--- | :--- |
-| `check` | native | `.xry`, and declarative DSFLs (`--domain` built-in template or `.toml`) |
+| `check` | native | `.xry` (incl. opt-in `--proof-bundle` export and solver-free `--recheck-bundle` for `bmc`), and declarative DSFLs (`--domain` built-in template or `.toml`) |
 | `check --domain <Python DSFL>` | delegated | `domains/<name>/` without `domain.toml`: the shipped `sql_migration` (`.sqlm`) and `approval_flow` (`.aflow`), and DSFLs from `domain new` |
 | `check --json` / `check --json-out` | native | `xiryu-check/v1` for `.xry` and `xiryu-domain-check/v1` for declarative DSFLs (optional `--evidence` adds `xiryu-evidence/v1`). Python DSFLs still delegate ([JSON reports](docs/agent-output.en.md)) |
 | `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2 |

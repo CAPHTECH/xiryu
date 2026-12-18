@@ -139,6 +139,15 @@ Example (same `VERIFIED` / exit `0` verdict, different `explicit_search` evidenc
 - Timeout cutoff: `xiryu check --json --evidence --reference-timeout 0 --domain examples/declarative/order_flow.toml examples/declarative/order_safe.dsl` (`explicit_search.status == "truncated"`, `cutoff_reason: "timeout"`).
 - Covered by `tests/test_check_evidence.py`.
 
+## Opt-in BMC UNSAT proof bundles (`--proof-bundle`, `--recheck-bundle`, `xiryu-proof-bundle/v1`)
+
+Issue #199 adds opt-in BMC proof bundle export and relocated solver-free kernel re-verification to native `xiryu check`:
+
+- `--proof-bundle DIR`: valid only on single-spec core `.xry` `mode bmc` runs into a non-existent or empty directory. On `VERIFIED`, writes `inputs/*`, `obligations/bmc_{0..N}.{cnf,drat}`, and atomically finalizes `manifest.json` (`schema: "xiryu-proof-bundle/v1"`). Normal `check` writes no bundle; non-`VERIFIED` outcomes write no `manifest.json`; Python `delegate.py`, `--domain`, `--emit-xry`, `--auto-steps`, and non-`bmc` modes exit `2`.
+- `--recheck-bundle --manifest-sha256 HEX [--kernel PATH] BUNDLE_DIR [SPEC.xry]`: runs without CaDiCaL (relocatable to any directory with `PATH=""`). Verifies the pinned manifest SHA-256, absence of duplicate JSON keys, `*.tmp`/symlinks, and unreferenced files/directories, completeness of `bmc@0..=bmc@N`, all byte/SHA-256 digests (and optional live `SPEC.xry` + resolved `include`s), and re-runs `xiryu-kernel` on every saved `(cnf, drat)` pair (`0` `VERIFIED`, `4` `REJECTED`, `2` `ERROR`).
+- Under `--json` / `--json-out`, results remain `xiryu-check/v1` with an added `proof_bundle` object (`action: "export"` has `schema, action, bundle_dir, manifest_sha256, spec_sha256, dependency_count, obligation_count, steps`; `action: "recheck"` has `schema, action, bundle_dir, manifest_sha256, spec_sha256, spec_matched_live_input, obligation_count, obligations_checked, drat_checked_obligations, rejected_obligations, steps, rechecked_by_kernel_only`). Under `--evidence`, `--proof-bundle` attaches `evidence.proof_bundle`, while `--recheck-bundle` emits `xiryu-evidence/v1` with `surface: "core_xry_proof_bundle"`, `stages.cnf_encoding.status == "not_run"`, `stages.solver.evidence_kind == "unsat_drat_kernel_rechecked"` (or `stages.solver.status == "not_run"` with `evidence_kind == "none"` on pre-kernel validation errors / `evidence_kind == "kernel_rejected"` on exit 4), and explicit non-claims (`proof_bundle.does_not_prove`: `["spec_to_cnf_translation_soundness", "initial_state_non_vacuity", "producer_authenticity", "unbounded_property_satisfaction"]`). Both human export and recheck outputs end with the mandatory `[xiryu] Scope: ...; unmodeled: ...` line.
+- Covered by `tests/test_proof_bundle.py`.
+
 ## `xiryu guard`
 
 `xiryu guard` (Issue #25) follows the same contract: one `[xiryu] Scope: ...; unmodeled: ...` line per report and

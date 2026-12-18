@@ -138,6 +138,35 @@ pub fn relpath_display(target: &Path, root_base: &Path) -> String {
     }
 }
 
+/// One resolved `include` dependency captured with its normalized display path and exact bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedDep {
+    pub rel_path: String,
+    pub bytes: Vec<u8>,
+    pub traversed_symlink: bool,
+}
+
+fn include_arg_traverses_symlink(canon_cdir: &Path, arg: &str) -> bool {
+    use std::path::Component;
+    let mut cur = canon_cdir.to_path_buf();
+    for comp in Path::new(arg).components() {
+        match comp {
+            Component::RootDir | Component::Prefix(_) => return true,
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let _ = cur.pop();
+            }
+            Component::Normal(seg) => {
+                cur.push(seg);
+                if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 pub fn resolve_includes(
     text: &str,
     include_kw: &str,
@@ -145,7 +174,8 @@ pub fn resolve_includes(
     base_dir: Option<&Path>,
     source_name: Option<&str>,
 ) -> Result<Vec<SourceLine>, DeclError> {
-    resolve_includes_bounded(text, include_kw, allow_includes, base_dir, source_name, None)
+    resolve_includes_inner(text, include_kw, allow_includes, base_dir, source_name, None, None)
+        .map(|(lines, _)| lines)
 }
 
 /// The error of [`resolve_includes_bounded`] past its depth bound (`DeclErrorKind::Limit`).
@@ -164,6 +194,41 @@ pub fn resolve_includes_bounded(
     source_name: Option<&str>,
     max_depth: Option<usize>,
 ) -> Result<Vec<SourceLine>, DeclError> {
+    resolve_includes_inner(text, include_kw, allow_includes, base_dir, source_name, max_depth, None)
+        .map(|(lines, _)| lines)
+}
+
+/// Expand `include` directives while also recording each resolved dependency's relative path and exact file bytes.
+pub fn resolve_includes_with_deps(
+    text: &str,
+    include_kw: &str,
+    allow_includes: bool,
+    base_dir: Option<&Path>,
+    source_name: Option<&str>,
+    max_depth: Option<usize>,
+) -> Result<(Vec<SourceLine>, Vec<ResolvedDep>), DeclError> {
+    let mut deps = Vec::new();
+    let (lines, _) = resolve_includes_inner(
+        text,
+        include_kw,
+        allow_includes,
+        base_dir,
+        source_name,
+        max_depth,
+        Some(&mut deps),
+    )?;
+    Ok((lines, deps))
+}
+
+fn resolve_includes_inner(
+    text: &str,
+    include_kw: &str,
+    allow_includes: bool,
+    base_dir: Option<&Path>,
+    source_name: Option<&str>,
+    max_depth: Option<usize>,
+    mut deps_out: Option<&mut Vec<ResolvedDep>>,
+) -> Result<(Vec<SourceLine>, ()), DeclError> {
     let root_base = base_dir.map(|b| strip_verbatim_prefix(b.canonicalize().unwrap_or_else(|_| b.to_path_buf())));
     let mut active: Vec<PathBuf> = Vec::new();
     let mut seen_done: HashSet<PathBuf> = HashSet::new();
@@ -254,7 +319,30 @@ pub fn resolve_includes_bounded(
                 cur_file,
             ));
         }
+        let via_symlink = if deps_out.is_some() {
+            let canon_cdir = if depth == 0 {
+                root_base.unwrap_or(cdir)
+            } else {
+                active.last().and_then(|p| p.parent()).unwrap_or(cdir)
+            };
+            include_arg_traverses_symlink(canon_cdir, arg)
+        } else {
+            false
+        };
         if seen_done.contains(&target) {
+            if via_symlink {
+                let disp = root_base.map_or_else(
+                    || target.display().to_string(),
+                    |rb| relpath_display(&target, rb),
+                );
+                if let Some(out_deps) = deps_out.as_deref_mut() {
+                    for d in out_deps.iter_mut() {
+                        if d.rel_path == disp {
+                            d.traversed_symlink = true;
+                        }
+                    }
+                }
+            }
             continue;
         }
         // Python's message: `cannot include {arg!r}: {e.strerror}` / `not UTF-8 text ({reason})`.
@@ -266,15 +354,23 @@ pub fn resolve_includes_bounded(
             )
         };
         let inc_bytes = std::fs::read(&target).map_err(|e| cannot(crate::py_text::py_strerror(&e)))?;
+        let raw_dep_bytes = deps_out.as_ref().map(|_| inc_bytes.clone());
         let inc_text = String::from_utf8(inc_bytes).map_err(|e| {
             cannot(format!("not UTF-8 text ({})", crate::py_text::py_utf8_reason(e.as_bytes(), &e.utf8_error())))
         })?;
         let disp = root_base.map_or_else(|| target.display().to_string(), |rb| relpath_display(&target, rb));
+        if let (Some(out_deps), Some(bytes)) = (deps_out.as_deref_mut(), raw_dep_bytes) {
+            out_deps.push(ResolvedDep {
+                rel_path: disp.clone(),
+                bytes,
+                traversed_symlink: via_symlink,
+            });
+        }
         positions.insert(target.clone(), active.len());
         active.push(target);
         stack.push(split_spec_lines(&inc_text, Some(&disp))?.into_iter());
     }
-    Ok(out)
+    Ok((out, ()))
 }
 
 /// difflib-style closeness heuristic for friendly suggestions.

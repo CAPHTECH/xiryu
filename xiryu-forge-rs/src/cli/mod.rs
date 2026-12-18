@@ -26,7 +26,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use xiryu_decl_ir::expr::resolve_includes;
+use xiryu_decl_ir::expr::{resolve_includes, resolve_includes_with_deps, ResolvedDep};
 
 use crate::cnf::{Mode, Spec};
 use crate::config_extract::{extract_config_with_warnings, SUPPORTED_FORMATS};
@@ -36,7 +36,7 @@ use crate::json::Json;
 use crate::solver::{run_tt_proof_text, verify_kernel_protocol, SolverConfig, TtRunErr};
 use crate::sql_extract::{extract_sql_migration, StdinSource, SUPPORTED_DIALECTS};
 use crate::tt_bridge::handle_tt_prove;
-use crate::verify::{verify_spec, VerifyOutput};
+use crate::verify::{verify_spec, verify_spec_with_artifacts, VerifyOutput};
 use crate::xry_meta::{handle_meta_xry, write_report_then_logs};
 use crate::xry_parser::{parse_xry_resolved, XryLine};
 
@@ -229,6 +229,24 @@ fn parse_xry_file_as(
         base_dir: base_dir.as_deref(),
         name: source_name.as_deref(),
     })
+}
+
+fn parse_xry_source_with_deps(
+    source: &check_json::Source<'_>,
+) -> Result<(Spec, Vec<ResolvedDep>), CliErr> {
+    let (resolved, deps) =
+        resolve_includes_with_deps(source.text, "include", true, source.base_dir, source.name, None)
+            .map_err(|e| CliErr::spec(e.message))?;
+    let xry_lines: Vec<XryLine<'_>> = resolved
+        .iter()
+        .map(|sl| XryLine {
+            text: sl.text.as_str(),
+            file: sl.file.as_deref(),
+            line_no: sl.line_no,
+        })
+        .collect();
+    let spec = parse_xry_resolved(&xry_lines).map_err(CliErr::spec)?;
+    Ok((spec, deps))
 }
 
 fn parse_xry_source(source: &check_json::Source<'_>) -> Result<Spec, CliErr> {
@@ -668,6 +686,10 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
     let mut specs: Vec<PathBuf> = Vec::new();
     let mut full_trace = false;
     let mut evidence = false;
+    let mut proof_bundle: Option<PathBuf> = None;
+    let mut recheck_bundle = false;
+    let mut manifest_sha256: Option<String> = None;
+    let mut kernel_override: Option<PathBuf> = None;
     let mut auto_steps: Option<i64> = None;
     let mut domain: Option<String> = None;
     let mut emit_xry: Option<PathBuf> = None;
@@ -683,7 +705,13 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         if let Some(value) = inline.filter(|_| {
             matches!(
                 flag,
-                "--json" | "--evidence" | "--verbose" | "--full-trace" | "--no-cache" | "--require-reference"
+                "--json"
+                    | "--evidence"
+                    | "--recheck-bundle"
+                    | "--verbose"
+                    | "--full-trace"
+                    | "--no-cache"
+                    | "--require-reference"
             )
         }) {
             return refused(CliErr::msg(format!(
@@ -695,6 +723,9 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             && matches!(
                 flag,
                 "--json-out"
+                    | "--proof-bundle"
+                    | "--manifest-sha256"
+                    | "--kernel"
                     | "--domain"
                     | "--emit-xry"
                     | "--reference-timeout"
@@ -711,6 +742,19 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         match flag {
             "--json" => output.stdout = true,
             "--evidence" => evidence = true,
+            "--proof-bundle" => match take_opt_val(args, &mut i, inline, "--proof-bundle") {
+                Ok(v) => proof_bundle = Some(PathBuf::from(v)),
+                Err(e) => return refused(e),
+            },
+            "--recheck-bundle" => recheck_bundle = true,
+            "--manifest-sha256" => match take_opt_val(args, &mut i, inline, "--manifest-sha256") {
+                Ok(v) => manifest_sha256 = Some(v.to_string()),
+                Err(e) => return refused(e),
+            },
+            "--kernel" => match take_opt_val(args, &mut i, inline, "--kernel") {
+                Ok(v) => kernel_override = Some(PathBuf::from(v)),
+                Err(e) => return refused(e),
+            },
             "--json-out" => match take_opt_val(args, &mut i, inline, flag) {
                 Ok(v) => output.file = Some(v),
                 Err(e) => return refused(e),
@@ -784,10 +828,21 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
     if evidence && !output.enabled() {
         return CliErr::msg("--evidence requires --json or --json-out").print_and_exit();
     }
-    if output.enabled() {
-        for spec in &mut specs {
-            *spec = PathBuf::from(py_path_str(spec));
-        }
+    if proof_bundle.is_some() && recheck_bundle {
+        return CliErr::msg("--proof-bundle and --recheck-bundle cannot be used together")
+            .print_and_exit();
+    }
+    if (manifest_sha256.is_some() || kernel_override.is_some()) && !recheck_bundle {
+        return CliErr::msg("--manifest-sha256 and --kernel require --recheck-bundle")
+            .print_and_exit();
+    }
+    if (proof_bundle.is_some() || recheck_bundle)
+        && (domain.is_some() || emit_xry.is_some() || auto_steps.is_some())
+    {
+        return CliErr::msg(
+            "--proof-bundle / --recheck-bundle do not support --domain, --emit-xry, or --auto-steps",
+        )
+        .print_and_exit();
     }
     if emit_xry.is_some() {
         if domain.is_none() {
@@ -809,6 +864,57 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         )
         .print_and_exit();
     }
+    if recheck_bundle {
+        if full_trace {
+            return CliErr::msg("--recheck-bundle does not support --full-trace").print_and_exit();
+        }
+        let Some(ref raw_sha) = manifest_sha256 else {
+            return CliErr::msg("--recheck-bundle requires --manifest-sha256 HEX")
+                .print_and_exit();
+        };
+        let expected_sha = match crate::proof_bundle::validate_sha256_hex(raw_sha) {
+            Ok(h) => h,
+            Err(m) => return CliErr::msg(m).print_and_exit(),
+        };
+        if specs.len() > 2 {
+            return CliErr::msg("--recheck-bundle accepts at most BUNDLE_DIR [SPEC.xry]")
+                .print_and_exit();
+        }
+        if let Some(json_out_path) = output.file {
+            if json_out_overlaps_bundle_dir(Path::new(json_out_path), &specs[0]) {
+                return CliErr::msg(
+                    "--json-out PATH must not overlap --recheck-bundle BUNDLE_DIR",
+                )
+                .print_and_exit();
+            }
+        }
+        return cmd_recheck_bundle(
+            &specs[0],
+            specs.get(1).map(PathBuf::as_path),
+            &expected_sha,
+            kernel_override.as_deref(),
+            evidence,
+            output,
+        );
+    }
+    if let Some(ref pb_dir) = proof_bundle {
+        if specs.len() > 1 {
+            return CliErr::msg("--proof-bundle supports only a single spec").print_and_exit();
+        }
+        if let Some(json_out_path) = output.file {
+            if json_out_overlaps_bundle_dir(Path::new(json_out_path), pb_dir) {
+                return CliErr::msg(
+                    "--json-out PATH must not overlap --proof-bundle DIR",
+                )
+                .print_and_exit();
+            }
+        }
+    }
+    if output.enabled() {
+        for spec in &mut specs {
+            *spec = PathBuf::from(py_path_str(spec));
+        }
+    }
 
     if let Some(ref dom) = domain {
         return check_decl_specs(
@@ -828,6 +934,9 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         );
     }
 
+    if let Some(ref pb_dir) = proof_bundle {
+        return cmd_check_export_bundle(&specs[0], pb_dir, full_trace, evidence, output);
+    }
     if let Err(e) = output.probe() {
         return e.print_and_exit();
     }
@@ -906,6 +1015,445 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         println!("[xiryu] Summary: exit {code} {status}: {label}");
     }
     let exit = output.finish(None, worst);
+    if let Some(e) = pending_error {
+        eprintln!("{}", e.line());
+    }
+    exit
+}
+
+fn lexical_normalized_abs(path: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let abs = std::path::absolute(path).ok()?;
+    let mut out = PathBuf::new();
+    for c in abs.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let _ = out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    Some(out)
+}
+
+fn canonical_or_resolved_ancestor(path: &Path) -> Option<PathBuf> {
+    let abs = lexical_normalized_abs(path)?;
+    let mut cur = abs.as_path();
+    let mut suffix: Vec<&std::ffi::OsStr> = Vec::new();
+    loop {
+        if let Ok(mut canon) = cur.canonicalize() {
+            for seg in suffix.into_iter().rev() {
+                canon.push(seg);
+            }
+            return Some(canon);
+        }
+        match (cur.parent(), cur.file_name()) {
+            (Some(parent), Some(name)) => {
+                suffix.push(name);
+                cur = parent;
+            }
+            _ => return Some(abs),
+        }
+    }
+}
+
+fn paths_overlap_either_way(a: &Path, b: &Path) -> bool {
+    if a == b || a.starts_with(b) || b.starts_with(a) {
+        return true;
+    }
+    if cfg!(any(windows, target_os = "macos")) {
+        let a_ci: Vec<String> = a
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect();
+        let b_ci: Vec<String> = b
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect();
+        if a_ci.starts_with(&b_ci) || b_ci.starts_with(&a_ci) {
+            return true;
+        }
+    }
+    false
+}
+
+fn json_out_overlaps_bundle_dir(json_out_path: &Path, bundle_dir: &Path) -> bool {
+    if bundle_dir.as_os_str().is_empty() || json_out_path.as_os_str().is_empty() {
+        return true;
+    }
+    if let (Some(jf), Some(bd)) = (
+        lexical_normalized_abs(json_out_path),
+        lexical_normalized_abs(bundle_dir),
+    ) {
+        if paths_overlap_either_way(&jf, &bd) {
+            return true;
+        }
+    }
+    if let (Some(jf_c), Some(bd_c)) = (
+        canonical_or_resolved_ancestor(json_out_path),
+        canonical_or_resolved_ancestor(bundle_dir),
+    ) {
+        if paths_overlap_either_way(&jf_c, &bd_c) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Read `sp` strictly once (safe on `/dev/stdin` / pipes / FIFOs) and return both raw bytes and UTF-8 text.
+fn read_spec_bytes_and_utf8(sp: &Path) -> Result<(Vec<u8>, String), CliErr> {
+    let text = read_utf8_file(sp)?;
+    let bytes = text.as_bytes().to_vec();
+    Ok((bytes, text))
+}
+
+fn cmd_check_export_bundle(
+    sp: &Path,
+    pb_dir: &Path,
+    full_trace: bool,
+    evidence: bool,
+    mut output: check_json::Output<'_>,
+) -> ExitCode {
+    if let Err(e) = output.probe() {
+        return e.print_and_exit();
+    }
+    let label = tools::printable_str(&sp.to_string_lossy());
+    let (base, name) = include_base_for_path(sp);
+    let mut text_opt: Option<String> = None;
+    let mut export_summary: Option<crate::proof_bundle::BundleExportSummary> = None;
+    let mut post_solver_export_failed: Option<VerifyOutput> = None;
+
+    let staged = match crate::proof_bundle::validate_output_dir_ready(pb_dir) {
+        Err(m) => Err((
+            crate::evidence::XryFailStage::PreParse,
+            None,
+            CliErr::msg(m),
+        )),
+        Ok(()) => match read_spec_bytes_and_utf8(sp) {
+            Ok((bytes, text)) => {
+                text_opt = Some(text);
+                let source = check_json::Source {
+                    text: text_opt.as_deref().unwrap_or_default(),
+                    base_dir: base.as_deref(),
+                    name: name.as_deref(),
+                };
+                match parse_xry_source_with_deps(&source) {
+                    Ok((spec, deps)) => {
+                        let root_fname = name.as_deref().unwrap_or("spec.xry");
+                        if spec.mode != Mode::Bmc {
+                            Err((
+                                crate::evidence::XryFailStage::PreSolver,
+                                Some(spec),
+                                CliErr::msg(
+                                    "--proof-bundle is only supported for `mode bmc` specs",
+                                ),
+                            ))
+                        } else if let Err(dep_err) =
+                            crate::proof_bundle::validate_bundle_inputs_pre_solver(
+                                root_fname,
+                                base.as_deref(),
+                                &deps,
+                            )
+                        {
+                            Err((
+                                crate::evidence::XryFailStage::PreSolver,
+                                Some(spec),
+                                CliErr::msg(dep_err),
+                            ))
+                        } else {
+                            match check_solver() {
+                                Ok(cfg) => match verify_spec_with_artifacts(&cfg, &spec) {
+                                    Ok((out, captured)) => {
+                                        if out.status == "VERIFIED" {
+                                            let req = crate::proof_bundle::ExportRequest {
+                                                bundle_dir: pb_dir,
+                                                root_file_name: root_fname,
+                                                base_dir: base.as_deref(),
+                                                root_bytes: &bytes,
+                                                deps: &deps,
+                                                steps: spec.steps,
+                                                tool_version: VERSION,
+                                                obligations: &captured,
+                                            };
+                                            match crate::proof_bundle::export_bmc_bundle(&req) {
+                                                Ok(sum) => {
+                                                    export_summary = Some(sum);
+                                                    Ok((spec, out))
+                                                }
+                                                Err(m) => {
+                                                    post_solver_export_failed = Some(out);
+                                                    Err((
+                                                        crate::evidence::XryFailStage::Solver,
+                                                        Some(spec),
+                                                        CliErr::msg(m),
+                                                    ))
+                                                }
+                                            }
+                                        } else {
+                                            Ok((spec, out))
+                                        }
+                                    }
+                                    Err(e) => Err((
+                                        crate::evidence::XryFailStage::Solver,
+                                        Some(spec),
+                                        CliErr::msg(e.message()),
+                                    )),
+                                },
+                                Err(e) => Err((
+                                    crate::evidence::XryFailStage::SolverSetup,
+                                    Some(spec),
+                                    e,
+                                )),
+                            }
+                        }
+                    }
+                    Err(e) => Err((crate::evidence::XryFailStage::Parsing, None, e)),
+                }
+            }
+            Err(e) => Err((crate::evidence::XryFailStage::Parsing, None, e)),
+        },
+    };
+
+    if crate::solver::is_interrupted() {
+        return ExitCode::from(130);
+    }
+
+    let source = check_json::Source {
+        text: text_opt.as_deref().unwrap_or_default(),
+        base_dir: base.as_deref(),
+        name: name.as_deref(),
+    };
+    let result = staged.as_ref().map_err(|(_, _, e)| e);
+    if output.enabled() {
+        let (mut rec, warning) = check_json::record(
+            &label,
+            result.map(|(s, v)| (s, v, source)),
+            full_trace,
+        );
+        if let Some(ref sum) = export_summary {
+            check_json::attach_proof_bundle(&mut rec, sum);
+        }
+        if evidence {
+            let mut ev = match (&staged, &post_solver_export_failed) {
+                (Ok((s, v)), _) => crate::evidence::core_xry_success(s, v),
+                (Err((_, Some(s), _)), Some(v)) => {
+                    crate::evidence::core_xry_post_solver_export_error(s, v)
+                }
+                (Err((stage, parsed_spec, _)), None) => {
+                    crate::evidence::core_xry_error(*stage, parsed_spec.as_ref())
+                }
+                (Err((stage, None, _)), Some(_)) => crate::evidence::core_xry_error(*stage, None),
+            };
+            if let Some(ref sum) = export_summary {
+                crate::evidence::attach_proof_bundle_export(&mut ev, sum);
+            }
+            check_json::push_evidence(&mut rec, ev);
+        }
+        if let Some(line) = warning {
+            eprintln!("{line}");
+        }
+        output.records.push(rec);
+    }
+
+    let mut pending_error = None;
+    let status = match staged {
+        Ok((spec, out)) => {
+            if !output.stdout {
+                let extra = export_summary.as_ref().map(|sum| {
+                    format!(
+                        "[xiryu] Proof bundle: {} (manifest sha256: {})",
+                        sum.bundle_dir, sum.manifest_sha256
+                    )
+                });
+                tools::print_check_result_with_extra(&spec, &out, full_trace, extra.as_deref());
+            }
+            out.status
+        }
+        Err((_, _, e)) => {
+            pending_error = Some(e);
+            if matches!(pending_error, Some(CliErr::Spec(_))) {
+                "SPEC ERROR"
+            } else {
+                "ERROR"
+            }
+        }
+    };
+    let code = tools::check_exit_code(status);
+    let exit = output.finish(None, code);
+    if let Some(e) = pending_error {
+        eprintln!("{}", e.line());
+    }
+    exit
+}
+
+fn render_recheck_human_result(
+    bundle_label: &str,
+    sum: &crate::proof_bundle::RecheckSummary,
+) -> String {
+    let mut text = format!("[xiryu] Result: {}\n", sum.status);
+    let clean_detail = tools::one_line(&sum.detail);
+    if !clean_detail.is_empty() {
+        text.push_str(&format!("[xiryu] Detail: {clean_detail}\n"));
+    }
+    if sum.status == "VERIFIED" {
+        text.push_str(&format!(
+            "[xiryu] Proof bundle: {bundle_label} (manifest sha256: {})\n",
+            sum.manifest_sha256
+        ));
+    }
+    let (scope, unmodeled) = check_json::recheck_scope_contract(sum.status, Some(sum.steps));
+    text.push_str(&agent::scope_line(&scope, &unmodeled));
+    text.push('\n');
+    text
+}
+
+fn cmd_recheck_bundle(
+    bundle_dir: &Path,
+    live_spec_path: Option<&Path>,
+    expected_sha: &str,
+    kernel_override: Option<&Path>,
+    evidence: bool,
+    mut output: check_json::Output<'_>,
+) -> ExitCode {
+    if let Err(e) = output.probe() {
+        return e.print_and_exit();
+    }
+    let bundle_label = tools::printable_str(&py_path_str(bundle_dir));
+    let mut live_parse_status: &'static str = "not_run";
+    let mut live_bytes_owned: Option<Vec<u8>> = None;
+    let mut live_deps_owned: Option<Vec<ResolvedDep>> = None;
+    let mut live_steps: usize = 0;
+
+    let setup_err = if let Some(sp) = live_spec_path {
+        match read_spec_bytes_and_utf8(sp) {
+            Ok((bytes, text)) => {
+                let (base, name) = include_base_for_path(sp);
+                let source = check_json::Source {
+                    text: &text,
+                    base_dir: base.as_deref(),
+                    name: name.as_deref(),
+                };
+                match parse_xry_source_with_deps(&source) {
+                    Ok((spec, deps)) => {
+                        live_parse_status = "executed";
+                        let root_fname = name.as_deref().unwrap_or("spec.xry");
+                        if spec.mode != Mode::Bmc {
+                            Err(CliErr::msg(
+                                "live spec passed to --recheck-bundle must use `mode bmc`",
+                            ))
+                        } else if let Err(dep_err) =
+                            crate::proof_bundle::validate_bundle_inputs_pre_solver(
+                                root_fname,
+                                base.as_deref(),
+                                &deps,
+                            )
+                        {
+                            Err(CliErr::msg(dep_err))
+                        } else {
+                            live_steps = spec.steps;
+                            live_bytes_owned = Some(bytes);
+                            live_deps_owned = Some(deps);
+                            Ok(())
+                        }
+                    }
+                    Err(e) => {
+                        live_parse_status = "failed";
+                        Err(e)
+                    }
+                }
+            }
+            Err(e) => {
+                live_parse_status = "failed";
+                Err(e)
+            }
+        }
+    } else {
+        Ok(())
+    };
+
+    let mut kernel_stage_ran = false;
+    let recheck_res = match setup_err {
+        Err(e) => Err(e),
+        Ok(()) => {
+            let kernel_res = match kernel_override {
+                Some(k) => {
+                    if tools::is_executable_file(k) {
+                        Ok(k.to_path_buf())
+                    } else {
+                        kernel_stage_ran = true;
+                        Err(CliErr::msg(format!(
+                            "--kernel={} is not an executable file",
+                            tools::printable_str(&k.to_string_lossy())
+                        )))
+                    }
+                }
+                None => find_kernel("XIRYU_KERNEL", "xiryu-kernel").map_err(|e| {
+                    kernel_stage_ran = true;
+                    e
+                }),
+            };
+            kernel_res.and_then(|kernel| {
+                let live_check =
+                    live_bytes_owned
+                        .as_deref()
+                        .map(|b| crate::proof_bundle::LiveSpecCheck {
+                            root_bytes: b,
+                            deps: live_deps_owned.as_deref().unwrap_or(&[]),
+                            steps: live_steps,
+                        });
+                match crate::proof_bundle::recheck_bmc_bundle(
+                    bundle_dir,
+                    expected_sha,
+                    &kernel,
+                    live_check.as_ref(),
+                ) {
+                    Ok(sum) => {
+                        kernel_stage_ran = true;
+                        Ok(sum)
+                    }
+                    Err(err) => {
+                        kernel_stage_ran = err.kernel_stage_ran();
+                        Err(CliErr::msg(err.message()))
+                    }
+                }
+            })
+        }
+    };
+
+    if crate::solver::is_interrupted() {
+        return ExitCode::from(130);
+    }
+
+    if output.enabled() {
+        let mut rec = check_json::recheck_record(&bundle_label, recheck_res.as_ref());
+        if evidence {
+            let ev = crate::evidence::recheck_bundle_evidence(
+                &bundle_label,
+                expected_sha,
+                live_parse_status,
+                kernel_stage_ran,
+                recheck_res.as_ref().ok(),
+            );
+            check_json::push_evidence(&mut rec, ev);
+        }
+        output.records.push(rec);
+    }
+
+    let mut pending_error = None;
+    let code = match recheck_res {
+        Ok(sum) => {
+            if !output.stdout {
+                print!("{}", render_recheck_human_result(&bundle_label, &sum));
+            }
+            tools::check_exit_code(sum.status)
+        }
+        Err(e) => {
+            pending_error = Some(e);
+            2
+        }
+    };
+    let exit = output.finish(None, code);
     if let Some(e) = pending_error {
         eprintln!("{}", e.line());
     }

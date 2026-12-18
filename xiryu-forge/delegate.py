@@ -450,6 +450,36 @@ def _main() -> None:
         action="store_true",
         help="With --json or --json-out in native check (core .xry or declarative .toml), include per-stage trust assumptions and evidence (schema xiryu-evidence/v1)",
     )
+    p_check.add_argument(
+        "--proof-bundle",
+        dest="proof_bundle",
+        type=str,
+        default=None,
+        metavar="DIR",
+        help="Export a solver-free BMC UNSAT proof bundle (manifest + inputs + CNF + DRAT proofs) to DIR when native core .xry BMC check returns VERIFIED",
+    )
+    p_check.add_argument(
+        "--recheck-bundle",
+        dest="recheck_bundle",
+        action="store_true",
+        help="Verify a saved BMC proof bundle in DIR with xiryu-kernel only (no SAT solver); requires --manifest-sha256",
+    )
+    p_check.add_argument(
+        "--manifest-sha256",
+        dest="manifest_sha256",
+        type=str,
+        default=None,
+        metavar="HEX",
+        help="Expected SHA-256 hex digest of BUNDLE_DIR/manifest.json for --recheck-bundle",
+    )
+    p_check.add_argument(
+        "--kernel",
+        dest="kernel",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help="Explicit xiryu-kernel executable path for --recheck-bundle",
+    )
     _add_reference_budget_args(p_check)
 
     p_domain = sub.add_parser("domain", help="Manage, gate-check, forge, and verify DSFLs")
@@ -1193,6 +1223,10 @@ def _dispatch(args: argparse.Namespace) -> None:
                 raise XiryuError("--evidence requires --json or --json-out")
             raise XiryuError(
                 "--evidence is only supported by native `xiryu check` for core .xry and declarative .toml DSFLs"
+            )
+        if args.proof_bundle is not None or args.recheck_bundle or args.manifest_sha256 is not None or args.kernel is not None:
+            raise XiryuError(
+                "--proof-bundle / --recheck-bundle are only supported by the native `xiryu` binary"
             )
         if args.domain:
             sys.exit(_domain_guard(lambda: _check_domain_specs(args, args.specs, multi=len(args.specs) > 1)))

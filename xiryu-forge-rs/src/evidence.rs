@@ -13,6 +13,7 @@ pub const EVIDENCE_SCHEMA: &str = "xiryu-evidence/v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XryFailStage {
+    PreParse,
     Parsing,
     PreSolver,
     SolverSetup,
@@ -683,6 +684,7 @@ pub fn core_xry_success(spec: &Spec, out: &VerifyOutput) -> Json {
 
 pub fn core_xry_error(stage: XryFailStage, spec: Option<&Spec>) -> Json {
     let (parse_status, cnf_executed, solver) = match stage {
+        XryFailStage::PreParse => ("not_run", false, SolverStageInput::NotRun),
         XryFailStage::Parsing => ("failed", false, SolverStageInput::NotRun),
         XryFailStage::PreSolver => ("executed", false, SolverStageInput::NotRun),
         XryFailStage::SolverSetup => (
@@ -766,6 +768,232 @@ pub fn decl_evidence(
         spec.map(|s| s.mode),
         explicit,
     )
+}
+
+pub fn core_xry_post_solver_export_error(spec: &Spec, out: &VerifyOutput) -> Json {
+    let mut doc = core_xry_success(spec, out);
+    if let Json::Object(entries) = &mut doc {
+        for (k, v) in entries.iter_mut() {
+            if k == "assumptions" {
+                if let Json::Array(arr) = v {
+                    for extra in ["proof_bundle_export_failed", "no_verdict"] {
+                        if !arr.iter().any(|x| x.as_str() == Some(extra)) {
+                            arr.push(Json::Str(extra.to_owned()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    doc
+}
+
+pub fn attach_proof_bundle_export(ev: &mut Json, summary: &crate::proof_bundle::BundleExportSummary) {
+    if let Json::Object(entries) = ev {
+        entries.push((
+            "proof_bundle".into(),
+            Json::Object(vec![
+                ("schema".into(), Json::Str(summary.schema.into())),
+                ("action".into(), Json::Str("export".into())),
+                ("bundle_dir".into(), Json::Str(summary.bundle_dir.clone())),
+                (
+                    "manifest_sha256".into(),
+                    Json::Str(summary.manifest_sha256.clone()),
+                ),
+                ("spec_sha256".into(), Json::Str(summary.spec_sha256.clone())),
+                ("dependency_count".into(), Json::Int(summary.dep_count as i64)),
+                (
+                    "obligation_count".into(),
+                    Json::Int(summary.obligation_count as i64),
+                ),
+                ("steps".into(), Json::Int(summary.steps as i64)),
+            ]),
+        ));
+    }
+}
+
+pub fn recheck_bundle_evidence(
+    bundle_label: &str,
+    expected_manifest_sha256: &str,
+    live_parse_status: &'static str,
+    kernel_stage_ran: bool,
+    summary: Option<&crate::proof_bundle::RecheckSummary>,
+) -> Json {
+    let shared_frontend = Json::Object(vec![
+        ("present".into(), Json::Bool(false)),
+        ("component".into(), Json::Null),
+        ("shared_by".into(), Json::Array(Vec::new())),
+        ("checked_by_tv".into(), Json::Bool(false)),
+        ("assumption".into(), Json::Null),
+    ]);
+
+    let (p_json, p_assump) = match live_parse_status {
+        "not_run" => (
+            Json::Object(vec![
+                ("subject".into(), Json::Str("xry_spec_and_includes".into())),
+                ("component".into(), Json::Str("xry_parser".into())),
+                ("shared_frontend".into(), Json::Bool(false)),
+                ("status".into(), Json::Str("not_run".into())),
+                ("evidence_kind".into(), Json::Str("none".into())),
+                ("assumptions".into(), Json::Array(Vec::new())),
+            ]),
+            Vec::new(),
+        ),
+        other => parsing_stage(false, other),
+    };
+
+    let (tv_json, tv_assump) = dsfl_translation_stage(false, &DeclTvEvidence::NotRun);
+    let (lean_ref, _) = lean_model_reference(None, None);
+    let cnf_assump = if summary.is_some_and(|s| s.status == "VERIFIED") {
+        vec![
+            "cnf_encoding_not_rechecked",
+            "saved_cnf_unvalidated_against_spec",
+        ]
+    } else {
+        vec![
+            "cnf_encoding_not_rechecked",
+            "saved_cnf_unvalidated_against_spec",
+            "no_verdict",
+        ]
+    };
+    let cnf_json = Json::Object(vec![
+        ("subject".into(), Json::Str("spec_to_dimacs_cnf".into())),
+        ("status".into(), Json::Str("not_run".into())),
+        ("evidence_kind".into(), Json::Str("none".into())),
+        ("lean_model_reference".into(), lean_ref),
+        ("assumptions".into(), str_array(&cnf_assump)),
+    ]);
+
+    let (sol_status, sol_kind, drat_checked, rejected, sol_assump): (
+        &str,
+        &str,
+        usize,
+        usize,
+        Vec<&'static str>,
+    ) = match summary {
+        Some(res) if res.status == "VERIFIED" => (
+            "checked",
+            "unsat_drat_kernel_rechecked",
+            res.drat_checked_obligations,
+            0,
+            vec![
+                "xiryu_kernel_tcb",
+                "saved_cnf_unvalidated_against_spec",
+                "non_vacuity_not_rechecked",
+                "manifest_trust_depends_on_external_sha256",
+                "bounded_depth_only",
+            ],
+        ),
+        Some(res) if res.status == "REJECTED" => (
+            "failed",
+            "kernel_rejected",
+            res.drat_checked_obligations,
+            res.rejected_obligations,
+            vec!["no_verdict"],
+        ),
+        None if kernel_stage_ran => ("failed", "none", 0, 0, vec!["no_verdict"]),
+        None => ("not_run", "none", 0, 0, vec!["no_verdict"]),
+        _ => ("failed", "none", 0, 0, vec!["no_verdict"]),
+    };
+    let sol_json = Json::Object(vec![
+        ("subject".into(), Json::Str("saved_bmc_cnf_drat_obligations".into())),
+        ("status".into(), Json::Str(sol_status.into())),
+        ("evidence_kind".into(), Json::Str(sol_kind.into())),
+        ("solver_trusted".into(), Json::Bool(false)),
+        ("drat_checked_obligations".into(), Json::Int(drat_checked as i64)),
+        ("sat_witnesses_checked".into(), Json::Int(0)),
+        ("semantics_replayed".into(), Json::Bool(false)),
+        ("rejected_obligations".into(), Json::Int(rejected as i64)),
+        ("assumptions".into(), str_array(&sol_assump)),
+    ]);
+
+    let (exp_json, exp_assump) = explicit_search_stage(None, &ExplicitOutcome::NotApplicable);
+
+    let mut all_assumptions = Vec::new();
+    for group in [&p_assump, &tv_assump, &cnf_assump, &sol_assump, &exp_assump] {
+        for &item in group {
+            push_unique(&mut all_assumptions, item);
+        }
+    }
+
+    let pb_json = Json::Object(vec![
+        (
+            "schema".into(),
+            Json::Str(crate::proof_bundle::PROOF_BUNDLE_SCHEMA.into()),
+        ),
+        ("action".into(), Json::Str("recheck".into())),
+        ("bundle_dir".into(), Json::Str(bundle_label.to_owned())),
+        (
+            "manifest_sha256".into(),
+            Json::Str(
+                summary
+                    .map(|s| s.manifest_sha256.clone())
+                    .unwrap_or_else(|| expected_manifest_sha256.to_ascii_lowercase()),
+            ),
+        ),
+        (
+            "spec_sha256".into(),
+            summary.map_or(Json::Null, |s| Json::Str(s.spec_sha256.clone())),
+        ),
+        (
+            "spec_matched_live_input".into(),
+            summary
+                .and_then(|s| s.spec_matched_live_input)
+                .map_or(Json::Null, Json::Bool),
+        ),
+        (
+            "obligation_count".into(),
+            summary.map_or(Json::Null, |s| Json::Int(s.obligation_count as i64)),
+        ),
+        (
+            "obligations_checked".into(),
+            Json::Int(summary.map_or(0, |s| s.obligations_checked as i64)),
+        ),
+        (
+            "drat_checked_obligations".into(),
+            Json::Int(summary.map_or(0, |s| s.drat_checked_obligations as i64)),
+        ),
+        (
+            "rejected_obligations".into(),
+            Json::Int(summary.map_or(0, |s| s.rejected_obligations as i64)),
+        ),
+        (
+            "steps".into(),
+            summary.map_or(Json::Null, |s| Json::Int(s.steps as i64)),
+        ),
+        ("rechecked_by_kernel_only".into(), Json::Bool(true)),
+        (
+            "proves".into(),
+            Json::Str("saved_cnf_formulas_unsat_under_kernel_and_pinned_digests".into()),
+        ),
+        (
+            "does_not_prove".into(),
+            str_array(&[
+                "spec_to_cnf_translation_soundness",
+                "initial_state_non_vacuity",
+                "producer_authenticity",
+                "unbounded_property_satisfaction",
+            ]),
+        ),
+    ]);
+
+    Json::Object(vec![
+        ("schema".into(), Json::Str(EVIDENCE_SCHEMA.into())),
+        ("surface".into(), Json::Str("core_xry_proof_bundle".into())),
+        ("shared_frontend".into(), shared_frontend),
+        (
+            "stages".into(),
+            Json::Object(vec![
+                ("parsing".into(), p_json),
+                ("dsfl_translation".into(), tv_json),
+                ("cnf_encoding".into(), cnf_json),
+                ("solver".into(), sol_json),
+                ("explicit_search".into(), exp_json),
+            ]),
+        ),
+        ("proof_bundle".into(), pb_json),
+        ("assumptions".into(), owned_str_array(&all_assumptions)),
+    ])
 }
 
 #[cfg(test)]
