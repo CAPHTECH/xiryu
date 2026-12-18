@@ -256,8 +256,10 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   and one `init` per default cell (the `map` / `set` line, `default_of`).
   `trace refine` (serial; `--concurrent` still stops with exit 2) and `trace attest` take public names: a trace
   step's `action` is `lock(alice)`, and `obs.toml` `[map]` keys and `hidden` entries are cells (`"m[alice]"`, a
-  quoted TOML key). An internal name (`@a0.0`), an unknown name or a whole map name is an ERROR (exit 2); projecting
-  one JSON object onto all cells of a map is not supported yet (Phase 3). Reports show public names; each step also
+  quoted TOML key) or — for 1-arg maps/sets — whole-map JSON object projections
+  `m = 'object($.path, value_expr[, default = expr])'` (Phase 3; see `references/trace-refine.md`). An internal
+  name (`@a0.0`), an unknown name, or a bare whole-map name without `object(...)` (or in `hidden`) is an ERROR
+  (exit 2). Reports show public names; each step also
   has an `internal` field (internal names) that `trace attest` reads. `trace attest` checks a fired instance
   `lock(alice)` against the `#: src:` of its `action lock(k in m)` line.
 - **`refine`.** The design, the requirement or both may declare maps, sets and indexed actions. `map.txt`
@@ -357,11 +359,12 @@ forbid last_score == 1
     fair loop exists, `fair each` excludes violating loops that starve one instance and can turn a real `VIOLATION`
     into `VERIFIED`; run `xiryu meta` to verify whether removing the fairness line breaks `VERIFIED`.
   - **Unchecked / deferred:** Symbolic **writes** (`next.m[x]`, `unchanged(m[x])`, `havoc(m[x])`) remain deferred
-    (symbolic **reads** `m[x]` / `s[x]` / `r[x, y]` are shipped in Phase 3); declarative DSFL `type`, `map`, `set`,
+    (symbolic **reads** `m[x]` / `s[x]` / `r[x, y]` in `.xry` and declarative DSFLs, plus whole-map
+    `trace refine` `object(...)` projection, are shipped in Phase 3 — see `references/domain-dsl.md`,
+    `references/trace-refine.md`, and `docs/declarative-dsfl.en.md`); declarative DSFL `type`, `map`, `set`,
     `rel`, standalone `struct`, and generalized label/signed-int `pool` key domains are shipped under
-    `[features] maps = true` (see `references/domain-dsl.md` and `docs/declarative-dsfl.en.md`). Expansion of `.xry`
-    maps and symbolic reads sits in the untrusted frontend outside `xiryu-kernel` certification (cross-checked
-    against an independent unexpanded dict oracle in the test suite).
+    `[features] maps = true`. Expansion of `.xry` maps and symbolic reads sits in the untrusted frontend outside
+    `xiryu-kernel` certification (cross-checked against an independent unexpanded dict oracle in the test suite).
 
 - Counterexamples are fair lassos: a stem plus a loop that repeats forever; fairness is judged on the loop.
 - `mode ltl`: one lasso search with exactly `steps` transitions. Detail `NO LASSO WITHIN N STEPS (bounded LTL)`:

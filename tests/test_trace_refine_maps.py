@@ -873,6 +873,92 @@ forbid false
             self.assertEqual(p_rel.returncode, 2, p_rel.stdout + p_rel.stderr)
             self.assertIn("multi-argument", p_rel.stderr)
 
+    @requires_cadical
+    @requires_kernel
+    def test_dsfl_symbolic_reads_with_object_projection(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            schema = _write(tmp, "schema.toml", DSFL_MAPS_SCHEMA)
+            dsl = _write(
+                tmp,
+                "sym_locks.dsl",
+                """\
+mode bmc
+steps 4
+map locks : alice | bob -> bool = false
+enum cur = alice | bob
+enum winner = alice | bob
+var granted
+init cur == alice and winner == alice and not granted
+action grant_cur: not locks[cur] and not granted => next.winner == cur and next.granted
+action lock_alice: not locks[alice] and not (granted and winner == alice) => next.locks[alice]
+action switch_bob: cur == alice => next.cur == bob
+forbid granted and locks[winner]
+""",
+            )
+            obs = _write(
+                tmp,
+                "obs.toml",
+                """\
+schema = "xiryu-obs/v1"
+
+[map]
+locks = 'object($.locks, @)'
+cur = '$.cur'
+winner = '$.winner'
+granted = '$.granted'
+""",
+            )
+            # 1. Verify the DSFL spec with symbolic reads m[x] directly first.
+            p_chk = _cli(["check", "--domain", str(schema), str(dsl)])
+            self.assertEqual(p_chk.returncode, 0, p_chk.stdout + p_chk.stderr)
+
+            # 2. Conforming trace through whole-map object($.locks, @) projection.
+            good_tr = _write(
+                tmp,
+                "good.json",
+                json.dumps({
+                    "steps": [
+                        {"state": {"locks": {"alice": False, "bob": False}, "cur": "alice", "winner": "alice", "granted": False}},
+                        {"action": "switch_bob", "state": {"locks": {"alice": False, "bob": False}, "cur": "bob", "winner": "alice", "granted": False}},
+                        {"action": "grant_cur", "state": {"locks": {"alice": False, "bob": False}, "cur": "bob", "winner": "bob", "granted": True}},
+                    ]
+                }),
+            )
+            p_ok = _cli(["trace", "refine", "--domain", str(schema), "--strict-obs", "--check-properties", "--json", str(dsl), str(obs), str(good_tr)])
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+            self.assertEqual(json.loads(p_ok.stdout)["status"], "CONFORMS")
+
+            # 3. Symbolic-read guard violation: grant_cur when locks[cur] is true.
+            bad_guard_tr = _write(
+                tmp,
+                "bad_guard.json",
+                json.dumps({
+                    "steps": [
+                        {"state": {"locks": {"alice": False, "bob": False}, "cur": "alice", "winner": "alice", "granted": False}},
+                        {"action": "lock_alice", "state": {"locks": {"alice": True, "bob": False}, "cur": "alice", "winner": "alice", "granted": False}},
+                        {"action": "grant_cur", "state": {"locks": {"alice": True, "bob": False}, "cur": "alice", "winner": "alice", "granted": True}},
+                    ]
+                }),
+            )
+            p_viol = _cli(["trace", "refine", "--domain", str(schema), "--json", str(dsl), str(obs), str(bad_guard_tr)])
+            self.assertEqual(p_viol.returncode, 1, p_viol.stdout + p_viol.stderr)
+            self.assertEqual(json.loads(p_viol.stdout)["status"], "REFINEMENT_VIOLATED")
+
+            # 4. Extra key in $.locks -> INVALID_TRACE / MAP_NOT_TOTAL (exit 5).
+            extra_tr = _write(
+                tmp,
+                "extra.json",
+                json.dumps({
+                    "steps": [
+                        {"state": {"locks": {"alice": False, "bob": False, "carol": False}, "cur": "alice", "winner": "alice", "granted": False}},
+                    ]
+                }),
+            )
+            p_inv = _cli(["trace", "refine", "--domain", str(schema), "--json", str(dsl), str(obs), str(extra_tr)])
+            self.assertEqual(p_inv.returncode, 5, p_inv.stdout + p_inv.stderr)
+            self.assertEqual(json.loads(p_inv.stdout)["traces"][0]["reason_code"], "MAP_NOT_TOTAL")
+
 
 class WholeMapProjectionIntegrationTest(unittest.TestCase):
     def _write_driver(self, path: Path, *, mode: str = "good") -> Path:
