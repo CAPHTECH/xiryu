@@ -189,10 +189,46 @@ pub struct DeclarativeSchema {
 
 // ------------------------------------------------------------------ AST (Domain Spec)
 
+/// Maximum Cartesian product of distinct symbolic index variables in one atomic expression.
+pub const MAX_SYM_INDEX_PRODUCT: usize = 4096;
+
+/// Concrete value of a symbolic index variable (`enum` or `int`/`counter`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SymIndexVal {
+    Enum(String),
+    Int(i64),
+}
+
+/// One distinct symbolic index variable and its ordered domain values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymIndexAxis {
+    pub var: String,
+    pub values: Vec<SymIndexVal>,
+}
+
+/// Symbolic map/set/pool lookup kept explicit in `xiryu-decl-ir` so Path A
+/// (`xiryu-decl-xry`) and Path B (`xiryu-decl-semantics`) lower it independently.
+///
+/// `cells` stores the target cell `domain_name`s in row-major order over the
+/// Cartesian product of `axes` (`cells.len() == axes.iter().map(|a| a.values.len()).product()`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymLookup {
+    pub display: String,
+    pub axes: Vec<SymIndexAxis>,
+    pub cells: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EnumOperand {
+    Var { name: String, is_next: bool },
+    Sym(SymLookup),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IntExpr {
     Const(i64),
     Var { name: String, is_next: bool },
+    SymLookup(SymLookup),
     Neg(Box<IntExpr>),
     Bin { op: char, lhs: Box<IntExpr>, rhs: Box<IntExpr> },
 }
@@ -202,8 +238,11 @@ pub enum BoolExpr {
     Const(bool),
     StateEq { state: String, positive: bool, is_next: bool },
     BoolRef { name: String, positive: bool, is_next: bool },
+    SymBoolRef { lookup: SymLookup },
     EnumEq { var: String, value: String, positive: bool, is_next: bool },
+    SymEnumEq { lookup: SymLookup, value: String, positive: bool },
     EnumEqEnum { var1: String, var2: String, positive: bool, is_next1: bool, is_next2: bool },
+    SymEnumEqOp { lhs: EnumOperand, rhs: EnumOperand, positive: bool },
     RecEqUser { slot: String, user: String, positive: bool, is_next: bool },
     RecEqRec { slot1: String, slot2: String, positive: bool, is_next1: bool, is_next2: bool },
     RecHasRole { slot: String, role: String, positive: bool, is_next: bool },

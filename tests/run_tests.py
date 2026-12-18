@@ -86,6 +86,7 @@ SMOKE_TESTS = (
     "test_xry_maps_phase1cd",
     "test_declarative_maps_structs",
     "test_xry_maps_phase3",
+    "test_declarative_maps_structs_phase3",
 )
 HELP_TEST = "test_cli_coverage.CliArgumentAlignmentTest.test_help_detection_matches_argparse"
 CPU0_PINNED_TESTS = frozenset({
