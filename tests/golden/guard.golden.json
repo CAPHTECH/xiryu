@@ -40,7 +40,7 @@
   },
   "fail": {
    "files": {
-    "out.sarif": "0691a46505c072174102f24d8eb3076324bbea0656e41b021f65417819b0ffa6",
+    "out.sarif": "10244f7792447d44ee3ffda357da332901a1c2226476b537ea09970d9001f20e",
     "report.json": "83837d3240696e4f3d61d699b8276036b97d41b1ba363f54656c87cddf5a5ad0"
    },
    "level": "exact",
@@ -98,7 +98,7 @@
   "missing": {
    "files": {
     "a.json": "d3fa7736f26fb334fa34bce3f1fbb9310c782fada611f6bcf3ee05d74eba7842",
-    "b.sarif": "406fb852ef104c14176366586951a0421ee29bc0a51c36fc8568f5e33339b8f2"
+    "b.sarif": "d9e21e51ad92caac5cdc0033a23c19afa747d8a626c086950ba74bcb4a7bc41c"
    },
    "level": "exact",
    "rc": 2,
@@ -178,7 +178,7 @@
   },
   "waiver_2000": {
    "files": {
-    "out.sarif": "c5e0219bcf1f9af60e880dd6c5b3ffe040f5f7d3d358c6e54dec1f3131a3f24b"
+    "out.sarif": "c30d45e7db8a8cfb5b79dd07ecd6657e0c18e41906865df8f3fd9dbf5477320e"
    },
    "level": "exact",
    "rc": 1,
@@ -198,7 +198,7 @@
   },
   "waiver_2099": {
    "files": {
-    "out.sarif": "cfafea2fbf9b045063defa5da1b014f522de483015de10d8314dcfdce4299f8c"
+    "out.sarif": "6520399953c3ab107fdf800c136eb753fcaba8dbbae81856546e45a8c61f706c"
    },
    "level": "exact",
    "rc": 0,
@@ -236,6 +236,17 @@
    ],
    "changed": [],
    "reason": "Issue #137 P6: preserve guard reports and exit codes before native dispatch",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "fail",
+    "missing",
+    "waiver_2000",
+    "waiver_2099"
+   ],
+   "reason": "Bump version to 0.4.0",
    "removed": []
   }
  ]
