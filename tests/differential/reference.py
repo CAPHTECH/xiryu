@@ -168,6 +168,7 @@ KEYWORDS = {"not", "and", "or", "next", "unchanged", "havoc", "true", "false"}
 MODES = ("bmc", "induction", "ltl", "ltl_complete")
 MAX_DOMAIN_VALUES = 1024
 MAX_INT_CMP_PRODUCT = 4096
+MAX_SYM_INDEX_PRODUCT = 4096
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 LINE_RE = re.compile(r"^(\w+)\s*(.*)$")
 
@@ -180,9 +181,16 @@ class RawKey:
 
 
 @dataclass(frozen=True)
+class SymKey:
+    """Symbolic index variable `x` on one axis of a map read `m[x]` (Issue #119 Phase 3)."""
+    var: str
+
+
+@dataclass(frozen=True)
 class Cell:
     """`m[k]`. Before resolution key is a RawKey; after it is the normalized key (int for int-range
-    keys, the literal label string for label keys)."""
+    keys, the literal label string for label keys, SymKey for a symbolic index variable, or a tuple
+    of those for multi-argument maps)."""
     map: str
     key: object
 
@@ -713,17 +721,52 @@ def all_atoms(spec: Spec) -> list:
     return out
 
 
+def _is_sym_cell(ref) -> bool:
+    if not isinstance(ref, Cell):
+        return False
+    if isinstance(ref.key, SymKey):
+        return True
+    return isinstance(ref.key, tuple) and any(isinstance(p, SymKey) for p in ref.key)
+
+
+def _sym_vars_of_ref(ref, out: list[str]) -> None:
+    if not isinstance(ref, Cell):
+        return
+    parts = ref.key if isinstance(ref.key, tuple) else (ref.key,)
+    for p in parts:
+        if isinstance(p, SymKey) and p.var not in out:
+            out.append(p.var)
+
+
+def _check_sym_product(spec: Spec, sym_vars: list[str]) -> None:
+    prod = 1
+    for v in sym_vars:
+        prod *= len(spec.domains[v])
+        if prod > MAX_SYM_INDEX_PRODUCT:
+            raise SpecError(f"symbolic map indexing spans more than {MAX_SYM_INDEX_PRODUCT} index combinations")
+
+
 def _getter(ref, nxt: bool):
     if isinstance(ref, Cell):
         m, k = ref.map, ref.key
+        if isinstance(k, SymKey):
+            assert not nxt
+            v = k.var
+            return lambda c, n: c[m][c[v]]
+        if isinstance(k, tuple) and any(isinstance(p, SymKey) for p in k):
+            assert not nxt
+            parts = tuple((True, p.var) if isinstance(p, SymKey) else (False, p) for p in k)
+            return lambda c, n: c[m][tuple(c[val] if is_sym else val for is_sym, val in parts)]
         return (lambda c, n: n[m][k]) if nxt else (lambda c, n: c[m][k])
     return (lambda c, n: n[ref]) if nxt else (lambda c, n: c[ref])
 
 
 def key_text(key) -> str:
     """Public spelling of a normalized key (decimal for int keys, label otherwise; comma-joined for tuples)."""
+    if isinstance(key, SymKey):
+        return key.var
     if isinstance(key, tuple):
-        return ",".join(str(x) for x in key)
+        return ",".join(key_text(x) for x in key)
     return str(key)
 
 
@@ -784,6 +827,11 @@ def _check_expr(spec: Spec, root):
                     raise SpecError(f"map {node.var!r} used as a value (write {node.var}[<key>])")
             kind = _kind_of(spec, node.var)
             what = public_name(node.var)
+            sym_vars: list[str] = []
+            _sym_vars_of_ref(node.var, sym_vars)
+            _sym_vars_of_ref(node.val, sym_vars)
+            if sym_vars:
+                _check_sym_product(spec, sym_vars)
             if isinstance(node.val, Cell):
                 if node.op is None:
                     raise SpecError("internal: cell rhs without operator")
@@ -833,6 +881,7 @@ def _check_expr(spec: Spec, root):
                         raise SpecError(f"cannot compare int {what!r} with {rkind} {node.val!r}")
         elif isinstance(node, IntCmp):
             seen_iv: list = []
+            sym_vars: list[str] = []
             for side in (node.a, node.b):
                 for iv in _walk_int(side):
                     if isinstance(iv, IntVar):
@@ -844,9 +893,12 @@ def _check_expr(spec: Spec, root):
                         ikind = _kind_of(spec, iv.var)
                         if ikind != "int":
                             raise SpecError(f"arithmetic/ordered comparison on {ikind} {public_name(iv.var)!r}")
+                        _sym_vars_of_ref(iv.var, sym_vars)
                         key = (iv.nxt, iv.var)
                         if key not in seen_iv:
                             seen_iv.append(key)
+            if sym_vars:
+                _check_sym_product(spec, sym_vars)
             if isinstance(node.a, IntVar) and isinstance(node.b, IntConst):
                 if node.b.value not in _dom_of(spec, node.a.var):
                     raise SpecError(f"out-of-range int comparison on {public_name(node.a.var)!r}: {node.b.value}")
@@ -1062,6 +1114,8 @@ def _const_int_cmp(spec: Spec, e: IntCmp):
         envs = [{}]
     else:
         (v,) = vs
+        if _is_sym_cell(v.var):
+            return None
         dom = spec.maps[v.var.map].values if isinstance(v.var, Cell) else spec.domains[v.var]
         envs = [{v: x} for x in dom]
     outcomes = {_CMP[e.op](_int_value(e.a, env), _int_value(e.b, env)) for env in envs}
@@ -1123,7 +1177,10 @@ def _resolve(spec: Spec, e, bind=None, prod: int = 1, depth: int = 0):
 
     def rint(x):
         if isinstance(x, IntVar):
-            return IntVar(x.nxt, ref(x.var))
+            rv = ref(x.var)
+            if x.nxt and _is_sym_cell(rv):
+                raise SpecError(f"symbolic write next.{public_name(rv)} is not supported")
+            return IntVar(x.nxt, rv)
         if isinstance(x, IntBinOp):
             return IntBinOp(x.op, rint(x.a), rint(x.b))
         return x
@@ -1137,13 +1194,27 @@ def _resolve(spec: Spec, e, bind=None, prod: int = 1, depth: int = 0):
             if bm_l.key_domains != bm_r.key_domains:
                 raise SpecError(f"cannot compare bound variables {e.var!r} and {e.val!r}: key domains differ")
             return BoolConst((kl == kr) == (e.op == "=="))
-        return Lit(e.nxt, ref(e.var), e.op, ref(e.val), e.val_nxt, e.const)
+        rvar = ref(e.var)
+        rval = ref(e.val)
+        if e.nxt and _is_sym_cell(rvar):
+            raise SpecError(f"symbolic write next.{public_name(rvar)} is not supported")
+        if e.val_nxt and _is_sym_cell(rval):
+            raise SpecError(f"symbolic write next.{public_name(rval)} is not supported")
+        return Lit(e.nxt, rvar, e.op, rval, e.val_nxt, e.const)
     if isinstance(e, IntCmp):
         return IntCmp(e.op, rint(e.a), rint(e.b))
     if isinstance(e, Unchanged):
-        return Unchanged(tuple(ref(v) for v in e.vars))
+        vs = tuple(ref(v) for v in e.vars)
+        for v in vs:
+            if _is_sym_cell(v):
+                raise SpecError(f"symbolic index {public_name(v)!r} is not allowed in unchanged()")
+        return Unchanged(vs)
     if isinstance(e, Havoc):
-        return Havoc(tuple(ref(v) for v in e.vars))
+        vs = tuple(ref(v) for v in e.vars)
+        for v in vs:
+            if _is_sym_cell(v):
+                raise SpecError(f"symbolic index {public_name(v)!r} is not allowed in havoc()")
+        return Havoc(vs)
     if isinstance(e, Not):
         return Not(_resolve(spec, e.e, bind, prod, depth))
     if isinstance(e, (And, Or, Imp, Iff)):
@@ -1171,15 +1242,45 @@ def _resolve(spec: Spec, e, bind=None, prod: int = 1, depth: int = 0):
     return e
 
 
-def _resolve_axis_key(spec: Spec, mname: str, axis_kind: str, axis_keys: tuple, text: str, bind, check_ambig: bool = True):
+def _resolve_axis_key(
+    spec: Spec,
+    mname: str,
+    axis_kind: str,
+    axis_keys: tuple,
+    text: str,
+    bind,
+    check_ambig: bool = True,
+    allow_sym: bool = True,
+):
     if bind and text in bind:
         bmap, bkey = bind[text]
         bm = spec.maps[bmap]
         if (axis_kind, axis_keys) != bm.key_domains[0]:
             raise SpecError(f"{mname}[{text}]: {text!r} is bound to {bmap!r}, whose key domain differs from {mname!r}")
         return bkey
-    if check_ambig and axis_kind == "label" and text in spec.kinds:
-        raise SpecError(f"{mname}[{text}]: key {text!r} is also a declared name (ambiguous)")
+    if axis_kind == "label":
+        if text in axis_keys:
+            if check_ambig and text in spec.kinds:
+                raise SpecError(f"{mname}[{text}]: key {text!r} is also a declared name (ambiguous)")
+            return text
+        if allow_sym and text in spec.kinds:
+            kind = spec.kinds[text]
+            if kind == "enum":
+                if spec.domains[text] != axis_keys:
+                    raise SpecError(f"{mname}[{text}]: enum {text!r} values do not match map key domain")
+                return SymKey(text)
+            raise SpecError(f"{mname}[{text}]: cannot index label map with {kind} {text!r}")
+        raise SpecError(f"{mname}[{text}]: unknown key")
+    if _INT_KEY_RE.fullmatch(text):
+        return _norm_key(axis_kind, frozenset(axis_keys), text, mname)
+    if allow_sym and text in spec.kinds:
+        kind = spec.kinds[text]
+        if kind == "int":
+            dom = spec.domains[text]
+            if dom[0] < axis_keys[0] or dom[-1] > axis_keys[-1]:
+                raise SpecError(f"{mname}[{text}]: int {text!r} range out of map key range")
+            return SymKey(text)
+        raise SpecError(f"{mname}[{text}]: cannot index int map with {kind} {text!r}")
     return _norm_key(axis_kind, frozenset(axis_keys), text, mname)
 
 
@@ -1530,7 +1631,7 @@ def parse_spec(
                     if not _KEY_PART_RE.fullmatch(rk):
                         raise SpecError(f"invalid key {rk!r} in {arg!r}")
                     md = spec.maps[mname]
-                    norm_ks.append(_resolve_axis_key(spec, mname, md.key_domains[0][0], md.key_domains[0][1], rk, None, check_ambig=False))
+                    norm_ks.append(_resolve_axis_key(spec, mname, md.key_domains[0][0], md.key_domains[0][1], rk, None, check_ambig=False, allow_sym=False))
                 lbl = f"{iname}({','.join(key_text(k) for k in norm_ks)})"
                 return ("one", [actions_map[lbl]])
             if iname in plain_actions:

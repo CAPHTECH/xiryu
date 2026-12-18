@@ -10,6 +10,8 @@ use crate::cnf::{
 
 const MAX_DOMAIN_VALUES: usize = 1024;
 const MAX_INT_CMP_PRODUCT: usize = 4096;
+/// Cartesian product cap on distinct symbolic index variables in one atomic expression (Issue #119 Phase 3).
+const MAX_SYM_INDEX_PRODUCT: usize = 4096;
 const MAX_XRY_DEPTH: usize = 256;
 /// Largest nesting depth of one expression (`expr_depth`, Issue #126; `bmc_compiler.MAX_EXPR_DEPTH`),
 /// checked on the tokens before any recursive parsing. It also bounds the parser's own `depth`
@@ -429,19 +431,65 @@ fn bound_of<'a>(bindings: ActionBindings<'a>) -> Bound<'a> {
     bindings.iter().map(|&(p, mi, j)| (p.to_string(), mi, j)).collect()
 }
 
-/// Index of a key on axis `axis` of `mi`, named by the key text `key` (a constant or a bound
-/// parameter/variable). `names` is `(declared variables, maps)` for the label-key ambiguity check;
-/// `None` skips it (`set` defaults and `fair a(k)` instance names).
-fn resolve_axis_key(
+/// One resolved key axis of a map cell reference: either a concrete key index on that axis
+/// (constant or bound action/quantifier variable) or a symbolic index variable (Issue #119 Phase 3).
+#[derive(Debug, Clone)]
+enum AxisKey {
+    Const(usize),
+    Sym {
+        var_name: String,
+        decl_idx: usize,
+        /// For each value index `vi` in `decls[decl_idx].values`, the key index on this axis.
+        val_to_key_idx: Vec<usize>,
+    },
+}
+
+/// A symbolic map read `m[...]` where at least one axis is indexed by a state variable.
+#[derive(Debug, Clone)]
+struct SymMapRef {
+    map_idx: usize,
+    axes: Vec<AxisKey>,
+    shown: String,
+}
+
+fn parse_sym_tok(tok: &str) -> Option<usize> {
+    tok.strip_prefix("@s").and_then(|rest| rest.parse::<usize>().ok())
+}
+
+fn format_enum_vals(vals: &[Val]) -> String {
+    vals.iter()
+        .map(|v| match v {
+            Val::Enum(s) => s.as_str(),
+            _ => "",
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+fn format_label_dom(dom: &[MapKey]) -> String {
+    dom.iter()
+        .map(|k| match k {
+            MapKey::Label(l) => l.as_str(),
+            _ => "",
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// Resolve one axis of `mi` to a concrete key index or (when `allow_sym` is true and `decls` /
+/// `names` are provided) a validated symbolic index variable.
+fn resolve_axis_key_sym(
     mi: &MapInfo,
     axis: usize,
     key: &str,
     bindings: &[(String, &MapInfo, usize)],
+    decls: Option<&[Decl]>,
     names: Option<(&HashMap<String, usize>, Maps<'_>)>,
+    allow_sym: bool,
     shown: &str,
     loc: Loc<'_>,
     what: &str,
-) -> Result<usize, String> {
+) -> Result<AxisKey, String> {
     let dom = &mi.key_domains[axis];
     if let Some((_, bmi, idx)) = bindings.iter().find(|(p, _, _)| p == key) {
         let (bmi, idx) = (*bmi, *idx);
@@ -457,78 +505,249 @@ fn resolve_axis_key(
                 Some(loc),
             ));
         }
-        return Ok(idx);
+        return Ok(AxisKey::Const(idx));
     }
     if mi.axis_int_keys(axis) {
-        if !is_signed_digits(key) {
-            return Err(spec_err(
-                format!(
-                    "Key {} in {} is not an integer key of map {}",
-                    py_repr(key),
-                    py_repr(shown),
-                    py_repr(&mi.name)
-                ),
-                Some(loc),
-            ));
-        }
         let (MapKey::Int(lo), MapKey::Int(hi)) = (&dom[0], &dom[dom.len() - 1]) else {
             unreachable!("int map with label keys")
         };
-        // `_norm_int`: no parse of unbounded text; more than 19 digits never fits in an i64.
-        let value = norm_int_text(key).1.filter(|v| (*lo..=*hi).contains(v));
-        let Some(value) = value else {
-            return Err(spec_err(
-                format!(
-                    "Key {} in {} is out of range for map {} ({lo}..{hi})",
-                    py_repr(key),
-                    py_repr(shown),
-                    py_repr(&mi.name)
-                ),
-                Some(loc),
-            ));
-        };
-        return Ok((i128::from(value) - i128::from(*lo)) as usize);
+        if is_signed_digits(key) {
+            // `_norm_int`: no parse of unbounded text; more than 19 digits never fits in an i64.
+            let value = norm_int_text(key).1.filter(|v| (*lo..=*hi).contains(v));
+            let Some(value) = value else {
+                return Err(spec_err(
+                    format!(
+                        "Key {} in {} is out of range for map {} ({lo}..{hi})",
+                        py_repr(key),
+                        py_repr(shown),
+                        py_repr(&mi.name)
+                    ),
+                    Some(loc),
+                ));
+            };
+            return Ok(AxisKey::Const((i128::from(value) - i128::from(*lo)) as usize));
+        }
+        if let (Some(decls), Some((decl_by_name, maps))) = (decls, names) {
+            if let Some(&di) = decl_by_name.get(key) {
+                if !allow_sym {
+                    return Err(spec_err(
+                        format!(
+                            "Symbolic key {} in {} is not allowed here",
+                            py_repr(key),
+                            py_repr(shown)
+                        ),
+                        Some(loc),
+                    ));
+                }
+                let d = &decls[di];
+                if d.kind == DeclKind::Int {
+                    let Val::Int(x_lo) = d.values[0] else { unreachable!() };
+                    let Val::Int(x_hi) = *d.values.last().unwrap() else { unreachable!() };
+                    if x_lo < *lo || x_hi > *hi {
+                        return Err(spec_err(
+                            format!(
+                                "Symbolic index {} ({x_lo}..{x_hi}) in {} is out of range for map {} ({lo}..{hi})",
+                                py_repr(key),
+                                py_repr(shown),
+                                py_repr(&mi.name)
+                            ),
+                            Some(loc),
+                        ));
+                    }
+                    let val_to_key_idx: Vec<usize> = d
+                        .values
+                        .iter()
+                        .map(|v| {
+                            let Val::Int(iv) = *v else { unreachable!() };
+                            (i128::from(iv) - i128::from(*lo)) as usize
+                        })
+                        .collect();
+                    return Ok(AxisKey::Sym {
+                        var_name: key.to_string(),
+                        decl_idx: di,
+                        val_to_key_idx,
+                    });
+                }
+                return Err(spec_err(
+                    format!(
+                        "Symbolic index {} in {} is a `{}` variable, but map {} has integer keys ({lo}..{hi}); use an `int` variable",
+                        py_repr(key),
+                        py_repr(shown),
+                        kind_str(d.kind),
+                        py_repr(&mi.name)
+                    ),
+                    Some(loc),
+                ));
+            }
+            if maps.contains(key) {
+                return Err(spec_err(
+                    format!(
+                        "Map {} cannot be used as a symbolic index in {}",
+                        py_repr(key),
+                        py_repr(shown)
+                    ),
+                    Some(loc),
+                ));
+            }
+            if let Some(stripped) = key.strip_prefix(['+', '-']) {
+                if decl_by_name.contains_key(stripped) {
+                    return Err(spec_err(
+                        format!(
+                            "Arithmetic or unary sign in symbolic key {} of {} is not supported; use a plain variable name",
+                            py_repr(key),
+                            py_repr(shown)
+                        ),
+                        Some(loc),
+                    ));
+                }
+            }
+        }
+        return Err(spec_err(
+            format!(
+                "Key {} in {} is not an integer key of map {}",
+                py_repr(key),
+                py_repr(shown),
+                py_repr(&mi.name)
+            ),
+            Some(loc),
+        ));
     }
-    if let Some((decl_by_name, maps)) = names {
-        if decl_by_name.contains_key(key) || maps.contains(key) {
+    let label_pos = dom.iter().position(|k| matches!(k, MapKey::Label(l) if l == key));
+    if let Some(pos) = label_pos {
+        if let Some((decl_by_name, maps)) = names {
+            if decl_by_name.contains_key(key) || maps.contains(key) {
+                return Err(spec_err(
+                    format!(
+                        "Ambiguous key {} in {}: it is a key of map {} and also a declared name",
+                        py_repr(key),
+                        py_repr(shown),
+                        py_repr(&mi.name)
+                    ),
+                    Some(loc),
+                ));
+            }
+        }
+        return Ok(AxisKey::Const(pos));
+    }
+    if let (Some(decls), Some((decl_by_name, maps))) = (decls, names) {
+        if let Some(&di) = decl_by_name.get(key) {
+            if !allow_sym {
+                return Err(spec_err(
+                    format!(
+                        "Symbolic key {} in {} is not allowed here",
+                        py_repr(key),
+                        py_repr(shown)
+                    ),
+                    Some(loc),
+                ));
+            }
+            let d = &decls[di];
+            if d.kind == DeclKind::Enum {
+                let matches_dom = d.values.len() == dom.len()
+                    && d.values.iter().zip(dom.iter()).all(|(v, k)| {
+                        matches!((v, k), (Val::Enum(ev), MapKey::Label(kl)) if ev == kl)
+                    });
+                if !matches_dom {
+                    return Err(spec_err(
+                        format!(
+                            "Symbolic index {} in {} has enum values ({}) which do not match map {} key domain ({})",
+                            py_repr(key),
+                            py_repr(shown),
+                            format_enum_vals(&d.values),
+                            py_repr(&mi.name),
+                            format_label_dom(dom),
+                        ),
+                        Some(loc),
+                    ));
+                }
+                return Ok(AxisKey::Sym {
+                    var_name: key.to_string(),
+                    decl_idx: di,
+                    val_to_key_idx: (0..dom.len()).collect(),
+                });
+            }
             return Err(spec_err(
                 format!(
-                    "Ambiguous key {} in {}: it is a key of map {} and also a declared name",
+                    "Symbolic index {} in {} is a `{}` variable, but map {} has label keys; use an `enum` variable with matching labels",
                     py_repr(key),
                     py_repr(shown),
+                    kind_str(d.kind),
                     py_repr(&mi.name)
                 ),
                 Some(loc),
             ));
         }
-    }
-    dom.iter()
-        .position(|k| matches!(k, MapKey::Label(l) if l == key))
-        .ok_or_else(|| {
-            spec_err(
+        if maps.contains(key) {
+            return Err(spec_err(
                 format!(
-                    "Key {} in {} is not a key of map {}",
+                    "Map {} cannot be used as a symbolic index in {}",
                     py_repr(key),
-                    py_repr(shown),
-                    py_repr(&mi.name)
+                    py_repr(shown)
                 ),
                 Some(loc),
-            )
-        })
+            ));
+        }
+        if let Some(stripped) = key.strip_prefix(['+', '-']) {
+            if decl_by_name.contains_key(stripped) {
+                return Err(spec_err(
+                    format!(
+                        "Arithmetic or unary sign in symbolic key {} of {} is not supported; use a plain variable name",
+                        py_repr(key),
+                        py_repr(shown)
+                    ),
+                    Some(loc),
+                ));
+            }
+        }
+    }
+    Err(spec_err(
+        format!(
+            "Key {} in {} is not a key of map {}",
+            py_repr(key),
+            py_repr(shown),
+            py_repr(&mi.name)
+        ),
+        Some(loc),
+    ))
 }
 
-/// Replace each `m[k]` / `m[k1,k2]` / `next.m[...]` token by the internal cell name.
+/// Index of a key on axis `axis` of `mi`, named by the key text `key` (a constant or a bound
+/// parameter/variable). `names` is `(declared variables, maps)` for the label-key ambiguity check;
+/// `None` skips it (`set` defaults and `fair a(k)` instance names).
+fn resolve_axis_key(
+    mi: &MapInfo,
+    axis: usize,
+    key: &str,
+    bindings: &[(String, &MapInfo, usize)],
+    names: Option<(&HashMap<String, usize>, Maps<'_>)>,
+    shown: &str,
+    loc: Loc<'_>,
+    what: &str,
+) -> Result<usize, String> {
+    match resolve_axis_key_sym(mi, axis, key, bindings, None, names, false, shown, loc, what)? {
+        AxisKey::Const(idx) => Ok(idx),
+        AxisKey::Sym { .. } => unreachable!("allow_sym is false"),
+    }
+}
+
+/// Replace each constant/bound `m[k]` / `m[k1,k2]` / `next.m[...]` token by its internal cell name.
+/// When `allow_sym` is true, symbolic read tokens `m[x]` / `m[k1,x]` / `m[x,y]` are validated and
+/// recorded in the returned `Vec<SymMapRef>` with synthetic placeholder tokens `@s0`, `@s1`, ...
+/// Symbolic writes (`next.m[x]`) are always rejected (reads-first per Issue #119 Phase 3).
 /// Quantifier bodies are kept as written (the parser resolves them once per key); bare bound
 /// variables stay as tokens so `ExprParser` can handle `u == v` / `u != v` and reject other uses.
-fn resolve_map_tokens(
+fn resolve_map_tokens_with_sym(
     tokens: Vec<String>,
+    decls: &[Decl],
     decl_by_name: &HashMap<String, usize>,
     maps: Maps<'_>,
     bindings: &[(String, &MapInfo, usize)],
     qvars: &[(String, &'static str)],
+    allow_sym: bool,
     loc: Loc<'_>,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Vec<SymMapRef>), String> {
     let mut out = Vec::with_capacity(tokens.len());
+    let mut sym_refs = Vec::new();
     let mut i = 0usize;
     while i < tokens.len() {
         if let Some(end) = quant_span_end(&tokens, i) {
@@ -544,7 +763,7 @@ fn resolve_map_tokens(
         }
         let prefix = if tok.starts_with("next.") { "next." } else { "" };
         let (name, keys_str) = tok[prefix.len()..tok.len() - 1].split_once('[').unwrap();
-        let Some(mi) = maps.get(name) else {
+        let Some(&map_idx) = maps.by_name.get(name) else {
             if decl_by_name.contains_key(name) {
                 return Err(spec_err(
                     format!("{} is not a map, so {} cannot index it", py_repr(name), py_repr(&tok)),
@@ -556,6 +775,7 @@ fn resolve_map_tokens(
                 Some(loc),
             ));
         };
+        let mi = &maps.list[map_idx];
         let key_parts: Vec<&str> = keys_str.split(',').collect();
         if key_parts.len() != mi.arity() {
             return Err(spec_err(
@@ -569,16 +789,69 @@ fn resolve_map_tokens(
                 Some(loc),
             ));
         }
-        let mut indices = Vec::with_capacity(mi.arity());
+        let mut axes = Vec::with_capacity(mi.arity());
+        let mut has_sym = false;
         for (axis, key) in key_parts.iter().enumerate() {
             let what = if qvars.iter().any(|(v, _)| v == key) { "Bound variable" } else { "Parameter" };
-            let idx = resolve_axis_key(mi, axis, key, bindings, Some((decl_by_name, maps)), &tok, loc, what)?;
-            indices.push(idx);
+            let ax = resolve_axis_key_sym(
+                mi,
+                axis,
+                key,
+                bindings,
+                Some(decls),
+                Some((decl_by_name, maps)),
+                allow_sym,
+                &tok,
+                loc,
+                what,
+            )?;
+            if matches!(ax, AxisKey::Sym { .. }) {
+                has_sym = true;
+            }
+            axes.push(ax);
         }
-        let flat = mi.cell_index(&indices);
-        out.push(format!("{prefix}{}", mi.cells[flat]));
+        if has_sym {
+            if !prefix.is_empty() {
+                return Err(spec_err(
+                    format!(
+                        "Symbolic write {} is not supported; symbolic indexing is read-only (use constant keys or indexed actions for writes)",
+                        py_repr(&tok)
+                    ),
+                    Some(loc),
+                ));
+            }
+            let sidx = sym_refs.len();
+            sym_refs.push(SymMapRef {
+                map_idx,
+                axes,
+                shown: tok,
+            });
+            out.push(format!("@s{sidx}"));
+        } else {
+            let indices: Vec<usize> = axes
+                .into_iter()
+                .map(|ax| match ax {
+                    AxisKey::Const(j) => j,
+                    AxisKey::Sym { .. } => unreachable!(),
+                })
+                .collect();
+            let flat = mi.cell_index(&indices);
+            out.push(format!("{prefix}{}", mi.cells[flat]));
+        }
     }
-    Ok(out)
+    Ok((out, sym_refs))
+}
+
+fn resolve_map_tokens(
+    tokens: Vec<String>,
+    decls: &[Decl],
+    decl_by_name: &HashMap<String, usize>,
+    maps: Maps<'_>,
+    bindings: &[(String, &MapInfo, usize)],
+    qvars: &[(String, &'static str)],
+    loc: Loc<'_>,
+) -> Result<Vec<String>, String> {
+    Ok(resolve_map_tokens_with_sym(tokens, decls, decl_by_name, maps, bindings, qvars, false, loc)?.0)
 }
 
 #[derive(Debug, Clone)]
@@ -586,6 +859,42 @@ pub(crate) enum IntAst {
     Const(i128),
     Var { is_next: bool, name: String },
     Bin { op: char, lhs: Box<IntAst>, rhs: Box<IntAst> },
+}
+
+/// Internal integer AST during expression parsing that may contain symbolic `int`-map reads `m[x]`
+/// before atomic-formula lowering removes them into concrete `IntAst` instances.
+#[derive(Debug, Clone)]
+enum SymIntAst {
+    Const(i128),
+    Var { is_next: bool, name: String },
+    SymRead(usize),
+    Bin { op: char, lhs: Box<SymIntAst>, rhs: Box<SymIntAst> },
+}
+
+impl SymIntAst {
+    fn has_sym(&self) -> bool {
+        match self {
+            Self::Const(_) | Self::Var { .. } => false,
+            Self::SymRead(_) => true,
+            Self::Bin { lhs, rhs, .. } => lhs.has_sym() || rhs.has_sym(),
+        }
+    }
+
+    fn to_concrete(&self) -> IntAst {
+        match self {
+            Self::Const(v) => IntAst::Const(*v),
+            Self::Var { is_next, name } => IntAst::Var {
+                is_next: *is_next,
+                name: name.clone(),
+            },
+            Self::SymRead(_) => unreachable!("SymRead present in concrete conversion"),
+            Self::Bin { op, lhs, rhs } => IntAst::Bin {
+                op: *op,
+                lhs: Box::new(lhs.to_concrete()),
+                rhs: Box::new(rhs.to_concrete()),
+            },
+        }
+    }
 }
 
 /// Internal expression AST during parsing before stripping top-level `Havoc` placeholders.
@@ -1148,9 +1457,182 @@ struct ExprParser<'a> {
     quant_seen: bool,
     // Issue #136: the node budget of the whole specification, charged before each node is built.
     nodes: &'a NodeBudget,
+    // Issue #119 Phase 3: symbolic map reads `@s0`, `@s1`, ... in `tokens`.
+    sym_refs: Vec<SymMapRef>,
 }
 
 impl<'a> ExprParser<'a> {
+    fn get_sym_ref(&self, tok: &str) -> Option<&SymMapRef> {
+        parse_sym_tok(tok).and_then(|idx| self.sym_refs.get(idx))
+    }
+
+    fn is_sym_tok(&self, tok: &str) -> bool {
+        self.get_sym_ref(tok).is_some()
+    }
+
+    fn display_tok(&self, tok: &str) -> String {
+        if let Some(sym) = self.get_sym_ref(tok) {
+            return sym.shown.clone();
+        }
+        if let Some(rest) = tok.strip_prefix('-') {
+            if let Some(sym) = self.get_sym_ref(rest) {
+                return format!("-{}", sym.shown);
+            }
+        }
+        tok.to_string()
+    }
+
+    fn collect_sym_vars_from_ref(&self, sym: &SymMapRef, out: &mut Vec<(String, usize)>) {
+        for ax in &sym.axes {
+            if let AxisKey::Sym { var_name, decl_idx, .. } = ax {
+                if !out.iter().any(|(_, di)| di == decl_idx) {
+                    out.push((var_name.clone(), *decl_idx));
+                }
+            }
+        }
+    }
+
+    fn collect_sym_vars_from_int(&self, expr: &SymIntAst, out: &mut Vec<(String, usize)>) {
+        match expr {
+            SymIntAst::Const(_) | SymIntAst::Var { .. } => {}
+            SymIntAst::SymRead(sidx) => {
+                let sym = self.sym_refs[*sidx].clone();
+                self.collect_sym_vars_from_ref(&sym, out);
+            }
+            SymIntAst::Bin { lhs, rhs, .. } => {
+                self.collect_sym_vars_from_int(lhs, out);
+                self.collect_sym_vars_from_int(rhs, out);
+            }
+        }
+    }
+
+    fn resolve_sym_ref_cell(&self, sym: &SymMapRef, env: &HashMap<usize, usize>) -> String {
+        let mi = &self.maps.list[sym.map_idx];
+        let indices: Vec<usize> = sym
+            .axes
+            .iter()
+            .map(|ax| match ax {
+                AxisKey::Const(j) => *j,
+                AxisKey::Sym { decl_idx, val_to_key_idx, .. } => val_to_key_idx[env[decl_idx]],
+            })
+            .collect();
+        mi.cells[mi.cell_index(&indices)].clone()
+    }
+
+    fn instantiate_sym_int(&self, expr: &SymIntAst, env: &HashMap<usize, usize>) -> IntAst {
+        match expr {
+            SymIntAst::Const(v) => IntAst::Const(*v),
+            SymIntAst::Var { is_next, name } => IntAst::Var {
+                is_next: *is_next,
+                name: name.clone(),
+            },
+            SymIntAst::SymRead(sidx) => IntAst::Var {
+                is_next: false,
+                name: self.resolve_sym_ref_cell(&self.sym_refs[*sidx], env),
+            },
+            SymIntAst::Bin { op, lhs, rhs } => IntAst::Bin {
+                op: *op,
+                lhs: Box::new(self.instantiate_sym_int(lhs, env)),
+                rhs: Box::new(self.instantiate_sym_int(rhs, env)),
+            },
+        }
+    }
+
+    /// Lower an atomic formula over the Cartesian product of its distinct symbolic index variables:
+    /// `⋁_{(k1, ..., kr) in dom(x1) x ... x dom(xr)} (⋀_i (x_i == k_i) ∧ body(k1, ..., kr))`.
+    /// Enforces `MAX_SYM_INDEX_PRODUCT` and charges `NodeBudget` before allocating branches.
+    fn expand_symbolic_atom<F>(
+        &mut self,
+        sym_vars: &[(String, usize)],
+        mut build_branch: F,
+    ) -> Result<RawBool, String>
+    where
+        F: FnMut(&mut Self, &HashMap<usize, usize>) -> Result<RawBool, String>,
+    {
+        let mut prod: usize = 1;
+        for &(_, di) in sym_vars {
+            let n = self.decls[di].values.len();
+            prod = prod.saturating_mul(n);
+            if prod > MAX_SYM_INDEX_PRODUCT {
+                return Err(spec_err(
+                    format!(
+                        "Symbolic map indexing in one atomic expression spans more than {MAX_SYM_INDEX_PRODUCT} index combinations; split the formula or use smaller index domains"
+                    ),
+                    Some(self.loc),
+                ));
+            }
+        }
+        let r = sym_vars.len();
+        let mut idxs = vec![0usize; r];
+        let mut branches = Vec::with_capacity(prod);
+        let mut env: HashMap<usize, usize> = HashMap::with_capacity(r);
+        loop {
+            env.clear();
+            for (p, &(_, di)) in sym_vars.iter().enumerate() {
+                env.insert(di, idxs[p]);
+            }
+            self.charge(r as u64 + 1)?;
+            let body = build_branch(self, &env)?;
+            match body {
+                RawBool::Ast(BoolAst::Const(false)) => {}
+                RawBool::Ast(BoolAst::Const(true)) => {
+                    let mut lits: Vec<RawBool> = sym_vars
+                        .iter()
+                        .enumerate()
+                        .map(|(p, &(_, di))| {
+                            RawBool::Ast(BoolAst::Lit {
+                                positive: true,
+                                is_next: false,
+                                atom_idx: self.decls[di].atom_slots[idxs[p]],
+                            })
+                        })
+                        .collect();
+                    if lits.len() == 1 {
+                        branches.push(lits.pop().unwrap());
+                    } else {
+                        branches.push(RawBool::And(lits));
+                    }
+                }
+                other => {
+                    let mut items: Vec<RawBool> = Vec::with_capacity(r + 1);
+                    for (p, &(_, di)) in sym_vars.iter().enumerate() {
+                        items.push(RawBool::Ast(BoolAst::Lit {
+                            positive: true,
+                            is_next: false,
+                            atom_idx: self.decls[di].atom_slots[idxs[p]],
+                        }));
+                    }
+                    items.push(other);
+                    branches.push(RawBool::And(items));
+                }
+            }
+            let mut pos = r;
+            while pos > 0 {
+                pos -= 1;
+                idxs[pos] += 1;
+                if idxs[pos] < self.decls[sym_vars[pos].1].values.len() {
+                    break;
+                }
+                idxs[pos] = 0;
+                if pos == 0 {
+                    pos = usize::MAX;
+                    break;
+                }
+            }
+            if pos == usize::MAX {
+                break;
+            }
+        }
+        if branches.is_empty() {
+            self.charge(1)?;
+            Ok(RawBool::Ast(BoolAst::Const(false)))
+        } else if branches.len() == 1 {
+            Ok(branches.into_iter().next().unwrap())
+        } else {
+            self.charge(1)?;
+            Ok(RawBool::Or(branches))
+        }
+    }
     /// A user identifier, or the internal name of a declared map cell (`_is_ident`).
     fn is_ident(&self, name: &str) -> bool {
         is_name(name) || (name.starts_with('@') && self.decl_by_name.contains_key(name))
@@ -1485,6 +1967,9 @@ impl<'a> ExprParser<'a> {
         if is_non_value_tok(t) || is_reserved(t) {
             return false;
         }
+        if let Some(sym) = self.get_sym_ref(t) {
+            return self.maps.list[sym.map_idx].value_kind == DeclKind::Int;
+        }
         let name = t.strip_prefix("next.").unwrap_or(t);
         self.decl_by_name
             .get(name)
@@ -1499,12 +1984,12 @@ impl<'a> ExprParser<'a> {
         t == "-" || is_digits(t) || self.is_int_var_tok(Some(t))
     }
 
-    fn parse_int_expr(&mut self) -> Result<IntAst, String> {
-        let mut node = self.parse_int_term()?;
+    fn parse_sym_int_expr(&mut self) -> Result<SymIntAst, String> {
+        let mut node = self.parse_sym_int_term()?;
         while matches!(self.peek(), Some("+") | Some("-")) {
             let op = self.take(None)?.chars().next().unwrap();
-            let rhs = self.parse_int_term()?;
-            node = IntAst::Bin {
+            let rhs = self.parse_sym_int_term()?;
+            node = SymIntAst::Bin {
                 op,
                 lhs: Box::new(node),
                 rhs: Box::new(rhs),
@@ -1513,7 +1998,7 @@ impl<'a> ExprParser<'a> {
         Ok(node)
     }
 
-    fn parse_int_term(&mut self) -> Result<IntAst, String> {
+    fn parse_sym_int_term(&mut self) -> Result<SymIntAst, String> {
         if self.depth >= MAX_XRY_DEPTH {
             return Err(spec_err(
                 format!("Expression nesting exceeds maximum depth ({MAX_XRY_DEPTH})"),
@@ -1521,29 +2006,29 @@ impl<'a> ExprParser<'a> {
             ));
         }
         self.depth += 1;
-        let res = self.parse_int_term_inner();
+        let res = self.parse_sym_int_term_inner();
         self.depth -= 1;
         res
     }
 
-    fn parse_int_term_inner(&mut self) -> Result<IntAst, String> {
+    fn parse_sym_int_term_inner(&mut self) -> Result<SymIntAst, String> {
         if self.peek() == Some("(") {
             let _ = self.take(Some("("))?;
-            let inner = self.parse_int_expr()?;
+            let inner = self.parse_sym_int_expr()?;
             let _ = self.take(Some(")"))?;
             return Ok(inner);
         }
         if self.peek() == Some("-") {
             let _ = self.take(Some("-"))?;
-            let sub = self.parse_int_term()?;
+            let sub = self.parse_sym_int_term()?;
             return match sub {
-                IntAst::Const(v) => Ok(IntAst::Const(
+                SymIntAst::Const(v) => Ok(SymIntAst::Const(
                     v.checked_neg()
                         .ok_or_else(|| spec_err("Integer literal overflow", Some(self.loc)))?,
                 )),
-                other => Ok(IntAst::Bin {
+                other => Ok(SymIntAst::Bin {
                     op: '-',
-                    lhs: Box::new(IntAst::Const(0)),
+                    lhs: Box::new(SymIntAst::Const(0)),
                     rhs: Box::new(other),
                 }),
             };
@@ -1563,7 +2048,22 @@ impl<'a> ExprParser<'a> {
             let v: i128 = tok
                 .parse()
                 .map_err(|_| spec_err(format!("Integer literal overflow {}", py_repr(&tok)), Some(self.loc)))?;
-            return Ok(IntAst::Const(v));
+            return Ok(SymIntAst::Const(v));
+        }
+        if let Some(sidx) = parse_sym_tok(&tok) {
+            let sym = &self.sym_refs[sidx];
+            let mi = &self.maps.list[sym.map_idx];
+            if mi.value_kind != DeclKind::Int {
+                return Err(spec_err(
+                    format!(
+                        "Arithmetic/ordered comparison is only supported on `int` variables, not {} {}",
+                        kind_str(mi.value_kind),
+                        py_repr(&sym.shown)
+                    ),
+                    Some(self.loc),
+                ));
+            }
+            return Ok(SymIntAst::SymRead(sidx));
         }
         let (is_next, name) = self.split_var_tok(&tok)?;
         if is_reserved(&name) {
@@ -1602,7 +2102,72 @@ impl<'a> ExprParser<'a> {
         if is_next {
             self.next_vars.insert(name.clone());
         }
-        Ok(IntAst::Var { is_next, name })
+        Ok(SymIntAst::Var { is_next, name })
+    }
+
+    fn parse_int_expr(&mut self) -> Result<IntAst, String> {
+        let sym = self.parse_sym_int_expr()?;
+        Ok(sym.to_concrete())
+    }
+
+    fn check_direct_sym_int_bounds(&self, op: &str, lhs: &SymIntAst, rhs: &SymIntAst) -> Result<(), String> {
+        let mut sym_pair: Option<(usize, i128)> = None;
+        if let (SymIntAst::SymRead(sidx), SymIntAst::Const(c)) = (lhs, rhs) {
+            sym_pair = Some((*sidx, *c));
+        } else if let (SymIntAst::Const(c), SymIntAst::SymRead(sidx)) = (lhs, rhs) {
+            sym_pair = Some((*sidx, *c));
+        }
+        if let Some((sidx, c)) = sym_pair {
+            let sym = &self.sym_refs[sidx];
+            let mi = &self.maps.list[sym.map_idx];
+            let in_dom = i64::try_from(c)
+                .ok()
+                .map_or(false, |c64| mi.values.iter().any(|v| *v == Val::Int(c64)));
+            if !in_dom {
+                let Val::Int(lo) = mi.values[0] else { unreachable!() };
+                let Val::Int(hi) = *mi.values.last().unwrap() else { unreachable!() };
+                let fmt_side = |s: &SymIntAst| -> String {
+                    match s {
+                        SymIntAst::SymRead(i) => self.sym_refs[*i].shown.clone(),
+                        SymIntAst::Const(k) => k.to_string(),
+                        _ => String::new(),
+                    }
+                };
+                let orig = format!("{}{op}{}", fmt_side(lhs), fmt_side(rhs));
+                return Err(spec_err(
+                    format!(
+                        "Out-of-range integer comparison {}: {} is not a declared value of int {} ({lo}..{hi})",
+                        py_repr(&orig),
+                        py_repr(&c.to_string()),
+                        py_repr(&sym.shown),
+                    ),
+                    Some(self.loc),
+                ));
+            }
+            return Ok(());
+        }
+        if !lhs.has_sym() && !rhs.has_sym() {
+            return self.check_direct_int_bounds(op, &lhs.to_concrete(), &rhs.to_concrete());
+        }
+        Ok(())
+    }
+
+    fn lower_sym_int_cmp(&mut self, op: &str, lhs: &SymIntAst, rhs: &SymIntAst) -> Result<RawBool, String> {
+        self.check_direct_sym_int_bounds(op, lhs, rhs)?;
+        if !lhs.has_sym() && !rhs.has_sym() {
+            let cl = lhs.to_concrete();
+            let cr = rhs.to_concrete();
+            return lower_int_cmp(op, &cl, &cr, self.decls, self.decl_by_name, self.loc, &|n| self.charge(n));
+        }
+        let mut sym_vars = Vec::new();
+        self.collect_sym_vars_from_int(lhs, &mut sym_vars);
+        self.collect_sym_vars_from_int(rhs, &mut sym_vars);
+        let op_owned = op.to_string();
+        self.expand_symbolic_atom(&sym_vars, |p, env| {
+            let cl = p.instantiate_sym_int(lhs, env);
+            let cr = p.instantiate_sym_int(rhs, env);
+            lower_int_cmp(&op_owned, &cl, &cr, p.decls, p.decl_by_name, p.loc, &|n| p.charge(n))
+        })
     }
 
     fn check_direct_int_bounds(&self, op: &str, lhs: &IntAst, rhs: &IntAst) -> Result<(), String> {
@@ -1651,19 +2216,33 @@ impl<'a> ExprParser<'a> {
     }
 
     fn parse_int_comparison(&mut self, first_tok: Option<&str>) -> Result<RawBool, String> {
-        let lhs = self.parse_int_expr()?;
+        let lhs = self.parse_sym_int_expr()?;
         let op = self.peek().map(str::to_string);
         if !Self::is_cmp_op(op.as_deref()) {
-            if let IntAst::Var { ref name, .. } = lhs {
-                let ft = first_tok.unwrap_or("");
-                return Err(spec_err(
-                    format!(
-                        "{} is an enum/int; compare it with a value (`{name}==v` / `{name}!=v`) in {}",
-                        py_repr(name),
-                        py_repr(ft)
-                    ),
-                    Some(self.loc),
-                ));
+            match lhs {
+                SymIntAst::Var { ref name, .. } => {
+                    let ft = first_tok.unwrap_or("");
+                    return Err(spec_err(
+                        format!(
+                            "{} is an enum/int; compare it with a value (`{name}==v` / `{name}!=v`) in {}",
+                            py_repr(name),
+                            py_repr(ft)
+                        ),
+                        Some(self.loc),
+                    ));
+                }
+                SymIntAst::SymRead(sidx) => {
+                    let shown = &self.sym_refs[sidx].shown;
+                    return Err(spec_err(
+                        format!(
+                            "{} is an enum/int; compare it with a value (`{shown}==v` / `{shown}!=v`) in {}",
+                            py_repr(shown),
+                            py_repr(shown)
+                        ),
+                        Some(self.loc),
+                    ));
+                }
+                _ => {}
             }
             let op_disp = match op.as_deref() {
                 Some(o) => py_repr(o),
@@ -1675,24 +2254,33 @@ impl<'a> ExprParser<'a> {
             ));
         }
         let op = self.take(None)?;
-        if let IntAst::Var { ref name, .. } = lhs {
+        let lhs_info: Option<(String, String)> = match &lhs {
+            SymIntAst::Var { name, .. } => Some((name.clone(), first_tok.unwrap_or("").to_string())),
+            SymIntAst::SymRead(sidx) => {
+                let sh = self.sym_refs[*sidx].shown.clone();
+                Some((sh.clone(), sh))
+            }
+            _ => None,
+        };
+        if let Some((lname, lshown)) = lhs_info {
             if op == "==" || op == "!=" {
                 if let Some(nxt) = self.peek().map(str::to_string) {
                     if !is_non_value_tok(&nxt)
                         && nxt != "("
                         && !is_digits(&nxt)
                         && quant_span_end(&self.tokens, self.pos).is_none()
+                        && !self.is_sym_tok(&nxt)
                     {
                         let (_, rname) = self.split_var_tok(&nxt)?;
                         if !self.decl_by_name.contains_key(&rname) {
                             let val_tok = self.take(None)?;
-                            let orig = format!("{}{op}{val_tok}", first_tok.unwrap_or(""));
+                            let orig = format!("{lshown}{op}{val_tok}");
                             return Err(spec_err(
                                 format!(
                                     "Unknown value or unsupported comparison in {}: {} is not a declared value of int {}",
                                     py_repr(&orig),
                                     py_repr(&val_tok),
-                                    py_repr(name)
+                                    py_repr(&lname)
                                 ),
                                 Some(self.loc),
                             ));
@@ -1701,9 +2289,8 @@ impl<'a> ExprParser<'a> {
                 }
             }
         }
-        let rhs = self.parse_int_expr()?;
-        self.check_direct_int_bounds(&op, &lhs, &rhs)?;
-        lower_int_cmp(&op, &lhs, &rhs, self.decls, self.decl_by_name, self.loc, &|n| self.charge(n))
+        let rhs = self.parse_sym_int_expr()?;
+        self.lower_sym_int_cmp(&op, &lhs, &rhs)
     }
 
     fn parse_atom(&mut self) -> Result<RawBool, String> {
@@ -1714,14 +2301,11 @@ impl<'a> ExprParser<'a> {
         if tok.as_deref() == Some("(") {
             let saved_pos = self.pos;
             let saved_next = self.next_vars.clone();
-            if let Ok(cand) = self.parse_int_expr() {
+            if let Ok(cand) = self.parse_sym_int_expr() {
                 if Self::is_cmp_op(self.peek()) {
                     let op = self.take(None)?;
-                    let rhs = self.parse_int_expr()?;
-                    self.check_direct_int_bounds(&op, &cand, &rhs)?;
-                    return lower_int_cmp(&op, &cand, &rhs, self.decls, self.decl_by_name, self.loc, &|n| {
-                        self.charge(n)
-                    });
+                    let rhs = self.parse_sym_int_expr()?;
+                    return self.lower_sym_int_cmp(&op, &cand, &rhs);
                 }
             }
             self.pos = saved_pos;
@@ -1764,6 +2348,15 @@ impl<'a> ExprParser<'a> {
         let mut names = Vec::new();
         loop {
             let name_tok = self.take(None)?;
+            if let Some(sym) = self.get_sym_ref(&name_tok) {
+                return Err(spec_err(
+                    format!(
+                        "Symbolic index {} is not allowed in `{fn_name}(...)` (symbolic indexing is read-only)",
+                        py_repr(&sym.shown)
+                    ),
+                    Some(self.loc),
+                ));
+            }
             let bare_check = name_tok.strip_prefix("next.").unwrap_or(&name_tok);
             if self.find_bound(bare_check).is_some() {
                 return Err(self.bound_err(bare_check));
@@ -2008,7 +2601,16 @@ impl<'a> ExprParser<'a> {
         for j in 0..n_keys {
             let mut bindings = self.bindings.clone();
             bindings.push((var.clone(), mi, j));
-            let toks = resolve_map_tokens(body.clone(), self.decl_by_name, self.maps, &bindings, &qvars, self.loc)?;
+            let (toks, sub_sym_refs) = resolve_map_tokens_with_sym(
+                body.clone(),
+                self.decls,
+                self.decl_by_name,
+                self.maps,
+                &bindings,
+                &qvars,
+                true,
+                self.loc,
+            )?;
             let mut sub = ExprParser {
                 tokens: toks,
                 pos: 0,
@@ -2032,6 +2634,7 @@ impl<'a> ExprParser<'a> {
                 quant_work: 0,
                 quant_seen: false,
                 nodes: self.nodes,
+                sym_refs: sub_sym_refs,
             };
             let node = sub.parse()?;
             sizes.push(sub.tokens.len() as i128 + sub.quant_extra);
@@ -2219,6 +2822,249 @@ impl<'a> ExprParser<'a> {
         }
     }
 
+    fn lower_concrete_lit_cmp(
+        &mut self,
+        is_next: bool,
+        name: &str,
+        op: &str,
+        neg_val: bool,
+        val_tok: &str,
+        orig: &str,
+    ) -> Result<RawBool, String> {
+        let Some(&di) = self.decl_by_name.get(name) else {
+            return Err(spec_err(
+                format!("Undeclared variable '{name}' in '{orig}'"),
+                Some(self.loc),
+            ));
+        };
+        let decl = &self.decls[di];
+        if decl.kind == DeclKind::Bool {
+            if neg_val {
+                return Err(spec_err(
+                    format!(
+                        "Unknown value or unsupported comparison in {}: {} is not a boolean `var`",
+                        py_repr(orig),
+                        py_repr(val_tok)
+                    ),
+                    Some(self.loc),
+                ));
+            }
+            let (rhs_is_next, rhs_name) = self.split_var_tok(val_tok)?;
+            if is_reserved(&rhs_name) {
+                return Err(spec_err(
+                    format!("Reserved word {} cannot be used as a variable in {}", py_repr(&rhs_name), py_repr(orig)),
+                    Some(self.loc),
+                ));
+            }
+            if !self.is_ident(&rhs_name) {
+                return Err(spec_err(
+                    format!(
+                        "Unknown value or unsupported comparison in {}: {} is not a boolean `var`",
+                        py_repr(orig),
+                        py_repr(val_tok)
+                    ),
+                    Some(self.loc),
+                ));
+            }
+            let Some(&rdi) = self.decl_by_name.get(&rhs_name) else {
+                self.reject_bare_map(&rhs_name, orig)?;
+                return Err(spec_err(
+                    format!("Undeclared variable '{rhs_name}' in '{orig}'"),
+                    Some(self.loc),
+                ));
+            };
+            let rdecl = &self.decls[rdi];
+            if rdecl.kind != DeclKind::Bool {
+                return Err(spec_err(
+                    format!(
+                        "Cannot compare boolean `var` {} with {} {} in {}",
+                        py_repr(name),
+                        kind_str(rdecl.kind),
+                        py_repr(&rhs_name),
+                        py_repr(orig)
+                    ),
+                    Some(self.loc),
+                ));
+            }
+            if is_next {
+                self.next_vars.insert(name.to_string());
+            }
+            if rhs_is_next {
+                self.next_vars.insert(rhs_name.clone());
+            }
+            // Two literals, their equivalence, and its negation for `!=`.
+            self.charge(3 + u64::from(op == "!="))?;
+            let l_lit = RawBool::Ast(BoolAst::Lit {
+                positive: true,
+                is_next,
+                atom_idx: decl.atom_slots[0],
+            });
+            let r_lit = RawBool::Ast(BoolAst::Lit {
+                positive: true,
+                is_next: rhs_is_next,
+                atom_idx: rdecl.atom_slots[0],
+            });
+            let iff = RawBool::Iff {
+                lhs: Box::new(l_lit),
+                rhs: Box::new(r_lit),
+                negated: false,
+            };
+            return Ok(if op == "==" { iff } else { RawBool::Not(Box::new(iff)) });
+        }
+
+        // decl.kind == Enum
+        let in_vals = decl
+            .values
+            .iter()
+            .position(|v| matches!(v, Val::Enum(s) if s == val_tok));
+        if !neg_val && (val_tok.starts_with("next.") || in_vals.is_none()) {
+            let (rhs_is_next, rhs_name) = self.split_var_tok(val_tok)?;
+            if is_reserved(&rhs_name) {
+                return Err(spec_err(
+                    format!("Reserved word {} cannot be used as a variable in {}", py_repr(&rhs_name), py_repr(orig)),
+                    Some(self.loc),
+                ));
+            }
+            if self.is_ident(&rhs_name) && (rhs_is_next || self.decl_by_name.contains_key(&rhs_name)) {
+                let Some(&rdi) = self.decl_by_name.get(&rhs_name) else {
+                    return Err(spec_err(
+                        format!("Undeclared variable '{rhs_name}' in '{orig}'"),
+                        Some(self.loc),
+                    ));
+                };
+                let rdecl = &self.decls[rdi];
+                if rdecl.kind != DeclKind::Enum {
+                    return Err(spec_err(
+                        format!(
+                            "Cannot compare enum {} with {} {} in {}",
+                            py_repr(name),
+                            kind_str(rdecl.kind),
+                            py_repr(&rhs_name),
+                            py_repr(orig)
+                        ),
+                        Some(self.loc),
+                    ));
+                }
+                if decl.values != rdecl.values {
+                    let join = |d: &Decl| {
+                        d.values
+                            .iter()
+                            .map(|v| match v {
+                                Val::Enum(s) => s.clone(),
+                                other => format!("{other:?}"),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" | ")
+                    };
+                    return Err(spec_err(
+                        format!(
+                            "Cannot compare enum {} ({}) with enum {} ({}): enum value sets do not match in {}",
+                            py_repr(name),
+                            join(decl),
+                            py_repr(&rhs_name),
+                            join(rdecl),
+                            py_repr(orig)
+                        ),
+                        Some(self.loc),
+                    ));
+                }
+                if is_next {
+                    self.next_vars.insert(name.to_string());
+                }
+                if rhs_is_next {
+                    self.next_vars.insert(rhs_name.clone());
+                }
+                // A conjunction of two literals per value, their disjunction (two or more values), and its
+                // negation for `!=`.
+                let k = decl.atom_slots.len() as u64;
+                self.charge(3 * k + u64::from(k > 1) + u64::from(op == "!="))?;
+                let pairs: Vec<RawBool> = decl
+                    .atom_slots
+                    .iter()
+                    .zip(rdecl.atom_slots.iter())
+                    .map(|(&s1, &s2)| {
+                        RawBool::And(vec![
+                            RawBool::Ast(BoolAst::Lit {
+                                positive: true,
+                                is_next,
+                                atom_idx: s1,
+                            }),
+                            RawBool::Ast(BoolAst::Lit {
+                                positive: true,
+                                is_next: rhs_is_next,
+                                atom_idx: s2,
+                            }),
+                        ])
+                    })
+                    .collect();
+                let eq_ast = if pairs.len() == 1 {
+                    pairs.into_iter().next().unwrap()
+                } else {
+                    RawBool::Or(pairs)
+                };
+                return Ok(if op == "==" { eq_ast } else { RawBool::Not(Box::new(eq_ast)) });
+            }
+        }
+
+        if neg_val || !is_enum_val(val_tok) {
+            return Err(spec_err(
+                format!(
+                    "Unknown value or unsupported comparison in {}: {} is not a declared value of enum {}",
+                    py_repr(orig),
+                    py_repr(val_tok),
+                    py_repr(name)
+                ),
+                Some(self.loc),
+            ));
+        }
+        let Some(vi) = in_vals else {
+            return Err(spec_err(
+                format!(
+                    "Unknown value or unsupported comparison in {}: {} is not a declared value of enum {}",
+                    py_repr(orig),
+                    py_repr(val_tok),
+                    py_repr(name)
+                ),
+                Some(self.loc),
+            ));
+        };
+        if self.maps.contains(val_tok) {
+            return Err(spec_err(
+                format!(
+                    "Ambiguous identifier {} in {}: matches both an enum value of {} and declared map {}",
+                    py_repr(val_tok),
+                    py_repr(orig),
+                    py_repr(name),
+                    py_repr(val_tok)
+                ),
+                Some(self.loc),
+            ));
+        }
+        if let Some(&vdi) = self.decl_by_name.get(val_tok) {
+            if self.decls[vdi].kind == DeclKind::Enum {
+                return Err(spec_err(
+                    format!(
+                        "Ambiguous identifier {} in {}: matches both an enum value of {} and declared enum variable {}",
+                        py_repr(val_tok),
+                        py_repr(orig),
+                        py_repr(name),
+                        py_repr(val_tok)
+                    ),
+                    Some(self.loc),
+                ));
+            }
+        }
+        if is_next {
+            self.next_vars.insert(name.to_string());
+        }
+        self.charge(1)?;
+        Ok(RawBool::Ast(BoolAst::Lit {
+            positive: op == "==",
+            is_next,
+            atom_idx: decl.atom_slots[vi],
+        }))
+    }
+
     fn parse_lit(&mut self) -> Result<RawBool, String> {
         let tok = self.take(None)?;
         if is_non_value_tok(&tok) {
@@ -2226,6 +3072,92 @@ impl<'a> ExprParser<'a> {
                 format!("Unsupported literal or expression form {}", py_repr(&tok)),
                 Some(self.loc),
             ));
+        }
+        if let Some(lsym) = self.get_sym_ref(&tok).cloned() {
+            let lmap = &self.maps.list[lsym.map_idx];
+            if matches!(self.peek(), Some("<") | Some("<=") | Some(">") | Some(">=")) {
+                let op = self.peek().unwrap();
+                return Err(spec_err(
+                    format!(
+                        "Ordered comparison `{op}` is only supported on `int` variables, not {} {}",
+                        kind_str(lmap.value_kind),
+                        py_repr(&lsym.shown)
+                    ),
+                    Some(self.loc),
+                ));
+            }
+            if matches!(self.peek(), Some("==") | Some("!=")) {
+                let op = self.take(None)?;
+                let mut neg_val = false;
+                if self.peek() == Some("-") {
+                    let _ = self.take(Some("-"))?;
+                    neg_val = true;
+                }
+                let Some(nxt) = self.peek().map(str::to_string) else {
+                    return Err(spec_err(
+                        format!("Expected value after `{}{op}`", lsym.shown),
+                        Some(self.loc),
+                    ));
+                };
+                if is_non_value_tok(&nxt) {
+                    return Err(spec_err(
+                        format!("Expected value after `{}{op}`", lsym.shown),
+                        Some(self.loc),
+                    ));
+                }
+                let mut val_tok = self.take(None)?;
+                if neg_val {
+                    val_tok = format!("-{val_tok}");
+                }
+                let disp_rhs = self.display_tok(&val_tok);
+                let orig = format!("{}{op}{disp_rhs}", lsym.shown);
+                if !neg_val {
+                    let rhs_bare = val_tok.strip_prefix("next.").unwrap_or(&val_tok);
+                    if self.find_bound(rhs_bare).is_some() {
+                        return Err(self.bound_err(rhs_bare));
+                    }
+                }
+                let rsym_opt = (!neg_val).then(|| self.get_sym_ref(&val_tok).cloned()).flatten();
+                let mut sym_vars = Vec::new();
+                self.collect_sym_vars_from_ref(&lsym, &mut sym_vars);
+                if let Some(ref rsym) = rsym_opt {
+                    self.collect_sym_vars_from_ref(rsym, &mut sym_vars);
+                }
+                let rhs_raw = if neg_val { disp_rhs } else { val_tok };
+                return self.expand_symbolic_atom(&sym_vars, |p, env| {
+                    let lcell = p.resolve_sym_ref_cell(&lsym, env);
+                    let r_tok = if let Some(ref rsym) = rsym_opt {
+                        p.resolve_sym_ref_cell(rsym, env)
+                    } else {
+                        rhs_raw.clone()
+                    };
+                    p.lower_concrete_lit_cmp(false, &lcell, &op, neg_val, &r_tok, &orig)
+                });
+            }
+            if lmap.value_kind != DeclKind::Bool {
+                return Err(spec_err(
+                    format!(
+                        "{} is an enum/int; compare it with a value (`{}==v` / `{}!=v`) in {}",
+                        py_repr(&lsym.shown),
+                        lsym.shown,
+                        lsym.shown,
+                        py_repr(&lsym.shown)
+                    ),
+                    Some(self.loc),
+                ));
+            }
+            let mut sym_vars = Vec::new();
+            self.collect_sym_vars_from_ref(&lsym, &mut sym_vars);
+            return self.expand_symbolic_atom(&sym_vars, |p, env| {
+                let cell = p.resolve_sym_ref_cell(&lsym, env);
+                let decl = &p.decls[p.decl_by_name[&cell]];
+                p.charge(1)?;
+                Ok(RawBool::Ast(BoolAst::Lit {
+                    positive: true,
+                    is_next: false,
+                    atom_idx: decl.atom_slots[0],
+                }))
+            });
         }
         let (is_next, name) = if let Some(bare) = tok.strip_prefix("next.") {
             if self.find_bound(bare).is_some() {
@@ -2327,7 +3259,8 @@ impl<'a> ExprParser<'a> {
             if neg_val {
                 val_tok = format!("-{val_tok}");
             }
-            let orig = format!("{tok}{op}{val_tok}");
+            let disp_rhs = self.display_tok(&val_tok);
+            let orig = format!("{tok}{op}{disp_rhs}");
             if !neg_val {
                 let rhs_bare = val_tok.strip_prefix("next.").unwrap_or(&val_tok);
                 if self.find_bound(rhs_bare).is_some() {
@@ -2335,12 +3268,12 @@ impl<'a> ExprParser<'a> {
                 }
             }
             if let Some(lmap) = self.maps.get(&name) {
-                if neg_val {
+                if neg_val || self.is_sym_tok(&val_tok) {
                     return Err(spec_err(
                         format!(
                             "Cannot compare map {} with {} in {}: whole-map comparison requires another map with matching keys and values",
                             py_repr(&name),
-                            py_repr(&val_tok),
+                            py_repr(&disp_rhs),
                             py_repr(&orig)
                         ),
                         Some(self.loc),
@@ -2372,244 +3305,24 @@ impl<'a> ExprParser<'a> {
                     format!(
                         "Cannot compare map {} with {} in {}: whole-map comparison requires another map with matching keys and values",
                         py_repr(&name),
-                        py_repr(&val_tok),
+                        py_repr(&disp_rhs),
                         py_repr(&orig)
                     ),
                     Some(self.loc),
                 ));
             }
-            let Some(&di) = self.decl_by_name.get(&name) else {
-                return Err(spec_err(
-                    format!("Undeclared variable '{name}' in '{orig}'"),
-                    Some(self.loc),
-                ));
-            };
-            let decl = &self.decls[di];
-            if decl.kind == DeclKind::Bool {
-                if neg_val {
-                    return Err(spec_err(
-                        format!(
-                            "Unknown value or unsupported comparison in {}: {} is not a boolean `var`",
-                            py_repr(&orig),
-                            py_repr(&val_tok)
-                        ),
-                        Some(self.loc),
-                    ));
-                }
-                let (rhs_is_next, rhs_name) = self.split_var_tok(&val_tok)?;
-                if is_reserved(&rhs_name) {
-                    return Err(spec_err(
-                        format!("Reserved word {} cannot be used as a variable in {}", py_repr(&rhs_name), py_repr(&orig)),
-                        Some(self.loc),
-                    ));
-                }
-                if !self.is_ident(&rhs_name) {
-                    return Err(spec_err(
-                        format!(
-                            "Unknown value or unsupported comparison in {}: {} is not a boolean `var`",
-                            py_repr(&orig),
-                            py_repr(&val_tok)
-                        ),
-                        Some(self.loc),
-                    ));
-                }
-                let Some(&rdi) = self.decl_by_name.get(&rhs_name) else {
-                    self.reject_bare_map(&rhs_name, &orig)?;
-                    return Err(spec_err(
-                        format!("Undeclared variable '{rhs_name}' in '{orig}'"),
-                        Some(self.loc),
-                    ));
-                };
-                let rdecl = &self.decls[rdi];
-                if rdecl.kind != DeclKind::Bool {
-                    return Err(spec_err(
-                        format!(
-                            "Cannot compare boolean `var` {} with {} {} in {}",
-                            py_repr(&name),
-                            kind_str(rdecl.kind),
-                            py_repr(&rhs_name),
-                            py_repr(&orig)
-                        ),
-                        Some(self.loc),
-                    ));
-                }
-                if is_next {
-                    self.next_vars.insert(name.clone());
-                }
-                if rhs_is_next {
-                    self.next_vars.insert(rhs_name.clone());
-                }
-                // Two literals, their equivalence, and its negation for `!=`.
-                self.charge(3 + u64::from(op == "!="))?;
-                let l_lit = RawBool::Ast(BoolAst::Lit {
-                    positive: true,
-                    is_next,
-                    atom_idx: decl.atom_slots[0],
-                });
-                let r_lit = RawBool::Ast(BoolAst::Lit {
-                    positive: true,
-                    is_next: rhs_is_next,
-                    atom_idx: rdecl.atom_slots[0],
-                });
-                let iff = RawBool::Iff {
-                    lhs: Box::new(l_lit),
-                    rhs: Box::new(r_lit),
-                    negated: false,
-                };
-                return Ok(if op == "==" { iff } else { RawBool::Not(Box::new(iff)) });
-            }
-
-            // decl.kind == Enum
-            let in_vals = decl
-                .values
-                .iter()
-                .position(|v| matches!(v, Val::Enum(s) if s == &val_tok));
-            if !neg_val && (val_tok.starts_with("next.") || in_vals.is_none()) {
-                let (rhs_is_next, rhs_name) = self.split_var_tok(&val_tok)?;
-                if is_reserved(&rhs_name) {
-                    return Err(spec_err(
-                        format!("Reserved word {} cannot be used as a variable in {}", py_repr(&rhs_name), py_repr(&orig)),
-                        Some(self.loc),
-                    ));
-                }
-                if self.is_ident(&rhs_name) && (rhs_is_next || self.decl_by_name.contains_key(&rhs_name)) {
-                    let Some(&rdi) = self.decl_by_name.get(&rhs_name) else {
-                        return Err(spec_err(
-                            format!("Undeclared variable '{rhs_name}' in '{orig}'"),
-                            Some(self.loc),
-                        ));
-                    };
-                    let rdecl = &self.decls[rdi];
-                    if rdecl.kind != DeclKind::Enum {
-                        return Err(spec_err(
-                            format!(
-                                "Cannot compare enum {} with {} {} in {}",
-                                py_repr(&name),
-                                kind_str(rdecl.kind),
-                                py_repr(&rhs_name),
-                                py_repr(&orig)
-                            ),
-                            Some(self.loc),
-                        ));
-                    }
-                    if decl.values != rdecl.values {
-                        let join = |d: &Decl| {
-                            d.values
-                                .iter()
-                                .map(|v| match v {
-                                    Val::Enum(s) => s.clone(),
-                                    other => format!("{other:?}"),
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" | ")
-                        };
-                        return Err(spec_err(
-                            format!(
-                                "Cannot compare enum {} ({}) with enum {} ({}): enum value sets do not match in {}",
-                                py_repr(&name),
-                                join(decl),
-                                py_repr(&rhs_name),
-                                join(rdecl),
-                                py_repr(&orig)
-                            ),
-                            Some(self.loc),
-                        ));
-                    }
-                    if is_next {
-                        self.next_vars.insert(name.clone());
-                    }
-                    if rhs_is_next {
-                        self.next_vars.insert(rhs_name.clone());
-                    }
-                    // A conjunction of two literals per value, their disjunction (two or more values), and its
-                    // negation for `!=`.
-                    let k = decl.atom_slots.len() as u64;
-                    self.charge(3 * k + u64::from(k > 1) + u64::from(op == "!="))?;
-                    let pairs: Vec<RawBool> = decl
-                        .atom_slots
-                        .iter()
-                        .zip(rdecl.atom_slots.iter())
-                        .map(|(&s1, &s2)| {
-                            RawBool::And(vec![
-                                RawBool::Ast(BoolAst::Lit {
-                                    positive: true,
-                                    is_next,
-                                    atom_idx: s1,
-                                }),
-                                RawBool::Ast(BoolAst::Lit {
-                                    positive: true,
-                                    is_next: rhs_is_next,
-                                    atom_idx: s2,
-                                }),
-                            ])
-                        })
-                        .collect();
-                    let eq_ast = if pairs.len() == 1 {
-                        pairs.into_iter().next().unwrap()
-                    } else {
-                        RawBool::Or(pairs)
-                    };
-                    return Ok(if op == "==" { eq_ast } else { RawBool::Not(Box::new(eq_ast)) });
+            if !neg_val {
+                if let Some(rsym) = self.get_sym_ref(&val_tok).cloned() {
+                    let mut sym_vars = Vec::new();
+                    self.collect_sym_vars_from_ref(&rsym, &mut sym_vars);
+                    return self.expand_symbolic_atom(&sym_vars, |p, env| {
+                        let rcell = p.resolve_sym_ref_cell(&rsym, env);
+                        p.lower_concrete_lit_cmp(is_next, &name, &op, false, &rcell, &orig)
+                    });
                 }
             }
-
-            if neg_val || !is_enum_val(&val_tok) {
-                return Err(spec_err(
-                    format!(
-                        "Unknown value or unsupported comparison in {}: {} is not a declared value of enum {}",
-                        py_repr(&orig),
-                        py_repr(&val_tok),
-                        py_repr(&name)
-                    ),
-                    Some(self.loc),
-                ));
-            }
-            let Some(vi) = in_vals else {
-                return Err(spec_err(
-                    format!(
-                        "Unknown value or unsupported comparison in {}: {} is not a declared value of enum {}",
-                        py_repr(&orig),
-                        py_repr(&val_tok),
-                        py_repr(&name)
-                    ),
-                    Some(self.loc),
-                ));
-            };
-            if self.maps.contains(&val_tok) {
-                return Err(spec_err(
-                    format!(
-                        "Ambiguous identifier {} in {}: matches both an enum value of {} and declared map {}",
-                        py_repr(&val_tok),
-                        py_repr(&orig),
-                        py_repr(&name),
-                        py_repr(&val_tok)
-                    ),
-                    Some(self.loc),
-                ));
-            }
-            if let Some(&vdi) = self.decl_by_name.get(&val_tok) {
-                if self.decls[vdi].kind == DeclKind::Enum {
-                    return Err(spec_err(
-                        format!(
-                            "Ambiguous identifier {} in {}: matches both an enum value of {} and declared enum variable {}",
-                            py_repr(&val_tok),
-                            py_repr(&orig),
-                            py_repr(&name),
-                            py_repr(&val_tok)
-                        ),
-                        Some(self.loc),
-                    ));
-                }
-            }
-            if is_next {
-                self.next_vars.insert(name.clone());
-            }
-            self.charge(1)?;
-            return Ok(RawBool::Ast(BoolAst::Lit {
-                positive: op == "==",
-                is_next,
-                atom_idx: decl.atom_slots[vi],
-            }));
+            let rhs_raw = if neg_val { disp_rhs } else { val_tok };
+            return self.lower_concrete_lit_cmp(is_next, &name, &op, neg_val, &rhs_raw, &orig);
         }
 
         let Some(&di) = self.decl_by_name.get(&name) else {
@@ -2725,7 +3438,7 @@ impl<'a> StateExpr<'a> {
             return Ok(None);
         }
         let scope = self.scope();
-        let mut cells = resolve_map_tokens(tokens, scope.decl_by_name, scope.maps, &[], &[], loc)?;
+        let mut cells = resolve_map_tokens(tokens, scope.decls, scope.decl_by_name, scope.maps, &[], &[], loc)?;
         Ok(cells.pop())
     }
     pub(crate) fn integer(&self, s: &str, line_no: usize) -> Result<IntAst, String> {
@@ -2771,6 +3484,7 @@ impl<'a> StateExpr<'a> {
             quant_work: 0,
             quant_seen: false,
             nodes: &self.nodes,
+            sym_refs: Vec::new(),
         };
         let expr = p.parse_int_expr()?;
         Ok((expr, p.peek().map(str::to_owned)))
@@ -2897,18 +3611,52 @@ struct Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
-    /// Tokens of `expr` with every `m[k]` / `m[k1,k2]` replaced by its cell, checked
-    /// against `MAX_EXPR_DEPTH` (`_ExprParser.__init__`): every `ExprParser` is built from these.
+    /// Tokens of `expr` with every `m[k]` / `m[k1,k2]` replaced by its cell (constant/bound keys
+    /// only), checked against `MAX_EXPR_DEPTH`.
     fn tokens(&self, expr: &str, loc: Loc<'_>) -> Result<Vec<String>, String> {
         let mut tokens = tokenize_expr(expr, loc)?;
         if tokens.iter().any(|t| t.ends_with(']')) {
-            tokens = resolve_map_tokens(tokens, self.decl_by_name, self.maps, &bound_of(self.bindings), &[], loc)?;
+            tokens = resolve_map_tokens(
+                tokens,
+                self.decls,
+                self.decl_by_name,
+                self.maps,
+                &bound_of(self.bindings),
+                &[],
+                loc,
+            )?;
         }
         let depth = expr_depth(&tokens);
         if depth > MAX_EXPR_DEPTH {
             return Err(spec_err(xiryu_decl_ir::depth::nesting_message(depth), Some(loc)));
         }
         Ok(tokens)
+    }
+
+    /// Tokens of `expr` with constant/bound cells resolved and symbolic reads `m[x]` collected into
+    /// `SymMapRef`s, checked against `MAX_EXPR_DEPTH`.
+    fn tokens_with_sym(&self, expr: &str, loc: Loc<'_>) -> Result<(Vec<String>, Vec<SymMapRef>), String> {
+        let mut tokens = tokenize_expr(expr, loc)?;
+        let mut sym_refs = Vec::new();
+        if tokens.iter().any(|t| t.ends_with(']')) {
+            let (resolved, refs) = resolve_map_tokens_with_sym(
+                tokens,
+                self.decls,
+                self.decl_by_name,
+                self.maps,
+                &bound_of(self.bindings),
+                &[],
+                true,
+                loc,
+            )?;
+            tokens = resolved;
+            sym_refs = refs;
+        }
+        let depth = expr_depth(&tokens);
+        if depth > MAX_EXPR_DEPTH {
+            return Err(spec_err(xiryu_decl_ir::depth::nesting_message(depth), Some(loc)));
+        }
+        Ok((tokens, sym_refs))
     }
 }
 
@@ -2928,7 +3676,7 @@ fn parse_raw_with_next(
     loc: Loc<'_>,
     allow_havoc: bool,
 ) -> Result<(RawBool, HashSet<String>), String> {
-    let tokens = scope.tokens(expr, loc)?;
+    let (tokens, sym_refs) = scope.tokens_with_sym(expr, loc)?;
     let mut parser = ExprParser {
         tokens,
         pos: 0,
@@ -2952,6 +3700,7 @@ fn parse_raw_with_next(
         quant_work: 0,
         quant_seen: false,
         nodes: scope.nodes,
+        sym_refs,
     };
     let raw = parser.parse()?;
     Ok((raw, parser.next_vars))
@@ -6310,5 +7059,57 @@ mod tests {
         assert_eq!(max_sp.decls[0].values, vec![Val::Int(i64::MAX)]);
         let min_sp = parse_xry_spec(&bmc("int c -9223372036854775808..-9223372036854775808\nforbid false\n")).unwrap();
         assert_eq!(min_sp.decls[0].values, vec![Val::Int(i64::MIN)]);
+    }
+
+    #[test]
+    fn symbolic_read_lowering_framing_and_budgets() {
+        // 1. Exact framing: `next.out == m[x]` frames every cell of `m` and `x`, freeing only `out`.
+        let text = bmc(
+            "enum x = a | b | c\n\
+             map m : a | b | c -> 0..2\n\
+             int out 0..2\n\
+             action rd: true => next.out == m[x]\n\
+             forbid out == 2\n",
+        );
+        let mut meta = Vec::new();
+        LAST_ESTIMATE.with(|l| l.set(None));
+        let spec = parse_with_metadata(&lines(&text), MAX_CLAUSES_PER_TRANSITION, Some(&mut meta)).unwrap();
+        assert_eq!(meta.len(), 1);
+        assert!(meta[0].frame.contains(&"x".to_string()));
+        for cell in &spec.maps[0].cells {
+            assert!(meta[0].frame.contains(cell), "cell {cell} must stay framed");
+        }
+        assert!(!meta[0].frame.contains(&"out".to_string()));
+        let est = LAST_ESTIMATE.with(|l| l.get()).expect("estimate recorded");
+        assert!(est[BUDGET_B] > 0, "symbolic effect must be counted in B");
+        assert!(
+            crate::cnf::transition_clauses(&spec) <= est.iter().sum::<u64>(),
+            "estimate {:?} must upper-bound actual clauses {}",
+            est,
+            crate::cnf::transition_clauses(&spec)
+        );
+
+        // 2. Cartesian product cap (> 4096) stops immediately before building disjunctions.
+        let dos = bmc(
+            "int x 0..16\nint y 0..16\nint z 0..16\nmap m : 0..16 -> 0..1\nforbid m[x] + m[y] + m[z] == 0\n",
+        );
+        let e = err(&dos);
+        assert!(e.contains("more than 4096 index combinations"), "{e}");
+
+        // 3. Rejections: symbolic write, unchanged(m[x]), havoc(m[x]), primed/arith index, bool/mismatch/oob.
+        for bad in [
+            "int x 0..1\nmap m : 0..1 -> bool\naction w: true => next.m[x]\nforbid false\n",
+            "int x 0..1\nmap m : 0..1 -> bool\naction w: true => unchanged(m[x])\nforbid false\n",
+            "int x 0..1\nmap m : 0..1 -> bool\naction w: true => havoc(m[x])\nforbid false\n",
+            "int x 0..1\nmap m : 0..1 -> bool\naction w: true => m[next.x]\nforbid false\n",
+            "int x 0..1\nmap m : 0..1 -> bool\nforbid m[x + 1]\n",
+            "int x 0..1\nmap m : 0..1 -> bool\nforbid m[-x]\n",
+            "var b\nmap m : 0..1 -> bool\nforbid m[b]\n",
+            "enum e = b | a\nmap m : a | b -> bool\nforbid m[e]\n",
+            "int x 0..2\nmap m : 0..1 -> bool\nforbid m[x]\n",
+        ] {
+            let em = err(&bmc(bad));
+            assert!(!em.contains("@s"), "internal placeholder leaked in {em}");
+        }
     }
 }

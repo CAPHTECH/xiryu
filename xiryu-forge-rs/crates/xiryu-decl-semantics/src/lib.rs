@@ -7,8 +7,8 @@ use std::fmt::Write as _;
 use xiryu_decl_ir::expr::cmp_int_domain;
 use xiryu_decl_ir::schema::MAX_INT_CMP_PRODUCT;
 use xiryu_decl_ir::{
-    BoolExpr, DeclError, DeclarativeSpec, FairImpItem, FairItem, IntExpr, VarDecl, VarKind,
-    VarValues,
+    BoolExpr, DeclError, DeclarativeSpec, EnumOperand, FairImpItem, FairItem, IntExpr,
+    SymIndexAxis, SymIndexVal, SymLookup, VarDecl, VarKind, VarValues, MAX_SYM_INDEX_PRODUCT,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +114,9 @@ fn collect_int_vars_domain(e: &IntExpr, out: &mut Vec<(bool, String)>) {
                 out.push(key);
             }
         }
+        IntExpr::SymLookup(_) => {
+            unreachable!("IntExpr::SymLookup must be lowered before collect_int_vars_domain")
+        }
         IntExpr::Neg(sub) => collect_int_vars_domain(sub, out),
         IntExpr::Bin { lhs, rhs, .. } => {
             collect_int_vars_domain(lhs, out);
@@ -126,6 +129,9 @@ fn eval_int_domain(e: &IntExpr, env: &HashMap<(bool, String), i64>) -> Result<i1
     match e {
         IntExpr::Const(v) => Ok(i128::from(*v)),
         IntExpr::Var { name, is_next } => Ok(i128::from(env[&(*is_next, name.clone())])),
+        IntExpr::SymLookup(_) => {
+            unreachable!("IntExpr::SymLookup must be lowered before eval_int_domain")
+        }
         IntExpr::Neg(sub) => eval_int_domain(sub, env)?
             .checked_neg()
             .ok_or_else(|| DeclError::spec("integer arithmetic overflow")),
@@ -141,6 +147,141 @@ fn eval_int_domain(e: &IntExpr, env: &HashMap<(bool, String), i64>) -> Result<i1
             res.ok_or_else(|| DeclError::spec("integer arithmetic overflow"))
         }
     }
+}
+
+fn collect_int_sym_axes_b<'a>(e: &'a IntExpr, out: &mut Vec<&'a SymIndexAxis>) {
+    match e {
+        IntExpr::Const(_) | IntExpr::Var { .. } => {}
+        IntExpr::SymLookup(lk) => {
+            for ax in &lk.axes {
+                if !out.iter().any(|existing| existing.var == ax.var) {
+                    out.push(ax);
+                }
+            }
+        }
+        IntExpr::Neg(sub) => collect_int_sym_axes_b(sub, out),
+        IntExpr::Bin { lhs, rhs, .. } => {
+            collect_int_sym_axes_b(lhs, out);
+            collect_int_sym_axes_b(rhs, out);
+        }
+    }
+}
+
+fn lookup_cell_b<'a>(
+    lk: &'a SymLookup,
+    all_axes: &[&SymIndexAxis],
+    tuple_idx: &[usize],
+) -> &'a str {
+    let mut flat = 0usize;
+    for ax in &lk.axes {
+        let pos = all_axes
+            .iter()
+            .position(|a| a.var == ax.var)
+            .expect("lookup axis must appear in combined axes");
+        flat = flat * ax.values.len() + tuple_idx[pos];
+    }
+    &lk.cells[flat]
+}
+
+fn subst_int_sym_b(
+    e: &IntExpr,
+    all_axes: &[&SymIndexAxis],
+    tuple_idx: &[usize],
+) -> IntExpr {
+    match e {
+        IntExpr::Const(v) => IntExpr::Const(*v),
+        IntExpr::Var { name, is_next } => IntExpr::Var {
+            name: name.clone(),
+            is_next: *is_next,
+        },
+        IntExpr::SymLookup(lk) => IntExpr::Var {
+            name: lookup_cell_b(lk, all_axes, tuple_idx).to_string(),
+            is_next: false,
+        },
+        IntExpr::Neg(sub) => IntExpr::Neg(Box::new(subst_int_sym_b(sub, all_axes, tuple_idx))),
+        IntExpr::Bin { op, lhs, rhs } => IntExpr::Bin {
+            op: *op,
+            lhs: Box::new(subst_int_sym_b(lhs, all_axes, tuple_idx)),
+            rhs: Box::new(subst_int_sym_b(rhs, all_axes, tuple_idx)),
+        },
+    }
+}
+
+/// Path B independent conjunctive implication case-split over `axes`:
+/// `⋀_k ((⋀_i idx_i == val_{k,i}) -> body_k) ≡ ⋀_k (⋁_i ¬(idx_i == val_{k,i}) ∨ body_k)`.
+fn lower_sym_implications_b(
+    axes: &[&SymIndexAxis],
+    spec: &DeclarativeSpec,
+    mut body_fn: impl FnMut(&[usize]) -> Result<SemExpr, DeclError>,
+) -> Result<SemExpr, DeclError> {
+    let mut total: usize = 1;
+    for ax in axes {
+        match total.checked_mul(ax.values.len()) {
+            Some(n) if n <= MAX_SYM_INDEX_PRODUCT => total = n,
+            _ => {
+                return Err(DeclError::limit(format!(
+                    "symbolic index Cartesian product exceeds limit ({MAX_SYM_INDEX_PRODUCT})"
+                )));
+            }
+        }
+    }
+    let mut conjuncts = Vec::with_capacity(total);
+    let mut tuple_idx = vec![0usize; axes.len()];
+    for _ in 0..total {
+        let mut disj = Vec::with_capacity(axes.len() + 1);
+        for (ax, &vi) in axes.iter().zip(tuple_idx.iter()) {
+            let xname = spec.decl(&ax.var).xry_name.clone();
+            let val = match &ax.values[vi] {
+                SymIndexVal::Enum(ev) => SemVal::Str(format!("ev_{ev}")),
+                SymIndexVal::Int(iv) => SemVal::Int(*iv),
+            };
+            disj.push(sem_not(SemExpr::Cur(xname, val)));
+        }
+        disj.push(body_fn(&tuple_idx)?);
+        conjuncts.push(sem_or(disj));
+        for p in (0..axes.len()).rev() {
+            tuple_idx[p] += 1;
+            if tuple_idx[p] < axes[p].values.len() {
+                break;
+            }
+            tuple_idx[p] = 0;
+        }
+    }
+    Ok(sem_and(conjuncts))
+}
+
+fn lower_enum_eq_enum_b(
+    var1: &str,
+    is_next1: bool,
+    var2: &str,
+    is_next2: bool,
+    positive: bool,
+    spec: &DeclarativeSpec,
+) -> SemExpr {
+    let d1 = spec.decl(var1);
+    let d2 = spec.decl(var2);
+    let VarValues::Strings(ref xvals) = d1.xry_values else {
+        unreachable!()
+    };
+    let disj = sem_or(
+        xvals
+            .iter()
+            .map(|xv| {
+                let a1 = if is_next1 {
+                    SemExpr::Next(d1.xry_name.clone(), SemVal::Str(xv.clone()))
+                } else {
+                    SemExpr::Cur(d1.xry_name.clone(), SemVal::Str(xv.clone()))
+                };
+                let a2 = if is_next2 {
+                    SemExpr::Next(d2.xry_name.clone(), SemVal::Str(xv.clone()))
+                } else {
+                    SemExpr::Cur(d2.xry_name.clone(), SemVal::Str(xv.clone()))
+                };
+                sem_and(vec![a1, a2])
+            })
+            .collect(),
+    );
+    if positive { disj } else { sem_not(disj) }
 }
 
 fn lower_int_cmp_to_b(
@@ -326,6 +467,16 @@ pub fn expr_to_b(e: &BoolExpr, spec: &DeclarativeSpec) -> Result<SemExpr, DeclEr
                 SemExpr::Cur(xname, val)
             }
         }
+        BoolExpr::SymBoolRef { lookup } => {
+            let axes: Vec<&SymIndexAxis> = lookup.axes.iter().collect();
+            lower_sym_implications_b(&axes, spec, |tidx| {
+                let dn = lookup_cell_b(lookup, &axes, tidx);
+                Ok(SemExpr::Cur(
+                    spec.decl(dn).xry_name.clone(),
+                    SemVal::Bool(true),
+                ))
+            })?
+        }
         BoolExpr::EnumEq {
             var,
             value,
@@ -341,37 +492,48 @@ pub fn expr_to_b(e: &BoolExpr, spec: &DeclarativeSpec) -> Result<SemExpr, DeclEr
             };
             if *positive { atom } else { sem_not(atom) }
         }
+        BoolExpr::SymEnumEq {
+            lookup,
+            value,
+            positive,
+        } => {
+            let axes: Vec<&SymIndexAxis> = lookup.axes.iter().collect();
+            let target = SemVal::Str(format!("ev_{value}"));
+            lower_sym_implications_b(&axes, spec, |tidx| {
+                let dn = lookup_cell_b(lookup, &axes, tidx);
+                let atom = SemExpr::Cur(spec.decl(dn).xry_name.clone(), target.clone());
+                Ok(if *positive { atom } else { sem_not(atom) })
+            })?
+        }
         BoolExpr::EnumEqEnum {
             var1,
             var2,
             positive,
             is_next1,
             is_next2,
-        } => {
-            let d1 = spec.decl(var1);
-            let d2 = spec.decl(var2);
-            let VarValues::Strings(ref xvals) = d1.xry_values else {
-                unreachable!()
-            };
-            let disj = sem_or(
-                xvals
-                    .iter()
-                    .map(|xv| {
-                        let a1 = if *is_next1 {
-                            SemExpr::Next(d1.xry_name.clone(), SemVal::Str(xv.clone()))
-                        } else {
-                            SemExpr::Cur(d1.xry_name.clone(), SemVal::Str(xv.clone()))
-                        };
-                        let a2 = if *is_next2 {
-                            SemExpr::Next(d2.xry_name.clone(), SemVal::Str(xv.clone()))
-                        } else {
-                            SemExpr::Cur(d2.xry_name.clone(), SemVal::Str(xv.clone()))
-                        };
-                        sem_and(vec![a1, a2])
-                    })
-                    .collect(),
-            );
-            if *positive { disj } else { sem_not(disj) }
+        } => lower_enum_eq_enum_b(var1, *is_next1, var2, *is_next2, *positive, spec),
+        BoolExpr::SymEnumEqOp { lhs, rhs, positive } => {
+            let mut axes: Vec<&SymIndexAxis> = Vec::new();
+            for op in [lhs, rhs] {
+                if let EnumOperand::Sym(lk) = op {
+                    for ax in &lk.axes {
+                        if !axes.iter().any(|existing| existing.var == ax.var) {
+                            axes.push(ax);
+                        }
+                    }
+                }
+            }
+            lower_sym_implications_b(&axes, spec, |tidx| {
+                let (v1, n1) = match lhs {
+                    EnumOperand::Var { name, is_next } => (name.as_str(), *is_next),
+                    EnumOperand::Sym(lk) => (lookup_cell_b(lk, &axes, tidx), false),
+                };
+                let (v2, n2) = match rhs {
+                    EnumOperand::Var { name, is_next } => (name.as_str(), *is_next),
+                    EnumOperand::Sym(lk) => (lookup_cell_b(lk, &axes, tidx), false),
+                };
+                Ok(lower_enum_eq_enum_b(v1, n1, v2, n2, *positive, spec))
+            })?
         }
         BoolExpr::RecEqUser {
             slot,
@@ -446,7 +608,20 @@ pub fn expr_to_b(e: &BoolExpr, spec: &DeclarativeSpec) -> Result<SemExpr, DeclEr
         BoolExpr::ActorEqSlot { .. } => {
             unreachable!("ActorEqSlot must be substituted before build_semantics")
         }
-        BoolExpr::IntCmp { op, lhs, rhs } => lower_int_cmp_to_b(op, lhs, rhs, spec)?,
+        BoolExpr::IntCmp { op, lhs, rhs } => {
+            let mut axes: Vec<&SymIndexAxis> = Vec::new();
+            collect_int_sym_axes_b(lhs, &mut axes);
+            collect_int_sym_axes_b(rhs, &mut axes);
+            if axes.is_empty() {
+                lower_int_cmp_to_b(op, lhs, rhs, spec)?
+            } else {
+                lower_sym_implications_b(&axes, spec, |tidx| {
+                    let l_sub = subst_int_sym_b(lhs, &axes, tidx);
+                    let r_sub = subst_int_sym_b(rhs, &axes, tidx);
+                    lower_int_cmp_to_b(op, &l_sub, &r_sub, spec)
+                })?
+            }
+        }
         BoolExpr::Unchanged(names) => {
             let parts = names
                 .iter()
@@ -878,6 +1053,51 @@ mod tests {
                 let tv_json = sem.to_tv_json();
                 assert!(py_json.starts_with('{') && tv_json.starts_with('{'));
             }
+        }
+    }
+
+    #[test]
+    fn symbolic_read_lowers_independently_as_implication_conjunction() {
+        let schema_toml = r#"
+[domain]
+name = "phase3_sem_test"
+extends = "cluster"
+default_mode = "induction"
+allowed_modes = ["bmc", "induction"]
+default_steps = 1
+
+[features]
+maps = true
+pools = true
+"#;
+        let tmp_path = std::env::temp_dir().join(format!("xiryu-phase3-sem-{}.toml", std::process::id()));
+        std::fs::write(&tmp_path, schema_toml).unwrap();
+        let schema = load_declarative_schema_from_source(tmp_path.to_str().unwrap(), None, None).unwrap();
+        let _ = std::fs::remove_file(&tmp_path);
+
+        let text = r#"
+mode induction
+steps 1
+enum x = alice | bob
+set members of (alice, bob) = {alice}
+forbid members.has(x)
+"#;
+        let decl_spec = parse_declarative_spec(&schema, text, &ParseOptions::default()).unwrap();
+        let sem = build_semantics(&decl_spec).unwrap();
+        // Path B builds `And([Or([Not(Cur(enm_x, ev_alice)), Cur(mp_0_k0, true)]), Or([Not(Cur(enm_x, ev_bob)), Cur(mp_0_k1, true)])])`
+        match &sem.bad {
+            SemExpr::And(branches) => {
+                assert_eq!(branches.len(), 2);
+                assert!(matches!(
+                    &branches[0],
+                    SemExpr::Or(items) if matches!(&items[0], SemExpr::Not(inner) if matches!(**inner, SemExpr::Cur(ref v, SemVal::Str(ref s)) if v == "enm_x" && s == "ev_alice"))
+                ));
+                assert!(matches!(
+                    &branches[1],
+                    SemExpr::Or(items) if matches!(&items[0], SemExpr::Not(inner) if matches!(**inner, SemExpr::Cur(ref v, SemVal::Str(ref s)) if v == "enm_x" && s == "ev_bob"))
+                ));
+            }
+            other => panic!("expected Path B conjunctive implications, got {other:?}"),
         }
     }
 }

@@ -3176,6 +3176,8 @@ pub fn parse_declarative_spec(
                     maps_by_name,
                     structs_by_name,
                     bvs,
+                    decls,
+                    decl_idx_by_domain,
                     Some(ln),
                     fn_opt,
                 )?);
@@ -3420,6 +3422,20 @@ pub fn parse_declarative_spec(
                         Some(ln),
                         fn_opt,
                     ));
+                }
+                if !cop_bvs.contains_key(toks[1]) {
+                    if let Some(&didx) = decl_idx_by_domain.get(toks[1]) {
+                        if !decls[didx].is_internal {
+                            return Err(spec_err(
+                                &format!(
+                                    "{who_label}: `{kw}` does not support symbolic index variable {:?} (symbolic writes are not supported)",
+                                    toks[1]
+                                ),
+                                Some(ln),
+                                fn_opt,
+                            ));
+                        }
+                    }
                 }
                 let key = resolve_key_token_str(toks[1], &cop_bvs, Some(ln), fn_opt)?;
                 let Some(kis) = m.key_indices(&[key.clone()]) else {
@@ -5117,5 +5133,75 @@ forbid a != b
         ] {
             assert!(parse_declarative_spec(&no_maps, bad, &ParseOptions::default()).is_err(), "expected failure for {bad:?}");
         }
+    }
+
+    #[test]
+    fn phase3_symbolic_reads_stay_explicit_in_ir_and_preserve_framing() {
+        let schema_toml = r#"
+[domain]
+name = "phase3_ir_test"
+extends = "cluster"
+default_mode = "induction"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+default_steps = 1
+
+[features]
+maps = true
+pools = true
+"#;
+        let tmp_path = std::env::temp_dir().join(format!("xiryu-phase3-ir-{}.toml", std::process::id()));
+        std::fs::write(&tmp_path, schema_toml).unwrap();
+        let schema = load_declarative_schema_from_source(tmp_path.to_str().unwrap(), None, None).unwrap();
+        let _ = std::fs::remove_file(&tmp_path);
+
+        let spec_text = r#"
+mode induction
+steps 1
+type User = alice | bob
+enum x = alice | bob
+int out 0..3
+enum out_st = active | locked
+var out_b
+map u : User -> {
+    status: enum(active, locked) = active
+    failed: int 0..3 = 0
+}
+set members of (alice, bob) = {alice}
+action copy_all: true => (next.out == u[x].failed) and (next.out_st == u[x].status) and (next.out_b <-> members.has(x))
+forbid u[x].status == locked and u[x].failed > 0 and members[x]
+"#;
+        let spec = parse_declarative_spec(&schema, spec_text, &ParseOptions::default()).unwrap();
+
+        // Framing: `copy_all` modifies ONLY `out`, `out_st`, `out_b` — NEVER `x` or any cell of `u`/`members`!
+        let act = spec.actions.iter().find(|a| a.label == "copy_all").unwrap();
+        let mut expected_mods = vec!["enm_out_st".to_string(), "int_out".to_string(), "var_out_b".to_string()];
+        expected_mods.sort();
+        assert_eq!(act.modified, expected_mods);
+
+        // Explicit IR: symbolic reads MUST NOT be erased in xiryu-decl-ir!
+        let BoolExpr::And(ref eff_parts) = act.effect else {
+            panic!("expected And effect, got {:?}", act.effect);
+        };
+        assert!(matches!(
+            eff_parts[0],
+            BoolExpr::IntCmp { rhs: IntExpr::SymLookup(_), .. }
+        ));
+        assert!(matches!(
+            eff_parts[1],
+            BoolExpr::SymEnumEqOp { rhs: crate::ast::EnumOperand::Sym(_), .. }
+        ));
+        assert!(matches!(
+            eff_parts[2],
+            BoolExpr::Iff(_, ref r) if matches!(**r, BoolExpr::SymBoolRef { .. })
+        ));
+        let BoolExpr::And(ref f_parts) = spec.forbids[0] else {
+            panic!("expected And forbid, got {:?}", spec.forbids[0]);
+        };
+        assert!(matches!(f_parts[0], BoolExpr::SymEnumEq { .. }));
+        assert!(matches!(
+            f_parts[1],
+            BoolExpr::IntCmp { lhs: IntExpr::SymLookup(_), .. }
+        ));
+        assert!(matches!(f_parts[2], BoolExpr::SymBoolRef { .. }));
     }
 }

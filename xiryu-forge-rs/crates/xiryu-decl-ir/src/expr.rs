@@ -5,19 +5,21 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::ast::{
-    BagDef, BoolExpr, BoundSource, BoundVar, DeclError, DeclErrorKind, ExprMacro, IntExpr, MapDef,
-    MapKey, MapValueKind, PoolDef, PropertyParam, QueueDef, SourceLine, StructDef, VarDecl,
-    VarKind, VarValues,
+    BagDef, BoolExpr, BoundSource, BoundVar, DeclError, DeclErrorKind, EnumOperand, ExprMacro,
+    IntExpr, MapDef, MapKey, MapValueKind, PoolDef, PropertyParam, QueueDef, SourceLine,
+    StructDef, SymIndexAxis, SymIndexVal, SymLookup, VarDecl, VarKind, VarValues,
+    MAX_SYM_INDEX_PRODUCT,
 };
 use crate::schema::{
     alpha_rename_template, is_bound_var_ref_token, is_ident, spec_err, tokenize_expr, Tok, TokKind,
-    RESERVED_BASE,
+    MAX_INT_CMP_PRODUCT, RESERVED_BASE,
 };
 
 pub const COUNT_AT_LEAST_MAX_TERMS: usize = 50_000;
 const MAX_QUANT_DEPTH: usize = 16;
 const MAX_QUANT_PRODUCT: usize = 4096;
 const MAX_QUANT_EXPANSION: u64 = 65_536;
+const MAX_SYM_INT_CMP_EXPAND: usize = 65_536;
 
 fn parse_signed_i64(digits: &str, neg: bool) -> Option<i64> {
     if neg {
@@ -678,12 +680,29 @@ pub fn resolve_key_token_str(
 
 fn parse_bracket_keys_str(
     inner: &str,
+    what: &str,
     bound_vars: &HashMap<String, BoundVar>,
+    decls: &[VarDecl],
+    decl_idx_by_domain: &HashMap<String, usize>,
     ln: Option<usize>,
     file: Option<&str>,
 ) -> Result<Vec<MapKey>, DeclError> {
     let mut keys = Vec::new();
     for piece in inner.split(',') {
+        let s = piece.trim();
+        if !bound_vars.contains_key(s) {
+            if let Some(&didx) = decl_idx_by_domain.get(s) {
+                if !decls[didx].is_internal {
+                    return Err(spec_err(
+                        &format!(
+                            "`{what}`: symbolic write/target using variable {s:?} is not supported"
+                        ),
+                        ln,
+                        file,
+                    ));
+                }
+            }
+        }
         keys.push(resolve_key_token_str(piece, bound_vars, ln, file)?);
     }
     Ok(keys)
@@ -706,6 +725,7 @@ fn format_key_domain_preview(dom: &[MapKey]) -> String {
     dom.iter().map(MapKey::display).collect::<Vec<_>>().join(", ")
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_target_ref_name(
     tok: &str,
     what: &str,
@@ -713,6 +733,8 @@ pub fn resolve_target_ref_name(
     maps: &HashMap<String, MapDef>,
     structs: &HashMap<String, StructDef>,
     bound_vars: &HashMap<String, BoundVar>,
+    decls: &[VarDecl],
+    decl_idx_by_domain: &HashMap<String, usize>,
     ln: Option<usize>,
     file: Option<&str>,
 ) -> Result<String, DeclError> {
@@ -738,7 +760,15 @@ pub fn resolve_target_ref_name(
                     file,
                 ));
             };
-            let keys = parse_bracket_keys_str(inner, bound_vars, ln, file)?;
+            let keys = parse_bracket_keys_str(
+                inner,
+                what,
+                bound_vars,
+                decls,
+                decl_idx_by_domain,
+                ln,
+                file,
+            )?;
             if keys.len() != 1 {
                 return Err(spec_err(
                     &format!("`{what}`: pool {base:?} expects 1 index key, got {}", keys.len()),
@@ -767,7 +797,15 @@ pub fn resolve_target_ref_name(
             return Ok(pool.cell_domain_name(ki, fi));
         }
         if let Some(m) = maps.get(base) {
-            let keys = parse_bracket_keys_str(inner, bound_vars, ln, file)?;
+            let keys = parse_bracket_keys_str(
+                inner,
+                what,
+                bound_vars,
+                decls,
+                decl_idx_by_domain,
+                ln,
+                file,
+            )?;
             if keys.len() != m.arity() {
                 return Err(spec_err(
                     &format!(
@@ -996,6 +1034,8 @@ pub fn validate_macro_args(
                 env.maps,
                 env.structs,
                 bound_vars,
+                env.decls,
+                env.decl_idx_by_domain,
                 ln,
                 file,
             )?;
@@ -1110,7 +1150,15 @@ pub fn validate_macro_args(
                                 file,
                             ));
                         };
-                        let keys = parse_bracket_keys_str(inner, bound_vars, ln, file)?;
+                        let keys = parse_bracket_keys_str(
+                            inner,
+                            mname,
+                            bound_vars,
+                            env.decls,
+                            env.decl_idx_by_domain,
+                            ln,
+                            file,
+                        )?;
                         if keys.len() != 1 || pool.key_index(&keys[0]).is_none() {
                             return Err(ExprErr::spec(
                                 format!(
@@ -1460,11 +1508,105 @@ pub fn parse_state_integer(raw: &str, env: &ParseExprEnv<'_>) -> Result<IntExpr,
     if p.pos != p.toks.len() {
         return Err(p.err(format!("unexpected trailing token in integer expression {raw:?}")));
     }
+    if int_expr_has_sym_lookup(&value) {
+        return Err(p.err("symbolic indexing is not supported in standalone integer expressions"));
+    }
     Ok(value)
+}
+
+fn int_expr_has_sym_lookup(e: &IntExpr) -> bool {
+    match e {
+        IntExpr::Const(_) | IntExpr::Var { .. } => false,
+        IntExpr::SymLookup(_) => true,
+        IntExpr::Neg(sub) => int_expr_has_sym_lookup(sub),
+        IntExpr::Bin { lhs, rhs, .. } => {
+            int_expr_has_sym_lookup(lhs) || int_expr_has_sym_lookup(rhs)
+        }
+    }
+}
+
+fn collect_int_sym_axes(e: &IntExpr, axes: &mut Vec<SymIndexAxis>) {
+    match e {
+        IntExpr::Const(_) | IntExpr::Var { .. } => {}
+        IntExpr::SymLookup(lk) => {
+            for ax in &lk.axes {
+                if !axes.iter().any(|existing| existing.var == ax.var) {
+                    axes.push(ax.clone());
+                }
+            }
+        }
+        IntExpr::Neg(sub) => collect_int_sym_axes(sub, axes),
+        IntExpr::Bin { lhs, rhs, .. } => {
+            collect_int_sym_axes(lhs, axes);
+            collect_int_sym_axes(rhs, axes);
+        }
+    }
+}
+
+fn collect_int_branch_vars(
+    e: &IntExpr,
+    env: &ParseExprEnv<'_>,
+    seen_vars: &mut Vec<(bool, String)>,
+    sym_cell_widths: &mut Vec<usize>,
+    has_arith: &mut bool,
+) {
+    match e {
+        IntExpr::Const(_) => {}
+        IntExpr::Var { name, is_next } => {
+            let key = (*is_next, name.clone());
+            if !seen_vars.contains(&key) {
+                seen_vars.push(key);
+            }
+        }
+        IntExpr::SymLookup(lk) => {
+            let didx = env.decl_idx_by_domain[&lk.cells[0]];
+            if let VarValues::Ints(ref vals) = env.decls[didx].values {
+                sym_cell_widths.push(vals.len());
+            }
+        }
+        IntExpr::Neg(sub) => {
+            *has_arith = true;
+            collect_int_branch_vars(sub, env, seen_vars, sym_cell_widths, has_arith);
+        }
+        IntExpr::Bin { lhs, rhs, .. } => {
+            *has_arith = true;
+            collect_int_branch_vars(lhs, env, seen_vars, sym_cell_widths, has_arith);
+            collect_int_branch_vars(rhs, env, seen_vars, sym_cell_widths, has_arith);
+        }
+    }
+}
+
+fn checked_axes_product(axes: &[SymIndexAxis], ctx: &str) -> Result<usize, ExprErr> {
+    let mut prod: usize = 1;
+    for ax in axes {
+        match prod.checked_mul(ax.values.len()) {
+            Some(n) if n <= MAX_SYM_INDEX_PRODUCT => prod = n,
+            _ => {
+                return Err(DeclError::limit(format!(
+                    "symbolic index Cartesian product exceeds limit ({MAX_SYM_INDEX_PRODUCT}) in {ctx}"
+                ))
+                .into());
+            }
+        }
+    }
+    Ok(prod)
+}
+
+enum RawKeyArg {
+    Const(MapKey),
+    Ident(String),
+}
+
+enum ResolvedKeyArg {
+    Const(MapKey),
+    Sym { var_name: String, decl_idx: usize },
 }
 
 enum TargetRef {
     Decl(usize),
+    SymBool(SymLookup),
+    SymEnum(SymLookup, Vec<String>),
+    SymInt(SymLookup),
     QueueEmpty(String),
     QueueFull(String),
     QueueHead(String),
@@ -1732,27 +1874,35 @@ impl<'a, 'b> ParserState<'a, 'b> {
             if self.peek(0).map_or(true, |t| t.kind != TokKind::LBrack) {
                 return Err(self.err(format!("pool {base:?} requires `[<index>].<field>`")));
             }
-            let keys = self.parse_bracket_key_list(&format!("pool {base:?}"))?;
-            if keys.len() != 1 {
-                return Err(self.err(format!("pool {base:?} expects 1 index key, got {}", keys.len())));
-            }
-            let key = &keys[0];
-            let Some(ki) = pool.key_index(key) else {
+            let ctx = format!("pool {base:?}");
+            let raw_keys = self.parse_raw_bracket_key_list(&ctx)?;
+            if raw_keys.len() != 1 {
                 return Err(self.err(format!(
-                    "pool {base:?} index {} out of bounds {}",
-                    key.display(),
-                    format_key_domain_preview(&pool.keys)
+                    "pool {base:?} expects 1 index key, got {}",
+                    raw_keys.len()
                 )));
+            }
+            let resolved = self.resolve_key_args(
+                &raw_keys,
+                std::slice::from_ref(&pool.keys),
+                &ctx,
+                is_next,
+                true,
+            )?;
+            let is_sym = resolved.iter().any(|r| matches!(r, ResolvedKeyArg::Sym { .. }));
+            let key_disp = match &resolved[0] {
+                ResolvedKeyArg::Const(k) => k.display(),
+                ResolvedKeyArg::Sym { var_name, .. } => var_name.clone(),
             };
             if self.peek(0).map_or(true, |t| t.kind != TokKind::Dot) {
-                return Err(self.err(format!("expected `.<field>` after `{base}[{}]`", key.display())));
+                return Err(self.err(format!("expected `.<field>` after `{base}[{key_disp}]`")));
             }
             self.pop();
             let Some(ft) = self.peek(0).cloned() else {
-                return Err(self.err(format!("expected field name after `{base}[{}].`", key.display())));
+                return Err(self.err(format!("expected field name after `{base}[{key_disp}].`")));
             };
             if ft.kind != TokKind::Ident {
-                return Err(self.err(format!("expected field name after `{base}[{}].`", key.display())));
+                return Err(self.err(format!("expected field name after `{base}[{key_disp}].`")));
             }
             self.pop();
             let Some((fi, _)) = pool.field_index(&ft.text) else {
@@ -1762,32 +1912,55 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     did_you_mean(&ft.text, pool.fields.iter().map(|f| f.name.as_str()))
                 )));
             };
-            let dn = pool.cell_domain_name(ki, fi);
-            TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+            if !is_sym {
+                let ResolvedKeyArg::Const(ref key) = resolved[0] else {
+                    unreachable!()
+                };
+                let Some(ki) = pool.key_index(key) else {
+                    return Err(self.err(format!(
+                        "pool {base:?} index {} out of bounds {}",
+                        key.display(),
+                        format_key_domain_preview(&pool.keys)
+                    )));
+                };
+                let dn = pool.cell_domain_name(ki, fi);
+                TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+            } else {
+                let display = format!("{base}[{key_disp}].{}", ft.text);
+                let lookup = self.build_sym_lookup(
+                    display,
+                    &resolved,
+                    std::slice::from_ref(&pool.keys),
+                    &ctx,
+                    |kis| pool.cell_domain_name(kis[0], fi),
+                )?;
+                self.target_ref_from_sym_lookup(lookup)
+            }
         } else if let Some(m) = self.env.maps.get(&base) {
             if self.peek(0).map_or(false, |t| t.kind == TokKind::LBrack) {
-                let keys = self.parse_bracket_key_list(&format!("map {base:?}"))?;
-                if keys.len() != m.arity() {
+                let ctx = format!("map {base:?}");
+                let raw_keys = self.parse_raw_bracket_key_list(&ctx)?;
+                if raw_keys.len() != m.arity() {
                     return Err(self.err(format!(
                         "map {base:?} expects {} key(s), got {}",
                         m.arity(),
-                        keys.len()
+                        raw_keys.len()
                     )));
                 }
-                let Some(kis) = m.key_indices(&keys) else {
-                    let kdisp: Vec<String> = keys.iter().map(MapKey::display).collect();
-                    return Err(self.err(format!(
-                        "key [{}] out of domain for map {base:?}",
-                        kdisp.join(", ")
-                    )));
-                };
-                match &m.value {
+                let resolved = self.resolve_key_args(
+                    &raw_keys,
+                    &m.key_domains,
+                    &ctx,
+                    is_next,
+                    true,
+                )?;
+                let is_sym = resolved.iter().any(|r| matches!(r, ResolvedKeyArg::Sym { .. }));
+                let field_opt: Option<(usize, String)> = match &m.value {
                     MapValueKind::Scalar(_, _) => {
                         if self.peek(0).map_or(false, |t| t.kind == TokKind::Dot) {
                             return Err(self.err(format!("scalar map {base:?} cell has no fields")));
                         }
-                        let dn = m.cell_domain_name(&kis, None);
-                        TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+                        None
                     }
                     MapValueKind::Record(fields) => {
                         if self.peek(0).map_or(true, |t| t.kind != TokKind::Dot) {
@@ -1810,9 +1983,47 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                 did_you_mean(&ft.text, fields.iter().map(|f| f.name.as_str()))
                             )));
                         };
-                        let dn = m.cell_domain_name(&kis, Some(fi));
-                        TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+                        Some((fi, ft.text))
                     }
+                };
+                if !is_sym {
+                    let keys: Vec<MapKey> = resolved
+                        .into_iter()
+                        .map(|r| match r {
+                            ResolvedKeyArg::Const(k) => k,
+                            ResolvedKeyArg::Sym { .. } => unreachable!(),
+                        })
+                        .collect();
+                    let Some(kis) = m.key_indices(&keys) else {
+                        let kdisp: Vec<String> = keys.iter().map(MapKey::display).collect();
+                        return Err(self.err(format!(
+                            "key [{}] out of domain for map {base:?}",
+                            kdisp.join(", ")
+                        )));
+                    };
+                    let dn = m.cell_domain_name(&kis, field_opt.as_ref().map(|(fi, _)| *fi));
+                    TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+                } else {
+                    let arg_disps: Vec<String> = resolved
+                        .iter()
+                        .map(|r| match r {
+                            ResolvedKeyArg::Const(k) => k.display(),
+                            ResolvedKeyArg::Sym { var_name, .. } => var_name.clone(),
+                        })
+                        .collect();
+                    let display = match &field_opt {
+                        Some((_, fname)) => format!("{base}[{}].{fname}", arg_disps.join(",")),
+                        None => format!("{base}[{}]", arg_disps.join(",")),
+                    };
+                    let fi_opt = field_opt.as_ref().map(|(fi, _)| *fi);
+                    let lookup = self.build_sym_lookup(
+                        display,
+                        &resolved,
+                        &m.key_domains,
+                        &ctx,
+                        |kis| m.cell_domain_name(kis, fi_opt),
+                    )?;
+                    self.target_ref_from_sym_lookup(lookup)
                 }
             } else if m.is_set && self.peek(0).map_or(false, |t| t.kind == TokKind::Dot) {
                 self.pop();
@@ -1833,20 +2044,43 @@ impl<'a, 'b> ParserState<'a, 'b> {
                             )));
                         }
                         self.pop();
-                        let key = self.parse_single_key(&format!("`{base}.has(...)`"))?;
+                        let ctx = format!("`{base}.has(...)`");
+                        let raw_key = self.parse_raw_key_arg(&ctx)?;
                         if self.peek(0).map_or(true, |t| t.kind != TokKind::RParen) {
                             return Err(self.err(format!("expected ')' closing `{base}.has(...)`")));
                         }
                         self.pop();
-                        let Some(kis) = m.key_indices(&[key.clone()]) else {
-                            return Err(self.err(format!(
-                                "unknown key {} for set {base:?} (domain: {})",
-                                key.display(),
-                                format_key_domain_preview(&m.key_domains[0])
-                            )));
-                        };
-                        let dn = m.cell_domain_name(&kis, None);
-                        TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+                        let resolved = self.resolve_key_args(
+                            &[raw_key],
+                            &m.key_domains,
+                            &ctx,
+                            is_next,
+                            true,
+                        )?;
+                        match &resolved[0] {
+                            ResolvedKeyArg::Const(key) => {
+                                let Some(kis) = m.key_indices(&[key.clone()]) else {
+                                    return Err(self.err(format!(
+                                        "unknown key {} for set {base:?} (domain: {})",
+                                        key.display(),
+                                        format_key_domain_preview(&m.key_domains[0])
+                                    )));
+                                };
+                                let dn = m.cell_domain_name(&kis, None);
+                                TargetRef::Decl(self.env.decl_idx_by_domain[&dn])
+                            }
+                            ResolvedKeyArg::Sym { var_name, .. } => {
+                                let display = format!("{base}.has({var_name})");
+                                let lookup = self.build_sym_lookup(
+                                    display,
+                                    &resolved,
+                                    &m.key_domains,
+                                    &ctx,
+                                    |kis| m.cell_domain_name(kis, None),
+                                )?;
+                                self.target_ref_from_sym_lookup(lookup)
+                            }
+                        }
                     }
                     other => {
                         return Err(self.err(format!(
@@ -2031,6 +2265,341 @@ impl<'a, 'b> ParserState<'a, 'b> {
         Ok(res)
     }
 
+    fn parse_raw_key_arg(&mut self, ctx: &str) -> Result<RawKeyArg, ExprErr> {
+        if self
+            .peek(0)
+            .map_or(false, |t| t.kind == TokKind::Ident && t.text == "next")
+            && self
+                .peek(1)
+                .map_or(false, |n| n.kind == TokKind::Dot || n.kind == TokKind::LParen)
+        {
+            return Err(self.err(format!(
+                "symbolic index cannot use `next.` / `next(...)` in {ctx}"
+            )));
+        }
+        let mut neg = false;
+        if self.peek(0).map_or(false, |t| t.kind == TokKind::Op && t.text == "-") {
+            neg = true;
+            self.pop();
+        }
+        let Some(tok) = self.peek(0).cloned() else {
+            return Err(self.err(format!("expected key in {ctx}, got '<eof>'")));
+        };
+        if tok.kind == TokKind::Int {
+            self.pop();
+            if self.peek(0).map_or(false, |n| n.kind == TokKind::Op) {
+                return Err(self.err(format!(
+                    "arithmetic index expression is not supported in {ctx}"
+                )));
+            }
+            let iv = parse_signed_i64(&tok.text, neg)
+                .ok_or_else(|| self.err(format!("integer overflow in {ctx}")))?;
+            return Ok(RawKeyArg::Const(MapKey::Int(iv)));
+        }
+        if neg {
+            return Err(self.err(format!(
+                "arithmetic/negated index expression is not supported in {ctx}"
+            )));
+        }
+        if tok.kind == TokKind::Ident {
+            self.pop();
+            if let Some(nxt) = self.peek(0) {
+                if nxt.kind == TokKind::Op {
+                    return Err(self.err(format!(
+                        "arithmetic index expression is not supported in {ctx}"
+                    )));
+                }
+                if nxt.kind == TokKind::LBrack {
+                    return Err(self.err(format!(
+                        "nested map indexing is not supported in {ctx}"
+                    )));
+                }
+                if nxt.kind == TokKind::Dot {
+                    return Err(self.err(format!(
+                        "dotted/field expression is not supported as index in {ctx}"
+                    )));
+                }
+                if nxt.kind == TokKind::LParen {
+                    return Err(self.err(format!(
+                        "call expression is not supported as index in {ctx}"
+                    )));
+                }
+            }
+            if let Some(bv) = self.bound_vars.get(&tok.text) {
+                return Ok(RawKeyArg::Const(bv.key.clone()));
+            }
+            return Ok(RawKeyArg::Ident(tok.text));
+        }
+        Err(self.err(format!(
+            "expected constant key, bound variable, or index variable in {ctx}, got {:?}",
+            tok.text
+        )))
+    }
+
+    fn parse_raw_bracket_key_list(&mut self, ctx: &str) -> Result<Vec<RawKeyArg>, ExprErr> {
+        if self.peek(0).map_or(true, |t| t.kind != TokKind::LBrack) {
+            return Err(self.err(format!("expected '[' in {ctx}")));
+        }
+        self.pop();
+        let mut keys = Vec::new();
+        loop {
+            keys.push(self.parse_raw_key_arg(ctx)?);
+            let Some(nxt) = self.peek(0).cloned() else {
+                return Err(self.err(format!("expected ']' in {ctx}")));
+            };
+            if nxt.kind == TokKind::Comma {
+                self.pop();
+            } else if nxt.kind == TokKind::RBrack {
+                self.pop();
+                break;
+            } else {
+                return Err(self.err(format!(
+                    "expected ',' or ']' in {ctx}, got {:?}",
+                    nxt.text
+                )));
+            }
+        }
+        Ok(keys)
+    }
+
+    fn resolve_key_args(
+        &self,
+        raw_args: &[RawKeyArg],
+        key_domains: &[Vec<MapKey>],
+        ctx: &str,
+        is_next_owner: bool,
+        allow_symbolic: bool,
+    ) -> Result<Vec<ResolvedKeyArg>, ExprErr> {
+        let mut out = Vec::with_capacity(raw_args.len());
+        for (raw, dom) in raw_args.iter().zip(key_domains.iter()) {
+            match raw {
+                RawKeyArg::Const(k) => out.push(ResolvedKeyArg::Const(k.clone())),
+                RawKeyArg::Ident(name) => {
+                    let in_dom_label = dom
+                        .iter()
+                        .any(|k| matches!(k, MapKey::Label(s) if s == name));
+                    let decl_opt = self
+                        .env
+                        .decl_idx_by_domain
+                        .get(name)
+                        .copied()
+                        .filter(|&i| !self.env.decls[i].is_internal);
+                    if in_dom_label && decl_opt.is_some() {
+                        return Err(self.err(format!(
+                            "ambiguous index {name:?} in {ctx}: matches both a declared variable and a key label"
+                        )));
+                    }
+                    if in_dom_label {
+                        out.push(ResolvedKeyArg::Const(MapKey::Label(name.clone())));
+                    } else if let Some(didx) = decl_opt {
+                        if !allow_symbolic {
+                            return Err(self.err(format!(
+                                "symbolic index variable {name:?} is not supported in {ctx}"
+                            )));
+                        }
+                        if !self.env.maps_enabled {
+                            return Err(self.err(format!(
+                                "symbolic indexing with variable {name:?} requires `features.maps = true` in {ctx}"
+                            )));
+                        }
+                        if is_next_owner {
+                            return Err(self.err(format!(
+                                "symbolic write using index variable {name:?} is not supported in {ctx} (only symbolic reads are supported)"
+                            )));
+                        }
+                        let decl = &self.env.decls[didx];
+                        let is_label_axis =
+                            dom.first().map_or(false, |k| matches!(k, MapKey::Label(_)));
+                        if is_label_axis {
+                            match decl.kind {
+                                VarKind::Enum => {
+                                    let VarValues::Strings(ref evals) = decl.values else {
+                                        unreachable!()
+                                    };
+                                    let exact = evals.len() == dom.len()
+                                        && evals.iter().zip(dom.iter()).all(
+                                            |(ev, mk)| matches!(mk, MapKey::Label(l) if l == ev),
+                                        );
+                                    if !exact {
+                                        return Err(self.err(format!(
+                                            "enum index variable {name:?} values ({}) do not match key domain ({}) of {ctx}",
+                                            evals.join(", "),
+                                            format_key_domain_preview(dom),
+                                        )));
+                                    }
+                                }
+                                VarKind::Flag | VarKind::Var => {
+                                    return Err(self.err(format!(
+                                        "boolean variable {name:?} cannot be used as a symbolic index in {ctx}"
+                                    )));
+                                }
+                                VarKind::Int | VarKind::Counter => {
+                                    return Err(self.err(format!(
+                                        "integer variable {name:?} cannot index label-keyed {ctx}"
+                                    )));
+                                }
+                                other => {
+                                    return Err(self.err(format!(
+                                        "variable {name:?} of kind `{}` cannot be used as a symbolic index in {ctx}",
+                                        other.as_str()
+                                    )));
+                                }
+                            }
+                        } else {
+                            match decl.kind {
+                                VarKind::Int | VarKind::Counter => {
+                                    let VarValues::Ints(ref ivals) = decl.values else {
+                                        unreachable!()
+                                    };
+                                    let all_in =
+                                        ivals.iter().all(|&v| dom.contains(&MapKey::Int(v)));
+                                    if !all_in {
+                                        return Err(self.err(format!(
+                                            "integer index variable {name:?} range {}..{} is out of range for key domain {} of {ctx}",
+                                            ivals[0],
+                                            ivals.last().unwrap(),
+                                            format_key_domain_preview(dom),
+                                        )));
+                                    }
+                                }
+                                VarKind::Flag | VarKind::Var => {
+                                    return Err(self.err(format!(
+                                        "boolean variable {name:?} cannot be used as a symbolic index in {ctx}"
+                                    )));
+                                }
+                                VarKind::Enum => {
+                                    return Err(self.err(format!(
+                                        "enum variable {name:?} cannot index integer-keyed {ctx}"
+                                    )));
+                                }
+                                other => {
+                                    return Err(self.err(format!(
+                                        "variable {name:?} of kind `{}` cannot be used as a symbolic index in {ctx}",
+                                        other.as_str()
+                                    )));
+                                }
+                            }
+                        }
+                        out.push(ResolvedKeyArg::Sym {
+                            var_name: decl.domain_name.clone(),
+                            decl_idx: didx,
+                        });
+                    } else {
+                        out.push(ResolvedKeyArg::Const(MapKey::Label(name.clone())));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn build_sym_lookup<F>(
+        &self,
+        display: String,
+        resolved: &[ResolvedKeyArg],
+        key_domains: &[Vec<MapKey>],
+        ctx: &str,
+        mut cell_name_fn: F,
+    ) -> Result<SymLookup, ExprErr>
+    where
+        F: FnMut(&[usize]) -> String,
+    {
+        // Validate any constant axes are within domain before building the table.
+        let mut const_kidx: Vec<Option<usize>> = Vec::with_capacity(resolved.len());
+        for (arg, dom) in resolved.iter().zip(key_domains.iter()) {
+            match arg {
+                ResolvedKeyArg::Const(k) => {
+                    let Some(ki) = dom.iter().position(|x| x == k) else {
+                        return Err(self.err(format!(
+                            "key {} out of domain ({}) for {ctx}",
+                            k.display(),
+                            format_key_domain_preview(dom)
+                        )));
+                    };
+                    const_kidx.push(Some(ki));
+                }
+                ResolvedKeyArg::Sym { .. } => const_kidx.push(None),
+            }
+        }
+
+        let mut axes: Vec<SymIndexAxis> = Vec::new();
+        let mut var_to_axis: HashMap<String, usize> = HashMap::new();
+        for arg in resolved {
+            if let ResolvedKeyArg::Sym { var_name, decl_idx } = arg {
+                if !var_to_axis.contains_key(var_name) {
+                    let decl = &self.env.decls[*decl_idx];
+                    let values: Vec<SymIndexVal> = match &decl.values {
+                        VarValues::Strings(vs) => {
+                            vs.iter().cloned().map(SymIndexVal::Enum).collect()
+                        }
+                        VarValues::Ints(vs) => vs.iter().copied().map(SymIndexVal::Int).collect(),
+                        VarValues::Empty => unreachable!("validated non-bool index var"),
+                    };
+                    var_to_axis.insert(var_name.clone(), axes.len());
+                    axes.push(SymIndexAxis {
+                        var: var_name.clone(),
+                        values,
+                    });
+                }
+            }
+        }
+
+        let total = checked_axes_product(&axes, ctx)?;
+        let mut cells = Vec::with_capacity(total);
+        let mut tuple_idx = vec![0usize; axes.len()];
+        for _ in 0..total {
+            let mut kis = Vec::with_capacity(resolved.len());
+            for (j, (arg, dom)) in resolved.iter().zip(key_domains.iter()).enumerate() {
+                match arg {
+                    ResolvedKeyArg::Const(_) => kis.push(const_kidx[j].unwrap()),
+                    ResolvedKeyArg::Sym { var_name, .. } => {
+                        let ax_i = var_to_axis[var_name];
+                        let val = &axes[ax_i].values[tuple_idx[ax_i]];
+                        let mk = match val {
+                            SymIndexVal::Enum(s) => MapKey::Label(s.clone()),
+                            SymIndexVal::Int(n) => MapKey::Int(*n),
+                        };
+                        let ki = dom
+                            .iter()
+                            .position(|x| x == &mk)
+                            .expect("validated index value must be in key domain");
+                        kis.push(ki);
+                    }
+                }
+            }
+            cells.push(cell_name_fn(&kis));
+            // Increment row-major counter
+            for p in (0..axes.len()).rev() {
+                tuple_idx[p] += 1;
+                if tuple_idx[p] < axes[p].values.len() {
+                    break;
+                }
+                tuple_idx[p] = 0;
+            }
+        }
+        Ok(SymLookup {
+            display,
+            axes,
+            cells,
+        })
+    }
+
+    fn target_ref_from_sym_lookup(&self, lookup: SymLookup) -> TargetRef {
+        let first_idx = self.env.decl_idx_by_domain[&lookup.cells[0]];
+        let decl = &self.env.decls[first_idx];
+        match decl.kind {
+            VarKind::Flag | VarKind::Var => TargetRef::SymBool(lookup),
+            VarKind::Enum => {
+                let VarValues::Strings(ref vs) = decl.values else {
+                    unreachable!()
+                };
+                TargetRef::SymEnum(lookup, vs.clone())
+            }
+            VarKind::Counter | VarKind::Int => TargetRef::SymInt(lookup),
+            _ => unreachable!("map/pool cell must be bool, enum, or int"),
+        }
+    }
+
     fn parse_single_key(&mut self, ctx: &str) -> Result<MapKey, ExprErr> {
         let mut neg = false;
         if self.peek(0).map_or(false, |t| t.kind == TokKind::Op && t.text == "-") {
@@ -2057,23 +2626,21 @@ impl<'a, 'b> ParserState<'a, 'b> {
     }
 
     fn parse_bracket_key_list(&mut self, ctx: &str) -> Result<Vec<MapKey>, ExprErr> {
-        if self.peek(0).map_or(true, |t| t.kind != TokKind::LBrack) {
-            return Err(self.err(format!("expected '[' in {ctx}")));
-        }
-        self.pop();
-        let mut keys = Vec::new();
-        loop {
-            keys.push(self.parse_single_key(ctx)?);
-            let Some(nxt) = self.peek(0).cloned() else {
-                return Err(self.err(format!("expected ']' in {ctx}")));
-            };
-            if nxt.kind == TokKind::Comma {
-                self.pop();
-            } else if nxt.kind == TokKind::RBrack {
-                self.pop();
-                break;
-            } else {
-                return Err(self.err(format!("expected ',' or ']' in {ctx}, got {:?}", nxt.text)));
+        let raw_keys = self.parse_raw_bracket_key_list(ctx)?;
+        let mut keys = Vec::with_capacity(raw_keys.len());
+        for raw in raw_keys {
+            match raw {
+                RawKeyArg::Const(k) => keys.push(k),
+                RawKeyArg::Ident(name) => {
+                    if let Some(&didx) = self.env.decl_idx_by_domain.get(&name) {
+                        if !self.env.decls[didx].is_internal {
+                            return Err(self.err(format!(
+                                "symbolic index variable {name:?} is not supported in {ctx}"
+                            )));
+                        }
+                    }
+                    keys.push(MapKey::Label(name));
+                }
             }
         }
         Ok(keys)
@@ -2292,13 +2859,15 @@ impl<'a, 'b> ParserState<'a, 'b> {
     }
 
     fn make_int_cmp(&self, op: String, lhs: IntExpr, rhs: IntExpr) -> Result<BoolExpr, ExprErr> {
-        let check_bounds = |name: &str, cval: i64| -> Result<(), ExprErr> {
+        let check_bounds = |name: &str, disp_override: Option<&str>, cval: i64| -> Result<(), ExprErr> {
             let idx = self.env.decl_idx_by_domain[name];
             if let VarValues::Ints(ref vals) = self.env.decls[idx].values {
                 let lo = *vals.first().unwrap();
                 let hi = *vals.last().unwrap();
                 if cval < lo || cval > hi {
-                    let dname = self.env.decls[idx].display_name.as_deref().unwrap_or(name);
+                    let dname = disp_override
+                        .or(self.env.decls[idx].display_name.as_deref())
+                        .unwrap_or(name);
                     return Err(ExprErr::range(format!(
                         "{}{}: integer literal {cval} is outside `{dname}` bounds {lo}..{hi}",
                         self.format_loc_prefix(),
@@ -2308,9 +2877,52 @@ impl<'a, 'b> ParserState<'a, 'b> {
             }
             Ok(())
         };
+        let mut sym_axes: Vec<SymIndexAxis> = Vec::new();
+        collect_int_sym_axes(&lhs, &mut sym_axes);
+        collect_int_sym_axes(&rhs, &mut sym_axes);
+        if !sym_axes.is_empty() {
+            let sym_prod = checked_axes_product(&sym_axes, self.where_ctx)?;
+            let mut seen_vars = Vec::new();
+            let mut sym_widths = Vec::new();
+            let mut has_arith = false;
+            collect_int_branch_vars(&lhs, self.env, &mut seen_vars, &mut sym_widths, &mut has_arith);
+            collect_int_branch_vars(&rhs, self.env, &mut seen_vars, &mut sym_widths, &mut has_arith);
+            let mut branch_prod: usize = 1;
+            for (_, vname) in &seen_vars {
+                let idx = self.env.decl_idx_by_domain[vname];
+                if let VarValues::Ints(ref vals) = self.env.decls[idx].values {
+                    branch_prod = branch_prod.saturating_mul(vals.len());
+                }
+            }
+            for w in &sym_widths {
+                branch_prod = branch_prod.saturating_mul(*w);
+            }
+            if branch_prod > MAX_INT_CMP_PRODUCT {
+                return Err(DeclError::limit(format!(
+                    "integer comparison covers {branch_prod} combinations (> MAX_INT_CMP_PRODUCT={MAX_INT_CMP_PRODUCT})"
+                ))
+                .into());
+            }
+            let num_int_leaves = seen_vars.len() + sym_widths.len();
+            if sym_prod > 1 && (num_int_leaves >= 2 || has_arith) {
+                let total_work = sym_prod.saturating_mul(branch_prod);
+                if total_work > MAX_SYM_INT_CMP_EXPAND {
+                    return Err(DeclError::limit(format!(
+                        "symbolic integer comparison expansion covers {total_work} combinations (limit {MAX_SYM_INT_CMP_EXPAND})"
+                    ))
+                    .into());
+                }
+            }
+        }
         match (&lhs, &rhs) {
-            (IntExpr::Var { name, .. }, IntExpr::Const(v)) => check_bounds(name, *v)?,
-            (IntExpr::Const(v), IntExpr::Var { name, .. }) => check_bounds(name, *v)?,
+            (IntExpr::Var { name, .. }, IntExpr::Const(v)) => check_bounds(name, None, *v)?,
+            (IntExpr::Const(v), IntExpr::Var { name, .. }) => check_bounds(name, None, *v)?,
+            (IntExpr::SymLookup(lk), IntExpr::Const(v)) => {
+                check_bounds(&lk.cells[0], Some(&lk.display), *v)?;
+            }
+            (IntExpr::Const(v), IntExpr::SymLookup(lk)) => {
+                check_bounds(&lk.cells[0], Some(&lk.display), *v)?;
+            }
             _ => {}
         }
         Ok(BoolExpr::IntCmp { op, lhs, rhs })
@@ -3326,6 +3938,165 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         BoolExpr::Not(Box::new(conj))
                     });
                 }
+                TargetRef::SymBool(lookup) => {
+                    if let Some(nt) = self.peek(0) {
+                        if nt.kind == TokKind::Op
+                            && matches!(nt.text.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=")
+                        {
+                            return Err(self.err(format!(
+                                "boolean `{}` cannot be compared with `{}`",
+                                lookup.display, nt.text
+                            )));
+                        }
+                    }
+                    return Ok(BoolExpr::SymBoolRef { lookup });
+                }
+                TargetRef::SymInt(_) => {
+                    self.pos = saved_pos;
+                    self.modified_xry = saved_mod;
+                    self.next_containers = saved_nc;
+                }
+                TargetRef::SymEnum(lookup, evals) => {
+                    let Some(op_tok) = self.peek(0).cloned() else {
+                        return Err(self.err(format!(
+                            "`{}` requires `== <value>` or `!= <value>`",
+                            lookup.display
+                        )));
+                    };
+                    if op_tok.kind != TokKind::Op || !matches!(op_tok.text.as_str(), "==" | "!=") {
+                        return Err(self.err(format!(
+                            "`{}` requires `== <value>` or `!= <value>`",
+                            lookup.display
+                        )));
+                    }
+                    self.pop();
+                    let pos = op_tok.text == "==";
+                    let is_plain_lit_cand = self.peek(0).map_or(false, |t| {
+                        (t.kind == TokKind::Ident || t.kind == TokKind::Int)
+                            && !(t.text == "next"
+                                && self.peek(1).map_or(false, |n| {
+                                    n.kind == TokKind::Dot || n.kind == TokKind::LParen
+                                }))
+                            && self
+                                .peek(1)
+                                .map_or(true, |n| n.kind != TokKind::LBrack && n.kind != TokKind::Dot)
+                    });
+                    if is_plain_lit_cand {
+                        let vt = self.peek(0).cloned().unwrap();
+                        let lit_val: Option<String> = if let Some(bv) =
+                            self.env.maps_enabled.then(|| self.bound_vars.get(&vt.text)).flatten()
+                        {
+                            match &bv.key {
+                                MapKey::Label(lbl) if evals.contains(lbl) => Some(lbl.clone()),
+                                _ => None,
+                            }
+                        } else if evals.contains(&vt.text) {
+                            Some(vt.text)
+                        } else {
+                            None
+                        };
+                        if let Some(val) = lit_val {
+                            self.pop();
+                            return Ok(BoolExpr::SymEnumEq {
+                                lookup,
+                                value: val,
+                                positive: pos,
+                            });
+                        }
+                    }
+                    let rhs_saved = self.pos;
+                    let rhs_saved_mod = self.modified_xry.clone();
+                    let rhs_saved_nc = self.next_containers.clone();
+                    let rhs_looks_like_ref = self.peek(0).map_or(false, |t| {
+                        t.kind == TokKind::Ident
+                            && ((t.text == "next"
+                                && self.peek(1).map_or(false, |n| {
+                                    n.kind == TokKind::Dot || n.kind == TokKind::LParen
+                                }))
+                                || self.env.maps.contains_key(&t.text)
+                                || self.env.pools.contains_key(&t.text)
+                                || self.env.structs.contains_key(&t.text)
+                                || self.bound_vars.contains_key(&t.text)
+                                || self.env.decl_idx_by_domain.contains_key(&t.text)
+                                || self
+                                    .peek(1)
+                                    .map_or(false, |n| n.kind == TokKind::LBrack || n.kind == TokKind::Dot))
+                    });
+                    match self.parse_next_prefix() {
+                        Ok((is_next2, had_parens2)) => {
+                            match self.parse_target_ref(is_next2, had_parens2) {
+                                Ok(TargetRef::Decl(didx2)) => {
+                                    let decl2 = &self.env.decls[didx2];
+                                    if decl2.kind == VarKind::Enum {
+                                        if VarValues::Strings(evals.clone()) != decl2.values {
+                                            return Err(self.err(format!(
+                                                "cannot compare enum `{}` and `{}` with different value sets",
+                                                lookup.display,
+                                                decl2.display_name.as_deref().unwrap_or(&decl2.domain_name),
+                                            )));
+                                        }
+                                        if is_next2 {
+                                            self.modified_xry.insert(decl2.xry_name.clone());
+                                        }
+                                        return Ok(BoolExpr::SymEnumEqOp {
+                                            lhs: EnumOperand::Sym(lookup),
+                                            rhs: EnumOperand::Var {
+                                                name: decl2.domain_name.clone(),
+                                                is_next: is_next2,
+                                            },
+                                            positive: pos,
+                                        });
+                                    }
+                                }
+                                Ok(TargetRef::SymEnum(lookup2, evals2)) => {
+                                    if evals != evals2 {
+                                        return Err(self.err(format!(
+                                            "cannot compare enum `{}` and `{}` with different value sets",
+                                            lookup.display, lookup2.display
+                                        )));
+                                    }
+                                    let mut merged = lookup.axes.clone();
+                                    for ax in &lookup2.axes {
+                                        if !merged.iter().any(|e| e.var == ax.var) {
+                                            merged.push(ax.clone());
+                                        }
+                                    }
+                                    checked_axes_product(&merged, self.where_ctx)?;
+                                    return Ok(BoolExpr::SymEnumEqOp {
+                                        lhs: EnumOperand::Sym(lookup),
+                                        rhs: EnumOperand::Sym(lookup2),
+                                        positive: pos,
+                                    });
+                                }
+                                Err(e) if rhs_looks_like_ref || e.fatal_backtrack => return Err(e),
+                                _ => {}
+                            }
+                        }
+                        Err(e) if rhs_looks_like_ref || e.fatal_backtrack => return Err(e),
+                        Err(_) => {}
+                    }
+                    self.pos = rhs_saved;
+                    self.modified_xry = rhs_saved_mod;
+                    self.next_containers = rhs_saved_nc;
+                    let Some(vt) = self.peek(0).cloned() else {
+                        return Err(self.err(format!(
+                            "expected value after `{} {}`",
+                            lookup.display, op_tok.text
+                        )));
+                    };
+                    if vt.kind != TokKind::Ident && vt.kind != TokKind::Int {
+                        return Err(self.err(format!(
+                            "expected value after `{} {}`",
+                            lookup.display, op_tok.text
+                        )));
+                    }
+                    return Err(self.err(format!(
+                        "unknown value {:?} for `{}`{}",
+                        vt.text,
+                        lookup.display,
+                        did_you_mean(&vt.text, evals.iter().map(String::as_str))
+                    )));
+                }
                 TargetRef::Decl(didx) => {
                     let decl = &self.env.decls[didx];
                     let vname = &decl.domain_name;
@@ -3364,61 +4135,123 @@ impl<'a, 'b> ParserState<'a, 'b> {
                             });
                             if is_plain_lit_cand {
                                 let vt = self.peek(0).cloned().unwrap();
-                                let valid = match &decl.values {
-                                    VarValues::Strings(vs) => vs.contains(&vt.text),
-                                    _ => false,
+                                let resolved_lit: Option<String> = if let Some(bv) =
+                                    self.env.maps_enabled.then(|| self.bound_vars.get(&vt.text)).flatten()
+                                {
+                                    match (&decl.values, &bv.key) {
+                                        (VarValues::Strings(vs), MapKey::Label(lbl))
+                                            if vs.contains(lbl) =>
+                                        {
+                                            Some(lbl.clone())
+                                        }
+                                        _ => None,
+                                    }
+                                } else {
+                                    match &decl.values {
+                                        VarValues::Strings(vs) if vs.contains(&vt.text) => {
+                                            Some(vt.text)
+                                        }
+                                        _ => None,
+                                    }
                                 };
-                                if valid {
+                                if let Some(val) = resolved_lit {
                                     self.pop();
                                     if is_next {
                                         self.modified_xry.insert(decl.xry_name.clone());
                                     }
                                     if decl.kind == VarKind::State {
                                         return Ok(BoolExpr::StateEq {
-                                            state: vt.text,
+                                            state: val,
                                             positive: pos,
                                             is_next,
                                         });
                                     }
                                     return Ok(BoolExpr::EnumEq {
                                         var: vname.clone(),
-                                        value: vt.text,
+                                        value: val,
                                         positive: pos,
                                         is_next,
                                     });
                                 }
                             }
-                            // Allow enum-to-enum variable comparison when RHS is an enum target ref with identical values
+                            // Allow enum-to-enum variable or symbolic lookup comparison when RHS has identical values
                             if decl.kind == VarKind::Enum {
                                 let rhs_saved = self.pos;
                                 let rhs_saved_mod = self.modified_xry.clone();
                                 let rhs_saved_nc = self.next_containers.clone();
-                                if let Ok((is_next2, had_parens2)) = self.parse_next_prefix() {
-                                    if let Ok(TargetRef::Decl(didx2)) = self.parse_target_ref(is_next2, had_parens2) {
-                                        let decl2 = &self.env.decls[didx2];
-                                        if decl2.kind == VarKind::Enum {
-                                            if decl.values != decl2.values {
-                                                return Err(self.err(format!(
-                                                    "cannot compare enum `{}` and `{}` with different value sets",
-                                                    decl.display_name.as_deref().unwrap_or(vname),
-                                                    decl2.display_name.as_deref().unwrap_or(&decl2.domain_name),
-                                                )));
+                                let rhs_looks_like_ref = self.peek(0).map_or(false, |t| {
+                                    t.kind == TokKind::Ident
+                                        && ((t.text == "next"
+                                            && self.peek(1).map_or(false, |n| {
+                                                n.kind == TokKind::Dot || n.kind == TokKind::LParen
+                                            }))
+                                            || self.env.maps.contains_key(&t.text)
+                                            || self.env.pools.contains_key(&t.text)
+                                            || self.env.structs.contains_key(&t.text)
+                                            || self.bound_vars.contains_key(&t.text)
+                                            || self.env.decl_idx_by_domain.contains_key(&t.text)
+                                            || self.peek(1).map_or(false, |n| {
+                                                n.kind == TokKind::LBrack || n.kind == TokKind::Dot
+                                            }))
+                                });
+                                match self.parse_next_prefix() {
+                                    Ok((is_next2, had_parens2)) => {
+                                        match self.parse_target_ref(is_next2, had_parens2) {
+                                            Ok(TargetRef::Decl(didx2)) => {
+                                                let decl2 = &self.env.decls[didx2];
+                                                if decl2.kind == VarKind::Enum {
+                                                    if decl.values != decl2.values {
+                                                        return Err(self.err(format!(
+                                                            "cannot compare enum `{}` and `{}` with different value sets",
+                                                            decl.display_name.as_deref().unwrap_or(vname),
+                                                            decl2.display_name.as_deref().unwrap_or(&decl2.domain_name),
+                                                        )));
+                                                    }
+                                                    if is_next {
+                                                        self.modified_xry.insert(decl.xry_name.clone());
+                                                    }
+                                                    if is_next2 {
+                                                        self.modified_xry.insert(decl2.xry_name.clone());
+                                                    }
+                                                    return Ok(BoolExpr::EnumEqEnum {
+                                                        var1: vname.clone(),
+                                                        var2: decl2.domain_name.clone(),
+                                                        positive: pos,
+                                                        is_next1: is_next,
+                                                        is_next2,
+                                                    });
+                                                }
                                             }
-                                            if is_next {
-                                                self.modified_xry.insert(decl.xry_name.clone());
+                                            Ok(TargetRef::SymEnum(lookup2, evals2)) => {
+                                                if decl.values != VarValues::Strings(evals2) {
+                                                    return Err(self.err(format!(
+                                                        "cannot compare enum `{}` and `{}` with different value sets",
+                                                        decl.display_name.as_deref().unwrap_or(vname),
+                                                        lookup2.display,
+                                                    )));
+                                                }
+                                                if is_next {
+                                                    self.modified_xry.insert(decl.xry_name.clone());
+                                                }
+                                                return Ok(BoolExpr::SymEnumEqOp {
+                                                    lhs: EnumOperand::Var {
+                                                        name: vname.clone(),
+                                                        is_next,
+                                                    },
+                                                    rhs: EnumOperand::Sym(lookup2),
+                                                    positive: pos,
+                                                });
                                             }
-                                            if is_next2 {
-                                                self.modified_xry.insert(decl2.xry_name.clone());
+                                            Err(e) if rhs_looks_like_ref || e.fatal_backtrack => {
+                                                return Err(e);
                                             }
-                                            return Ok(BoolExpr::EnumEqEnum {
-                                                var1: vname.clone(),
-                                                var2: decl2.domain_name.clone(),
-                                                positive: pos,
-                                                is_next1: is_next,
-                                                is_next2,
-                                            });
+                                            _ => {}
                                         }
                                     }
+                                    Err(e) if rhs_looks_like_ref || e.fatal_backtrack => {
+                                        return Err(e);
+                                    }
+                                    Err(_) => {}
                                 }
                                 self.pos = rhs_saved;
                                 self.modified_xry = rhs_saved_mod;
@@ -3639,32 +4472,51 @@ impl<'a, 'b> ParserState<'a, 'b> {
             return Ok(sub);
         }
         if t.kind == TokKind::Ident {
+            if self.env.maps_enabled
+                && self.peek(1).map_or(true, |n| n.kind != TokKind::Dot)
+            {
+                if let Some(bv) = self.bound_vars.get(&t.text) {
+                    if let MapKey::Int(iv) = bv.key {
+                        self.pop();
+                        return Ok(IntExpr::Const(iv));
+                    }
+                }
+            }
             let (is_next, had_parens) = self.parse_next_prefix()?;
             let tr = self.parse_target_ref(is_next, had_parens)?;
-            if let TargetRef::Decl(didx) = tr {
-                let decl = &self.env.decls[didx];
-                if matches!(decl.kind, VarKind::Counter | VarKind::Int) {
-                    if is_next && !decl.is_container_internal {
-                        self.modified_xry.insert(decl.xry_name.clone());
-                    }
-                    return Ok(IntExpr::Var {
-                        name: decl.domain_name.clone(),
-                        is_next,
-                    });
+            match tr {
+                TargetRef::SymInt(lookup) => return Ok(IntExpr::SymLookup(lookup)),
+                TargetRef::SymBool(lookup) | TargetRef::SymEnum(lookup, _) => {
+                    return Err(self.err(format!(
+                        "{:?} is not an integer/counter variable",
+                        lookup.display
+                    )));
                 }
-                let vdisp = decl.display_name.as_deref().unwrap_or(&decl.domain_name);
-                let cands = self
-                    .env
-                    .decls
-                    .iter()
-                    .filter(|d| !d.is_internal && matches!(d.kind, VarKind::Counter | VarKind::Int))
-                    .map(|d| d.display_name.as_deref().unwrap_or(d.domain_name.as_str()));
-                return Err(self.err(format!(
-                    "{vdisp:?} is not an integer/counter variable{}",
-                    did_you_mean(vdisp, cands)
-                )));
+                TargetRef::Decl(didx) => {
+                    let decl = &self.env.decls[didx];
+                    if matches!(decl.kind, VarKind::Counter | VarKind::Int) {
+                        if is_next && !decl.is_container_internal {
+                            self.modified_xry.insert(decl.xry_name.clone());
+                        }
+                        return Ok(IntExpr::Var {
+                            name: decl.domain_name.clone(),
+                            is_next,
+                        });
+                    }
+                    let vdisp = decl.display_name.as_deref().unwrap_or(&decl.domain_name);
+                    let cands = self
+                        .env
+                        .decls
+                        .iter()
+                        .filter(|d| !d.is_internal && matches!(d.kind, VarKind::Counter | VarKind::Int))
+                        .map(|d| d.display_name.as_deref().unwrap_or(d.domain_name.as_str()));
+                    return Err(self.err(format!(
+                        "{vdisp:?} is not an integer/counter variable{}",
+                        did_you_mean(vdisp, cands)
+                    )));
+                }
+                _ => return Err(self.err("container attribute is not an integer/counter variable")),
             }
-            return Err(self.err("container attribute is not an integer/counter variable"));
         }
         Err(self.err(format!("expected integer term, got {:?}", t.text)))
     }

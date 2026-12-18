@@ -370,6 +370,20 @@ class Generator(unittest.TestCase):
             self.assertNotIn("maps", meta["tags"])
             self.assertFalse(any(l.startswith(("map ", "set ")) for l in text.splitlines()))
 
+    def test_sym_specs_valid_and_probes_rejected(self):
+        cats = collections.Counter()
+        for text, meta in gen.gen_many(31, 80, includes=False, maps=True, sym=True):
+            try:
+                sp = ref.parse_spec(text)
+                ref.verdicts(sp)
+                cats["accepted-invalid" if "invalid" in meta["tags"] else "ok"] += 1
+            except ref.SpecError:
+                cats["rejected" if "invalid" in meta["tags"] else "GEN-invalid"] += 1
+        self.assertEqual(cats["GEN-invalid"], 0, cats)
+        self.assertEqual(cats["accepted-invalid"], 0, cats)
+        self.assertGreater(cats["rejected"], 5)
+        self.assertGreater(cats["ok"], 50)
+
 
 class ProductEnumeratorSelfCheck(unittest.TestCase):
     """product_enum evaluates the product's expanded Spec generically; on specs WITHOUT maps
@@ -427,6 +441,11 @@ class ProductExpansion(unittest.TestCase):
             with self.subTest(index=meta["index"]):
                 self._check(text)
 
+    def test_generated_symbolic(self):
+        for text, meta in gen.gen_many(19, 80, probes=True, includes=False, maps=True, sym=True):
+            with self.subTest(index=meta["index"]):
+                self._check(text)
+
 
 class ProductPipeline(unittest.TestCase):
     """Full pipeline (CaDiCaL + kernel) vs the reference on generated map specs; traces are
@@ -448,6 +467,17 @@ class ProductPipeline(unittest.TestCase):
             if cat.startswith("MISMATCH") or cat.startswith("GEN"):
                 bad.append((meta["index"], cat, why, text))
         print(f"\n  maps seed=20261214 count=120 {dict(cats)}", file=sys.stderr)
+        self.assertEqual(bad, [], f"{len(bad)} mismatches; first: {bad[:1]}")
+
+    def test_random_maps_symbolic(self):
+        bad = []
+        cats = collections.Counter()
+        for text, meta in gen.gen_many(20261218, 60, maps=True, sym=True):
+            cat, why, _ = harness.classify(text, self.runner, meta["tags"], meta.get("files"))
+            cats[cat] += 1
+            if cat.startswith("MISMATCH") or cat.startswith("GEN"):
+                bad.append((meta["index"], cat, why, text))
+        print(f"\n  sym-maps seed=20261218 count=60 {dict(cats)}", file=sys.stderr)
         self.assertEqual(bad, [], f"{len(bad)} mismatches; first: {bad[:1]}")
 
 

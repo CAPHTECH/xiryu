@@ -4,7 +4,8 @@
 use std::collections::HashSet;
 
 use xiryu_decl_ir::{
-    BoolExpr, DeclarativeSpec, FairImpItem, FairItem, IntExpr, VarDecl, VarKind, VarValues,
+    BoolExpr, DeclarativeSpec, EnumOperand, FairImpItem, FairItem, IntExpr, SymIndexAxis,
+    SymIndexVal, SymLookup, VarDecl, VarKind, VarValues,
 };
 
 fn is_ident_byte(b: u8) -> bool {
@@ -63,10 +64,133 @@ pub fn int_to_xry(e: &IntExpr, spec: &DeclarativeSpec) -> String {
                 d.xry_name.clone()
             }
         }
+        IntExpr::SymLookup(_) => {
+            unreachable!("IntExpr::SymLookup must be lowered inside IntCmp before int_to_xry")
+        }
         // Signs and a `+` / `-` chain under them need no group of their own (`_int_to_xry`).
         IntExpr::Neg(sub) if matches!(**sub, IntExpr::Neg(_)) => format!("-{}", int_to_xry(sub, spec)),
         IntExpr::Neg(sub) => format!("-({})", int_chain(sub, spec)),
         IntExpr::Bin { .. } => format!("({})", int_chain(e, spec)),
+    }
+}
+
+fn collect_int_sym_axes_xry<'a>(e: &'a IntExpr, out: &mut Vec<&'a SymIndexAxis>) {
+    match e {
+        IntExpr::Const(_) | IntExpr::Var { .. } => {}
+        IntExpr::SymLookup(lk) => {
+            for ax in &lk.axes {
+                if !out.iter().any(|existing| existing.var == ax.var) {
+                    out.push(ax);
+                }
+            }
+        }
+        IntExpr::Neg(sub) => collect_int_sym_axes_xry(sub, out),
+        IntExpr::Bin { lhs, rhs, .. } => {
+            collect_int_sym_axes_xry(lhs, out);
+            collect_int_sym_axes_xry(rhs, out);
+        }
+    }
+}
+
+fn resolve_sym_lookup_cell_xry<'a>(
+    lk: &'a SymLookup,
+    all_axes: &[&SymIndexAxis],
+    tuple_idx: &[usize],
+) -> &'a str {
+    let mut flat = 0usize;
+    for ax in &lk.axes {
+        let pos = all_axes
+            .iter()
+            .position(|a| a.var == ax.var)
+            .expect("lookup axis must appear in combined axes");
+        flat = flat * ax.values.len() + tuple_idx[pos];
+    }
+    &lk.cells[flat]
+}
+
+fn subst_int_sym_xry(
+    e: &IntExpr,
+    all_axes: &[&SymIndexAxis],
+    tuple_idx: &[usize],
+) -> IntExpr {
+    match e {
+        IntExpr::Const(v) => IntExpr::Const(*v),
+        IntExpr::Var { name, is_next } => IntExpr::Var {
+            name: name.clone(),
+            is_next: *is_next,
+        },
+        IntExpr::SymLookup(lk) => IntExpr::Var {
+            name: resolve_sym_lookup_cell_xry(lk, all_axes, tuple_idx).to_string(),
+            is_next: false,
+        },
+        IntExpr::Neg(sub) => IntExpr::Neg(Box::new(subst_int_sym_xry(sub, all_axes, tuple_idx))),
+        IntExpr::Bin { op, lhs, rhs } => IntExpr::Bin {
+            op: *op,
+            lhs: Box::new(subst_int_sym_xry(lhs, all_axes, tuple_idx)),
+            rhs: Box::new(subst_int_sym_xry(rhs, all_axes, tuple_idx)),
+        },
+    }
+}
+
+/// Path A disjunctive case-split over `axes`: `((g_0 and body_0) or (g_1 and body_1) or ...)`.
+fn lower_sym_disjunction_xry(
+    axes: &[&SymIndexAxis],
+    spec: &DeclarativeSpec,
+    mut body_fn: impl FnMut(&[usize]) -> String,
+) -> String {
+    let total: usize = axes.iter().map(|a| a.values.len()).product();
+    let mut branches = Vec::with_capacity(total);
+    let mut tuple_idx = vec![0usize; axes.len()];
+    for _ in 0..total {
+        let mut guards = Vec::with_capacity(axes.len());
+        for (ax, &vi) in axes.iter().zip(tuple_idx.iter()) {
+            let xname = &spec.decl(&ax.var).xry_name;
+            match &ax.values[vi] {
+                SymIndexVal::Enum(ev) => guards.push(format!("{xname}==ev_{ev}")),
+                SymIndexVal::Int(iv) => guards.push(format!("{xname} == {iv}")),
+            }
+        }
+        let body = body_fn(&tuple_idx);
+        branches.push(format!("({} and {body})", guards.join(" and ")));
+        for p in (0..axes.len()).rev() {
+            tuple_idx[p] += 1;
+            if tuple_idx[p] < axes[p].values.len() {
+                break;
+            }
+            tuple_idx[p] = 0;
+        }
+    }
+    if branches.len() == 1 {
+        branches.into_iter().next().unwrap()
+    } else {
+        format!("({})", branches.join(" or "))
+    }
+}
+
+fn emit_enum_eq_enum_xry(
+    var1: &str,
+    is_next1: bool,
+    var2: &str,
+    is_next2: bool,
+    positive: bool,
+    spec: &DeclarativeSpec,
+) -> String {
+    let d1 = spec.decl(var1);
+    let d2 = spec.decl(var2);
+    let r1 = format!("{}{}", if is_next1 { "next." } else { "" }, d1.xry_name);
+    let r2 = format!("{}{}", if is_next2 { "next." } else { "" }, d2.xry_name);
+    let VarValues::Strings(ref xvals) = d1.xry_values else {
+        unreachable!("EnumEqEnum on non-enum decl")
+    };
+    let terms: Vec<String> = xvals
+        .iter()
+        .map(|xv| format!("({r1}=={xv} and {r2}=={xv})"))
+        .collect();
+    let joined = format!("({})", terms.join(" or "));
+    if positive {
+        joined
+    } else {
+        format!("(not {joined})")
     }
 }
 
@@ -137,6 +261,13 @@ pub fn expr_to_xry(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
                 format!("not {ref_s}")
             }
         }
+        BoolExpr::SymBoolRef { lookup } => {
+            let axes: Vec<&SymIndexAxis> = lookup.axes.iter().collect();
+            lower_sym_disjunction_xry(&axes, spec, |tidx| {
+                let dn = resolve_sym_lookup_cell_xry(lookup, &axes, tidx);
+                spec.decl(dn).xry_name.clone()
+            })
+        }
         BoolExpr::EnumEq {
             var,
             value,
@@ -147,30 +278,47 @@ pub fn expr_to_xry(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
             let op = if *positive { "==" } else { "!=" };
             format!("{pfx}{}{op}ev_{value}", spec.decl(var).xry_name)
         }
+        BoolExpr::SymEnumEq {
+            lookup,
+            value,
+            positive,
+        } => {
+            let axes: Vec<&SymIndexAxis> = lookup.axes.iter().collect();
+            let op = if *positive { "==" } else { "!=" };
+            lower_sym_disjunction_xry(&axes, spec, |tidx| {
+                let dn = resolve_sym_lookup_cell_xry(lookup, &axes, tidx);
+                format!("{}{op}ev_{value}", spec.decl(dn).xry_name)
+            })
+        }
         BoolExpr::EnumEqEnum {
             var1,
             var2,
             positive,
             is_next1,
             is_next2,
-        } => {
-            let d1 = spec.decl(var1);
-            let d2 = spec.decl(var2);
-            let r1 = format!("{}{}", if *is_next1 { "next." } else { "" }, d1.xry_name);
-            let r2 = format!("{}{}", if *is_next2 { "next." } else { "" }, d2.xry_name);
-            let VarValues::Strings(ref xvals) = d1.xry_values else {
-                unreachable!("EnumEqEnum on non-enum decl")
-            };
-            let terms: Vec<String> = xvals
-                .iter()
-                .map(|xv| format!("({r1}=={xv} and {r2}=={xv})"))
-                .collect();
-            let joined = format!("({})", terms.join(" or "));
-            if *positive {
-                joined
-            } else {
-                format!("(not {joined})")
+        } => emit_enum_eq_enum_xry(var1, *is_next1, var2, *is_next2, *positive, spec),
+        BoolExpr::SymEnumEqOp { lhs, rhs, positive } => {
+            let mut axes: Vec<&SymIndexAxis> = Vec::new();
+            for op in [lhs, rhs] {
+                if let EnumOperand::Sym(lk) = op {
+                    for ax in &lk.axes {
+                        if !axes.iter().any(|existing| existing.var == ax.var) {
+                            axes.push(ax);
+                        }
+                    }
+                }
             }
+            lower_sym_disjunction_xry(&axes, spec, |tidx| {
+                let (v1, n1) = match lhs {
+                    EnumOperand::Var { name, is_next } => (name.as_str(), *is_next),
+                    EnumOperand::Sym(lk) => (resolve_sym_lookup_cell_xry(lk, &axes, tidx), false),
+                };
+                let (v2, n2) = match rhs {
+                    EnumOperand::Var { name, is_next } => (name.as_str(), *is_next),
+                    EnumOperand::Sym(lk) => (resolve_sym_lookup_cell_xry(lk, &axes, tidx), false),
+                };
+                emit_enum_eq_enum_xry(v1, n1, v2, n2, *positive, spec)
+            })
         }
         BoolExpr::RecEqUser {
             slot,
@@ -239,8 +387,19 @@ pub fn expr_to_xry(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
             unreachable!("ActorEqSlot must be substituted before emit_xry")
         }
         BoolExpr::IntCmp { op, lhs, rhs } => {
-            // A comparison is an atom in `.xry`: no group of its own.
-            format!("{} {op} {}", int_chain(lhs, spec), int_chain(rhs, spec))
+            let mut axes: Vec<&SymIndexAxis> = Vec::new();
+            collect_int_sym_axes_xry(lhs, &mut axes);
+            collect_int_sym_axes_xry(rhs, &mut axes);
+            if axes.is_empty() {
+                // A comparison is an atom in `.xry`: no group of its own.
+                format!("{} {op} {}", int_chain(lhs, spec), int_chain(rhs, spec))
+            } else {
+                lower_sym_disjunction_xry(&axes, spec, |tidx| {
+                    let l_sub = subst_int_sym_xry(lhs, &axes, tidx);
+                    let r_sub = subst_int_sym_xry(rhs, &axes, tidx);
+                    format!("{} {op} {}", int_chain(&l_sub, spec), int_chain(&r_sub, spec))
+                })
+            }
         }
         BoolExpr::Unchanged(names) => {
             let xnames: Vec<&str> = names
@@ -529,5 +688,44 @@ mod tests {
             let rules: Vec<&str> = xry.lines().filter(|l| l.starts_with("rule ")).collect();
             assert_eq!(rules, vec![*want], "{expr}");
         }
+    }
+
+    #[test]
+    fn symbolic_read_lowers_as_disjunctive_xry_cases() {
+        let schema_toml = r#"
+[domain]
+name = "phase3_xry_test"
+extends = "cluster"
+default_mode = "induction"
+allowed_modes = ["bmc", "induction"]
+default_steps = 1
+
+[features]
+maps = true
+pools = true
+"#;
+        let tmp_path = std::env::temp_dir().join(format!("xiryu-phase3-xry-{}.toml", std::process::id()));
+        std::fs::write(&tmp_path, schema_toml).unwrap();
+        let schema = load_declarative_schema_from_source(tmp_path.to_str().unwrap(), None, None).unwrap();
+        let _ = std::fs::remove_file(&tmp_path);
+
+        let text = r#"
+mode induction
+steps 1
+enum x = alice | bob
+map m : alice | bob -> int 0..3 = 0
+int out 0..3
+action cp: true => next.out == m[x]
+forbid m[x] > 0
+"#;
+        let xry = emit(&schema, text);
+        assert!(
+            xry.contains("((enm_x==ev_alice and next.int_out == mp_0_k0) or (enm_x==ev_bob and next.int_out == mp_0_k1))"),
+            "unexpected action xry:\n{xry}"
+        );
+        assert!(
+            xry.contains("forbid ((enm_x==ev_alice and mp_0_k0 > 0) or (enm_x==ev_bob and mp_0_k1 > 0))"),
+            "unexpected forbid xry:\n{xry}"
+        );
     }
 }
