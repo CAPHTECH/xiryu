@@ -10,7 +10,7 @@ out of scope**. Labels follow `xiryu-proof/MODEL_GAP.md`: **[R]** = reasoning/in
 condition under which it would be wrong); **[U]** = not verified. Everything else is directly observed
 by the commands recorded in §6.
 
-> **Do not overclaim.** This work proves semantics preservation in Lean ONLY for a minimal Bool 1-step
+> **Do not overclaim.** This work proves semantics preservation in Lean for a minimal Bool
 > safety fragment starting *after* the shared `xiryu-decl-ir` frontend, and links that Lean model to
 > the Rust implementation via finite correspondence and fault-injection tests. It does **not** prove
 > "full declarative DSFL", does **not** prove the `.dsl`/`.toml` parser or macro expander, and does
@@ -146,6 +146,33 @@ Every theorem below depends ONLY on Lean standard axioms `{propext, Quot.sound, 
 
 ---
 
+## 2a. Bounded Boolean composition (#200)
+
+`XiryuDeclBMC.lean` proves `compileBMC_sem_iff` for every well-formed Boolean
+`FragSpec`, starting state and natural depth k. The initial constraints apply
+only at time 0. Each of k guarded, framed edges connects consecutive states,
+assumptions hold at times 0 through k, and the single forbidden expression
+holds at k. At zero there is no edge. `badRun_iff_sat` existentially quantifies
+the starting state. `bounded_bad_iff_sat` ranges over separate queries for
+0 ≤ k ≤ bound, including deadlocks that cannot be extended.
+
+The proof composes the shifted zero-step and one-step encoders. It shares
+the boundary state, separates auxiliary IDs, and repeats boundary assumptions.
+Its sparse variable numbers are for the proof model only. Rust emits a dense
+layout and checks rules once per time. The Rust test
+`bounded_bool_traces_and_shifted_bad_time` exhausts fixed traces of a two-bit
+model for depths 0 through 4 and detects a one-tick shift of the final
+property at every positive depth. This is semantic correspondence evidence.
+The exact clause comparison in §6 is still restricted to depth one.
+
+Run from `xiryu-proof/` with the pinned toolchain.
+
+```sh
+export LEAN_PATH="$(mktemp -d)"
+lean -o "$LEAN_PATH/XiryuDeclSoundness.olean" XiryuDeclSoundness.lean
+lean XiryuDeclBMC.lean
+```
+
 ## 3. Explicitly Out-of-Scope Syntax, Preprocessing, and Modes
 
 The Lean proof does **not** cover any of the following (all remain outside the proved fragment):
@@ -162,7 +189,7 @@ The Lean proof does **not** cover any of the following (all remain outside the p
   * `havoc(...)`, explicit `unchanged(...)`, `action_taken(...)`, raw `trans` directives;
   * multiple `forbid` / `invariant` clauses combined in one safety query (the Lean theorem models a single `forbid`; in `cnf.rs` multiple `forbid`s emit a disjunction `[bv_0, ..., bv_{k-1}]`).
 * **Verification modes & commands**:
-  * `bmc` at depth `steps > 1` (multi-step unrolling);
+  * the exact Rust multi-step allocation and emission order (see §2a);
   * `induction` (`k-induction`), `ltl`, `ltl_complete`, fairness (`fair`, `weak_fair`, `strong_fair`), `stutter`;
   * `refine`, `diff`, `structure`, `meta`, `trace`, `conformance`, `guard`.
 

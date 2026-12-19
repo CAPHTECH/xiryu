@@ -645,3 +645,49 @@ steps 1
     assert!(!sem_v);
     assert!(cnf_v);
 }
+
+// Fix every state atom and existentially quantify only the selectors and auxiliaries.
+fn trace_extends(cnf: &CompiledCnf, bits: usize) -> bool {
+    let mut assign = vec![None; cnf.num_vars + 1];
+    for (i, slot) in assign[1..=(cnf.steps + 1) * cnf.num_atoms].iter_mut().enumerate() {
+        *slot = Some(bits & (1 << i) != 0);
+    }
+    dpll_sat(&cnf.clauses, &mut assign)
+}
+
+#[test]
+fn bounded_bool_traces_and_shifted_bad_time() {
+    let schema = load_protocol_schema();
+    for k in 0..=4 {
+        let source = format!(
+            "var a\nvar b\ninit not a\nassume not b\n\
+             action up: not a => next.a\naction down: a => not next.a\n\
+             action spoil: true => next.b\naction restore: b => not next.b\n\
+             forbid a\nmode bmc\nsteps {k}\n"
+        );
+        let decl = parse_declarative_spec(&schema, &source, &ParseOptions::default()).unwrap();
+        let spec = parse_xry_spec(&emit_xry(&decl)).unwrap();
+        let cnf = build_safety(&spec, k, true, false).unwrap();
+        assert_eq!(cnf.num_atoms, 2);
+        let mut shifted = cnf.clone();
+        if k > 0 {
+            // Move only the final forbid literal from a[k] to a[k-1].
+            let end = shifted.clauses.len();
+            let bad = shifted.clauses[end - 1][0];
+            let clause = &mut shifted.clauses[end - 2];
+            assert_eq!(clause, &[-bad, (2 * k + 1) as i32]);
+            clause[1] -= 2;
+        }
+        let mut detected = false;
+        for bits in 0..1 << (2 * (k + 1)) {
+            // With b always false, only up and down are legal.
+            let expected = bits & 1 == 0
+                && (0..=k).all(|t| bits & (2 << (2 * t)) == 0)
+                && (0..k).all(|t| ((bits >> (2 * t)) ^ (bits >> (2 * t + 2))) & 1 != 0)
+                && bits & (1 << (2 * k)) != 0;
+            assert_eq!(trace_extends(&cnf, bits), expected, "k={k} bits={bits:b}");
+            detected |= trace_extends(&shifted, bits) != expected;
+        }
+        assert_eq!(detected, k > 0);
+    }
+}
