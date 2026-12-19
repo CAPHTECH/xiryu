@@ -1,5 +1,6 @@
 """Linux CI smoke. Check semantics and accounting, never timing thresholds."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -44,8 +45,47 @@ class StageCostTest(unittest.TestCase):
         for row in rows:
             self.assertIsNone(row["stages"]["explore"]["states"])
 
+    def test_timeout_cannot_hide_completed_verdict(self):
+        stages = {"tv": {"status": "PASS"}, "bmc": {"status": "VERIFIED", "depth": None},
+                  "explore": {"status": "INCOMPLETE"}}
+        self.assertEqual(cost.classify(stages, ("VIOLATION", 2), -9, True), "MISMATCH")
+        self.assertEqual(cost.classify(stages, ("VERIFIED", None), -9, True), "TIMEOUT")
+        stages["bmc"]["status"] = "REJECTED"
+        self.assertEqual(cost.classify(stages, ("VERIFIED", None), -9, True), "ERROR")
+        self.assertEqual(cost.classify({"tv": {"status": "FAIL"}}, ("VERIFIED", None), -9, True),
+                         "ERROR")
+
+    def test_failed_version_probe_is_a_setup_error(self):
+        result = subprocess.run([sys.executable, "-B", cost.__file__, "--debug-worker"],
+                                env=dict(os.environ, XIRYU_CADICAL="/bin/false"),
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cadical", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_parallel_failure_survives_earlier_witness(self):
+        events = [
+            {"begin": "tv"}, {"status": "PASS"}, {"begin": "bmc"},
+            {"tool": "sat", "ns": 7, "bytes": 50, "exit": 20},
+            {"tool": "sat", "ns": 3, "bytes": 60, "exit": 10},
+            {"tool": "proof", "ns": 5, "bytes": 12, "exit": 0},
+            {"status": "VIOLATION", "depth": 2},
+            {"begin": "explore"}, {"status": "VIOLATION", "depth": 2},
+        ]
+        for tool, code in [("sat", 42), ("proof", 1)]:
+            failed = {"tool": tool, "ns": 2, "bytes": 4, "exit": code}
+            records = events[:6] + [failed] + events[6:]
+            stages = cost.summarize("\n".join(map(json.dumps, records)))
+            self.assertEqual(cost.classify(stages, ("VIOLATION", 2), 0, False), "ERROR")
+            bmc = stages["bmc"]
+            self.assertEqual(bmc["tool_errors"], [{"tool": tool, "exit": code}])
+            self.assertEqual(bmc["sat_ns"] + bmc["proof_ns"], 17)
+            self.assertEqual(bmc["cnf_bytes"] + bmc["drat_bytes"], 126)
+            self.assertEqual(bmc["sat_calls"] + bmc["proof_calls"], 4)
+
     def test_partial_and_mismatched_results(self):
-        stages = cost.summarize('{"begin":"tv"}\n{"tool":"sat","ns":5,"bytes":10}')
+        stages = cost.summarize('{"begin":"tv"}\n{"tool":"sat","ns":5,"bytes":10,"exit":20}')
         self.assertEqual(stages["tv"]["cnf_bytes"], 10)
         self.assertIsNone(stages["tv"]["elapsed_ns"])
         self.assertEqual(stages["tv"]["proof_calls"], 0)

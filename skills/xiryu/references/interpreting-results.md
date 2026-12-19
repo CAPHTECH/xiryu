@@ -245,5 +245,7 @@ Expect two JSONL rows with `result=OK` and exit 0. Both BMC and BFS should repor
 `VERIFIED` for the safe case and `VIOLATION` at depth 2 for the unsafe case.
 For a sweep add `--sizes 3 6 10 --depths 0 2 5 --jobs 2 --trials 2 --seed 197`.
 Keep `LIMIT` and `TIMEOUT` rows even when the batch exits 0. Neither gives a
-complete comparison. Parallel SAT and proof times overlap stage wall times.
+complete comparison. Check `timeout` even on mismatch and error rows. A later
+cutoff preserves an earlier failure. Inspect `tool_errors` for failed parallel
+calls even if BMC found a witness. Parallel SAT and proof times overlap stage wall times.
 Tree RSS is sampled. See `benchmarks/README.md` for measurement boundaries.

@@ -67,6 +67,11 @@ def summarize(events):
                              sat_calls=0, proof_calls=0)
         elif "tool" in event:
             tool = event["tool"]
+            # A shallow witness can decide BMC while deeper jobs still finish.
+            # Their costs count, so their abnormal exits must remain visible too.
+            accepted = (10, 20) if tool == "sat" else (0,)
+            if event["exit"] not in accepted:
+                stage.setdefault("tool_errors", []).append({"tool": tool, "exit": event["exit"]})
             stage[tool + "_ns"] += event["ns"]
             stage[tool + "_calls"] += 1
             stage["cnf_bytes" if tool == "sat" else "drat_bytes"] += event["bytes"]
@@ -82,19 +87,29 @@ def summarize(events):
 
 
 def classify(stages, expected, code, timeout):
+    # Preserve completed verdicts if a later stage hits the deadline.
+    for name in ("tv", "bmc", "explore"):
+        result = stages.get(name, {})
+        if result.get("tool_errors"):
+            return "ERROR"
+        status = result.get("status")
+        if status in (None, "INCOMPLETE"):
+            return "TIMEOUT" if timeout else "ERROR"
+        if name == "tv":
+            if status != "PASS":
+                return "ERROR"
+            continue
+        if name == "explore" and status == "LIMIT":
+            break
+        if status not in ("VERIFIED", "VIOLATION"):
+            return "ERROR"
+        if (status, result["depth"]) != expected:
+            return "MISMATCH"
     if timeout:
         return "TIMEOUT"
-    if code or stages.get("tv", {}).get("status") != "PASS":
+    if code:
         return "ERROR"
-    for name in ("bmc", "explore"):
-        result = stages.get(name, {})
-        if name == "explore" and result.get("status") == "LIMIT":
-            return "LIMIT"
-        if result.get("status") not in ("VERIFIED", "VIOLATION"):
-            return "ERROR"
-        if (result["status"], result["depth"]) != expected:
-            return "MISMATCH"
-    return "OK"
+    return "LIMIT" if stages["explore"]["status"] == "LIMIT" else "OK"
 
 
 def trial(worker, source, env, timeout):
@@ -162,8 +177,12 @@ def main():
     binaries = {}
     for name, path, flag in [("worker", worker, "--version"), ("kernel", KERNEL, "--protocol"),
                              ("cadical", Path(cadical), "--version")]:
-        binaries[name] = dict(version=output(path, flag),
-                              sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        try:
+            version = subprocess.check_output([path, flag], text=True, timeout=30,
+                                              stderr=subprocess.STDOUT).strip()
+            binaries[name] = dict(version=version, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+            p.error(f"{name} setup failed ({path}): {exc}")
     package = tomllib.loads((ROOT / "xiryu-kernel/Cargo.toml").read_text())["package"]
     binaries["kernel"]["manifest_version"] = package["version"]
     common = dict(schema="xiryu-stage-cost/v1", commit=output("git", "rev-parse", "HEAD"),
