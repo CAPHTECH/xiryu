@@ -145,6 +145,83 @@ class ActionScriptTest(unittest.TestCase):
 
     @requires_cadical
     @requires_kernel
+    def test_writes_github_step_summary_without_python(self):
+        native = find_native_xiryu()
+        work = self.t / "repo"
+        (work / "ok").mkdir(parents=True)
+        (work / "bad").mkdir()
+        (work / "ok" / "compose.yml").write_text(SAFE_COMPOSE)
+        (work / "bad" / "compose.yml").write_text(UNSAFE_COMPOSE)
+        for name in ("python3", "python"):
+            stub = self.t / name
+            stub.write_text("#!/bin/sh\nexit 99\n")
+            stub.chmod(0o755)
+        summary = self.t / "step_summary.md"
+        base = {"INPUT_XIRYU_PATH": str(native), "INPUT_PACK": "compose", "XIRYU_HOME": str(REPO),
+                "GITHUB_STEP_SUMMARY": str(summary), "INPUT_SARIF_FILE": "",
+                "PATH": str(self.t) + os.pathsep + os.environ["PATH"]}
+        p_ok = self.script("run", {**base, "INPUT_TARGETS": "ok\n"}, cwd=work)
+        self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+        self.assertEqual(self.outputs()["exit-code"], "0")
+        self.gh_out.write_text("")
+        p_bad = self.script("run", {**base, "INPUT_TARGETS": "bad\n"}, cwd=work)
+        self.assertEqual(p_bad.returncode, 0, p_bad.stdout + p_bad.stderr)
+        self.assertEqual(self.outputs()["exit-code"], "1")
+        text = summary.read_text(encoding="utf-8")
+        self.assertIn("### xiryu guard (compose) — PASS", text)
+        self.assertIn("### xiryu guard (compose) — FAIL", text)
+        self.assertIn("[xiryu] Scope:", text)
+        self.assertIn("[guard] Result: PASS", text)
+        self.assertIn("[guard] Result: FAIL", text)
+        self.assertIn("https://github.com/CAPHTECH/xiryu", text)
+
+    @requires_cadical
+    @requires_kernel
+    def test_step_summary_escapes_fences_handles_errors_and_truncates(self):
+        native = find_native_xiryu()
+        work = self.t / "summary_edge"
+        # 1) Directory name containing 4 backticks must get a >=5-backtick fence.
+        bt_dir = work / "````inject"
+        bt_dir.mkdir(parents=True)
+        (bt_dir / "compose.yml").write_text(UNSAFE_COMPOSE)
+        summary = self.t / "edge_summary.md"
+        base = {"INPUT_XIRYU_PATH": str(native), "INPUT_PACK": "compose", "XIRYU_HOME": str(REPO),
+                "GITHUB_STEP_SUMMARY": str(summary), "INPUT_SARIF_FILE": ""}
+        p_bt = self.script("run", {**base, "INPUT_TARGETS": "````inject\n"}, cwd=work)
+        self.assertEqual(p_bt.returncode, 0, p_bt.stdout + p_bt.stderr)
+        self.assertEqual(self.outputs()["exit-code"], "1")
+        bt_text = summary.read_text(encoding="utf-8")
+        self.assertIn("`````text\n", bt_text)
+        self.assertIn("[guard] FAIL ````inject/compose.yml", bt_text)
+
+        # 2) Exit-2 stderr-only error with hostile pack name must sanitize heading & emit fallback line.
+        summary.unlink()
+        self.gh_out.write_text("")
+        p_err = self.script("run", {**base, "INPUT_PACK": "bad`<x>\n## forged", "INPUT_TARGETS": "."}, cwd=work)
+        self.assertEqual(p_err.returncode, 0, p_err.stdout + p_err.stderr)
+        self.assertEqual(self.outputs()["exit-code"], "2")
+        err_text = summary.read_text(encoding="utf-8")
+        self.assertIn("— ERROR", err_text)
+        self.assertNotIn("\n## forged", err_text)
+        self.assertIn("No guard summary lines emitted on stdout", err_text)
+
+        # 3) More than 20 FAIL/hint lines must emit a truncation note.
+        many = work / "many"
+        many.mkdir()
+        for i in range(12):
+            sub = many / f"svc{i:02d}"
+            sub.mkdir()
+            (sub / "compose.yml").write_text(UNSAFE_COMPOSE)
+        summary.unlink()
+        self.gh_out.write_text("")
+        p_many = self.script("run", {**base, "INPUT_TARGETS": "many\n"}, cwd=work)
+        self.assertEqual(p_many.returncode, 0, p_many.stdout + p_many.stderr)
+        self.assertEqual(self.outputs()["exit-code"], "1")
+        many_text = summary.read_text(encoding="utf-8")
+        self.assertIn("more finding/hint line(s) truncated", many_text)
+
+    @requires_cadical
+    @requires_kernel
     def test_inputs_are_data_not_shell(self):
         native = find_native_xiryu()
         marker = self.t / "PWNED"

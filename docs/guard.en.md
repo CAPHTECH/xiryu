@@ -248,7 +248,10 @@ release archive of the same tag, then checks `xiryu --version`. Inputs: `pack`, 
 `sarif-file`, `upload-sarif` (default `true`; skipped for pull requests from forks, which cannot write
 security events), `xiryu-path` (use an existing binary instead of installing). Outputs: `exit-code`,
 `sarif-file`. The upload step uses `github/codeql-action/upload-sarif` pinned to a commit SHA; the last step
-fails the job with guard's exit code, after the SARIF upload. Inputs reach the shell only through
+fails the job with guard's exit code, after the SARIF upload. When `GITHUB_STEP_SUMMARY` is set, the action
+also appends a fenced Markdown summary block containing the verdict (including `PASS (with waivers)` when
+active waivers apply), `[guard] Pack:` / `Summary:` / `Result:`, `[xiryu] Scope:`, and up to 20
+`[guard] FAIL` / `hint:` / `WAIVER EXPIRED` lines (with a truncation note when more exist). Inputs reach the shell only through
 environment variables. Use a Linux runner or a macOS runner with Apple Silicon. SQL packs and older releases that delegate all packs require Python 3.11+ on `PATH`.
 
 What is tested: `tests/test_guard_action.py` runs the action's steps with a local binary (outputs, SARIF,

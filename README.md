@@ -1,12 +1,42 @@
 # xiryu (犀龍)
 
-**A hybrid formal verification framework where an Untrusted AI (the dragon, 龍) dynamically generates domain-specific specifications and proofs, while minimal, zero-dependency Trusted Kernels (犀, *sai*) mechanically audit every result.**
+**Give your AI coding agent (Claude Code, Codex, Cursor, Antigravity) a mathematical safety kernel.** You ask in plain language — an Untrusted AI (龍, *dragon*) models your change, catches counterexamples, fixes them, and generates proofs, while minimal zero-dependency Trusted Kernels (`xiryu-kernel` & `xiryu-tt` — 犀, *sai*) mechanically audit every proof.
 
-[日本語 README](README.ja.md) | [Architecture](docs/architecture.en.md) | [DSL Reference](docs/dsl-reference.en.md) | [Declarative DSFLs](docs/declarative-dsfl.en.md) | [Python DSFLs](docs/domain-dsl.en.md) | [Refinement](docs/refinement.en.md) | [AI Agent Skill](skills/xiryu/SKILL.md)
+[日本語 README](README.ja.md) | [Side-by-Side Demo](docs/demo-comparison.md) | [AI Agent Skill](skills/xiryu/SKILL.md) | [Architecture](docs/architecture.en.md) | [DSL Reference](docs/dsl-reference.en.md) | [Declarative DSFLs](docs/declarative-dsfl.en.md) | [Python DSFLs](docs/domain-dsl.en.md) | [Refinement](docs/refinement.en.md)
 
 ---
 
-## 60-second demo: production bugs that rule-by-rule review passes
+## 60-second quickstart with your AI agent (no CLI commands to memorize)
+
+1. **Install once (skill + prebuilt native binary + bundled CaDiCaL; Linux / Apple Silicon macOS):**
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --install-skill
+   ```
+
+   *(Native commands without `git`/Python: `mise use -g github:CAPHTECH/xiryu` + `gh skill install CAPHTECH/xiryu xiryu`. Native Windows: `install.ps1 -Prebuilt` + `gh skill install CAPHTECH/xiryu xiryu`.)*
+
+2. **Ask your AI agent in plain language:**
+   - *"Can this 3-node rolling deploy break quorum?"*
+   - *"Does this Terraform plan expose the `orders` database to the internet?"*
+   - *"Is this PostgreSQL migration safe for zero-downtime deployment?"*
+
+3. **What happens automatically:**
+
+   ```text
+   You:   "Can this 3-node rolling deploy break quorum?"
+   Agent: (silently runs xiryu behind the scenes)
+          -> VIOLATION (exit 1): begin_upgrade__2 -> begin_upgrade__1 leaves 1 healthy node.
+          -> Adds guard: count(m in nodes: m.healthy) > 2
+          -> Re-verifies: INFINITE-STEP VERIFIED (complete LTL, steps=8, DRAT kernel-checked)
+          -> Returns a PR summary with exact Scope and unmodeled boundaries.
+   ```
+
+See the [Side-by-Side Demo](docs/demo-comparison.md) (Plain AI Review vs. AI Agent + `xiryu` Skill) or run `./scripts/demo_side_by_side.sh --no-pause`.
+
+---
+
+## Under the hood: what your agent runs (60-second CLI demo)
 
 Both bugs below are invisible when each action, file or firewall rule is read on its own: one appears only when
 two deploy steps interleave, the other only when two security groups are combined. xiryu reports each with a
@@ -434,6 +464,8 @@ xiryu domain check approval_flow
 xiryu check --domain approval_flow examples/approval_flow/safe_workflow.aflow
 xiryu domain new my_domain requirements.md --llm-cmd "claude -p"
 ```
+
+`domain sql-extract` rejects backfills that assign SQL `NULL` or the target column itself, even through nested parentheses and supported casts (exit 2). See the [SQL backfill example](skills/xiryu/references/domain-dsl.md#sql-backfills).
 
 ## Results and exit codes
 

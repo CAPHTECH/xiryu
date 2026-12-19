@@ -1,12 +1,42 @@
 # xiryu（犀龍）
 
-**Untrusted AI（龍）がプロジェクト専用の形式検証ツール・証明を生成し、外部依存ゼロの極小カーネル（犀）が機械監査するハイブリッド形式検証基盤。**
+**Claude Code / Codex / Cursor / Antigravity に「数学的安全カーネル」を組み込む AI エージェント用スキル & 検証基盤。** 人間はコマンドを覚えず普通に頼むだけ — 信頼できない AI（龍）がモデル化・反例発見・修正・証明生成を自律実行し、外部依存ゼロの極小カーネル（犀：`xiryu-kernel` / `xiryu-tt`）がすべての証明を機械監査します。
 
-[English README](README.md) | [Architecture (EN)](docs/architecture.en.md) | [DSL Reference (EN)](docs/dsl-reference.en.md) | [Declarative DSFLs (EN)](docs/declarative-dsfl.en.md) | [Python DSFLs (EN)](docs/domain-dsl.en.md) | [Refinement (EN)](docs/refinement.en.md) | [AI Agent Skill](skills/xiryu/SKILL.md)
+[English README](README.md) | [比較デモ](docs/demo-comparison.ja.md) | [AI エージェント用スキル](skills/xiryu/SKILL.md) | [Architecture (EN)](docs/architecture.en.md) | [DSL Reference (EN)](docs/dsl-reference.en.md) | [Declarative DSFLs (EN)](docs/declarative-dsfl.en.md) | [Python DSFLs (EN)](docs/domain-dsl.en.md) | [Refinement (EN)](docs/refinement.en.md)
 
 ---
 
-## 60 秒デモ: ルールを 1 つずつ見るレビューでは通ってしまう本番障害
+## AI エージェントで 60 秒体験（コマンドを覚える必要なし）
+
+1. **初回だけ 1 行で導入（スキル＋ビルド済みネイティブバイナリ＋同梱 CaDiCaL。Linux / Apple Silicon Mac）:**
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --install-skill
+   ```
+
+   *（`git` / Python なしのネイティブコマンドのみ: `mise use -g github:CAPHTECH/xiryu` + `gh skill install CAPHTECH/xiryu xiryu`。ネイティブ Windows: `install.ps1 -Prebuilt` + `gh skill install CAPHTECH/xiryu xiryu`）*
+
+2. **AI エージェントに普段どおり質問する:**
+   - *「この 3 台構成のローリングデプロイで、クォーラムが壊れることはない？」*
+   - *「この Terraform プランで `orders` DB がインターネット公開されていない？」*
+   - *「この PostgreSQL マイグレーション、本番でロック事故起きない？」*
+
+3. **裏側で自動的に起きること:**
+
+   ```text
+   あなた: 「この 3 台構成のローリングデプロイで、クォーラムが壊れることはない？」
+   AI:     （裏で xiryu を自動実行）
+           -> VIOLATION (exit 1): begin_upgrade__2 -> begin_upgrade__1 で正常ノードが 1 台に減少
+           -> ガードを追加: count(m in nodes: m.healthy) > 2
+           -> 再検証: INFINITE-STEP VERIFIED (complete LTL, steps=8, DRAT カーネル検証済み)
+           -> Scope と unmodeled（未モデル化範囲）をそのまま添えた PR サマリを返却
+   ```
+
+素の AI レビューとの違いは [比較デモ](docs/demo-comparison.ja.md) をご覧ください（`./scripts/demo_side_by_side.sh --no-pause` で実機再現できます）。
+
+---
+
+## 裏側でエージェントが実行していること（60 秒 CLI デモ）
 
 次の 2 つのバグは、アクション・ファイル・ファイアウォールルールを 1 つずつ読んでも見えません。1 つ目はデプロイの 2 つの手順が交互に進んだときだけ、2 つ目は 2 つのセキュリティグループを組み合わせたときだけ現れます。xiryu はどちらも反例付きで報告し、修正後のローリングデプロイは長さに上限のない全実行について証明します。
 
@@ -339,6 +369,8 @@ xiryu domain check approval_flow
 xiryu check --domain approval_flow examples/approval_flow/safe_workflow.aflow
 xiryu domain new my_domain requirements.md --llm-cmd "claude -p"
 ```
+
+`domain sql-extract` は、SQL の `NULL` や更新対象の列自体を代入するバックフィルを、括弧や対応する型変換が重なっていても終了コード 2 で拒否します。[実行例](skills/xiryu/references/domain-dsl.md#sql-backfills)を参照してください。
 
 ## 結果と終了コード
 

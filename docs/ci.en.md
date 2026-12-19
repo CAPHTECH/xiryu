@@ -4,6 +4,8 @@ CI has two tiers. Pull requests and pushes to `main` get a short, fast set of ch
 set, including every full test suite, runs only when CI is started by hand at QA time (**Actions → CI → Run
 workflow**). Nothing runs on a schedule.
 
+See [Property-based tests](pbt.en.md) for the properties checked by each tier and how to reproduce failures.
+
 ## Pull requests (`pull_request`) and pushes to `main` (`push`)
 
 | Job (`.github/workflows/ci.yml`) | What it runs |
@@ -66,7 +68,7 @@ no job runs a pure-Python forge.
 | Job | Checks |
 |---|---|
 | Linux `verify-suite` | `--fast` (including the native goldens, `tests/test_golden.py`), Cargo dependency checks, kernel and Forge Rust tests |
-| Linux `full-suite` | `-p test_domain_dsl.py` and `-p test_domain_tv.py`, full `domain check` for `approval_flow` and `sql_migration`, and `tests/differential` |
+| Linux `full-suite` | `-p test_domain_dsl.py` and `-p test_domain_tv.py`, full `domain check` for `approval_flow` and `sql_migration`, `tests/differential`, and 500 additional map/set specifications |
 | Linux `verify-gates` | All 11 DSFL gates, including bounded runs for the two Python domains |
 | Apple Silicon `full-suite-macos` | [Three parallel jobs](e2e-tests.en.md#2-macos-full-suite-ciyml-full-suite-macos) covering the same test selections, full Python gates, differential tests and Rust tests |
 | `verify-lean`, `verify-tcb` | Lean proofs and `xiryu-tt` vs Lean model differential test |

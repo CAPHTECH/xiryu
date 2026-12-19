@@ -18,7 +18,7 @@ tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 cmd_install() {
   local version="${INPUT_VERSION:-}"
   [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-    || die "input 'version' must be a pinned release tag such as v0.5.0 (got '${version}'); ranges, branches and 'latest' are refused"
+    || die "input 'version' must be a pinned release tag such as v0.5.1 (got '${version}'); ranges, branches and 'latest' are refused"
   case "$(uname -s)" in Linux|Darwin) ;; *) die "this action supports Linux and macOS runners" ;; esac
   local prefix="$tmp/xiryu-guard-$version"
   local installer="$tmp/xiryu-guard-install-$$.sh"
@@ -99,6 +99,63 @@ cmd_run() {
   if [ "$code" -eq 0 ] && ! grep -qx '\[guard\] Result: PASS' "$log"; then
     printf '::error title=xiryu guard::xiryu exited 0 without a "[guard] Result: PASS" line; treating it as an error\n' >&2
     code=2
+  fi
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    local status_label="ERROR"
+    if [ "$code" -eq 0 ] && grep -qx '\[guard\] Result: PASS' "$log"; then
+      if grep -Eq '^\[xiryu\] Scope:.*waived: [1-9][0-9]* violation\(s\)' "$log"; then
+        status_label="PASS (with waivers)"
+      else
+        status_label="PASS"
+      fi
+    elif [ "$code" -eq 1 ]; then
+      status_label="FAIL"
+    elif [ "$code" -eq 3 ]; then
+      status_label="INCONCLUSIVE / VACUOUS (not a proof)"
+    elif [ "$code" -eq 4 ]; then
+      status_label="REJECTED (not a proof)"
+    fi
+    local safe_pack
+    safe_pack="$(printf '%s' "$INPUT_PACK" | tr '\r\n`<>[]' '       ')"
+    local summary_body="$tmp/xiryu-guard-summary-$$.txt"
+    local fail_lines="$tmp/xiryu-guard-fails-$$.txt"
+    grep -E '^\[(guard\] (Pack|Summary|Result):|xiryu\] Scope:)' "$log" >"$summary_body" || true
+    grep -E '^\[guard\] (FAIL|  hint:|WAIVER EXPIRED)' "$log" >"$fail_lines" || true
+    local fail_count
+    fail_count=$(wc -l <"$fail_lines" | tr -d '[:space:]')
+    if [ "$fail_count" -gt 0 ]; then
+      head -n 20 "$fail_lines" >>"$summary_body"
+      if [ "$fail_count" -gt 20 ]; then
+        printf '... (%s more finding/hint line(s) truncated; see full log or SARIF report)\n' "$((fail_count - 20))" >>"$summary_body"
+      fi
+    fi
+    if [ ! -s "$summary_body" ]; then
+      printf 'No guard summary lines emitted on stdout (exit code %s; inspect the step log / stderr).\n' "$code" >"$summary_body"
+    fi
+    local fence
+    fence="$(awk '
+      BEGIN { max_run = 3 }
+      {
+        s = $0
+        while (match(s, /`+/)) {
+          if (RLENGTH > max_run) max_run = RLENGTH
+          s = substr(s, RSTART + RLENGTH)
+        }
+      }
+      END {
+        out = ""
+        for (i = 0; i <= max_run; i++) out = out "`"
+        print out
+      }
+    ' "$summary_body")"
+    {
+      printf '### xiryu guard (%s) — %s\n\n' "$safe_pack" "$status_label"
+      printf '%stext\n' "$fence"
+      cat "$summary_body"
+      printf '%s\n\n' "$fence"
+      printf 'Checked with [xiryu](https://github.com/CAPHTECH/xiryu) — every verdict states its exact checked scope and unmodeled boundaries.\n\n'
+    } >>"$GITHUB_STEP_SUMMARY"
+    rm -f -- "$summary_body" "$fail_lines"
   fi
   rm -f -- "$log"
   out exit-code "$code"
