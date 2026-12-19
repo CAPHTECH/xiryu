@@ -1504,20 +1504,13 @@ impl SqlMigrationExtractor {
 
             if cur.match_word("DEFAULT").is_some() {
                 let expr_toks = self.parse_default_expr(cur)?;
-                if in_alter && !self.is_constant_literal_default(&expr_toks) {
-                    return Err(cur.err(
-                        "non-constant/potentially volatile DEFAULT expression in ALTER TABLE may rewrite table under lock",
-                        Some(nxt.line),
-                    ));
-                }
-                explicit_default = true;
-                if self.expr_is_null(&expr_toks) {
-                    default_is_null = true;
-                    has_default = false;
+                default_is_null = if in_alter {
+                    self.alter_default_is_null(cur, &expr_toks, nxt.line)?
                 } else {
-                    default_is_null = false;
-                    has_default = true;
-                }
+                    Self::expr_is_null(self.expression_operand(&expr_toks))
+                };
+                explicit_default = true;
+                has_default = !default_is_null;
                 continue;
             }
 
@@ -1841,8 +1834,7 @@ impl SqlMigrationExtractor {
         Ok(expr)
     }
 
-    fn strip_outer_parens(toks: &[Token]) -> Vec<Token> {
-        let mut res = toks.to_vec();
+    fn strip_outer_parens(mut res: &[Token]) -> &[Token] {
         while res.len() >= 2 && res[0].is_punct("(") && res.last().unwrap().is_punct(")") {
             let mut depth = 0i32;
             let mut wraps_all = true;
@@ -1858,7 +1850,7 @@ impl SqlMigrationExtractor {
                 }
             }
             if wraps_all && depth == 0 {
-                res = res[1..res.len() - 1].to_vec();
+                res = &res[1..res.len() - 1];
             } else {
                 break;
             }
@@ -1866,14 +1858,15 @@ impl SqlMigrationExtractor {
         res
     }
 
-    fn expr_is_null(&self, expr_toks: &[Token]) -> bool {
-        let core = Self::strip_outer_parens(expr_toks);
-        if core.is_empty() {
+    fn expression_operand<'a>(&self, expr: &'a [Token]) -> &'a [Token] {
+        self.strip_casts(expr).unwrap_or_else(|| Self::strip_outer_parens(expr))
+    }
+
+    fn expr_is_null(core: &[Token]) -> bool {
+        if core.is_empty() || (core.len() == 1 && core[0].is_word("NULL")) {
             return true;
         }
-        if core.len() == 1 && core[0].is_word("NULL") {
-            return true;
-        }
+        // Retain the conservative checks for cast types outside the default grammar.
         if core.len() >= 3 && core[0].is_word("NULL") && core[1].is_op("::") {
             return true;
         }
@@ -1901,92 +1894,60 @@ impl SqlMigrationExtractor {
         self.parse_sql_type(&mut tcur).is_ok() && tcur.ensure_end().is_ok()
     }
 
-    fn is_constant_literal_default(&self, expr_toks: &[Token]) -> bool {
-        let core = Self::strip_outer_parens(expr_toks);
-        if core.is_empty() {
-            return false;
+    fn alter_default_is_null(&self, cur: &Cursor, expr: &[Token], line: usize) -> Result<bool, SqlExtractError> {
+        match self.strip_casts(expr) {
+            Some([t]) if matches!(t.kind, TokenKind::StringLit | TokenKind::Number)
+                || t.is_word_in(&["TRUE", "FALSE", "NULL"]) => Ok(t.is_word("NULL")),
+            Some([sign, n]) if (sign.is_op("+") || sign.is_op("-")) && n.kind == TokenKind::Number => Ok(false),
+            _ => Err(cur.err(
+                "non-constant/potentially volatile DEFAULT expression in ALTER TABLE may rewrite table under lock",
+                Some(line),
+            )),
         }
+    }
 
-        let mut depth = 0i32;
-        let mut first_cast_idx: Option<usize> = None;
-        for (idx, t) in core.iter().enumerate() {
+    // A cast separator inside parentheses belongs to the nested expression.
+    fn split_cast<'a>(
+        tokens: &'a [Token],
+        separator: impl Fn(&Token) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a [Token]> {
+        let mut depth = 0;
+        tokens.split(move |t| {
             if t.is_punct("(") {
                 depth += 1;
             } else if t.is_punct(")") {
                 depth -= 1;
-            } else if depth == 0 && t.is_op("::") {
-                first_cast_idx = Some(idx);
-                break;
             }
-        }
+            depth == 0 && separator(t)
+        })
+    }
 
-        if let Some(fci) = first_cast_idx {
-            if !self.is_constant_literal_default(&core[..fci]) {
-                return false;
+    // Only peel casts that cover the whole expression and have supported type syntax.
+    fn strip_casts<'a>(&self, mut expr: &'a [Token]) -> Option<&'a [Token]> {
+        loop {
+            let core = Self::strip_outer_parens(expr);
+            let mut parts = Self::split_cast(core, |t| t.is_op("::"));
+            let value = parts.next()?;
+            if !parts.all(|ty| self.is_simple_sql_type_tokens(ty)) {
+                return None;
             }
-            let mut seg_start = fci + 1;
-            let mut seg_depth = 0i32;
-            let mut pos = seg_start;
-            while pos <= core.len() {
-                let at_end = pos == core.len();
-                let is_next_cast = !at_end && seg_depth == 0 && core[pos].is_op("::");
-                if at_end || is_next_cast {
-                    if !self.is_simple_sql_type_tokens(&core[seg_start..pos]) {
-                        return false;
+            if value.len() < core.len() {
+                expr = value;
+                continue;
+            }
+            match core {
+                [cast, open, inner @ .., close]
+                    if cast.is_word("CAST") && open.is_punct("(") && close.is_punct(")") =>
+                {
+                    let mut args = Self::split_cast(inner, |t| t.is_word("AS"));
+                    expr = args.next()?;
+                    if !self.is_simple_sql_type_tokens(args.next()?) || args.next().is_some() {
+                        return None;
                     }
-                    seg_start = pos + 1;
-                } else if core[pos].is_punct("(") {
-                    seg_depth += 1;
-                } else if core[pos].is_punct(")") {
-                    seg_depth -= 1;
                 }
-                pos += 1;
+                _ => return Some(core),
             }
-            return true;
         }
-
-        if core.len() >= 5
-            && core[0].is_word("CAST")
-            && core[1].is_punct("(")
-            && core.last().unwrap().is_punct(")")
-        {
-            let inner = &core[2..core.len() - 1];
-            let mut d = 0i32;
-            let mut as_indices = Vec::new();
-            for (idx, t) in inner.iter().enumerate() {
-                if t.is_punct("(") {
-                    d += 1;
-                } else if t.is_punct(")") {
-                    d -= 1;
-                } else if d == 0 && t.is_word("AS") {
-                    as_indices.push(idx);
-                }
-            }
-            if as_indices.len() != 1 {
-                return false;
-            }
-            let as_idx = as_indices[0];
-            return self.is_constant_literal_default(&inner[..as_idx])
-                && self.is_simple_sql_type_tokens(&inner[as_idx + 1..]);
-        }
-
-        if core.len() == 1 {
-            let t0 = &core[0];
-            if matches!(t0.kind, TokenKind::StringLit | TokenKind::Number) {
-                return true;
-            }
-            if t0.is_word_in(&["TRUE", "FALSE", "NULL"]) {
-                return true;
-            }
-            return false;
-        }
-        if core.len() == 2
-            && (core[0].is_op("+") || core[0].is_op("-"))
-            && core[1].kind == TokenKind::Number
-        {
-            return true;
-        }
-        false
     }
 
     fn parse_single_or_multi_col_parens(
@@ -3099,13 +3060,7 @@ impl SqlMigrationExtractor {
             }
             if cur.match_word("DEFAULT").is_some() {
                 let expr_toks = self.parse_default_expr(cur)?;
-                if !self.is_constant_literal_default(&expr_toks) {
-                    return Err(cur.err(
-                        "non-constant/potentially volatile DEFAULT expression in ALTER TABLE may rewrite table under lock",
-                        Some(cline),
-                    ));
-                }
-                if self.expr_is_null(&expr_toks) {
+                if self.alter_default_is_null(cur, &expr_toks, cline)? {
                     if cdef.not_null {
                         return Err(cur.err(
                             &format!(
@@ -3765,7 +3720,8 @@ impl SqlMigrationExtractor {
             ));
         }
 
-        if self.expr_is_null(&rhs_toks) {
+        let rhs_core = self.expression_operand(&rhs_toks);
+        if Self::expr_is_null(rhs_core) {
             return Err(cur.err(
                 &format!(
                     "UPDATE {} SET {} = NULL cannot backfill NULL values",
@@ -3775,7 +3731,6 @@ impl SqlMigrationExtractor {
             ));
         }
 
-        let rhs_core = Self::strip_outer_parens(&rhs_toks);
         if rhs_core.len() == 1 && rhs_core[0].is_word("DEFAULT") && !cdef.has_default {
             return Err(cur.err(
                 &format!(
@@ -3860,7 +3815,7 @@ impl SqlMigrationExtractor {
 
         let wcore = Self::strip_outer_parens(&where_toks);
         let wcol_name =
-            self.extract_where_is_null_col(&wcore, &ts_snap, alias.as_deref(), cur, line)?;
+            self.extract_where_is_null_col(wcore, &ts_snap, alias.as_deref(), cur, line)?;
         if !wcol_name.eq_ignore_ascii_case(&cdef.name) {
             return Err(cur.err(
                 &format!(

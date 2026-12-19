@@ -718,6 +718,72 @@ class FailClosedRejectionTest(unittest.TestCase):
                 sql = f"CREATE TABLE users (id INT PRIMARY KEY, email TEXT);\nUPDATE users SET email = {null_expr} WHERE email IS NULL;\n"
                 self._assert_sql_fails(sql, expected_line=2)
 
+    def test_cast_wrappers_preserve_null_in_backfills_and_defaults(self):
+        create = "CREATE TABLE users (id INT PRIMARY KEY, email TEXT);\n"
+        for dialect, expr in (
+            ("postgres", "(NULL)::text"),
+            ("postgres", "CAST((NULL) AS TEXT)"),
+            ("postgres", "(CAST(NULL AS VARCHAR(10)))::text"),
+            ("postgres", "CAST((NULL)::text AS VARCHAR(10))::text"),
+            ("mysql", "CAST(CAST(NULL AS CHAR) AS CHAR)"),
+        ):
+            with self.subTest(dialect=dialect, expr=expr):
+                self._assert_sql_fails(
+                    create + f"UPDATE users SET email = {expr} WHERE email IS NULL;",
+                    dialect=dialect, expected_fragment="cannot backfill NULL values", expected_line=2,
+                )
+                self._assert_sql_fails(
+                    create + f"ALTER TABLE users ADD COLUMN tag TEXT NOT NULL DEFAULT {expr};",
+                    dialect=dialect, expected_fragment="DEFAULT NULL", expected_line=2,
+                )
+
+    def test_cast_self_assignment_cannot_backfill(self):
+        for dialect, table, expr in (
+            ("postgres", "users", "email::text"),
+            ("postgres", "users", "CAST(users.email AS TEXT)"),
+            ("postgres", "users AS u", 'CAST((u."email")::text AS VARCHAR(10))'),
+            ("mysql", "users", "CAST((email) AS CHAR)"),
+        ):
+            with self.subTest(dialect=dialect, expr=expr):
+                self._assert_sql_fails(
+                    f"CREATE TABLE users (email TEXT);\nUPDATE {table} SET email = {expr} WHERE email IS NULL;",
+                    dialect=dialect, expected_fragment="leaves column NULL", expected_line=2,
+                )
+
+    def test_cast_backfill_accepts_other_column_and_fallback(self):
+        for expr in ("users.source::text", "CAST(COALESCE(email, 'fallback') AS TEXT)", "'email'::text"):
+            with self.subTest(expr=expr):
+                sql = (
+                    "CREATE TABLE users (email TEXT, source TEXT NOT NULL);\n"
+                    f"UPDATE users SET email = {expr} WHERE email IS NULL;"
+                )
+                with mock.patch("sys.stdin", io.StringIO(sql)):
+                    out = extract_sql_migration(["-"], dialect="postgres")
+                self.assertEqual(out.splitlines().count("  backfill users.email"), 1)
+
+    def test_default_nullness_is_invariant_under_cast_composition(self):
+        wrappers = ("({})", "CAST({} AS VARCHAR(10))", "({})::text")
+        for outer in wrappers:
+            for inner in wrappers:
+                for literal, step in (("NULL", "drop_default"), ("'NULL'", "set_default")):
+                    expr = outer.format(inner.format(literal))
+                    with self.subTest(expr=expr):
+                        sql = f"CREATE TABLE t (c TEXT); ALTER TABLE t ALTER COLUMN c SET DEFAULT {expr};"
+                        with mock.patch("sys.stdin", io.StringIO(sql)):
+                            out = extract_sql_migration(["-"], dialect="postgres")
+                        self.assertIn(f"  {step} t.c\n", out)
+
+    def test_nested_default_distinguishes_null_from_string(self):
+        sql = """CREATE TABLE users (id INT PRIMARY KEY, email TEXT);
+ALTER TABLE users ALTER COLUMN email SET DEFAULT CAST((NULL) AS TEXT);
+ALTER TABLE users ALTER COLUMN email SET DEFAULT CAST(('NULL') AS TEXT);
+UPDATE users SET email = ('NULL')::text WHERE email IS NULL;
+"""
+        with mock.patch("sys.stdin", io.StringIO(sql)):
+            out = extract_sql_migration(["-"], dialect="postgres")
+        steps = [line.strip() for line in out.splitlines() if line.strip().endswith("users.email")]
+        self.assertEqual(steps, ["drop_default users.email", "set_default users.email", "backfill users.email"])
+
     def test_reject_do_dollar_quoted_plpgsql_block(self):
         sql = textwrap.dedent(
             """\
@@ -947,6 +1013,10 @@ class FailClosedRejectionTest(unittest.TestCase):
             "'a' || 'b'",
             "email",
             "CAST(now() AS TEXT)",
+            "CAST((now())::text AS VARCHAR(10))::text",
+            "CAST(NULL AS TEXT AS TEXT)",
+            "('ok')::text::",
+            "CAST('ok' AS TEXT) || ('more')",
             "now()::text",
         ]
         for expr in bad_defaults:
@@ -1614,6 +1684,16 @@ class FailClosedRejectionTest(unittest.TestCase):
 
 
 class SqlExtractCliAndSqlmCompatibilityTest(unittest.TestCase):
+    def test_nested_null_backfill_cli_fails_without_emitting_model(self):
+        result = subprocess.run(
+            [str(native_xiryu()), "domain", "sql-extract", "-"],
+            input="CREATE TABLE users (email TEXT);\nUPDATE users SET email = CAST((NULL) AS TEXT) WHERE email IS NULL;",
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("cannot backfill NULL values", result.stderr)
+
     def test_domain_sql_extract_cli_stdout_outfile_stdin_and_exit_2_errors(self):
         sql = textwrap.dedent(
             """\

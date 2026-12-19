@@ -38,6 +38,26 @@ Projects can define a custom DSFL in a **single pure-TOML file** without writing
 - **`approval_flow` (`domains/approval_flow/`, `.aflow`):** Models finite-horizon approval workflows (`states`, `initial`, `roles`, multi-role `user`, actor `records` / `record` / `clear_record`, `flags`, `counter`, `transition ... when/set/clear/inc/reset/record/clear_record` including `actor ==/!= <slot>` and `has_role`, `deny <role|user>`, `assume`) and safety properties (`forbid_state`, `forbid_flag`, `require_before`, `separate`). Lowers to `.xry` `mode bmc` (`steps <horizon>`), so `VERIFIED` is bounded up to `horizon` steps. User-facing examples live in `examples/approval_flow/` (for standard workflows, prefer declarative `--domain workflow` which needs zero Python and supports all 4 modes).
 - **`sql_migration` (`domains/sql_migration/`, `.sqlm` + `domain sql-extract`):** Models zero-downtime database schema migrations (`dialect postgres | mysql`, `table` with `col`/`fk`/`soft_delete`, `release` I/O profiles `reads`/`writes`/`soft_deletes`/`hard_deletes`, `initial_release`, `migration [allow_rollback]` with `add_column`, `drop_column`, `rename_column`, `backfill`, `set_default`/`drop_default`, `add_check_not_null [not_valid]`, `validate_check`, `set_not_null [lock_none]`, `drop_not_null`, `create_index [unique] [concurrently] [lock_none]`, `add_fk`/`validate_fk`/`drop_fk`, `rolling_deploy`/`start_deploy`/`complete_deploy`, `assume`, and `check` over `read_write_safety`, `backfill_safety`, `zero_downtime_lock`, `fk_integrity`, `soft_delete_integrity`). Explicit `horizon` must meet the minimum execution lower bound `min_horizon` (`M + 2` with `allow_rollback` or `soft_deletes` when releases exist, `M + 1` otherwise when releases exist, `M` with no releases; omit `horizon` for default `M + 4`). Paired with `domain sql-extract` (Rust forge `xiryu-forge-rs/src/sql_extract/`; `xiryu-forge/sql_extract.py` is a thin wrapper) to lower real PostgreSQL/MySQL `migrations/*.sql` + optional `releases.toml`/`.json` directly into `.sqlm` (failing closed with `exit 2` on `SERIAL`/`GENERATED`/non-constant `DEFAULT`/inline `UNIQUE`/`PRIMARY KEY`/`CHECK` in `ALTER TABLE`, MySQL `ADD CHECK`, `ADD FOREIGN KEY ... LOCK=NONE`, blocking `ALGORITHM=COPY`/`LOCK=SHARED`/`LOCK=EXCLUSIVE` and duplicate `ALGORITHM`/`LOCK`, column type changes, `COMMIT`/`END AND CHAIN`, PG `BEGIN` mixing `UPDATE` backfill with `ACCESS EXCLUSIVE` `ALTER TABLE` or same-txn/same-stmt `NOT VALID`+`VALIDATE`/`CREATE INDEX`, MySQL `"..."` tokens, `\` inside `'...'` string literals, `/*!...*/`/`/*M!...*/` executable comments, MySQL `--` without whitespace, and bare `\r` or NUL `\x00`; trusting `-- xiryu:` deploy pragmas, `releases` `reads`/`writes` profiles, and single-statement autocommit outside `BEGIN...COMMIT`). User-facing showcase specs and SQL PR directories live in `examples/db/` (`domains/<name>/examples/` is strictly internal acceptance-gate test data).
 
+## SQL backfills
+
+Before checking a migration, use `domain sql-extract` to inspect which steps will enter the model.
+For example, this assignment leaves the selected rows null.
+
+```sh
+printf '%s\n' 'CREATE TABLE users (email TEXT);' \
+  'UPDATE users SET email = CAST((NULL) AS TEXT) WHERE email IS NULL;' |
+  "$XIRYU/xiryu-forge-rs/target/release/xiryu" domain sql-extract -
+```
+
+Expect exit 2, empty stdout and `cannot backfill NULL values` on stderr. Extraction stops before verification.
+Assigning the target column itself also leaves the selected rows null. For example,
+`UPDATE users SET email = email::text WHERE email IS NULL;` exits 2 with `leaves column NULL`.
+Parentheses, supported `CAST(... AS type)` and PostgreSQL `::type` casts preserve literal nullness.
+For nullable columns, `SET DEFAULT` with a cast SQL `NULL` emits `drop_default`, while the text
+literal `'NULL'` emits `set_default`. Successful extraction alone cannot establish that arbitrary
+SQL expressions return non-null values or that a migration is safe. Check the generated model with
+`check --domain sql_migration`.
+
 ## Guarantee Scope
 
 When reporting results from `domain verify` or `check --domain`:

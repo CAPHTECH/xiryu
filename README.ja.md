@@ -340,6 +340,8 @@ xiryu check --domain approval_flow examples/approval_flow/safe_workflow.aflow
 xiryu domain new my_domain requirements.md --llm-cmd "claude -p"
 ```
 
+`domain sql-extract` は、SQL の `NULL` や更新対象の列自体を代入するバックフィルを、括弧や対応する型変換が重なっていても終了コード 2 で拒否します。[実行例](skills/xiryu/references/domain-dsl.md#sql-backfills)を参照してください。
+
 ## 結果と終了コード
 
 終了コードだけでなく、状態の行（`[xiryu] Result: ...`）を読んでください。

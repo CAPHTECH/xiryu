@@ -435,6 +435,8 @@ xiryu check --domain approval_flow examples/approval_flow/safe_workflow.aflow
 xiryu domain new my_domain requirements.md --llm-cmd "claude -p"
 ```
 
+`domain sql-extract` rejects backfills that assign SQL `NULL` or the target column itself, even through nested parentheses and supported casts (exit 2). See the [SQL backfill example](skills/xiryu/references/domain-dsl.md#sql-backfills).
+
 ## Results and exit codes
 
 Read the status line (`[xiryu] Result: ...`), not only the exit code.
