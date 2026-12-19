@@ -40,7 +40,7 @@
   },
   "fail": {
    "files": {
-    "out.sarif": "10244f7792447d44ee3ffda357da332901a1c2226476b537ea09970d9001f20e",
+    "out.sarif": "18fff0e5e80761511c3c44009a66ad71aa148f483ecc542b76c5c07fa934d48a",
     "report.json": "83837d3240696e4f3d61d699b8276036b97d41b1ba363f54656c87cddf5a5ad0"
    },
    "level": "exact",
@@ -98,7 +98,7 @@
   "missing": {
    "files": {
     "a.json": "d3fa7736f26fb334fa34bce3f1fbb9310c782fada611f6bcf3ee05d74eba7842",
-    "b.sarif": "d9e21e51ad92caac5cdc0033a23c19afa747d8a626c086950ba74bcb4a7bc41c"
+    "b.sarif": "8382a370381aa75b45337ff571df4afe7073e1aa436a630f1febed1a0958f579"
    },
    "level": "exact",
    "rc": 2,
@@ -178,7 +178,7 @@
   },
   "waiver_2000": {
    "files": {
-    "out.sarif": "c30d45e7db8a8cfb5b79dd07ecd6657e0c18e41906865df8f3fd9dbf5477320e"
+    "out.sarif": "4f8c62accda5f628b01002e8b74a878adcb0c2f397f341ea69d38d650b4435e8"
    },
    "level": "exact",
    "rc": 1,
@@ -198,7 +198,7 @@
   },
   "waiver_2099": {
    "files": {
-    "out.sarif": "6520399953c3ab107fdf800c136eb753fcaba8dbbae81856546e45a8c61f706c"
+    "out.sarif": "d29887509eca469b2581517a450d0447d9a4687ab1dfa8e54ba44b2e8a739095"
    },
    "level": "exact",
    "rc": 0,
@@ -247,6 +247,17 @@
     "waiver_2099"
    ],
    "reason": "Bump version to 0.4.0",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "fail",
+    "missing",
+    "waiver_2000",
+    "waiver_2099"
+   ],
+   "reason": "Bump version to 0.5.0",
    "removed": []
   }
  ]
