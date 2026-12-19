@@ -161,7 +161,9 @@ Its sparse variable numbers are for the proof model only. Rust emits a dense
 layout and checks rules once per time. The Rust test
 `bounded_bool_traces_and_shifted_bad_time` exhausts 2,728 fixed traces across both initial values of a two-bit
 model for depths 0 through 4 and detects a one-tick shift of the final
-property at every positive depth. This is semantic correspondence evidence.
+property at every positive depth. In `bounded_violation_can_end_in_deadlock`
+the only violation ends at depth one. Queries at zero, two and three are
+unsatisfiable, so checking only the maximum depth would miss it.
 The exact clause comparison in §6 is still restricted to depth one.
 
 Run from `xiryu-proof/` with the pinned toolchain.
@@ -187,7 +189,16 @@ The Rust test `finite_codes_bounds_and_missing_range_constraints` fixes every
 code for singleton and three-label enums and integers -2..-2 and -2..1.
 It checks the unconditional query and equality to each value at depth zero.
 Removing the positive clause admits the all-zero code. Removing pairwise
-exclusions admits a two-bit code for each non-singleton domain. The proof
+exclusions admits a two-bit code for each non-singleton domain.
+
+`finite_blocks_at_each_time` varies one field at a time in a mixed integer
+and enum model at times 0, 1 and 2. The test checks the complete query with
+`havoc` and a second query with the actions removed. The latter isolates the
+domain constraints because the lowered action can independently exclude an
+empty next-state code. Only the isolated query is mutated. Removing one
+positive or negative clause per block and time exposes 12 invalid assignments.
+
+The proof
 does not establish Rust integer conversion, typed expression lowering,
 arithmetic operations, or composition of typed transitions across time.
 
@@ -283,9 +294,9 @@ Observed: exit `0`; every theorem in `XiryuDeclSoundness.lean` prints only stand
 (cd xiryu-forge-rs && cargo test --test decl_soundness_correspondence)
 ```
 
-Observed: exit `0`, `8 passed; 0 failed`:
-* `bounded_bool_traces_and_shifted_bad_time` (§2a)
-* `finite_codes_bounds_and_missing_range_constraints` (§2b)
+Observed: exit `0`, `10 passed; 0 failed`:
+* `bounded_bool_traces_and_shifted_bad_time` and `bounded_violation_can_end_in_deadlock` (§2a)
+* `finite_codes_bounds_and_missing_range_constraints` and `finite_blocks_at_each_time` (§2b)
 * `minimal_fragment_exhaustive_three_way_correspondence` — 10 minimal-fragment `.dsl` specs, exhaustive
   three-way agreement (direct fragment semantics ↔ Path B `SemObject` ↔ Path A CNF auxiliary extension)
   across all `2^(2n)` state pairs;

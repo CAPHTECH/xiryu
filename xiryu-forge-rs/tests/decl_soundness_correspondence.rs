@@ -743,3 +743,66 @@ fn finite_codes_bounds_and_missing_range_constraints() {
         }
     }
 }
+
+// An idle action would copy valid bits and conceal missing constraints.
+// Use havoc to exercise changes to both fields at every step.
+#[test]
+fn finite_blocks_at_each_time() {
+    let schema = load_protocol_schema();
+    let source = "enum color = red | green | blue\nint level -1..0\n\
+                  action choose: havoc color, level\nforbid true\nmode bmc\nsteps 2\n";
+    let ir = parse_declarative_spec(&schema, source, &ParseOptions::default()).unwrap();
+    let mut spec = parse_xry_spec(&emit_xry(&ir)).unwrap();
+    // The DSL lowers havoc into equality disjunctions that can also enforce
+    // nonempty next-state codes. Isolate the domain clauses for mutation tests.
+    let full = build_safety(&spec, 2, true, false).unwrap();
+    spec.actions.clear();
+    let clean = build_safety(&spec, 2, true, false).unwrap();
+    assert_eq!(clean.num_atoms, 5);
+    // emit_xry groups the two integer atoms before the three enum atoms.
+    let valid = 0b00101_00101_00101usize;
+    assert!(trace_extends(&clean, valid));
+    for t in 0..=2 {
+        for (offset, width) in [(0, 2), (2, 3)] {
+            let start = t * 5 + offset;
+            let others = valid & !(((1 << width) - 1) << start);
+            for code in 0usize..1 << width {
+                let bits = others | (code << start);
+                assert_eq!(trace_extends(&full, bits), code.is_power_of_two());
+                assert_eq!(
+                    trace_extends(&clean, bits),
+                    code.is_power_of_two(),
+                    "t={t} offset={offset} code={code:b}"
+                );
+            }
+            let first = start as i32 + 1;
+            let positive = (first..first + width).collect::<Vec<_>>();
+            for (clause, invalid) in [(positive, 0), (vec![-first, -first - 1], 3)] {
+                let mut mutant = clean.clone();
+                mutant.clauses.retain(|c| c != &clause);
+                assert_eq!(mutant.clauses.len() + 1, clean.clauses.len());
+                assert!(
+                    trace_extends(&mutant, others | (invalid << start)),
+                    "missing clause {clause:?} at t={t}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn bounded_violation_can_end_in_deadlock() {
+    let schema = load_protocol_schema();
+    let source = "var done\ninit not done\naction finish: not done => next.done\n\
+                  forbid done\nmode bmc\nsteps 3\n";
+    let ir = parse_declarative_spec(&schema, source, &ParseOptions::default()).unwrap();
+    let spec = parse_xry_spec(&emit_xry(&ir)).unwrap();
+    for k in 0..=3 {
+        let cnf = build_safety(&spec, k, true, false).unwrap();
+        let witnesses: Vec<_> = (0..1 << (k + 1))
+            .filter(|&bits| trace_extends(&cnf, bits))
+            .collect();
+        // The only violation is false -> true. There is no legal padding step.
+        assert_eq!(witnesses, if k == 1 { vec![0b10] } else { vec![] }, "k={k}");
+    }
+}
