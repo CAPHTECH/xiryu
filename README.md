@@ -479,6 +479,8 @@ For **DSFLs** (`domains/<name>/`), there is no trusted persisted `.gate.json` in
 
 ## Run the tests
 
+For reproducible Linux measurements of translation validation, SAT, DRAT checking and explicit search, see the [stage cost benchmark](benchmarks/README.md).
+
 The test suite uses only the Python standard library (`unittest`). Build the kernels first, then run from the repository root:
 
 ```bash

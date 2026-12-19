@@ -399,6 +399,10 @@ With several specs in one `check` (plain or `--domain`), each spec's result or e
 
 - Declarative DSFL semantics-to-CNF formal boundary (`xiryu-proof/DECL_MODEL_GAP.md` §§2a–2b). When explaining a safety result, distinguish Lean model theorems, finite Rust correspondence checks and kernel-accepted individual proofs. The post-IR Boolean fragment has a one-step proof (`compileDeclStep1_sem_iff`) and a compositional BMC proof at every finite depth including zero (`badRun_iff_sat`). Independent `enum_iff` and `int_iff` proofs cover one-hot value representation. Parsing, arithmetic, typed transitions, induction, LTL and refinement of the Rust implementation remain unproved. See `references/interpreting-results.md` for checks and limits.
 
+## Measuring verification costs
+
+For Linux checkout performance investigations, follow [the stage cost guide](references/interpreting-results.md#stage-cost-benchmark). Compare bounded verdicts before comparing timings and retain cutoff rows. Check the row result for failed parallel queries even when BMC found a violation.
+
 ## Guardrails
 
 - Never claim a property holds unless the run printed VERIFIED with exit 0; state the mode and the Detail line.
