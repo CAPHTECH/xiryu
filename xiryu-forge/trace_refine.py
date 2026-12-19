@@ -74,6 +74,10 @@ class ObsError(runner.XiryuError):
     """Static `obs.toml` error (exit 2)."""
 
 
+class HiddenAssignmentLimit(ObsError):
+    """The hidden variables exceed the observation adapter's enumeration limit."""
+
+
 class _Undefined(Exception):
     def __init__(self, path_text: str):
         super().__init__(path_text)
@@ -1429,7 +1433,7 @@ def load_obs(text: str, spec: bc.Spec, source: str = "obs", naming: _Naming | No
         d = decls[h]
         n_hidden *= 2 if d.kind == "bool" else len(d.values)
         if n_hidden > MAX_HIDDEN_ASSIGNMENTS:
-            raise ObsError(
+            raise HiddenAssignmentLimit(
                 f"{source}: hidden variables span more than {MAX_HIDDEN_ASSIGNMENTS} abstract valuations"
             )
 

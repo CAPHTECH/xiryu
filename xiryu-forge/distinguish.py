@@ -28,6 +28,7 @@ from __future__ import annotations
 import itertools
 import json
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,7 @@ import annotation_reader
 import bmc_compiler as bc
 import conformance as cf
 import domain_engine
+import declarative_schema as ds
 import domain_tv
 import runner
 import rust_bridge
@@ -64,6 +66,14 @@ REASON_NO_CMD = "NO_CMD"
 
 
 # ------------------------------------------------------------------ deterministic model adapter
+class _EnumerationLimit(runner.XiryuError):
+    """The initial or successor candidate space exceeds the adapter budget."""
+
+
+class _UnsupportedModel(runner.XiryuError):
+    """Outside the deterministic, shared-input fragment."""
+
+
 def _collect_and_conjuncts(node: Any) -> list[Any]:
     if isinstance(node, bc.AndNode):
         out: list[Any] = []
@@ -172,7 +182,7 @@ class _DetModel:
         for n in self.names:
             total *= len(doms[n])
             if total > MAX_INIT_ENUM:
-                raise runner.XiryuError(
+                raise _EnumerationLimit(
                     f"{self.label}: initial-state search space exceeds {MAX_INIT_ENUM} candidates "
                     "(distinguish requires finite deterministic models with enumerable initial states)"
                 )
@@ -182,13 +192,13 @@ class _DetModel:
             if all(domain_tv._eval_a(e, s, None) for e in self.spec.inits) and self.model.rules_hold(s):
                 found.append(s)
                 if len(found) > 1:
-                    raise runner.XiryuError(
+                    raise _UnsupportedModel(
                         f"{self.label}: unsupported nondeterministic initial state "
                         "(more than one legal initial state; distinguish currently supports deterministic models "
                         "with a unique legal initial state)"
                     )
         if not found:
-            raise runner.XiryuError(f"{self.label}: empty legal initial set (init + assume unsatisfiable)")
+            raise _UnsupportedModel(f"{self.label}: empty legal initial set (init + assume unsatisfiable)")
         return found[0]
 
     def det_step(self, s: dict[str, Any], pub_act: str) -> tuple[str, dict[str, Any], bool]:
@@ -211,7 +221,7 @@ class _DetModel:
         for n in written:
             total *= len(doms[n])
             if total > cf.MAX_SUCCESSOR_ENUM:
-                raise runner.XiryuError(
+                raise _EnumerationLimit(
                     f"{self.label}: action `{pub_act}` successor space ({total}) exceeds {cf.MAX_SUCCESSOR_ENUM} (no verdict)"
                 )
         succs: list[dict[str, Any]] = []
@@ -221,7 +231,7 @@ class _DetModel:
             if self.model.step_ok(act, s, c) and self.model.rules_hold(c):
                 succs.append(c)
                 if len(succs) > 1:
-                    raise runner.XiryuError(
+                    raise _UnsupportedModel(
                         f"{self.label}: unsupported nondeterministic action `{pub_act}` "
                         "(multiple legal successors from one state)"
                     )
@@ -263,7 +273,7 @@ def _load_one_model(
     spec_text: str,
     obs_text: str,
     *,
-    domain: str | None,
+    domain: str | ds.DeclarativeSchema | None,
     base_dir: Path | None,
     source_name: str | None,
     obs_name: str,
@@ -283,7 +293,7 @@ def _load_one_model(
         spec = cf._parse_spec(spec_text, base_dir, source_name)
         roles = cf._read_roles(spec, spec_text, base_dir, source_name)
     if not spec.actions:
-        raise runner.XiryuError(f"{label}: distinguish requires a spec with named `action` declarations")
+        raise _UnsupportedModel(f"{label}: distinguish requires a spec with named `action` declarations")
     tr._assert_no_action_refs(spec)
     obs = tr.load_obs(obs_text, spec, obs_name, naming=naming)
     return _DetModel(label, spec, obs, roles, naming=naming, tv_info=tv_info)
@@ -293,20 +303,20 @@ def _check_shared_interface(left: _DetModel, right: _DetModel) -> None:
     if left.public_actions != right.public_actions:
         only_l = sorted(set(left.public_actions) - set(right.public_actions))
         only_r = sorted(set(right.public_actions) - set(left.public_actions))
-        raise runner.XiryuError(
+        raise _UnsupportedModel(
             "models do not share the same input action set "
             f"(left-only: {only_l or '-'}; right-only: {only_r or '-'})"
         )
     for act in left.public_actions:
         if left.roles_by_pub[act] != right.roles_by_pub[act]:
-            raise runner.XiryuError(
+            raise _UnsupportedModel(
                 f"action `{act}` has mismatched conformance roles "
                 f"({left.label}={left.roles_by_pub[act]}, {right.label}={right.roles_by_pub[act]})"
             )
     left_obs_by_disp = {left.var_display(v): v for v in left.obs_internal_vars}
     right_obs_by_disp = {right.var_display(v): v for v in right.obs_internal_vars}
     if sorted(left_obs_by_disp) != sorted(right_obs_by_disp):
-        raise runner.XiryuError(
+        raise _UnsupportedModel(
             f"obs.toml mapped variables differ between models ({sorted(left_obs_by_disp)} vs {sorted(right_obs_by_disp)})"
         )
     for disp_name, lv in sorted(left_obs_by_disp.items()):
@@ -315,7 +325,7 @@ def _check_shared_interface(left: _DetModel, right: _DetModel) -> None:
         lvals = tuple(left.display_image({lv: val})[disp_name] for val in left.model._domain(lv))
         rvals = tuple(right.display_image({rv: val})[disp_name] for val in right.model._domain(rv))
         if ld.kind != rd.kind or lvals != rvals:
-            raise runner.XiryuError(
+            raise _UnsupportedModel(
                 f"observed variable `{disp_name}` has mismatched domain between models "
                 f"({ld.kind} {lvals} vs {rd.kind} {rvals})"
             )
@@ -449,6 +459,8 @@ def _search_distinguishing(
         (left.state_key(left.initial_state), right.state_key(right.initial_state))
     }
     hit_depth_limit = False
+    hit_state_limit = False
+    witness: _SearchResult | None = None
     max_depth_seen = 0
 
     idx = 0
@@ -456,6 +468,10 @@ def _search_distinguishing(
         node = queue[idx]
         idx += 1
         if node.depth > max_depth_seen:
+            # Finish every action from the current BFS layer. Never expand a
+            # partially admitted next layer: a shortest witness could be missed.
+            if witness is not None or hit_state_limit:
+                break
             max_depth_seen = node.depth
         if node.depth >= depth:
             if drivable_pub:
@@ -464,6 +480,10 @@ def _search_distinguishing(
         for act in drivable_pub:
             out_l, next_l, _ = left.det_step(node.sl, act)
             out_r, next_r, _ = right.det_step(node.sr, act)
+            if witness is not None:
+                # Keep the first shortest trace but still detect nondeterminism
+                # in the rest of this layer, regardless of action sort order.
+                continue
             obs_l = left.project_obs(next_l, observed_internal=ol_vars)
             obs_r = right.project_obs(next_r, observed_internal=or_vars)
             if (out_l, obs_l) != (out_r, obs_r):
@@ -476,7 +496,7 @@ def _search_distinguishing(
                 seq, trace = _reconstruct_trace(
                     left, right, queue, idx - 1, act, out_l, next_l, out_r, next_r, ol_vars, or_vars
                 )
-                return _SearchResult(
+                witness = _SearchResult(
                     found=True,
                     stopped_by="found",
                     explored_product_states=len(visited),
@@ -488,31 +508,26 @@ def _search_distinguishing(
                     divergence_kind=div_kind,
                     expected_trace=trace,
                 )
+                continue
+            if hit_state_limit:
+                continue
             pair = (left.state_key(next_l), right.state_key(next_r))
             if pair not in visited:
                 if len(visited) >= max_states:
-                    return _SearchResult(
-                        found=False,
-                        stopped_by="state_budget",
-                        explored_product_states=len(visited),
-                        max_depth_explored=max_depth_seen,
-                        exhaustive_within_horizon=False,
-                        reached_closure=False,
-                        input_sequence=[],
-                        diverging_step=None,
-                        divergence_kind=None,
-                        expected_trace=None,
-                    )
+                    hit_state_limit = True
+                    continue
                 visited.add(pair)
                 queue.append(_Node(next_l, next_r, idx - 1, act, out_l, out_r, node.depth + 1))
 
-    if hit_depth_limit:
+    if witness is not None:
+        return witness
+    if hit_state_limit or hit_depth_limit:
         return _SearchResult(
             found=False,
-            stopped_by="depth_limit",
+            stopped_by="state_budget" if hit_state_limit else "depth_limit",
             explored_product_states=len(visited),
             max_depth_explored=max_depth_seen,
-            exhaustive_within_horizon=True,
+            exhaustive_within_horizon=not hit_state_limit,
             reached_closure=False,
             input_sequence=[],
             diverging_step=None,
@@ -1829,6 +1844,12 @@ def run_distinguish_cli(*args: Any, **kwargs: Any) -> int:
         ) from e
 
 
+def _read_obs_file(path: str) -> str:
+    if trace_check._is_stdin_target(path):
+        raise runner.XiryuError("OBS must be a file")
+    return runner._read_input(Path(path))
+
+
 def _run_distinguish_cli(
     spec_arg: str,
     obs_arg: str | None,
@@ -1886,9 +1907,7 @@ def _run_distinguish_cli(
 
     if obs_arg is None:
         raise runner.XiryuError("distinguish requires OBS (the obs.toml observation contract)")
-    if trace_check._is_stdin_target(obs_arg):
-        raise runner.XiryuError("OBS must be a file")
-    obs_text = runner._read_input(Path(obs_arg))
+    obs_text = _read_obs_file(obs_arg)
 
     right_text: str | None = None
     right_base_dir: Path | None = None
@@ -1935,3 +1954,66 @@ def _run_distinguish_cli(
         trace_check._write_json_out(trace_out, jsonl_payload)
     cf._emit(report, json_out, json_compact, format_text_report(report))
     return int(report["exit_code"])
+
+
+def _classify_survivors(original: str, options: dict[str, Any],
+                        mutants: Iterable[tuple[str, str]], schema_path: str | None = None) -> list[dict[str, Any]]:
+    """Read each survivor once, sharing only the resolved original model."""
+
+    def load(label: str, body: str) -> _DetModel:
+        return _load_one_model(label, body, obs_text, domain=domain, base_dir=None,
+                               source_name=label, obs_name=options["path"])
+
+    def failure(mid: str, exc: Exception) -> dict[str, Any]:
+        if isinstance(exc, tr.HiddenAssignmentLimit):
+            return {"id": mid, "status": "INCOMPLETE", "stopped_by": "hidden_assignment_limit", "detail": str(exc)}
+        if isinstance(exc, cf._BudgetExceeded):
+            return {"id": mid, "status": "INCOMPLETE", "stopped_by": "state_check_limit", "detail": str(exc)}
+        if isinstance(exc, _EnumerationLimit):
+            return {"id": mid, "status": "INCOMPLETE", "stopped_by": "enumeration_limit", "detail": str(exc)}
+        status = "UNSUPPORTED" if isinstance(exc, _UnsupportedModel) else "ERROR"
+        return {"id": mid, "status": status, "detail": str(exc)}
+
+    try:
+        obs_text = _read_obs_file(options["path"])
+        # Reuse native schema selection for every model, including explicit paths
+        # that would not be found by Python's independent domain-name lookup.
+        domain = ds.load_declarative_schema(Path(schema_path)) if schema_path else options["domain"]
+        left = load("original", original)
+        actions, _ = _resolve_model_env(left, None)
+    except Exception as exc:
+        return [failure(mid, exc) for mid, _ in mutants]
+
+    rows = []
+    for mid, body in mutants:
+        try:
+            # Count the same candidate checks as a standalone search, irrespective of mutant order.
+            left._step_cache.clear()
+            left.model.budget[0] = left.model.budget_total
+            right = load(mid, body)
+            _check_shared_interface(left, right)
+            search = _search_distinguishing(left, right, actions, depth=options["depth"],
+                                             max_states=options["max_states"])
+            row = {"id": mid, "explored_product_states": search.explored_product_states,
+                   "stopped_by": search.stopped_by, "reached_closure": search.reached_closure}
+            if search.found:
+                row.update(status="DISTINGUISHED", input_sequence=search.input_sequence,
+                           divergence_kind=search.divergence_kind)
+            elif search.reached_closure:
+                row["status"] = "OBSERVATIONALLY_EQUIVALENT"
+            else:
+                row["status"] = "INCOMPLETE"
+            rows.append(row)
+        except Exception as exc:
+            # An invalid mutation must not suppress results for later survivors.
+            rows.append(failure(mid, exc))
+    return rows
+
+
+if __name__ == "__main__":
+    header = json.loads(sys.stdin.buffer.readline())
+    rows = _classify_survivors(header["original"], header["options"], map(json.loads, sys.stdin.buffer),
+                               header.get("schema_path"))
+    # The native reader expects UTF-8 without a BOM, independent of PYTHONIOENCODING.
+    sys.stdout.reconfigure(encoding="utf-8")
+    json.dump(rows, sys.stdout)

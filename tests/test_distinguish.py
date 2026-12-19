@@ -3,6 +3,7 @@ plus declarative DSFL `--domain` conformance."""
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -10,12 +11,13 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from helpers import EXAMPLES, REPO, requires_cadical, requires_kernel, run_xiryu
+from helpers import EXAMPLES, KERNEL_BIN, REPO, cadical_path, requires_cadical, requires_kernel, run_xiryu
 
 EX_CONF = EXAMPLES / "conformance"
 BOOKING_SPEC = EX_CONF / "booking.xry"
@@ -147,6 +149,390 @@ class DistinguishTest(unittest.TestCase):
 
     def scripted_cmd(self, plan: dict) -> str:
         return _cmd(sys.executable, self.scripted, json.dumps(plan))
+
+    def test_meta_survivor_observations(self):
+        folder = EXAMPLES / "meta_obs"
+        report = self.root / "audit.json"
+        args = ["meta", "--json-out", str(report), "--domain", str(folder / "flags.toml"),
+                str(folder / "mark.dsl")]
+        baseline = run_xiryu(*args)
+        self.assertEqual(baseline.returncode, 1, baseline.stderr)
+        original = json.loads(report.read_text(encoding="utf-8"))
+        self.assertNotIn("survivor_observations", original)
+        for obs, limits, status, stop in [
+            ("visible", [], "DISTINGUISHED", "found"),
+            ("hidden", [], "OBSERVATIONALLY_EQUIVALENT", "closure"),
+            ("hidden", ["--obs-depth", "1"], "INCOMPLETE", "depth_limit"),
+            ("hidden", ["--obs-max-states", "1"], "INCOMPLETE", "state_budget"),
+            ("missing", [], "ERROR", None),
+        ]:
+            with self.subTest(obs=obs, limits=limits):
+                proc = run_xiryu(*args, "--obs", str(folder / (obs + ".toml")), *limits)
+                self.assertEqual(proc.returncode, baseline.returncode, proc.stderr)
+                self.assertEqual(proc.stdout.splitlines()[-1], baseline.stdout.splitlines()[-1])
+                doc = json.loads(report.read_text(encoding="utf-8"))
+                audit = doc.pop("survivor_observations")
+                self.assertEqual(doc, original)
+                self.assertEqual(audit["total"], 1)
+                self.assertEqual(sum(audit["counts"].values()), 1)
+                self.assertEqual(audit["counts"][status], 1, audit)
+                row, = audit["mutants"]
+                self.assertEqual((row["id"], row["status"], row.get("stopped_by")), ("M1", status, stop))
+                if stop == "found":
+                    self.assertEqual(row["input_sequence"], ["finish"])
+                elif stop:
+                    self.assertEqual(row["reached_closure"], stop == "closure")
+
+    def test_meta_observes_the_schema_selected_by_native_audit(self):
+        folder = EXAMPLES / "meta_obs"
+        schema = self.root / "flags.TOML"
+        schema.write_bytes((folder / "flags.toml").read_bytes())
+        report = self.root / "audit.json"
+        proc = run_xiryu("meta", "--domain", str(schema), str(folder / "mark.dsl"),
+                         "--obs", str(folder / "visible.toml"), "--json-out", str(report))
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        doc = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(doc["domain"], "audit_flags")
+        row, = doc["survivor_observations"]["mutants"]
+        self.assertEqual(row["status"], "DISTINGUISHED", row)
+        self.assertEqual(row["input_sequence"], ["finish"])
+
+    def test_meta_observation_reply_uses_utf8_regardless_of_console(self):
+        folder = EXAMPLES / "meta_obs"
+        report = self.root / "audit.json"
+        for encoding in ("utf-16", "utf-8-sig"):
+            with self.subTest(encoding=encoding):
+                proc = run_xiryu("meta", "--domain", str(folder / "flags.toml"), str(folder / "mark.dsl"),
+                                 "--obs", str(folder / "visible.toml"), "--json-out", str(report),
+                                 env=dict(os.environ, PYTHONIOENCODING=encoding))
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                row, = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]["mutants"]
+                self.assertEqual(row["status"], "DISTINGUISHED", row)
+                self.assertEqual(row["input_sequence"], ["finish"])
+
+    def test_meta_many_survivors_under_native_memory_cap(self):
+        # 8 MiB of mutant bodies. The cap allows the audit and one encoded body at a time.
+        spec = self.write("many.xry", "mode bmc\nsteps 1\nvar flag\ninit not flag\n"
+                          + "# " + "x" * 131072 + "\n"
+                          + "".join(f"action try{i}: false => next.flag\n" for i in range(64))
+                          + "invariant true\n")
+        obs = self.write("flag.toml", 'schema = "xiryu-obs/v1"\n[map]\nflag = "$.flag"\n')
+        report = self.root / "audit.json"
+        env = dict(os.environ, XIRYU_MAX_MEMORY_MB="24")
+        args = ["meta", str(spec), "--json-out", str(report)]
+        base = run_xiryu(*args, env=env)
+        self.assertEqual(base.returncode, 1, base.stderr)
+        expected = json.loads(report.read_text(encoding="utf-8"))
+        proc = run_xiryu(*args, "--obs", str(obs), env=env)
+        self.assertEqual(proc.returncode, base.returncode, proc.stderr)
+        self.assertEqual(proc.stdout, base.stdout)
+        doc = json.loads(report.read_text(encoding="utf-8"))
+        audit = doc.pop("survivor_observations")
+        self.assertEqual(doc, expected)
+        self.assertEqual(audit["counts"]["DISTINGUISHED"], 64)
+        self.assertEqual([(m["id"], m["input_sequence"]) for m in audit["mutants"]],
+                         [(f"M{i + 1}", [f"try{i}"]) for i in range(64)])
+
+    def test_meta_report_cannot_replace_observation_contract(self):
+        folder = EXAMPLES / "meta_obs"
+        original = (folder / "visible.toml").read_bytes()
+        obs = self.root / "obs.toml"
+        obs.write_bytes(original)
+        inputs = ["obs.toml"]
+        if sys.platform != "win32":
+            # Resolving ".." before following the link would look for obs.toml in aliases.
+            (self.root / "subdir").mkdir()
+            (self.root / "aliases").mkdir()
+            (self.root / "aliases/link").symlink_to(self.root / "subdir", target_is_directory=True)
+            inputs.append("aliases/link/../obs.toml")
+        for name in inputs:
+            with self.subTest(name=name):
+                proc = run_xiryu("meta", "--domain", str(folder / "flags.toml"), str(folder / "mark.dsl"),
+                                 "--obs", name, "--json-out", str(obs), cwd=self.root)
+                self.assertEqual(obs.read_bytes(), original)
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn("--obs", proc.stderr)
+                self.assertEqual(proc.stdout, "")
+
+    def test_meta_stdin_marker_is_not_a_literal_obs_filename(self):
+        folder = EXAMPLES / "meta_obs"
+        (self.root / "-").write_bytes((folder / "visible.toml").read_bytes())
+        report = self.root / "audit.json"
+        args = ["meta", "--domain", str(folder / "flags.toml"), str(folder / "mark.dsl"),
+                "--json-out", str(report)]
+        for name, expected in [("-", "ERROR"), ("./-", "DISTINGUISHED")]:
+            with self.subTest(name=name):
+                proc = run_xiryu(*args, "--obs", name, cwd=self.root)
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                row, = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]["mutants"]
+                self.assertEqual(row["status"], expected, row)
+
+    def test_meta_rejects_same_invalid_obs_as_distinguish(self):
+        folder = EXAMPLES / "meta_obs"
+        obs = self.root / "invalid.toml"
+        # Bare CR is invalid TOML. Universal newline translation would silently accept it.
+        obs.write_bytes((folder / "visible.toml").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r"))
+        args = ["--domain", str(folder / "flags.toml"), str(folder / "mark.dsl")]
+        code, _, err = self.run_dist_json("--mutant", "M1", *args, str(obs))
+        self.assertEqual(code, 2)
+        self.assertIn("invalid TOML", err)
+        report = self.root / "audit.json"
+        proc = run_xiryu("meta", *args, "--obs", str(obs), "--json-out", str(report))
+        self.assertEqual(proc.returncode, 1)
+        row, = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]["mutants"]
+        self.assertEqual(row["status"], "ERROR")
+        self.assertIn("invalid TOML", row["detail"])
+
+    def test_meta_state_check_limit_is_incomplete_and_local_to_pair(self):
+        with mock.patch.object(sys, "path", [str(REPO / "xiryu-forge"), *sys.path]):
+            import distinguish as dist
+
+        original = """mode bmc
+steps 2
+var flag
+init not flag
+action b: not flag or flag => next.flag
+action z: false => next.flag
+action c: flag => not next.flag
+invariant true
+"""
+        obs = self.write("flag.toml", 'schema = "xiryu-obs/v1"\n[map]\nflag = "$.flag"\n')
+        options = {"domain": None, "path": str(obs), "depth": 8, "max_states": 50}
+        mutants = [("M1", original.replace("not flag or flag", "true")),
+                   ("M2", original.replace("z: false", "z: true"))]
+        # The product needs only two states, but checking b twice and c once exceeds the cap.
+        # M2 must check b with a fresh budget before it can distinguish z.
+        with mock.patch.object(dist.cf, "MAX_CHECKS", 2):
+            first, second = dist._classify_survivors(original, options, iter(mutants))
+        self.assertEqual(first["status"], "INCOMPLETE", first)
+        self.assertEqual(first["stopped_by"], "state_check_limit")
+        self.assertEqual(second["status"], "DISTINGUISHED")
+        self.assertEqual(second["input_sequence"], ["z"])
+
+    def test_meta_hidden_valuation_limit(self):
+        hidden = [f"h{i}" for i in range(13)]
+        spec = self.write("hidden.xry", "mode bmc\nsteps 1\nvar flag\n"
+                          + "".join(f"var {h}\n" for h in hidden)
+                          + "init not flag and " + " and ".join(f"not {h}" for h in hidden)
+                          + "\naction mark: false => next.flag\naction reset: false => not next.flag\ninvariant true\n")
+        report = self.root / "audit.json"
+        for n in (12, 13):
+            with self.subTest(hidden=n):
+                obs = self.write("obs.toml", f'schema = "xiryu-obs/v1"\nhidden = {json.dumps(hidden[:n])}\n'
+                                 '[map]\nflag = "$.flag"\n' + ''.join(f'{h} = "$.{h}"\n' for h in hidden[n:]))
+                proc = run_xiryu("meta", str(spec), "--obs", str(obs), "--json-out", str(report))
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                audit = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]
+                self.assertEqual(audit["total"], 2)
+                self.assertEqual(sum(audit["counts"].values()), 2)
+                self.assertEqual([r["id"] for r in audit["mutants"]], ["M1", "M2"])
+                if n == 12:
+                    self.assertEqual(audit["counts"]["DISTINGUISHED"], 2)
+                else:
+                    self.assertEqual(audit["counts"]["INCOMPLETE"], 2, audit)
+                    for row in audit["mutants"]:
+                        self.assertEqual(row["stopped_by"], "hidden_assignment_limit")
+                    code, _, err = self.run_dist_json("--mutant", "M1", str(spec), str(obs))
+                    self.assertEqual(code, 2)
+                    self.assertIn("more than 4096 abstract valuations", err)
+
+    def test_meta_initial_difference_before_depth_cutoff(self):
+        # Removing the assumption admits two initial states. Flipping it leaves a unique one.
+        spec = self.write("config.dsl", """mode bmc
+steps 2
+states pending, complete
+initial pending
+var cfg_enabled
+assume cfg_enabled
+transition finish: pending -> complete
+invariant true
+""")
+        report = self.root / "audit.json"
+        for hidden, depth, status in [(False, 0, "DISTINGUISHED"), (True, 0, "INCOMPLETE"),
+                                      (True, 2, "OBSERVATIONALLY_EQUIVALENT")]:
+            with self.subTest(hidden=hidden, depth=depth):
+                mapping = ('hidden = ["cfg_enabled"]\n[map]\n' if hidden
+                           else '[map]\ncfg_enabled = "$.cfg_enabled"\n')
+                obs = self.write("cfg.toml", 'schema = "xiryu-obs/v1"\n' + mapping + 'state = "$.state"\n')
+                proc = run_xiryu("meta", "--domain", "state_machine", str(spec), "--obs", str(obs),
+                                 "--obs-depth", str(depth), "--json-out", str(report))
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                audit = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]
+                removed, flipped = audit["mutants"]
+                self.assertEqual((removed["id"], removed["status"]), ("M1", "UNSUPPORTED"))
+                self.assertIn("nondeterministic initial", removed["detail"])
+                self.assertEqual((flipped["id"], flipped["status"]), ("M2", status))
+                if not hidden:
+                    self.assertEqual(flipped["input_sequence"], [])
+                    self.assertEqual(flipped["divergence_kind"], "initial_observation")
+                else:
+                    self.assertEqual(flipped["reached_closure"], depth == 2)
+                    self.assertNotIn("input_sequence", flipped)
+
+    def test_meta_deleted_rule_detaches_its_annotations_only(self):
+        self.write("rules.xry", "#: Freeze the flag.\n# ordinary comment\n  #: id: frozen\nrule not x\n\n")
+        spec = self.write("main.xry", """mode bmc
+steps 2
+var x
+init not x
+include rules.xry
+#: x.conformance.role: env
+action background: true => next.x
+action go: true => next.x
+invariant true
+""")
+        obs = self.write("obs.toml", 'schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n')
+        report = self.root / "report.json"
+        proc = run_xiryu("meta", str(spec), "--obs", str(obs), "--json-out", str(report))
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        row, = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]["mutants"]
+        self.assertEqual(row["status"], "DISTINGUISHED", row)
+        self.assertEqual(row["input_sequence"], ["go"])
+        code, doc, err = self.run_dist_json("--mutant", row["id"], str(spec), str(obs))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(doc["model"]["input_sequence"], ["go"])
+        self.assertEqual(doc["undriven_env"], ["background"])
+
+    def test_meta_annotated_duplicate_constraints_keep_ids_across_jobs(self):
+        self.write("rules.dsl", "#: Keep x off.\nassume not x\n" * 2 + "#: Keep y off.\nassume not y\n\n")
+        spec = self.write("main.dsl", """mode bmc
+steps 2
+states pending, complete
+initial pending
+flags x, y
+include rules.dsl
+transition finish: pending -> complete set y
+invariant true
+""")
+        obs = self.write("obs.toml", 'schema = "xiryu-obs/v1"\n[map]\nstate = "$.state"\nx = "$.x"\ny = "$.y"\n')
+        report = self.root / "report.json"
+        for jobs in ("1", "3"):
+            proc = run_xiryu("meta", "--domain", "state_machine", str(spec), "--jobs", jobs,
+                             "--obs", str(obs), "--json-out", str(report))
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            doc = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual([m["status"] for m in doc["weakening_mutants"]], ["SURVIVED", "VACUOUS"] * 3)
+            rows = doc["survivor_observations"]["mutants"]
+            self.assertEqual([(m["id"], m["status"]) for m in rows],
+                             [("M1", "OBSERVATIONALLY_EQUIVALENT"), ("M3", "OBSERVATIONALLY_EQUIVALENT"),
+                              ("M5", "DISTINGUISHED")])
+            self.assertEqual(rows[-1]["input_sequence"], ["finish"])
+
+    def test_meta_rejects_unsubstantiated_observation_rows(self):
+        # Exercise the native aggregation boundary independently of the Python BFS.
+        helper = self.root / "xiryu-forge"
+        helper.mkdir()
+        (helper / "delegate.py").touch()
+        rows = [
+            {"id": "M1", "status": "OBSERVATIONALLY_EQUIVALENT", "stopped_by": "depth_limit",
+             "reached_closure": False},
+            {"id": "M2", "status": "DISTINGUISHED", "stopped_by": "found", "reached_closure": False,
+             "divergence_kind": "outcome"},
+            {"id": "M3", "status": "OBSERVATIONALLY_EQUIVALENT", "stopped_by": "closure",
+             "reached_closure": True, "explored_product_states": 4},
+        ]
+        (helper / "distinguish.py").write_text(
+            f"import sys\nsys.stdin.buffer.read()\nprint({json.dumps(rows)!r})\n", encoding="utf-8")
+        env = dict(os.environ, XIRYU_HOME=str(self.root), XIRYU_PYTHON=sys.executable,
+                   XIRYU_KERNEL=str(KERNEL_BIN), XIRYU_CADICAL=cadical_path())
+        report = self.root / "report.json"
+        proc = run_xiryu("meta", str(BOOKING_SPEC), "--obs", str(BOOKING_OBS), "--json-out", str(report), env=env)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        audit = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]
+        self.assertEqual([r["status"] for r in audit["mutants"]], ["ERROR", "ERROR", "OBSERVATIONALLY_EQUIVALENT"])
+        self.assertEqual(audit["counts"]["ERROR"], 2)
+        self.assertEqual(sum(audit["counts"].values()), 3)
+
+    def test_meta_action_order_does_not_hide_a_witness_or_nondeterminism(self):
+        obs = self.write("flag.toml", 'schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n')
+        report = self.root / "audit.json"
+        for name in ("aaa", "zzz"):
+            for effect in ("next.x", "havoc(x)"):
+                with self.subTest(name=name, effect=effect):
+                    spec = self.write("flag.xry", f"""mode bmc
+steps 2
+var x
+init not x
+action mark: false => next.x
+action {name}: true => {effect}
+invariant true
+""")
+                    proc = run_xiryu("meta", str(spec), "--obs", str(obs), "--obs-max-states", "1",
+                                     "--json-out", str(report))
+                    self.assertEqual(proc.returncode, 1, proc.stderr)
+                    row, = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]["mutants"]
+                    code, doc, err = self.run_dist_json("--mutant", "M1", "--max-states", "1", str(spec), str(obs))
+                    if effect == "havoc(x)":
+                        self.assertEqual(row["status"], "UNSUPPORTED", row)
+                        self.assertEqual(code, 2)
+                        self.assertIn("nondeterministic action", err)
+                    else:
+                        self.assertEqual(row["status"], "DISTINGUISHED", row)
+                        self.assertEqual(row["input_sequence"], ["mark"])
+                        self.assertEqual(row["explored_product_states"], 1)
+                        self.assertEqual(code, 0, err)
+                        self.assertEqual(doc["model"]["input_sequence"], ["mark"])
+
+    def test_state_budget_does_not_expand_a_partial_next_layer(self):
+        spec = self.write("branch.xry", """mode bmc
+steps 2
+var x
+var y
+init not x and not y
+action arm: true => next.x
+action branch: true => next.y
+action mark: not x => next.x
+invariant true
+""")
+        obs = self.write("branch.toml", 'schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\ny = "$.y"\n')
+        code, doc, _ = self.run_dist_json("--mutant", "M1", "--max-states", "2", str(spec), str(obs))
+        self.assertEqual((code, doc["model"]["reason_code"]), (3, "STATE_BUDGET"))
+        self.assertEqual(doc["model"]["search"]["explored_product_states"], 2)
+        self.assertFalse(doc["model"]["search"]["reached_closure"])
+        code, doc, _ = self.run_dist_json("--mutant", "M1", "--max-states", "3", str(spec), str(obs))
+        self.assertEqual(code, 0)
+        self.assertEqual(doc["model"]["input_sequence"], ["arm", "mark"])
+
+    def test_meta_no_survivors(self):
+        spec = self.write("caught.xry", """mode bmc
+steps 1
+var bad
+init not bad
+action break_it: false => next.bad
+invariant not bad
+""")
+        report = self.root / "audit.json"
+        args = ["meta", str(spec), "--json-out", str(report)]
+        proc = run_xiryu(*args, "--obs", str(self.root / "unused.toml"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        audit = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]
+        self.assertEqual(audit["total"], 0)
+        self.assertEqual(sum(audit["counts"].values()), 0)
+        self.assertEqual(audit["mutants"], [])
+        self.assertEqual(run_xiryu(*args, "--obs-depth", "1").returncode, 2)
+        self.assertEqual(run_xiryu("meta", str(spec), "--obs", "obs.toml").returncode, 2)
+
+    def test_meta_xry_skips_caught_and_isolates_unsupported(self):
+        spec = self.write("audit.xry", """mode bmc
+steps 2
+var bad
+var flag
+init not bad
+action break_it: false => next.bad
+rule not flag
+action mark: false => not next.flag
+invariant not bad
+""")
+        obs = self.write("audit.toml", 'schema = "xiryu-obs/v1"\n[map]\nbad = "$.bad"\nflag = "$.flag"\n')
+        report = self.root / "audit.json"
+        proc = run_xiryu("meta", str(spec), "--obs", str(obs), "--json-out", str(report))
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        audit = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]
+        self.assertEqual(audit["total"], 2)
+        self.assertEqual(sum(audit["counts"].values()), 2)
+        self.assertEqual([(m["id"], m["status"]) for m in audit["mutants"]],
+                         [("M2", "UNSUPPORTED"), ("M3", "DISTINGUISHED")])
+        self.assertEqual(audit["mutants"][1]["input_sequence"], ["mark"])
 
     # ------------------------------------------------------------------ Criterion 1: meta reuse & scope
     def test_meta_list_and_property_strengthening_vs_transition_mutants(self):

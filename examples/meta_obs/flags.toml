@@ -1,0 +1,7 @@
+[domain]
+name = "audit_flags"
+extends = "state_machine"
+
+[effects.mark_flag]
+params = [{ name = "f", type = "flag" }]
+clauses = ["set {f}"]

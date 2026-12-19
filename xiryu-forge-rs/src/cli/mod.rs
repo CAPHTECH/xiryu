@@ -9,6 +9,7 @@ mod capability;
 mod decl_expr;
 mod diff;
 mod judgment;
+pub(crate) mod meta_obs;
 mod refine_cmd;
 mod structure_audit;
 mod trace_cmd;
@@ -1473,6 +1474,9 @@ fn cmd_meta(args: &[String]) -> ExitCode {
     let mut verify_mutants_tv = false;
     let mut no_reachability = false;
     let mut check_properties = false;
+    let mut obs = None;
+    let mut obs_depth = None;
+    let mut obs_states = None;
     let mut traceability = false;
     let mut json_out: Option<PathBuf> = None;
     let mut check_liveness_support = false;
@@ -1520,6 +1524,15 @@ fn cmd_meta(args: &[String]) -> ExitCode {
             "--verify-mutants-tv" => verify_mutants_tv = true,
             "--no-reachability" => no_reachability = true,
             "--check-properties" | "--strengthen-properties" => check_properties = true,
+            "--obs" => match take_opt_val(args, &mut i, inline, flag) {
+                Ok(v) => obs = Some(v.to_string()),
+                Err(e) => return e.print_and_exit(),
+            },
+            "--obs-depth" | "--obs-max-states" => match take_opt_i64(args, &mut i, inline, flag) {
+                Ok(v) if flag == "--obs-depth" => obs_depth = Some(v),
+                Ok(v) => obs_states = Some(v),
+                Err(e) => return e.print_and_exit(),
+            },
             "--traceability" => traceability = true,
             "--json-out" | "--traceability-json" => {
                 match take_opt_val(args, &mut i, inline, "--json-out") {
@@ -1554,6 +1567,36 @@ fn cmd_meta(args: &[String]) -> ExitCode {
 
     let Some(spec_path) = spec else {
         return CliErr::msg("the following arguments are required: spec").print_and_exit();
+    };
+
+    let observation = match obs {
+        Some(path) => {
+            let Some(report) = json_out.as_deref() else {
+                return CliErr::msg("--obs requires --json-out PATH").print_and_exit();
+            };
+            // Resolve symlinks before processing ".." for existing files.
+            let resolve = |p: &Path| p.canonicalize().ok().or_else(|| lexical_normalized_abs(p));
+            if let (Some(input), Some(output)) = (resolve(Path::new(&path)), resolve(report)) {
+                if input == output {
+                    return CliErr::msg("--obs and --json-out must use different files").print_and_exit();
+                }
+            }
+            let depth = obs_depth.unwrap_or(8);
+            let states = obs_states.unwrap_or(50_000);
+            if !(0..=1000).contains(&depth) || !(1..=1_000_000).contains(&states) {
+                return CliErr::msg("--obs-depth must be in 0..1000 and --obs-max-states in 1..1000000").print_and_exit();
+            }
+            Json::Object(vec![
+                ("path".into(), Json::Str(path)),
+                ("depth".into(), Json::Int(depth)),
+                ("max_states".into(), Json::Int(states)),
+                ("domain".into(), domain.clone().map(Json::Str).unwrap_or(Json::Null)),
+            ])
+        }
+        None if obs_depth.is_some() || obs_states.is_some() => {
+            return CliErr::msg("observation limits require --obs PATH").print_and_exit();
+        }
+        None => Json::Null,
     };
 
     if domain.is_none() {
@@ -1639,6 +1682,7 @@ fn cmd_meta(args: &[String]) -> ExitCode {
             ),
             ("no_reachability".to_string(), Json::Bool(no_reachability)),
             ("check_properties".to_string(), Json::Bool(check_properties)),
+            ("observation".into(), observation),
             ("traceability".to_string(), Json::Bool(traceability)),
             (
                 "include_json_report".to_string(),
@@ -1724,6 +1768,7 @@ fn cmd_meta(args: &[String]) -> ExitCode {
         ),
         ("depth".to_string(), depth.map(Json::Int).unwrap_or(Json::Null)),
         ("check_properties".to_string(), Json::Bool(check_properties)),
+        ("observation".into(), observation),
         ("traceability".to_string(), Json::Bool(traceability)),
         (
             "include_json_report".to_string(),

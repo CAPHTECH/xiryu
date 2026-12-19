@@ -110,6 +110,11 @@ CONFORMANCE_EXAMPLE = {
 }
 # Declarative DSFL examples exercised by tests/test_declarative_dsfl.py and tests/test_infra_e2e.py.
 DECLARATIVE_EXAMPLES = {
+    # Survivor classification exercised by tests/test_distinguish.py.
+    "meta_obs/flags.toml",
+    "meta_obs/mark.dsl",
+    "meta_obs/visible.toml",
+    "meta_obs/hidden.toml",
     "declarative/order_flow.toml",
     "declarative/order_safe.dsl",
     "declarative/order_unsafe.dsl",

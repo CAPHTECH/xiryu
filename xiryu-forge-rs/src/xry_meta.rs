@@ -452,11 +452,12 @@ fn generate_xry_mutants(
             let mut body_lines = Vec::with_capacity(original_lines.len().saturating_sub(1));
             body_lines.extend_from_slice(&original_lines[..idx]);
             body_lines.extend_from_slice(&original_lines[idx + 1..]);
-            let body_txt = if body_lines.is_empty() {
+            let mut body_txt = if body_lines.is_empty() {
                 "\n".to_string()
             } else {
                 format!("{}\n", body_lines.join("\n"))
             };
+            crate::meta_common::detach_deleted_annotations(&mut body_txt, idx);
             mutants.push(XryMutantCase {
                 label: format!("{loc}{stripped}"),
                 mutated_text: body_txt,
@@ -1229,7 +1230,7 @@ pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         ));
     }
 
-    let json_report = if include_json_report {
+    let mut json_report = if include_json_report {
         let mut prot_by_prop: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for p in &prop_entries {
             prot_by_prop.insert(p.id.clone(), Vec::new());
@@ -1357,6 +1358,12 @@ pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
     } else {
         Json::Null
     };
+    if let (Some(options @ Json::Object(_)), Json::Object(fields)) = (payload.get("observation"), &mut json_report) {
+        let cases = weakening_rows.iter().zip(&mutants).map(|(r, m)| (r.status, m.1.as_str()));
+        let observations = crate::cli::meta_obs::classify(options, format!("{}\n", original_lines.join("\n")), None, cases);
+        fields.push(("survivor_observations".into(), observations));
+    }
+
 
     if extra_active && mutants.is_empty() && strengthening_rows.is_empty() && liveness_rows.is_empty() {
         logs.push("[meta] FAIL: no checks executed; nothing was shown to matter.".to_string());

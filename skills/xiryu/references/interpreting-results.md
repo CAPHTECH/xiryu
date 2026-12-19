@@ -105,7 +105,9 @@ Nothing was checked against the property. Two causes, distinguished by the Detai
 
 ## `meta` output
 
-`meta` first runs `check`; if that is not VERIFIED it prints `FAIL: Base spec must be VERIFIED` and exits 1.
+Use [`--obs obs.toml --json-out report.json`](distinguish.md#classify-meta-survivors) to investigate SURVIVED rows. Read `survivor_observations.counts` separately from the audit result. INCOMPLETE, UNSUPPORTED and ERROR leave observational equivalence unresolved.
+
+For core .xry, `meta` first verifies the base spec; if that is not VERIFIED it prints `FAIL: Base spec must be VERIFIED` and exits 1.
 Then it weakens the spec one line at a time (after stripping trailing `#` comments) and reruns: every line that starts with `rule `, `assume `, `trans `, `fair `,
 `weak_fair ` or `strong_fair ` is deleted, and each `action` guard other than the literal `true` is replaced by `true`
 (shown as `'<file>:<n>: <line>  [guard -> true]'`). Each mutant allows at least the runs of the original.

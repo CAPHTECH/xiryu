@@ -91,6 +91,22 @@ class ArchiveE2ETest(unittest.TestCase):
     def test_archive_passes_all_phases(self):
         self.assertEqual(e2e.run_e2e(self.archive, REPO, quick=True), [])
 
+    def test_meta_observations_use_bundled_tools_with_unbuilt_checkout(self):
+        dist = self.tmp / "obs-bin"
+        dist.mkdir()
+        pkg._extract(self.archive, dist)
+        home = self.tmp / "obs-home"
+        shutil.copytree(REPO / "xiryu-forge", home / "xiryu-forge",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        env = e2e._env(python=True, extra={"XIRYU_HOME": str(home), "XIRYU_PYTHON": sys.executable})
+        report = self.tmp / "obs.json"
+        proc = e2e._run(dist / f"xiryu{_EXE}", ["meta", "--domain", "flags.toml", "mark.dsl",
+                        "--obs", "visible.toml", "--json-out", str(report)], env, REPO / "examples/meta_obs")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        row, = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]["mutants"]
+        self.assertEqual(row["status"], "DISTINGUISHED", row)
+        self.assertEqual(row["input_sequence"], ["finish"])
+
     def test_phase_c_runs_the_full_gate_unless_quick(self):
         gate = ["domain", "check", "--count", "60", "--fresh-count", "30", "approval_flow"]
         real, ran = e2e._run, []
