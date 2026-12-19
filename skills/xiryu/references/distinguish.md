@@ -100,6 +100,13 @@ unchanged. Selecting one reports `NO_DIFFERENCE` (`PROPERTY_ONLY_MUTATION` or
   observed. `distinguish` never invents raw JSON from abstract states: on the model side it
   restricts each abstract state `s` to `V_obs`, and on the implementation side it projects raw
   JSON through `trace_refine._project` into the same `V_obs` domain.
+- **Search order and limits** — Both `distinguish` and `meta --obs` finish checking
+  driven actions at the current BFS depth before returning a witness. Encountered
+  nondeterminism at that depth invalidates the result, even if an earlier action
+  distinguished the pair. A witness does not establish determinism at deeper states.
+  When the visited-state budget prevents adding a pair, the search can still
+  report a shortest witness from this layer. It never expands the partial next
+  layer or claims closure in that case.
 - **Hidden state & undriven `env` actions**:
   - Product-automaton BFS explores `(s_left, s_right)` pairs so differences that begin in hidden
     variables and surface later in `V_obs` or outcomes are still found at minimum length.
@@ -161,3 +168,63 @@ read `#: x.conformance.role:` annotations from the `.dsl`, and map names unambig
   implementation equivalence.
 - Replay is dynamic testing of a single generated input sequence through `obs.toml` — not a
   proof about other runs, unobserved state, or unmodeled properties.
+
+## Classify meta survivors
+
+Use this when a property still passes after weakening a spec. From a checkout with
+Python 3.11+, the built forge and kernel, and CaDiCaL, run the following from the repo root.
+
+```sh
+d=examples/meta_obs
+x=xiryu-forge-rs/target/release/xiryu
+"$x" meta --domain "$d/flags.toml" "$d/mark.dsl" --obs "$d/visible.toml" --json-out visible.json
+"$x" meta --domain "$d/flags.toml" "$d/mark.dsl" --obs "$d/hidden.toml" --json-out hidden.json
+"$x" meta --domain "$d/flags.toml" "$d/mark.dsl" --obs "$d/hidden.toml" --obs-depth 1 --json-out limited.json
+```
+
+Each audit exits 1 with one SURVIVED weakening. M1 drops the effect that sets
+`recorded`. In `survivor_observations.mutants`, expect DISTINGUISHED with
+`input_sequence: ["finish"]`, OBSERVATIONALLY_EQUIVALENT with `reached_closure: true`,
+then INCOMPLETE with `stopped_by: "depth_limit"`. Use the same options without
+`--domain` for a core .xry spec. The IDs match `distinguish --list-mutants`.
+For a custom schema, `meta --obs` uses the file selected by the native audit.
+Use a lowercase `.toml` suffix to run the same schema through standalone
+`distinguish`, whose Python domain lookup requires that suffix for file paths.
+
+Give `--obs` a file path. As with `distinguish`, `-` denotes stdin and cannot
+supply the contract. Use `./-` for a file literally named `-`. An unreadable
+contract gives ERROR for each survivor. Using the same file for `--obs` and
+`--json-out` is a CLI error (exit 2) before the audit starts.
+
+When a mutation deletes a directive, its preceding `#:` annotations become
+ordinary comments in the generated model. They cannot change the next
+action's role. The original model still undergoes annotation validation.
+This also applies to `distinguish --mutant` and directives from included files.
+
+Only weakening rows with status SURVIVED contribute to `total` and `counts`.
+Each gets one status. The explicit product BFS compares initial observations,
+then applied/rejected outcomes and mapped states after each input. It excludes
+env actions. Only exhaustion of the reachable product without a difference
+establishes observational equivalence under that contract. This says nothing
+about hidden state, other inputs, full semantics, properties or implementations.
+There is no replay or equivalence certificate.
+
+Use `--obs-depth N` (0–1000, default 8) and `--obs-max-states N` (1–1000000,
+default 50000 per pair) independently of meta's verification depth. Either cutoff
+without a witness gives INCOMPLETE (`depth_limit` or `state_budget`). The same status applies when
+initial or successor enumeration exceeds its cap (`enumeration_limit`) or when a
+model exceeds 5,000,000 candidate checks in one comparison (`state_check_limit`).
+Each survivor starts with a fresh check budget. If the hidden variables span
+more than 4,096 possible assignments, the observation loader stops before BFS.
+This gives INCOMPLETE (`hidden_assignment_limit`) for every survivor in `meta`.
+Standalone `distinguish` still rejects that contract with exit 2.
+
+Inspect `detail` for UNSUPPORTED (such as nondeterminism or incompatible action
+sets) and ERROR (such as an unreadable contract or a helper failure).
+The native audit checks that an equivalence result reports closure and that a
+distinguishing result includes an input sequence within the depth limit.
+An empty sequence denotes a difference at reset. Inconsistent rows get ERROR.
+These checks do not independently replay the sequence or certify the search.
+
+Classification never changes the score or audit exit. Without `--obs` the field
+is absent. An audit that stops before generating a report has no classification.

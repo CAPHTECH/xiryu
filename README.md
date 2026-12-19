@@ -214,7 +214,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `check` | native | `.xry` (incl. opt-in `--proof-bundle` export and solver-free `--recheck-bundle` for `bmc`), and declarative DSFLs (`--domain` built-in template or `.toml`) |
 | `check --domain <Python DSFL>` | delegated | `domains/<name>/` without `domain.toml`: the shipped `sql_migration` (`.sqlm`) and `approval_flow` (`.aflow`), and DSFLs from `domain new` |
 | `check --json` / `check --json-out` | native | `xiryu-check/v1` for `.xry` and `xiryu-domain-check/v1` for declarative DSFLs (optional `--evidence` adds `xiryu-evidence/v1`). Python DSFLs still delegate ([JSON reports](docs/agent-output.en.md)) |
-| `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2 |
+| `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2. Use [`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) with Python 3.11+ and a checkout to classify survivors. Only exhaustive search establishes equivalence under the chosen observations. Classification preserves the audit score and exit code. Use separate files for the observation contract and report. |
 | `forge` | native | |
 | `prove` | native | `--domain` accepts declarative DSFLs only |
 | `diff` | native | Shortest distinguishing finite history for two declarative DSFL versions under `--domain`, or one spec across `--old-domain` / `--new-domain` (optional `--allow` with DRAT certification) |
@@ -227,7 +227,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `trace refine` | delegated | Python (Rust spec parser) trace refinement |
 | `trace attest` | delegated | Python (Rust spec parser) `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
 | `conformance` | delegated | Python (Rust spec parser + 1-step DRAT TV for `--domain`) stdio conformance driver and action-contract export (Issue #29 Phase 4, Issue #163) |
-| `distinguish` | delegated | Shortest observationally distinguishing input sequence for two deterministic models or `#4` `meta` mutations under `obs.toml`, plus `#29` stdio replay (Issue #163) |
+| `distinguish` | delegated | Shortest observationally distinguishing input sequence for two deterministic models or `#4` `meta` mutations under `obs.toml`, plus `#29` stdio replay (Issue #163). The search checks all driven actions at the current depth before returning a witness, even when the visited-state budget fills. |
 | `guard` | native | Built-in and custom `config_policy` packs (Compose, Kubernetes, Terraform), including JSON, SARIF and waivers. See [guard](docs/guard.en.md). |
 | `guard <SQL pack>` | delegated | `postgres`, `mysql` and custom `sql_migration` packs use the Python DSFL and its acceptance gate. |
 | `domain list` | native | built-in templates and declarative `domains/*/domain.toml` |

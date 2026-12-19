@@ -160,7 +160,7 @@ pub(crate) const CHECK: Cmd = cmd(
 );
 
 pub(crate) const META: Cmd = cmd(
-    "usage: xiryu meta [-h] [--domain NAME] [--depth N] [--auto-steps [MAX]] [--jobs N] [--strict] [--verify-mutants-tv] [--no-reachability] [--check-properties] [--traceability] [--json-out PATH] [--check-liveness-support] [--check-reachability] spec",
+    "usage: xiryu meta [-h] [--domain NAME] [--depth N] [--auto-steps [MAX]] [--jobs N] [--strict] [--verify-mutants-tv] [--no-reachability] [--check-properties] [--traceability] [--obs PATH] [--obs-depth N] [--obs-max-states N] [--json-out PATH] [--check-liveness-support] [--check-reachability] spec",
     &[
         val(&["--domain"]),
         int(&["--depth"]),
@@ -171,6 +171,8 @@ pub(crate) const META: Cmd = cmd(
         flag(&["--no-reachability"]),
         flag(&["--check-properties", "--strengthen-properties"]),
         flag(&["--traceability"]),
+        val(&["--obs"]),
+        int(&["--obs-depth", "--obs-max-states"]),
         val(&["--json-out", "--traceability-json"]),
         flag(&["--check-liveness-support"]),
         flag(&["--check-reachability"]),

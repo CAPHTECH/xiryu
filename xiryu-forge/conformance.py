@@ -42,6 +42,7 @@ import agent_output
 import annotation_reader
 import bmc_compiler as bc
 import domain_engine
+from declarative_schema import DeclarativeSchema
 import domain_tv
 import runner
 import rust_bridge
@@ -532,7 +533,7 @@ def _read_dsl_roles(
 
 def load_declarative_conformance_spec(
     spec_text: str,
-    domain: str,
+    domain: str | DeclarativeSchema,
     *,
     base_dir: Path | None = None,
     source_name: str | None = None,
@@ -543,7 +544,7 @@ def load_declarative_conformance_spec(
     unambiguous domain <-> `.xry` action/variable/enum naming (`_Naming`), and read `#: x.conformance.role:`."""
     import declarative_domain as dd
 
-    schema = dd.resolve_declarative_schema(domain, command_label)
+    schema = dd.resolve_declarative_schema(domain, command_label) if isinstance(domain, str) else domain
     decl_spec = dd.parse_declarative_spec(schema, spec_text, base_dir=base_dir, source_name=source_name)
     xry_text = dd.emit_xry(decl_spec)
     parsed_xry = _parse_spec(xry_text, None, source_name)

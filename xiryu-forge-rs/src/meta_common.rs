@@ -10,6 +10,29 @@ use crate::cnf::{eval_ast, BoolAst, DeclKind, Mode, Spec, Val};
 use crate::solver::{SolveError, SolverConfig};
 use crate::verify::verify_spec;
 
+/// A deleted directive leaves its preceding annotation block without a target.
+/// Keep those lines as ordinary comments so they cannot attach to the next
+/// declaration. Like the annotation reader, allow intervening comment lines.
+pub(crate) fn detach_deleted_annotations(body: &mut String, deleted_idx: usize) {
+    if !body.contains("#:") {
+        return;
+    }
+    let mut pending = Vec::new();
+    let mut offset = 0;
+    for line in body.split('\n').take(deleted_idx) {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("#:") {
+            pending.push(offset + line.len() - trimmed.len());
+        } else if !trimmed.starts_with('#') {
+            pending.clear();
+        }
+        offset += line.len() + 1;
+    }
+    for pos in pending {
+        body.replace_range(pos..pos + 2, "# ");
+    }
+}
+
 /// Sanitize untrusted strings so control/non-printable Unicode characters cannot forge CLI lines.
 /// Matches `domain_tv.printable` (`py_text.printable`).
 pub fn printable(s: &str) -> String {

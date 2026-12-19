@@ -267,7 +267,7 @@ fn add_decl_mutant(
     mutants: &mut Vec<MutantCase>,
     seen_texts: &mut HashSet<String>,
     label: String,
-    m_text: String,
+    mut m_text: String,
     allow_mode: Option<AllowMode>,
     kind: &str,
     assume_target: String,
@@ -275,6 +275,10 @@ fn add_decl_mutant(
 ) {
     if !seen_texts.insert(m_text.clone()) {
         return;
+    }
+    // Deduplicate the original edits first to preserve mutation counts and IDs.
+    if kind.starts_with("remove_") {
+        crate::meta_common::detach_deleted_annotations(&mut m_text, line_idx);
     }
     mutants.push(MutantCase {
         label,
@@ -2515,7 +2519,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             ));
         }
 
-        let json_report = if include_json_report {
+        let mut json_report = if include_json_report {
             let mut prot_by_prop: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for p in &prop_entries {
                 prot_by_prop.insert(p.id.clone(), Vec::new());
@@ -2636,6 +2640,12 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         } else {
             Json::Null
         };
+        if let (Some(options @ Json::Object(_)), Json::Object(fields)) = (payload.get("observation"), &mut json_report) {
+            let cases = weakening_rows.iter().zip(&mutants).map(|(r, m)| (r.status, m.mutated_text.as_str()));
+            let observations = crate::cli::meta_obs::classify(options, snapshot_text, Some(&schema.path), cases);
+            fields.push(("survivor_observations".into(), observations));
+        }
+
 
         let mut exit_code = 0i32;
         if mutants.is_empty() && strengthening_rows.is_empty() && liveness_rows.is_empty() {

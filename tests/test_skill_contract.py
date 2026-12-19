@@ -177,6 +177,7 @@ SECTION1_COMMANDS = ("diff", "capability", "ambiguity", "judgment", "distinguish
 NATIVE_ONLY_OPTION_GROUPS = {
     "meta": [("--domain",), ("--depth",), ("--auto-steps",), ("--jobs",), ("--strict",), ("--verify-mutants-tv",),
              ("--no-reachability",), ("--check-properties", "--strengthen-properties"), ("--traceability",),
+             ("--obs",), ("--obs-depth",), ("--obs-max-states",),
              ("--json-out", "--traceability-json"), ("--check-liveness-support",), ("--check-reachability",)],
     "prove": [("--equiv",), ("--implies",), ("--domain",), ("--name",), ("--nat-var",), ("-o", "--out")],
     "forge": [("-o", "--out"), ("--llm-cmd",)],

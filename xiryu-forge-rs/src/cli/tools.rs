@@ -1050,6 +1050,32 @@ mod win_job {
     }
 }
 
+pub(super) fn configure_python_tools(cmd: &mut Command, repo_root: &Path) {
+    // Hand the bundled solver next to this binary to the Python runner, so delegated commands
+    // resolve CaDiCaL exactly as the native ones do (an explicit XIRYU_CADICAL still wins).
+    if env::var_os("XIRYU_CADICAL").filter(|s| !s.is_empty()).is_none() {
+        if let Some(sib) = sibling_cadical() {
+            cmd.env("XIRYU_CADICAL", sib);
+        }
+    }
+    // Same for the kernels of a release archive (Issue #43), but only for a checkout without its own
+    // kernel build: a plain clone in XIRYU_HOME has no `xiryu-kernel/target/`, so the delegated run
+    // could not find any kernel. A checkout that has a build keeps using it (the env vars would take
+    // precedence over `runner._resolve_default_kernel`), and a user-set value is never replaced.
+    // The forge too (Issue #137): xiryu-forge/delegate.py needs `xiryu-forge` (there is no pure-Python fallback any more).
+    for (var, target_dir, bin_name) in [
+        ("XIRYU_KERNEL", "xiryu-kernel/target", "xiryu-kernel"),
+        ("XIRYU_TT", "xiryu-kernel/target", "xiryu-tt"),
+        ("XIRYU_FORGE", "xiryu-forge-rs/target", "xiryu-forge"),
+    ] {
+        if env::var_os(var).filter(|s| !s.is_empty()).is_none() && !checkout_has_build(repo_root, target_dir, bin_name) {
+            if let Some(sib) = standalone_sibling_kernel(bin_name) {
+                cmd.env(var, sib);
+            }
+        }
+    }
+}
+
 /// Re-run the invocation as `python3 xiryu-forge/delegate.py <raw_args>` (stdout/stderr inherited, exit code passed
 /// through). `what` names the part of the CLI that is only implemented in xiryu-forge/delegate.py (e.g. "`xiryu
 /// trace`" or "custom Python DSFL \"sql_migration\""); it appears in the exit-2 error when the
@@ -1072,29 +1098,7 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
 
     let mut cmd = Command::new(&py);
     cmd.arg(&xiryu_py).args(raw_args);
-    // Hand the bundled solver next to this binary to the Python runner, so delegated commands
-    // resolve CaDiCaL exactly as the native ones do (an explicit XIRYU_CADICAL still wins).
-    if env::var_os("XIRYU_CADICAL").filter(|s| !s.is_empty()).is_none() {
-        if let Some(sib) = sibling_cadical() {
-            cmd.env("XIRYU_CADICAL", sib);
-        }
-    }
-    // Same for the kernels of a release archive (Issue #43), but only for a checkout without its own
-    // kernel build: a plain clone in XIRYU_HOME has no `xiryu-kernel/target/`, so the delegated run
-    // could not find any kernel. A checkout that has a build keeps using it (the env vars would take
-    // precedence over `runner._resolve_default_kernel`), and a user-set value is never replaced.
-    // The forge too (Issue #137): xiryu-forge/delegate.py needs `xiryu-forge` (there is no pure-Python fallback any more).
-    for (var, target_dir, bin_name) in [
-        ("XIRYU_KERNEL", "xiryu-kernel/target", "xiryu-kernel"),
-        ("XIRYU_TT", "xiryu-kernel/target", "xiryu-tt"),
-        ("XIRYU_FORGE", "xiryu-forge-rs/target", "xiryu-forge"),
-    ] {
-        if env::var_os(var).filter(|s| !s.is_empty()).is_none() && !checkout_has_build(&repo_root, target_dir, bin_name) {
-            if let Some(sib) = standalone_sibling_kernel(bin_name) {
-                cmd.env(var, sib);
-            }
-        }
-    }
+    configure_python_tools(&mut cmd, &repo_root);
     let first_pos = raw_args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
     let needs_hashseed = first_pos == Some("domain")
         || raw_args.iter().any(|a| {
