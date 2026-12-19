@@ -499,6 +499,7 @@ jobs:
           lean -o "$RUNNER_TEMP/XiryuDeclSoundness.olean" XiryuDeclSoundness.lean
           export LEAN_PATH="$RUNNER_TEMP"
           lean XiryuDeclBMC.lean
+          lean XiryuDeclFinite.lean
 
   full-suite:
     name: Domain DSL, TV, gates and differential tests

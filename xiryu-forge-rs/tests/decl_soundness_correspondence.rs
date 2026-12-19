@@ -1,4 +1,7 @@
-//! Reproducible correspondence & fault-injection tests for Issue #165.
+//! Reproducible correspondence & fault-injection tests for Issues #165 and #200.
+//!
+//! The bounded and finite-domain tests check Path A against explicit truth
+//! tables and inject time shifts and missing domain clauses.
 //!
 //! Checks the real Rust declarative DSFL pipeline on the minimal Bool 1-step safety
 //! fragment formalized in `xiryu-proof/XiryuDeclSoundness.lean`:
@@ -649,7 +652,10 @@ steps 1
 // Fix every state atom and existentially quantify only the selectors and auxiliaries.
 fn trace_extends(cnf: &CompiledCnf, bits: usize) -> bool {
     let mut assign = vec![None; cnf.num_vars + 1];
-    for (i, slot) in assign[1..=(cnf.steps + 1) * cnf.num_atoms].iter_mut().enumerate() {
+    for (i, slot) in assign[1..=(cnf.steps + 1) * cnf.num_atoms]
+        .iter_mut()
+        .enumerate()
+    {
         *slot = Some(bits & (1 << i) != 0);
     }
     dpll_sat(&cnf.clauses, &mut assign)
@@ -658,9 +664,10 @@ fn trace_extends(cnf: &CompiledCnf, bits: usize) -> bool {
 #[test]
 fn bounded_bool_traces_and_shifted_bad_time() {
     let schema = load_protocol_schema();
-    for k in 0..=4 {
+    for (k, initial_a) in (0..=4).flat_map(|k| [(k, false), (k, true)]) {
+        let init = if initial_a { "a" } else { "not a" };
         let source = format!(
-            "var a\nvar b\ninit not a\nassume not b\n\
+            "var a\nvar b\ninit {init}\nassume not b\n\
              action up: not a => next.a\naction down: a => not next.a\n\
              action spoil: true => next.b\naction restore: b => not next.b\n\
              forbid a\nmode bmc\nsteps {k}\n"
@@ -681,7 +688,7 @@ fn bounded_bool_traces_and_shifted_bad_time() {
         let mut detected = false;
         for bits in 0..1 << (2 * (k + 1)) {
             // With b always false, only up and down are legal.
-            let expected = bits & 1 == 0
+            let expected = (bits & 1 != 0) == initial_a
                 && (0..=k).all(|t| bits & (2 << (2 * t)) == 0)
                 && (0..k).all(|t| ((bits >> (2 * t)) ^ (bits >> (2 * t + 2))) & 1 != 0)
                 && bits & (1 << (2 * k)) != 0;
@@ -689,5 +696,50 @@ fn bounded_bool_traces_and_shifted_bad_time() {
             detected |= trace_extends(&shifted, bits) != expected;
         }
         assert_eq!(detected, k > 0);
+    }
+}
+
+#[test]
+fn finite_codes_bounds_and_missing_range_constraints() {
+    let schema = load_protocol_schema();
+    for (decl, labels) in [
+        ("enum x = solo", vec!["solo"]),
+        ("enum x = red | green | blue", vec!["red", "green", "blue"]),
+        ("int x -2..-2", vec!["-2"]),
+        ("int x -2..1", vec!["-2", "-1", "0", "1"]),
+    ] {
+        let width = labels.len();
+        for chosen in 0..=width {
+            // The unconditional query isolates domain validity from equality lowering.
+            let property = labels
+                .get(chosen)
+                .map_or("true".into(), |s| format!("x == {s}"));
+            let source = format!(
+                "{decl}\naction idle: true => true\nforbid {property}\nmode bmc\nsteps 0\n"
+            );
+            let ir = parse_declarative_spec(&schema, &source, &ParseOptions::default()).unwrap();
+            let mut spec = parse_xry_spec(&emit_xry(&ir)).unwrap();
+            let clean = build_safety(&spec, 0, true, false).unwrap();
+            assert_eq!(clean.num_atoms, width);
+            for bits in 0usize..1 << width {
+                let expected = bits.is_power_of_two() && (chosen == width || bits == 1 << chosen);
+                assert_eq!(
+                    trace_extends(&clean, bits),
+                    expected,
+                    "{decl} {property} {bits:b}"
+                );
+            }
+            if chosen == width {
+                // Drop the at-least-one rule alone, then the pairwise exclusions alone.
+                let at_least_one = spec.rules.remove(0);
+                let missing = build_safety(&spec, 0, true, false).unwrap();
+                assert!(trace_extends(&missing, 0));
+                if width > 1 {
+                    spec.rules = vec![at_least_one];
+                    let missing = build_safety(&spec, 0, true, false).unwrap();
+                    assert!(trace_extends(&missing, 0b11));
+                }
+            }
+        }
     }
 }
