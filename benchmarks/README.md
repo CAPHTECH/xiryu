@@ -61,7 +61,9 @@ DSL text and compare its UTF-8 SHA-256 with `model_sha256`.
   repeatedly. Zero calls means no completed measurement of that kind.
   Totals include failed calls and parallel work beyond the earliest violation.
   A stage records unexpected CaDiCaL exits (outside 10 and 20) and nonzero
-  kernel exits in `tool_errors`. These make the measurement an `ERROR`
+  kernel exits in `tool_errors`. A negative `exit` identifies a signal
+  terminating the tool, for example -15 for SIGTERM. The proxy reports
+  128 plus the signal number to Forge. These failures make the measurement an `ERROR`
   even when a shallower witness already determined the BMC verdict.
 * `wall_ns` includes worker launch and polling. `peak_tree_rss_bytes` is
   the maximum sampled sum of resident pages across the worker, proxies
@@ -78,7 +80,9 @@ DSL text and compare its UTF-8 SHA-256 with `model_sha256`.
   mismatch or error as the row result, with `timeout=true`. Count timed-out
   trials using this flag. Invalid options or missing prerequisites exit 2.
   Each binary version or protocol probe has a separate 30-second setup
-  deadline. A failed probe exits 2 before the first trial.
+  deadline. Failed probes, unreadable checkout metadata and values of
+  `--jobs` or `--max-states` outside the native positive `usize` range
+  exit 2 before the first trial.
 
 To exercise cutoffs, run with `--max-states 1` or `--timeout 0.000001`.
 The latter is a diagnostic example, not a timing criterion.

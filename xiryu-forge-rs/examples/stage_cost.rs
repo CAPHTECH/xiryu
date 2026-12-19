@@ -39,11 +39,19 @@ fn measure_child(args: &[String]) -> Result<(), String> {
         .status()
         .map_err(|e| e.to_string())?;
     let ns = start.elapsed().as_nanos();
+    // Match Python subprocess returncode in the event log. The proxy
+    // itself must exit with a positive failure code for a killed tool.
+    #[cfg(unix)]
+    let code = {
+        use std::os::unix::process::ExitStatusExt;
+        status.code().unwrap_or_else(|| -status.signal().unwrap())
+    };
+    #[cfg(not(unix))]
     let code = status.code().unwrap_or(2);
     record(format!(
         r#"{{"tool":"{tool}","ns":{ns},"bytes":{bytes},"exit":{code}}}"#
     ));
-    std::process::exit(code)
+    std::process::exit(if code < 0 { 128 - code } else { code })
 }
 
 fn begin(stage: &str) -> Instant {

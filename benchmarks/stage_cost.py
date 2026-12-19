@@ -168,6 +168,8 @@ def main():
         p.error("sizes must be 2..32 and depths 0..64")
     if min(args.trials, args.jobs, args.max_states) < 1 or not math.isfinite(args.timeout) or args.timeout <= 0:
         p.error("trials, jobs, max-states and timeout must be positive and finite")
+    if max(args.jobs, args.max_states) > 2 * sys.maxsize + 1:
+        p.error("--jobs and --max-states must fit the native unsigned pointer width")
     cadical = shutil.which(os.environ.get("XIRYU_CADICAL") or "cadical")
     if not cadical or not worker.is_file() or not KERNEL.is_file():
         p.error("build the worker and release kernel and set XIRYU_CADICAL (see benchmarks/README.md)")
@@ -183,10 +185,14 @@ def main():
             binaries[name] = dict(version=version, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
         except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
             p.error(f"{name} setup failed ({path}): {exc}")
-    package = tomllib.loads((ROOT / "xiryu-kernel/Cargo.toml").read_text())["package"]
-    binaries["kernel"]["manifest_version"] = package["version"]
-    common = dict(schema="xiryu-stage-cost/v1", commit=output("git", "rev-parse", "HEAD"),
-                  dirty=bool(output("git", "status", "--porcelain")), binaries=binaries,
+    try:
+        package = tomllib.loads((ROOT / "xiryu-kernel/Cargo.toml").read_text())["package"]
+        binaries["kernel"]["manifest_version"] = package["version"]
+        commit = output("git", "rev-parse", "HEAD")
+        dirty = bool(output("git", "status", "--porcelain"))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+        p.error(f"cannot read checkout metadata: {exc}")
+    common = dict(schema="xiryu-stage-cost/v1", commit=commit, dirty=dirty, binaries=binaries,
                   platform=platform.platform(), python=platform.python_version(),
                   cpus=len(os.sched_getaffinity(0)), options=vars(args),
                   timing="child wall sums overlap within parent stage; completed calls only",

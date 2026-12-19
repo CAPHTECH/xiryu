@@ -2,7 +2,9 @@
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
+import tempfile
 import sys
 import unittest
 
@@ -54,6 +56,35 @@ class StageCostTest(unittest.TestCase):
         self.assertEqual(cost.classify(stages, ("VERIFIED", None), -9, True), "ERROR")
         self.assertEqual(cost.classify({"tv": {"status": "FAIL"}}, ("VERIFIED", None), -9, True),
                          "ERROR")
+
+    def test_invalid_setup_never_starts_trials(self):
+        too_large = str(2 * sys.maxsize + 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            for args, env in [(["--jobs", too_large], {}),
+                              (["--max-states", too_large], {}),
+                              ([], {"GIT_DIR": tmp})]:
+                with self.subTest(args=args):
+                    result = subprocess.run([sys.executable, "-B", cost.__file__, "--debug-worker", *args],
+                                            env=dict(os.environ, **env), capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertEqual(result.stdout, "")
+
+    def test_signal_is_distinct_from_exit_two(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "cadical"
+            stub.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo stub; exit 0; fi\nkill -TERM $$\n')
+            stub.chmod(0o700)
+            result = subprocess.run([sys.executable, "-B", cost.__file__, "--debug-worker"],
+                                    env=dict(os.environ, XIRYU_CADICAL=str(stub)),
+                                    capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        rows = list(map(json.loads, result.stdout.splitlines()))
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row["result"], "ERROR")
+            self.assertEqual(row["stages"]["tv"]["tool_errors"][0],
+                             {"tool": "sat", "exit": -signal.SIGTERM})
 
     def test_failed_version_probe_is_a_setup_error(self):
         result = subprocess.run([sys.executable, "-B", cost.__file__, "--debug-worker"],
