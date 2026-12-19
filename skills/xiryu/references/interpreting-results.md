@@ -253,5 +253,8 @@ Keep `LIMIT` and `TIMEOUT` rows even when the batch exits 0. Neither gives a
 complete comparison. Check `timeout` even on mismatch and error rows. A later
 cutoff preserves an earlier failure. Inspect `tool_errors` for failed parallel
 calls even if BMC found a witness. A negative `exit` in that list indicates
-termination by signal. Parallel SAT and proof times overlap stage wall times.
+termination by signal. Check `stages.bmc.phase_errors` for failed depth
+queries even when the solver returned a normal exit code. A row can retain
+the earliest violation and still be an `ERROR` for measurement purposes.
+Parallel SAT and proof times overlap stage wall times.
 Tree RSS is sampled. See `benchmarks/README.md` for measurement boundaries.

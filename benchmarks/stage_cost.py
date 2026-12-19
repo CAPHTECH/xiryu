@@ -65,6 +65,8 @@ def summarize(events):
             if event["begin"] in ("tv", "bmc"):
                 stage.update(sat_ns=0, proof_ns=0, cnf_bytes=0, drat_bytes=0,
                              sat_calls=0, proof_calls=0, sat_attempts=None, proof_attempts=None)
+        elif "failed_depth" in event:
+            stage.setdefault("phase_errors", []).append(event)
         elif "attempt" in event:
             # Older workers only emit completions. Never invent zero attempts
             # when the event stream has no attempt accounting.
@@ -96,7 +98,7 @@ def classify(stages, expected, code, timeout):
     # Preserve completed verdicts if a later stage hits the deadline.
     for name in ("tv", "bmc", "explore"):
         result = stages.get(name, {})
-        if result.get("tool_errors"):
+        if result.get("tool_errors") or result.get("phase_errors"):
             return "ERROR"
         status = result.get("status")
         if status in (None, "INCOMPLETE"):

@@ -401,7 +401,7 @@ With several specs in one `check` (plain or `--domain`), each spec's result or e
 
 ## Measuring verification costs
 
-For Linux checkout performance investigations, follow [the stage cost guide](references/interpreting-results.md#stage-cost-benchmark). Compare bounded verdicts before comparing timings and retain cutoff rows.
+For Linux checkout performance investigations, follow [the stage cost guide](references/interpreting-results.md#stage-cost-benchmark). Compare bounded verdicts before comparing timings and retain cutoff rows. Check the row result for failed parallel queries even when BMC found a violation.
 
 ## Guardrails
 

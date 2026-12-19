@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -154,6 +155,45 @@ class StageCostTest(unittest.TestCase):
         self.assertIn("cadical", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_success_exit_without_evidence_is_a_phase_failure(self):
+        # For three bits the depth-zero safety query has four variables
+        # (the state and one bad selector). Let TV and sanity run normally.
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "solver"
+            stub.write_text("""#!/bin/sh
+if [ "$1" = --no-binary ] && grep -q '^p cnf 4 ' "$2"; then
+    exit "$FAKE_EXIT"
+fi
+exec "$REAL_CADICAL" "$@"
+""")
+            stub.chmod(0o700)
+            real = shutil.which(os.environ.get("XIRYU_CADICAL") or "cadical")
+            for code in ("10", "20"):
+                with self.subTest(code=code):
+                    result = subprocess.run(
+                        [sys.executable, "-B", cost.__file__, "--debug-worker", "--depths", "0"],
+                        env=dict(os.environ, XIRYU_CADICAL=str(stub), REAL_CADICAL=real, FAKE_EXIT=code),
+                        capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1)
+                    rows = list(map(json.loads, result.stdout.splitlines()))
+                    self.assertEqual(len(rows), 2)
+                    for row in rows:
+                        self.assertEqual(row["result"], "ERROR")
+                        self.assertEqual(row["stages"]["bmc"]["status"], "ERROR")
+                        self.assertIsInstance(row["stages"]["bmc"]["elapsed_ns"], int)
+                        self.assertEqual(row["stages"]["bmc"]["phase_errors"],
+                                         [{"failed_depth": 0, "kind": "solver"}])
+
+    def test_failed_deeper_query_keeps_earlier_verdict(self):
+        events = [{"begin": "tv"}, {"status": "PASS"}, {"begin": "bmc"},
+                  {"failed_depth": 4, "kind": "solver"}, {"failed_depth": 3, "kind": "rejected"},
+                  {"status": "VIOLATION", "depth": 2},
+                  {"begin": "explore"}, {"status": "VIOLATION", "depth": 2}]
+        stages = cost.summarize("\n".join(map(json.dumps, events)))
+        self.assertEqual(cost.classify(stages, ("VIOLATION", 2), 0, False), "ERROR")
+        self.assertEqual(stages["bmc"]["depth"], 2)
+        self.assertEqual(stages["bmc"]["phase_errors"], events[3:5])
 
     def test_parallel_failure_survives_earlier_witness(self):
         events = [

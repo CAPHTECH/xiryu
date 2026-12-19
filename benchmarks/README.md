@@ -76,6 +76,13 @@ DSL text and compare its UTF-8 SHA-256 with `model_sha256`.
   terminating the tool, for example -15 for SIGTERM. The proxy reports
   128 plus the signal number to Forge. These failures make the measurement an `ERROR`
   even when a shallower witness already determined the BMC verdict.
+* `stages.bmc.phase_errors` lists failed depth queries in reporting order.
+  Each entry gives `failed_depth` and a `kind` of `solver`, `tool` or `rejected`.
+  A normal solver exit can still lack a valid SAT model or a required proof.
+  The benchmark uses `verify_spec_reporting_bmc_failures` to flag such rows
+  as `ERROR` while retaining the verifier's earliest verdict. A phase and
+  tool error can describe the same failure. These records exclude the
+  initial sanity probe and depths never started.
 * `wall_ns` includes worker launch and polling. `peak_tree_rss_bytes` is
   the maximum sampled sum of resident pages across the worker, proxies
   and descendants, excluding the Python driver. Sampling pauses about
@@ -83,7 +90,9 @@ DSL text and compare its UTF-8 SHA-256 with `model_sha256`.
   pages may be counted repeatedly. `samples` counts usable samples.
 * `LIMIT` preserves a BFS budget cutoff. `TIMEOUT` preserves a trial that
   exhausted the whole-worker wall budget in seconds. The process group is
-  stopped. Only started stages appear. An unfinished stage is `INCOMPLETE`
+  stopped. Only started stages appear. When a stage returns an error the
+  worker records elapsed time up to that error. A stage interrupted before
+  returning is `INCOMPLETE`
   with a null duration and partial counters. Missing or null measurements
   are unavailable. Neither cutoff establishes safety. Exit 0 allows these
   outcomes, so inspect every row. `MISMATCH` or `ERROR` makes the batch exit

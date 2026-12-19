@@ -279,7 +279,7 @@ fn finish_terminal_stats(
 }
 
 pub fn verify_spec(cfg: &SolverConfig, spec: &Spec) -> Result<VerifyOutput, SolveError> {
-    let (out, _) = verify_spec_inner(cfg, spec, false)?;
+    let (out, _) = verify_spec_inner(cfg, spec, false, None)?;
     Ok(out)
 }
 
@@ -287,13 +287,26 @@ pub fn verify_spec_with_artifacts(
     cfg: &SolverConfig,
     spec: &Spec,
 ) -> Result<(VerifyOutput, Vec<CapturedObligation>), SolveError> {
-    verify_spec_inner(cfg, spec, true)
+    verify_spec_inner(cfg, spec, true, None)
+}
+
+/// Benchmark hook for failed BMC queries, including speculative work beyond
+/// the first violation. The callback can run on multiple workers concurrently.
+/// The normal shortest-depth verdict and scheduling rules remain unchanged.
+pub fn verify_spec_reporting_bmc_failures(
+    cfg: &SolverConfig,
+    spec: &Spec,
+    report: &(dyn Fn(usize, &str) + Sync),
+) -> Result<VerifyOutput, SolveError> {
+    let (out, _) = verify_spec_inner(cfg, spec, false, Some(report))?;
+    Ok(out)
 }
 
 fn verify_spec_inner(
     cfg: &SolverConfig,
     spec: &Spec,
     capture_bmc: bool,
+    report_failure: Option<&(dyn Fn(usize, &str) + Sync)>,
 ) -> Result<(VerifyOutput, Vec<CapturedObligation>), SolveError> {
     if !cfg.skip_protocol_check {
         verify_kernel_protocol(&cfg.kernel)?;
@@ -431,8 +444,17 @@ fn verify_spec_inner(
 
         let (unsat_prefix, term, obls) = run_phases_parallel_with_data(cfg, total, |idx| {
             if idx < base_count {
-                let cnf = build_safety(spec, idx, true, false).map_err(SolveError::Tool)?;
-                let (term, art) = eval_single_phase_inner(cfg, spec, base_name, cnf, capture)?;
+                let result = build_safety(spec, idx, true, false)
+                    .map_err(SolveError::Tool)
+                    .and_then(|cnf| eval_single_phase_inner(cfg, spec, base_name, cnf, capture));
+                if let Some(report) = report_failure {
+                    match &result {
+                        Err(e) => report(idx, e.kind()),
+                        Ok((Some(out), _)) if out.status == "REJECTED" => report(idx, "rejected"),
+                        _ => {}
+                    }
+                }
+                let (term, art) = result?;
                 let cap = art.map(|a| CapturedObligation {
                     id: format!("bmc@{idx}"),
                     phase: base_name.to_string(),

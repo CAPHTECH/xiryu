@@ -7,11 +7,12 @@ use xiryu_decl_ir::{
 use xiryu_decl_semantics::build_semantics;
 use xiryu_decl_xry::emit_xry;
 use xiryu_forge_rs::{
+    cnf::Spec,
     explore::{run_explore, ExploreError},
     json::parse_json,
     solver::{verify_kernel_protocol, SolverConfig},
     tv::{validate_translation, BSemantics},
-    verify::verify_spec,
+    verify::verify_spec_reporting_bmc_failures,
     xry_parser::parse_xry_spec,
 };
 
@@ -72,16 +73,12 @@ fn finish(start: Instant, status: &str, depth: Option<usize>, states: Option<usi
     ));
 }
 
-fn main() -> Result<(), String> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    if args == ["--version"] {
-        println!("stage_cost {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
-    }
-    if !args.is_empty() {
-        return measure_child(&args);
-    }
-    let start = begin("prepare");
+fn failed(start: Instant, message: &str) -> String {
+    finish(start, "ERROR", None, None);
+    message.to_owned()
+}
+
+fn prepare() -> Result<(SolverConfig, Spec, BSemantics), String> {
     // Bind the schema to the recorded worker digest, even after moving the build.
     let schema =
         load_declarative_schema_from_source("protocol", None, None).map_err(|e| e.to_string())?;
@@ -102,9 +99,23 @@ fn main() -> Result<(), String> {
     };
     verify_kernel_protocol(std::path::Path::new(&env::var_os("COST_KERNEL").unwrap()))
         .map_err(|e| e.message().to_owned())?;
+    Ok((cfg, spec, sem))
+}
+
+fn main() -> Result<(), String> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--version"] {
+        println!("stage_cost {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if !args.is_empty() {
+        return measure_child(&args);
+    }
+    let start = begin("prepare");
+    let (cfg, spec, sem) = prepare().map_err(|e| failed(start, &e))?;
     finish(start, "OK", None, None);
     let start = begin("tv");
-    let tv = validate_translation(&cfg, &sem, &spec).map_err(|e| e.message().to_owned())?;
+    let tv = validate_translation(&cfg, &sem, &spec).map_err(|e| failed(start, e.message()))?;
     finish(start, tv.status, None, None);
     // Preserve the existing TV per-obligation sizes, verdicts and timers.
     let report = tv.to_json(&sem);
@@ -114,7 +125,10 @@ fn main() -> Result<(), String> {
         return Err(tv.reason);
     }
     let start = begin("bmc");
-    let bmc = verify_spec(&cfg, &spec).map_err(|e| e.message().to_owned())?;
+    let bmc = verify_spec_reporting_bmc_failures(&cfg, &spec, &|depth, kind| {
+        record(format!(r#"{{"failed_depth":{depth},"kind":"{kind}"}}"#));
+    })
+    .map_err(|e| failed(start, e.message()))?;
     finish(
         start,
         bmc.status,
@@ -129,7 +143,7 @@ fn main() -> Result<(), String> {
             finish(start, "LIMIT", None, None);
             eprintln!("{msg}");
         }
-        Err(e) => return Err(e.message().to_owned()),
+        Err(e) => return Err(failed(start, e.message())),
     }
     Ok(())
 }
