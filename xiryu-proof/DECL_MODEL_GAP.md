@@ -159,9 +159,11 @@ The proof composes the shifted zero-step and one-step encoders. It shares
 the boundary state, separates auxiliary IDs, and repeats boundary assumptions.
 Its sparse variable numbers are for the proof model only. Rust emits a dense
 layout and checks rules once per time. The Rust test
-`bounded_bool_traces_and_shifted_bad_time` exhausts 2,728 fixed traces across both initial values of a two-bit
-model for depths 0 through 4 and detects a one-tick shift of the final
-property at every positive depth. In `bounded_violation_can_end_in_deadlock`
+`bounded_bool_traces_and_shifted_bad_time` exhausts 5,456 fixed traces across
+two models, both initial values of the toggled bit and depths 0 through 4.
+It moves the final property to each earlier time. A strict toggle makes
+even shifts equivalent. Allowing a true bit to stay true exposes every
+shift in this corpus. In `bounded_violation_can_end_in_deadlock`
 the only violation ends at depth one. Queries at zero, two and three are
 unsatisfiable, so checking only the maximum depth would miss it.
 The exact clause comparison in §6 is still restricted to depth one.
@@ -191,8 +193,10 @@ It checks the unconditional query and equality to each value at depth zero.
 Removing the positive clause admits the all-zero code. Removing pairwise
 exclusions admits a two-bit code for each non-singleton domain.
 
-`finite_blocks_at_each_time` varies one field at a time in a mixed integer
-and enum model at times 0, 1 and 2. The test checks the complete query with
+`finite_blocks_at_each_time` enumerates all 32,768 bit patterns for a mixed
+integer and enum model at times 0, 1 and 2. Of the 216 legal traces, an
+injected cross-field exclusion removes exactly the 36 with level 0 and
+color green in the middle state. The test checks the complete query with
 `havoc` and a second query with the actions removed. The latter isolates the
 domain constraints because the lowered action can independently exclude an
 empty next-state code. Only the isolated query is mutated. Removing one

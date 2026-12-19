@@ -664,38 +664,59 @@ fn trace_extends(cnf: &CompiledCnf, bits: usize) -> bool {
 #[test]
 fn bounded_bool_traces_and_shifted_bad_time() {
     let schema = load_protocol_schema();
-    for (k, initial_a) in (0..=4).flat_map(|k| [(k, false), (k, true)]) {
-        let init = if initial_a { "a" } else { "not a" };
-        let source = format!(
-            "var a\nvar b\ninit {init}\nassume not b\n\
+    for allow_hold in [false, true] {
+        let hold = if allow_hold {
+            "action hold: a => true\n"
+        } else {
+            ""
+        };
+        for (k, initial_a) in (0..=4).flat_map(|k| [(k, false), (k, true)]) {
+            let init = if initial_a { "a" } else { "not a" };
+            let source = format!(
+                "var a\nvar b\ninit {init}\nassume not b\n\
              action up: not a => next.a\naction down: a => not next.a\n\
              action spoil: true => next.b\naction restore: b => not next.b\n\
-             forbid a\nmode bmc\nsteps {k}\n"
-        );
-        let decl = parse_declarative_spec(&schema, &source, &ParseOptions::default()).unwrap();
-        let spec = parse_xry_spec(&emit_xry(&decl)).unwrap();
-        let cnf = build_safety(&spec, k, true, false).unwrap();
-        assert_eq!(cnf.num_atoms, 2);
-        let mut shifted = cnf.clone();
-        if k > 0 {
-            // Move only the final forbid literal from a[k] to a[k-1].
-            let end = shifted.clauses.len();
-            let bad = shifted.clauses[end - 1][0];
-            let clause = &mut shifted.clauses[end - 2];
-            assert_eq!(clause, &[-bad, (2 * k + 1) as i32]);
-            clause[1] -= 2;
+             {hold}forbid a\nmode bmc\nsteps {k}\n"
+            );
+            let decl = parse_declarative_spec(&schema, &source, &ParseOptions::default()).unwrap();
+            let spec = parse_xry_spec(&emit_xry(&decl)).unwrap();
+            let cnf = build_safety(&spec, k, true, false).unwrap();
+            assert_eq!(cnf.num_atoms, 2);
+            let mut earlier = Vec::new();
+            for t in 0..k {
+                let mut shifted = cnf.clone();
+                let end = shifted.clauses.len();
+                let bad = shifted.clauses[end - 1][0];
+                let clause = &mut shifted.clauses[end - 2];
+                assert_eq!(clause, &[-bad, (2 * k + 1) as i32]);
+                clause[1] = (2 * t + 1) as i32;
+                earlier.push((t, shifted, false));
+            }
+            for bits in 0..1 << (2 * (k + 1)) {
+                // With b false, a must toggle unless hold preserves a true bit.
+                let expected = (bits & 1 != 0) == initial_a
+                    && (0..=k).all(|t| bits & (2 << (2 * t)) == 0)
+                    && (0..k).all(|t| {
+                        let a = bits & (1 << (2 * t)) != 0;
+                        let next = bits & (1 << (2 * t + 2)) != 0;
+                        a != next || (allow_hold && a)
+                    })
+                    && bits & (1 << (2 * k)) != 0;
+                assert_eq!(trace_extends(&cnf, bits), expected, "k={k} bits={bits:b}");
+                for (_, shifted, detected) in &mut earlier {
+                    *detected |= trace_extends(shifted, bits) != expected;
+                }
+            }
+            for (t, _, detected) in earlier {
+                // Even shifts are equivalent for a strict toggle. The hold model
+                // must expose every misplaced final observation.
+                assert_eq!(
+                    detected,
+                    allow_hold || (k - t) % 2 == 1,
+                    "shift {k} to {t}, init={initial_a} hold={allow_hold}"
+                );
+            }
         }
-        let mut detected = false;
-        for bits in 0..1 << (2 * (k + 1)) {
-            // With b always false, only up and down are legal.
-            let expected = (bits & 1 != 0) == initial_a
-                && (0..=k).all(|t| bits & (2 << (2 * t)) == 0)
-                && (0..k).all(|t| ((bits >> (2 * t)) ^ (bits >> (2 * t + 2))) & 1 != 0)
-                && bits & (1 << (2 * k)) != 0;
-            assert_eq!(trace_extends(&cnf, bits), expected, "k={k} bits={bits:b}");
-            detected |= trace_extends(&shifted, bits) != expected;
-        }
-        assert_eq!(detected, k > 0);
     }
 }
 
@@ -761,20 +782,28 @@ fn finite_blocks_at_each_time() {
     assert_eq!(clean.num_atoms, 5);
     // emit_xry groups the two integer atoms before the three enum atoms.
     let valid = 0b00101_00101_00101usize;
-    assert!(trace_extends(&clean, valid));
+    // A spurious cross-field exclusion can pass every single-field probe.
+    // Reject a mutant forbidding level=0 and color=green together at time 1.
+    let mut coupled = clean.clone();
+    coupled.clauses.push(vec![-7, -9]);
+
+    for bits in 0usize..1 << 15 {
+        let legal = (0..=2).all(|t| {
+            let block = bits >> (5 * t);
+            (block & 0b00011).is_power_of_two() && (block & 0b11100).is_power_of_two()
+        });
+        for cnf in [&full, &clean] {
+            assert_eq!(trace_extends(cnf, bits), legal, "bits={bits:015b}");
+        }
+        if legal {
+            let middle = (bits >> 5) & 0b11111;
+            assert_eq!(trace_extends(&coupled, bits), middle != 0b01010);
+        }
+    }
     for t in 0..=2 {
         for (offset, width) in [(0, 2), (2, 3)] {
             let start = t * 5 + offset;
             let others = valid & !(((1 << width) - 1) << start);
-            for code in 0usize..1 << width {
-                let bits = others | (code << start);
-                assert_eq!(trace_extends(&full, bits), code.is_power_of_two());
-                assert_eq!(
-                    trace_extends(&clean, bits),
-                    code.is_power_of_two(),
-                    "t={t} offset={offset} code={code:b}"
-                );
-            }
             let first = start as i32 + 1;
             let positive = (first..first + width).collect::<Vec<_>>();
             for (clause, invalid) in [(positive, 0), (vec![-first, -first - 1], 3)] {
