@@ -1,6 +1,6 @@
 ---
 name: xiryu
-description: "Formal verification and theorem proving with xiryu (犀龍). Use when checking requirements, RBAC/business rules, state-transition workflows (approval flows, retries, DB migrations & PostgreSQL/MySQL DDL via sql_migration / domain sql-extract, API sagas, mobile/web sync), or infrastructure configs (Docker Compose, Kubernetes, Terraform via domain extract) for safety (bmc / k-induction), liveness (ltl / ltl_complete), structural properties (structure: coverage, determinism, idempotence, commutativity, Tarjan SCC, conservation/monotonicity/symmetry), safety refinement (refine), execution differences across versions (diff), standalone action-sequence capabilities and conditional enabledness (capability / must_enable), requirement ambiguity via observationally diverging execution pairs (ambiguity), saving and re-checking human judgments on concrete execution examples (judgment), observational distinguishing input sequences and #29 stdio replay (distinguish / conformance --domain), mutation auditing (meta), patch impact, ordering synthesis, finite DSFL composition and fair recovery (Rust checkout), DSFL creation (declarative TOML or Python domains), or dependent-type proofs (prove / --equiv / --implies). Covers all 5 language surfaces and interpreting VERIFIED/VIOLATION/Assurance without overclaiming."
+description: "Check whether a PR, rollout/deploy plan, Terraform/K8s/Docker Compose config, SQL migration, RBAC/auth policy, approval workflow, payment/retry/saga/state machine, or spec change is safe for production — catching race conditions, interleavings, deadlocks, livelocks, privilege bypass, quorum loss, split security groups, double execution, or zero-downtime DB migration locks before merging (「このPR・マイグレーション・Terraform・K8s設定が本番で壊れないか確認して」「デッドロック・競合・抜け道・エッジケースがないか検証して」「仕様変更の影響を調べて」). Powered by xiryu (犀龍) formal verification and theorem proving: bmc/k-induction, ltl/ltl_complete, structure, refine, diff, capability, ambiguity, judgment, distinguish, conformance, meta, guard, prove, domain extract, sql_migration / domain sql-extract, DSFLs, and interpreting VERIFIED/VIOLATION/Assurance without overclaiming."
 ---
 
 # xiryu (犀龍)
@@ -18,11 +18,49 @@ These Rust examples require a checkout. Report their individual verdicts separat
 
 Use xiryu to find counterexamples and back claims with a mechanical checker result instead of your own reasoning.
 
+## When to trigger automatically (plain-language requests)
+
+Users do not need to mention xiryu, SAT, LTL, or CLI flags. When someone asks any of the questions below, run the matching check behind the scenes and report the verified result, counterexample, and exact scope:
+
+| Plain-language request | What to run |
+| :--- | :--- |
+| "Is this Terraform plan / K8s manifest / Docker Compose safe for prod?" / 「この Terraform・K8s・Compose 設定で公開事故や設定ミスない？」 | `guard terraform\|k8s\|compose` (or `domain extract` + `check --domain config_policy`) |
+| "Is this PostgreSQL / MySQL migration safe for zero-downtime deploy?" / 「この DB マイグレーション、本番でロック事故起きない？」 | `guard postgres\|mysql`, `domain sql-extract` + `check --domain sql_migration`, or `check --domain db_migration` (design-level expand-contract models without `.sql` files) |
+| "Can this rolling deploy / approval flow / saga / retry logic lose quorum, double-execute, bypass permissions, or deadlock?" / 「このフロー・デプロイ・権限設計に抜け道や競合・デッドロックない？」 | `check --domain cluster\|workflow\|protocol\|state_machine` + `meta` + `structure` (and `refine` to check a design against high-level requirements) |
+| "What behavior changed between v1 and v2 of this spec or policy?" / 「v1 と v2 の仕様変更で意図しない挙動差はない？」 | `diff` + `judgment` |
+| "Are there ambiguous edge cases or conflicting requirements?" / 「この要件に曖昧な箇所やエッジケースない？」 | `ambiguity` + `capability` |
+| "Does our actual implementation match the spec?" / 「実装がこの仕様どおり動くか確かめて」 | `trace check` / `trace refine` / `conformance` / `distinguish` |
+| "Prove this algebraic / invariant law for all `n`" / 「この不変条件・法則を全ケースで証明して」 | `prove` |
+
 ## 0. Locate and prepare the install (do this first)
 
-xiryu can be installed onto `PATH` via `install.sh` (which installs `~/.local/bin/xiryu` and optionally `--install-skill`), or used directly from a checkout containing `xiryu-forge/delegate.py`, `xiryu-forge/`, `xiryu-forge-rs/` and `xiryu-kernel/`.
-On macOS, xiryu supports only Apple Silicon. Run `install.sh` in a native arm64 shell to select the `darwin-aarch64` archive.
-`XIRYU_HOME` is the checkout location. The native `xiryu` binary uses `$XIRYU_HOME` as the checkout when it contains `xiryu-forge/delegate.py` (otherwise the nearest directory above the binary that does) for `domains/`, the declarative templates and the commands it delegates to `xiryu-forge/delegate.py`. Ask the user for the path if it is not set and `xiryu` is not on `PATH`.
+### Fast path: already installed (preferred — zero setup)
+
+First check whether `xiryu` is already available on `PATH` or at `~/.local/bin/xiryu`:
+
+```bash
+command -v xiryu && xiryu --version
+# Or, if ~/.local/bin is not yet on PATH:
+test -x "$HOME/.local/bin/xiryu" && "$HOME/.local/bin/xiryu" --version
+```
+
+When `xiryu` is found, invoke `xiryu ...` directly — no `git clone`, no `cargo build`, and no separate CaDiCaL installation are needed. The `install.sh` wrapper already sets `XIRYU_HOME` for delegated commands (`sql_migration`, SQL `guard` packs, `trace refine`, `trace attest`, `conformance`, `distinguish`). On a `mise`-only install without a checkout (`XIRYU_HOME` unset), native commands work out of the box, while delegated commands exit `2` reporting that no checkout was found — in that case set `XIRYU_HOME` or install via `install.sh --install-skill`.
+
+### One-line bootstrap (if `xiryu` is not installed yet)
+
+Only run a network installer if your environment allows network access and the user approves; otherwise ask the user to run the one-liner once:
+
+- **Linux / macOS (Apple Silicon) — full native + delegated commands (incl. `sql_migration`) + skill:**
+  `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --install-skill`
+- **Native commands only (no `git` / Python required; Linux, Apple Silicon macOS, Windows):**
+  `mise use -g github:CAPHTECH/xiryu`
+- **Native Windows:** `install.ps1 -Prebuilt` (and `gh skill install CAPHTECH/xiryu xiryu` for the skill)
+
+On macOS, xiryu supports only Apple Silicon; run `install.sh` in a native arm64 shell to select the `darwin-aarch64` archive.
+
+### Contributor / local checkout fallback
+
+If working from a repository checkout (or when no prebuilt binary is installed), use `XIRYU_HOME` (the directory containing `xiryu-forge/delegate.py`). The native `xiryu` binary uses `$XIRYU_HOME` as the checkout when it contains `xiryu-forge/delegate.py` (otherwise the nearest directory above the binary that does) for `domains/`, the declarative templates and the commands it delegates to `xiryu-forge/delegate.py`. Ask the user for the path if it is not set and `xiryu` is not on `PATH`.
 
 ```bash
 # expect-exit: 0
@@ -40,6 +78,8 @@ command from the tables, `$XIRYU` means this checkout too.
 
 `xiryu-forge/delegate.py` checks `XIRYU_KERNEL` / `XIRYU_TT` first, then selects the newer executable between `xiryu-kernel/target/release/` and `target/debug/` (the native `xiryu` binary from a release archive first uses the kernels next to itself; full order: README "Install → From source"). It also needs the Rust forge (`XIRYU_FORGE`, else the newer of `xiryu-forge-rs/target/release/xiryu-forge` and `target/debug/`); the Rust implementation is canonical and there is no pure-Python fallback. Missing tools give one line
 `[xiryu] ERROR: ...` and exit 2 — see `references/troubleshooting.md`.
+
+In the command tables below, `"$XIRYU/xiryu-forge-rs/target/release/xiryu"` denotes the `xiryu` binary; when `xiryu` is already on `PATH` (or at `~/.local/bin/xiryu`), invoke `xiryu` directly with the exact same arguments.
 
 ## Agent quick contract (compact output, exit codes, self-correction loop)
 
@@ -410,3 +450,23 @@ For Linux checkout performance investigations, follow [the stage cost guide](ref
 - INCONCLUSIVE, VACUOUS, REJECTED and SPEC ERROR are not "verified" and not "bug found". Say which one you got.
 - Never weaken the property or add `rule` / `assume` lines just to make a check pass; if you add assumptions, report them.
 - Distinguish "VIOLATION in the model" from "bug in the system": check the trace against the requirements.
+
+## 6. PR summary & verification badge (honest reporting)
+
+After verifying a change with exit code `0` (`VERIFIED` or `PASS`), you may offer this concise block for the PR description or review comment so reviewers can see the exact machine-checked evidence and scope at a glance:
+
+```markdown
+**Verified with [xiryu](https://github.com/CAPHTECH/xiryu)**
+- **Result:** `<exact [xiryu] Result: / [guard] Result: line>` (exit 0)
+- **Command / Mode:** `<command, mode, steps if applicable>`
+- **Evidence:** `<DRAT kernel-checked / exact [xiryu] Assurance: line>`
+- **Scope:** `<verbatim [xiryu] Scope: bound>`
+- **Unmodeled:** `<verbatim unmodeled: clause>`
+- **Caught & fixed before merge:** `<optional: short summary of any VIOLATION counterexample fixed during the loop>`
+```
+
+Strict honesty rules:
+- Emit the **`Verified with xiryu`** header **only** when the final run exited `0` with `VERIFIED` or `PASS` **and zero waivers**. Never use it for `VIOLATION`, `INCONCLUSIVE`, `VACUOUS`, `REJECTED`, or `ERROR`.
+- When `guard` exits `0` (`PASS`) with active waivers (`waived: N violation(s)` where `N > 0`), use **`**Checked with [xiryu](https://github.com/CAPHTECH/xiryu) (PASS with waivers)**`** and list every waived violation and its reason — never use a plain `Verified` header to hide waived checks.
+- Quote weaker `Assurance` levels explicitly in `Evidence:` (e.g., `translator+semantics` or `declarative+tv` where explicit search was skipped).
+- Never drop `Scope:` or `unmodeled:`, and never reword a `bounded: runs of <= N steps` result as an unbounded proof.

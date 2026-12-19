@@ -736,4 +736,8 @@ case ":$PATH:" in
     ;;
 esac
 
-say "Done! Try: xiryu check \"$INSTALL_DIR/examples/poc_rbac/policy.xry\""
+if [ "$INSTALL_SKILL" -eq 1 ]; then
+  say "Done! Ask your AI agent to check a PR, migration, Terraform plan, or workflow with xiryu (or run: xiryu check \"$INSTALL_DIR/examples/poc_rbac/policy.xry\")."
+else
+  say "Done! Try: xiryu check \"$INSTALL_DIR/examples/poc_rbac/policy.xry\""
+fi
