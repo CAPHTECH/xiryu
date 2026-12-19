@@ -1360,6 +1360,89 @@ class K8sExtractorTest(unittest.TestCase):
 
 
 class TerraformExtractorTest(unittest.TestCase):
+    @staticmethod
+    def _plan(*resources):
+        return json.dumps({"planned_values": {"root_module": {"resources": resources}}})
+
+    def test_count_bounds_and_attribute_precedence(self):
+        def extract(values):
+            return ce.extract_terraform(self._plan(dict(type="aws_ecs_service", name="app", values=values)))
+
+        for count in range(5):
+            with self.subTest(count=count):
+                out = extract({"replicas": 9, "desired_count": count, "desired_capacity": None})
+                self.assertIn(f"assume cfg_app_count == {count}\n", out)
+        for value in (-1, True, "2", 5, 2**63):
+            with self.subTest(value=value):
+                with self.assertRaises(ce.ConfigExtractError) as error:
+                    extract({"desired_count": value})
+                if value in (5, 2**63):
+                    reason = f"count={value} exceeding max_replicas=4"
+                else:
+                    reason = f"invalid desired_count={value!r}"
+                self.assertEqual(str(error.exception), f"Terraform resource 'app' has {reason}")
+
+    def test_indexed_counts_and_declaration_order(self):
+        # Raw "Web" sorts before "api", but the normalized DSL name sorts after it.
+        for size in range(1, 5):
+            resources = [
+                dict(type="aws_instance", name="Web", index=i, values={"count": 9})
+                for i in range(size)
+            ]
+            resources.append(dict(type="aws_instance", name="api", values={}))
+            with self.subTest(size=size):
+                out = ce.extract_terraform(self._plan(*resources))
+                self.assertEqual(out, ce.extract_terraform(self._plan(*reversed(resources))))
+                self.assertEqual(
+                    [line for line in out.splitlines() if line.startswith("assume cfg_")],
+                    ["assume cfg_api_count == 1", f"assume cfg_web_count == {size}"],
+                )
+
+    def test_count_uses_effective_values_only_for_unindexed_singletons(self):
+        # This type has no implicit count. Null planned values can be filled by change.after.
+        for index, planned, after, expected in (
+            (None, None, None, None),
+            (None, None, 3, 3),
+            (None, 0, 3, 0),
+            (0, None, 3, 1),
+            ("east", None, 3, 1),
+        ):
+            with self.subTest(index=index, planned=planned, after=after):
+                address = "custom_service.api"
+                if index is not None:
+                    address += f"[{json.dumps(index)}]"
+                resource = dict(type="custom_service", name="api", address=address)
+                instance = dict(resource, index=index, values={"replicas": planned})
+                plan = {
+                    "planned_values": {"root_module": {"resources": [instance]}},
+                    "resource_changes": [dict(resource, change={"after": {"replicas": after}})],
+                }
+                out = ce.extract_terraform(json.dumps(plan))
+                if expected is None:
+                    self.assertNotIn("cfg_api_count", out)
+                else:
+                    self.assertIn(f"assume cfg_api_count == {expected}\n", out)
+
+    def test_invalid_firewall_fields_fail_closed(self):
+        cases = [
+            ("google_compute_firewall", "direction", 1, "`direction` must be a string"),
+            ("google_compute_firewall", "direction", "SIDEWAYS", "`direction` must be 'INGRESS' or 'EGRESS'"),
+            ("google_compute_firewall", "disabled", "false", "`disabled` must be a boolean"),
+            ("google_compute_firewall", "allow", {}, "`allow` must be a list"),
+            ("azurerm_network_security_group", "security_rule", "invalid", "`security_rule` must be a list"),
+            ("azurerm_network_security_group", "security_rule", [None], "`security_rule` entry must be a JSON object"),
+        ]
+        for field in ("source_ranges", "source_tags", "source_service_accounts"):
+            cases.append(("google_compute_firewall", field, "invalid", f"`{field}` must be a list"))
+            for value in ([""], ["  "], [None]):
+                cases.append(("google_compute_firewall", field, value, f"`{field}` entries must be non-empty strings"))
+        for kind, key, value, diagnostic in cases:
+            with self.subTest(kind=kind, key=key, value=value):
+                plan = self._plan(dict(type=kind, name="edge", values={key: value}))
+                with self.assertRaises(ce.ConfigExtractError) as error:
+                    ce.extract_terraform(plan)
+                self.assertIn(diagnostic, str(error.exception))
+
     def test_split_sg_demo_fixture_union_is_public(self):
         """README 60-second demo (Issue #27): two SGs on one DB, 0.0.0.0/1 and 128.0.0.0/1."""
         raw = (FIXTURES_DIR / "tf_plan_split_sg.json").read_text(encoding="utf-8")
@@ -1666,31 +1749,19 @@ class TerraformExtractorTest(unittest.TestCase):
         }
         self.assertIn("assume not publicly_accessible", ce.extract_terraform("\ufeff" + json.dumps(ok_plan)))
 
-        # Colliding Terraform resource names rejected
-        tf_collide = {
-            "planned_values": {
-                "root_module": {
-                    "resources": [
-                        {
-                            "address": "aws_instance.app_1",
-                            "mode": "managed",
-                            "type": "aws_instance",
-                            "name": "app-1",
-                            "values": {},
-                        },
-                        {
-                            "address": "aws_db_instance.app_1",
-                            "mode": "managed",
-                            "type": "aws_db_instance",
-                            "name": "app_1",
-                            "values": {"storage_encrypted": True},
-                        },
-                    ]
-                }
-            }
-        }
-        with self.assertRaises(XiryuError):
-            ce.extract_terraform(json.dumps(tf_collide))
+    def test_count_collision_diagnostic_uses_resource_type_as_tiebreaker(self):
+        instance = dict(type="aws_instance", name="app-1", address="aws_instance.app_1", mode="managed", values={})
+        database = dict(
+            type="aws_db_instance", name="app_1", address="aws_db_instance.app_1",
+            mode="managed", values={"storage_encrypted": True},
+        )
+        for order in ((instance, database), (database, instance)):
+            with self.assertRaises(ce.ConfigExtractError) as error:
+                ce.extract_terraform(self._plan(*order))
+            self.assertEqual(
+                str(error.exception),
+                "Terraform resource name 'app-1' collides with 'app_1' (both sanitize to DSL identifier 'app_1')",
+            )
 
     def test_terraform_newly_created_sg_split_rules_ports_allowlist_and_gcp_sql(self):
         # 1. Newly created SG (id unknown at plan time) combining inline + standalone rule via configuration
