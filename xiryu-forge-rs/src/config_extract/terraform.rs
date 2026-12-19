@@ -307,7 +307,7 @@ fn extract_tf_ref_resource_addr(ref_val: &Val, mod_prefix: &str) -> String {
     }
 }
 
-fn as_dict_list<'a>(val: Option<&'a Val>) -> Vec<&'a [(String, Val)]> {
+fn as_dict_list(val: Option<&Val>) -> Vec<&[(String, Val)]> {
     match val {
         Some(Val::Map(m)) => vec![m.as_slice()],
         Some(Val::List(l)) => l.iter().filter_map(Val::as_map).collect(),
@@ -1060,10 +1060,9 @@ impl TfContext {
                 for (k, av) in after_map {
                     if let Some(pos) = merged.iter().position(|(mk, _)| mk == k) {
                         let cur = &merged[pos].1;
-                        if matches!(cur, Val::Null) {
-                            merged[pos].1 = av.clone();
-                        } else if matches!(cur, Val::Str(s) if s.is_empty())
-                            && matches!(av, Val::Str(avs) if !avs.is_empty())
+                        if matches!(cur, Val::Null)
+                            || (matches!(cur, Val::Str(s) if s.is_empty())
+                                && matches!(av, Val::Str(avs) if !avs.is_empty()))
                         {
                             merged[pos].1 = av.clone();
                         } else if (k == "ingress" || k == "security_rule")
@@ -2101,6 +2100,69 @@ fn index_base_addrs(addrs: &HashSet<String>) -> HashMap<String, HashSet<String>>
     by_base
 }
 
+type ResourceGroups<'a> = HashMap<(&'a str, String, String), Vec<&'a [(String, Val)]>>;
+
+impl TfContext {
+    fn count_declarations(
+        &self,
+        grouped: ResourceGroups<'_>,
+        max_replicas: i64,
+    ) -> Result<Vec<(String, i64)>, ConfigExtractError> {
+        // Sort by sanitized name, then the original group key for deterministic diagnostics.
+        let mut groups = Vec::with_capacity(grouped.len());
+        for (key, resources) in grouped {
+            let (prefix, _, name) = &key;
+            let raw = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}_{name}")
+            };
+            groups.push(((dsl_ident(&raw).unwrap_or_default(), key), raw, resources));
+        }
+        groups.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+
+        let mut used = HashMap::new();
+        let mut counts = Vec::new();
+        for ((_, (_, kind, name)), raw, resources) in groups {
+            // An indexed singleton still represents one instance, regardless of its attributes.
+            let indexed = resources
+                .iter()
+                .any(|r| map_get(r, "index").is_some_and(|v| !matches!(v, Val::Null)));
+            let mut explicit = None;
+            if resources.len() == 1 && !indexed {
+                let values = self.effective_values(resources[0])?;
+                for attr in TF_COUNT_ATTRS {
+                    let Some(value) = map_get(&values, attr).filter(|v| !matches!(v, Val::Null)) else {
+                        continue;
+                    };
+                    let Some(n) = value.as_int_strict().filter(|&n| n >= 0) else {
+                        return Err(ConfigExtractError::new(format!(
+                            "Terraform resource {} has invalid {attr}={}",
+                            py_repr(&name),
+                            value.py_repr()
+                        )));
+                    };
+                    explicit = Some(n);
+                    break;
+                }
+            }
+            if !indexed && explicit.is_none() && !TF_COUNT_TYPES.contains(&kind.as_str()) {
+                continue;
+            }
+            let count = explicit.unwrap_or(resources.len() as i128);
+            if count > i128::from(max_replicas) {
+                return Err(ConfigExtractError::new(format!(
+                    "Terraform resource {} has count={count} exceeding max_replicas={max_replicas}",
+                    py_repr(&name)
+                )));
+            }
+            let ident = register_ident(&raw, &mut used, "Terraform resource")?;
+            counts.push((ident, count as i64));
+        }
+        Ok(counts)
+    }
+}
+
 pub fn extract_terraform(
     text: &str,
     max_replicas: i64,
@@ -2323,9 +2385,9 @@ pub fn extract_terraform(
             } else if rc_type == "aws_network_interface_sg_attachment" {
                 resolvable_specs.push(("security_group_id", &sg_addrs, &sg_base_to_addrs, "security groups"));
                 resolvable_specs.push(("network_interface_id", &eni_addrs, &eni_base_to_addrs, "network interfaces"));
-            } else if AWS_SG_TYPES.contains(&rc_type.as_str()) {
-                resolvable_specs.push(("vpc_id", &aws_vpc_addrs, &aws_vpc_base_to_addrs, "AWS VPCs"));
-            } else if matches!(rc_type.as_str(), "aws_subnet" | "aws_default_subnet") {
+            } else if AWS_SG_TYPES.contains(&rc_type.as_str())
+                || matches!(rc_type.as_str(), "aws_subnet" | "aws_default_subnet")
+            {
                 resolvable_specs.push(("vpc_id", &aws_vpc_addrs, &aws_vpc_base_to_addrs, "AWS VPCs"));
             } else if rc_type.starts_with("aws_") && !sg_rule_types.contains(&rc_type.as_str()) {
                 resolvable_specs.push(("vpc_id", &aws_vpc_addrs, &aws_vpc_base_to_addrs, "AWS VPCs"));
@@ -3012,8 +3074,7 @@ pub fn extract_terraform(
             Ok(())
         };
 
-    type GroupKey = (String, String, String);
-    let mut grouped: HashMap<GroupKey, Vec<Vec<(String, Val)>>> = HashMap::new();
+    let mut grouped = ResourceGroups::new();
     let mut pool_rows: Vec<(bool, bool)> = Vec::new();
 
     for (prefix, res) in &collected {
@@ -3027,9 +3088,9 @@ pub fn extract_terraform(
             .unwrap_or_default();
         let values = ctx.effective_values(res)?;
         grouped
-            .entry((prefix.clone(), rtype.clone(), rname.clone()))
+            .entry((prefix, rtype.clone(), rname.clone()))
             .or_default()
-            .push(res.clone());
+            .push(res);
 
         let mut res_public = false;
         let mut res_encrypted = true;
@@ -3913,75 +3974,7 @@ pub fn extract_terraform(
     }
 
     // Stage 9: Deterministic instance / replica counts
-    let mut sorted_groups: Vec<(GroupKey, Vec<Vec<(String, Val)>>)> = grouped.into_iter().collect();
-    sorted_groups.sort_by(|a, b| {
-        let ra = if a.0 .0.is_empty() {
-            a.0 .2.clone()
-        } else {
-            format!("{}_{}", a.0 .0, a.0 .2)
-        };
-        let rb = if b.0 .0.is_empty() {
-            b.0 .2.clone()
-        } else {
-            format!("{}_{}", b.0 .0, b.0 .2)
-        };
-        let da = dsl_ident(&ra).unwrap_or_default();
-        let db = dsl_ident(&rb).unwrap_or_default();
-        (da, &a.0 .0, &a.0 .1, &a.0 .2).cmp(&(db, &b.0 .0, &b.0 .1, &b.0 .2))
-    });
-
-    let mut used_count_idents: HashMap<String, String> = HashMap::new();
-    let mut count_decls: Vec<(String, i64)> = Vec::new();
-    for ((prefix, rtype, rname), res_list) in sorted_groups {
-        let has_index = res_list
-            .iter()
-            .any(|r| map_get(r, "index").is_some_and(|v| !matches!(v, Val::Null)));
-        let first_vals = ctx.effective_values(&res_list[0])?;
-        let mut explicit_cnt: Option<i64> = None;
-        if res_list.len() == 1 && !has_index {
-            for attr in TF_COUNT_ATTRS {
-                if let Some(v) = map_get(&first_vals, attr).filter(|v| !matches!(v, Val::Null)) {
-                    let c_val = match v.as_int_strict() {
-                        Some(n) if n >= 0 => match i64::try_from(n) {
-                            Ok(i) => i,
-                            Err(_) => {
-                                return Err(ConfigExtractError::new(format!(
-                                    "Terraform resource {} has count={n} exceeding max_replicas={max_replicas}",
-                                    py_repr(&rname)
-                                )));
-                            }
-                        },
-                        _ => {
-                            return Err(ConfigExtractError::new(format!(
-                                "Terraform resource {} has invalid {attr}={}",
-                                py_repr(&rname),
-                                v.py_repr()
-                            )));
-                        }
-                    };
-                    explicit_cnt = Some(c_val);
-                    break;
-                }
-            }
-        }
-        if !(has_index || explicit_cnt.is_some() || TF_COUNT_TYPES.contains(&rtype.as_str())) {
-            continue;
-        }
-        let cnt = explicit_cnt.unwrap_or(res_list.len() as i64);
-        if cnt > max_replicas {
-            return Err(ConfigExtractError::new(format!(
-                "Terraform resource {} has count={cnt} exceeding max_replicas={max_replicas}",
-                py_repr(&rname)
-            )));
-        }
-        let raw_ident = if prefix.is_empty() {
-            rname.clone()
-        } else {
-            format!("{prefix}_{rname}")
-        };
-        let ident = register_ident(&raw_ident, &mut used_count_idents, "Terraform resource")?;
-        count_decls.push((ident, cnt));
-    }
+    let count_decls = ctx.count_declarations(grouped, max_replicas)?;
 
     // Stage 10: DSL Output Formatting
     let mut used_dsl_vars: HashSet<String> = HashSet::new();
