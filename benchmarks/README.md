@@ -36,6 +36,23 @@ a given size. Cases alternate execution order between trials. Import
 `generate(size, depth, seed, unsafe)` from `stage_cost.py` to reproduce the
 DSL text and compare its UTF-8 SHA-256 with `model_sha256`.
 
+## Checking the counts
+
+For this generated family, the runner checks completed TV and BMC call
+counts before accepting an `OK` or `LIMIT` row. TV checks Init, Assume and
+Bad, plus one transition per bit at positive depths. BMC includes one SAT
+sanity check. Each safe depth requires a proof. For the unsafe model at
+depth two or greater, depths zero and one require proofs and later queries
+can produce witnesses. Parallel work may extend beyond the first witness.
+
+At depth k, each reached state is a subset of at most k bits. A completed
+safe search must visit all such subsets except those containing both x0
+and x1. The unsafe search stops on the first forbidden pair, after visiting
+all singletons. Its count is bounded by the end of layer two. A cutoff is
+inconsistent if even the upper bound fits the state budget. An inconsistent
+row keeps its measured verdicts and adds `accounting_error` with result
+`ERROR`. The batch continues and exits 1.
+
 ## Reading one row
 
 * `commit`, `dirty`, `binaries`, `platform`, `cpus`, `options`, `trial` and

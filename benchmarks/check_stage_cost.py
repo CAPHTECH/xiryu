@@ -45,6 +45,49 @@ class StageCostTest(unittest.TestCase):
                 for key in ("elapsed_ns", "proof_ns", "sat_ns"):
                     self.assertIsInstance(stage[key], int)
 
+    def test_bad_accounting_cannot_pass_with_correct_verdicts(self):
+        safe, unsafe = run_rows("--sizes", "4", "--depths", "2")
+        self.assertEqual(safe["stages"]["explore"]["states"], 10)
+        for row, stage, key, value in [
+            (safe, "explore", "states", 1),
+            (unsafe, "explore", "states", 12),
+            (safe, "tv", "obligations", safe["stages"]["tv"]["obligations"][:1]),
+            (unsafe, "bmc", "sat_calls", 1),
+            (safe, "bmc", "proof_calls", 1),
+            (safe, "bmc", "proof_attempts", 9),
+        ]:
+            with self.subTest(stage=stage, key=key):
+                with mock.patch.dict(row["stages"][stage], {key: value}):
+                    self.assertIsNotNone(cost.accounting_error(row))
+
+    def test_inconsistent_row_fails_batch_and_keeps_next_trial(self):
+        original = cost.trial
+
+        def lose_state_count(*args):
+            row = original(*args)
+            if row["stages"]["bmc"]["status"] == "VERIFIED":
+                row["stages"]["explore"]["states"] = 1
+            return row
+
+        stream = io.StringIO()
+        with mock.patch.object(sys, "argv", [cost.__file__, "--debug-worker"]), \
+                mock.patch.object(cost, "trial", lose_state_count), \
+                contextlib.redirect_stdout(stream):
+            self.assertEqual(cost.main(), 1)
+        first, second = map(json.loads, stream.getvalue().splitlines())
+        self.assertEqual(first["result"], "ERROR")
+        self.assertIn("explored states", first["accounting_error"])
+        self.assertEqual(first["stages"]["bmc"]["status"], "VERIFIED")
+        self.assertEqual(second["result"], "OK")
+
+    def test_state_limit_boundary(self):
+        safe, unsafe = run_rows("--sizes", "2", "--depths", "2", "--max-states", "3")
+        self.assertEqual((safe["result"], unsafe["result"]), ("OK", "LIMIT"))
+        with mock.patch.dict(unsafe["options"], {"max_states": 4}):
+            self.assertIsNotNone(cost.accounting_error(unsafe))
+        with mock.patch.dict(safe["options"], {"max_states": 2}):
+            self.assertIsNotNone(cost.accounting_error(safe))
+
     def test_repeated_grid_entries_remain_distinguishable(self):
         rows = run_rows("--sizes", "2", "2", "--depths", "0", "0")
         self.assertEqual([row["sequence"] for row in rows], list(range(1, 9)))

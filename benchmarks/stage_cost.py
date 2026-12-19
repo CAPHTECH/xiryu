@@ -120,6 +120,51 @@ def classify(stages, expected, code, timeout):
     return "LIMIT" if stages["explore"]["status"] == "LIMIT" else "OK"
 
 
+def accounting_error(row):
+    """Check completed measurements against the generated family, without time thresholds."""
+    size, depth = row["size"], row["depth"]
+    tv, bmc, bfs = (row["stages"][name] for name in ("tv", "bmc", "explore"))
+    for stage in (tv, bmc):
+        for tool in ("sat", "proof"):
+            attempts = stage[tool + "_attempts"]
+            if attempts is not None and attempts != stage[tool + "_calls"]:
+                return f"inconsistent {tool} attempt and completion counts"
+    # At horizon zero the native bounded TV skips all transition obligations.
+    expected = {"Init", "Assume", "Bad"}
+    if depth:
+        expected.update(f"Trans(put{i})" for i in range(size))
+    obligations = tv.get("obligations", [])
+    if (len(obligations) != len(expected)
+            or {o["name"] for o in obligations if o["status"] == "UNSAT"} != expected
+            or tv["sat_calls"] != len(expected) or tv["proof_calls"] != len(expected)):
+        return "inconsistent TV obligations or call counts"
+
+    # One SAT sanity probe precedes queries for depths 0..k. Parallel
+    # workers may finish deeper queries after the witness at depth 2.
+    bad = row["expected_depth"] is not None
+    minimum = 4 if bad else depth + 2
+    maximum = minimum if row["options"]["jobs"] == 1 else depth + 2
+    if not minimum <= bmc["sat_calls"] <= maximum or bmc["proof_calls"] != (2 if bad else depth + 1):
+        return "inconsistent BMC solver or proof counts"
+
+    if bad:
+        # BFS finishes layer one before finding the forbidden pair in layer two.
+        lower, upper = size + 2, 1 + size + math.comb(size, 2)
+    else:
+        # Count sets of at most depth bits, excluding sets containing both x0 and x1.
+        reachable = sum(math.comb(size, k) for k in range(depth + 1))
+        forbidden = sum(math.comb(size - 2, k) for k in range(depth - 1))
+        lower = upper = reachable - forbidden
+    budget = row["options"]["max_states"]
+    if bfs["status"] == "LIMIT":
+        return "unexpected BFS cutoff within budget" if upper <= budget else None
+    if bfs["states"] is not None and bfs["states"] > budget:
+        return "explored state count exceeds the configured budget"
+    if bfs["states"] is None or not lower <= bfs["states"] <= upper:
+        return f"expected {lower}..{upper} explored states, got {bfs['states']}"
+    return None
+
+
 def trial(worker, source, env, timeout):
     with tempfile.TemporaryDirectory(prefix="xiryu-cost-") as tmp:
         folder = Path(tmp)
@@ -230,6 +275,10 @@ def main():
                                    result="ERROR")
                     else:
                         row["result"] = classify(row["stages"], expected, row["worker_exit"], row["timeout"])
+                    if row["result"] in ("OK", "LIMIT"):
+                        error = accounting_error(row)
+                        if error:
+                            row.update(result="ERROR", accounting_error=error)
                     failed |= row["result"] in ("ERROR", "MISMATCH")
                     print(json.dumps(row, allow_nan=False), flush=True)
     return int(failed)

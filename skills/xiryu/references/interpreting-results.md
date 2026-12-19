@@ -246,6 +246,8 @@ Expect two UTF-8 JSONL rows with `result=OK` and exit 0. Both BMC and BFS should
 For a sweep add `--sizes 3 6 10 --depths 0 2 5 --jobs 2 --trials 2 --seed 197`.
 Rebuild the worker after changing the embedded protocol template. Use
 `sequence` to distinguish repeated grid entries within one invocation.
+An `accounting_error` means the recorded counts contradict the generated
+model or the configured budget. Exclude that row from timing comparisons.
 A worker launch failure leaves an `ERROR` row and later trials still run.
 Compare `sat_attempts` and `proof_attempts` with completed call counts to
 locate interrupted work. Null counts mean no attempt records are available.
