@@ -1,4 +1,7 @@
-//! Reproducible correspondence & fault-injection tests for Issue #165.
+//! Reproducible correspondence & fault-injection tests for Issues #165 and #200.
+//!
+//! The bounded and finite-domain tests check Path A against explicit truth
+//! tables and inject time shifts and missing domain clauses.
 //!
 //! Checks the real Rust declarative DSFL pipeline on the minimal Bool 1-step safety
 //! fragment formalized in `xiryu-proof/XiryuDeclSoundness.lean`:
@@ -644,4 +647,191 @@ steps 1
     assert_eq!(s1, vec![true, true]);
     assert!(!sem_v);
     assert!(cnf_v);
+}
+
+// Fix every state atom and existentially quantify only the selectors and auxiliaries.
+fn trace_extends(cnf: &CompiledCnf, bits: usize) -> bool {
+    let mut assign = vec![None; cnf.num_vars + 1];
+    for (i, slot) in assign[1..=(cnf.steps + 1) * cnf.num_atoms]
+        .iter_mut()
+        .enumerate()
+    {
+        *slot = Some(bits & (1 << i) != 0);
+    }
+    dpll_sat(&cnf.clauses, &mut assign)
+}
+
+#[test]
+fn bounded_bool_traces_and_shifted_bad_time() {
+    let schema = load_protocol_schema();
+    for allow_hold in [false, true] {
+        let hold = if allow_hold {
+            "action hold: a => true\n"
+        } else {
+            ""
+        };
+        for (k, initial_a) in (0..=4).flat_map(|k| [(k, false), (k, true)]) {
+            let init = if initial_a { "a" } else { "not a" };
+            let source = format!(
+                "var a\nvar b\ninit {init}\nassume not b\n\
+             action up: not a => next.a\naction down: a => not next.a\n\
+             action spoil: true => next.b\naction restore: b => not next.b\n\
+             {hold}forbid a\nmode bmc\nsteps {k}\n"
+            );
+            let decl = parse_declarative_spec(&schema, &source, &ParseOptions::default()).unwrap();
+            let spec = parse_xry_spec(&emit_xry(&decl)).unwrap();
+            let cnf = build_safety(&spec, k, true, false).unwrap();
+            assert_eq!(cnf.num_atoms, 2);
+            let mut earlier = Vec::new();
+            for t in 0..k {
+                let mut shifted = cnf.clone();
+                let end = shifted.clauses.len();
+                let bad = shifted.clauses[end - 1][0];
+                let clause = &mut shifted.clauses[end - 2];
+                assert_eq!(clause, &[-bad, (2 * k + 1) as i32]);
+                clause[1] = (2 * t + 1) as i32;
+                earlier.push((t, shifted, false));
+            }
+            for bits in 0..1 << (2 * (k + 1)) {
+                // With b false, a must toggle unless hold preserves a true bit.
+                let expected = (bits & 1 != 0) == initial_a
+                    && (0..=k).all(|t| bits & (2 << (2 * t)) == 0)
+                    && (0..k).all(|t| {
+                        let a = bits & (1 << (2 * t)) != 0;
+                        let next = bits & (1 << (2 * t + 2)) != 0;
+                        a != next || (allow_hold && a)
+                    })
+                    && bits & (1 << (2 * k)) != 0;
+                assert_eq!(trace_extends(&cnf, bits), expected, "k={k} bits={bits:b}");
+                for (_, shifted, detected) in &mut earlier {
+                    *detected |= trace_extends(shifted, bits) != expected;
+                }
+            }
+            for (t, _, detected) in earlier {
+                // Even shifts are equivalent for a strict toggle. The hold model
+                // must expose every misplaced final observation.
+                assert_eq!(
+                    detected,
+                    allow_hold || (k - t) % 2 == 1,
+                    "shift {k} to {t}, init={initial_a} hold={allow_hold}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn finite_codes_bounds_and_missing_range_constraints() {
+    let schema = load_protocol_schema();
+    for (decl, labels) in [
+        ("enum x = solo", vec!["solo"]),
+        ("enum x = red | green | blue", vec!["red", "green", "blue"]),
+        ("int x -2..-2", vec!["-2"]),
+        ("int x -2..1", vec!["-2", "-1", "0", "1"]),
+    ] {
+        let width = labels.len();
+        for chosen in 0..=width {
+            // The unconditional query isolates domain validity from equality lowering.
+            let property = labels
+                .get(chosen)
+                .map_or("true".into(), |s| format!("x == {s}"));
+            let source = format!(
+                "{decl}\naction idle: true => true\nforbid {property}\nmode bmc\nsteps 0\n"
+            );
+            let ir = parse_declarative_spec(&schema, &source, &ParseOptions::default()).unwrap();
+            let mut spec = parse_xry_spec(&emit_xry(&ir)).unwrap();
+            let clean = build_safety(&spec, 0, true, false).unwrap();
+            assert_eq!(clean.num_atoms, width);
+            for bits in 0usize..1 << width {
+                let expected = bits.is_power_of_two() && (chosen == width || bits == 1 << chosen);
+                assert_eq!(
+                    trace_extends(&clean, bits),
+                    expected,
+                    "{decl} {property} {bits:b}"
+                );
+            }
+            if chosen == width {
+                // Drop the at-least-one rule alone, then the pairwise exclusions alone.
+                let at_least_one = spec.rules.remove(0);
+                let missing = build_safety(&spec, 0, true, false).unwrap();
+                assert!(trace_extends(&missing, 0));
+                if width > 1 {
+                    spec.rules = vec![at_least_one];
+                    let missing = build_safety(&spec, 0, true, false).unwrap();
+                    assert!(trace_extends(&missing, 0b11));
+                }
+            }
+        }
+    }
+}
+
+// An idle action would copy valid bits and conceal missing constraints.
+// Use havoc to exercise changes to both fields at every step.
+#[test]
+fn finite_blocks_at_each_time() {
+    let schema = load_protocol_schema();
+    let source = "enum color = red | green | blue\nint level -1..0\n\
+                  action choose: havoc color, level\nforbid true\nmode bmc\nsteps 2\n";
+    let ir = parse_declarative_spec(&schema, source, &ParseOptions::default()).unwrap();
+    let mut spec = parse_xry_spec(&emit_xry(&ir)).unwrap();
+    // The DSL lowers havoc into equality disjunctions that can also enforce
+    // nonempty next-state codes. Isolate the domain clauses for mutation tests.
+    let full = build_safety(&spec, 2, true, false).unwrap();
+    spec.actions.clear();
+    let clean = build_safety(&spec, 2, true, false).unwrap();
+    assert_eq!(clean.num_atoms, 5);
+    // emit_xry groups the two integer atoms before the three enum atoms.
+    let valid = 0b00101_00101_00101usize;
+    // A spurious cross-field exclusion can pass every single-field probe.
+    // Reject a mutant forbidding level=0 and color=green together at time 1.
+    let mut coupled = clean.clone();
+    coupled.clauses.push(vec![-7, -9]);
+
+    for bits in 0usize..1 << 15 {
+        let legal = (0..=2).all(|t| {
+            let block = bits >> (5 * t);
+            (block & 0b00011).is_power_of_two() && (block & 0b11100).is_power_of_two()
+        });
+        for cnf in [&full, &clean] {
+            assert_eq!(trace_extends(cnf, bits), legal, "bits={bits:015b}");
+        }
+        if legal {
+            let middle = (bits >> 5) & 0b11111;
+            assert_eq!(trace_extends(&coupled, bits), middle != 0b01010);
+        }
+    }
+    for t in 0..=2 {
+        for (offset, width) in [(0, 2), (2, 3)] {
+            let start = t * 5 + offset;
+            let others = valid & !(((1 << width) - 1) << start);
+            let first = start as i32 + 1;
+            let positive = (first..first + width).collect::<Vec<_>>();
+            for (clause, invalid) in [(positive, 0), (vec![-first, -first - 1], 3)] {
+                let mut mutant = clean.clone();
+                mutant.clauses.retain(|c| c != &clause);
+                assert_eq!(mutant.clauses.len() + 1, clean.clauses.len());
+                assert!(
+                    trace_extends(&mutant, others | (invalid << start)),
+                    "missing clause {clause:?} at t={t}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn bounded_violation_can_end_in_deadlock() {
+    let schema = load_protocol_schema();
+    let source = "var done\ninit not done\naction finish: not done => next.done\n\
+                  forbid done\nmode bmc\nsteps 3\n";
+    let ir = parse_declarative_spec(&schema, source, &ParseOptions::default()).unwrap();
+    let spec = parse_xry_spec(&emit_xry(&ir)).unwrap();
+    for k in 0..=3 {
+        let cnf = build_safety(&spec, k, true, false).unwrap();
+        let witnesses: Vec<_> = (0..1 << (k + 1))
+            .filter(|&bits| trace_extends(&cnf, bits))
+            .collect();
+        // The only violation is false -> true. There is no legal padding step.
+        assert_eq!(witnesses, if k == 1 { vec![0b10] } else { vec![] }, "k={k}");
+    }
 }

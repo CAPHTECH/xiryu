@@ -1,17 +1,17 @@
 # Declarative DSFL Semantics to CNF: Assurance Boundary and Gap Analysis
 
-Scope: `xiryu-proof/XiryuDeclSoundness.lean` (Lean 4.36.0) against the Rust declarative DSFL pipeline
+Scope: `XiryuDeclSoundness.lean`, `XiryuDeclBMC.lean` and `XiryuDeclFinite.lean` (Lean 4.36.0) against the Rust declarative DSFL pipeline
 in `xiryu-forge-rs/` (`crates/xiryu-decl-ir/`, `crates/xiryu-decl-xry/`, `crates/xiryu-decl-semantics/`,
 `src/decl.rs`, `src/tv.rs`, `src/xry_parser.rs`, `src/cnf.rs`) and the proof checker in `xiryu-kernel/`.
 
-This document addresses Issue #165: mapping what is **proved in Lean**, what is **checked per run by
+This document addresses Issues #165 and #200: mapping what is **proved in Lean**, what is **checked per run by
 `xiryu-kernel`**, what is **corroborated by Rust correspondence tests**, and what remains **assumed or
 out of scope**. Labels follow `xiryu-proof/MODEL_GAP.md`: **[R]** = reasoning/inference (with the
 condition under which it would be wrong); **[U]** = not verified. Everything else is directly observed
 by the commands recorded in §6.
 
-> **Do not overclaim.** This work proves semantics preservation in Lean ONLY for a minimal Bool 1-step
-> safety fragment starting *after* the shared `xiryu-decl-ir` frontend, and links that Lean model to
+> **Do not overclaim.** This work proves semantics preservation in Lean for a minimal Bool
+> safety fragment starting *after* the shared `xiryu-decl-ir` frontend, separately proves finite value representations, and links that Lean model to
 > the Rust implementation via finite correspondence and fault-injection tests. It does **not** prove
 > "full declarative DSFL", does **not** prove the `.dsl`/`.toml` parser or macro expander, and does
 > **not** establish a machine-checked refinement proof of the Rust compiler or binaries.
@@ -72,7 +72,7 @@ DSFLs have a fundamentally different architecture:
 | **0. Input & modeling** | User `.dsl`, `.toml` schema, `include`d files | **Assumed** | Nothing formally checked about real-world fidelity | Whether the spec and schema accurately capture the user's intent |
 | **1. Shared frontend** | `crates/xiryu-decl-ir/` (`schema.rs`, `parser.rs`, `expr.rs`) | **Assumed (not proved)** | Unit/integration tests & runtime parser error checks | TOML schema loading, `include` resolution, `[exprs.*]`/`[effects.*]`/`[properties.*]` macros, `[defaults]`, `flags` implicit `init not <f>`, container desugaring, `.dsl` lexing/parsing, syntactic `modified` collection |
 | **2a. Path A `.xry` round-trip** | `crates/xiryu-decl-xry/src/lib.rs` + `src/xry_parser.rs` | **Partially modeled in Lean** (minimal fragment) | Lean models `xry_parser::neg_raw` (`foldNot`) and `make_unchanged_bool_ast` (`makeUnchanged`) and proves both preserve semantics (`evalBExpr_foldNot`, `evalBExpr_actionEffectWithFrame`); tested by 35-spec Lean↔Rust exact CNF match | Text printing in `emit_xry` and text parsing in `parse_xry_spec` (parenthesization, precedence, identifier escaping, `ActionSpec` framing outside Bool vars) |
-| **2b. Path A CNF compilation** | `src/cnf.rs` (`to_nnf`, `make_and`, `make_or`, `CnfEmitter`, `build_safety`) | **Proved in Lean model** (minimal fragment) + **Rust correspondence tests** | Both directions proved in `XiryuDeclSoundness.lean` (`compileDeclStep1_sem_iff`, `compileStep1_sem_iff`, `compileStep0Shifted_sem_iff`); 35/35 exact CNF matches & 3,008 exhaustive state pairs in Rust | Rust-to-Lean correspondence is empirical (not machine-checked refinement); features outside minimal fragment (§3) are not modeled |
+| **2b. Path A CNF compilation** | `src/cnf.rs` (`to_nnf`, `make_and`, `make_or`, `CnfEmitter`, `build_safety`) | **Proved in Lean model** (minimal fragment) + **Rust correspondence tests** | Both directions proved in `XiryuDeclSoundness.lean` (`compileDeclStep1_sem_iff`, `compileStep1_sem_iff`, `compileStep0Shifted_sem_iff`); 35/35 exact CNF matches & 3,008 exhaustive state pairs in Rust | Rust-to-Lean correspondence is empirical (not machine-checked refinement); §§2a–2b describe the additional composition and domain proofs |
 | **3. Path B reference & 1-step TV** | `crates/xiryu-decl-semantics/` + `src/tv.rs` + `src/explore.rs` | **Frame equivalence proved in Lean** (minimal fragment) + **per-run kernel TV** | `pathB_actionRel_iff` proves `(cur ∧ next) ∨ (¬cur ∧ ¬next)` equals Path A's `makeUnchanged` and direct `FrameHolds`; 1-step DRAT TV certifies Path A ↔ Path B per run via `xiryu-kernel` | Shares `xiryu-decl-ir` with Path A; `explore.rs` BFS/LTL engine is not formally proved |
 | **4. SAT solver** | CaDiCaL | **Untrusted** | UNSAT claims must carry a DRAT proof verified by `xiryu-kernel`; SAT witnesses are checked against every clause and replayed concretely | Completeness/termination/performance; solver bugs can only cause rejection or timeout, not unsound UNSAT |
 | **5. Proof checker (TCB)** | `xiryu-kernel/src/main.rs` | **Proved in Lean model** (`XiryuSoundness.lean`) | `verifyImpl_sound` / `xiryu_kernel_sound` / `watchedRup_sound`: accepted DRAT proof implies `∀ v, evalCNF v f = false` | Documented in `xiryu-proof/MODEL_GAP.md` (DIMACS/DRAT parsers, `i32` bounds, informal Rust↔Lean gap, Kani bounds) |
@@ -83,12 +83,11 @@ DSFLs have a fundamentally different architecture:
 
 ### Reused Interface from `XiryuSoundness.lean`
 
-`xiryu-proof/` uses standalone Lean 4 files (`leanprover/lean4:v4.36.0`, no `lakefile.lean`).
-`XiryuDeclSoundness.lean` uses the **exact same** core CNF definitions (`Var`, `Lit`, `Lit.neg`,
-`Clause`, `CNF`, `Valuation`, `evalLit`, `evalClause`, `evalCNF`) as `XiryuSoundness.lean`, so the
-UNSAT conclusion of `XiryuSoundness.verifyImpl_sound` / `xiryu_kernel_sound`
-(`∀ v : Valuation, evalCNF v f = false`) feeds directly into `compileDeclStep1_unsat_implies_safe`
-and `compileStep1_unsat_implies_safe` without any impedance mismatch.
+The files use Lean 4.36.0 without a Lake project. Both extensions import
+`XiryuDeclSoundness`. Its `DeclSoundness.Lit` and the kernel model's `Lit`
+are separate structures with matching fields. The UNSAT proposition in
+`verifyImpl_sound` has the mathematical form needed by the safety theorems.
+A machine-checked bridge between these two Lean types remains open.
 
 ### Proved Minimal Fragment (`FragSpec`)
 
@@ -96,7 +95,7 @@ A `FragSpec` consists of:
 * `numVars : Nat` — finite number of Boolean state variables (`0 .. numVars - 1`), corresponding to
   `VarKind::Var | VarKind::Flag` declarations in `DeclarativeSpec`.
 * `inits : List BExpr` — initial-state Boolean constraints (no `next.` references).
-* `assumes : List BExpr` — static Boolean assumptions enforced at step 0 and step 1 (no `next.` references).
+* `assumes : List BExpr` — static Boolean assumptions enforced at every state (no `next.` references).
 * `actions : List Action` (non-empty) — each `Action` has a 1-state `guard : BExpr` (no `next.`),
   a 2-state `effect : BExpr` (may reference current and `next.` variables), and `modified : List Nat`
   (all other variables `< numVars` are implicitly framed: `s1 i = s0 i`).
@@ -146,6 +145,67 @@ Every theorem below depends ONLY on Lean standard axioms `{propext, Quot.sound, 
 
 ---
 
+## 2a. Bounded Boolean composition (#200)
+
+`XiryuDeclBMC.lean` proves `compileBMC_sem_iff` for every well-formed Boolean
+`FragSpec`, starting state and natural depth k. The initial constraints apply
+only at time 0. Each of k guarded, framed edges connects consecutive states,
+assumptions hold at times 0 through k, and the single forbidden expression
+holds at k. At zero there is no edge. `badRun_iff_sat` existentially quantifies
+the starting state. `bounded_bad_iff_sat` ranges over separate queries for
+0 ≤ k ≤ bound, including deadlocks that cannot be extended.
+
+The proof composes the shifted zero-step and one-step encoders. It shares
+the boundary state, separates auxiliary IDs, and repeats boundary assumptions.
+Its sparse variable numbers are for the proof model only. Rust emits a dense
+layout and checks rules once per time. The Rust test
+`bounded_bool_traces_and_shifted_bad_time` exhausts 5,456 fixed traces across
+two models, both initial values of the toggled bit and depths 0 through 4.
+It moves the final property to each earlier time. A strict toggle makes
+even shifts equivalent. Allowing a true bit to stay true exposes every
+shift in this corpus. In `bounded_violation_can_end_in_deadlock`
+the only violation ends at depth one. Queries at zero, two and three are
+unsatisfiable, so checking only the maximum depth would miss it.
+The exact clause comparison in §6 is still restricted to depth one.
+
+Run from `xiryu-proof/` with the pinned toolchain.
+
+```sh
+export LEAN_PATH="$(mktemp -d)"
+lean -o "$LEAN_PATH/XiryuDeclSoundness.olean" XiryuDeclSoundness.lean
+lean XiryuDeclBMC.lean
+lean XiryuDeclFinite.lean
+```
+
+## 2b. Finite value representation (#200)
+
+`XiryuDeclFinite.lean` proves `domainCNF_iff` for a block of consecutive
+atoms at any base. One positive clause and pairwise negative clauses accept
+exactly the codes with one selected index. `enum_iff` associates each such
+index with a label in a duplicate-free list in declaration order. `int_iff`
+associates index j with lo + j in the inclusive interval [lo, hi]. The proof
+uses mathematical integers. A singleton requires its sole bit, and an empty
+domain has no satisfying code.
+
+The Rust test `finite_codes_bounds_and_missing_range_constraints` fixes every
+code for singleton and three-label enums and integers -2..-2 and -2..1.
+It checks the unconditional query and equality to each value at depth zero.
+Removing the positive clause admits the all-zero code. Removing pairwise
+exclusions admits a two-bit code for each non-singleton domain.
+
+`finite_blocks_at_each_time` enumerates all 32,768 bit patterns for a mixed
+integer and enum model at times 0, 1 and 2. Of the 216 legal traces, an
+injected cross-field exclusion removes exactly the 36 with level 0 and
+color green in the middle state. The test checks the complete query with
+`havoc` and a second query with the actions removed. The latter isolates the
+domain constraints because the lowered action can independently exclude an
+empty next-state code. Only the isolated query is mutated. Removing one
+positive or negative clause per block and time exposes 12 invalid assignments.
+
+The proof
+does not establish Rust integer conversion, typed expression lowering,
+arithmetic operations, or composition of typed transitions across time.
+
 ## 3. Explicitly Out-of-Scope Syntax, Preprocessing, and Modes
 
 The Lean proof does **not** cover any of the following (all remain outside the proved fragment):
@@ -157,12 +217,12 @@ The Lean proof does **not** cover any of the following (all remain outside the p
   * `#:` annotations, `domain extract`, `domain sql-extract`;
   * `.dsl` text lexing/parsing and `.xry` text pretty-printing/parsing (`emit_xry`, `parse_xry_spec` beyond `neg_raw` and Bool `make_unchanged_bool_ast`).
 * **State & expression features**:
-  * `enum`, bounded `int`, `counter`, `role` / `user` / `record` / `deny`;
+  * `enum` and bounded `int` beyond §2b, `counter`, `role` / `user` / `record` / `deny`;
   * containers (`pool`, `queue`, `bag`) and container desugaring;
   * `havoc(...)`, explicit `unchanged(...)`, `action_taken(...)`, raw `trans` directives;
   * multiple `forbid` / `invariant` clauses combined in one safety query (the Lean theorem models a single `forbid`; in `cnf.rs` multiple `forbid`s emit a disjunction `[bv_0, ..., bv_{k-1}]`).
 * **Verification modes & commands**:
-  * `bmc` at depth `steps > 1` (multi-step unrolling);
+  * the exact Rust multi-step allocation and emission order (see §2a);
   * `induction` (`k-induction`), `ltl`, `ltl_complete`, fairness (`fair`, `weak_fair`, `strong_fair`), `stutter`;
   * `refine`, `diff`, `structure`, `meta`, `trace`, `conformance`, `guard`.
 
@@ -172,7 +232,7 @@ The Lean proof does **not** cover any of the following (all remain outside the p
 
 When reporting verification results for declarative DSFL specs, keep these four layers distinct:
 
-1. **Lean model theorems** (`XiryuDeclSoundness.lean`, `XiryuSoundness.lean`):
+1. **Lean model theorems** (`XiryuDeclSoundness.lean`, `XiryuDeclBMC.lean`, `XiryuDeclFinite.lean`, `XiryuSoundness.lean`):
    Universal mathematical statements over the Lean data structures (`FragSpec`, `CNF`, `ProofStep`),
    checked once by the Lean 4 kernel under standard axioms. They rule out logical/algorithmic bugs in
    the *modeled* lowering, framing, Tseitin encoding, and RUP checker for all inputs in the fragment.
@@ -238,7 +298,9 @@ Observed: exit `0`; every theorem in `XiryuDeclSoundness.lean` prints only stand
 (cd xiryu-forge-rs && cargo test --test decl_soundness_correspondence)
 ```
 
-Observed: exit `0`, `6 passed; 0 failed`:
+Observed: exit `0`, `10 passed; 0 failed`:
+* `bounded_bool_traces_and_shifted_bad_time` and `bounded_violation_can_end_in_deadlock` (§2a)
+* `finite_codes_bounds_and_missing_range_constraints` and `finite_blocks_at_each_time` (§2b)
 * `minimal_fragment_exhaustive_three_way_correspondence` — 10 minimal-fragment `.dsl` specs, exhaustive
   three-way agreement (direct fragment semantics ↔ Path B `SemObject` ↔ Path A CNF auxiliary extension)
   across all `2^(2n)` state pairs;
