@@ -35,9 +35,27 @@ class StageCostTest(unittest.TestCase):
                 stage = stages[name]
                 for key in ("proof_calls", "sat_calls", "cnf_bytes"):
                     self.assertGreater(stage[key], 0)
+                for tool in ("sat", "proof"):
+                    self.assertEqual(stage[tool + "_attempts"], stage[tool + "_calls"])
                 self.assertGreaterEqual(stage["drat_bytes"], 0)
                 for key in ("elapsed_ns", "proof_ns", "sat_ns"):
                     self.assertIsInstance(stage[key], int)
+
+    def test_repeated_grid_entries_remain_distinguishable(self):
+        rows = run_rows("--sizes", "2", "2", "--depths", "0", "0")
+        self.assertEqual([row["sequence"] for row in rows], list(range(1, 9)))
+        self.assertEqual({row["trial"] for row in rows}, {1})
+        self.assertEqual(len({row["model_sha256"] for row in rows}), 2)
+
+    def test_interrupted_parallel_calls_preserve_completed_totals(self):
+        events = [{"begin": "bmc"}, {"attempt": "sat"}, {"attempt": "sat"},
+                  {"tool": "sat", "ns": 7, "bytes": 50, "exit": 20}, {"attempt": "proof"}]
+        bmc = cost.summarize("\n".join(map(json.dumps, events)))["bmc"]
+        self.assertEqual((bmc["sat_attempts"], bmc["sat_calls"]), (2, 1))
+        self.assertEqual((bmc["sat_ns"], bmc["cnf_bytes"]), (7, 50))
+        self.assertEqual((bmc["proof_attempts"], bmc["proof_calls"]), (1, 0))
+        self.assertIsNone(bmc["proof_ns"])
+        self.assertIsNone(bmc["drat_bytes"])
 
     def test_limits_and_repetition(self):
         rows = run_rows("--max-states", "1", "--trials", "2")
@@ -118,6 +136,7 @@ class StageCostTest(unittest.TestCase):
     def test_partial_and_mismatched_results(self):
         stages = cost.summarize('{"begin":"tv"}\n{"tool":"sat","ns":5,"bytes":10,"exit":20}')
         self.assertEqual(stages["tv"]["cnf_bytes"], 10)
+        self.assertIsNone(stages["tv"]["sat_attempts"])
         self.assertIsNone(stages["tv"]["elapsed_ns"])
         self.assertEqual(stages["tv"]["proof_calls"], 0)
         self.assertIsNone(stages["tv"]["proof_ns"])

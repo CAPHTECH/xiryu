@@ -64,7 +64,13 @@ def summarize(events):
             stages[event["begin"]] = stage
             if event["begin"] in ("tv", "bmc"):
                 stage.update(sat_ns=0, proof_ns=0, cnf_bytes=0, drat_bytes=0,
-                             sat_calls=0, proof_calls=0)
+                             sat_calls=0, proof_calls=0, sat_attempts=None, proof_attempts=None)
+        elif "attempt" in event:
+            # Older workers only emit completions. Never invent zero attempts
+            # when the event stream has no attempt accounting.
+            if stage["sat_attempts"] is None:
+                stage["sat_attempts"] = stage["proof_attempts"] = 0
+            stage[event["attempt"] + "_attempts"] += 1
         elif "tool" in event:
             tool = event["tool"]
             # A shallow witness can decide BMC while deeper jobs still finish.
@@ -197,6 +203,7 @@ def main():
                   cpus=len(os.sched_getaffinity(0)), options=vars(args),
                   timing="child wall sums overlap within parent stage; completed calls only",
                   rss="sampled tree RSS, shared pages counted per process")
+    sequence = 0
     failed = False
     for size in args.sizes:
         for depth in args.depths:
@@ -204,7 +211,8 @@ def main():
                 for unsafe in ((False, True) if index % 2 else (True, False)):
                     source = generate(size, depth, args.seed, unsafe)
                     expected = ("VIOLATION", 2) if unsafe and depth >= 2 else ("VERIFIED", None)
-                    row = dict(common, size=size, depth=depth, trial=index,
+                    sequence += 1
+                    row = dict(common, sequence=sequence, size=size, depth=depth, trial=index,
                                case="unsafe" if unsafe else "safe", expected_status=expected[0],
                                expected_depth=expected[1], model_sha256=hashlib.sha256(source.encode()).hexdigest())
                     row.update(trial(worker, source, env, args.timeout))

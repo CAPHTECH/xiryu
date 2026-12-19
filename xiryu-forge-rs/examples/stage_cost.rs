@@ -32,6 +32,9 @@ fn measure_child(args: &[String]) -> Result<(), String> {
         [dash, proof] if dash == "-" => ("proof", "COST_KERNEL", proof),
         _ => return Err(format!("unexpected solver arguments {args:?}")),
     };
+    // Record the attempt outside the child timer, before a cutoff can
+    // prevent a completion event. Parallel attempts can overlap.
+    record(format!(r#"{{"attempt":"{tool}"}}"#));
     let bytes = fs::metadata(file).map_err(|e| e.to_string())?.len();
     let start = Instant::now();
     let status = Command::new(env::var_os(bin).unwrap())

@@ -39,7 +39,9 @@ DSL text and compare its UTF-8 SHA-256 with `model_sha256`.
 ## Reading one row
 
 * `commit`, `dirty`, `binaries`, `platform`, `cpus`, `options`, `trial` and
-  model fields identify the run. Kernel identity includes its protocol,
+  model fields identify the run. Within one invocation, `sequence` is the
+  one-based row number, including repeated size or depth entries. The
+  `trial` counter restarts for each grid entry. Kernel identity includes its protocol,
   checkout manifest version and binary digest. A checkout commit alone
   cannot identify stale builds or local edits.
 * Each trial runs a fresh Rust example. `prepare` parses the protocol DSL,
@@ -59,6 +61,13 @@ DSL text and compare its UTF-8 SHA-256 with `model_sha256`.
   generation time. `cnf_bytes` and `drat_bytes` sum DIMACS and proof file
   sizes at invocation for completed calls only. Repeated inputs count
   repeatedly. Zero calls means no completed measurement of that kind.
+* Compare `sat_attempts` and `proof_attempts` with `sat_calls` and
+  `proof_calls` respectively. An attempt is recorded on entry to the
+  proxy, before reading the input size or spawning the tool. A gap indicates
+  attempts without a recorded completion, including interrupted work and
+  launch errors. Both attempt counts are null when the stage has no attempt
+  records, including runs with older workers. The extra logging contributes
+  to parent wall time and is outside the child timers.
   Totals include failed calls and parallel work beyond the earliest violation.
   A stage records unexpected CaDiCaL exits (outside 10 and 20) and nonzero
   kernel exits in `tool_errors`. A negative `exit` identifies a signal
