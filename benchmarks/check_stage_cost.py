@@ -1,4 +1,6 @@
 """Linux CI smoke. Check semantics and accounting, never timing thresholds."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -7,6 +9,7 @@ import subprocess
 import tempfile
 import sys
 import unittest
+from unittest import mock
 
 import stage_cost as cost
 
@@ -74,6 +77,45 @@ class StageCostTest(unittest.TestCase):
         self.assertEqual(cost.classify(stages, ("VERIFIED", None), -9, True), "ERROR")
         self.assertEqual(cost.classify({"tv": {"status": "FAIL"}}, ("VERIFIED", None), -9, True),
                          "ERROR")
+
+    def test_foreign_git_metadata_is_not_attributed_to_the_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            subprocess.run(["git", "init", "-q", tmp], env=env, check=True)
+            result = subprocess.run([sys.executable, "-B", cost.__file__, "--debug-worker"],
+                                    env=dict(env, GIT_DIR=str(Path(tmp) / ".git")),
+                                    capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("different checkout", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_json_lines_are_utf8_under_console_override(self):
+        raw = subprocess.check_output([sys.executable, "-B", cost.__file__, "--debug-worker"],
+                                      env=dict(os.environ, PYTHONIOENCODING="utf-16"))
+        rows = [json.loads(line) for line in raw.decode("utf-8").splitlines()]
+        self.assertEqual([r["result"] for r in rows], ["OK", "OK"])
+
+    def test_one_worker_launch_failure_keeps_later_trials(self):
+        original = subprocess.Popen
+        failed = False
+
+        def fail_first_worker(cmd, **kwargs):
+            nonlocal failed
+            if kwargs.get("start_new_session") and not failed:
+                failed = True
+                raise OSError("cannot launch first worker")
+            return original(cmd, **kwargs)
+
+        stream = io.StringIO()
+        with mock.patch.object(sys, "argv", [cost.__file__, "--debug-worker"]), \
+                mock.patch.object(subprocess, "Popen", fail_first_worker), \
+                contextlib.redirect_stdout(stream):
+            self.assertEqual(cost.main(), 1)
+        first, second = map(json.loads, stream.getvalue().splitlines())
+        self.assertEqual(first["result"], "ERROR")
+        self.assertIsNone(first["worker_exit"])
+        self.assertIn("cannot launch", first["diagnostic"])
+        self.assertEqual(second["result"], "OK")
 
     def test_invalid_setup_never_starts_trials(self):
         too_large = str(2 * sys.maxsize + 2)

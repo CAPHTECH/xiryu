@@ -11,7 +11,7 @@ Run from the repository root and rebuild after changing sources.
 python3 -B benchmarks/stage_cost.py
 ```
 
-The default emits two JSON lines and exits 0. Look for `result=OK`,
+The default emits two UTF-8 JSON lines and exits 0. Look for `result=OK`,
 `stages.tv.status=PASS`, and agreement between BMC and exploration on
 `VERIFIED` for the safe model and `VIOLATION` at depth 2 for the unsafe model.
 
@@ -42,10 +42,12 @@ DSL text and compare its UTF-8 SHA-256 with `model_sha256`.
   model fields identify the run. Within one invocation, `sequence` is the
   one-based row number, including repeated size or depth entries. The
   `trial` counter restarts for each grid entry. Kernel identity includes its protocol,
-  checkout manifest version and binary digest. A checkout commit alone
+  checkout manifest version and binary digest. Git must resolve to this
+  checkout and its Git directory. A checkout commit alone
   cannot identify stale builds or local edits.
 * Each trial runs a fresh Rust example. `prepare` parses the protocol DSL,
-  emits and parses XRY, loads the independent semantics via TV JSON, and
+  using the protocol template embedded in the worker, emits and parses XRY,
+  loads the independent semantics via TV JSON, and
   probes the kernel. Then `tv` runs translation validation, `bmc` runs the
   existing verifier including sanity, and `explore` runs explicit BFS.
   The stages run sequentially on the same model. The TV obligations include
@@ -85,7 +87,9 @@ DSL text and compare its UTF-8 SHA-256 with `model_sha256`.
   with a null duration and partial counters. Missing or null measurements
   are unavailable. Neither cutoff establishes safety. Exit 0 allows these
   outcomes, so inspect every row. `MISMATCH` or `ERROR` makes the batch exit
-  1 after all trials. A timeout during a later stage preserves any earlier
+  1 after all trials. A worker launch or trial I/O failure records an
+  `ERROR` with a diagnostic and null measurements, then the sweep continues.
+  A timeout during a later stage preserves any earlier
   mismatch or error as the row result, with `timeout=true`. Count timed-out
   trials using this flag. Invalid options or missing prerequisites exit 2.
   Each binary version or protocol probe has a separate 30-second setup

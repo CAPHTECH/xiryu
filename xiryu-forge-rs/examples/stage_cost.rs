@@ -82,10 +82,9 @@ fn main() -> Result<(), String> {
         return measure_child(&args);
     }
     let start = begin("prepare");
-    let templates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../xiryu-forge/declarative_templates");
-    let schema = load_declarative_schema_from_source("protocol", None, Some(&templates))
-        .map_err(|e| e.to_string())?;
+    // Bind the schema to the recorded worker digest, even after moving the build.
+    let schema =
+        load_declarative_schema_from_source("protocol", None, None).map_err(|e| e.to_string())?;
     let text = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
     let ir = parse_declarative_spec(&schema, &text, &ParseOptions::default())
         .map_err(|e| e.to_string())?;

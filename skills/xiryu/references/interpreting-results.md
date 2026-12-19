@@ -241,10 +241,12 @@ finite model size and BMC depth independently. Run from the checkout root.
 python3 -B benchmarks/stage_cost.py
 ```
 
-Expect two JSONL rows with `result=OK` and exit 0. Both BMC and BFS should report
+Expect two UTF-8 JSONL rows with `result=OK` and exit 0. Both BMC and BFS should report
 `VERIFIED` for the safe case and `VIOLATION` at depth 2 for the unsafe case.
 For a sweep add `--sizes 3 6 10 --depths 0 2 5 --jobs 2 --trials 2 --seed 197`.
-Use `sequence` to distinguish repeated grid entries within one invocation.
+Rebuild the worker after changing the embedded protocol template. Use
+`sequence` to distinguish repeated grid entries within one invocation.
+A worker launch failure leaves an `ERROR` row and later trials still run.
 Compare `sat_attempts` and `proof_attempts` with completed call counts to
 locate interrupted work. Null counts mean no attempt records are available.
 Keep `LIMIT` and `TIMEOUT` rows even when the batch exits 0. Neither gives a

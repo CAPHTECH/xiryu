@@ -194,6 +194,11 @@ def main():
     try:
         package = tomllib.loads((ROOT / "xiryu-kernel/Cargo.toml").read_text())["package"]
         binaries["kernel"]["manifest_version"] = package["version"]
+        git_dir = output("git", "rev-parse", "--absolute-git-dir")
+        local_dir = output("git", "rev-parse", "--resolve-git-dir", ROOT / ".git")
+        worktree = output("git", "rev-parse", "--show-toplevel")
+        if not Path(git_dir).samefile(local_dir) or not ROOT.samefile(worktree):
+            raise ValueError("Git points to a different checkout")
         commit = output("git", "rev-parse", "HEAD")
         dirty = bool(output("git", "status", "--porcelain"))
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
@@ -215,12 +220,19 @@ def main():
                     row = dict(common, sequence=sequence, size=size, depth=depth, trial=index,
                                case="unsafe" if unsafe else "safe", expected_status=expected[0],
                                expected_depth=expected[1], model_sha256=hashlib.sha256(source.encode()).hexdigest())
-                    row.update(trial(worker, source, env, args.timeout))
-                    row["result"] = classify(row["stages"], expected, row["worker_exit"], row["timeout"])
+                    try:
+                        row.update(trial(worker, source, env, args.timeout))
+                    except OSError as exc:
+                        row.update(stages={}, worker_exit=None, timeout=False, wall_ns=None,
+                                   peak_tree_rss_bytes=None, samples=0, diagnostic=str(exc),
+                                   result="ERROR")
+                    else:
+                        row["result"] = classify(row["stages"], expected, row["worker_exit"], row["timeout"])
                     failed |= row["result"] in ("ERROR", "MISMATCH")
                     print(json.dumps(row, allow_nan=False), flush=True)
     return int(failed)
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())
