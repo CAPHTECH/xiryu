@@ -229,3 +229,21 @@ a missing property, have no location). Common ones:
 | `` `mode ltl` requires `steps >= 1` ... `` / `` `mode ltl` requires at least one `eventually` or `always_eventually`. `` (no line) | ltl config | fix `steps` / add property |
 
 `[xiryu] ERROR: <msg>` is a setup problem (tools, file path): see troubleshooting.md.
+
+## Stage cost benchmark
+
+For a Linux source checkout with Python 3.11+ and CaDiCaL, use this to compare
+finite model size and BMC depth independently. Run from the checkout root.
+
+```sh
+(cd xiryu-kernel && cargo build --release)
+(cd xiryu-forge-rs && cargo build --release --example stage_cost)
+python3 -B benchmarks/stage_cost.py
+```
+
+Expect two JSONL rows with `result=OK` and exit 0. Both BMC and BFS should report
+`VERIFIED` for the safe case and `VIOLATION` at depth 2 for the unsafe case.
+For a sweep add `--sizes 3 6 10 --depths 0 2 5 --jobs 2 --trials 2 --seed 197`.
+Keep `LIMIT` and `TIMEOUT` rows even when the batch exits 0. Neither gives a
+complete comparison. Parallel SAT and proof times overlap stage wall times.
+Tree RSS is sampled. See `benchmarks/README.md` for measurement boundaries.

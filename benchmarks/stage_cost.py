@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Measure one process tree per declarative BMC trial. See benchmarks/README.md."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import random
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+KERNEL = ROOT / "xiryu-kernel/target/release/xiryu-kernel"
+
+
+def generate(size, depth, seed, unsafe):
+    # Each action sets exactly one bit. Only the mutual exclusion guard differs.
+    indices = list(range(size))
+    random.Random(seed).shuffle(indices)
+    lines = [f"var x{i}" for i in range(size)]
+    lines += ["init " + " and ".join(f"not x{i}" for i in range(size))]
+    for i in indices:
+        guard = f"not x{1-i}" if i < 2 and not (unsafe and i == 1) else "true"
+        lines.append(f"action put{i}: {guard} => next.x{i}")
+    return "\n".join(lines + ["forbid x0 and x1", "mode bmc", f"steps {depth}", ""])
+
+
+def tree_rss(pid):
+    """Linux sample including children spawned by non-leader worker threads."""
+    pending, seen, pages = [pid], set(), 0
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        base = Path("/proc") / str(current)
+        try:
+            pages += int((base / "statm").read_text().split()[1])
+            for task in (base / "task").iterdir():
+                try:
+                    pending.extend(map(int, (task / "children").read_text().split()))
+                except FileNotFoundError:
+                    continue
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except OSError:
+            return None
+    return pages * os.sysconf("SC_PAGE_SIZE") or None
+
+
+def summarize(events):
+    stages = {}
+    for line in events.splitlines():
+        event = json.loads(line)
+        if "begin" in event:
+            stage = {"status": "INCOMPLETE", "elapsed_ns": None}
+            stages[event["begin"]] = stage
+            if event["begin"] in ("tv", "bmc"):
+                stage.update(sat_ns=0, proof_ns=0, cnf_bytes=0, drat_bytes=0,
+                             sat_calls=0, proof_calls=0)
+        elif "tool" in event:
+            tool = event["tool"]
+            stage[tool + "_ns"] += event["ns"]
+            stage[tool + "_calls"] += 1
+            stage["cnf_bytes" if tool == "sat" else "drat_bytes"] += event["bytes"]
+        else:
+            stage.update(event)
+    for stage in stages.values():
+        # A cutoff before the first completed call is missing data, not a
+        # measurement of a zero-cost invocation.
+        for tool, size in (("sat", "cnf_bytes"), ("proof", "drat_bytes")):
+            if stage.get(tool + "_calls") == 0:
+                stage[tool + "_ns"] = stage[size] = None
+    return stages
+
+
+def classify(stages, expected, code, timeout):
+    if timeout:
+        return "TIMEOUT"
+    if code or stages.get("tv", {}).get("status") != "PASS":
+        return "ERROR"
+    for name in ("bmc", "explore"):
+        result = stages.get(name, {})
+        if name == "explore" and result.get("status") == "LIMIT":
+            return "LIMIT"
+        if result.get("status") not in ("VERIFIED", "VIOLATION"):
+            return "ERROR"
+        if (result["status"], result["depth"]) != expected:
+            return "MISMATCH"
+    return "OK"
+
+
+def trial(worker, source, env, timeout):
+    with tempfile.TemporaryDirectory(prefix="xiryu-cost-") as tmp:
+        folder = Path(tmp)
+        events = folder / "events"
+        events.touch()
+        model = folder / "model.dsl"
+        model.write_text(source)
+        peak, samples, expired = None, 0, False
+        with model.open() as stdin, (folder / "stderr").open("w") as stderr:
+            start = time.monotonic_ns()
+            proc = subprocess.Popen([worker], stdin=stdin, stderr=stderr, start_new_session=True,
+                                    env=dict(env, COST_EVENTS=str(events), TMPDIR=tmp))
+            try:
+                while proc.poll() is None:
+                    rss = tree_rss(proc.pid)
+                    if rss:
+                        samples += 1
+                        peak = max(peak or 0, rss)
+                    remaining = timeout - (time.monotonic_ns() - start) / 1e9
+                    if remaining <= 0:
+                        expired = True
+                        break
+                    time.sleep(min(remaining, 0.002))
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+            elapsed = time.monotonic_ns() - start
+        return dict(stages=summarize(events.read_text()), worker_exit=proc.returncode,
+                    timeout=expired, wall_ns=elapsed, peak_tree_rss_bytes=peak, samples=samples,
+                    diagnostic=(folder / "stderr").read_text(errors="replace")[-2000:] or None)
+
+
+def output(*args):
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--sizes", type=int, nargs="+", default=[3])
+    p.add_argument("--depths", type=int, nargs="+", default=[2])
+    p.add_argument("--seed", type=int, default=197)
+    p.add_argument("--trials", type=int, default=1)
+    p.add_argument("--jobs", type=int, default=1)
+    p.add_argument("--max-states", type=int, default=100000)
+    p.add_argument("--timeout", type=float, default=60)
+    p.add_argument("--debug-worker", action="store_true", help="use the debug example for CI smoke only")
+    args = p.parse_args()
+    profile = "debug" if args.debug_worker else "release"
+    worker = ROOT / "xiryu-forge-rs/target" / profile / "examples/stage_cost"
+    if not sys.platform.startswith("linux"):
+        p.error("requires Linux /proc for process tree sampling")
+    if not all(2 <= n <= 32 for n in args.sizes) or not all(0 <= d <= 64 for d in args.depths):
+        p.error("sizes must be 2..32 and depths 0..64")
+    if min(args.trials, args.jobs, args.max_states) < 1 or not math.isfinite(args.timeout) or args.timeout <= 0:
+        p.error("trials, jobs, max-states and timeout must be positive and finite")
+    cadical = shutil.which(os.environ.get("XIRYU_CADICAL") or "cadical")
+    if not cadical or not worker.is_file() or not KERNEL.is_file():
+        p.error("build the worker and release kernel and set XIRYU_CADICAL (see benchmarks/README.md)")
+    cadical = os.path.abspath(cadical)
+    env = dict(os.environ, COST_CADICAL=cadical, COST_KERNEL=str(KERNEL),
+               COST_JOBS=str(args.jobs), COST_STATES=str(args.max_states))
+    binaries = {}
+    for name, path, flag in [("worker", worker, "--version"), ("kernel", KERNEL, "--protocol"),
+                             ("cadical", Path(cadical), "--version")]:
+        binaries[name] = dict(version=output(path, flag),
+                              sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    package = tomllib.loads((ROOT / "xiryu-kernel/Cargo.toml").read_text())["package"]
+    binaries["kernel"]["manifest_version"] = package["version"]
+    common = dict(schema="xiryu-stage-cost/v1", commit=output("git", "rev-parse", "HEAD"),
+                  dirty=bool(output("git", "status", "--porcelain")), binaries=binaries,
+                  platform=platform.platform(), python=platform.python_version(),
+                  cpus=len(os.sched_getaffinity(0)), options=vars(args),
+                  timing="child wall sums overlap within parent stage; completed calls only",
+                  rss="sampled tree RSS, shared pages counted per process")
+    failed = False
+    for size in args.sizes:
+        for depth in args.depths:
+            for index in range(1, args.trials + 1):
+                for unsafe in ((False, True) if index % 2 else (True, False)):
+                    source = generate(size, depth, args.seed, unsafe)
+                    expected = ("VIOLATION", 2) if unsafe and depth >= 2 else ("VERIFIED", None)
+                    row = dict(common, size=size, depth=depth, trial=index,
+                               case="unsafe" if unsafe else "safe", expected_status=expected[0],
+                               expected_depth=expected[1], model_sha256=hashlib.sha256(source.encode()).hexdigest())
+                    row.update(trial(worker, source, env, args.timeout))
+                    row["result"] = classify(row["stages"], expected, row["worker_exit"], row["timeout"])
+                    failed |= row["result"] in ("ERROR", "MISMATCH")
+                    print(json.dumps(row, allow_nan=False), flush=True)
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,85 @@
+# Declarative BMC stage costs
+
+Use this Linux checkout benchmark to find where a larger state space or a
+longer horizon starts to cost time or hit limits. It requires Python 3.11+,
+readable procfs, Rust, Git and CaDiCaL on PATH or in `XIRYU_CADICAL`.
+Run from the repository root and rebuild after changing sources.
+
+```sh
+(cd xiryu-kernel && cargo build --release)
+(cd xiryu-forge-rs && cargo build --release --example stage_cost)
+python3 -B benchmarks/stage_cost.py
+```
+
+The default emits two JSON lines and exits 0. Look for `result=OK`,
+`stages.tv.status=PASS`, and agreement between BMC and exploration on
+`VERIFIED` for the safe model and `VIOLATION` at depth 2 for the unsafe model.
+
+## Manual sweep
+
+```sh
+python3 -B benchmarks/stage_cost.py --sizes 3 6 10 --depths 0 2 5 \
+  --trials 2 --jobs 2 --seed 197 --timeout 30 --max-states 100000 > /tmp/cost.jsonl
+```
+
+This emits 36 rows. Keep all rows when comparing configurations. Group by
+size, depth and case. Report counts of timeouts and limits alongside timing
+distributions. Increase one dimension at a time. A size of n (2–32) gives
+n initially false bits and n actions that each set one bit. The safe pair
+of guards prevents x0 and x1 from both becoming true. The unsafe case drops
+the guard on put1, so put0 then put1 violates the property. Both cases are
+bounded-safe at depths 0 and 1. The requested depth (0–64) is an upper bound.
+BMC and BFS can stop early on a violation.
+
+The seed shuffles action order, fixed across cases, depths and trials for
+a given size. Cases alternate execution order between trials. Import
+`generate(size, depth, seed, unsafe)` from `stage_cost.py` to reproduce the
+DSL text and compare its UTF-8 SHA-256 with `model_sha256`.
+
+## Reading one row
+
+* `commit`, `dirty`, `binaries`, `platform`, `cpus`, `options`, `trial` and
+  model fields identify the run. Kernel identity includes its protocol,
+  checkout manifest version and binary digest. A checkout commit alone
+  cannot identify stale builds or local edits.
+* Each trial runs a fresh Rust example. `prepare` parses the protocol DSL,
+  emits and parses XRY, loads the independent semantics via TV JSON, and
+  probes the kernel. Then `tv` runs translation validation, `bmc` runs the
+  existing verifier including sanity, and `explore` runs explicit BFS.
+  The stages run sequentially on the same model. The TV obligations include
+  native timers in seconds and formula dimensions. `explore.states` counts
+  states seen, which may be fewer than the total reachable states.
+* `elapsed_ns` is stage wall time. Within TV and BMC, `sat_ns` sums CaDiCaL
+  process wall times including proof production and `proof_ns` sums kernel
+  DRAT check process wall times. The example forwards the real solver and
+  kernel arguments and streams. It measures spawn through exit. Parent
+  times include instrumentation, compilation, file I/O and validation.
+  Child times overlap the parent and can overlap each other with parallel
+  jobs. Never add them to the stage times or subtract them to infer CNF
+  generation time. `cnf_bytes` and `drat_bytes` sum DIMACS and proof file
+  sizes at invocation for completed calls only. Repeated inputs count
+  repeatedly. Zero calls means no completed measurement of that kind.
+* `wall_ns` includes worker launch and polling. `peak_tree_rss_bytes` is
+  the maximum sampled sum of resident pages across the worker, proxies
+  and descendants, excluding the Python driver. Sampling pauses about
+  2 ms between scans. Short peaks and processes may be missed and shared
+  pages may be counted repeatedly. `samples` counts usable samples.
+* `LIMIT` preserves a BFS budget cutoff. `TIMEOUT` preserves a trial that
+  exhausted the whole-worker wall budget in seconds. The process group is
+  stopped. Only started stages appear. An unfinished stage is `INCOMPLETE`
+  with a null duration and partial counters. Missing or null measurements
+  are unavailable. Neither cutoff establishes safety. Exit 0 allows these
+  outcomes, so inspect every row. `MISMATCH` or `ERROR` makes the batch exit
+  1 after all trials. Invalid options or missing prerequisites exit 2.
+
+To exercise cutoffs, run with `--max-states 1` or `--timeout 0.000001`.
+The latter is a diagnostic example, not a timing criterion.
+
+## CI smoke
+
+After building the release kernel, run
+`cargo build --manifest-path xiryu-forge-rs/Cargo.toml --example stage_cost`
+and `python3 -B benchmarks/check_stage_cost.py`. CI uses a debug worker for
+small semantic and accounting checks with no performance thresholds.
+Use release builds for measurements. For isolated replay of existing
+CNF/DRAT pairs see [the kernel benchmark](../xiryu-kernel/BENCHMARK.md).

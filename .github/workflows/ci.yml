@@ -190,6 +190,11 @@ jobs:
         working-directory: xiryu-forge-rs
         run: cargo test --workspace
 
+      - name: Smoke-test stage cost accounting
+        run: |
+          cargo build --manifest-path xiryu-forge-rs/Cargo.toml --example stage_cost
+          python3 -B benchmarks/check_stage_cost.py
+
       - name: Run the skill’s patch analysis example
         run: python3 -B tests/check_patch_skill.py
 
@@ -373,6 +378,11 @@ jobs:
       - name: Build xiryu-forge
         working-directory: xiryu-forge-rs
         run: cargo build --release
+
+      - name: Smoke-test stage cost accounting
+        run: |
+          cargo build --manifest-path xiryu-forge-rs/Cargo.toml --example stage_cost
+          python3 -B benchmarks/check_stage_cost.py
 
       - name: Verify solver and kernel binaries
         run: |

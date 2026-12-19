@@ -384,6 +384,8 @@ DSFL（`domains/<name>/`）についても、リポジトリ内の `.gate.json` 
 
 ## テストの実行
 
+Linux で翻訳検証、SAT、DRAT 証明検査、明示探索のコストを比較する手順は[段階別ベンチマーク](benchmarks/README.md)にあります。
+
 テストは Python 標準ライブラリ（`unittest`）だけを使います。先にカーネルをビルドしてから、リポジトリのルートで実行します。
 
 ```bash
