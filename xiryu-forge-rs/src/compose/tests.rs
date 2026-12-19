@@ -258,3 +258,76 @@ fn consuming_a_witness_does_not_reverse_the_verdict() {
     p.replay(&witness).unwrap();
     assert!(!report.safe());
 }
+
+#[test]
+fn generated_products_match_four_state_graph() {
+    // Each four-bit mask describes a binary relation on {0,1}.
+    for a in 0usize..16 {
+        for b in 0usize..16 {
+            for sync in [false, true] {
+                let mut p = pair();
+                if !sync {
+                    p.sync.clear();
+                }
+                for (domain, mask) in p.domains.iter_mut().zip([a, b]) {
+                    let action = &mut domain.actions[0];
+                    action.required = false;
+                    action.edges = (0..4)
+                        .filter(|i| mask & (1 << i) != 0)
+                        .map(|i| (i / 2, i % 2))
+                        .collect();
+                }
+                p.rules.push(Rule {
+                    name: "both".into(),
+                    kind: Kind::Safety,
+                    forbidden: vec![("a.done".into(), Bool(true)), ("b.done".into(), Bool(true))],
+                });
+
+                // Relax all 16 candidate edges. A shortest simple path has at most three edges.
+                let mut distance = [0, usize::MAX, usize::MAX, usize::MAX];
+                for _ in 0..3 {
+                    for src in 0..4 {
+                        for dst in 0..4 {
+                            let left = a & (1 << (2 * (src / 2) + dst / 2)) != 0;
+                            let right = b & (1 << (2 * (src % 2) + dst % 2)) != 0;
+                            let edge = if sync {
+                                left && right
+                            } else {
+                                (left && src % 2 == dst % 2) || (right && src / 2 == dst / 2)
+                            };
+                            if edge {
+                                distance[dst] = distance[dst].min(distance[src].saturating_add(1));
+                            }
+                        }
+                    }
+                }
+                // At most 1 + 4 + 16 + 64 + 256 prefixes, including cycles.
+                let report = p
+                    .check(Limits {
+                        depth: 4,
+                        tuples: 341,
+                    })
+                    .unwrap();
+                let case = format!("a={a} b={b} sync={sync}");
+                assert_eq!(report.status, Status::Complete, "{case}");
+                let mut observed = [usize::MAX; 4];
+                for trace in &report.prefixes {
+                    let last = trace.last().unwrap();
+                    let index = 2 * last.state[0] + last.state[1];
+                    observed[index] = observed[index].min(trace.len() - 1);
+                    assert_eq!(!last.violations.is_empty(), index == 3, "{case}");
+                    if index == 3 {
+                        p.replay(trace).unwrap_or_else(|e| panic!("{case}: {e}"));
+                    }
+                }
+                assert_eq!(observed, distance, "{case}");
+                assert_eq!(
+                    report.states,
+                    distance.iter().filter(|&&d| d != usize::MAX).count(),
+                    "{case}"
+                );
+                assert_eq!(report.safe(), distance[3] == usize::MAX, "{case}");
+            }
+        }
+    }
+}

@@ -419,3 +419,40 @@ fn lift_keeps_a_transient_business_failure_before_the_failing_guarantee() {
     assert_eq!(path.len(), 2);
     p.replay(path).unwrap();
 }
+
+#[test]
+fn generated_assumptions_match_truth_table() {
+    // Both units can stop independently, so all four valuations are reachable.
+    let mut cache = Cache::default();
+    for mask in 0u8..16 {
+        let mut p = Product {
+            domains: vec![unit("a"), unit("b")],
+            ..Default::default()
+        };
+        for row in 0..4 {
+            if mask & (1 << row) != 0 {
+                p.rules.push(Rule {
+                    name: format!("exclude {row}"),
+                    kind: Kind::Assumption("a".into()),
+                    forbidden: vec![
+                        ("a.up".into(), Bool(row & 2 == 0)),
+                        ("b.up".into(), Bool(row & 1 == 0)),
+                    ],
+                });
+            }
+        }
+        let result = cache.check(&p, LIMITS).unwrap();
+        assert_eq!(result.safe(), mask == 0, "mask={mask}");
+        assert_eq!(result.fallback.is_some(), mask != 0, "mask={mask}");
+        assert_eq!(
+            result.failures.contains(&Failure::ContradictoryAssumptions),
+            mask == 15,
+            "mask={mask}"
+        );
+        if mask != 0 {
+            let name = format!("exclude {}", mask.trailing_zeros());
+            let path = result.counterexample(&name).unwrap();
+            p.replay(path).unwrap();
+        }
+    }
+}

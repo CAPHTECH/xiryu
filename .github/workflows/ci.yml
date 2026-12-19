@@ -595,6 +595,8 @@ jobs:
           out="$(mktemp)"
           python3 -m unittest discover -s tests/differential -v 2>&1 | tee "$out"
           ! grep -Fq "skipped=" "$out"
+      - name: Check additional generated map and set specifications
+        run: python3 -B tests/differential/run_diff.py --maps --seed 73 --count 500
 
   full-suite-macos:
     name: Full macOS Test Suite (arm64, ${{ matrix.part }})
