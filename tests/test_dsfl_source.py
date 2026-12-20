@@ -212,6 +212,9 @@ serve(reset, step, snapshot)
         doc = self.probe(self.BUFFER, "--watch-sequence", "data", "--propose", out, "--req", req)
         self.assertEqual([path.read_bytes() for path in inputs], before)
         self.assertEqual(self.source.read_text(), self.BUFFER)
+        update = next(op for op in doc["operations"] if op["symbol"] == "Buffer.update")
+        self.assertIn("missing_action", update)
+        self.assertEqual(update["observed_via"], ["extend"])
         report = doc["proposals"]
         self.assertEqual(report, json.loads((out/"report.json").read_bytes()))
         self.assertEqual(report["baseline"]["requirements"], "CONFORMS")
@@ -307,3 +310,248 @@ serve(reset, step, snapshot)
         failed = evaluate(out.parent/"wrong")
         self.assertEqual(failed["alternative"]["status"], "unconfirmed")
         self.assertIn("fill step 3", failed["alternative"]["reason"])
+
+    def test_iteration_and_contract_review(self):
+        fixture = REPO/"research/structure-review"
+        app = fixture/"app/buffer.py"
+        candidate = self.source.parent/"candidate"
+        candidate.mkdir()
+        model = candidate/"model.dsl"
+        obs = candidate/"obs.toml"
+        req = candidate/"required.txt"
+        good = (fixture/"count/model.dsl").read_text()
+        model.write_text(good)
+        obs.write_bytes((fixture/"count/obs.toml").read_bytes())
+        req.write_bytes((fixture/"count/required.txt").read_bytes())
+        cli = [native_xiryu(), "test", "source"]
+
+        def evaluate(name, *flags, code=3):
+            out = self.source.parent/name
+            proc = subprocess.run([*cli, "--domain", "protocol", "--structure", "--probe-python", sys.executable,
+                                   "--source", app, "--driver", app, "--watch-sequence", "data",
+                                   "--req", fixture/"required.txt", "--candidate", candidate, "--propose", out,
+                                   fixture/"model.dsl", fixture/"obs.toml", *flags],
+                                  capture_output=True, timeout=60, text=True)
+            self.assertEqual(proc.returncode, code, proc.stderr)
+            if code == 3:
+                return json.loads((out/"report.json").read_bytes())
+            self.assertFalse((out/"report.json").exists())
+
+        mutations = ["--project", app.parent, "--function", "put"]
+        first = evaluate("one", *mutations)
+        self.assertEqual(first["alternative"]["preservation"], {"status": "preserved", "pairs": 5})
+        one = self.source.parent/"one"
+        previous = ["--previous", one]
+        evaluate("invalid", *previous, code=2)
+        req.unlink()
+        model.write_bytes((fixture/"model.dsl").read_bytes())
+        obs.write_bytes((fixture/"obs.toml").read_bytes())
+        second = evaluate("two", *previous, *mutations)
+        self.assertEqual(second["history"][0], first["history"][0])
+        self.assertEqual(second["history"][1]["delta"]["lost"], ["m1", "m2"])
+        self.assertEqual(second["history"][1]["removed_requirements"], ["capability refill: put -> clear -> put"])
+        self.assertEqual(first, json.loads((one/"report.json").read_bytes()))
+        obs.write_bytes((fixture/"count/obs.toml").read_bytes())
+        model.write_text(good.replace("invariant not (present and cleared)", ""))
+        weakened = evaluate("weaker")["alternative"]
+        self.assertEqual(weakened["status"], "unconfirmed")
+        self.assertEqual(weakened["preservation"]["properties"], ["invariant not (present and cleared)"])
+        model.write_text(good.replace("action put: true", "action put: size < 3"))
+        blocked = evaluate("blocked")["alternative"]
+        self.assertEqual(blocked["preservation"]["path"], ["put"]*4)
+        self.assertFalse(blocked["preservation"]["enabled_after"])
+        model.write_text(good)
+        obs.write_text((fixture/"count/obs.toml").read_text().replace("$.present", "$.different"))
+        remapped = evaluate("remapped")["alternative"]
+        self.assertEqual(remapped["preservation"]["observations"], ["present"])
+
+        def read(*args, code=0):
+            proc = subprocess.run([*cli, "--read-review", one, *args], capture_output=True, text=True, timeout=10)
+            self.assertEqual(proc.returncode, code, proc.stderr)
+            return proc.stdout
+
+        short = read("--chars", "100")
+        self.assertLessEqual(len(short), 100)
+        self.assertIn("--offset 55", short)
+        self.assertEqual(short[:55] + read("--offset", "55", "--chars", "5000"), (one/"review.md").read_text())
+        self.assertIn("snapshot", read("--focus", "trace/0"))
+        self.assertIn("EFFECT_MISMATCH", read("--focus", "mutation/m1"))
+        self.assertIn("preserved", read("--focus", "history"))
+        read("--focus", "trace/999", code=2)
+
+    def driver_review(self, name, *args):
+        fixture = REPO/"research/driver-review"
+        app = fixture/"app"
+        out = self.source.parent/name
+        cmd = [native_xiryu(), "test", "source", "--structure", "--domain", "protocol",
+               "--probe-python", sys.executable, "--source", app/"service.py", "--driver", app/"base.py",
+               "--watch-sequence", "items", "--req", fixture/"required.txt", "--candidate", fixture/"proposal",
+               "--candidate-driver", app/"expanded.py", "--propose", out, fixture/"model.dsl", fixture/"obs.toml"]
+        proc = subprocess.run([*cmd, *args], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(proc.stdout, (out/"review.md").read_text(encoding="utf-8"))
+        return json.loads((out/"report.json").read_bytes())
+
+    def test_driver_evidence(self):
+        app = REPO/"research/driver-review/app"
+        report = self.driver_review("review", "--project", app, "--function", "extend", "--unit", "unit.py")
+        alt = report["alternative"]
+        self.assertEqual(alt["status"], "review", alt)
+        self.assertEqual(alt["preservation"]["added"], ["empty", "oversized"])
+        self.assertEqual(alt["sources"]["requirements"]["limits"]["kind"], "implementation")
+        self.assertFalse(alt["sources"]["requirements"]["limits"]["verified"])
+        check = alt["driver_check"]
+        self.assertEqual(check["status"], "matched")
+        self.assertEqual([r["length"] for r in check["bindings"]["empty"]], [1, 0])
+        self.assertIn("length=2", check["bindings"]["oversized"][0]["inputs"][0]["values"])
+        self.assertEqual(report["mutations"]["unit_comparison"]["alternative"],
+                         dict(shared=["m2"], additional=["m1"], unit_only=[], missed=[], combined_score=1))
+        gaps = [r["evidence"] for r in report["drafts"] if r["finding"] == "input_not_sampled"]
+        self.assertEqual({g["parameter"] for g in gaps}, {"values"})
+        self.assertEqual({g["before"]["length"] for g in gaps}, {0, 1})
+        for focus in ("unit", "sources", "driver_check"):
+            proc = subprocess.run([native_xiryu(), "test", "source", "--read-review", self.source.parent/"review",
+                                   "--focus", focus, "--chars", "5000"], capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout), report["mutations"]["unit_comparison"]
+                             if focus == "unit" else alt[focus])
+
+    def test_candidate_driver_regressions(self):
+        app = REPO/"research/driver-review/app"
+        src = (app/"expanded.py").read_text()
+        extra = f"import sys\nsys.path.insert(0, {str(app)!r})\n"
+        for n, (change, reason) in enumerate((
+            ('\ndef snapshot(): return {"present": True}\n', "snapshot.present"),
+            ('\nold = step\ndef step(a):\n    if a == "extend": return "rejected", None\n    return old(a)\n', "outcome"),
+            ('\nold = step\ndef step(a):\n    if a == "extend": items.append(1); return "applied", None\n    return old(a)\n',
+             "calls or inputs"),
+        )):
+            self.source.write_text(extra+src+change)
+            row = self.driver_review(f"bad{n}", "--candidate-driver", self.source)["alternative"]
+            self.assertEqual(row["status"], "unconfirmed")
+            self.assertEqual(row["driver_check"]["reason"], reason)
+        self.source.write_text(extra+src.replace("base.extend([1, 2])", "base.extend([])"))
+        row = self.driver_review("wrong-input", "--candidate-driver", self.source)["alternative"]
+        self.assertEqual(row["status"], "unconfirmed")
+        self.assertIn("binding for oversized", row["reason"])
+        self.assertEqual(row["driver_check"]["actual_inputs"], [{"values": ["empty", "length=0"]}])
+        self.source.write_text(extra+src)
+        first = self.driver_review("original-hooks")
+        next_run = self.driver_review("delegating", "--candidate-driver", self.source,
+                                      "--previous", self.source.parent/"original-hooks")
+        self.assertEqual(next_run["history"][0], first["history"][0])
+        self.assertEqual(next_run["history"][1]["driver_check"], "matched")
+        self.assertNotEqual(next_run["history"][0]["candidate_driver"], next_run["history"][1]["candidate_driver"])
+
+    def test_continuation_after_new_action(self):
+        original = REPO/"research/driver-review/proposal"
+        folder = self.source.parent/"proposal"
+        folder.mkdir()
+        for path in original.iterdir():
+            (folder/path.name).write_bytes(path.read_bytes())
+        spec = folder/"model.dsl"
+        text = spec.read_text().replace("flags present", "flags stuck, present").replace("init not", "init not stuck and not")
+        text = text.replace("empty: true =>", "empty: true => next.stuck and").replace("extend: true", "extend: not stuck")
+        spec.write_text(text)
+        obs = folder/"obs.toml"
+        obs.write_text(obs.read_text().replace('["cleared"]', '["cleared", "stuck"]'))
+        row = self.driver_review("stuck", "--candidate", folder)["alternative"]
+        self.assertEqual(row["status"], "unconfirmed")
+        self.assertEqual(row["preservation"]["path"], ["empty", "extend"])
+        spec.write_bytes((original/"model.dsl").read_bytes())
+        obs.write_bytes((original/"obs.toml").read_bytes())
+        path = folder/"sources.toml"
+        path.write_text('[bindings]\nempty="extend"\noversized="extend"\n')
+        row = self.driver_review("anonymous", "--candidate", folder)["alternative"]
+        self.assertEqual(row["sources"]["requirements"]["limits"]["kind"], "hypothesis")
+        path.write_text('[bindings]\nempty="extend"\noversized="extend"\n[requirements.limits]\nkind="user"')
+        row = self.driver_review("no-ref", "--candidate", folder)["alternative"]
+        self.assertIn("missing reference", row["reason"])
+        self.assertEqual(row["status"], "unconfirmed")
+
+    def test_survivor_excerpts_and_score_isolation(self):
+        app = REPO/"research/driver-review/app"
+        flags = ["--project", app, "--function", "extend", "--unit", "unit.py", "--operation", "clear"]
+        original = self.driver_review("plain", *flags)
+        out = self.source.parent/"explain"
+        result = self.driver_review("explain", *flags, "--explain-survivors")
+        self.assertNotIn("explanations", original["mutations"])
+        for key in ("scores", "detected", "comparable", "excluded", "unit_comparison"):
+            self.assertEqual(result["mutations"][key], original["mutations"][key])
+        self.assertEqual(result["priorities"], [])  # the alternative catches both
+        self.assertNotIn("m2", result["mutations"]["explanations"])
+
+        def focus(key):
+            p = subprocess.run([native_xiryu(), "test", "source", "--read-review", out,
+                                "--focus", key, "--chars", "50000"], capture_output=True, timeout=10)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return json.loads(p.stdout)
+
+        info = focus("survivor/m1")
+        self.assertEqual(info["symbol"], "extend")
+        self.assertEqual(info["arms"]["baseline"]["infection"], "no_difference_seen")
+        self.assertEqual(info["arms"]["unit"]["reach"], "observed")
+        self.assertEqual(focus("operation/extend")["symbol"], "extend")
+        self.assertIn("len(values)", focus("code/m1")["6"])
+        self.assertEqual(focus("conditions/m1")[0]["expression"], "items != [1]")
+        self.assertEqual(focus("links/m1")["baseline"][0]["requirement"], "fill")
+        self.assertEqual(focus("api/extend")[0]["id"], "m1")
+        self.assertEqual(focus("requirement/fill")[0]["first"]["action"], "extend")
+        self.assertEqual(focus("action/oversized")[0]["finding"], "failure_path")
+        self.assertEqual(focus("priorities"), [])
+
+    def test_explanation_stages(self):
+        import shutil
+        fixture = REPO/"research/driver-review"
+        project = self.source.parent/"copy"
+        shutil.copytree(fixture/"app", project)
+        source = project/"service.py"
+        source.write_text("""items = []
+
+def extend(values):
+    if len(values) < 1:
+        pass
+    if len(values) < 1:
+        items.append(9)
+    if not values and len(items) < 2:
+        items.clear()
+    items.extend(values)
+
+def clear():
+    items.clear()
+""")
+        out = self.source.parent/"stages"
+        args = [native_xiryu(), "test", "source", "--domain", "protocol", "--structure",
+                "--source", source, "--driver", project/"base.py", "--watch-sequence", "items",
+                "--probe-python", sys.executable, "--req", fixture/"required.txt",
+                "--project", project, "--function", "extend", "--propose", out, "--explain-survivors",
+                fixture/"model.dsl", fixture/"obs.toml"]
+        p = subprocess.run(args, capture_output=True, timeout=60)
+        self.assertEqual(p.returncode, 3, p.stderr)
+        result = json.loads((out/"report.json").read_bytes())
+        rows = result["mutations"]["explanations"]
+        masked = rows["m1"]["arms"]["baseline"]
+        self.assertEqual(masked["infection"], "changed")
+        self.assertEqual(masked["first_change"]["phase"], "driver")
+        self.assertEqual(masked["propagation"], "no_difference_seen")
+        propagated = rows["m3"]["arms"]["baseline"]
+        self.assertEqual(propagated["propagation"], "changed")
+        self.assertEqual(propagated["first_output"]["other"], ["sequence"])
+        self.assertEqual(propagated["reveal"], "survived")
+        self.assertEqual(rows["m5"]["arms"]["baseline"]["reach"], "unobserved")
+        self.assertFalse(result["mutations"]["detected"]["baseline"])
+
+    def test_review_does_not_confuse_bounded_check_with_proof(self):
+        fixture = REPO/"research/driver-review"
+        candidate = self.source.parent/"bounded"
+        candidate.mkdir()
+        text = (fixture/"model.dsl").read_text().replace("mode induction", "mode bmc")
+        (candidate/"obs.toml").write_bytes((fixture/"obs.toml").read_bytes())
+        (candidate/"model.dsl").write_text(text.replace("steps 2", "steps 1"))
+        report = self.driver_review("weaker-check", "--candidate", candidate)
+        alt = report["alternative"]
+        self.assertEqual(alt["check"], "VERIFIED")
+        self.assertEqual(alt["status"], "unconfirmed")
+        self.assertEqual(alt["preservation"]["original"], {"mode": "induction", "steps": 2})
+        self.assertEqual(alt["preservation"]["candidate"], {"mode": "bmc", "steps": 1})
+        self.assertIn("weaker verification scope", alt["reason"])

@@ -648,7 +648,7 @@ Ask what an observed difference means to users. Here a parity toggle fails on th
 put. Model capacity three using a count in a separate `model.dsl` with `obs.toml`
 (`$.review_length` reads the watched sequence length). Optional `required.txt` adds
 obligations to the original `--req`. Check that observations and invariants still cover
-the intended contract. The original driver runs repeatedly. Candidate scripts are unused.
+the intended contract. The original driver runs repeatedly. A candidate directory never selects a script to run.
 Both `--candidate` and optional paired `--project` / `--function` require `--req`.
 Keep both Python files inside the project and the new output directory outside it.
 
@@ -658,3 +658,144 @@ Compare added, lost and excluded IDs. An unconfirmed alternative earns no compar
 This measures the entire proposal including added cases, with up to eight edits in one
 function. Review independent examples before adoption. It establishes neither semantic
 equivalence nor generalization to new defects.
+
+### Review history
+
+Run the proposal feedback example first. With the same shell variables, repeat the
+candidate as a control, then read selected evidence without executing the driver.
+
+```sh
+"$x" test source --structure --domain protocol --source "$p/app/buffer.py" \
+  --driver "$p/app/buffer.py" --probe-python python3 --watch-sequence data \
+  --req "$p/required.txt" --project "$p/app" --function put \
+  --candidate "$p/count" --previous "$w/report" --propose "$w/next" "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/next" --focus history --chars 600
+"$x" test source --read-review "$w/next" --focus mutation/m1 --chars 400
+```
+
+Expect exit 3, round 2, unchanged detections, preserved protocol checks and strict
+structure FAIL. Reads exit 0 or 2 on error. Default focus is summary, default budget
+1200 Unicode characters. Resume at the printed `--offset` or select `alternative`,
+`drafts`, `operation/SYMBOL`, `candidate/candidate-1` or `trace/0`. Excerpts may split JSON.
+
+1. Start with summary and request only relevant evidence. Identify a contract assumption,
+   its source and a distinguishing trace. Separate implementation bugs from missing
+   observations or missing obligations. Ask for business intent if evidence is ambiguous.
+2. Keep original inputs fixed. Write the next candidate separately, retaining intended
+   prior additions. Supply the preceding review directory and a fresh output path.
+   The history checks hashes of the original model, observations, requirements, source,
+   driver and combined plan, plus interpreter argument, watch and function. Keep dependencies
+   and actual runtime fixed yourself. Start a new history after a baseline change.
+3. Inspect `alternative.preservation` and `history`. Changed or unchecked original contracts
+   get no candidate score. Compare lost and added kills on shared valid edits only.
+   Review exclusions, rewritten requirements and structure independently. Stop and correct
+   regressions before tuning for survivors. Stop when the same evidence repeats, the budget
+   is exhausted or the next change requires a product decision.
+4. Freeze the choice before exposing holdouts. Use new independent data for subsequent
+   proposals. Compare unit, initial, mechanical, semantic and unit plus semantic arms.
+   See the [SortedList evaluation](../../../research/review-loop/README.md).
+
+Preservation checks compare literal invariant/never statements, old map entries and
+reachable public state values and enabledness under original actions. They require
+deterministic input protocols with one start, up to 1024 assignments per model and
+1024 reachable pairs. A switch from induction to BMC or a shorter BMC bound leaves the alternative unconfirmed even if both checks print VERIFIED. This conservative screen may flag equivalent rewrites. It does
+not certify the intended effects of new actions, real-world intent, or every earlier proposal.
+
+### Driver review
+
+When an API or a boundary is missing, the user's agent designs the test. First inspect
+`operation/SYMBOL` and `trace/INDEX`. Check `observed_via` for indirect calls even
+when the named action is missing. Check `input_gaps` for sampled pre-states that lack
+an empty input or reversed slice. Read the contract before choosing a relevant
+precondition, argument combination, expected result and observable side effects.
+Record deliberate exclusions. An implementation or a survivor can suggest a hypothesis.
+Neither authorizes silently redefining the requirement.
+
+Keep the baseline unchanged. Write a separate driver and proposal. Review both before
+running trusted code in a disposable project. With a built checkout run the following.
+
+```sh
+w=$(mktemp -d)
+x=xiryu-forge-rs/target/release/xiryu
+p=research/driver-review
+"$x" test source --domain protocol --structure --probe-python python3 \
+  --source "$p/app/service.py" --driver "$p/app/base.py" --watch-sequence items \
+  --req "$p/required.txt" --candidate "$p/proposal" --candidate-driver "$p/app/expanded.py" \
+  --project "$p/app" --function extend --unit unit.py --propose "$w/review" \
+  "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/review" --focus driver_check
+"$x" test source --read-review "$w/review" --focus sources
+"$x" test source --read-review "$w/review" --focus unit
+```
+
+Expect exit 3, 13 shared cases matched, CONFORMS and strict structure FAIL. Reads exit 0.
+The example detects m1 in addition to the unit test's m2. These are two teaching edits.
+See the [separate OSS evaluation](../../../research/review-loop/add/README.md).
+
+- For every new action bind its API in [sources.toml](../../../research/driver-review/proposal/sources.toml).
+  Exercise it in fixed cases. Optional `[inputs.ACTION]` maps parameter names to
+  classes such as `empty`, `length=2`, `negative` or `start > stop`. All listed classes must
+  match one call at that step. `[requirements.NAME]` records kind and reference.
+  Kinds are user, spec, test, implementation, mutation or hypothesis (default).
+  All except hypothesis need a reference. All references remain unverified.
+- Compare the original plan, probes and PBT on both drivers. Review order and inputs
+  of calls in the named Python file, action outcomes, old snapshot fields and the
+  watched sequence. After new actions the model checker for preservation compares
+  old operations from the projected state. Changed or unchecked evidence blocks
+  a candidate score. This does not prove the driver honest. Unsupported values,
+  other threads, unobserved effects and untested paths can hide changes.
+- Use the optional project-relative `--unit` Python reporter from the mutation workflow.
+  Check additional, shared, unit_only, missed and excluded edits. An empty denominator
+  means no score. Keep the original driver and unit reporter fixed across `--previous`
+  runs. Recheck any changes in the candidate driver and source declarations.
+  Freeze proposals before a new evaluation. Never use a held-out failure as tuning data
+  and then count the same failure as independent evidence.
+
+### Surviving edits
+
+Use this when a trusted Python project has surviving implementation edits.
+Check `xiryu test source --help` for `--explain-survivors`. If missing, use the
+native binary in the checkout with this guide. Compare an installed skill via
+`diff -qr skills/xiryu ~/.agents/skills/xiryu`. Run from the checkout root.
+The option runs additional copies of the drivers and unit reporter **after scoring**.
+It saves source and condition excerpts. Use disposable inputs, inspect local
+evidence for sensitive content before sharing and do not send the whole report by default.
+
+```sh
+w=$(mktemp -d)
+x=xiryu-forge-rs/target/release/xiryu
+p=research/driver-review
+"$x" test source --domain protocol --structure --probe-python python3 \
+  --source "$p/app/service.py" --driver "$p/app/base.py" --watch-sequence items \
+  --req "$p/required.txt" \
+  --project "$p/app" --function extend --unit unit.py --explain-survivors --propose "$w/review" \
+  "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/review" --focus priorities
+"$x" test source --read-review "$w/review" --focus survivor/m1
+"$x" test source --read-review "$w/review" --focus conditions/m1
+```
+
+Expect exit 3, m1 surviving both suites and m2 detected by both. Reads exit 0,
+or 2 for missing evidence. Use `--chars` and `--offset` to page through longer
+results. Do not count any diagnostic observation as a kill.
+
+1. Start with `priorities`. It lists comparable survivors in the alternative
+   (baseline when unavailable), shared misses first. Inspect `mutation/ID`
+   for scores and exclusions. Use `history` for recurring IDs and reasons.
+2. Read `survivor/ID` and `code/ID`. An unobserved expression suggests checking
+   the caller and precondition. An unchanged comparison suggests varying the boundary.
+   A changed comparison with no visible difference suggests masking or a missing
+   continuation. Check whether the first change is in the driver or its snapshot.
+   If output differs, check the projection, expected outcome and assertions.
+3. Follow `links/ID`, `api/SYMBOL`, `action/NAME` and `requirement/NAME`.
+   Distinguish an observed step from a failure path. A path can contain actions
+   that did not evaluate the expression. Use `operation/SYMBOL` for static
+   findings, `conditions/ID` for executed reporter or test condition lines and
+   `evidence/ID` for the full explanation. An executed if or assert line
+   does not establish that the test checks this mutation.
+4. Only Boolean or integer comparison results or edited literal operands
+   are compared. Infection here is an expression difference, not proof of
+   a persistent state change. Propagation compares raw snapshot fields, outcomes
+   and the optional sequence. Unit propagation and child interpreter hits are
+   unknown. Replays can fail or be unstable. Never treat unknown as success.
+   See the [SortedList range experiment](../../../research/review-loop/index/README.md).

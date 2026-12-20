@@ -1,0 +1,2 @@
+capability ordered: fill -> add_low -> add_equal -> add_high -> drop_middle
+capability refill: fill -> clear -> fill -> add_high -> add_equal -> add_low

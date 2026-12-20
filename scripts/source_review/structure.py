@@ -111,10 +111,9 @@ def paths_for(model, audit):
     return list(paths), laws, [pair for pair in targets if pair not in laws]
 
 
-def run(args, model, audit, symbols, operations, inputs):
-    paths, laws, skipped = paths_for(model, audit)
+def collect(args, symbols, paths, paired=False):
     req = dict(driver=str(args.driver.resolve()), source=str(args.source.resolve()),
-               symbols=symbols, paths=paths, watch=args.watch_sequence)
+               symbols=symbols, paths=paths, watch=args.watch_sequence, paired=paired)
 
     def replay():
         try:
@@ -129,6 +128,12 @@ def run(args, model, audit, symbols, operations, inputs):
     traces = replay()
     if traces != replay():
         raise ValueError("driver probe results differ between runs")
+    return traces
+
+
+def run(args, model, audit, symbols, operations, inputs):
+    paths, laws, skipped = paths_for(model, audit)
+    traces = collect(args, symbols, paths)
     calls = {}
     rejected, gaps = [], []
     for i, trace in enumerate(traces):
@@ -148,6 +153,9 @@ def run(args, model, audit, symbols, operations, inputs):
                              actions=[a, b], cases=[left, right],
                              review="check whether the differing state belongs in the model"))
     for op in operations:
+        via = sorted(a for a, targets in calls.items() if op["symbol"] in targets)
+        if via:
+            op["observed_via"] = via
         if "missing_action" not in op:
             observed = calls.get(op["action"])
             op["dispatch"] = ("not_exercised" if observed is None else
@@ -155,9 +163,41 @@ def run(args, model, audit, symbols, operations, inputs):
             op["observed_inputs"] = sorted({shape for trace in traces for event in trace[1:]
                                             if event["action"] == op["action"]
                                             for shape in event["calls"].get(op["symbol"], [])})
+            missing = []
+            for site in op.get("boundary_sites", []):
+                expected = {"endpoint": "empty", "slice": "start > stop"}.get(site["kind"])
+                if expected:
+                    missing.extend(unseen_inputs(traces, op, site["parameter"], expected))
+            if op["symbol"].split(".")[-1] in ("extend", "update"):
+                missing.extend(unseen_inputs(traces, op, None, "empty"))
+            if missing:
+                op["input_gaps"] = missing
     cases = [dict(id=f"structure/{i}", purpose="strict_probe", steps=[dict(action=a) for a in path])
              for i, path in enumerate(paths)]
     plan = dict(schema=plans.tp.SCHEMA, domain=args.domain, inputs=inputs, cases=cases, check_properties=True)
     return dict(plan=plan, traces=traces, rejected=rejected, differences=gaps,
                 compared=len(laws)-sum(i in rejected or j in rejected for i, j in laws.values()),
                 no_path=skipped, calls={a: sorted(s) for a, s in calls.items()})
+
+
+def unseen_inputs(traces, op, parameter, expected):
+    """Report gaps per sampled pre-state, retaining the call and argument identity."""
+    grouped = {}
+    for i, trace in enumerate(traces):
+        for j, (before, event) in enumerate(zip(trace, trace[1:])):
+            if event["action"] != op["action"] or event["outcome"] != "applied":
+                continue
+            for call in event["ordered"]:
+                if call["api"] != op["symbol"]:
+                    continue
+                state = before.get("state", before)
+                for name, shapes in call["inputs"].items():
+                    if parameter is not None and name != parameter:
+                        continue
+                    if parameter is None and not {"empty", "nonempty"}.intersection(shapes):
+                        continue
+                    key = (name, state["snapshot"], state.get("sequence"))
+                    row = grouped.setdefault(key, dict(parameter=name, before=state, case=i, step=j+1,
+                                                        missing=expected, seen=False))
+                    row["seen"] |= expected in shapes
+    return [row for row in grouped.values() if not row.pop("seen")]

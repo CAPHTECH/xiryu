@@ -1,0 +1,95 @@
+{
+  "held": [
+    {
+      "id": "m9",
+      "line": 1177,
+      "offset": 35902,
+      "before": "<=",
+      "after": "<",
+      "sha256": "c280b95165eb26303fd239fc2544a875c5c0f7ec20bca8e911e9ec094af8274a"
+    },
+    {
+      "id": "m10",
+      "line": 1180,
+      "offset": 35998,
+      "before": "1",
+      "after": "0",
+      "sha256": "ffd90bcf11521e36fa9c220e06174880ec14df942c4d2dc918e510744b5d6f8c"
+    },
+    {
+      "id": "m11",
+      "line": 1194,
+      "offset": 36414,
+      "before": "<=",
+      "after": "<",
+      "sha256": "aebac2b41a5f9d28f8f40a2c85b88741b5d01ff4e680d4be91201e9cf9cc20a6"
+    },
+    {
+      "id": "m12",
+      "line": 1195,
+      "offset": 36443,
+      "before": "<=",
+      "after": "<",
+      "sha256": "a6ea3f83f4cd5893d89467a031667ef52d489bfb506546a9d97dfd1b24953dd6"
+    },
+    {
+      "id": "m13",
+      "line": 1200,
+      "offset": 36563,
+      "before": "<=",
+      "after": "<",
+      "sha256": "fba20c8d51255130d269af51232bfea88f7ff44216be05769f8ca8e97ccbf728"
+    }
+  ],
+  "outcomes": {
+    "original": {
+      "unit": "pass",
+      "baseline": "pass",
+      "alternative": "pass"
+    },
+    "m9": {
+      "unit": "pass",
+      "baseline": "pass",
+      "alternative": "pass"
+    },
+    "m10": {
+      "unit": "pass",
+      "baseline": "pass",
+      "alternative": "failure"
+    },
+    "m11": {
+      "unit": "pass",
+      "baseline": "pass",
+      "alternative": "pass"
+    },
+    "m12": {
+      "unit": "error",
+      "baseline": "error",
+      "alternative": "error"
+    },
+    "m13": {
+      "unit": "error",
+      "baseline": "pass",
+      "alternative": "failure"
+    }
+  },
+  "comparable": [
+    "m10",
+    "m11",
+    "m9"
+  ],
+  "detected": {
+    "unit": [],
+    "baseline": [],
+    "alternative": [
+      "m10"
+    ]
+  },
+  "additional_to_unit": [
+    "m10"
+  ],
+  "added": [
+    "m10"
+  ],
+  "lost": []
+}

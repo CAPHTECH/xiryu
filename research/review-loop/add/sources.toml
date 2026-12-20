@@ -1,0 +1,16 @@
+[bindings]
+add_low = "SortedList.add"
+add_equal = "SortedList.add"
+add_high = "SortedList.add"
+
+[requirements.ends]
+kind = "test"
+reference = "research/oss-blind/sorted/required.txt"
+
+[requirements.blocks]
+kind = "test"
+reference = "research/oss-blind/sorted/required.txt"
+
+[requirements.ordered]
+kind = "hypothesis"
+reference = "Inserting below, within and above the current range preserves sorted multiset order."

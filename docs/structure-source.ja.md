@@ -131,7 +131,7 @@ w=$(mktemp -d)
    事前条件、効果、具体的な入力とドライバーの接続を別途決めます。
 2. 別案には `model.dsl` と `obs.toml` を置きます。任意の `required.txt` は元の
    `--req` に追記されます。`$.review_length` は指定した列の長さです。
-   別案に同梱したスクリプトは使いません。元の不変条件や観測が失われていないか人が確認します。
+   別案に同梱したスクリプトは自動実行しません。元の不変条件や観測が失われていないか人が確認します。
 3. `candidate-*` と `alternative` の `check.json`、`structure.json`、失敗時の
    `*.failure.json` を参照します。モデル検査や再生に失敗した案は unconfirmed です。
    別案を修正して再試行します。review は採用の判定ではありません。
@@ -155,3 +155,150 @@ python3 -B research/oss-blind/after/proposals.py "$w/sorted" "$w/proposals"
 変更前と復元後は両モデルで CONFORMS、変更中は元のモデルで CONFORMS、
 奇偶の案で EFFECT_MISMATCH（終了1）です。期待どおりならスクリプトは終了0です。
 人工的な変更で観測の感度を確認した結果であり、盲検での検出数には含めません。
+
+## 反復評価
+
+上のバッファ例の直後に、同じ案を対照として再実行します。通常は `--candidate` に
+次の案を指定します。`--previous` は前回の出力先です。元のレポートは上書きしません。
+
+```sh
+"$x" test source --structure --domain protocol --source "$p/app/buffer.py" \
+  --driver "$p/app/buffer.py" --probe-python python3 --watch-sequence data \
+  --req "$p/required.txt" --project "$p/app" --function put \
+  --candidate "$p/count" --previous "$w/report" --propose "$w/next" "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/next" --focus history --chars 600
+"$x" test source --read-review "$w/next" --focus mutation/m1 --chars 400
+```
+
+例では終了3、2回目の追加検出・喪失ともに0件、構造監査は引き続き FAIL です。
+読み出しは終了0、入力エラーは終了2です。読み出し時にドライバーは実行しません。
+`--chars` は文字数（既定1200、最小80）です。続きは表示された `--offset` から読みます。
+`--focus` は既定の summary のほか、history、alternative、drafts、mutation/m1、
+candidate/candidate-1、operation/put、trace/0 などを指定できます。抜粋は途中で切れることがあります。
+
+- 元の要求を引き継ぎ、invariant と never の行、観測マップ、初期状態から元の操作列で到達する
+  状態の値と操作可否を比べます。各モデルの状態割当と到達ペアはそれぞれ最大1024です。
+  初期状態が一つで決定的な入力操作を対象とします。変更や未確認は unconfirmed とし、
+  検出率の比較から外します。帰納法から有界検査への変更と有界検査の深さの短縮は、両方が VERIFIED でも未確認にします。等価な書き換えも要確認になります。新しい操作の効果や
+  意図の正しさは保証しません。
+- 元のソース、ドライバー、モデル、観測、要求、共通の元プランの内容と対象関数・観測列・
+  Python 指定が一致する履歴を使います。依存先や実行環境は別途固定します。前の有効な案と
+  比較可能な変異の共通部分で増減を計算し、未判定を分けます。前案から消えた要求行も確認します。
+  前案の追加分を自動採用することはありません。
+- 退行の理由を説明できない場合や同じ根拠を繰り返す場合は反復を止めます。
+  [独立評価](../research/review-loop/README.md) は案を固定してから行います。
+
+## ドライバーの変更を検査する
+
+利用者の AI は API 仕様や業務上の意図を読み、事前状態、引数の組み合わせ、期待値、
+観測すべき結果と副作用を決めます。xiryu はその案と検査の実行事実を照合します。
+同名操作のない API も、別の操作から呼ばれていれば `observed_via` に現れます。
+`input_gaps` は観測済みの操作についても、事前状態と引数名ごとに空入力や逆順スライスの
+不足を示します。端点アクセス、slice 判定、extend / update を手掛かりにした限定的な診断です。
+入力を変える前に、そのケースが契約上必要か確認してください。
+
+次の例は1件までのバッチを受け付ける実装で、空と2件を試します。元のテストは1件だけです。
+ドライバーとテストは通常の権限で実行されます。AI が作成したファイルも実行前に確認し、
+信頼できる使い捨ての環境に限ってください。
+
+```sh
+w=$(mktemp -d)
+x=xiryu-forge-rs/target/release/xiryu
+p=research/driver-review
+"$x" test source --domain protocol --structure --probe-python python3 \
+  --source "$p/app/service.py" --driver "$p/app/base.py" --watch-sequence items \
+  --req "$p/required.txt" --candidate "$p/proposal" --candidate-driver "$p/app/expanded.py" \
+  --project "$p/app" --function extend --unit unit.py --propose "$w/review" \
+  "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/review" --focus driver_check
+"$x" test source --read-review "$w/review" --focus sources
+"$x" test source --read-review "$w/review" --focus unit
+```
+
+終了3で共有13ケースが一致します。別案は VERIFIED、CONFORMS、構造監査は FAIL のままです。
+通常テストと元のモデルは m2 を検出し、別案は上限超過を許す m1 も検出します。
+続く3回の読み出しは終了0です。[実際の設定例](../research/driver-review/proposal/sources.toml)では
+次の情報を別々に指定します。
+
+- `[bindings]` で追加操作ごとに実際に呼ぶ API を指定します。固定ケースで各追加操作が
+  1回以上実行され、各ステップで指定 API に到達し、操作が受理されたことを確認します。
+- `[inputs.操作名]` は任意です。引数名に empty、nonempty、length=2、negative、zero、
+  positive、slice、start > stop、start == stop、non-unit stride などを指定します。
+  複数の引数を指定した場合は一度の呼び出しで全条件を満たす必要があります。
+- `[requirements.要求名]` に根拠の種類 kind と出典 reference を記します。
+  user、spec、test、implementation、mutation は出典必須です。省略時は hypothesis とし、
+  出典が記されたものも verified は false のままです。これは固定要求の申告情報です。
+  実装の振る舞いや変異から期待値の正しさを判定することはできません。
+
+元の固定ケース、構造プローブ、PBT を両ドライバーで各2回実行し、指定ファイル内の
+呼び出し順、単純な引数、受理・拒否、元の snapshot の各キー、任意の監視列を照合します。
+新操作の後も元の変数に投影できる状態から既存操作の可否と遷移を比較します。
+相違や未確認があれば別案は unconfirmed になり、その案のスコアは出ません。
+新操作自体の意図、任意オブジェクトや可変長引数の内容、戻り値・例外の詳細、外部副作用、
+別スレッド、未実行の経路は自動では検証できません。必要な結果は独立に観測してください。
+
+`--unit` はプロジェクト相対の Python ファイルです。成功は標準出力に
+`{"status":"pass"}` と終了0、アサーション失敗は `{"status":"failed","test":"名前"}` と
+終了1を返します。各方式を別のコピーで実行し、全方式で比較できる変異だけで
+共通検出・追加検出・通常テストのみの検出・双方の見逃しを集計します。
+比較可能な変異が0件ならスコアは null です。`--previous` には元のドライバーと通常テストを
+固定し、別案の変更履歴を残します。[OSS での評価結果](../research/review-loop/add/README.md)
+も参照してください。
+
+## 生存変異の調査
+
+Python の実装変異で、なぜテストが見逃したかを調べる場合は、採点時に
+`--explain-survivors` を指定します。別コピーで追加実行するため時間がかかります。
+指定ソースの変異箇所前後と、通常テストの条件式の一部がレポートに保存されます。
+外部に共有する前に内容を確認してください。次は元のバッチ処理を調べる例です。
+
+```sh
+w=$(mktemp -d)
+x=xiryu-forge-rs/target/release/xiryu
+p=research/driver-review
+"$x" test source --domain protocol --structure --probe-python python3 \
+  --source "$p/app/service.py" --driver "$p/app/base.py" --watch-sequence items \
+  --req "$p/required.txt" \
+  --project "$p/app" --function extend --unit unit.py --explain-survivors --propose "$w/review" \
+  "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/review" --focus priorities
+"$x" test source --read-review "$w/review" --focus survivor/m1
+"$x" test source --read-review "$w/review" --focus conditions/m1
+```
+
+評価は終了3、読み出しは各終了0です。通常テストと元の DSFL の両方で m1 が生存し、
+m2 は両方で検出されます。m1 の比較式は元の操作列で53回実行され、比較結果に差がありません。
+通常テストの `items != [1]` も確認できます。AI が入力境界を調べたうえで、仕様上必要なら
+2件の入力を追加し、上記の別案の例で再評価します。
+
+| 調査対象 | `--focus` |
+|---|---|
+| 現在の DSFL が見逃した変異。通常テストとの共通の見逃しを優先 | `priorities` |
+| 到達・式の差・観測の差・元の判定 | `survivor/m1` |
+| 変異を含む最大5行、実行した条件の候補 | `code/m1`、`conditions/m1` |
+| ケース・ステップ・要求・操作へのリンク | `links/m1` |
+| API から生存変異へ、操作・要求から関連する変異へ | `api/extend`、`action/extend`、`requirement/fill` |
+| 採点結果、詳細根拠、前回から残る変異 | `mutation/m1`、`evidence/m1`、`history` |
+
+`--operation` で絞っても、変異対象の関数を診断に含めます。生存変異のリンクは
+変異式を観測したステップです。検出済みの failure_path は失敗までの操作列を表し、
+その全操作が変異式を実行したとは限りません。前の履歴に詳細診断がないときは
+共通の未解決 ID を計算しません。
+
+### 結果の読み方
+
+- reach は式の評価を観測できたかを示します。操作本体と snapshot を区別します。
+  unobserved はこの再生で観測できなかったという意味です。
+- infection は比較式の真偽または変更したリテラルの値の差です。代入後の状態や
+  任意の内部変数の差を証明しません。実行回数の不一致などは判定できないことがあります。
+- propagation は射影前の snapshot、操作の受理・拒否、任意の監視列の差です。
+  first_change と first_output はそれぞれ最初の差で、因果関係を示すものではありません。
+- reveal は計測前の採点結果です。比較可能な変異のうち各方式で生存したものを調べます。
+  同じ式を元・変異それぞれで2回計測し、DSFL は計測なしの再生とも観測を照合します。
+  例外・不安定な結果は unknown とし、元のスコアを変更しません。
+- 通常テストの条件は同一プロセス内で実行されたレポーター、test_*.py、*_test.py の
+  if と assert の行です。検査の意味や子プロセス内の実行は分かりません。
+  通常テストでの出力への伝播は unknown です。
+
+差がないときも等価変異とは断定できません。[SortedList の追試](../research/review-loop/index/README.md)
+では操作列を見直し、調査に使わなかった行で効果を評価しました。

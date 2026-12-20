@@ -11,22 +11,39 @@ def digest(value):
     return hashlib.sha256(body).hexdigest()
 
 
-def boundaries(frame):
-    """Only describe built-in inputs. Do not drain generators or print values."""
+def shapes(value):
+    """Only describe built-in inputs. Do not consume iterators."""
+    if type(value) in (list, tuple, str, bytes, dict, set):
+        return ["nonempty" if value else "empty"]
+    if type(value) is int:
+        return ["negative" if value < 0 else "zero" if value == 0 else "positive"]
+    if type(value) is slice:
+        result = ["slice"]
+        if type(value.start) is int and type(value.stop) is int:
+            if value.start > value.stop:
+                result.append("start > stop")
+            elif value.start == value.stop:
+                result.append("start == stop")
+        if type(value.step) is int and value.step != 1:
+            result.append("non-unit stride")
+        return result
+    return []
+
+
+def arguments(frame):
     code = frame.f_code
-    for key in code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]:
-        value = frame.f_locals.get(key)
-        if type(value) in (list, tuple, str, bytes, dict, set):
-            yield "nonempty" if value else "empty"
-        elif type(value) is int and value < 0:
-            yield "negative"
-        elif type(value) is slice:
-            yield "slice"
-            if type(value.start) is int and type(value.stop) is int:
-                if value.start > value.stop:
-                    yield "start > stop"
-                elif value.start == value.stop:
-                    yield "start == stop"
+    return {k: frame.f_locals.get(k) for k in code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
+            if k not in ("self", "cls")}
+
+
+def fingerprint(value):
+    # Compare only simple built-ins. Never call a user object's repr or consume an iterable.
+    if type(value) is slice:
+        value = (value.start, value.stop, value.step)
+    simple = (str, int, bool, float, type(None))
+    if type(value) in simple or (type(value) in (list, tuple) and all(type(x) in simple for x in value)):
+        return digest([type(value).__name__, value])
+    return None
 
 
 def probe(request):
@@ -39,8 +56,15 @@ def probe(request):
     watch = request["watch"]
     symbols = {int(k): v for k, v in request["symbols"].items()}
 
+    paired = request.get("paired", False)
+
     def observe():
-        state = {"snapshot": digest(hooks["snapshot"]())}
+        snapshot = hooks["snapshot"]()
+        state = {"snapshot": digest(snapshot)}
+        if paired:
+            if not isinstance(snapshot, dict):
+                raise ValueError("driver comparison requires an object snapshot")
+            state["keys"] = {k: digest(v) for k, v in snapshot.items()}
         if watch:
             items = list(step.__globals__[watch])
             state.update(length=len(items), sequence=digest(items))
@@ -51,14 +75,23 @@ def probe(request):
             symbol = symbols[frame.f_code.co_firstlineno]
             if (frame.f_code.co_name == symbol.split(".")[-1]
                     and str(Path(frame.f_code.co_filename).resolve()) == source):
-                calls.setdefault(symbol, set()).update(boundaries(frame))
+                values = arguments(frame)
+                inputs = {k: shapes(v) for k, v in values.items()}
+                calls.setdefault(symbol, set()).update(item for items in inputs.values() for item in items)
+                for key, value in values.items():
+                    if type(value) in (list, tuple, str, bytes, dict, set):
+                        inputs[key].append(f"length={len(value)}")
+                item = dict(api=symbol, inputs=inputs)
+                if paired:
+                    item["values"] = {k: fingerprint(v) for k, v in values.items()}
+                ordered.append(item)
 
     results = []
     for actions in request["paths"]:
         hooks["reset"]()
         trace = [observe()]
         for action in actions:
-            calls = {}
+            calls, ordered = {}, []
             sys.setprofile(record)
             try:
                 outcome, _ = step(action)
@@ -67,8 +100,8 @@ def probe(request):
             if outcome not in ("applied", "rejected"):
                 raise ValueError("expected applied or rejected")
             trace.append(dict(action=action, calls={s: sorted(v) for s, v in calls.items()},
-                              outcome=outcome, state=observe()))
-            if outcome != "applied":
+                              ordered=ordered, outcome=outcome, state=observe()))
+            if outcome != "applied" and not paired:
                 break
         results.append(trace)
     return results

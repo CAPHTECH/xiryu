@@ -1,0 +1,10 @@
+[bindings]
+index_window = "SortedList.index"
+
+[inputs.index_window]
+start = "negative"
+stop = "negative"
+
+[requirements.boundaries]
+kind = "hypothesis"
+reference = "First occurrence in a half-open slice should agree with list.index, including negative bounds."
