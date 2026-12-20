@@ -239,3 +239,27 @@ posthoc_differences came from additional read methods selected after
 opening the history. They are not blind detections. Counts can reflect
 lazy cleanup, and the supplied effects and operation vocabulary limit the
 conclusions. Confirm expected semantics before tightening a contract.
+
+### Compare equivalent API paths
+
+When an API documents a bulk operation as equivalent to repeated calls,
+record the source and preconditions. Use capability witnesses as base
+histories. Replay each path on a fresh instance and compare the documented
+effects, including ordering, duplicates and lookup results where relevant.
+Distinguish missing values from null. Keep exceptions separate.
+
+From a source checkout with the release binary built, run the research example.
+
+```sh
+p=research/requirement-sufficiency/relations
+python3 -B "$p/check.py" -v
+python3 -B "$p/findings.py"
+```
+
+Exit 0 checks the regenerated plan and saved evidence, then prints two
+directions of one historical multidict fix. The shortest examples use
+one key with a null value. The scripts do not rerun upstream tests.
+Ask whether the destination's lookup rules should apply after conversion.
+The direct check caught the same cases once given the conversion path.
+The relations are manually supplied. Agreement cannot rule out shared
+bugs or establish that the requirements are sufficient.

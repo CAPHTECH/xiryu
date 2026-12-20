@@ -3,6 +3,7 @@
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
 - [要求の十分性を検査する研究](requirement-sufficiency/README.md) は、要求を満たしながら候補の性質を破る実行と、制約を強めて失う必要な実行を比較します。[識別情報と観測の実験](requirement-sufficiency/conclusions.ja.md)では正当な複数発送と二重発送の違いを調べました。
+- [API 間の関係を使った検査](requirement-sufficiency/relations/README.md) では、multidict の型をまたぐ一括追加と逐次追加を比較し、直接検査で同じ操作経路を通す追試も行いました。
 - [観測差に応じた追加検査](requirement-sufficiency/adaptive/README.md) では、同じモデル状態に至る2列に続けて実行する操作を生成し、通知とキャッシュで比較します。
 - [通知の実行中に操作を挿入する実験](requirement-sufficiency/insertion/README.md) は、同期再入・解除・再登録の時点を変え、呼び出し上限と登録枠への影響を調べます。
 - [未検査の組み合わせの提案](requirement-sufficiency/pairs/README.md) は、単独で試した条件を組み合わせた操作列を生成し、pyee の履歴で乱択・単一値優先と比較します。

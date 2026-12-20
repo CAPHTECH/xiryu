@@ -1,0 +1,19 @@
+[
+  ["direct","base","actual","reference","index:17-22, multidict:27-51"],
+  ["read","presence","contains","nonempty","multidict:49-51,100-105"],
+  ["read","lookup","get","getone","multidict:91-115"],
+  ["read","index","index","getone","multidict:31-35,91-99"],
+  ["read","first","getone","first","multidict:91-105"],
+  ["read","keys","keys","iter","multidict:56-62,117-121"],
+  ["read","views","items","zipped","multidict:117-133, index:17-22"],
+  ["read","group","getall","filtered","multidict:100-105,123-128,212-222"],
+  ["transform","append","extend","steps","multidict:62-90"],
+  ["transform","convert","from_other","steps","multidict:14-26,74-90"],
+  ["transform","spelling","alternate","getall","multidict:212-222,355-377","insensitive"],
+  ["transform","overwrite","bulk_set","single_set","multidict:37-43,182-197"],
+  ["effect","alias","pop","popone","multidict:135-151"],
+  ["effect","remove","popall","read_delete","multidict:44-48,153-161"],
+  ["effect","default","setdefault","conditional_set","multidict:176-181"],
+  ["effect","proxy","live","fresh","multidict:236-247,320-325"],
+  ["effect","copy","source_after_clear","items","multidict:70-73"]
+]
