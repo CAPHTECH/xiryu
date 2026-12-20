@@ -375,6 +375,20 @@ class ProtocolChecksTest(unittest.TestCase):
 
 @unittest.skipIf(sys.platform == "win32", "POSIX process groups and shlex splitting")
 class ProcessHygieneTest(unittest.TestCase):
+    def test_writer_reused_and_joined(self):
+        child = cf._Child(_mode("correct"), 5)
+        try:
+            writer = child._t_in
+            child.request({"op": "handshake", "protocol": cf.PROTOCOL}, "handshake")
+            for _ in range(3):
+                self.assertIn("state", child.request({"op": "reset"}, "reset"))
+                self.assertIs(child._t_in, writer)
+                self.assertTrue(writer.is_alive())
+            self.assertEqual(child.close(), 0)
+        finally:
+            child.kill()
+        self.assertFalse(writer.is_alive())
+
     def test_cmd_is_an_argv_list_without_shell(self):
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
@@ -665,6 +679,23 @@ class CliArgumentTest(unittest.TestCase):
         rep = self._wide_drive(17, episodes=1, depth=3)
         self.assertEqual(rep["status"], "CONFORMS", rep["violation"])
         self.assertEqual(rep["coverage"]["actions"]["big"]["attempted_enabled"], 0)
+
+    def test_repeated_enabledness_preserves_state_and_budget(self):
+        text = ("mode bmc\nsteps 1\nvar x\nvar y\ninit not x and not y\nassume not y\n"
+                "action copy: true => next.y == x\naction clear: true => not next.y\nforbid y\n")
+        model = cf._Model(cf._parse_spec(text, None, "cache.xry"), None, {})
+        for x, action, expected in [(False, "copy", True), (True, "copy", False), (True, "clear", True)]:
+            state = {"x": x, "y": False}
+            start = model.budget[0]
+            self.assertEqual(model.can_fire(action, state), expected)
+            cost = start - model.budget[0]
+            self.assertGreater(cost, 0)
+            with mock.patch.object(model, "step_ok", side_effect=AssertionError("re-enumerated")):
+                self.assertEqual(model.can_fire(action, dict(state)), expected)
+            self.assertEqual(model.budget[0], start - 2 * cost)
+        model.budget[0] = 0
+        with self.assertRaises(cf._BudgetExceeded):
+            model.can_fire("copy", {"x": True, "y": False})
 
     def test_budget_overrun_in_enabledness_is_no_verdict(self):
         with mock.patch.object(cf, "MAX_CHECKS", 20_000):

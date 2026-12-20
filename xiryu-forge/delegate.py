@@ -238,10 +238,14 @@ class _VerdictGate:
         self._real.flush()
 
     def release(self) -> None:
-        tail = self._partial + "".join(self._held or ())
+        # Keep the verdict until commit, then avoid joining a large JSON report
+        # into a second full-size string just to encode it again for stdout.
+        partial, held = self._partial, self._held
         self._partial, self._held = "", None
-        if tail:
-            self._real.write(tail)
+        if partial:
+            self._real.write(partial)
+        if held:
+            self._real.writelines(held)
         self._real.flush()
 
     def discard(self) -> None:
@@ -387,6 +391,10 @@ def _main() -> None:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_test = sub.add_parser("test", help="Generate or reduce plans, inspect source, diagnose gaps or rank observations")
+    p_test.add_argument("tool", choices=("plan", "source", "diagnose", "rank"))
+    p_test.add_argument("tool_args", nargs=argparse.REMAINDER)
 
     p_check = sub.add_parser("check", help="Verify one or more .xry specs (BMC / k-Induction / LTL)")
     p_check.add_argument("specs", nargs="+", type=Path, metavar="spec")
@@ -750,6 +758,16 @@ def _main() -> None:
         help="Write every action's pre/post-condition (`xiryu-contracts/v1`) to PATH ('-' = stdout) without running anything",
     )
     p_conf.add_argument("--plan", help="Run serial xiryu-test-plan/v1 cases with --domain and --cmd")
+    p_conf.add_argument("--pbt", metavar="DIR",
+                        help="Run serial stateful property tests and save the sampled plan in a new directory")
+    p_conf.add_argument("--pbt-strategy", choices=("random", "coverage", "mutation"),
+                        help="Serial exploration policy for --pbt (default random)")
+    p_conf.add_argument("--mutation-action", metavar="ACTION",
+                        help="Public action affected by the mutant running under --cmd")
+    p_conf.add_argument("--reference-cmd", metavar="CMD",
+                        help="Verify PBT detections against this original implementation (required for mutation)")
+    p_conf.add_argument("--shrink-budget", type=int, metavar="N",
+                        help="Maximum extra target launches during PBT reduction (default 30, 0 disables)")
     p_conf.add_argument("--check-properties", action="store_true",
                         help="Check forbid conditions at reset and after each planned request")
     p_conf.add_argument("--episodes", type=int, help="Number of reset-to-depth episodes (default 20)")
@@ -1327,6 +1345,21 @@ def _dispatch(args: argparse.Namespace) -> None:
         else:
             _unhandled_command(f"trace {args.trace_cmd}")
 
+    elif args.cmd == "test":
+        import runpy
+
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        script = scripts / f"dsfl_{args.tool}.py"
+        if not script.is_file():
+            raise XiryuError(f"test {args.tool} requires a checkout with scripts/{script.name}")
+        original = sys.argv
+        sys.path.insert(0, str(scripts))
+        try:
+            sys.argv = [str(script), *args.tool_args]
+            runpy.run_path(str(script), run_name="__main__")
+        finally:
+            sys.argv = original
+            sys.path.remove(str(scripts))
     elif args.cmd == "conformance":
         import conformance
 
@@ -1337,6 +1370,9 @@ def _dispatch(args: argparse.Namespace) -> None:
                 cmd=args.impl_cmd,
                 export_contracts_to=args.export_contracts,
                 plan_path=args.plan, version=VERSION, check_properties=args.check_properties,
+                pbt_dir=args.pbt, shrink_budget=args.shrink_budget,
+                pbt_strategy=args.pbt_strategy, mutation_action=args.mutation_action,
+                reference_cmd=args.reference_cmd,
                 domain=args.domain,
                 episodes=args.episodes,
                 depth=args.depth,
