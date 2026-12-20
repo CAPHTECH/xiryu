@@ -8,6 +8,14 @@ def excerpt(folder, focus):
     if focus == "summary":
         return (folder/"review.md").read_text(encoding="utf-8")
     name, _, key = focus.partition("/")
+    if focus == "gaps" or name == "gap":
+        analysis = json.loads((folder/"analysis.json").read_bytes())
+        if analysis["schema"] != "xiryu-adequacy/v1":
+            raise ValueError("unsupported analysis")
+        if focus == "gaps":
+            return dict(scope=analysis["scope"], metrics=analysis["metrics"],
+                        examples=[(g["id"], g["target"].get("name", g["target"]["kind"])) for g in analysis["gaps"]])
+        return next(g for g in analysis["gaps"] if g["id"] == key)
     if name in ("trace", "operation"):
         source = json.loads((folder/"source.json").read_bytes())
         if name == "trace" and key.isdecimal():
@@ -70,7 +78,7 @@ def read(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--read-review", required=True, type=Path)
     parser.add_argument("--focus", default="summary",
-                        help="summary, history, retention, alternative, sources, driver_check, unit, drafts, candidate/NAME, "
+                        help="summary, gaps, gap/ID, history, retention, alternative, sources, driver_check, unit, drafts, candidate/NAME, "
                              "mutation/ID, operation/SYMBOL, trace/INDEX, priorities, survivor/ID, links/ID, "
                              "code/ID, conditions/ID, evidence/ID, api/SYMBOL, action/NAME, requirement/NAME")
     parser.add_argument("--chars", type=int, default=1200)

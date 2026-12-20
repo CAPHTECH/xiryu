@@ -330,3 +330,32 @@ m2 は両方で検出されます。m1 の比較式は元の操作列で53回実
 4. 終了3は保留です。追加可能なケースだけ書き出すことがあるので `written` を確認します。終了0もレビュー用で、終了2は入力・出力エラーです。書き出した Plan で conformance と既知の不具合の検査を再実行し、新しい結果で再診断します。リセットや実行時間は予算に含めません。
 
 [決済例のコマンド](../skills/xiryu/references/test-plans.md#budgeted-test-guidance)と[SortedSet の追試](../research/plan-retention/README.md)を参照してください。
+
+今後の拡張については[要求と実装の検証十分性を改善する設計案](proposals/verification-adequacy.ja.md)を参照してください。提案中の CLI と現行機能を区別しています。
+
+## 逐次実行の検証範囲
+
+既存のテストが到達可能な振る舞いのどこを確かめたかを調べるときは、固定 Plan の成功記録を渡します。モデル、観測、Plan が一致する信頼できる記録を使用してください。生成した PBT ケースは固定 Plan として再実行します。
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+p=examples/conformance/payment/plan.json
+s=examples/api/payment_v2_design.dsl
+o=examples/api/payment_diff_obs.toml
+w=$(mktemp -d)
+"$x" conformance --domain workflow "$s" "$o" --plan "$p" \
+  --cmd "python3 -B examples/conformance/payment/payment.py" --check-properties --json > "$w/run.json"
+"$x" test plan guide --domain workflow --max-steps 12 --report "$w/run.json" \
+  --analysis-out "$w/analysis" "$p" "$s" "$o"
+"$x" test source --read-review "$w/analysis"
+"$x" test source --read-review "$w/analysis" --focus gaps
+"$x" test source --read-review "$w/analysis" --focus gap/G1
+```
+
+全コマンドが終了0で、適合結果は CONFORMS、guide は review です。5/23状態、4/43遷移、3/108操作対を確認できます。G1 の pass_fraud_check は未試行です。示される3操作はモデル上の到達例です。実装での到達や検出は新しい Plan で確認してください。
+
+- 出力先は新規ディレクトリです。review.md は要約、analysis.json は集計と不足例、run.json は観測値を含む元記録です。共有時は観測値と実行情報に注意してください。分析と抜粋はドライバーを実行しません。
+- `metrics` は確認数と分母、`rates` はその比です。完全で一意な観測だけを数えます。遷移は前状態・操作・後状態、操作対は開始状態と連続して適用された2操作の組です。リセットや拒否、曖昧な観測をまたぎません。拒否は別集計です。
+- 状態割当1,024以下、入力操作16以下で環境操作のないモデルを対象に初期集合から全探索します。上限、初期状態なし、未対応の場合は確認数を残し、分母と率は null にします。分母0の場合も率は null です。
+- `gaps` は未適用の入力操作のほか各指標最大16例です。モデル上で到達不能な操作も元の guide の未適用一覧には残ります。詳細の `unreachable_in_model` を確認してください。候補状態が複数ある経路は必ずその状態に到達するとは限りません。
+- 元の guide の出力と終了コードを維持します。予算による保留は終了3で、この場合も分析は読めます。入力不一致、初期状態検査なし、既存出力先などは終了2です。`--probes` によるケース選択は別に実行します。分析は実行環境の同一性、形式検証、変異検出を判定しません。

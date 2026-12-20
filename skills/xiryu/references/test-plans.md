@@ -659,6 +659,49 @@ This measures the entire proposal including added cases, with up to eight edits 
 function. Review independent examples before adoption. It establishes neither semantic
 equivalence nor generalization to new defects.
 
+### Serial plan adequacy
+
+When the question is which reachable states and operation orders a successful run
+actually checked, use the checkout's `test plan guide --analysis-out DIR`.
+Run on a trusted fixed-plan report with initial checking enabled. Use a separate
+call for selecting probes. No driver runs during analysis or reading.
+
+```sh
+(
+set -e
+x=xiryu-forge-rs/target/release/xiryu
+p=examples/conformance/payment/plan.json
+s=examples/api/payment_v2_design.dsl
+o=examples/api/payment_diff_obs.toml
+w=$(mktemp -d)
+"$x" conformance --domain workflow "$s" "$o" --plan "$p" \
+  --cmd "python3 -B examples/conformance/payment/payment.py" --check-properties --json > "$w/run.json"
+"$x" test plan guide --domain workflow --max-steps 12 --report "$w/run.json" \
+  --analysis-out "$w/analysis" "$p" "$s" "$o"
+"$x" test source --read-review "$w/analysis"
+"$x" test source --read-review "$w/analysis" --focus gaps
+"$x" test source --read-review "$w/analysis" --focus gap/G1
+)
+```
+
+All five calls exit 0. Expect CONFORMS, guide review, 5/23 states, 4/43 applied
+transitions and 3/108 consecutive action orders. G1 gives a model path for
+pass_fraud_check. Check inputs and replay before claiming implementation reachability.
+Guide can still return 3 on a budget hold. Input errors, failed or stale reports
+and existing output directories exit 2. Replay generated PBT plans as fixed plans first.
+
+- Keep the fresh directory private. It contains the supplied run including observations,
+  a short review and analysis.json (xiryu-adequacy/v1). Check scope, settings and
+  input hashes. The report cannot establish executable identity or prior detections.
+- Count only complete singleton states. Each order uses the starting state and two
+  adjacent applied actions. Reset, rejection or ambiguity breaks adjacency.
+  Rejections are recorded separately. At most 16 gap examples per graph metric
+  are shown, plus missing input actions. No example does not imply completeness.
+- The full denominator requires an exhaustive graph for up to 1,024 state assignments
+  and 16 input actions. Environment actions, budget exhaustion, no initial state or
+  larger models give unknown denominators. A missing or zero denominator gives a
+  null rate. The analysis neither proves the model nor evaluates mutation detection.
+
 ### Budgeted test guidance
 
 Use `test plan guide` to tell the user's AI which DSFL inputs need attention. The AI

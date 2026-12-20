@@ -16,6 +16,8 @@ Use [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-tes
 
 [Use `xiryu test plan guide --max-steps N`](skills/xiryu/references/test-plans.md#budgeted-test-guidance) to find missing input actions and fit AI-proposed probes into a total step budget. Replay any output, including partial plans on exit 3.
 
+[Analyze a serial run](skills/xiryu/references/test-plans.md#serial-plan-adequacy) with `test plan guide --report FILE --analysis-out DIR` to compare observed states, transitions and action orders with a finite model. Read `test source --read-review DIR --focus gaps` for examples.
+
 Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-mutations) to compare unit tests, fixed plans and PBT on isolated Python or Rust edits. Recheck proposed requirements without changing the original files. Reserve source lines with `--holdout-lines 23,26,29` to measure gains and losses after selection on the payment example.
 
 [Diagnose missing requirements](skills/xiryu/references/test-plans.md#diagnose-requirement-gaps) in a built checkout. Check a driver against independent requirements, compare implementation variants and replay proposed tests before changing the contract. Use `--pbt-plan FILE` with the diagnosis script to replay generated paths against surviving variants. Add `--suggest-obs` to test hidden return values and side effects exposed by the driver.

@@ -76,8 +76,7 @@ def compare(args):
     return 3 if result["status"] == "hold" else 0
 
 
-def observed_outcomes(path, plan, digest):
-    report = json.loads(path.read_bytes())
+def observed_outcomes(report, plan, digest):
     if not isinstance(report, dict) or not isinstance(report.get("plan"), dict):
         raise ValueError("expected conformance JSON with a fixed plan")
     evidence = report["plan"]
@@ -119,6 +118,8 @@ def select_probes(candidates, targets, room, slots):
 def guide(args):
     if args.max_steps < 0 or bool(args.probes) != bool(args.out):
         raise ValueError("use a nonnegative --max-steps and supply --probes and --out together")
+    if args.analysis_out and (not args.report or args.probes):
+        raise ValueError("--analysis-out requires --report and a separate run from --probes")
     model, identity = load_model(args)
     limits = (cf.MAX_EPISODES, cf.MAX_DEPTH)
     base, digest = tp.read(args.original, args.domain, model.to_internal, identity, limits)
@@ -133,7 +134,12 @@ def guide(args):
                   evidence="plan", scope="Action names only. Replay the output and recheck prior detections.")
     properties = base.get("check_properties", False)
     if args.report:
-        outcomes, properties = observed_outcomes(args.report, base, digest)
+        report = json.loads(args.report.read_bytes())
+        outcomes, properties = observed_outcomes(report, base, digest)
+        if args.analysis_out:
+            import plan_adequacy
+            analysis = plan_adequacy.analyze(model, report, outcomes)
+            plan_adequacy.save(args.analysis_out, analysis, report)
         targets = inputs - {a for a, counts in outcomes.items() if counts["applied"]}
         result.update(evidence="conformance", not_attempted=sorted(inputs - outcomes.keys()),
                       rejected_only=sorted(targets & outcomes.keys()))
@@ -294,6 +300,7 @@ def main():
     guidance.add_argument("--domain", required=True)
     guidance.add_argument("--max-steps", type=int, required=True, help="total steps including every base case")
     guidance.add_argument("--report", type=Path, help="successful conformance JSON for the original plan")
+    guidance.add_argument("--analysis-out", type=Path, help="save reachability and coverage for --report in a fresh directory")
     guidance.add_argument("--probes", type=Path, help="optional plan of proposed strict probes")
     guidance.add_argument("--out", type=Path, help="fresh path for the extended plan if any probes fit")
     guidance.add_argument("original", type=Path)
