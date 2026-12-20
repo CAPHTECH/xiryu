@@ -749,13 +749,18 @@ def _main() -> None:
         metavar="PATH",
         help="Write every action's pre/post-condition (`xiryu-contracts/v1`) to PATH ('-' = stdout) without running anything",
     )
-    p_conf.add_argument("--episodes", type=int, default=20, help="Number of reset-to-depth episodes (default 20)")
-    p_conf.add_argument("--depth", type=int, default=8, help="Maximum requests per episode (default 8)")
-    p_conf.add_argument("--seed", type=int, default=0, help="Seed of the deterministic action choice (default 0)")
+    p_conf.add_argument("--plan", help="Run serial xiryu-test-plan/v1 cases with --domain and --cmd")
+    p_conf.add_argument("--check-properties", action="store_true",
+                        help="Check forbid conditions at reset and after each planned request")
+    p_conf.add_argument("--episodes", type=int, help="Number of reset-to-depth episodes (default 20)")
+    p_conf.add_argument("--depth", type=int, help="Maximum requests per episode (default 8)")
+    p_conf.add_argument("--seed", type=int, help="Seed of the deterministic action choice (default 0)")
     p_conf.add_argument("--timeout", type=float, default=10.0,
                         help="Seconds to wait for each answer and for the exit after stdin closes (default 10)")
-    p_conf.add_argument("--parallel-rate", dest="parallel_rate", type=float, default=0.25,
+    p_conf.add_argument("--parallel-rate", dest="parallel_rate", type=float,
                         help="Probability of a barrier-synchronised parallel pair per request when supported (default 0.25)")
+    p_conf.add_argument("--require-enabled", action="store_true",
+                        help="Run serially and fail if an action enabled in every possible state is rejected")
     p_conf.add_argument("--no-check-init", action="store_true",
                         help="Do not require the reset state to satisfy `init` (`assume` is still checked)")
     p_conf.add_argument("--require-action-coverage", action="store_true",
@@ -1331,12 +1336,14 @@ def _dispatch(args: argparse.Namespace) -> None:
                 args.obs,
                 cmd=args.impl_cmd,
                 export_contracts_to=args.export_contracts,
+                plan_path=args.plan, version=VERSION, check_properties=args.check_properties,
                 domain=args.domain,
                 episodes=args.episodes,
                 depth=args.depth,
                 seed=args.seed,
                 timeout=args.timeout,
                 parallel_rate=args.parallel_rate,
+                require_enabled=args.require_enabled,
                 check_init=not bool(args.no_check_init),
                 require_action_coverage=bool(args.require_action_coverage),
                 json_out=args.json_out,

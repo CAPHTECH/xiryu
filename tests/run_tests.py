@@ -48,6 +48,7 @@ SMOKE_TESTS = (
     "test_ambiguity",
     "test_judgment",
     "test_distinguish",
+    "test_dsfl_plan",
     "test_cli_coverage",
     "test_import_closure",
     "test_agent_output",

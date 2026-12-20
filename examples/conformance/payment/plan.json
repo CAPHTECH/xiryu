@@ -1,0 +1,27 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "workflow",
+  "cases": [
+    {
+      "id": "second_retry",
+      "purpose": "required_path",
+      "steps": [
+        {"action": "submit_payment"},
+        {"action": "dispatch_async_checks"},
+        {"action": "retry_gateway_timeout"},
+        {"action": "retry_gateway_timeout"}
+      ]
+    },
+    {
+      "id": "reject_third_retry",
+      "purpose": "probe",
+      "steps": [
+        {"action": "submit_payment"},
+        {"action": "dispatch_async_checks"},
+        {"action": "retry_gateway_timeout"},
+        {"action": "retry_gateway_timeout"},
+        {"action": "retry_gateway_timeout"}
+      ]
+    }
+  ]
+}

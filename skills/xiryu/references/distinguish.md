@@ -148,6 +148,26 @@ read `#: x.conformance.role:` annotations from the `.dsl`, and map names unambig
 - `obs.toml` maps raw JSON to domain variable names and domain enum labels.
 - Ambiguous action, variable, or enum names and Python DSFLs are rejected fail-closed (exit `2`).
 
+### Test the same payment workflow in Python and Node.js
+
+From a built checkout, run each target against the same spec and observation map.
+
+```sh
+for target in 'python3 -B examples/conformance/payment/payment.py' 'node examples/conformance/payment/payment.mjs'
+do
+  xiryu-forge-rs/target/release/xiryu conformance --domain workflow \
+    examples/api/payment_v2_design.dsl examples/api/payment_diff_obs.toml \
+    --require-enabled --require-action-coverage --episodes 20 --depth 12 --seed 1 \
+    --cmd "$target" || exit $?
+done
+```
+
+Both return CONFORMS (0). Change `--cmd "$target"` to `--cmd "$target 1"` to limit retries to one.
+The second retry then yields CONFORMANCE_VIOLATED (1), ENABLED_REJECTED. Inspect `violation.log` with `--json`.
+Use this option only when the implementation must accept every request that can fire in every
+state consistent with the observations. Otherwise keep the default refusal policy.
+This checks sampled serial steps only. Run `check` separately for model properties.
+
 ## Exit codes and JSON schema (`xiryu-distinguish/v1`)
 
 | Exit | Status | Meaning |

@@ -9,7 +9,7 @@ xiryu conformance SPEC.xry --export-contracts contracts.json
 
 `conformance` is Phase 4 of issue #29. [`trace refine`](trace-refinement.en.md) audits traces that already exist (the passive entry point); `conformance` instead starts the implementation itself, chooses the requests, and checks every answer as it arrives. It is meant as an intensifier for risky action pairs and boundaries, not as the main way to test an implementation. The native `xiryu` binary delegates the command to `xiryu-forge/delegate.py`.
 
-**Assurance.** A pass is `CONFORMS`: every driven answer is explained by the spec. This is dynamic conformance over the runs that were driven, never a proof. The command does not check the spec's own properties: run `xiryu check` on the spec, and `xiryu refine` against the requirements. Refinement transitivity (implementation ⊑ `.xry` ⊑ requirements) then carries those results over only as far as the driven runs go. Every verdict prints one `[xiryu] Scope: ...; unmodeled: ...` line, and the JSON report has the same text in `scope` / `unmodeled`.
+**Assurance.** A pass is `CONFORMS`: every driven answer is explained by the spec. This is dynamic conformance over the runs that were driven, never a proof. By default the driver does not check the spec's own properties. For [fixed serial plans](../skills/xiryu/references/test-plans.md), `--check-properties` checks observed states. For the model itself, run `xiryu check` on the spec, and `xiryu refine` against the requirements. Refinement transitivity (implementation ⊑ `.xry` ⊑ requirements) then carries those results over only as far as the driven runs go. Every verdict prints one `[xiryu] Scope: ...; unmodeled: ...` line, and the JSON report has the same text in `scope` / `unmodeled`.
 
 ## The implementation command (`--cmd`)
 
@@ -66,12 +66,26 @@ The answers are projected through `obs.toml` exactly as in `trace refine`: the s
 | Answer | Required | Violation |
 | :--- | :--- | :--- |
 | `applied` | the spec guard holds in some belief state, and the effect (auto-frame included) plus `trans` explain the new abstract state. An abstract self-loop also needs `rank` to decrease | `GUARD_FALSE`, `EFFECT_MISMATCH`, `STUTTER_NOT_DECREASING` |
-| `rejected` | the abstract state is unchanged. A legitimate refusal (403 / 409 / business rule) is allowed even when the spec guard holds, because the implementation may strengthen a guard. It needs no `rank` decrease | `REJECTED_STATE_CHANGED` |
+| `rejected` | the abstract state is unchanged. By default a legitimate refusal (403 / 409 / business rule) is allowed even when the spec guard holds, because the implementation may strengthen a guard. It needs no `rank` decrease | `REJECTED_STATE_CHANGED` |
 | `error` | always a violation | `IMPLEMENTATION_ERROR` |
 | `parallel` | some serial order of the fired actions explains every outcome and the final state: an applied action as a spec step, a rejected one as "unchanged". Intermediate states are enumerated from the spec, and no `rank` check is made inside a firing | `NON_LINEARIZABLE` |
 | whole run | **Existential enabledness.** An action that was tried while the spec could fire it in *every* belief state (guard true and some successor satisfying effect, `trans` and `assume`) must be applied at least once in the run. Tries count both from a serial `step` and, per action, from a `parallel` firing. In a firing an action counts only if it can still fire after each other fired action, so losing a `CONFLICT` race legitimately (for example `book` after `close`) does not count. The successor search has no size cap: it is bounded only by the state-check budget, and running out of that budget ends the run with exit 2 (no verdict); it is never read as enabled or disabled. So an implementation that refuses everything (a "deadlock implementation") cannot pass on trace inclusion alone, whether its requests come serially or in parallel | `NEVER_APPLIED` |
 
-`RANK_NEGATIVE`, `ASSUME_VIOLATED` and `INIT_VIOLATED` behave as in `trace refine`. A projection gap (`MAP_NOT_TOTAL`, `UNMAPPED_FIELD`) is `INVALID_TRACE` (exit 5). The run stops at the first violation, and the report includes the request/answer log of that episode up to and including the offending answer.
+`RANK_NEGATIVE`, `ASSUME_VIOLATED` and `INIT_VIOLATED` behave as in `trace refine`. A projection gap (`MAP_NOT_TOTAL`, `UNMAPPED_FIELD`) is `INVALID_TRACE` (exit 5). The run stops at the first violation (an incomplete planned case can continue with a fresh reset), and the report includes the request/answer log of that episode up to and including the offending answer.
+
+## Testing mandatory acceptance
+
+Use [the Python and Node.js payment example](../skills/xiryu/references/distinguish.md#test-the-same-payment-workflow-in-python-and-nodejs)
+when the implementation must accept enabled requests. Each language has a serial adapter in
+`examples/conformance/payment/stdio_driver.*` that calls reset, step and snapshot. The payment
+code owns the state. The driver here owns request selection and comparison with the spec.
+
+With `--require-enabled`, a state-preserving rejection fails immediately with `ENABLED_REJECTED`
+(exit 1) if every possible pre-state admits a legal successor for the action, including the guard,
+effect, `trans` and `assume`. If only some states admit it, the usual refusal rules apply.
+The JSON settings include `require_enabled: true` only in this mode. It defaults to serial execution
+and rejects nonzero `--parallel-rate` or `--export-contracts` (exit 2).
+Use `--require-action-coverage` separately for actions the run never applies.
 
 ## How requests are chosen
 

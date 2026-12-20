@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,64 +32,6 @@ PAYMENT_OBS = EX_API / "payment_diff_obs.toml"
 
 def _cmd(*argv: str | Path) -> str:
     return " ".join(shlex.quote(str(a)) for a in argv)
-
-
-_PAYMENT_IMPL = textwrap.dedent("""\
-    import json, sys
-    MAX_RETRIES = int(sys.argv[1])
-    REJECT_ALL = len(sys.argv) > 2 and sys.argv[2] == "reject_all"
-    st = {}
-    def reset():
-        st.clear()
-        st.update({"state": "received", "risk_passed": False, "gateway_authed": False, "auth_retries": 0})
-    def step(act):
-        if REJECT_ALL and act == "retry_gateway_timeout":
-            return "rejected", "retries disabled"
-        s = st["state"]
-        if act == "submit_payment" and s == "received":
-            st["state"] = "fraud_screening"
-            return "applied", None
-        if act == "dispatch_async_checks" and s == "fraud_screening":
-            st["state"] = "gateway_retry"
-            return "applied", None
-        if act == "pass_fraud_check" and s == "gateway_retry":
-            st["risk_passed"] = True
-            return "applied", None
-        if act == "retry_gateway_timeout" and s == "gateway_retry" and st["auth_retries"] < MAX_RETRIES:
-            st["auth_retries"] += 1
-            return "applied", None
-        if act == "receive_auth_webhook" and s == "gateway_retry":
-            st["gateway_authed"] = True
-            return "applied", None
-        if act == "complete_authorization" and s == "gateway_retry" and st["risk_passed"] and st["gateway_authed"]:
-            st["state"] = "auth_webhook_ok"
-            return "applied", None
-        if act == "enqueue_settlement" and s == "auth_webhook_ok":
-            st["state"] = "settlement_queued"
-            return "applied", None
-        if act == "settle_capture" and s == "settlement_queued":
-            st["state"] = "settled"
-            return "applied", None
-        return "rejected", "guard false"
-    reset()
-    for line in sys.stdin:
-        req = json.loads(line)
-        op = req["op"]
-        if op == "handshake":
-            out = {"protocol": "xiryu-stdio/v1", "env": [], "parallel": False}
-        elif op == "reset":
-            reset()
-            out = {"state": dict(st)}
-        elif op == "step":
-            oc, det = step(req["action"])
-            out = {"outcome": oc, "state": dict(st)}
-            if det is not None:
-                out["detail"] = det
-        else:
-            sys.exit(2)
-        sys.stdout.write(json.dumps(out) + "\\n")
-        sys.stdout.flush()
-""")
 
 
 _SCRIPTED_IMPL = textwrap.dedent("""\
@@ -127,8 +70,7 @@ class DistinguishTest(unittest.TestCase):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
         self.root = Path(td.name)
-        self.payment_impl = self.root / "payment_impl.py"
-        self.payment_impl.write_text(_PAYMENT_IMPL, encoding="utf-8")
+        self.payment_impl = EX_CONF / "payment" / "payment.py"
         self.scripted = self.root / "scripted.py"
         self.scripted.write_text(_SCRIPTED_IMPL, encoding="utf-8")
 
@@ -774,6 +716,37 @@ invariant not bad
         )
 
     # ------------------------------------------------------------------ Criterion 2: 1st succeeds, 2nd rejected
+    def test_require_enabled_payment(self):
+        args = ("conformance", "--domain", "workflow", str(PAYMENT_SPEC), str(PAYMENT_OBS),
+                "--require-enabled", "--require-action-coverage", "--json",
+                "--episodes", "20", "--depth", "12", "--seed", "1")
+        targets = [(sys.executable, "-B", self.payment_impl)]
+        if node := shutil.which("node"):
+            targets.append((node, self.payment_impl.with_suffix(".mjs")))
+        for target in targets:
+            with self.subTest(target=target):
+                ok = run_xiryu(*args, "--cmd", _cmd(*target))
+                self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+                doc = json.loads(ok.stdout)
+                self.assertEqual(doc["status"], "CONFORMS")
+                self.assertTrue(doc["settings"]["require_enabled"])
+                self.assertEqual(doc["settings"]["parallel_rate"], 0)
+                self.assertEqual(doc["coverage"]["actions_never_applied"], [])
+                self.assertGreater(doc["stats"]["rejected"], 0)
+
+                bad = run_xiryu(*args, "--cmd", _cmd(*target, "1"))
+                self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+                failure = json.loads(bad.stdout)["violation"]
+                self.assertEqual(failure["reason_code"], "ENABLED_REJECTED")
+                last = failure["log"][-1]
+                self.assertEqual(last["action"], "retry_gateway_timeout")
+                self.assertEqual(last["state"]["auth_retries"], 1)
+                self.assertEqual(last["outcome"], "rejected")
+
+        conflict = run_xiryu(*args, "--parallel-rate", "1", "--cmd", _cmd(*targets[0]))
+        self.assertEqual(conflict.returncode, 2)
+        self.assertIn("serial execution", conflict.stdout + conflict.stderr)
+
     def test_first_succeeds_second_rejected_preserves_trace_refine_vs_conformance_semantics(self):
         """1st retry succeeds (`applied`), 2nd retry is `rejected` (state unchanged):
         - serial `trace refine` against 2-retry spec -> REFINEMENT_VIOLATED (REJECTION_GUARD_TRUE)
@@ -794,7 +767,7 @@ invariant not bad
         code, doc, _ = self.run_dist_json(
             "--domain", "workflow",
             "--compare", str(new_pay),
-            "--cmd", _cmd(sys.executable, self.payment_impl, "1"),
+            "--cmd", _cmd(sys.executable, "-B", self.payment_impl, "1"),
             "--trace-out", str(trace_jsonl),
             str(PAYMENT_SPEC),
             str(PAYMENT_OBS),
@@ -833,7 +806,7 @@ invariant not bad
             "conformance", "--domain", "workflow", "--json",
             "--episodes", "6", "--depth", "8", "--seed", "1",
             str(PAYMENT_SPEC), str(PAYMENT_OBS),
-            "--cmd", _cmd(sys.executable, self.payment_impl, "1"),
+            "--cmd", _cmd(sys.executable, "-B", self.payment_impl, "1"),
         )
         self.assertEqual(cf_once.returncode, 0, cf_once.stdout + cf_once.stderr)
         cf_once_doc = json.loads(cf_once.stdout)
@@ -848,7 +821,7 @@ invariant not bad
             "conformance", "--domain", "workflow", "--json",
             "--episodes", "6", "--depth", "8", "--seed", "1",
             str(PAYMENT_SPEC), str(PAYMENT_OBS),
-            "--cmd", _cmd(sys.executable, self.payment_impl, "1", "reject_all"),
+            "--cmd", _cmd(sys.executable, "-B", self.payment_impl, "1", "reject_all"),
         )
         self.assertEqual(cf_never.returncode, 1, cf_never.stdout + cf_never.stderr)
         cf_never_doc = json.loads(cf_never.stdout)
@@ -859,7 +832,7 @@ invariant not bad
         code_n, doc_n, _ = self.run_dist_json(
             "--domain", "workflow",
             "--compare", str(new_pay),
-            "--cmd", _cmd(sys.executable, self.payment_impl, "1", "reject_all"),
+            "--cmd", _cmd(sys.executable, "-B", self.payment_impl, "1", "reject_all"),
             str(PAYMENT_SPEC),
             str(PAYMENT_OBS),
         )
