@@ -1,0 +1,1 @@
+capability sequence: insert -> drop -> last -> slices
