@@ -588,3 +588,34 @@ mean the recorded observations match apart from timing, including expected
 failures. This does not establish 14 bugs, a detection rate, or that all tests
 passed. Read the inclusion decisions before citing a denominator. Never use
 opened cases as new blind evidence for a tuned model.
+
+### Structural review
+
+Use this when actions may be missing or an abstraction merges materially different states.
+Add `--structure` to `test source` for the native strict audit plus static review. Python includes
+indexing methods and suggests input boundaries. This alone does not execute the target.
+With a trusted, resettable, disposable Python project, explicitly opt into runtime tracing:
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+p=research/observation/outbox
+w=$(mktemp -d)
+"$x" test source --structure --domain protocol --source "$p/service.py" \
+  --driver "$p/service.py" --probe-python python3 \
+  "$p/initial.dsl" "$p/initial.toml" >"$w/report.json"
+jq '.probe.plan' "$w/report.json" >"$w/plan.json"
+"$x" conformance --domain protocol "$p/initial.dsl" "$p/initial.toml" \
+  --plan "$w/plan.json" --cmd "python3 -B $p/service.py" --check-properties
+```
+
+Expect source exit 3 (review), strict structure FAIL, submit observed and replay CONFORMS / 0.
+Exit 0 from source means no hints, 2 means an error. The example has no repeatable pairs.
+Check `operations[].dispatch`, `boundary_sites`, `observed_inputs` and `probe.calls` for gaps.
+Tracing records same-thread Python calls in the specified file during step, including indirect calls.
+The driver runs with normal permissions twice (30 seconds each). At stdin EOF it must expose reset,
+step and a JSON snapshot function named snapshot. Use one initial state, deterministic inputs only,
+up to 16 actions and 1024 state assignments. For each stuttering or commuting law, compare raw
+snapshots from one jointly enabled prefix. Optionally include a finite, side-effect-free, JSON-compatible
+global sequence with `--watch-sequence NAME`. Inspect `probe.differences`, rejected cases and
+no_path separately. A difference need not matter to the contract. A missing call may reflect limited
+sampling. See the [Japanese guide](../../../docs/structure-source.ja.md) for a historical replay.

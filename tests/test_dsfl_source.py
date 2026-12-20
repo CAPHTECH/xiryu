@@ -100,3 +100,101 @@ def snapshot():
         self.assertIn("unknown Python", self.scan("--operation", "typo", rc=2))
         self.source.write_text("def broken(")
         self.scan(rc=2)
+
+    def test_structure_static_keeps_driver_inert(self):
+        self.source.write_text("""raise RuntimeError("no import")
+class Buffer:
+    def __setitem__(self, index, value):
+        if isinstance(index, slice):
+            return value[0]
+    def submit(self): pass
+""")
+        self.assertEqual([op["symbol"] for op in self.scan(rc=0)], ["Buffer.submit"])
+        op, submit = self.scan("--structure", "--driver", self.source)
+        self.assertEqual(op["missing_action"]["name"], "__setitem__")
+        self.assertIn("start > stop", op["review_inputs"])
+        self.assertEqual([(s["parameter"], s["kind"]) for s in op["boundary_sites"]],
+                         [("index", "slice"), ("value", "endpoint")])
+        self.assertNotIn("dispatch", submit)
+        self.scan("--probe-python", sys.executable, rc=2)
+        self.scan("--structure", "--watch-sequence", "data", rc=2)
+        self.scan("--structure", "--probe-python", sys.executable, rc=2)
+
+    def probe(self, text, *args, code=3):
+        self.source.write_text(text)
+        fixture = REPO/"research/oss-blind/sorted"
+        p = subprocess.run([native_xiryu(), "test", "source", "--domain", "protocol",
+                            "--structure", "--source", self.source, "--driver", self.source,
+                            "--probe-python", sys.executable, *args,
+                            fixture/"model.dsl", fixture/"obs.toml"],
+                           text=True, capture_output=True, timeout=30)
+        self.assertEqual(p.returncode, code, p.stderr)
+        if code == 2:
+            self.assertFalse(p.stdout)
+            return p.stderr
+        return json.loads(p.stdout)
+
+    BUFFER = """class Buffer(list):
+    def extend(self, values): super().extend(values)
+    def update(self, values): super().extend(values)
+    def __setitem__(self, key, value): super().__setitem__(key, value)
+
+data = Buffer()
+def reset(): data.clear()
+def step(action):
+    if action == "fill": data[:] = [1, 2, 3]
+    elif action == "extend": data.update([7])
+    elif action == "clear": data.clear()
+    elif action == "trim": data[1:0] = []
+    elif action == "drop_first": data.pop(0)
+    else: data.pop(len(data)//2)
+    return "applied", None
+
+def snapshot():
+    return dict(populated=bool(data), inconsistent=False)
+"""
+
+    def test_structure_dispatch_laws_and_replay(self):
+        text = self.BUFFER + f"""
+import sys
+sys.path.insert(0, {str(REPO/"examples/conformance/payment")!r})
+from stdio_driver import serve
+serve(reset, step, snapshot)
+"""
+        doc = self.probe(text, "--watch-sequence", "data")
+        self.assertEqual(doc["structure"]["result"], "FAIL")
+        self.assertEqual(doc["operations"][0]["dispatch"], "not_observed")
+        probe = doc["probe"]
+        self.assertEqual(probe["calls"]["extend"], ["Buffer.update"])
+        self.assertEqual(probe["compared"], 12)
+        self.assertFalse(probe["rejected"])
+        gaps = {tuple(row["actions"]): row for row in probe["differences"]}
+        self.assertIn(("drop_middle", "extend"), gaps)
+        self.assertNotIn(("fill", "fill"), gaps)
+        left, right = gaps["extend", "extend"]["cases"]
+        self.assertEqual([probe["traces"][i][-1]["state"]["length"] for i in [left, right]], [4, 5])
+        self.assertEqual(probe["traces"][left][-1]["calls"]["Buffer.update"], ["nonempty"])
+        path = self.source.with_suffix(".json")
+        path.write_text(json.dumps(probe["plan"]))
+        import shlex
+        p = REPO/"research/oss-blind/sorted"
+        replay = subprocess.run([native_xiryu(), "conformance", "--domain", "protocol",
+                                 p/"model.dsl", p/"obs.toml", "--plan", path, "--check-properties",
+                                 "--cmd", shlex.join([sys.executable, "-B", str(self.source)])],
+                                capture_output=True, timeout=30)
+        self.assertEqual(replay.returncode, 0, replay.stderr)
+        self.assertIn(b"CONFORMS", replay.stdout)
+
+    def test_structure_alias_rejection_and_limits(self):
+        doc = self.probe(self.BUFFER.replace("data.update([7])", 'return "rejected", None'),
+                         "--operation", "Buffer.__setitem__=trim")
+        self.assertEqual(doc["operations"][0]["dispatch"], "observed")
+        self.assertIn("start > stop", doc["operations"][0]["observed_inputs"])
+        probe = doc["probe"]
+        self.assertTrue(probe["rejected"])
+        self.assertLess(probe["compared"], 12)
+        self.assertFalse(probe["differences"])
+        self.assertTrue(any("start > stop" in e.get("calls", {}).get("Buffer.__setitem__", [])
+                            for trace in probe["traces"] for e in trace))
+        self.assertIn("driver probe failed", self.probe(self.BUFFER, "--watch-sequence", "absent", code=2))
+        self.assertIn("differ", self.probe(self.BUFFER.replace("bool(data)", "__import__('os').getpid()"), code=2))
