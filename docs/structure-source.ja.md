@@ -85,3 +85,73 @@ extend は not_observed で、実際には update を呼んでいました。
 各障害に対応する1ケースを取り出して再生し、親で ENABLED_REJECTED（終了1）、
 修正版で CONFORMS（終了0）を確認するとスクリプトは終了0です。
 この検査は既知事例の再検証です。盲検での追加検出は0件のままです。
+
+## 改善案の再検証
+
+AI や担当者が業務上の意味を考え、xiryu が案を検査します。まず下のコマンドから
+`--candidate "$p/count"` を外して実行します。標準出力と同じ `review.md` を読み、
+必要な箇所だけ詳しく調べます。次に別のディレクトリに案を書き、出力先を新しくして再実行します。
+xiryu は外部 AI に送信せず、元の要求ファイルも書き換えません。
+指定した Python ドライバーを繰り返し実行するので、信頼できる使い捨ての環境を使用してください。
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+p=research/structure-review
+w=$(mktemp -d)
+"$x" test source --structure --domain protocol --source "$p/app/buffer.py" \
+  --driver "$p/app/buffer.py" --probe-python python3 --watch-sequence data \
+  --req "$p/required.txt" --project "$p/app" --function put \
+  --candidate "$p/count" --propose "$w/report" "$p/model.dsl" "$p/obs.toml"
+```
+
+このバッファは同じ値を最大3個保持し、満杯でも追加を受け付けて内容を維持します。
+元のモデルは空かどうかだけを観測します。機械案は追加ごとに奇偶を反転しますが、
+要求 `fill` の4回目で実装と合いません。ここで「なぜ4回目から変わらないか」を調べ、
+件数と容量を表現したのが [count](../research/structure-review/count) です。
+
+| 検査 | 元のモデル | 件数を表す別案 |
+|---|---|---|
+| モデル検査 | VERIFIED | VERIFIED |
+| 通常実装への適合 | CONFORMS | CONFORMS |
+| 厳密な構造監査 | FAIL | FAIL |
+| 容量境界を変えた実装の検出 | 0/2 | 2/2 |
+
+両方とも終了3です。候補がゼロでもレビューを求めます。入力や元の再生のエラーは終了2です。
+構造監査が求める性質と、個々の操作列での適合は別の判定です。検出が増えても
+各操作の順序や繰り返しに関する指摘を確認してください。
+
+### 調査の進め方
+
+1. `source.json` の operations と probe から API、観測値の差、再現手順を調べます。
+   `report.json` の candidates と drafts に根拠と案があります。機械生成は単純な protocol
+   （初期条件1つ、真偽変数、1行ごとの操作、平坦な観測マップ）が対象です。
+   最初の8件までの差から、奇偶や長さの境界、内容の一致を観測する変数と効果、
+   操作列の capability を提案します。奇偶以外の案は特定の経路だけを区別するため、
+   他の経路に一般化できるか確認が必要です。API の操作・受理要求の草案は未検証です。
+   事前条件、効果、具体的な入力とドライバーの接続を別途決めます。
+2. 別案には `model.dsl` と `obs.toml` を置きます。任意の `required.txt` は元の
+   `--req` に追記されます。`$.review_length` は指定した列の長さです。
+   別案に同梱したスクリプトは使いません。元の不変条件や観測が失われていないか人が確認します。
+3. `candidate-*` と `alternative` の `check.json`、`structure.json`、失敗時の
+   `*.failure.json` を参照します。モデル検査や再生に失敗した案は unconfirmed です。
+   別案を修正して再試行します。review は採用の判定ではありません。
+4. 別案または変異比較には `--req` が必要です。変異比較を省くときは `--project` と
+   `--function` を両方外します。比較時はプロジェクト内にソースとドライバーを置き、
+   出力先を外に置きます。対象関数の編集は最大8件です。各モデルの固定ケースに元の構造検査の
+   操作列と PBT の共通サンプル（seed 7、8回、深さ12）を加えます。比較可能な編集に限り、
+   検出の増減と生存を調べ、除外や打ち切りも確認します。追加要求を含む案全体の比較です。
+   通常のユニットテストに対する増分や、未知の障害への有効性は測っていません。
+
+### SortedList の開封後の実験
+
+上記の OSS 評価と同じ準備で、未作成の出力先を指定します。
+
+```sh
+python3 -B research/oss-blind/after/proposals.py "$w/sorted" "$w/proposals"
+```
+
+8組の差から再生できた案は5件、未接続の API 草案は11件です。作業用コピーで
+`pop` 内の `self._delete(pos, idx)` を省略し、元の24ケースを各条件で2回ずつ再生します。
+変更前と復元後は両モデルで CONFORMS、変更中は元のモデルで CONFORMS、
+奇偶の案で EFFECT_MISMATCH（終了1）です。期待どおりならスクリプトは終了0です。
+人工的な変更で観測の感度を確認した結果であり、盲検での検出数には含めません。
