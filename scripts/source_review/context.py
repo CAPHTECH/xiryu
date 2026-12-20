@@ -70,6 +70,8 @@ def excerpt(folder, focus):
         return matches
     if focus in ("sources", "driver_check"):
         return report["alternative"][focus]
+    if focus == "unit-gaps":
+        return report["unit_gaps"]
     if focus == "unit":
         return report["mutations"]["unit_comparison"]
     if focus in ("history", "alternative", "drafts"):
@@ -85,7 +87,7 @@ def read(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--read-review", required=True, type=Path)
     parser.add_argument("--focus", default="summary",
-                        help="summary, decision, gaps, gap/ID, history, retention, alternative, sources, driver_check, unit, drafts, candidate/NAME, "
+                        help="summary, decision, gaps, gap/ID, history, retention, alternative, sources, driver_check, unit, unit-gaps, drafts, candidate/NAME, "
                              "mutation/ID, operation/SYMBOL, trace/INDEX, priorities, survivor/ID, links/ID, "
                              "code/ID, conditions/ID, evidence/ID, api/SYMBOL, action/NAME, requirement/NAME")
     parser.add_argument("--chars", type=int, default=1200)

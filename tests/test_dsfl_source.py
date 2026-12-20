@@ -411,6 +411,94 @@ serve(reset, step, snapshot)
         self.assertEqual(proc.stdout, (out/"review.md").read_text(encoding="utf-8"))
         return json.loads((out/"report.json").read_bytes())
 
+    def unit_gaps(self, name, app=None, proposal=None, candidate=True):
+        f = REPO/"research/unit-gaps"
+        app = app or f/"app"
+        out = self.source.parent/name
+        cmd = [native_xiryu(), "test", "source", "--structure", "--domain", "protocol",
+               "--probe-python", sys.executable, "--source", app/"service.py", "--driver", app/"base.py",
+               "--req", f/"required.txt", "--project", app, "--unit", "unit.py", "--unit-gaps",
+               "--propose", out, f/"model.dsl", f/"obs.toml"]
+        if candidate:
+            cmd.extend(["--candidate", proposal or f/"proposal", "--candidate-driver", app/"expanded.py"])
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        return json.loads((out/"report.json").read_bytes())
+
+    def test_sampled_unit_calls_and_effects(self):
+        first = self.unit_gaps("first", candidate=False)
+        report = self.unit_gaps("expanded")
+        self.assertNotIn("mutations", report)
+        self.assertEqual(report["unit_gaps"]["unit"], first["unit_gaps"]["unit"])
+        self.assertEqual(report["unit_gaps"]["unit"]["calls"][0]["inputs"]["limit"], ["positive"])
+        for key, doc in (("first", first), ("expanded", report)):
+            sample = json.loads(subprocess.check_output([native_xiryu(), "test", "source", "--read-review",
+                self.source.parent/key, "--focus", "unit-gaps", "--chars", "6000"]))
+            gaps = {g["value"]: g["examples"] for g in sample["gaps"] if g["kind"] == "argument/limit"}
+            self.assertEqual(set(gaps), {"negative", "zero"})
+            self.assertEqual("alternative" in gaps["negative"], key == "expanded")
+            self.assertIn("projection", {g["kind"] for g in doc["diagnosis"]["gaps"]})
+        self.assertEqual(report["alternative"]["replay"], "CONFORMS")
+        obs = report["alternative"]["driver_check"]["observations"]
+        self.assertEqual(obs[0]["exception"], "ValueError")
+        self.assertEqual(obs[0]["changed"], dict(rejection=True, consumption=False))
+        self.assertEqual(obs[1]["changed"], {"return": True, "consumption": False, "state": False})
+        self.assertIn("confirm_observation_contract", report["diagnosis"]["decision"]["reasons"])
+
+    def test_observation_mismatch(self):
+        import shutil
+        proposal = self.source.parent/"proposal"
+        shutil.copytree(REPO/"research/unit-gaps/proposal", proposal)
+        sources = proposal/"sources.toml"
+        original = sources.read_text()
+        for key, old, new, reason in [
+            ("exception", "ValueError", "TypeError", "API exception"),
+            ("absent", '"consumed"', '"missing"', "missing observation"),
+            ("duplicate", '"consumed"', '"rejected"', "distinct snapshot"),
+            ("rejection", 'rejection = "rejected"', 'rejection = "failed"', "expected rejection"),
+        ]:
+            sources.write_text(original.replace(old, new))
+            result = self.unit_gaps(key, proposal=proposal)
+            self.assertEqual(result["alternative"]["status"], "unconfirmed")
+            self.assertIn(reason, result["alternative"]["reason"])
+            self.assertEqual(result["diagnosis"]["decision"]["status"], "hold")
+
+    def test_unit_unknown_and_unexpected_exception(self):
+        import shutil
+        app = self.source.parent/"app"
+        shutil.copytree(REPO/"research/unit-gaps/app", app)
+        (app/"unit.py").write_text('print(\'{"status":"pass"}\')')
+        result = self.unit_gaps("unmeasured", app=app, candidate=False)
+        self.assertEqual(result["unit_gaps"]["status"], "unknown")
+        self.assertIn("unmeasured_unit_calls", result["diagnosis"]["decision"]["reasons"])
+        target = app/"service.py"
+        target.write_text(target.read_text().replace("raise ValueError", "raise TypeError"))
+        result = self.unit_gaps("wrong", app=app)
+        self.assertEqual(result["alternative"]["status"], "unconfirmed")
+        self.assertNotIn("replay", result["alternative"])
+
+    def test_observable_input_consumption_blocks_candidate(self):
+        import shutil
+        app = self.source.parent/"app"
+        shutil.copytree(REPO/"research/unit-gaps/app", app)
+        service = app/"service.py"
+        service.write_text(service.read_text().replace('raise ValueError', 'next(stream)\n        raise ValueError'))
+        report = self.unit_gaps("consumed", app=app)
+        alt = report["alternative"]
+        self.assertTrue(alt["driver_check"]["observations"][0]["changed"]["consumption"])
+        self.assertEqual(alt["status"], "unconfirmed")
+        self.assertIn("EFFECT_MISMATCH", alt["reason"])
+        self.assertEqual(report["diagnosis"]["decision"]["status"], "hold")
+
+    def test_unit_sample_does_not_change_scores(self):
+        app = REPO/"research/driver-review/app"
+        flags = ("--project", app, "--unit", "unit.py", "--function", "extend", "--verify-target")
+        plain = self.driver_review("plain", *flags)
+        sampled = self.driver_review("sampled", *flags, "--unit-gaps")
+        self.assertEqual(sampled["unit_gaps"]["status"], "sampled")
+        for k in ("comparable", "excluded", "detected", "scores", "unit_comparison"):
+            self.assertEqual(sampled["mutations"][k], plain["mutations"][k])
+
     def test_verified_budgeted_review(self):
         app = REPO/"research/driver-review/app"
         opts = ("--project", app, "--function", "extend", "--unit", "unit.py",

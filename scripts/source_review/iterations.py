@@ -9,6 +9,8 @@ def identity(args):
                  function=args.function, watch=args.watch_sequence, python=args.probe_python,
                  plan=sha((args.propose/"combined.json").read_bytes()))
 
+    if getattr(args, "unit_gaps", False):
+        basis["unit_gaps"] = True
     if getattr(args, "verify_target", False):
         basis["verify_target"] = True
     if getattr(args, "max_rounds", None):

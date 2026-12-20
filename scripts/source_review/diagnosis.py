@@ -11,6 +11,15 @@ def integrate(args, result, source):
         gaps.append(dict(id="D"+sha(key)[:16], kind=kind, target=target, fact=fact, focus=focus,
                          hypotheses=[dict(cause=k, experiment=v) for k, v in tests.items()]))
 
+    sample = result.get("unit_gaps", {})
+    if sample and result["baseline"]["mapped_fields"] <= 1:
+        add("projection", "baseline", "at_most_one_mapped_field", "unit-gaps", {
+            "observation": "Check if a single field masks a wrong return, rejection or input side effect.",
+            "contract": "Expose only independently justified behavior and replay the same inputs."})
+    for item in sample.get("gaps", []):
+        add("unit_gap", [item["api"], item["kind"], item["value"]], item["examples"], "unit-gaps", {
+            "input": "Check legality in the public contract. Propose a reset path and argument.",
+            "oracle": "Check the unit assertions and observe rejection, state and input consumption separately."})
     mutations = result.get("mutations", {})
     arm = "alternative" if "alternative" in mutations.get("detected", {}) else "baseline"
     if "priorities" not in result:
@@ -53,6 +62,8 @@ def integrate(args, result, source):
     alt = result.get("alternative", {})
     history = result.get("history", [])
     reasons = []
+    if sample.get("status") == "unknown":
+        reasons.append("unmeasured_unit_calls")
     if result.get("retention", {}).get("status") == "hold":
         reasons.append("restore_protected_evidence")
     if mutations.get("truncated"):
@@ -74,6 +85,11 @@ def integrate(args, result, source):
                 reasons.append("unsupported_requirement")
             if added or alt["sources"]["bindings"]:
                 reasons.append("confirm_sources")
+        if alt.get("sources", {}).get("observations"):
+            reasons.append("confirm_observation_contract")
+            add("observation_contract", "alternative", alt.get("driver_check", {}).get("status"), "driver_check", {
+                "contract": "Confirm observable effects and exception classes against an independent source.",
+                "overconstraint": "Try another permitted implementation. Avoid matching incidental error wording."})
     progress = None
     if history:
         row = history[-1]
@@ -81,6 +97,10 @@ def integrate(args, result, source):
                      detected=row.get("detected"), comparable=row.get("comparable"),
                      preservation=row["preservation"], status=row["status"], reasons=reasons[:],
                      replay=alt.get("replay"), structure=row.get("structure"))
+        if sample:
+            facts["unit_sample"] = sample
+        if "observations" in alt.get("driver_check", {}):
+            facts["observations"] = alt["driver_check"]["observations"]
         row["evidence_digest"] = sha(json.dumps(facts, sort_keys=True).encode())
         row["gap_ids"] = sorted(g["id"] for g in gaps)
         if len(history) > 1:

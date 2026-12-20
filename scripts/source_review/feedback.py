@@ -127,7 +127,8 @@ def compare(args, arms):
     return result
 
 
-def evaluate(args, result, probe, requirements):
+def evaluate(args, result, report, requirements):
+    probe = report["probe"]["plan"]
     out = args.propose
     base = mutation.options(args, out=out, cmd=result["baseline"]["command"],
                             seed=7, depth=12, episodes=8, timeout=30)
@@ -142,12 +143,14 @@ def evaluate(args, result, probe, requirements):
             arms["alternative"] = alternative(args, requirements, probe, sample, row)
         except (OSError, ValueError, plans.runner.XiryuError) as exc:
             row["reason"] = str(exc)[:500]
-    if args.project:
+    if args.function:
         result["mutations"] = compare(args, arms)
     if args.explain_survivors:
         from . import survivors
         result["priorities"] = survivors.priorities(result["mutations"])
-
+    if args.unit_gaps:
+        from . import unit_gaps
+        result["unit_gaps"] = unit_gaps.inspect(args, report, arms)
 
 
 def summary(args, result, report):
@@ -158,6 +161,9 @@ def summary(args, result, report):
              f"Structure {result['baseline']['structure']} · {len(probe['differences'])}/{probe['compared']} differing comparisons · "
              f"{len(probe['no_path'])} without paths · {len(probe['rejected'])} rejected cases",
              f"Mechanical proposals {len(ready)}/{len(rows)} replayed · {len(result['drafts'])} API drafts need review"]
+    if "unit_gaps" in result:
+        sample = result["unit_gaps"]
+        lines.append(f"Unit calls · {sample['status']} · --focus unit-gaps · assertions unchecked")
     decision = result["diagnosis"]["decision"]
     lines.append(f"Decision {decision['status']} · {', '.join(decision['reasons'])} · --focus decision or gaps")
     if "priorities" in result:
@@ -231,8 +237,10 @@ def summary(args, result, report):
 
 def review(args, report, model, text, obs):
     result, requirements = proposals(args, report, model, text, obs)
+    if args.unit_gaps:
+        result["baseline"]["mapped_fields"] = len(tomllib.loads(obs.lstrip("\ufeff")).get("map", {}))
     if args.candidate or args.project:
-        evaluate(args, result, report["probe"]["plan"], requirements)
+        evaluate(args, result, report, requirements)
     if args.explain_survivors:
         symbol = next((op["symbol"] for op in report["operations"]
                        if op["symbol"].split(".")[-1] == args.function), args.function)
@@ -241,7 +249,8 @@ def review(args, report, model, text, obs):
     from .diagnosis import integrate
     reference = iterations.record(args, result) if args.candidate else None
     integrate(args, result, report)
-    if args.max_rounds and result["diagnosis"]["decision"]["status"] == "hold":
+    if (reference is not None and result["diagnosis"]["decision"]["status"] == "hold"
+            and (args.max_rounds or args.unit_gaps or result["alternative"].get("sources", {}).get("observations"))):
         result["retention"]["reference"] = reference
     write(args.propose/"report.json", result)
     (args.propose/"review.md").write_text(summary(args, result, report), encoding="utf-8")

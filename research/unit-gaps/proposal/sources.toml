@@ -1,0 +1,22 @@
+[bindings]
+negative = "take"
+zero = "take"
+
+[inputs.negative]
+limit = "negative"
+[inputs.zero]
+limit = "zero"
+
+[observations.negative]
+exception = "ValueError"
+rejection = "rejected"
+consumption = "consumed"
+
+[observations.zero]
+return = "empty"
+consumption = "consumed"
+state = "failed"
+
+[requirements.limits]
+kind = "implementation"
+reference = "service.py docstring"

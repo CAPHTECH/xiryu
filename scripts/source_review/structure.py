@@ -137,9 +137,10 @@ def paths_for(model, audit):
     return list(paths), laws, [pair for pair in targets if pair not in laws]
 
 
-def collect(args, symbols, paths, paired=False, sites=None):
+def collect(args, symbols, paths, paired=False, sites=None, extended=False, exceptions=False):
     req = dict(driver=str(args.driver.resolve()), source=str(args.source.resolve()),
-               symbols=symbols, sites=sites or {}, paths=paths, watch=args.watch_sequence, paired=paired)
+               symbols=symbols, extended=extended, exceptions=exceptions, sites=sites or {},
+               paths=paths, watch=args.watch_sequence, paired=paired)
 
     def replay():
         try:

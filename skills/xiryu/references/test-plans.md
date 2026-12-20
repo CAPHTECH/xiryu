@@ -969,3 +969,28 @@ Given a successful serial report and an independent pool of fresh strict probes,
 To try removing a case use `test plan reduce --domain DOMAIN --exploratory ID --cmd ORIGINAL --variant NAME COMMAND --out NEW PLAN SPEC OBS`. Repeat `--exploratory` as needed. Only unlabeled strict probes qualify. The trial budget counts case deletions. Replays check properties and repeat the original and variants twice, comparing the first failure per variant including case and step. Exit 0 writes a review proposal, 3 keeps the original, 2 indicates invalid inputs or failed controls. Recheck with `compare`, which continues to hold deletions. Additional failures after the first, new defects and other schedules remain unchecked.
 
 Run `python3 -B research/execution-conditions/run.py` for controlled time, restart, delivery and concurrent counter examples. Exit 0 means the experiment ran. Read individual outcomes including deliberate violations. Run `python3 -B research/independent/summary.py` to check saved historical comparisons. These opened examples are for regression only.
+
+### Unit call gaps
+
+Use a disposable Python project when you need to identify inputs that the unit reporter did not exercise in a sample. Only run trusted code. Copying files does not isolate external effects. Start with the original and ask the user's AI to justify a candidate from the public contract. Add the candidate options below only when it is ready.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+f=research/unit-gaps
+a=$f/app
+w=$(mktemp -d)
+"$x" test source --structure --domain protocol --probe-python python3 \
+  --source "$a/service.py" --driver "$a/base.py" --req "$f/required.txt" \
+  --project "$a" --unit unit.py --unit-gaps --propose "$w/review" \
+  --candidate "$f/proposal" --candidate-driver "$a/expanded.py" "$f/model.dsl" "$f/obs.toml"
+"$x" test source --read-review "$w/review" --focus unit-gaps --chars 4000
+"$x" test source --read-review "$w/review" --focus driver_check
+"$x" test source --read-review "$w/review" --focus decision
+```
+
+Expect exit 3 for the review and 0 for each lookup. The reporter exercises positive limits. The candidate exercises negative and zero limits and conforms on this sample. Its strict structure check reports FAIL because the operations overwrite the last outcome and do not commute. The decision holds for human confirmation. Without `--function` no mutation scores are produced. With it, sampling runs separately from scoring. Use the same sampling options across rounds.
+
+- The reporter must print `{"status":"pass"}` and exit 0 on the original. Two plain and two profiled runs use fresh copies. The profiled calls must agree. Missing in-process calls or an unsuccessful sample yield `unknown`. Inspect the reason before continuing.
+- `unit-gaps` shows sampled argument classes, threshold positions, and adjacent calls. The reporter counts pairs from the same caller frame. Plans count pairs within a case, excluding reset and snapshot. Examples identify the first observed case and step per arm. Empty examples are hypotheses. Check reachability, legality and existing assertions separately. Child processes, other threads, generators, aliases, hidden state and unmeasured types can distort or escape sampling.
+- For newly bound actions, optional `[observations.ACTION]` in [sources.toml](../../../research/unit-gaps/proposal/sources.toml) associates return, rejection, consumption, mutation of arguments and state with distinct top-level snapshot keys mapped directly in obs.toml. Use one bound API call at that step. Check `driver_check.observations` for changes relative to the previous snapshot. The adapter supplies the meaning of each field. A constant or incorrectly measured field can conceal a defect.
+- An optional `exception` names the expected exception by class name. The trace must see it propagate from the bound API into step, and the mapped rejection flag must be true. Catch only the expected class for that action. Represent this modeled operation as applied, with rejection in the state. Leave unexpected exceptions as execution failures. Keep incidental error wording and internal implementation details out of the contract. Review new observations and single-field warnings even if replay succeeds.
