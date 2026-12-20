@@ -6,6 +6,8 @@
 
 ---
 
+Run individual DSFL cases in pytest, Vitest, Jest, cargo test, Swift Testing, JUnit 5 or Go with the [test runner SDKs](sdk/README.md). Each package uses the shared checkout CLI and has its own dependencies.
+
 ## 60-second quickstart with your AI agent (no CLI commands to memorize)
 
 1. **Install once (skill + prebuilt native binary + bundled CaDiCaL; Linux / Apple Silicon macOS):**

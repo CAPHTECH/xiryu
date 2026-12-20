@@ -1,0 +1,12 @@
+[package]
+name = "xiryu-payment-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+xiryu-testing = { path = "xiryu-testing" }
+serde_json = "1"
+
+[build-dependencies]
+serde_json = "1"

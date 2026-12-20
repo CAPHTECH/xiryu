@@ -1,0 +1,9 @@
+{
+  "domain": "workflow",
+  "spec": "../../examples/api/payment_v2_design.dsl",
+  "obs": "../../examples/api/payment_diff_obs.toml",
+  "plan": "../../examples/conformance/payment/plan.json",
+  "display": ["auth_retries"],
+  "whole_plan": true,
+  "check_properties": true
+}

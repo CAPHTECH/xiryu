@@ -49,6 +49,7 @@ SMOKE_TESTS = (
     "test_judgment",
     "test_distinguish",
     "test_dsfl_plan",
+    "test_sdk_contract",
     "test_cli_coverage",
     "test_import_closure",
     "test_agent_output",

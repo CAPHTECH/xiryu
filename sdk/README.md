@@ -1,0 +1,117 @@
+# Test runner SDKs
+
+Run the same [payment plan](../examples/conformance/payment/plan.json) from six
+languages. The runner discovers two cases. The first selected test starts a single
+`xiryu conformance` process for the plan. The CLI resets the service before each
+case, drives the operations and checks the observed state. SDKs only connect the
+application and report the result.
+
+## Quick start
+
+Use a built checkout with Python 3.11+, Rust and CaDiCaL on PATH. Start in the
+repository root. Install only the runner you want. The examples use POSIX shells.
+
+```sh
+(cd xiryu-kernel && cargo build --release)
+(cd xiryu-forge-rs && cargo build --release)
+python3 -m venv sdk/python/.venv
+sdk/python/.venv/bin/python -m pip install 'pytest>=8'
+(cd sdk/python && .venv/bin/python -m pytest -v)
+```
+
+Expect two passes and exit 0. Try the same service with just one retry allowed.
+
+```sh
+(cd sdk/python && PAYMENT_LIMIT=1 .venv/bin/python -m pytest -v -rs)
+```
+
+Expect exit 1. The CLI reports a rejection on step 4 and stops before the next case.
+
+```text
+second_retry CONFORMANCE_VIOLATED ENABLED_REJECTED step=4 retry_gateway_timeout auth_retries=1
+reject_third_retry NOT_RUN
+```
+
+## Packages
+
+The SDK sources, test registration and executable targets live in this checkout.
+There is no registry installation or publication step. These packages are outside
+the two Rust workspaces. Run the following commands from the repository root.
+
+| Runner | Setup and run | Connect your service |
+|---|---|---|
+| pytest | See quick start. A local dependency on `sdk/python` also provides `xiryu_testing`. | [Register a plan](python/test_payment.py) and [serve three callbacks](python/payment_driver.py). Use `-n0` with xdist. |
+| Vitest and Jest | `(cd sdk/typescript && npm ci && npm test)` | [Async driver](typescript/driver.mjs), [suite](typescript/payment.cjs), [Vitest](typescript/payment.vitest.test.mjs), [Jest](typescript/payment.jest.test.cjs). Run `npm run build` before using the suite separately. Keep each suite in one file. |
+| cargo test | `(cd sdk/rust && cargo test --locked)` | [Library](rust/xiryu-testing/src/lib.rs), [binary](rust/src/bin/payment.rs) and [integration test](rust/tests/payment.rs). The example's [build script](rust/build.rs) generates one native test per ID at compile time. The index prevents collisions after escaping. Keep the suite in one test binary. |
+| Swift Testing | `(cd sdk/swift && swift test)` | [Actor and driver](swift/Sources/PaymentDriver/Payment.swift) and [parameterized test](swift/Tests/PaymentTests/PaymentTests.swift). Use a local Swift package dependency. Run on a host with Foundation.Process, using SwiftPM debug builds. For Xcode, build the driver on the host and supply its executable path to Plan. |
+| Kotlin / JUnit 5 | `(cd sdk/kotlin && gradle test)` | [JVM driver](kotlin/src/test/kotlin/PaymentDriver.kt) and [dynamic tests](kotlin/src/test/kotlin/PaymentTest.kt). Run with JDK 21 and Gradle 8.14.3. The Gradle test task supplies the classpath and always reruns because the CLI and plan live outside the build. |
+| Go | `(cd sdk/go && go test -count=1 -v ./...)` | [Service](go/cmd/payment/main.go) and [subtests](go/payment_test.go). Keep one parent test. Disable Go's test result cache for external test inputs. |
+
+The example drivers cover the named payment cases. Implement all operations in your
+own plan. At reset return the initial state. On a step, finish the operation before
+sampling its state. Return a business refusal only for a real rejection. Unexpected
+errors must fail execution. Reserve stdout for the protocol, and write logs to stderr.
+The example adapters drive input actions only. See the [protocol guide](../docs/conformance-driver.en.md)
+for controlled environment actions or parallel drivers.
+
+## Execution contract
+
+- Use an isolated test service. A runner filter selects **reported tests**. As soon
+  as a case runs, **the whole plan can perform writes**, including filtered-out
+  cases. Set `whole_plan: true` explicitly to accept this. Run without filters to
+  obtain the full suite verdict. For a different execution scope, supply a separate
+  plan. Splitting a plan can change NEVER_APPLIED and coverage.
+- [payment.json](contracts/payment.json) points to the spec, observation map and plan.
+  Paths are relative to the configuration file. Set `XIRYU_SUITE` to an absolute
+  path for another suite. Configure the driver as an argv list in the test, separate
+  from plan data. Use absolute paths outside the sample layout.
+- [bridge.py](bridge.py) requires only Python's standard library. `list` reads the
+  configuration and IDs without starting the target. `run` invokes the checkout's
+  release CLI. Set `XIRYU_BIN` to override the executable and `XIRYU_PYTHON` to
+  select the interpreter for non-Python runners. The optional integer `timeout`
+  bounds the entire CLI run in seconds (default 30). Set runner timeouts higher.
+- The bridge maps `xiryu-conformance/v1` to case results by ID. It validates report
+  version, order, case count and CLI exit. It displays only explicitly selected
+  observed fields in `display`. Choose non-sensitive fields. To reproduce a
+  failure use the [CLI replay instructions](../skills/xiryu/references/test-plans.md#generate-replay-and-reduce)
+  with the same driver, setup and inputs.
+- `check_properties` enables checks at reset and after steps. Setting
+  `require_action_coverage` adds a separate `xiryu:action-coverage` assertion so
+  missing coverage does not change passing business cases into failures.
+  CLI exits 1, 2, 3 and 5 all prevent a successful unfiltered run. A runner's
+  numeric failure code may differ. The CLI's report is authoritative for counts.
+- NOT_RUN means no observation. pytest, Go and JUnit mark it skipped. The examples
+  for other runners raise a diagnostic containing NOT_RUN so it cannot count as a
+  pass. Do not count those diagnostics as additional implementation violations.
+  A suite-level infrastructure error may appear in multiple runner results.
+- A fresh test process starts a fresh run. Keep the same plan in one process.
+  Cross-process sharding, automatic retries, in-device execution, concurrent
+  conformance and standalone binary-only installations are outside this contract.
+
+## Check compatibility
+
+The normal repository suite includes [stdlib contract checks](../tests/test_sdk_contract.py).
+For the language matrix, install the selected toolchain and build the SDK as above.
+Run the verifier with one name at a time. Use the Python environment containing pytest for pytest.
+
+```sh
+sdk/python/.venv/bin/python sdk/verify.py pytest
+python3 sdk/verify.py vitest
+python3 sdk/verify.py jest
+python3 sdk/verify.py rust
+python3 sdk/verify.py swift
+python3 sdk/verify.py kotlin
+python3 sdk/verify.py go
+```
+
+The [nine scenarios](contracts/scenarios.json) compare real CLI reports and runner
+results for normal operation, a rejected retry, incomplete action coverage, missing
+environment control and projection failure. A temporary executable simulates malformed
+JSON, a mismatched version and timeout. Another test removes the executable.
+The verifier checks invocation counts and returns 0 only for the expected results.
+Pass scenario names after the runner name to select a subset.
+
+Linux validation used Python 3.12/3.13, pytest 9, Node 26, Vitest 4, Jest 30, Rust 1.99,
+Go 1.27, Swift 6.2.1, JDK 21, Gradle 8.14.3, Kotlin 2.2.21 and JUnit 5.13.4.
+This matrix does not establish compatibility with other versions, macOS, Xcode,
+Windows, Android or iOS.

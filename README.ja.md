@@ -6,6 +6,8 @@
 
 ---
 
+[テストランナー用 SDK](sdk/README.md) を使うと、pytest、Vitest、Jest、cargo test、Swift Testing、JUnit 5、Go で DSFL のケースごとに結果を確認できます。各パッケージは同じ CLI を使い、依存関係は言語別に管理します。
+
 ## AI エージェントで 60 秒体験（コマンドを覚える必要なし）
 
 1. **初回だけ 1 行で導入（スキル＋ビルド済みネイティブバイナリ＋同梱 CaDiCaL。Linux / Apple Silicon Mac）:**

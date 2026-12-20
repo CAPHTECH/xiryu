@@ -1,0 +1,17 @@
+{
+  "name": "xiryu-testing",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test adapter.test.cjs && vitest run payment.vitest.test.mjs && jest --runInBand payment.jest.test.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0",
+    "jest": "^30.0.0",
+    "vitest": "^4.0.0"
+  }
+}
