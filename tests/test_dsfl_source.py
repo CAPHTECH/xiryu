@@ -411,6 +411,31 @@ serve(reset, step, snapshot)
         self.assertEqual(proc.stdout, (out/"review.md").read_text(encoding="utf-8"))
         return json.loads((out/"report.json").read_bytes())
 
+    def test_verified_budgeted_review(self):
+        app = REPO/"research/driver-review/app"
+        opts = ("--project", app, "--function", "extend", "--unit", "unit.py",
+                "--verify-target", "--explain-survivors", "--max-rounds", "2")
+        first = self.driver_review("verified", *opts)
+        folder = self.source.parent/"verified"
+        source = json.loads((folder/"source.json").read_bytes())
+        site = next(o for o in source["operations"] if o["symbol"] == "extend")["boundary_sites"][0]
+        self.assertEqual(site["coverage"]["missing"], ["equal", "above"])
+        self.assertEqual(first["mutations"]["target_controls"]["status"], "passed")
+        for row in first["mutations"]["variants"]:
+            for arm in ("unit", "baseline", "alternative"):
+                self.assertEqual(row[arm]["loaded_sha256"], row["sha256"])
+        self.assertIn("unsupported_requirement", first["diagnosis"]["decision"]["reasons"])
+        self.assertEqual(first["retention"]["reference"]["round"], 0)
+        second = self.driver_review("verified2", *opts, "--previous", folder)
+        self.assertEqual(second["retention"]["reference"], first["retention"]["reference"])
+        reasons = second["diagnosis"]["decision"]["reasons"]
+        self.assertIn("no_new_evidence", reasons)
+        self.assertIn("budget_exhausted", reasons)
+        cmd = [native_xiryu(), "test", "source", "--read-review", folder, "--focus"]
+        key = json.loads(subprocess.check_output([*cmd, "gaps"]))[0]["id"]
+        self.assertTrue(json.loads(subprocess.check_output([*cmd, "gap/"+key]))["hypotheses"])
+        self.assertEqual(json.loads(subprocess.check_output([*cmd, "decision"]))["status"], "hold")
+
     def test_driver_evidence(self):
         app = REPO/"research/driver-review/app"
         report = self.driver_review("review", "--project", app, "--function", "extend", "--unit", "unit.py")

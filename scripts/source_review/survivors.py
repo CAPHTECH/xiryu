@@ -66,7 +66,10 @@ def compare(before, after, cases):
     reach = "observed" if hits else "unobserved" if cases is not None else "unknown"
     internal = ("changed" if infection else "unknown" if unknown or not hits else "no_difference_seen")
     output = "unknown" if cases is None else "changed" if propagation else "no_difference_seen"
-    return dict(reach=reach, evaluations=hits, expression=before["kind"], infection=internal,
+    phases = {item["phase"] for item in links}
+    scope = "snapshot_only" if phases == {"snapshot"} else "driver" if any(
+        "driver" in p for p in phases) else "unit" if phases else "unknown"
+    return dict(hit_scope=scope, change_scope="instrumented_expression", reach=reach, evaluations=hits, expression=before["kind"], infection=internal,
                 propagation=output, reveal="survived", first_change=infection, first_output=propagation, links=links)
 
 
@@ -131,7 +134,7 @@ def explain(ctx, result, arms, drivers):
                 traces[label] = trace
         if traces:
             line = row["line"]
-            explanations[row["id"]] = dict(line=line, before=row["before"], after=row["after"],
+            explanations[row["id"]] = dict(line=line, offset=row["offset"], sha256=row["sha256"], before=row["before"], after=row["after"],
                                            code={str(i): text[i-1] for i in range(max(1, line-2), min(len(text), line+2)+1)},
                                            arms=traces)
     return explanations

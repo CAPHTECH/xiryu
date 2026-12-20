@@ -23,10 +23,15 @@ def elapsed(start):
     return round(1000 * (time.monotonic() - start), 2)
 
 
-def unit(args, root):
-    """An ordinary process error is never evidence of an assertion failure."""
+def unit(args, root, edit=None):
     script = mutations.local_path(root, args.unit)
-    proc = subprocess.run([sys.executable, "-B", script], cwd=root, capture_output=True, timeout=args.timeout)
+    argv = mutations.instrument([sys.executable, "-B", str(script)], root, args, edit)
+    return mutations.checked(argv, lambda: unit_result(args, root, argv))
+
+
+def unit_result(args, root, argv):
+    """An ordinary process error is never evidence of an assertion failure."""
+    proc = subprocess.run(argv, cwd=root, capture_output=True, timeout=args.timeout)
     data = json.loads(proc.stdout)
     if proc.returncode == 0 and data == {"status": "pass"}:
         return dict(outcome="survived")
@@ -37,6 +42,21 @@ def unit(args, root):
 
 
 def probe(args, cmd, path):
+    if not getattr(args, "verify_target", False):
+        return probe_result(args, cmd, path)
+    if getattr(args, "bin", None):
+        digest, exe, src, expected = args.executables[cmd]
+        def check():
+            if mutations.sha(exe.read_bytes()) != digest or mutations.sha(src.read_bytes()) != expected:
+                raise ValueError("changed binary or source")
+        check()
+        result = probe_result(args, cmd, path)
+        check()
+        return dict(result, executed_binary_sha256=digest)
+    return mutations.checked(shlex.split(cmd), lambda: probe_result(args, cmd, path))
+
+
+def probe_result(args, cmd, path):
     doc = diagnosis.drive(args, cmd, path, args.obs)
     if doc["status"] == "CONFORMS":
         return dict(outcome="survived")
@@ -53,7 +73,8 @@ def measure(call):
     start = time.monotonic()
     try:
         row = call()
-        if row["outcome"] == "killed" and call() != row:
+        repeat = row["outcome"] == "killed" or "loaded_sha256" in row or "executed_binary_sha256" in row
+        if repeat and call() != row:
             row = dict(outcome="unconfirmed")
     except subprocess.TimeoutExpired:
         row = dict(outcome="timeout")
@@ -200,7 +221,7 @@ def execute(args, tmp, rows, checks):
         build = time.monotonic()
         try:
             argv = mutations.prepare(args, root, row)
-            cmd = shlex.join(argv)
+            cmd = shlex.join(mutations.instrument(argv, root, args, row))
         except (SyntaxError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             row["build"] = "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "invalid"
             continue
@@ -211,7 +232,7 @@ def execute(args, tmp, rows, checks):
         if args.bin:
             row["binary_sha256"] = mutations.sha(Path(argv[0]).read_bytes())
         if args.unit:
-            row["unit"] = measure(lambda: unit(args, root))
+            row["unit"] = measure(lambda: unit(args, root, row))
         for kind, (context, path) in checks.items():
             row[kind] = measure(lambda: probe(context, cmd, path))
     return commands
@@ -275,7 +296,8 @@ def run(args, tmp):
     args.out.mkdir()
     original = tmp/"original"
     base = mutations.prepare(args, original)
-    args.cmd = shlex.join(base)
+    args.executables = {}
+    args.cmd = shlex.join(mutations.instrument(base, original, args, None))
     base_binary = mutations.sha(Path(base[0]).read_bytes()) if args.bin else None
     if args.unit and unit(args, original)["outcome"] != "survived":
         raise ValueError("original failed unit tests")
@@ -288,6 +310,15 @@ def run(args, tmp):
     if diagnosis.drive(args, args.cmd, pbt, args.obs)["status"] != "CONFORMS":
         raise ValueError("original failed PBT replay")
     checks = {"fixed": (args, fixed), "pbt": (args, pbt)}
+    def control(root, cmd):
+        for _, path in checks.values():
+            if probe(args, cmd, path)["outcome"] != "survived":
+                raise ValueError("control failed replay")
+        if args.unit and unit(args, root)["outcome"] != "survived":
+            raise ValueError("control failed unit tests")
+
+    if args.verify_target:
+        control(original, args.cmd)
     commands = execute(args, tmp, rows, checks)
     scores = score(rows, ["fixed", "pbt"] + (["unit"] if args.unit else []))
     review = reevaluate(args, commands, sample, scores)
@@ -297,6 +328,11 @@ def run(args, tmp):
         evaluation = evaluate_holdout(args, tmp, held, checks, review["selection"])
         extra["holdout"] = evaluation
         complete = not evaluation["excluded"] and evaluation["detected"]["fixed"] == evaluation["comparable"]
+    if args.verify_target:
+        restored = tmp/"restored"
+        argv = mutations.prepare(args, restored)
+        control(restored, shlex.join(mutations.instrument(argv, restored, args, None)))
+        extra["target_controls"] = dict(before=args.original, restored=args.original, status="passed")
     if mutations.sha(source.read_bytes()) != args.original:
         raise ValueError("source changed during run")
     return dict(schema="xiryu-mutation/v1", original_binary=base_binary,
@@ -314,6 +350,7 @@ def main():
     p.add_argument("--source", type=Path, required=True)
     p.add_argument("--function", required=True)
     p.add_argument("--driver", type=Path, help="project-relative Python driver (default source)")
+    p.add_argument("--verify-target", action="store_true")
     p.add_argument("--bin", help="Cargo binary name")
     p.add_argument("--unit", type=Path, help="project-relative Python test adapter")
     p.add_argument("--domain", required=True)
@@ -334,6 +371,8 @@ def main():
         p.error("choose a .py source or .rs with --bin, and a separate unit adapter")
     if args.out.resolve().is_relative_to(args.project.resolve()):
         p.error("output must be outside the project")
+    if args.verify_target and args.bin and args.unit:
+        p.error("a separate unit adapter cannot establish the identity of a Cargo binary")
     if args.bin and (Path(args.bin).name != args.bin or args.bin in (".", "..")):
         p.error("--bin must be a Cargo binary name")
     if not (1 <= args.limit <= 100 and 0 <= args.rounds <= 10 and 1 <= args.episodes <= plans.cf.MAX_EPISODES

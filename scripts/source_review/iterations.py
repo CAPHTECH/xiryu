@@ -9,6 +9,10 @@ def identity(args):
                  function=args.function, watch=args.watch_sequence, python=args.probe_python,
                  plan=sha((args.propose/"combined.json").read_bytes()))
 
+    if getattr(args, "verify_target", False):
+        basis["verify_target"] = True
+    if getattr(args, "max_rounds", None):
+        basis["max_rounds"] = args.max_rounds
     if args.unit:
         basis["unit"] = sha((args.project/args.unit).read_bytes())
     return basis
@@ -62,8 +66,11 @@ def record(args, result):
             row["delta"] = dict(previous=previous["round"], comparable=sorted(shared),
                                 added=sorted((after-before) & shared), lost=sorted((before-after) & shared),
                                 unresolved=sorted(row["edits"].keys()-shared))
-    retention(args, result, prior, row)
+    if args.max_rounds and len(history) >= args.max_rounds:
+        raise ValueError("review budget already exhausted")
+    previous_reference = retention(args, result, prior, row)
     result["history"] = history + [row]
+    return previous_reference
 
 
 def retention(args, result, prior, row):
@@ -104,3 +111,4 @@ def retention(args, result, prior, row):
     if not hold:
         result["retention"]["reference"] = dict(round=row["round"], cases=cases,
                                                  requirements=row["requirements"], detected=row.get("detected", []))
+    return reference

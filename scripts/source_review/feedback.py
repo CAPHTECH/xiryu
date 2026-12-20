@@ -1,5 +1,6 @@
 """Compare a separately authored protocol against the same concrete requests."""
 import json
+import shlex
 import tempfile
 import tomllib
 from pathlib import Path
@@ -36,6 +37,9 @@ def alternative(args, text, probe, sample, row):
         rule = dict(kind="count", field="review_length", watch=args.watch_sequence)
     row["command"] = command(trial, write(folder/"rule.json", rule))
     row["preservation"] = preservation.compare(args, trial)
+    extra = preservation.load(trial)[1] - preservation.load(args)[1]
+    if extra:
+        row["extra_properties"] = sorted(extra)
     audit = structure.audit(trial)
     write(folder/"structure.json", audit)
     row["structure"] = audit["result"]
@@ -72,8 +76,8 @@ def compare(args, arms):
     with tempfile.TemporaryDirectory() as td:
         if Path(td).resolve().is_relative_to(project):
             raise ValueError("temporary copies must be outside --project")
-        for row in [None] + rows:
-            root = Path(td)/("original" if row is None else row["id"])
+        for index, row in enumerate([None] + rows + ([None] if args.verify_target else [])):
+            root = Path(td)/(f"control{index}" if row is None else row["id"])
             try:
                 for label in methods:
                     edits.prepare(ctx, root/label, row)
@@ -83,7 +87,7 @@ def compare(args, arms):
                 row["build"] = "invalid"
                 continue
             if args.unit:
-                unit = mutation.measure(lambda: mutation.unit(ctx, root/"unit"))
+                unit = mutation.measure(lambda: mutation.unit(ctx, root/"unit", row))
                 if row is None:
                     if unit["outcome"] != "survived":
                         raise ValueError("unit reporter must pass on original")
@@ -91,8 +95,10 @@ def compare(args, arms):
                     row["unit"] = unit
             for label, (trial, plan, rule) in arms.items():
                 cmd = command(mutation.options(args, driver=root/label/drivers[label]), rule)
+                argv = edits.instrument(shlex.split(cmd), root/label, ctx, row)
+                cmd = shlex.join(argv)
                 if row is None:
-                    replay(trial, plan, cmd)
+                    edits.checked(argv, lambda: dict(status=replay(trial, plan, cmd)))
                 else:
                     row[label] = mutation.measure(lambda: mutation.probe(trial, cmd, plan))
     valid = [r for r in rows if all(r.get(k, {}).get("outcome") in ("killed", "survived") for k in methods)]
@@ -101,6 +107,8 @@ def compare(args, arms):
                   truncated=truncated, detected=detected, original=ctx.original, variants=rows,
                   scores={k: len(v)/len(valid) if valid else None for k, v in detected.items()},
                   survived={k: [r["id"] for r in valid if r["id"] not in v] for k, v in detected.items()})
+    if args.verify_target:
+        result["target_controls"] = dict(before=ctx.original, restored=ctx.original, status="passed")
     if args.unit:
         unit = set(detected["unit"])
         result["unit_comparison"] = {}
@@ -139,8 +147,7 @@ def evaluate(args, result, probe, requirements):
     if args.explain_survivors:
         from . import survivors
         result["priorities"] = survivors.priorities(result["mutations"])
-    if args.candidate:
-        iterations.record(args, result)
+
 
 
 def summary(args, result, report):
@@ -151,6 +158,8 @@ def summary(args, result, report):
              f"Structure {result['baseline']['structure']} · {len(probe['differences'])}/{probe['compared']} differing comparisons · "
              f"{len(probe['no_path'])} without paths · {len(probe['rejected'])} rejected cases",
              f"Mechanical proposals {len(ready)}/{len(rows)} replayed · {len(result['drafts'])} API drafts need review"]
+    decision = result["diagnosis"]["decision"]
+    lines.append(f"Decision {decision['status']} · {', '.join(decision['reasons'])} · --focus decision or gaps")
     if "priorities" in result:
         lines.append("Survivors · --focus priorities or survivor/ID · sampled, equivalence unknown")
         for entry in result["priorities"][:3]:
@@ -229,6 +238,11 @@ def review(args, report, model, text, obs):
                        if op["symbol"].split(".")[-1] == args.function), args.function)
         for value in result["mutations"]["explanations"].values():
             value["symbol"] = symbol
+    from .diagnosis import integrate
+    reference = iterations.record(args, result) if args.candidate else None
+    integrate(args, result, report)
+    if args.max_rounds and result["diagnosis"]["decision"]["status"] == "hold":
+        result["retention"]["reference"] = reference
     write(args.propose/"report.json", result)
     (args.propose/"review.md").write_text(summary(args, result, report), encoding="utf-8")
     return result

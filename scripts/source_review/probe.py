@@ -46,6 +46,17 @@ def fingerprint(value):
     return None
 
 
+def bucket(value, site):
+    if site["measure"] == "length":
+        if type(value) not in (list, tuple, str, bytes, dict, set):
+            return "unknown"
+        value = len(value)
+    if type(value) is not int:
+        return "unknown"
+    n = site["threshold"]
+    return "below" if value < n else "above" if value > n else "equal"
+
+
 def probe(request):
     driver = Path(request["driver"])
     source = request["source"]
@@ -82,6 +93,9 @@ def probe(request):
                     if type(value) in (list, tuple, str, bytes, dict, set):
                         inputs[key].append(f"length={len(value)}")
                 item = dict(api=symbol, inputs=inputs)
+                sites = request.get("sites", {}).get(symbol)
+                if sites:
+                    item["boundaries"] = {s["id"]: bucket(values.get(s["parameter"]), s) for s in sites}
                 if paired:
                     item["values"] = {k: fingerprint(v) for k, v in values.items()}
                 ordered.append(item)

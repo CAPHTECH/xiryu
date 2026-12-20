@@ -33,9 +33,35 @@ def boundary_sites(fn):
               and len(node.args) == 2 and isinstance(node.args[0], ast.Name) and node.args[0].id in params
               and isinstance(node.args[1], ast.Name) and node.args[1].id == "slice"):
             yield dict(line=node.lineno, parameter=node.args[0].id, kind="slice", review="start > stop")
-        elif (isinstance(node, ast.Compare) and isinstance(node.left, ast.Name) and node.left.id in params
-              and any(isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)) for op in node.ops)):
-            yield dict(line=node.lineno, parameter=node.left.id, kind="comparison", review="below, equal, above")
+        elif isinstance(node, ast.Compare) and any(
+                isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)) for op in node.ops):
+            left = node.left
+            length = isinstance(left, ast.Call) and isinstance(left.func, ast.Name) and (
+                left.func.id == "len" and len(left.args) == 1 and not left.keywords)
+            arg = left.args[0] if length else left
+            if not isinstance(arg, ast.Name) or arg.id not in params:
+                continue
+            site = dict(line=node.lineno, parameter=arg.id, kind="comparison", review="below, equal, above")
+            if len(node.ops) == 1:
+                try:
+                    threshold = ast.literal_eval(node.comparators[0])
+                except (ValueError, TypeError):
+                    threshold = None
+                if type(threshold) is int:
+                    site.update(threshold=threshold, measure="length" if length else "integer",
+                                operator=type(node.ops[0]).__name__)
+            yield site
+
+
+def boundary_coverage(site, events):
+    counts = dict(below=0, equal=0, above=0, unknown=0)
+    for event in events:
+        for call in event["ordered"]:
+            if call["api"] != site["symbol"]:
+                continue
+            counts[call.get("boundaries", {}).get(site["id"], "unknown")] += 1
+    return dict(scope="entry_argument", counts=counts, branch="unchecked",
+                missing=[k for k in ("below", "equal", "above") if not counts[k]])
 
 
 def python_inputs(args, operations):
@@ -111,9 +137,9 @@ def paths_for(model, audit):
     return list(paths), laws, [pair for pair in targets if pair not in laws]
 
 
-def collect(args, symbols, paths, paired=False):
+def collect(args, symbols, paths, paired=False, sites=None):
     req = dict(driver=str(args.driver.resolve()), source=str(args.source.resolve()),
-               symbols=symbols, paths=paths, watch=args.watch_sequence, paired=paired)
+               symbols=symbols, sites=sites or {}, paths=paths, watch=args.watch_sequence, paired=paired)
 
     def replay():
         try:
@@ -133,7 +159,13 @@ def collect(args, symbols, paths, paired=False):
 
 def run(args, model, audit, symbols, operations, inputs):
     paths, laws, skipped = paths_for(model, audit)
-    traces = collect(args, symbols, paths)
+    sites = {}
+    for op in operations:
+        for i, site in enumerate(op.get("boundary_sites", [])):
+            if "threshold" in site:
+                site["id"] = f"B{i+1}"
+                sites.setdefault(op["symbol"], []).append(site)
+    traces = collect(args, symbols, paths, sites=sites)
     calls = {}
     rejected, gaps = [], []
     for i, trace in enumerate(traces):
@@ -165,6 +197,9 @@ def run(args, model, audit, symbols, operations, inputs):
                                             for shape in event["calls"].get(op["symbol"], [])})
             missing = []
             for site in op.get("boundary_sites", []):
+                if "threshold" in site:
+                    events = (e for t in traces for e in t[1:] if e["action"] == op["action"])
+                    site["coverage"] = boundary_coverage(dict(site, symbol=op["symbol"]), events)
                 expected = {"endpoint": "empty", "slice": "start > stop"}.get(site["kind"])
                 if expected:
                     missing.extend(unseen_inputs(traces, op, site["parameter"], expected))

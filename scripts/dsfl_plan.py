@@ -118,6 +118,12 @@ def select_probes(candidates, targets, room, slots):
 def guide(args):
     if args.max_steps < 0 or bool(args.probes) != bool(args.out):
         raise ValueError("use a nonnegative --max-steps and supply --probes and --out together")
+    if args.strategy == "adequacy" and not (args.report and args.probes):
+        raise ValueError("adequacy selection requires --report and --probes")
+    if args.strategy != "adequacy" and (args.require_case or args.variant or args.cmd):
+        raise ValueError("use --strategy adequacy for selection controls")
+    if args.bindings and not args.analysis_out:
+        raise ValueError("--bindings requires --analysis-out")
     if args.analysis_out and (not args.report or args.probes):
         raise ValueError("--analysis-out requires --report and a separate run from --probes")
     model, identity = load_model(args)
@@ -139,6 +145,11 @@ def guide(args):
         if args.analysis_out:
             import plan_adequacy
             analysis = plan_adequacy.analyze(model, report, outcomes)
+            if args.bindings:
+                import plan_bindings
+                analysis["bindings"] = plan_bindings.analyze(json.loads(args.bindings.read_bytes()), base, digest,
+                                                            report["plan"]["results"])
+                result["bindings"] = {k: v for k, v in analysis["bindings"].items() if k != "links"}
             plan_adequacy.save(args.analysis_out, analysis, report)
         targets = inputs - {a for a, counts in outcomes.items() if counts["applied"]}
         result.update(evidence="conformance", not_attempted=sorted(inputs - outcomes.keys()),
@@ -155,7 +166,12 @@ def guide(args):
         if any(c["purpose"] != "strict_probe" or "requirement" in c or not c["steps"] for c in pool["cases"]):
             raise ValueError("supply nonempty strict_probe cases without requirements")
         candidates = missing_cases(pool["cases"], cases)
-        selected, remaining = select_probes(candidates, targets, room, slots)
+        if args.strategy == "adequacy":
+            import plan_selection
+            selected, remaining = plan_selection.select(args, base, model, report, outcomes, candidates,
+                                                        targets, room, slots, result)
+        else:
+            selected, remaining = select_probes(candidates, targets, room, slots)
         if selected:
             merged = dict(base, cases=cases + selected, check_properties=(
                 properties or pool.get("check_properties", False)))
@@ -163,13 +179,19 @@ def guide(args):
                 print(json.dumps(merged, indent=2), file=f)
     room -= sum(len(c["steps"]) for c in selected)
     reason = None
-    if room < 0:
+    if result.get("missing_required"):
+        reason = "missing_required"
+    elif result.get("bindings", {}).get("status") == "hold":
+        reason = "binding_mismatch"
+    elif room < 0:
         reason = "base_over_budget"
     elif remaining and (not room or slots == len(selected)):
         reason = "no_capacity"
     elif remaining and args.probes:
         reason = "no_matching_probe_fits"
-    if selected:
+    if reason in ("binding_mismatch", "missing_required"):
+        request = "Repair the missing obligation or binding and replay from reset."
+    elif selected:
         request = "Replay the extended plan, recheck prior detections and rerun guide with the new report."
     elif reason in ("base_over_budget", "no_capacity"):
         request = "Keep the base cases. No room for extra tests within this budget."
@@ -300,22 +322,40 @@ def main():
     guidance.add_argument("--domain", required=True)
     guidance.add_argument("--max-steps", type=int, required=True, help="total steps including every base case")
     guidance.add_argument("--report", type=Path, help="successful conformance JSON for the original plan")
+    guidance.add_argument("--bindings", type=Path, help="optional per-reset driver aliases")
     guidance.add_argument("--analysis-out", type=Path, help="save reachability and coverage for --report in a fresh directory")
     guidance.add_argument("--probes", type=Path, help="optional plan of proposed strict probes")
     guidance.add_argument("--out", type=Path, help="fresh path for the extended plan if any probes fit")
     guidance.add_argument("original", type=Path)
+    guidance.add_argument("--strategy", choices=("actions", "adequacy"), default="actions")
+    guidance.add_argument("--require-case", action="append", default=[])
+    reduce = modes.add_parser("reduce", help="trial deletion of explicitly exploratory probes")
+    reduce.add_argument("--domain", required=True)
+    reduce.add_argument("--exploratory", action="append", required=True)
+    reduce.add_argument("--out", type=Path, required=True)
+    reduce.add_argument("--budget", type=int, default=10)
+    reduce.add_argument("original", type=Path)
+    for mode in (guidance, reduce):
+        mode.add_argument("--variant", nargs=2, action="append", default=[], metavar=("NAME", "COMMAND"))
+        mode.add_argument("--cmd")
+        mode.add_argument("--timeout", type=int, default=30)
     ext = modes.add_parser("extract")
     shrink = modes.add_parser("minimize")
     shrink.add_argument("--cmd", required=True)
     shrink.add_argument("--budget", type=int, default=30)
     for mode in (ext, shrink):
         mode.add_argument("report", type=Path)
-    for mode in (gen, shrink, comparison, guidance):
+    for mode in (gen, shrink, comparison, guidance, reduce):
         mode.add_argument("spec", type=Path)
         mode.add_argument("obs", type=Path)
     args = parser.parse_args()
     if args.mode == "guide":
         return guide(args)
+    if args.mode == "reduce":
+        import plan_selection
+        model, identity = load_model(args)
+        plan, _ = tp.read(args.original, args.domain, model.to_internal, identity, (cf.MAX_EPISODES, cf.MAX_DEPTH))
+        return plan_selection.reduce_suite(args, plan)
     if args.mode == "compare":
         return compare(args)
     if args.mode == "generate":
