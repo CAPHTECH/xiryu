@@ -23,13 +23,15 @@ def parse(path, language):
 
 def inspect(args):
     language = args.language or LANGUAGES.get(args.source.suffix.lower())
+    structural = getattr(args, "structure", False)
     if not language:
         raise ValueError("unknown source extension, specify --language")
     source = parse(args.source, language)
     driver = parse(args.driver, LANGUAGES.get(args.driver.suffix.lower(), language)) if args.driver else source
     base, source_name = plans.runner.include_base(args.spec)
-    spec, _, naming, roles, _ = plans.cf.load_declarative_conformance_spec(
-        plans.runner._read_input(args.spec), args.domain, base_dir=base, source_name=source_name)
+    spec_text = plans.runner._read_input(args.spec)
+    spec, decl, naming, roles, _ = plans.cf.load_declarative_conformance_spec(
+        spec_text, args.domain, base_dir=base, source_name=source_name)
     obs_text = plans.runner._read_input(args.obs)
     obs = plans.cf.tr.load_obs(obs_text, spec, str(args.obs), naming=naming)
     mapping = tomllib.loads(obs_text.lstrip("\ufeff")).get("map", {})
@@ -39,6 +41,8 @@ def inspect(args):
     available = source.operations
     def include(symbol):
         method = symbol.split(".")[-1]
+        if structural and language == "python" and method in ("__setitem__", "__getitem__", "__delitem__"):
+            return True
         hook = symbol if language == "python" else method.lower()
         return not method.startswith("_") and hook not in ("step", "reset", "snapshot")
 
@@ -93,9 +97,21 @@ def inspect(args):
                 signal["candidates"].append(candidate)
             item["signals"].append(signal)
         results.append(item)
-    return dict(schema="xiryu-source-review/v1", language=language, source=args.source.name,
+    report = dict(schema="xiryu-source-review/v1", language=language, source=args.source.name,
                 driver=(args.driver or args.source).name,
                 operations=results, scope="Static hints only. Check API intent, driver, types and effects independently.")
+    if structural:
+        from source_review import structure
+        report["structure"] = structure.audit(args)
+        if language == "python":
+            symbols = structure.python_inputs(args, results)
+        if args.probe_python:
+            if language != "python" or not args.driver or args.driver.suffix != ".py":
+                raise ValueError("--probe-python requires Python source and --driver FILE.py")
+            inputs = plans.tp.inputs(args.domain, spec_text, obs_text, decl)
+            report["probe"] = structure.run(args, model, report["structure"], symbols, results, inputs)
+            report["scope"] = "Sampled Python calls and state differences only. Review intent and replay the plan."
+    return report
 
 
 def source_options(p):
@@ -111,13 +127,24 @@ def source_options(p):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     source_options(p)
+    p.add_argument("--structure", action="store_true", help="also run the native strict structure audit")
+    p.add_argument("--probe-python", metavar="PYTHON", help="execute a trusted Python driver twice with --structure")
+    p.add_argument("--watch-sequence", metavar="GLOBAL", help="also compare a JSON sequence in the driver")
+    args = p.parse_args()
+    if args.probe_python and not args.structure or args.watch_sequence and not args.probe_python:
+        p.error("--probe-python requires --structure, --watch-sequence requires --probe-python")
     try:
-        report = inspect(p.parse_args())
+        report = inspect(args)
     except (OSError, ValueError, SyntaxError, plans.runner.XiryuError) as exc:
         print(f"dsfl_source: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(report, indent=2, ensure_ascii=False))
-    return 3 if any("missing_action" in op or op["signals"] for op in report["operations"]) else 0
+    if report.get("structure", {}).get("result") == "FAIL":
+        return 3
+    if any(report.get("probe", {}).get(k) for k in ("differences", "rejected", "no_path")):
+        return 3
+    return 3 if any("missing_action" in op or op["signals"] or op.get("review_inputs") or op.get("boundary_sites")
+                    or op.get("dispatch", "observed") != "observed" for op in report["operations"]) else 0
 
 
 if __name__ == "__main__":
