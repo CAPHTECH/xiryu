@@ -6,7 +6,7 @@ from pathlib import Path
 
 import dsfl_mutate as mutation
 import dsfl_plan as plans
-from . import structure
+from . import iterations, preservation, structure
 from .proposals import check_model, command, generate, proposals, replay, write
 
 
@@ -35,6 +35,7 @@ def alternative(args, text, probe, sample, row):
             raise ValueError("review_length requires --watch-sequence")
         rule = dict(kind="count", field="review_length", watch=args.watch_sequence)
     row["command"] = command(args, write(folder/"rule.json", rule))
+    row["preservation"] = preservation.compare(args, trial)
     audit = structure.audit(trial)
     write(folder/"structure.json", audit)
     row["structure"] = audit["result"]
@@ -43,6 +44,8 @@ def alternative(args, text, probe, sample, row):
     write(folder/"plan.json", fixed)
     plan = combined(folder, fixed, probe, sample)
     row["replay"] = replay(trial, plan, row["command"])
+    if row["preservation"]["status"] != "preserved":
+        raise ValueError("original contract changed, inspect alternative.preservation")
     row["status"] = "review"
     return trial, plan, folder/"rule.json"
 
@@ -95,13 +98,15 @@ def evaluate(args, result, probe, requirements):
     result["pbt"] = dict(seed=base.seed, episodes=len(sample["cases"]), depth=base.depth)
     arms = dict(baseline=(base, plan, out/"original.json"))
     if args.candidate:
-        row = result["alternative"] = {"status": "unconfirmed"}
+        row = result["alternative"] = {"status": "unconfirmed", "preservation": {"status": "unchecked"}}
         try:
             arms["alternative"] = alternative(args, requirements, probe, sample, row)
         except (OSError, ValueError, plans.runner.XiryuError) as exc:
             row["reason"] = str(exc)[:500]
     if args.project:
         result["mutations"] = compare(args, arms)
+    if args.candidate:
+        iterations.record(args, result)
 
 
 def summary(args, result, report):
@@ -127,6 +132,13 @@ def summary(args, result, report):
     if alt:
         lines.append(f"Alternative · {alt['status']} · check {alt.get('check', 'unknown')} · structure {alt.get('structure', 'unknown')} · "
                      + alt.get("reason", alt.get("replay", ""))[:200])
+        current = result["history"][-1]
+        lines.append(f"Round {current['round']} · original protocol checks {current['preservation']}")
+        if current.get("removed_requirements"):
+            lines.append(f"Review {len(current['removed_requirements'])} removed or rewritten requirements in history.")
+        if "delta" in current:
+            d = current["delta"]
+            lines.append(f"Since round {d['previous']} · added {d['added']} · lost {d['lost']} · unresolved {d['unresolved']}")
     if "mutations" in result:
         m = result["mutations"]
         lines.append(f"Mutations · comparable {len(m['comparable'])} · excluded {m['excluded']} · truncated {m['truncated']}")
@@ -136,7 +148,7 @@ def summary(args, result, report):
             lines.append(f"- Added {m['added']} · lost {m['lost']}")
     if alt and alt["status"] == "unconfirmed":
         lines.append("Revise the alternative before comparing detection rates.")
-    elif "mutations" in result and result["mutations"].get("lost"):
+    elif result.get("mutations", {}).get("lost") or (alt and current.get("delta", {}).get("lost")):
         lines.append("Investigate lost detections before adoption.")
     else:
         lines.append("Check the intended contract and use fresh examples before adoption.")

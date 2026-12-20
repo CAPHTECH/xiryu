@@ -658,3 +658,45 @@ Compare added, lost and excluded IDs. An unconfirmed alternative earns no compar
 This measures the entire proposal including added cases, with up to eight edits in one
 function. Review independent examples before adoption. It establishes neither semantic
 equivalence nor generalization to new defects.
+
+### Review history
+
+Run the proposal feedback example first. With the same shell variables, repeat the
+candidate as a control, then read selected evidence without executing the driver.
+
+```sh
+"$x" test source --structure --domain protocol --source "$p/app/buffer.py" \
+  --driver "$p/app/buffer.py" --probe-python python3 --watch-sequence data \
+  --req "$p/required.txt" --project "$p/app" --function put \
+  --candidate "$p/count" --previous "$w/report" --propose "$w/next" "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/next" --focus history --chars 600
+"$x" test source --read-review "$w/next" --focus mutation/m1 --chars 400
+```
+
+Expect exit 3, round 2, unchanged detections, preserved protocol checks and strict
+structure FAIL. Reads exit 0 or 2 on error. Default focus is summary, default budget
+1200 Unicode characters. Resume at the printed `--offset` or select `alternative`,
+`drafts`, `operation/SYMBOL`, `candidate/candidate-1` or `trace/0`. Excerpts may split JSON.
+
+1. Start with summary and request only relevant evidence. Identify a contract assumption,
+   its source and a distinguishing trace. Separate implementation bugs from missing
+   observations or missing obligations. Ask for business intent if evidence is ambiguous.
+2. Keep original inputs fixed. Write the next candidate separately, retaining intended
+   prior additions. Supply the preceding review directory and a fresh output path.
+   The history checks hashes of the original model, observations, requirements, source,
+   driver and combined plan, plus interpreter argument, watch and function. Keep dependencies
+   and actual runtime fixed yourself. Start a new history after a baseline change.
+3. Inspect `alternative.preservation` and `history`. Changed or unchecked original contracts
+   get no candidate score. Compare lost and added kills on shared valid edits only.
+   Review exclusions, rewritten requirements and structure independently. Stop and correct
+   regressions before tuning for survivors. Stop when the same evidence repeats, the budget
+   is exhausted or the next change requires a product decision.
+4. Freeze the choice before exposing holdouts. Use new independent data for subsequent
+   proposals. Compare unit, initial, mechanical, semantic and unit plus semantic arms.
+   See the [SortedList evaluation](../../../research/review-loop/README.md).
+
+Preservation checks compare literal invariant/never statements, old map entries and
+reachable public state values and enabledness under original actions. They require
+deterministic input protocols with one start, up to 1024 assignments per model and
+1024 reachable pairs. This conservative screen may flag equivalent rewrites. It does
+not certify behavior after new actions, real-world intent, or every earlier proposal.

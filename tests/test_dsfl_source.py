@@ -307,3 +307,71 @@ serve(reset, step, snapshot)
         failed = evaluate(out.parent/"wrong")
         self.assertEqual(failed["alternative"]["status"], "unconfirmed")
         self.assertIn("fill step 3", failed["alternative"]["reason"])
+
+    def test_iteration_and_contract_review(self):
+        fixture = REPO/"research/structure-review"
+        app = fixture/"app/buffer.py"
+        candidate = self.source.parent/"candidate"
+        candidate.mkdir()
+        model = candidate/"model.dsl"
+        obs = candidate/"obs.toml"
+        req = candidate/"required.txt"
+        good = (fixture/"count/model.dsl").read_text()
+        model.write_text(good)
+        obs.write_bytes((fixture/"count/obs.toml").read_bytes())
+        req.write_bytes((fixture/"count/required.txt").read_bytes())
+        cli = [native_xiryu(), "test", "source"]
+
+        def evaluate(name, *flags, code=3):
+            out = self.source.parent/name
+            proc = subprocess.run([*cli, "--domain", "protocol", "--structure", "--probe-python", sys.executable,
+                                   "--source", app, "--driver", app, "--watch-sequence", "data",
+                                   "--req", fixture/"required.txt", "--candidate", candidate, "--propose", out,
+                                   fixture/"model.dsl", fixture/"obs.toml", *flags],
+                                  capture_output=True, timeout=60, text=True)
+            self.assertEqual(proc.returncode, code, proc.stderr)
+            if code == 3:
+                return json.loads((out/"report.json").read_bytes())
+            self.assertFalse((out/"report.json").exists())
+
+        mutations = ["--project", app.parent, "--function", "put"]
+        first = evaluate("one", *mutations)
+        self.assertEqual(first["alternative"]["preservation"], {"status": "preserved", "pairs": 5})
+        one = self.source.parent/"one"
+        previous = ["--previous", one]
+        evaluate("invalid", *previous, code=2)
+        req.unlink()
+        model.write_bytes((fixture/"model.dsl").read_bytes())
+        obs.write_bytes((fixture/"obs.toml").read_bytes())
+        second = evaluate("two", *previous, *mutations)
+        self.assertEqual(second["history"][0], first["history"][0])
+        self.assertEqual(second["history"][1]["delta"]["lost"], ["m1", "m2"])
+        self.assertEqual(second["history"][1]["removed_requirements"], ["capability refill: put -> clear -> put"])
+        self.assertEqual(first, json.loads((one/"report.json").read_bytes()))
+        obs.write_bytes((fixture/"count/obs.toml").read_bytes())
+        model.write_text(good.replace("invariant not (present and cleared)", ""))
+        weakened = evaluate("weaker")["alternative"]
+        self.assertEqual(weakened["status"], "unconfirmed")
+        self.assertEqual(weakened["preservation"]["properties"], ["invariant not (present and cleared)"])
+        model.write_text(good.replace("action put: true", "action put: size < 3"))
+        blocked = evaluate("blocked")["alternative"]
+        self.assertEqual(blocked["preservation"]["path"], ["put"]*4)
+        self.assertFalse(blocked["preservation"]["enabled_after"])
+        model.write_text(good)
+        obs.write_text((fixture/"count/obs.toml").read_text().replace("$.present", "$.different"))
+        remapped = evaluate("remapped")["alternative"]
+        self.assertEqual(remapped["preservation"]["observations"], ["present"])
+
+        def read(*args, code=0):
+            proc = subprocess.run([*cli, "--read-review", one, *args], capture_output=True, text=True, timeout=10)
+            self.assertEqual(proc.returncode, code, proc.stderr)
+            return proc.stdout
+
+        short = read("--chars", "100")
+        self.assertLessEqual(len(short), 100)
+        self.assertIn("--offset 55", short)
+        self.assertEqual(short[:55] + read("--offset", "55", "--chars", "5000"), (one/"review.md").read_text())
+        self.assertIn("snapshot", read("--focus", "trace/0"))
+        self.assertIn("EFFECT_MISMATCH", read("--focus", "mutation/m1"))
+        self.assertIn("preserved", read("--focus", "history"))
+        read("--focus", "trace/999", code=2)

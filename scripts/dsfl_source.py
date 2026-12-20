@@ -128,7 +128,10 @@ def source_options(p):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    if any(arg.split("=")[0] == "--read-review" for arg in sys.argv[1:]):
+        from source_review.context import read
+        return read(sys.argv[1:])
+    p = argparse.ArgumentParser(description=__doc__, epilog="For saved evidence use test source --read-review DIR --help")
     source_options(p)
     p.add_argument("--structure", action="store_true", help="also run the native strict structure audit")
     p.add_argument("--probe-python", metavar="PYTHON", help="execute a trusted Python driver twice with --structure")
@@ -136,6 +139,7 @@ def main():
     p.add_argument("--propose", type=Path, metavar="DIR", help="generate and replay protocol candidates in a new directory")
     p.add_argument("--req", type=Path, help="preserve existing requirements in --propose candidates")
     p.add_argument("--candidate", type=Path, help="evaluate a separate protocol model, observations and optional additional requirements")
+    p.add_argument("--previous", type=Path, help="extend the review history of a previous --candidate run")
     p.add_argument("--project", type=Path, help="copy a trusted Python project for paired mutation comparisons")
     p.add_argument("--function", help="single Python function to mutate in --source")
     args = p.parse_args()
@@ -143,6 +147,8 @@ def main():
         p.error("--probe-python requires --structure, --watch-sequence requires --probe-python")
     if args.propose and (not args.probe_python or args.domain != "protocol") or args.req and not args.propose:
         p.error("--req requires --propose, which requires --domain protocol and --probe-python")
+    if args.previous and not args.candidate:
+        p.error("--previous requires --candidate")
     if args.project and args.source.suffix != ".py":
         p.error("--project requires --source FILE.py")
     if bool(args.function) != bool(args.project) or ((args.project or args.candidate) and not args.req):

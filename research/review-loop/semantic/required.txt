@@ -1,0 +1,2 @@
+capability block_order: fill -> trim -> extend -> drop_middle -> drop_middle -> trim -> drop_first
+capability reuse: fill -> clear -> fill -> extend -> extend -> trim -> drop_first

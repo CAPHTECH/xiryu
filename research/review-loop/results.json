@@ -1,0 +1,556 @@
+{
+  "mutations": {
+    "valid": [
+      "_delete-m1",
+      "_delete-m2",
+      "_delete-m3",
+      "_delete-m5",
+      "_delete-m6",
+      "_expand-m1",
+      "_expand-m2",
+      "_expand-m4",
+      "_expand-m5",
+      "_expand-m6",
+      "_expand-m7",
+      "_expand-m8",
+      "update-m1"
+    ],
+    "excluded": [
+      "_delete-m4",
+      "_delete-m7",
+      "_delete-m8",
+      "_expand-m3"
+    ],
+    "detected": {
+      "unit": [
+        "_delete-m1",
+        "_delete-m6",
+        "_expand-m2",
+        "_expand-m5",
+        "_expand-m6",
+        "_expand-m7",
+        "_expand-m8"
+      ],
+      "baseline": [],
+      "mechanical": [],
+      "semantic": [
+        "_delete-m1",
+        "_expand-m6",
+        "_expand-m7"
+      ],
+      "combined": [
+        "_delete-m1",
+        "_delete-m6",
+        "_expand-m2",
+        "_expand-m5",
+        "_expand-m6",
+        "_expand-m7",
+        "_expand-m8"
+      ]
+    },
+    "scores": {
+      "unit": 0.5384615384615384,
+      "baseline": 0.0,
+      "mechanical": 0.0,
+      "semantic": 0.23076923076923078,
+      "combined": 0.5384615384615384
+    },
+    "additional": [],
+    "lost_vs_initial": [],
+    "lost_vs_mechanical": [],
+    "elapsed_ms": {
+      "unit": 18327,
+      "baseline": 10210,
+      "mechanical": 11042,
+      "semantic": 9745
+    }
+  },
+  "known_confirmed": {
+    "valid": [
+      "501d4a91def6fa3a715c712fc3eb700a44144b2b",
+      "53ab610cc4615888f3fcf2fa1d5d340440247a2a"
+    ],
+    "excluded": [],
+    "detected": {
+      "unit": [],
+      "baseline": [],
+      "mechanical": [],
+      "semantic": [],
+      "combined": []
+    },
+    "scores": {
+      "unit": 0.0,
+      "baseline": 0.0,
+      "mechanical": 0.0,
+      "semantic": 0.0,
+      "combined": 0.0
+    },
+    "additional": [],
+    "lost_vs_initial": [],
+    "lost_vs_mechanical": [],
+    "elapsed_ms": {
+      "unit": 2644,
+      "baseline": 1557,
+      "mechanical": 1687,
+      "semantic": 1628
+    }
+  },
+  "columns": [
+    "regression",
+    "unit",
+    "baseline",
+    "mechanical",
+    "semantic"
+  ],
+  "history": {
+    "fresh": {
+      "42fc3ec0de85e0e7dad8204615dc66b6ec2f3d97": [
+        [
+          "error",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "5007b63c167aa70c12e395a3fd942854dfeb51c6": [
+        [
+          "failure",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "failure",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "c53d6c4f736c08646c4588800b8bcbb78a9bc68d": [
+        [
+          "error",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "error",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "dd06ac05efdd354cac162909df5ea85245088936": [
+        [
+          "error",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "error",
+          "error",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ]
+    },
+    "known": {
+      "15b8165e3b10a8e6e80c978509f190d582b1b503": [
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "1d91579d39bcd91bd6c2421acc19ba4ec652f801": [
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "2b050ae8c367028d83854300bcdd3157cceec97d": [
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "42efac4dede726b5ee840bf38244f35df2d8f85c": [
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "501d4a91def6fa3a715c712fc3eb700a44144b2b": [
+        [
+          "error",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "53ab610cc4615888f3fcf2fa1d5d340440247a2a": [
+        [
+          "error",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "73c5c1453e609265a4e573fb6855f5ae27c2fda1": [
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "7dc426c95a0c329d5514e6198d92080f1ffc1e5e": [
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "a74b58455526ac4a3e8ec1184ea65a498bc5a0bb": [
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "bc44999b262b61e9c4c1ce825b25589fbd5f1464": [
+        [
+          "timeout",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "c04ff65317940f324bb83586ee12d9371840e9ac": [
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ],
+      "f92dbd5c058576f8abc3a51cfc3e538c6463020d": [
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      ]
+    }
+  },
+  "variants": {
+    "_delete-m1": {
+      "line": 227,
+      "before": "1",
+      "after": "0",
+      "outcomes": [
+        "failure",
+        "pass",
+        "pass",
+        "failure"
+      ]
+    },
+    "_delete-m2": {
+      "line": 231,
+      "before": ">",
+      "after": ">=",
+      "outcomes": [
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    "_delete-m3": {
+      "line": 231,
+      "before": "self._half",
+      "after": "(self._half + 1)",
+      "outcomes": [
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    "_delete-m4": {
+      "line": 235,
+      "before": ">",
+      "after": ">=",
+      "outcomes": [
+        "error",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    "_delete-m5": {
+      "line": 235,
+      "before": "0",
+      "after": "(0 + 1)",
+      "outcomes": [
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    "_delete-m6": {
+      "line": 237,
+      "before": ">",
+      "after": ">=",
+      "outcomes": [
+        "failure",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    "_delete-m7": {
+      "line": 237,
+      "before": "0",
+      "after": "(0 + 1)",
+      "outcomes": [
+        "failure",
+        "error",
+        "error",
+        "failure"
+      ]
+    },
+    "_delete-m8": {
+      "line": 238,
+      "before": "1",
+      "after": "0",
+      "outcomes": [
+        "failure",
+        "error",
+        "error",
+        "error"
+      ]
+    },
+    "_expand-m1": {
+      "line": 114,
+      "before": ">",
+      "after": ">=",
+      "outcomes": [
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    "_expand-m2": {
+      "line": 114,
+      "before": "self._twice",
+      "after": "(self._twice + 1)",
+      "outcomes": [
+        "failure",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    "_expand-m3": {
+      "line": 123,
+      "before": ">",
+      "after": ">=",
+      "outcomes": [
+        "error",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    "_expand-m4": {
+      "line": 123,
+      "before": "0",
+      "after": "(0 + 1)",
+      "outcomes": [
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    "_expand-m5": {
+      "line": 125,
+      "before": ">",
+      "after": ">=",
+      "outcomes": [
+        "failure",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    "_expand-m6": {
+      "line": 125,
+      "before": "0",
+      "after": "(0 + 1)",
+      "outcomes": [
+        "failure",
+        "pass",
+        "pass",
+        "failure"
+      ]
+    },
+    "_expand-m7": {
+      "line": 126,
+      "before": "1",
+      "after": "0",
+      "outcomes": [
+        "failure",
+        "pass",
+        "pass",
+        "failure"
+      ]
+    },
+    "_expand-m8": {
+      "line": 128,
+      "before": "1",
+      "after": "0",
+      "outcomes": [
+        "failure",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    },
+    "update-m1": {
+      "line": 136,
+      "before": ">=",
+      "after": ">",
+      "outcomes": [
+        "pass",
+        "pass",
+        "pass",
+        "pass"
+      ]
+    }
+  }
+}

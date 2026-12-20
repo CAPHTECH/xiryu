@@ -155,3 +155,35 @@ python3 -B research/oss-blind/after/proposals.py "$w/sorted" "$w/proposals"
 変更前と復元後は両モデルで CONFORMS、変更中は元のモデルで CONFORMS、
 奇偶の案で EFFECT_MISMATCH（終了1）です。期待どおりならスクリプトは終了0です。
 人工的な変更で観測の感度を確認した結果であり、盲検での検出数には含めません。
+
+## 反復評価
+
+上のバッファ例の直後に、同じ案を対照として再実行します。通常は `--candidate` に
+次の案を指定します。`--previous` は前回の出力先です。元のレポートは上書きしません。
+
+```sh
+"$x" test source --structure --domain protocol --source "$p/app/buffer.py" \
+  --driver "$p/app/buffer.py" --probe-python python3 --watch-sequence data \
+  --req "$p/required.txt" --project "$p/app" --function put \
+  --candidate "$p/count" --previous "$w/report" --propose "$w/next" "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/next" --focus history --chars 600
+"$x" test source --read-review "$w/next" --focus mutation/m1 --chars 400
+```
+
+例では終了3、2回目の追加検出・喪失ともに0件、構造監査は引き続き FAIL です。
+読み出しは終了0、入力エラーは終了2です。読み出し時にドライバーは実行しません。
+`--chars` は文字数（既定1200、最小80）です。続きは表示された `--offset` から読みます。
+`--focus` は既定の summary のほか、history、alternative、drafts、mutation/m1、
+candidate/candidate-1、operation/put、trace/0 などを指定できます。抜粋は途中で切れることがあります。
+
+- 元の要求を引き継ぎ、invariant と never の行、観測マップ、初期状態から元の操作列で到達する
+  状態の値と操作可否を比べます。各モデルの状態割当と到達ペアはそれぞれ最大1024です。
+  初期状態が一つで決定的な入力操作を対象とします。変更や未確認は unconfirmed とし、
+  検出率の比較から外します。等価な書き換えも要確認になります。新しい操作を経た振る舞いや
+  意図の正しさは保証しません。
+- 元のソース、ドライバー、モデル、観測、要求、共通の元プランの内容と対象関数・観測列・
+  Python 指定が一致する履歴を使います。依存先や実行環境は別途固定します。前の有効な案と
+  比較可能な変異の共通部分で増減を計算し、未判定を分けます。前案から消えた要求行も確認します。
+  前案の追加分を自動採用することはありません。
+- 退行の理由を説明できない場合や同じ根拠を繰り返す場合は反復を止めます。
+  [独立評価](../research/review-loop/README.md) は案を固定してから行います。
