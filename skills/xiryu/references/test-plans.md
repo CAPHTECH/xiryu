@@ -295,6 +295,17 @@ The last command checks guard weakening. Expect base VERIFIED and three caught m
 An inconclusive mutant gives no detection evidence. The finite table also checks a
 stricter retry limit and a lost update, which guard deletion alone cannot cover.
 
+The feedback workflow checks actual driver launches before a reduced case is
+published. A failed reference recheck or disabled shrinking must leave no
+regression suite. It also reruns an observation proposal on a disposable outbox
+fixture, keeping training and holdout results separate. A proposal alone earns
+no baseline credit.
+
+For the optional Linux source mutation experiment run
+`python3 -B selftest/feedback/mutate.py > /tmp/xiryu-feedback.jsonl` with Cargo,
+Python and CaDiCaL on PATH. See `selftest/README.md` for the comparison sets and
+how to interpret the output. No SDK toolchains are needed for this experiment.
+
 These are selected model and implementation checks. Shared parsing and finite observations
 limit independence. For the separate real-runner checks use
 `python3 -B selftest/sdk/matrix.py pytest` with pytest installed, or another runner

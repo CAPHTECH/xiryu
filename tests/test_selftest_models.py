@@ -116,6 +116,9 @@ class Models(unittest.TestCase):
             "pipeline": ["parse -> solve -> accept_first -> accept_second -> finish",
                          "parse -> solve -> witness", "bad_input", "parse -> bad_protocol",
                          "parse -> solve -> reject_first", "parse -> solve -> accept_first -> reject_second"],
+            "feedback": ["sample -> reference -> confirm -> repeat -> publish",
+                         "sample -> reference -> confirm -> repeat -> reject",
+                         "sample -> reference -> confirm -> disable", "diagnose -> rank -> review"],
             "sdk": ["collect -> normal -> read_next", "collect -> one_retry -> read_stopped",
                     "collect -> absent", "collect -> malformed", "collect -> coverage"],
             "verdict": ["safe", "unsafe", "bad_input", "empty", "bad_proof", "true_theorem",
@@ -142,6 +145,15 @@ class Models(unittest.TestCase):
             p = run_native(["capability", "--domain", "workflow", "--capability", "run_normal", spec])
             self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
             self.assertIn("UNSATISFIED", p.stdout)
+            source = (ROOT / "feedback/requirements.dsl").read_text()
+            for before, after in [("set rechecked, exported", "set exported"),
+                                  ("set review_needed", "set review_needed, credited"),
+                                  ("set independent, disjoint, fixed_order", "set independent, disjoint")]:
+                with self.subTest(bypass=before):
+                    spec.write_text(source.replace(before, after))
+                    p = run_native(["check", "--domain", "workflow", spec])
+                    self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                    self.assertIn("VIOLATION", p.stdout)
 
     def test_sdk_mutants(self):
         def snap(name, calls):

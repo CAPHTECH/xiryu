@@ -55,6 +55,7 @@ SMOKE_TESTS = (
     "test_dsfl_rank",
     "test_sdk_contract",
     "test_selftest.SelfConformance",
+    "test_selftest_feedback",
     "test_cli_coverage",
     "test_import_closure",
     "test_agent_output",
