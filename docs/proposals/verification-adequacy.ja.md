@@ -5,7 +5,9 @@
 
 ## 開発状況
 
-M1・M2 の最初の実装は[逐次実行の検証範囲](../structure-source.ja.md#逐次実行の検証範囲)を参照。固定 Plan の成功記録を扱い、形式検証と変異検出は未評価と明記する。M7 の読出しのうち gaps と gap/ID は先行して利用できる。複数の検証結果の統合、仮説の生成と他の拡張は後続作業。
+M1・M2 の最初の実装は[逐次実行の検証範囲](../structure-source.ja.md#逐次実行の検証範囲)を参照。固定 Plan の成功記録を扱い、形式検証と変異検出は未評価と明記する。
+
+M3〜M7 の[実行手順と制約](../../skills/xiryu/references/test-plans.md#reviewing-adequacy)を追加した。対象照合、境界分類・束縛、診断、予算内の選択、探索ケースの削減、反復の停止を明示して使用できる。M8 の[独立評価と開封後の追試](../../research/independent/README.md)では標本数が事前条件に届かなかった。M9 は[専用ドライバーによる制御実験](../../research/execution-conditions/README.md)。SDK の通信仕様は変更していない。
 
 | 開発単位 | GitHub | 作業 |
 |---|---|---|

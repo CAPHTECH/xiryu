@@ -18,6 +18,8 @@ Plan の差し替え前に [`xiryu test plan compare`](skills/xiryu/references/t
 
 [`test plan guide --report FILE --analysis-out DIR`](docs/structure-source.ja.md#逐次実行の検証範囲) で到達状態・遷移・操作順と検査実績を比較できます。`test source --read-review DIR --focus gaps` で不足の例を確認します。
 
+[検査の不足と保留理由](skills/xiryu/references/test-plans.md#reviewing-adequacy)を `test source --read-review DIR --focus decision` と `--focus gaps` で確認できます。変異の実行対象の照合には `--verify-target`、追加ケースの選択には `test plan guide --strategy adequacy`、探索ケースの削減案の再検査には `test plan reduce` を使います。[実障害の評価結果](research/independent/README.md)も参照してください。
+
 [`xiryu test mutate`](docs/implementation-mutation.ja.md) は Python・Rust の実装を一時コピーで変異させ、通常テスト、固定 Plan、PBT の検出力を比較します。要求と観測の候補を、原本を変更せずに再評価できます。 payment 例では `--holdout-lines 23,26,29` で候補選択に使わない変異を予約し、検出の増減を測れます。
 
 [要求の不足を診断する手順](docs/requirement-diagnosis.ja.md)では、ビルド済みのチェックアウトで要求から実装を検査し、比較用の実装が通過した原因を探ります。要求の変更候補と回帰テストを採用前に再実行できます。診断スクリプトに `--pbt-plan FILE` を渡すと、通過した比較対象にPBTの操作列を再実行します。`--suggest-obs` でドライバーが出力する戻り値や副作用の観測候補を検査できます。

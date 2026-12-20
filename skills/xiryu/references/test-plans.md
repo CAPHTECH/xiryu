@@ -937,3 +937,35 @@ results. Do not count any diagnostic observation as a kill.
    and the optional sequence. Unit propagation and child interpreter hits are
    unknown. Replays can fail or be unstable. Never treat unknown as success.
    See the [SortedList range experiment](../../../research/review-loop/index/README.md).
+
+## Reviewing adequacy
+
+Use a built checkout and disposable, trusted targets. Commands execute local code and drivers. A copied directory does not isolate external effects. Start with one baseline and keep the candidate separate.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+f=research/driver-review
+a=$f/app
+w=$(mktemp -d)
+"$x" test source --structure --domain protocol --probe-python python3 \
+  --source "$a/service.py" --driver "$a/base.py" --watch-sequence items \
+  --req "$f/required.txt" --candidate "$f/proposal" --candidate-driver "$a/expanded.py" \
+  --project "$a" --function extend --unit unit.py --verify-target --explain-survivors \
+  --max-rounds 2 --propose "$w/review" "$f/model.dsl" "$f/obs.toml"
+"$x" test source --read-review "$w/review" --focus decision
+"$x" test source --read-review "$w/review" --focus gaps
+```
+
+Expect 3 for source review and 0 for each lookup. The structural audit fails while the candidate conforms on the sample. The candidate detects both edits, one more than the unit reporter. Adoption remains on hold. Check the implementation-derived requirement with the user. Inspect `--focus gap/ID` for hypotheses and separate experiments, then follow its `focus` reference. Static comparison sites report below/equal/above at function entry for integer or built-in length arguments. Branch execution remains unchecked. A snapshot-only expression hit does not show driver reach. Read `survivor/ID` for expression changes and observed propagation. Neither establishes a persistent state change.
+
+Use the same arguments and `--previous "$w/review"` with a fresh output directory to compare. Set the same positive round limit throughout a budgeted series. Check `decision` separately from mechanical `retention`. A budgeted hold keeps the prior protected reference. A repeated unchanged observation or the last round requests a stop. Further rounds beyond the limit fail with exit 2. Missing gap IDs can reflect changed instrumentation. Confirm changed models, properties and sources manually. Begin a new baseline only for an approved contract. No automatic acceptance occurs.
+
+For `test mutate --verify-target` use the existing payment commands. Python records execution of the isolated module and checks the file digest each scored replay. Child-only imports are unconfirmed. Rust records the directly launched Cargo binary hash and checks the source and binary around replay. A separate Rust unit command cannot use this option. Target identity does not demonstrate that an expression ran. Fresh original copies run before and after. Failed controls invalidate comparison.
+
+For serial Plan analysis, optionally add `--bindings FILE` to `guide --report FILE --analysis-out DIR`. In a trusted Python adapter instantiate `scripts.plan_bindings.Bindings(plan_sha256)`, call `reset(case_id)` for every case, `create(1, "A", issued_id)` after creation and `use(2, "A", supplied_id)` on use. Write its `document` as JSON separately. Use the Plan digest from the matching run and one-based action positions. Only declared uses are checked. Keep concrete IDs local, supply simple aliases and clear all live resources on reset. Missing observations cannot establish identity. Unbound or mismatched references hold the analysis. The sidecar is driver testimony. No SDK handshake changes.
+
+Given a successful serial report and an independent pool of fresh strict probes, add `--strategy adequacy` to the budgeted guide invocation. Use repeated `--require-case ID` for mandatory probes. Marginal gains per step are ranked by required cases, separately reproduced detections, disabled inputs, ordered pairs, transitions and actions. Shorter cases then file order break ties. Uncertain paths stop prediction. Inspect `reasons`, `cost` and `written`. Check proposed arguments separately. Model predictions require replay. To measure detections supply `--cmd ORIGINAL --variant NAME COMMAND` with one or more trusted, already prepared variants. Use identical builds and independent resets. These external commands do not establish build provenance.
+
+To try removing a case use `test plan reduce --domain DOMAIN --exploratory ID --cmd ORIGINAL --variant NAME COMMAND --out NEW PLAN SPEC OBS`. Repeat `--exploratory` as needed. Only unlabeled strict probes qualify. The trial budget counts case deletions. Replays check properties and repeat the original and variants twice, comparing the first failure per variant including case and step. Exit 0 writes a review proposal, 3 keeps the original, 2 indicates invalid inputs or failed controls. Recheck with `compare`, which continues to hold deletions. Additional failures after the first, new defects and other schedules remain unchecked.
+
+Run `python3 -B research/execution-conditions/run.py` for controlled time, restart, delivery and concurrent counter examples. Exit 0 means the experiment ran. Read individual outcomes including deliberate violations. Run `python3 -B research/independent/summary.py` to check saved historical comparisons. These opened examples are for regression only.
