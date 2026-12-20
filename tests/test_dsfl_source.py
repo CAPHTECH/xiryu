@@ -132,6 +132,10 @@ class Buffer:
         if code == 2:
             self.assertFalse(p.stdout)
             return p.stderr
+        if "--propose" in args:
+            folder = args[args.index("--propose")+1]
+            self.assertEqual(p.stdout, (folder/"review.md").read_text(encoding="utf-8"))
+            return dict(json.loads((folder/"source.json").read_bytes()), proposals=json.loads((folder/"report.json").read_bytes()))
         return json.loads(p.stdout)
 
     BUFFER = """class Buffer(list):
@@ -198,3 +202,108 @@ serve(reset, step, snapshot)
                             for trace in probe["traces"] for e in trace))
         self.assertIn("driver probe failed", self.probe(self.BUFFER, "--watch-sequence", "absent", code=2))
         self.assertIn("differ", self.probe(self.BUFFER.replace("bool(data)", "__import__('os').getpid()"), code=2))
+
+    def test_propose_and_replay_against_omission(self):
+        p = REPO/"research/oss-blind/sorted"
+        req = p/"required.txt"
+        inputs = [p/"model.dsl", p/"obs.toml", req]
+        before = [path.read_bytes() for path in inputs]
+        out = self.source.parent/"review"
+        doc = self.probe(self.BUFFER, "--watch-sequence", "data", "--propose", out, "--req", req)
+        self.assertEqual([path.read_bytes() for path in inputs], before)
+        self.assertEqual(self.source.read_text(), self.BUFFER)
+        report = doc["proposals"]
+        self.assertEqual(report, json.loads((out/"report.json").read_bytes()))
+        self.assertEqual(report["baseline"]["requirements"], "CONFORMS")
+        self.assertFalse(report["truncated"])
+        drafts = {r["symbol"]: r for r in report["drafts"]}
+        self.assertEqual(drafts["Buffer.__setitem__"]["boundary"], "reversed_bounds")
+        self.assertEqual(drafts["Buffer.extend"]["finding"], "not_observed")
+        self.assertIn("empty_iterable", drafts["Buffer.extend"]["requirement"])
+        rows = report["candidates"]
+        self.assertTrue(all(r["status"] == "review" for r in rows), rows)
+        self.assertTrue(any(r["kind"] == "sequence" for r in rows))
+        first = rows[0]
+        self.assertEqual(first["kind"], "parity")
+        folder = out/first["directory"]
+        self.assertEqual(first["probes"], "CONFORMS")
+        self.assertEqual(first["structure"], "FAIL")
+        self.assertIn("review_odd_length", (folder/"model.dsl").read_text())
+        self.assertIn("invariant not inconsistent", (folder/"model.dsl").read_text())
+        self.assertTrue((folder/"required.txt").read_text().startswith(req.read_text().rstrip()))
+        self.assertIn("capability review_path_0:", (folder/"required.txt").read_text())
+        self.assertEqual(json.loads((folder/"probes.json").read_bytes())["cases"], doc["probe"]["plan"]["cases"])
+        self.source.write_text(self.BUFFER.replace("data.update([7])", "pass"))
+        for record, spec, plan, code in ((report["baseline"], p, out, 0), (first, folder, folder, 1)):
+            proc = subprocess.run([native_xiryu(), "conformance", "--domain", "protocol",
+                                   spec/"model.dsl", spec/"obs.toml", "--plan", plan/"probes.json",
+                                   "--cmd", record["command"], "--check-properties", "--json"],
+                                  capture_output=True, timeout=30)
+            self.assertEqual(proc.returncode, code, proc.stderr)
+            if code:
+                self.assertEqual(json.loads(proc.stdout)["violation"]["reason_code"], "EFFECT_MISMATCH")
+        self.probe(self.BUFFER, "--propose", out, code=2)
+        self.assertEqual(report, json.loads((out/"report.json").read_bytes()))
+
+    def test_proposal_limits(self):
+        self.scan("--propose", self.source.parent/"output", rc=2)
+        self.scan("--req", EXAMPLE/"required.txt", rc=2)
+        out = self.source.parent/"collision"
+        req = self.source.with_suffix(".txt")
+        req.write_text("capability review_path_0: fill")
+        self.assertIn("generated name", self.probe(self.BUFFER, "--req", req, "--propose", out, code=2))
+        self.assertFalse(out.exists())
+        # Rejected required steps invalidate the baseline.
+        self.probe(self.BUFFER.replace("data.update([7])", 'return "rejected", None'),
+                   "--propose", out, code=2)
+        self.assertFalse((out/"report.json").exists())
+
+    def test_witness_length(self):
+        out = self.source.parent/"length"
+        text = self.BUFFER.replace("data.update([7])", "data.update([7, 7])")
+        report = self.probe(text, "--propose", out, "--watch-sequence", "data")["proposals"]
+        row, = [r for r in report["candidates"] if r.get("kind") == "length"]
+        rule = json.loads((out/row["directory"]/"rule.json").read_bytes())
+        self.assertEqual(rule["minimum"], 6)
+        self.assertEqual(row["status"], "review")
+
+    def test_feedback_loop(self):
+        fixture = REPO/"research/structure-review"
+        app = fixture/"app/buffer.py"
+        out = self.source.parent/"feedback"
+        candidate = self.source.parent/"count"
+        candidate.mkdir()
+        for name in ("model.dsl", "obs.toml", "required.txt"):
+            (candidate/name).write_bytes((fixture/"count"/name).read_bytes())
+        (candidate/"driver.py").write_text("raise AssertionError('do not run proposal code')")
+        cmd = [native_xiryu(), "test", "source", "--domain", "protocol", "--structure",
+               "--probe-python", sys.executable, "--source", app, "--driver", app,
+               "--watch-sequence", "data", "--req", fixture/"required.txt",
+               "--candidate", candidate, fixture/"model.dsl", fixture/"obs.toml"]
+
+        def evaluate(folder, *extra):
+            proc = subprocess.run([*cmd, "--propose", folder, *extra], timeout=60, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 3, proc.stderr)
+            self.assertEqual(proc.stdout, (folder/"review.md").read_text(encoding="utf-8"))
+            self.assertLess(len(proc.stdout), 1800)
+            self.assertNotIn('"traces"', proc.stdout)
+            return json.loads((folder/"report.json").read_bytes())
+
+        report = evaluate(out, "--project", app.parent, "--function", "put")
+        self.assertEqual(report["candidates"][0]["status"], "unconfirmed")
+        self.assertIn("fill step 4", report["candidates"][0]["reason"])
+        self.assertEqual(report["alternative"]["check"], "VERIFIED")
+        self.assertEqual(report["alternative"]["replay"], "CONFORMS")
+        self.assertEqual(report["alternative"]["structure"], "FAIL")
+        self.assertEqual(report["mutations"]["scores"], {"baseline": 0, "alternative": 1})
+        self.assertEqual(report["mutations"]["added"], ["m1", "m2"])
+        self.assertEqual(report["mutations"]["lost"], [])
+        original = json.loads((out/"combined.json").read_bytes())
+        revised = json.loads((out/"alternative/combined.json").read_bytes())
+        self.assertEqual(original["cases"][-8:], revised["cases"][-8:])
+        self.assertEqual(revised["cases"][0]["requirement"], "fill")
+        path = candidate/"model.dsl"
+        path.write_text(path.read_text().replace("size < 3", "size < 2").replace("size >= 3", "size >= 2"))
+        failed = evaluate(out.parent/"wrong")
+        self.assertEqual(failed["alternative"]["status"], "unconfirmed")
+        self.assertIn("fill step 3", failed["alternative"]["reason"])

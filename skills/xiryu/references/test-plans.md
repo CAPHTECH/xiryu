@@ -619,3 +619,42 @@ snapshots from one jointly enabled prefix. Optionally include a finite, side-eff
 global sequence with `--watch-sequence NAME`. Inspect `probe.differences`, rejected cases and
 no_path separately. A difference need not matter to the contract. A missing call may reflect limited
 sampling. See the [Japanese guide](../../../docs/structure-source.ja.md) for a historical replay.
+
+### Proposal feedback
+
+When two concrete states collapse into one protocol state, start with the command below
+without `--candidate "$p/count"`. Run only with a trusted disposable Python driver. For a second
+pass, use a fresh directory and supply a separately written model, as shown here.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+p=research/structure-review
+w=$(mktemp -d)
+"$x" test source --structure --domain protocol --source "$p/app/buffer.py" \
+  --driver "$p/app/buffer.py" --probe-python python3 --watch-sequence data \
+  --req "$p/required.txt" --project "$p/app" --function put \
+  --candidate "$p/count" --propose "$w/report" "$p/model.dsl" "$p/obs.toml"
+```
+
+Exit 3 means review even with no proposals. Exit 2 means an input or execution error.
+Read stdout (`review.md`) first. Consult `source.json` for calls and traces, `report.json`
+for proposal evidence and mutation IDs, and individual `check.json`, `structure.json`
+and `*.failure.json` for verdicts and counterexamples. No model service is contacted.
+Mechanical edits support one simple init, Boolean flags, single-line actions and a flat
+observation map. They fit at most eight differences. Some observations apply only on
+specific paths. API drafts still need a contract and driver binding.
+
+Ask what an observed difference means to users. Here a parity toggle fails on the fourth
+put. Model capacity three using a count in a separate `model.dsl` with `obs.toml`
+(`$.review_length` reads the watched sequence length). Optional `required.txt` adds
+obligations to the original `--req`. Check that observations and invariants still cover
+the intended contract. The original driver runs repeatedly. Candidate scripts are unused.
+Both `--candidate` and optional paired `--project` / `--function` require `--req`.
+Keep both Python files inside the project and the new output directory outside it.
+
+Expect VERIFIED, CONFORMS and a remaining strict structure FAIL for the count model.
+The fixed plans, original probes and eight sampled episodes detect 0/2 versus 2/2 edits.
+Compare added, lost and excluded IDs. An unconfirmed alternative earns no comparison.
+This measures the entire proposal including added cases, with up to eight edits in one
+function. Review independent examples before adoption. It establishes neither semantic
+equivalence nor generalization to new defects.

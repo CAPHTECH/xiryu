@@ -10,7 +10,7 @@
 
 [状態を持つプロパティベーステスト（PBT）](docs/stateful-pbt.ja.md)では、DSFLから操作列を生成し、実装の応答と禁止条件を検査します。再現できた反例はSDKで回帰テストに使えます。
 
-ビルド済みのチェックアウトで、固定ケースは `xiryu test plan generate`、要求の見直しは `xiryu test source`、`xiryu test diagnose`、`xiryu test rank` を使います。オプションは `xiryu test diagnose --help` で確認できます。 [`test source --structure`](docs/structure-source.ja.md) ではモデルの構造と、明示指定時に Python の実際の呼び出しを照合できます。
+ビルド済みのチェックアウトで、固定ケースは `xiryu test plan generate`、要求の見直しは `xiryu test source`、`xiryu test diagnose`、`xiryu test rank` を使います。オプションは `xiryu test diagnose --help` で確認できます。 [`test source --structure`](docs/structure-source.ja.md) ではモデルの構造と、明示指定時に Python の実際の呼び出しを照合できます。[`--propose DIR`](docs/structure-source.ja.md#改善案の再検証) で短い診断を表示し、`--candidate DIR` で別の抽象化を再検証できます。
 
 [`xiryu test mutate`](docs/implementation-mutation.ja.md) は Python・Rust の実装を一時コピーで変異させ、通常テスト、固定 Plan、PBT の検出力を比較します。要求と観測の候補を、原本を変更せずに再評価できます。 payment 例では `--holdout-lines 23,26,29` で候補選択に使わない変異を予約し、検出の増減を測れます。
 

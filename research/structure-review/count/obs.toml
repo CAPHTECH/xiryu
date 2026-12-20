@@ -1,0 +1,5 @@
+schema = "xiryu-obs/v1"
+hidden = ["cleared"]
+[map]
+present = "$.present"
+size = "$.review_length"
