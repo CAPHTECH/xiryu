@@ -1,0 +1,17 @@
+[bindings]
+empty = "extend"
+oversized = "extend"
+
+[requirements.fill]
+kind = "test"
+reference = "research/driver-review/required.txt"
+
+[requirements.limits]
+kind = "implementation"
+reference = "service.py module docstring"
+
+[inputs.empty]
+values = "empty"
+
+[inputs.oversized]
+values = "length=2"

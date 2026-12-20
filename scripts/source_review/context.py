@@ -15,6 +15,10 @@ def excerpt(folder, focus):
         if name == "operation":
             return next(row for row in source["operations"] if row["symbol"] == key)
     report = json.loads((folder/"report.json").read_bytes())
+    if focus in ("sources", "driver_check"):
+        return report["alternative"][focus]
+    if focus == "unit":
+        return report["mutations"]["unit_comparison"]
     if focus in ("history", "alternative", "drafts"):
         return report[focus]
     if name == "mutation":
@@ -28,7 +32,7 @@ def read(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--read-review", required=True, type=Path)
     parser.add_argument("--focus", default="summary",
-                        help="summary, history, alternative, drafts, candidate/NAME, mutation/ID, operation/SYMBOL, trace/INDEX")
+                        help="summary, history, alternative, sources, driver_check, unit, drafts, candidate/NAME, mutation/ID, operation/SYMBOL, trace/INDEX")
     parser.add_argument("--chars", type=int, default=1200)
     parser.add_argument("--offset", type=int, default=0)
     args = parser.parse_args(argv)

@@ -5,9 +5,13 @@ from implementation_mutations import sha
 
 
 def identity(args):
-    return dict(inputs={k: sha(getattr(args, k).read_bytes()) for k in ("source", "driver", "spec", "obs", "req")},
-                function=args.function, watch=args.watch_sequence, python=args.probe_python,
-                plan=sha((args.propose/"combined.json").read_bytes()))
+    basis = dict(inputs={k: sha(getattr(args, k).read_bytes()) for k in ("source", "driver", "spec", "obs", "req")},
+                 function=args.function, watch=args.watch_sequence, python=args.probe_python,
+                 plan=sha((args.propose/"combined.json").read_bytes()))
+
+    if args.unit:
+        basis["unit"] = sha((args.project/args.unit).read_bytes())
+    return basis
 
 
 def record(args, result):
@@ -26,6 +30,12 @@ def record(args, result):
                preservation=alt["preservation"]["status"], reason=alt.get("reason"),
                candidate={p.name: sha(p.read_bytes()) for p in (args.propose/"alternative").iterdir()
                           if p.name in ("model.dsl", "obs.toml", "required.txt")})
+    if args.candidate_driver and args.candidate_driver.is_file():
+        row["candidate_driver"] = sha(args.candidate_driver.read_bytes())
+    if "driver_check" in alt:
+        row["driver_check"] = alt["driver_check"]["status"]
+    if "sources" in alt:
+        row["sources_sha256"] = sha(json.dumps(alt["sources"], sort_keys=True).encode())
     req = args.propose/"alternative/required.txt"
     if req.exists():
         row["requirements"] = sorted({line.strip() for line in req.read_text(encoding="utf-8").splitlines()

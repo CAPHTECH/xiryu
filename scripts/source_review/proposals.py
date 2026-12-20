@@ -193,6 +193,11 @@ def candidate(args, folder, report, rule, actions, text, obs, requirements):
 def drafts(operations):
     rows = []
     for op in operations:
+        if op.get("dispatch") == "observed" and op.get("input_gaps"):
+            for gap in op["input_gaps"]:
+                rows.append(dict(symbol=op["symbol"], finding="input_not_sampled", boundary=gap["missing"],
+                                 status="needs_contract_and_driver", evidence=gap))
+            continue
         if "missing_action" not in op and op.get("dispatch") not in ("not_observed", "not_exercised"):
             continue
         sites = op.get("boundary_sites", [])

@@ -648,7 +648,7 @@ Ask what an observed difference means to users. Here a parity toggle fails on th
 put. Model capacity three using a count in a separate `model.dsl` with `obs.toml`
 (`$.review_length` reads the watched sequence length). Optional `required.txt` adds
 obligations to the original `--req`. Check that observations and invariants still cover
-the intended contract. The original driver runs repeatedly. Candidate scripts are unused.
+the intended contract. The original driver runs repeatedly. A candidate directory never selects a script to run.
 Both `--candidate` and optional paired `--project` / `--function` require `--req`.
 Keep both Python files inside the project and the new output directory outside it.
 
@@ -699,4 +699,54 @@ Preservation checks compare literal invariant/never statements, old map entries 
 reachable public state values and enabledness under original actions. They require
 deterministic input protocols with one start, up to 1024 assignments per model and
 1024 reachable pairs. This conservative screen may flag equivalent rewrites. It does
-not certify behavior after new actions, real-world intent, or every earlier proposal.
+not certify the intended effects of new actions, real-world intent, or every earlier proposal.
+
+### Driver review
+
+When an API or a boundary is missing, the user's agent designs the test. First inspect
+`operation/SYMBOL` and `trace/INDEX`. Check `observed_via` for indirect calls even
+when the named action is missing. Check `input_gaps` for sampled pre-states that lack
+an empty input or reversed slice. Read the contract before choosing a relevant
+precondition, argument combination, expected result and observable side effects.
+Record deliberate exclusions. An implementation or a survivor can suggest a hypothesis.
+Neither authorizes silently redefining the requirement.
+
+Keep the baseline unchanged. Write a separate driver and proposal. Review both before
+running trusted code in a disposable project. With a built checkout run the following.
+
+```sh
+w=$(mktemp -d)
+x=xiryu-forge-rs/target/release/xiryu
+p=research/driver-review
+"$x" test source --domain protocol --structure --probe-python python3 \
+  --source "$p/app/service.py" --driver "$p/app/base.py" --watch-sequence items \
+  --req "$p/required.txt" --candidate "$p/proposal" --candidate-driver "$p/app/expanded.py" \
+  --project "$p/app" --function extend --unit unit.py --propose "$w/review" \
+  "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/review" --focus driver_check
+"$x" test source --read-review "$w/review" --focus sources
+"$x" test source --read-review "$w/review" --focus unit
+```
+
+Expect exit 3, 13 shared cases matched, CONFORMS and strict structure FAIL. Reads exit 0.
+The example detects m1 in addition to the unit test's m2. These are two teaching edits.
+See the [separate OSS evaluation](../../../research/review-loop/add/README.md).
+
+- For every new action bind its API in [sources.toml](../../../research/driver-review/proposal/sources.toml).
+  Exercise it in fixed cases. Optional `[inputs.ACTION]` maps parameter names to
+  classes such as `empty`, `length=2`, `negative` or `start > stop`. All listed classes must
+  match one call at that step. `[requirements.NAME]` records kind and reference.
+  Kinds are user, spec, test, implementation, mutation or hypothesis (default).
+  All except hypothesis need a reference. All references remain unverified.
+- Compare the original plan, probes and PBT on both drivers. Review order and inputs
+  of calls in the named Python file, action outcomes, old snapshot fields and the
+  watched sequence. After new actions the model checker for preservation compares
+  old operations from the projected state. Changed or unchecked evidence blocks
+  a candidate score. This does not prove the driver honest. Unsupported values,
+  other threads, unobserved effects and untested paths can hide changes.
+- Use the optional project-relative `--unit` Python reporter from the mutation workflow.
+  Check additional, shared, unit_only, missed and excluded edits. An empty denominator
+  means no score. Keep the original driver and unit reporter fixed across `--previous`
+  runs. Recheck any changes in the candidate driver and source declarations.
+  Freeze proposals before a new evaluation. Never use a held-out failure as tuning data
+  and then count the same failure as independent evidence.

@@ -36,6 +36,16 @@ def compare(original, candidate):
     if missing or changed or removed:
         return dict(status="changed", properties=missing, observations=changed, actions=removed)
     queue = [(initial(old), initial(new), [])]
+    added = sorted(new.to_internal.keys()-old.to_internal.keys())
+    if added:
+        # A new action can move to a different old state. Check the continuation there.
+        possible = old.all_states(1024)
+        names = tuple(old.pub_state(queue[0][0]))
+
+        def project(values):
+            return tuple((type(values.get(k)), values.get(k)) for k in names)
+
+        states = {project(old.pub_state(s)): s for s in possible}
     seen = set()
     for left, right, path in queue:
         key = (plans.cf._key(left, old.names), plans.cf._key(right, new.names))
@@ -57,4 +67,16 @@ def compare(original, candidate):
                 return dict(status="changed", path=path+[label], enabled_before=bool(a), enabled_after=bool(b))
             if a:
                 queue.append((a[0], b[0], path+[label]))
-    return dict(status="preserved", pairs=len(seen))
+        for label in added:
+            successors = new.successors(new.to_internal[label], right)
+            if len(successors) > 1:
+                raise ValueError("requires deterministic transitions")
+            for nxt in successors:
+                match = states.get(project(new.pub_state(nxt)))
+                if match is None:
+                    return dict(status="changed", path=path+[label], reason="no original state")
+                queue.append((match, nxt, path+[label]))
+    result = dict(status="preserved", pairs=len(seen))
+    if added:
+        result["added"] = added
+    return result

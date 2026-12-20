@@ -139,6 +139,8 @@ def main():
     p.add_argument("--propose", type=Path, metavar="DIR", help="generate and replay protocol candidates in a new directory")
     p.add_argument("--req", type=Path, help="preserve existing requirements in --propose candidates")
     p.add_argument("--candidate", type=Path, help="evaluate a separate protocol model, observations and optional additional requirements")
+    p.add_argument("--candidate-driver", type=Path, help="explicitly run a trusted Python driver with --candidate")
+    p.add_argument("--unit", type=Path, help="trusted project-relative unit reporter for --project")
     p.add_argument("--previous", type=Path, help="extend the review history of a previous --candidate run")
     p.add_argument("--project", type=Path, help="copy a trusted Python project for paired mutation comparisons")
     p.add_argument("--function", help="single Python function to mutate in --source")
@@ -147,6 +149,10 @@ def main():
         p.error("--probe-python requires --structure, --watch-sequence requires --probe-python")
     if args.propose and (not args.probe_python or args.domain != "protocol") or args.req and not args.propose:
         p.error("--req requires --propose, which requires --domain protocol and --probe-python")
+    if args.unit and not args.project:
+        p.error("--unit requires --project")
+    if args.candidate_driver and (not args.candidate or args.candidate_driver.suffix != ".py"):
+        p.error("--candidate-driver requires --candidate and a Python file")
     if args.previous and not args.candidate:
         p.error("--previous requires --candidate")
     if args.project and args.source.suffix != ".py":

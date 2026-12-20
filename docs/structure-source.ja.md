@@ -131,7 +131,7 @@ w=$(mktemp -d)
    事前条件、効果、具体的な入力とドライバーの接続を別途決めます。
 2. 別案には `model.dsl` と `obs.toml` を置きます。任意の `required.txt` は元の
    `--req` に追記されます。`$.review_length` は指定した列の長さです。
-   別案に同梱したスクリプトは使いません。元の不変条件や観測が失われていないか人が確認します。
+   別案に同梱したスクリプトは自動実行しません。元の不変条件や観測が失われていないか人が確認します。
 3. `candidate-*` と `alternative` の `check.json`、`structure.json`、失敗時の
    `*.failure.json` を参照します。モデル検査や再生に失敗した案は unconfirmed です。
    別案を修正して再試行します。review は採用の判定ではありません。
@@ -179,7 +179,7 @@ candidate/candidate-1、operation/put、trace/0 などを指定できます。�
 - 元の要求を引き継ぎ、invariant と never の行、観測マップ、初期状態から元の操作列で到達する
   状態の値と操作可否を比べます。各モデルの状態割当と到達ペアはそれぞれ最大1024です。
   初期状態が一つで決定的な入力操作を対象とします。変更や未確認は unconfirmed とし、
-  検出率の比較から外します。等価な書き換えも要確認になります。新しい操作を経た振る舞いや
+  検出率の比較から外します。等価な書き換えも要確認になります。新しい操作の効果や
   意図の正しさは保証しません。
 - 元のソース、ドライバー、モデル、観測、要求、共通の元プランの内容と対象関数・観測列・
   Python 指定が一致する履歴を使います。依存先や実行環境は別途固定します。前の有効な案と
@@ -187,3 +187,60 @@ candidate/candidate-1、operation/put、trace/0 などを指定できます。�
   前案の追加分を自動採用することはありません。
 - 退行の理由を説明できない場合や同じ根拠を繰り返す場合は反復を止めます。
   [独立評価](../research/review-loop/README.md) は案を固定してから行います。
+
+## ドライバーの変更を検査する
+
+利用者の AI は API 仕様や業務上の意図を読み、事前状態、引数の組み合わせ、期待値、
+観測すべき結果と副作用を決めます。xiryu はその案と検査の実行事実を照合します。
+同名操作のない API も、別の操作から呼ばれていれば `observed_via` に現れます。
+`input_gaps` は観測済みの操作についても、事前状態と引数名ごとに空入力や逆順スライスの
+不足を示します。端点アクセス、slice 判定、extend / update を手掛かりにした限定的な診断です。
+入力を変える前に、そのケースが契約上必要か確認してください。
+
+次の例は1件までのバッチを受け付ける実装で、空と2件を試します。元のテストは1件だけです。
+ドライバーとテストは通常の権限で実行されます。AI が作成したファイルも実行前に確認し、
+信頼できる使い捨ての環境に限ってください。
+
+```sh
+w=$(mktemp -d)
+x=xiryu-forge-rs/target/release/xiryu
+p=research/driver-review
+"$x" test source --domain protocol --structure --probe-python python3 \
+  --source "$p/app/service.py" --driver "$p/app/base.py" --watch-sequence items \
+  --req "$p/required.txt" --candidate "$p/proposal" --candidate-driver "$p/app/expanded.py" \
+  --project "$p/app" --function extend --unit unit.py --propose "$w/review" \
+  "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/review" --focus driver_check
+"$x" test source --read-review "$w/review" --focus sources
+"$x" test source --read-review "$w/review" --focus unit
+```
+
+終了3で共有13ケースが一致します。別案は VERIFIED、CONFORMS、構造監査は FAIL のままです。
+通常テストと元のモデルは m2 を検出し、別案は上限超過を許す m1 も検出します。
+続く3回の読み出しは終了0です。[実際の設定例](../research/driver-review/proposal/sources.toml)では
+次の情報を別々に指定します。
+
+- `[bindings]` で追加操作ごとに実際に呼ぶ API を指定します。固定ケースで各追加操作が
+  1回以上実行され、各ステップで指定 API に到達し、操作が受理されたことを確認します。
+- `[inputs.操作名]` は任意です。引数名に empty、nonempty、length=2、negative、zero、
+  positive、slice、start > stop、start == stop、non-unit stride などを指定します。
+  複数の引数を指定した場合は一度の呼び出しで全条件を満たす必要があります。
+- `[requirements.要求名]` に根拠の種類 kind と出典 reference を記します。
+  user、spec、test、implementation、mutation は出典必須です。省略時は hypothesis とし、
+  出典が記されたものも verified は false のままです。これは固定要求の申告情報です。
+  実装の振る舞いや変異から期待値の正しさを判定することはできません。
+
+元の固定ケース、構造プローブ、PBT を両ドライバーで各2回実行し、指定ファイル内の
+呼び出し順、単純な引数、受理・拒否、元の snapshot の各キー、任意の監視列を照合します。
+新操作の後も元の変数に投影できる状態から既存操作の可否と遷移を比較します。
+相違や未確認があれば別案は unconfirmed になり、その案のスコアは出ません。
+新操作自体の意図、任意オブジェクトや可変長引数の内容、戻り値・例外の詳細、外部副作用、
+別スレッド、未実行の経路は自動では検証できません。必要な結果は独立に観測してください。
+
+`--unit` はプロジェクト相対の Python ファイルです。成功は標準出力に
+`{"status":"pass"}` と終了0、アサーション失敗は `{"status":"failed","test":"名前"}` と
+終了1を返します。各方式を別のコピーで実行し、全方式で比較できる変異だけで
+共通検出・追加検出・通常テストのみの検出・双方の見逃しを集計します。
+比較可能な変異が0件ならスコアは null です。`--previous` には元のドライバーと通常テストを
+固定し、別案の変更履歴を残します。[OSS での評価結果](../research/review-loop/add/README.md)
+も参照してください。
