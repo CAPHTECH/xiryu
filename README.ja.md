@@ -22,6 +22,8 @@ Plan の差し替え前に [`xiryu test plan compare`](skills/xiryu/references/t
 
 [`test source --unit-gaps`](docs/structure-source.ja.md#通常テストと観測の不足) で、通常テストで確認できなかった引数や呼び出し順を調べ、別案の拒否・入力消費・状態変化を個別に検査できます。
 
+[`xiryu test triage --runs N`](skills/xiryu/references/test-plans.md#triage-independent-pbt-runs) はシードごとにプロセスを起動し直し、複数の反例を収集します。再現できない違反も終了コード1に反映します。
+
 [`xiryu test mutate`](docs/implementation-mutation.ja.md) は Python・Rust の実装を一時コピーで変異させ、通常テスト、固定 Plan、PBT の検出力を比較します。要求と観測の候補を、原本を変更せずに再評価できます。 payment 例では `--holdout-lines 23,26,29` で候補選択に使わない変異を予約し、検出の増減を測れます。
 
 [要求の不足を診断する手順](docs/requirement-diagnosis.ja.md)では、ビルド済みのチェックアウトで要求から実装を検査し、比較用の実装が通過した原因を探ります。要求の変更候補と回帰テストを採用前に再実行できます。診断スクリプトに `--pbt-plan FILE` を渡すと、通過した比較対象にPBTの操作列を再実行します。`--suggest-obs` でドライバーが出力する戻り値や副作用の観測候補を検査できます。
@@ -235,7 +237,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `domain init` | ネイティブ | |
 | `domain extract` | ネイティブ | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | ネイティブ | `.sqlm` を出力。その検査（`check --domain sql_migration`）は委譲 |
-| `test` | 委譲 | 計画の生成と縮小、実装解析、要求診断、観測の順位付け、実装の変異テスト（チェックアウトが必要） |
+| `test` | 委譲 | 計画の生成と縮小、PBT の反例収集、実装解析、要求診断、観測の順位付け、実装の変異テスト（チェックアウトが必要） |
 <!-- cli-coverage:end -->
 
 ネイティブ CLI は `trace refine`（`--concurrent` を含む）、`trace attest`、`conformance`、`test`、SQL 用の `guard` を `xiryu-forge/delegate.py` に委譲します。`trace check` と設定ファイル用の `guard` はネイティブで動きます（#137）。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。

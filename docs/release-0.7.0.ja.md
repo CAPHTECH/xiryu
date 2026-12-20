@@ -8,6 +8,7 @@
 2. 利用者の AI が入力、操作列、正常応答、拒否、入力消費などの観測案を作ります。別案のドライバーとモデルを再検査し、`--read-review DIR --focus decision` で保留理由を確認します。出典や業務上の妥当性は人が確認します。
 3. [実装変異](implementation-mutation.ja.md)では Python と Rust の実装に対して通常テスト・固定 Plan・PBT の検出集合を比較できます。`--verify-target` で実行対象を確認し、`--holdout-lines` で選択に利用しない変異を予約できます。Python の生存変異は `test source --explain-survivors` で別途追跡できます。
 4. [逐次 Plan の分析](../skills/xiryu/references/test-plans.md#reviewing-adequacy)では実行済みの状態・遷移・操作順と到達可能な範囲を比較できます。`guide --strategy adequacy` は予算内で追加候補を選び、`reduce` は明示した探索ケースだけを試験的に削除します。既存ケースの削除は引き続き `compare` で保留します。
+5. [複数の反例を収集](../skills/xiryu/references/test-plans.md#triage-independent-pbt-runs)するには `test triage --runs N` を使います。シードごとに独立して PBT を実行し、再現した違反をまとめます。`findings.json` の各実行結果には未確認の違反も残ります。同じ不具合が複数の違反として現れることがあります。
 
 ## 配布と互換性
 

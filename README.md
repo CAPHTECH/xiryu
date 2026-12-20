@@ -22,6 +22,8 @@ Use [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-tes
 
 [Sample unit test gaps](skills/xiryu/references/test-plans.md#unit-call-gaps) with `test source --unit-gaps`. Compare argument classes and call order, then check rejection and side effects separately in a candidate driver.
 
+[Collect PBT counterexamples](skills/xiryu/references/test-plans.md#triage-independent-pbt-runs) with `xiryu test triage --runs N`. Each seed starts a fresh process. Exit 1 retains violations even when no signature reproduces.
+
 Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-mutations) to compare unit tests, fixed plans and PBT on isolated Python or Rust edits. Recheck proposed requirements without changing the original files. Reserve source lines with `--holdout-lines 23,26,29` to measure gains and losses after selection on the payment example.
 
 [Diagnose missing requirements](skills/xiryu/references/test-plans.md#diagnose-requirement-gaps) in a built checkout. Check a driver against independent requirements, compare implementation variants and replay proposed tests before changing the contract. Use `--pbt-plan FILE` with the diagnosis script to replay generated paths against surviving variants. Add `--suggest-obs` to test hidden return values and side effects exposed by the driver.
@@ -293,7 +295,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `domain init` | native | |
 | `domain extract` | native | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | native | writes `.sqlm`; checking it (`check --domain sql_migration`) is delegated |
-| `test` | delegated | Plan generation and reduction, source review, diagnosis, observation ranking and implementation mutations (checkout required) |
+| `test` | delegated | Plan generation and reduction, PBT triage, source review, diagnosis, observation ranking and implementation mutations (checkout required) |
 <!-- cli-coverage:end -->
 
 The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `conformance`, `test` and

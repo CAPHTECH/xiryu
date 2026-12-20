@@ -51,6 +51,55 @@ class StatefulPBT(unittest.TestCase):
         self.assertNotIn(str(PAY), json.dumps(doc))
         return doc
 
+    def triage(self, code, name, target, *args, spec=SPEC, obs=OBS):
+        out = self.tmp / name
+        p = run_native(["test", "triage", "--domain", "workflow", spec, obs, "--cmd",
+                        shlex.join(target), "--out", out, "--runs", "3", "--seed", "5",
+                        "--depth", "12", *args])
+        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+        if code != 2:
+            report = json.loads((out / "findings.json").read_bytes())
+            self.assertEqual(report["exit_code"], code)
+            return report
+
+    def test_triage_continues_after_violation_and_replays_each_signature(self):
+        driver = self.tmp / "two.py"
+        driver.write_text(f"""import sys
+sys.path.insert(0, {str(PAY)!r})
+from payment import payment
+from stdio_driver import serve
+reset, step, state = payment()
+def broken(action):
+    if action in ('pass_fraud_check', 'receive_auth_webhook'):
+        return 'rejected', 'broken'
+    return step(action)
+serve(reset, broken, state)
+""", encoding="utf-8")
+        target = [sys.executable, "-B", str(driver)]
+        report = self.triage(1, "two", target, "--shrink-budget", "2")
+        self.assertEqual([r["seed"] for r in report["runs"]], [5, 6, 7])
+        self.assertEqual([r["finding"] for r in report["runs"]], ["F1", "F2", "F1"])
+        self.assertEqual([f["seeds"] for f in report["findings"]], [[5, 7], [6]])
+        self.assertEqual({f["key"][1] for f in report["findings"]},
+                         {"pass_fraud_check", "receive_auth_webhook"})
+        for finding in report["findings"]:
+            path = self.tmp / "two" / finding["plan"]
+            self.drive(0, "--plan", path)
+            replay = self.drive(1, "--plan", path, target=target)
+            self.assertEqual(replay["violation"]["log"][-1]["action"], finding["key"][1])
+        self.triage(2, "two", DRIVER)
+        self.assertEqual(report, json.loads((self.tmp / "two/findings.json").read_bytes()))
+
+    def test_triage_disabled_replay_does_not_hide_or_confirm_failures(self):
+        doc = self.triage(1, "unconfirmed", [*DRIVER, "1"], "--episodes", "12", "--shrink-budget", "0")
+        self.assertEqual(doc["findings"], [])
+        self.assertIn("disabled", [row["shrink"] for row in doc["runs"]])
+        clean = self.triage(0, "clean", DRIVER)
+        self.assertEqual(clean["findings"], [])
+        self.assertEqual([r["status"] for r in clean["runs"]], ["CONFORMS"] * 3)
+        self.triage(2, "error", [sys.executable, "-c", "exit(2)"])
+        self.assertFalse((self.tmp / "error/findings.json").exists())
+
     def test_seed_replay_and_rejection(self):
         doc = self.sample(0, "a", "--require-action-coverage")
         again = self.sample(0, "b")
@@ -118,6 +167,10 @@ serve(lambda: s.update(state="start"), step, s.copy)
         doc = self.sample(3, "uncertain", target=[sys.executable, "-B", str(driver)], spec=spec, obs=obs)
         self.assertEqual(doc["violation"]["reason_code"], "PROPERTY_UNCERTAIN")
         self.assertFalse((self.tmp / "uncertain/regression.json").exists())
+
+        index = self.triage(3, "unknown", [sys.executable, "-B", str(driver)], spec=spec, obs=obs)
+        self.assertEqual(index["findings"], [])
+        self.assertEqual([r["status"] for r in index["runs"]], ["INCOMPLETE"] * 3)
 
     def test_budget_and_coverage(self):
         for budget in [0, 2]:
@@ -303,6 +356,10 @@ serve(reset, lambda action: ("error", "unavailable"), snapshot)
         self.assertEqual(out["violation"]["reason_code"], "IMPLEMENTATION_ERROR")
         self.assertEqual(out["pbt"]["mutation"]["status"], "inconclusive")
         self.assertFalse((self.tmp / "impl_error/regression.json").exists())
+
+        index = self.triage(1, "errors", [sys.executable, "-B", str(driver)], "--shrink-budget", "2")
+        self.assertEqual(index["findings"], [])
+        self.assertEqual([r["reason"] for r in index["runs"]], ["IMPLEMENTATION_ERROR"] * 3)
 
     def test_guidance_flags(self):
         for flags in [("--pbt-strategy", "mutation"), ("--mutation-action", "submit_payment"),

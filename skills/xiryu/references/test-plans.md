@@ -994,3 +994,41 @@ Expect exit 3 for the review and 0 for each lookup. The reporter exercises posit
 - `unit-gaps` shows sampled argument classes, threshold positions, and adjacent calls. The reporter counts pairs from the same caller frame. Plans count pairs within a case, excluding reset and snapshot. Examples identify the first observed case and step per arm. Empty examples are hypotheses. Check reachability, legality and existing assertions separately. Child processes, other threads, generators, aliases, hidden state and unmeasured types can distort or escape sampling.
 - For newly bound actions, optional `[observations.ACTION]` in [sources.toml](../../../research/unit-gaps/proposal/sources.toml) associates return, rejection, consumption, mutation of arguments and state with distinct top-level snapshot keys mapped directly in obs.toml. Use one bound API call at that step. Check `driver_check.observations` for changes relative to the previous snapshot. The adapter supplies the meaning of each field. A constant or incorrectly measured field can conceal a defect.
 - An optional `exception` names the expected exception by class name. The trace must see it propagate from the bound API into step, and the mapped rejection flag must be true. Catch only the expected class for that action. Represent this modeled operation as applied, with rejection in the state. Leave unexpected exceptions as execution failures. Keep incidental error wording and internal implementation details out of the contract. Review new observations and single-field warnings even if replay succeeds.
+
+### Triage independent PBT runs
+
+Use this checkout command when a single early failure may hide other violations.
+Run trusted drivers in a disposable environment. Each seed starts a new process.
+External state still needs explicit cleanup by the driver.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+s=examples/api/payment_v2_design.dsl
+o=examples/api/payment_diff_obs.toml
+d="python3 -B examples/conformance/payment/payment.py"
+w=$(mktemp -d)
+"$x" test triage --domain workflow "$s" "$o" --cmd "$d 1" --out "$w/triage" --runs 4 --seed 7 --episodes 12 --depth 12
+# Expect exit 1. Replay the first reduced Plan on the repaired implementation.
+"$x" conformance --domain workflow "$s" "$o" --cmd "$d" --plan "$w/triage/seed-7/regression.json"
+```
+
+Expect four runs and three reproduced signatures for this one retry limit change,
+then CONFORMS (0). Read `findings.json` in the new output directory. Each run links
+its ordinary PBT report. Each finding links the shortest retained Plan among runs
+with the same failure key (reason, action, observation, sampled prior belief and,
+when applicable, forbidden conditions and state). The reducer checks the retained
+sequence twice. This establishes a repeatable discrepancy under those observations.
+Review the model, projection and driver before attributing an implementation defect.
+
+Seeds start at 0 by default. Each uses coverage guidance, one episode, depth 8
+and a separate 30-replay shrink budget by default. Use `--pbt-strategy random`
+for ordinary sampling. Each run still stops on its first violation. A common
+prefix may hide later defects across all seeds. Shrinking can stop before a
+minimal sequence is found. A disabled budget (0), failed confirmation or
+IMPLEMENTATION_ERROR produces no confirmed finding and still retains the verdict.
+
+Exit 0 means all samples conform, 1 includes any violation and 3 means incomplete
+without violations. Invalid traces stop the campaign with 5. Execution errors
+stop with 2 and may leave partial per-seed files without a final index.
+Use the original suite for adoption and coverage decisions. Keep discoveries
+on the current target separate from detection of later regressions.
