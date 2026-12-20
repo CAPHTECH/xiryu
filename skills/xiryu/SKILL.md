@@ -5,6 +5,8 @@ description: "Check whether a PR, rollout/deploy plan, Terraform/K8s/Docker Comp
 
 # xiryu (犀龍)
 
+For quality reviews of xiryu itself, use [xiryu-qa](../xiryu-qa/SKILL.md) to compare revisions and assess release readiness.
+
 xiryu unifies **five language surfaces** around two minimal, zero-dependency Rust TCB kernels (`xiryu-kernel`, watched RUP/DRAT checker, and `xiryu-tt`, dependent-type checker):
 1. **Core `.xry`**: narrow-waist finite-state transition IR and direct spec language (`bmc`, `induction`, `ltl`, `ltl_complete`), solved by CaDiCaL with every UNSAT proof certified by `xiryu-kernel` (audited with `check`, `meta`, and `structure`).
 2. **Declarative DSFLs (`.toml` + `.dsl` — Standard Recommended)**: zero-Python high-level domain layer (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`, or custom `.toml`), parsed by `xiryu-decl-ir` and lowered independently by `xiryu-decl-xry` and `xiryu-decl-semantics`. The native engine checks one-step equivalence with DRAT and cross-checks the result with explicit search.

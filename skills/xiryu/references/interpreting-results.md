@@ -1,5 +1,7 @@
 # Interpreting xiryu results
 
+For changes to xiryu itself, follow [xiryu-qa](../../xiryu-qa/SKILL.md). A VERIFIED model can still have a failing implementation. Read CONFORMS against the driven steps and projected fields, and count NOT_RUN cases as gaps. See the [retry example](test-plans.md) for a reproducible failure and replay.
+
 Both CLIs use `xiryu-forge-rs/src/verify.rs` and `cnf.rs` for verification. See also `xry_meta.rs`, `refine.rs` and `structure.rs` for native commands and `xiryu-forge/runner.py` and `xiryu-forge/delegate.py` for delegated commands.
 
 ## What each mode actually checks

@@ -1,0 +1,3 @@
+interface:
+  display_name: "Xiryu QA"
+  short_description: "Compare test evidence and assess release readiness"
