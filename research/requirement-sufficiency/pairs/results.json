@@ -1,0 +1,688 @@
+{
+  "blinker": {
+    "e7a10d998c1b8f3cfaa30c26f32c6726cbc2e2b1": [
+      {
+        "expected": [
+          "inside"
+        ],
+        "calls": [
+          "inside"
+        ],
+        "propagated": true
+      },
+      {
+        "expected": [
+          "inside"
+        ],
+        "calls": [
+          "inside"
+        ],
+        "propagated": true
+      },
+      {
+        "expected": [
+          "inside"
+        ],
+        "calls": [
+          "inside",
+          "outside"
+        ],
+        "propagated": true
+      },
+      {
+        "expected": [
+          "outside"
+        ],
+        "calls": [
+          "outside"
+        ],
+        "propagated": true
+      },
+      {
+        "expected": [
+          "outside"
+        ],
+        "calls": [
+          "outside"
+        ],
+        "propagated": true
+      },
+      {
+        "expected": [
+          "outside"
+        ],
+        "calls": [
+          "outside"
+        ],
+        "propagated": true
+      }
+    ],
+    "00e3d22781e0bc7a2b88b0815b0d41846e93f10e": [
+      {
+        "expected": [
+          "inside"
+        ],
+        "calls": [
+          "inside"
+        ],
+        "propagated": true
+      },
+      {
+        "expected": [
+          "inside"
+        ],
+        "calls": [
+          "inside"
+        ],
+        "propagated": true
+      },
+      {
+        "expected": [
+          "inside"
+        ],
+        "calls": [
+          "inside"
+        ],
+        "propagated": true
+      },
+      {
+        "expected": [
+          "outside"
+        ],
+        "calls": [
+          "outside"
+        ],
+        "propagated": true
+      },
+      {
+        "expected": [
+          "outside"
+        ],
+        "calls": [
+          "outside"
+        ],
+        "propagated": true
+      },
+      {
+        "expected": [
+          "outside"
+        ],
+        "calls": [
+          "outside"
+        ],
+        "propagated": true
+      }
+    ]
+  },
+  "baseline": 0,
+  "changes": [
+    [
+      "37b06bef3a51bd972f1240402ca39cd4c43b36d7",
+      "cf46ff7a36b652eaf271a34a69827fff7a057b3b",
+      0,
+      0
+    ],
+    [
+      "8d207760be4792feb4009f10d31003cfcc530b93",
+      "d9b98977ba6c6283c30c82568d1ed00dcca8053a",
+      1,
+      1
+    ],
+    [
+      "5f4cef775b816cadabf62fe73a6db2b12e139b95",
+      "aa39fd2746e8ea0377ab56d6cc919d698bde6feb",
+      1,
+      1
+    ],
+    [
+      "350e7420e508081c068339837ae43d84bd82ad7c",
+      "75a054f7a24501aed0c4f907f6f9d7de2c016ad0",
+      1,
+      1
+    ],
+    [
+      "b1e52ed96a5fb2fde59a06103425cb323cf55f9b",
+      "f545691dd2be93c7de61c11adfbe1adf9cf69fc8",
+      1,
+      1
+    ],
+    [
+      "1efefa40b6f72b94cc862a2cd1869fd40d8cad6f",
+      "c27764eb7e8530e2c9982de7e0a047d72eea6a24",
+      1,
+      1
+    ],
+    [
+      "c27764eb7e8530e2c9982de7e0a047d72eea6a24",
+      "6ce49a88cc688ecfde152e8b97b044222ff3f662",
+      1,
+      1
+    ],
+    [
+      "3daa6e5cf707488be4edfaad38a1cf572291dc5f",
+      "7cb6ff312d4184164f88c115f0e9e7b846621a34",
+      1,
+      1
+    ],
+    [
+      "7cb6ff312d4184164f88c115f0e9e7b846621a34",
+      "c5a44901cbcfcd6a4ac287f176b234d62a13b8d5",
+      1,
+      1
+    ],
+    [
+      "f6008d6a77bdca5f9b9c10e51e9e0f3cda10c7d4",
+      "7865eb7a19443867e31b82eb7e58ca9daec715ed",
+      1,
+      1
+    ],
+    [
+      "7865eb7a19443867e31b82eb7e58ca9daec715ed",
+      "fc8028325e7d695c93c460e47a53e283156a4f4f",
+      1,
+      1
+    ],
+    [
+      "5980b924fb9398204c1c71456630a457de038ded",
+      "41f2cb8fcc346d924c113cfc7ae689ee0828186d",
+      1,
+      2
+    ],
+    [
+      "3432e4e07449a52be0a36c53ffc8e408f317f609",
+      "4e8644a8ebc9377cdac58133f6e19af02ecf49b8",
+      3,
+      3
+    ],
+    [
+      "706f12af6307c5d48db7ae17e5d08cb9baca1443",
+      "5d0391225d34c951062944ad12dc12ffe9e42852",
+      4,
+      4
+    ],
+    [
+      "156f2679c94018ec4c6f3878e5c46590eb0b5749",
+      "c8b592825e6bf2b4972434f010a7192c122d65fa",
+      4,
+      4
+    ],
+    [
+      "930baee77642a7b79e0b1fcec6a8883382c15484",
+      "208b223f4d5c9d799cd8c68ece8e77316f1c8494",
+      5,
+      5
+    ],
+    [
+      "208b223f4d5c9d799cd8c68ece8e77316f1c8494",
+      "e0025200be5e7a8422655a821edb59dc17acfda3",
+      5,
+      5
+    ],
+    [
+      "2d4f01051aae3052843de928984b10a0fdeda416",
+      "345aff3b1576f6256bbcf50f3f7e10d6a9a55f70",
+      5,
+      5
+    ]
+  ],
+  "outcomes": [
+    {
+      "cases": [
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "data",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "data",
+              "other"
+            ]
+          ]
+        },
+        {},
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "data",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "data",
+              "other"
+            ]
+          ]
+        },
+        {},
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "",
+              "other"
+            ]
+          ]
+        },
+        {},
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "",
+              "other"
+            ]
+          ]
+        },
+        {},
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "error",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "error",
+              "other"
+            ]
+          ]
+        },
+        {},
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "error",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "error",
+              "other"
+            ]
+          ]
+        },
+        {}
+      ],
+      "unit": {
+        "passed": 11,
+        "failed": []
+      }
+    },
+    {
+      "cases": [
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "data",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "data",
+              "other"
+            ]
+          ]
+        },
+        {},
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "data",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "data",
+              "other"
+            ]
+          ]
+        },
+        {},
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "",
+              "other"
+            ]
+          ]
+        },
+        {},
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "",
+              "other"
+            ]
+          ]
+        },
+        {},
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "error",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "error",
+              "other"
+            ]
+          ]
+        },
+        {},
+        {},
+        {},
+        {},
+        {
+          "before.names": [
+            [
+              "other"
+            ],
+            [
+              "error",
+              "other"
+            ]
+          ],
+          "after.names": [
+            [
+              "other"
+            ],
+            [
+              "error",
+              "other"
+            ]
+          ]
+        },
+        {}
+      ],
+      "unit": {
+        "passed": 12,
+        "failed": []
+      }
+    },
+    {
+      "cases": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ],
+      "unit": {
+        "passed": 11,
+        "failed": [
+          "tests/test_sync.py::test_listener_removal"
+        ]
+      }
+    },
+    {
+      "cases": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ],
+      "unit": {
+        "passed": 13,
+        "failed": []
+      }
+    },
+    {
+      "cases": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ],
+      "unit": {
+        "passed": 15,
+        "failed": []
+      }
+    },
+    {
+      "cases": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ],
+      "unit": {
+        "passed": 16,
+        "failed": []
+      }
+    }
+  ]
+}

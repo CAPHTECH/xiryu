@@ -174,3 +174,22 @@ Of 16 supplied cases, nine lack modeled actions and eight require unmapped
 observations. These categories overlap. The experiment uses manual bindings
 and direct snapshot fields. It neither infers missing business concepts
 automatically nor establishes that AI ranking improves fault detection.
+
+### Check untested combinations
+
+When lifecycle and exception paths have been tested separately, ask which
+exits were actually exercised in each scope. In a built research checkout:
+
+```sh
+p=research/requirement-sufficiency/pairs
+python3 -B "$p/check.py" -v
+python3 -B "$p/gaps.py" blinker "$p/tested.json"
+```
+
+Expect exit 0 and a proposal for `temporary` with `abort`, with
+`seen_separately` true. The example uses a fixed campaign, declared factors,
+and supplied test history. Check the expected effect independently, such as
+whether notification stops after a temporary subscription is interrupted.
+A missing pair is a review question. A null proposal means only that all
+feasible pairs in the saved model were covered. For example, an operation
+during dispatch can escape every test if timing was never represented.
