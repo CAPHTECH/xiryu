@@ -21,7 +21,7 @@ def profile(args, symbols, sites):
         mutation.mutations.prepare(ctx, root)
         if mutation.unit(ctx, root)["outcome"] != "survived":
             raise ValueError("original unit reporter failed")
-        copy = Path(td)/"traced"
+        copy = Path(td).resolve()/"traced"
         mutation.mutations.prepare(ctx, copy)
         request = dict(source=str(copy/source), entry=str(copy/args.unit), symbols=symbols, sites=sites)
         proc = subprocess.run([sys.executable, "-B", Path(__file__).with_name("unit_probe.py").resolve()],

@@ -425,6 +425,20 @@ serve(reset, step, snapshot)
         self.assertEqual(proc.returncode, 3, proc.stderr)
         return json.loads((out/"report.json").read_bytes())
 
+    def test_unit_calls_with_aliased_tempdir(self):
+        import os
+        from unittest.mock import patch
+        alias = self.source.parent/"alias"
+        tmp = self.source.parent/"tmp"
+        tmp.mkdir()
+        if sys.platform == "win32":
+            alias = tmp.parent/"tmp"/".."/"tmp"
+        else:
+            alias.symlink_to(tmp, target_is_directory=True)
+        with patch.dict(os.environ, TMPDIR=str(alias)):
+            report = self.unit_gaps("alias-review", candidate=False)
+        self.assertEqual(report["unit_gaps"]["status"], "sampled")
+
     def test_sampled_unit_calls_and_effects(self):
         first = self.unit_gaps("first", candidate=False)
         report = self.unit_gaps("expanded")
