@@ -1,0 +1,7 @@
+mode bmc
+steps 1
+var a
+init a
+rule not a
+action step: true => true
+forbid a

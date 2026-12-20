@@ -1,0 +1,8 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "workflow",
+  "cases": [
+    {"id":"normal","purpose":"required_path","steps":[{"action":"run_normal"}]},
+    {"id":"one_retry","purpose":"required_path","steps":[{"action":"run_one_retry"}]}
+  ]
+}

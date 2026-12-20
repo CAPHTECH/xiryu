@@ -70,8 +70,12 @@ def scenario(tmp, name):
                 XIRYU_BIN=str(proxy), XIRYU_SUITE=str(cfg), PAYMENT_LIMIT="1" if name == "one_retry" else "2")
 
 
-def check(runner, name):
+def check(runner, name, *, selected=False):
     directory, cmd = RUNNERS[runner]
+    if selected:
+        filters = {"pytest": ["-k", "second_retry"], "go": ["-run", "TestPayment/second_retry"],
+                   "rust": ["second_retry"], "jest": ["-t", "second_retry"], "vitest": ["-t", "second_retry"]}
+        cmd = [*cmd, *filters[runner]]
     expected = CASES[name]
     with tempfile.TemporaryDirectory(prefix="xiryu sdk ") as td:
         tmp = Path(td)
@@ -100,6 +104,12 @@ def check(runner, name):
             for xml in (HERE / directory / "build/test-results/test").glob("TEST-*.xml"):
                 output += xml.read_text()
         wanted = ["second_retry", "reject_third_retry"] if not expected["exit"] else []
+        if selected:
+            marker = {"pytest": "1 deselected", "rust": "1 filtered out", "vitest": "1 skipped",
+                      "jest": '"numPassedTests":1', "go": "PASS: TestPayment/second_retry"}
+            wanted = ["second_retry", marker[runner]]
+            if runner == "go" and "TestPayment/reject_third_retry" in output:
+                raise AssertionError("filter ran the other Go subtest")
         if name == "one_retry":
             wanted.extend(["ENABLED_REJECTED", "retry_gateway_timeout", "auth_retries=1", "step=4"])
             if runner == "kotlin":
@@ -113,7 +123,9 @@ def check(runner, name):
         missing = [s for s in wanted if s not in output]
         if (p.returncode == 0) != (expected["exit"] == 0) or calls != int(name != "absent") or missing:
             raise AssertionError(f"{runner}/{name}: exit {p.returncode}, {calls} calls, missing {missing}\n{output[-1600:]}")
-        print(f"{runner}/{name}: expected runner exit {p.returncode}, CLI launches {calls}", flush=True)
+        label = name + (" (filtered)" if selected else "")
+        print(f"{runner}/{label}: expected runner exit {p.returncode}, CLI launches {calls}", flush=True)
+        return p.returncode, calls, output
 
 
 if __name__ == "__main__":

@@ -154,3 +154,27 @@ A green filtered view cannot establish that all cases passed. Missing tooling, i
 insufficient coverage and incomplete execution are not successful conformance.
 Framework exit codes differ from the CLI's. Run `python3 sdk/verify.py pytest` after setup
 to check error paths too. It returns 0 when the expected positive and negative outcomes agree.
+
+## Self-tests and mutation checks
+
+Use these commands in a checkout after building the release kernels and Forge with
+CaDiCaL available. Run from the repository root.
+
+```sh
+python3 -B tests/test_selftest.py
+python3 -B tests/run_tests.py -p 'test_selftest*.py'
+xiryu-forge-rs/target/release/xiryu meta --domain workflow --strict --verify-mutants-tv selftest/compiler/retries.dsl
+```
+
+The first two commands exit 0 when the checks pass. The outer payment test requires
+both inner CONFORMS/0 and CONFORMANCE_VIOLATED/1 with the expected stopping point.
+Inspect the failing test and inner diagnostics before attributing a failure to the model.
+The last command checks guard weakening. Expect base VERIFIED and three caught mutants
+(exit 0). A surviving mutant can reflect a redundant guard or missing requirements.
+An inconclusive mutant gives no detection evidence. The finite table also checks a
+stricter retry limit and a lost update, which guard deletion alone cannot cover.
+
+These are selected model and implementation checks. Shared parsing and finite observations
+limit independence. For the separate real-runner checks use
+`python3 -B selftest/sdk/matrix.py pytest` with pytest installed, or another runner
+from the checkout's `selftest/README.md`. An unavailable tool is an error.
