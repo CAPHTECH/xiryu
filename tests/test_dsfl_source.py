@@ -540,3 +540,18 @@ def clear():
         self.assertEqual(propagated["reveal"], "survived")
         self.assertEqual(rows["m5"]["arms"]["baseline"]["reach"], "unobserved")
         self.assertFalse(result["mutations"]["detected"]["baseline"])
+
+    def test_review_does_not_confuse_bounded_check_with_proof(self):
+        fixture = REPO/"research/driver-review"
+        candidate = self.source.parent/"bounded"
+        candidate.mkdir()
+        text = (fixture/"model.dsl").read_text().replace("mode induction", "mode bmc")
+        (candidate/"obs.toml").write_bytes((fixture/"obs.toml").read_bytes())
+        (candidate/"model.dsl").write_text(text.replace("steps 2", "steps 1"))
+        report = self.driver_review("weaker-check", "--candidate", candidate)
+        alt = report["alternative"]
+        self.assertEqual(alt["check"], "VERIFIED")
+        self.assertEqual(alt["status"], "unconfirmed")
+        self.assertEqual(alt["preservation"]["original"], {"mode": "induction", "steps": 2})
+        self.assertEqual(alt["preservation"]["candidate"], {"mode": "bmc", "steps": 1})
+        self.assertIn("weaker verification scope", alt["reason"])

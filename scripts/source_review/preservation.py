@@ -30,6 +30,11 @@ def initial(model):
 def compare(original, candidate):
     old, props, mapping = load(original)
     new, revised, projection = load(candidate)
+    # A bounded check and an induction proof can both report VERIFIED.
+    if new.spec.mode == "bmc" and (old.spec.mode != "bmc" or new.spec.steps < old.spec.steps):
+        return dict(status="changed", reason="weaker verification scope",
+                    original=dict(mode=old.spec.mode, steps=old.spec.steps),
+                    candidate=dict(mode=new.spec.mode, steps=new.spec.steps))
     missing = sorted(props-revised)
     changed = sorted(k for k, v in mapping.items() if projection.get(k) != v)
     removed = sorted(old.to_internal.keys()-new.to_internal.keys())

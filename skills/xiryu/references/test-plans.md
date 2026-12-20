@@ -698,7 +698,7 @@ structure FAIL. Reads exit 0 or 2 on error. Default focus is summary, default bu
 Preservation checks compare literal invariant/never statements, old map entries and
 reachable public state values and enabledness under original actions. They require
 deterministic input protocols with one start, up to 1024 assignments per model and
-1024 reachable pairs. This conservative screen may flag equivalent rewrites. It does
+1024 reachable pairs. A switch from induction to BMC or a shorter BMC bound leaves the alternative unconfirmed even if both checks print VERIFIED. This conservative screen may flag equivalent rewrites. It does
 not certify the intended effects of new actions, real-world intent, or every earlier proposal.
 
 ### Driver review

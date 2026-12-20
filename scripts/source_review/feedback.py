@@ -50,7 +50,8 @@ def alternative(args, text, probe, sample, row):
     plan = combined(folder, fixed, probe, sample)
     row["replay"] = replay(trial, plan, row["command"])
     if row["preservation"]["status"] != "preserved":
-        raise ValueError("original contract changed, inspect alternative.preservation")
+        reason = row["preservation"].get("reason", "original contract changed")
+        raise ValueError(f"{reason}, inspect alternative.preservation")
     row["status"] = "review"
     return trial, plan, folder/"rule.json"
 
