@@ -1,0 +1,1 @@
+capability sequence: plain -> inline -> multi -> blank

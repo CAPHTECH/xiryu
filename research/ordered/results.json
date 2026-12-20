@@ -1,0 +1,118 @@
+{
+  "rows": [
+    {
+      "id": "34f2cba9f9509909506adeff51ddebac6060bf1b",
+      "runs": {
+        "confirm": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "id": "b66acd85e80e1efe0262083c36f45ce5ff344506",
+      "runs": {
+        "confirm": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "id": "37843a5e4b121fb3fe3a9d49dd80e1ff4faa96a7",
+      "runs": {
+        "confirm": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "id": "2ae3eff215cf1396d8e5d21f9fba26c242715094",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    }
+  ],
+  "scores": {
+    "comparable": [],
+    "excluded": [
+      "2ae3eff215cf1396d8e5d21f9fba26c242715094",
+      "34f2cba9f9509909506adeff51ddebac6060bf1b",
+      "37843a5e4b121fb3fe3a9d49dd80e1ff4faa96a7",
+      "b66acd85e80e1efe0262083c36f45ce5ff344506"
+    ],
+    "detected": {
+      "unit": [],
+      "control": [],
+      "guided": [],
+      "mixed": []
+    },
+    "rates": {
+      "unit": null,
+      "control": null,
+      "guided": null,
+      "mixed": null
+    },
+    "vs_unit": {
+      "control": {
+        "additional": [],
+        "unit_only": [],
+        "missed": [],
+        "shared": [],
+        "combined": null,
+        "gain_points": null,
+        "recovered": null
+      },
+      "guided": {
+        "additional": [],
+        "unit_only": [],
+        "missed": [],
+        "shared": [],
+        "combined": null,
+        "gain_points": null,
+        "recovered": null
+      },
+      "mixed": {
+        "additional": [],
+        "unit_only": [],
+        "missed": [],
+        "shared": [],
+        "combined": null,
+        "gain_points": null,
+        "recovered": null
+      }
+    }
+  }
+}
