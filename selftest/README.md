@@ -10,7 +10,7 @@ python3 -B tests/test_selftest.py
 python3 -B tests/run_tests.py -p 'test_selftest*.py' -v
 ```
 
-The first Python command runs the PR smoke case. The second includes the remaining
+The first Python command runs the payment smoke case. The second includes the feedback checks and remaining
 checks discovered by manual QA. Expect exit 0 with no skips. To inspect the two
 inner verdicts directly, run these commands separately.
 
@@ -124,3 +124,52 @@ pytest, Go, Rust, Jest and Vitest also select only second_retry and check that t
 underlying plan still ran both cases. Swift and JUnit run the whole parameterized
 suite. These toolchain checks are separate from Python CI. Missing tools fail
 the selected command. Record unselected environments as untested.
+
+## Feedback checks
+
+[The workflow](feedback/requirements.dsl) gives four legal paths through PBT
+and requirement review. The [tests](../tests/test_selftest_feedback.py) replay
+observations from the built CLI through the translation-validated relation.
+The main smoke suite runs the four paths. Manual QA additionally checks safety,
+reachability and three deliberate bypasses of the model.
+
+* For payment, the target rejects the second retry. A separate [driver](feedback/record.py)
+  writes the reset, requested actions and outcomes of each process. The first three
+  launches must be the target, the original and the target again. Shrinking must
+  reproduce the exported sequence twice on the target and run that sequence on
+  the original before export. The unstable original passes the sampled sequence
+  and rejects the reduced one. Neither that run nor a zero budget may leave a
+  regression or an SDK regression suite.
+* For the [outbox](../research/observation/outbox), two variants omit the message
+  and one of them also omits the receipt. The original projection sees only a
+  saved order. Both observation gaps must earn zero initial detections. The
+  ranking must keep the same order on a held-out missing receipt, count the two
+  identical message histories once for priority and avoid double-counting the
+  overlap. Only for this fixture, the test accepts the first proposed projection
+  in a temporary directory and reruns the independent requirement. It must now
+  detect both variants. This gives no evidence that a real business requirement
+  should require a particular side effect.
+
+## Isolated implementation mutations
+
+With the Linux release builds above, run from the repository root.
+
+```sh
+python3 -B selftest/feedback/mutate.py > /tmp/xiryu-feedback.jsonl
+```
+
+The [experiment](feedback/mutate.py) applies one source edit at a time to a
+temporary copy. It rebuilds the Rust CLI offline, uses fresh Python processes
+without bytecode caches, and preserves the tests, driver and requirements.
+The original and restored controls must pass. Each edit runs twice. Build
+failures, timeouts, test errors, skips or inconsistent assertions invalidate the
+run. Discard partial output on nonzero exit.
+
+Compare the existing PBT, diagnosis and ranking modules with the four new
+feedback tests on the same edits. Each JSON line records the condition, CLI
+digest, edited source digest where applicable, test counts, sum of individual
+test durations in seconds and failed assertions per group. The tests run in
+parallel, so the sum excludes compilation and differs from wall time. Count a
+detection only after checking that the repeated assertion matches the intended
+change. A failure in both groups counts once in the union. Report survivors
+separately. The comparison measures these examples and these tests only.

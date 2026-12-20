@@ -320,6 +320,10 @@ To regression-test xiryu itself in a built checkout, run
 `python3 -B tests/run_tests.py -p 'test_selftest*.py'` from the repository root.
 See [self-tests and mutation checks](references/test-plans.md#self-tests-and-mutation-checks)
 for inner failures, independent observations and the separate SDK matrix.
+To compare the new feedback checks with selected regressions on Linux, use
+`python3 -B selftest/feedback/mutate.py` in a built checkout. It rebuilds an isolated
+CLI and tests fixed implementation edits. Inspect the before and after controls and
+the specific failing assertions before attributing any additional detection.
 Exit 0 covers the selected fixtures only.
 
 For [source review](references/test-plans.md#source-review) in Python, TypeScript, Rust, Go, Kotlin or Swift, run `python3 -B scripts/dsfl_source.py --domain DOMAIN --source FILE SPEC OBS` before driving a variant. Install `scripts/source_review/requirements.txt` for non-Python input. Read `xiryu-source-review/v1`. Exit 3 means static hints, 0 means none found, 2 means error. Never infer a requirement or a test verdict from a source hint.
