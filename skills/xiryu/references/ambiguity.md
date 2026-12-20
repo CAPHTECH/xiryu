@@ -47,7 +47,19 @@ printf '\nforbid shipments > 1\n' >> "$tmp"
   --internal-actions ship_order,dedup_ignore \
   --observe shipments \
   "$tmp"
+
+# 4. The original transitions still permit two shipments. Expect VIOLATION (1).
+rc=0
+"$x" check --domain workflow "$tmp" || rc=$?
+test "$rc" = 1
 ```
+
+Step 3 excludes the offending run from the comparison. Step 4 still reaches
+it. Before accepting a repair, update the transition guard if justified and
+recheck both safety and [independent positive capabilities](capability.md).
+Blocking all repeat notifications would also prevent the second shipment.
+Verify that a duplicate can still be received and ignored if the contract
+requires that behavior.
 
 Under `examples/api/payment_webhook_ambiguity.dsl`, `check` reports `VERIFIED` (`INFINITE-STEP VERIFIED (k-Induction)`), because shipping never exceeds payments received. Yet on two `recv_payment_ok` webhooks, both `dedup_ignore` (`shipments=1`) and `ship_order` (`shipments=2`) satisfy every stated safety requirement and reach the quiescent comparison point `state == ready`.
 
@@ -98,3 +110,156 @@ When `status` is not `DIVERGENT`, `advisory`, `initial_state`, `common_inputs`, 
 - The search carries no UNSAT uniqueness certificate (for declarative specs, 1-step DRAT TV certifies the lowering only).
 - `ambiguity` only compares **safety-satisfying** executions; run `xiryu check` separately to confirm the model cannot violate safety requirements.
 - Never claim uniqueness over implementations outside the model.
+
+### Check what the observations distinguish
+
+Ask for two examples that look identical at the chosen input boundary but require
+different outcomes. If both labels are trusted, the current information cannot
+determine a single answer. Ask which additional identifier matters. An order ID
+can distinguish two orders yet still conflate separate delivery lines.
+
+In a built research checkout, compare repeated notifications for a single key.
+
+```bash
+x=xiryu-forge-rs/target/release/xiryu
+p=research/requirement-sufficiency/identity
+for model in aggregate orders; do
+  rc=0
+  "$x" ambiguity --domain workflow --input-actions notify_a,notify_b,close,stay \
+    --inputs notify_a,notify_a --observe total "$p/$model.dsl" || rc=$?
+  echo "$model exit $rc"
+done
+```
+
+Expect DIVERGENT (1) for the aggregate model and NO_DIVERGENCE (0) for the
+per-order model on this sequence. Separately observe per-order effects in
+`conformance`. An implementation may dispatch to the wrong order while keeping
+the correct total. The checkout experiment
+`python3 -B research/requirement-sufficiency/identity_study.py --verify`
+exits 0 when the recorded controls, including intentional violations, match.
+These fixtures use two keys and synthetic policies. Confirm the actual contract
+before restricting the model or changing production observations.
+
+### When a new allowed sequence makes a warning disappear
+
+Keep the external source of the expected outcome alongside the inputs.
+A capability witness establishes feasibility. The observed effect in that
+witness cannot independently justify its own correctness. Check for alternative
+outcomes and missing observations, including callback order, cancellation
+effects and every recipient of a broadcast. When a condition is unclear, mark
+it unchecked and ask which effects are required.
+
+In a built research checkout, run
+`python3 -B research/requirement-sufficiency/external_study.py`.
+Exit 0 means the experiment ran. In the accounting fixture the B then A
+sequence is `path_only` without an expected total and `conflict` with the
+external total of two. The aggregate model returns `alternative`.
+These are experiment labels for final projections on small finite graphs.
+They do not change CLI verdicts or establish implementation conformance.
+
+### Review missing scenarios
+
+Use this review when all current plans pass but a public contract describes
+more inputs or effects. For each scenario, record the source, exact sequence
+and independently expected outcome. Check whether the DSFL declares each
+action and represents that outcome. Check the observation mapping and the
+actual run log separately. For example, a count of two deliveries leaves
+the returned receiver identities unchecked.
+
+In a built research checkout run
+`python3 -B research/requirement-sufficiency/perspectives/check.py -v`,
+then `python3 -B research/requirement-sufficiency/perspectives/audit.py`.
+Exit 0 checks the saved Blinker experiment, including known mismatches.
+Of 16 supplied cases, nine lack modeled actions and eight require unmapped
+observations. These categories overlap. The experiment uses manual bindings
+and direct snapshot fields. It neither infers missing business concepts
+automatically nor establishes that AI ranking improves fault detection.
+
+### Check untested combinations
+
+When lifecycle and exception paths have been tested separately, ask which
+exits were actually exercised in each scope. In a built research checkout:
+
+```sh
+p=research/requirement-sufficiency/pairs
+python3 -B "$p/check.py" -v
+python3 -B "$p/gaps.py" blinker "$p/tested.json"
+```
+
+Expect exit 0 and a proposal for `temporary` with `abort`, with
+`seen_separately` true. The example uses a fixed campaign, declared factors,
+and supplied test history. Check the expected effect independently, such as
+whether notification stops after a temporary subscription is interrupted.
+A missing pair is a review question. A null proposal means only that all
+feasible pairs in the saved model were covered. For example, an operation
+during dispatch can escape every test if timing was never represented.
+
+### Compare insertion timing
+
+For synchronous event delivery, try the same operation before dispatch,
+inside a callback and after dispatch. Observe entry and exit order, remaining
+registrations and the next delivery. A correct call count can hide an occupied
+registration slot. Ask whether interrupted invocations consume their allowance.
+
+In a built research checkout, run:
+
+```sh
+p=research/requirement-sufficiency/insertion
+python3 -B "$p/check.py" -v
+python3 -B "$p/questions.py"
+```
+
+Exit 0 checks the recorded experiment, including expected violations.
+The example proposes depth 2 after a registration survived the depth 1
+probe. With pymitter v1.1.3, `reproduce.py 2 2` records three calls.
+The count-only conformance check passes at depth 1 and reports
+CONFORMANCE_VIOLATED at depth 2. This follow-up rule is specific to the
+fixture. Synchronous re-entry does not cover concurrent or async scheduling.
+
+### Follow up on residual counts
+
+If two histories reach the same modeled state with the same visible result
+but leave different counts, try the same subsequent operation on both.
+Replay each history from a fresh instance. Measure counts separately if
+reading them may change the state.
+
+In a built research checkout run:
+
+```sh
+p=research/requirement-sufficiency/adaptive
+python3 -B "$p/check.py" -v
+python3 -B "$p/advise.py" listener
+python3 -B "$p/advise.py" cache --seed 7
+```
+
+Exit 0 indicates successful inspection of saved experiments. The listener
+example shows an effect_difference after subscribe and notify. The cache
+example reports no_difference_on_extension for the chosen writes. Its
+posthoc_differences came from additional read methods selected after
+opening the history. They are not blind detections. Counts can reflect
+lazy cleanup, and the supplied effects and operation vocabulary limit the
+conclusions. Confirm expected semantics before tightening a contract.
+
+### Compare equivalent API paths
+
+When an API documents a bulk operation as equivalent to repeated calls,
+record the source and preconditions. Use capability witnesses as base
+histories. Replay each path on a fresh instance and compare the documented
+effects, including ordering, duplicates and lookup results where relevant.
+Distinguish missing values from null. Keep exceptions separate.
+
+From a source checkout with the release binary built, run the research example.
+
+```sh
+p=research/requirement-sufficiency/relations
+python3 -B "$p/check.py" -v
+python3 -B "$p/findings.py"
+```
+
+Exit 0 checks the regenerated plan and saved evidence, then prints two
+directions of one historical multidict fix. The shortest examples use
+one key with a null value. The scripts do not rerun upstream tests.
+Ask whether the destination's lookup rules should apply after conversion.
+The direct check caught the same cases once given the conversion path.
+The relations are manually supplied. Agreement cannot rule out shared
+bugs or establish that the requirements are sufficient.

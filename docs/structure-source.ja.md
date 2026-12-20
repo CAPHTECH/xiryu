@@ -135,8 +135,8 @@ w=$(mktemp -d)
 3. `candidate-*` と `alternative` の `check.json`、`structure.json`、失敗時の
    `*.failure.json` を参照します。モデル検査や再生に失敗した案は unconfirmed です。
    別案を修正して再試行します。review は採用の判定ではありません。
-4. 別案または変異比較には `--req` が必要です。変異比較を省くときは `--project` と
-   `--function` を両方外します。比較時はプロジェクト内にソースとドライバーを置き、
+4. 別案または変異比較には `--req` が必要です。変異比較を省くときは `--function` を外し、
+   `--unit-gaps` も使わない場合は `--project` と `--unit` を外します。比較時はプロジェクト内にソースとドライバーを置き、
    出力先を外に置きます。対象関数の編集は最大8件です。各モデルの固定ケースに元の構造検査の
    操作列と PBT の共通サンプル（seed 7、8回、深さ12）を加えます。比較可能な編集に限り、
    検出の増減と生存を調べ、除外や打ち切りも確認します。追加要求を含む案全体の比較です。
@@ -169,6 +169,23 @@ python3 -B research/oss-blind/after/proposals.py "$w/sorted" "$w/proposals"
 "$x" test source --read-review "$w/next" --focus history --chars 600
 "$x" test source --read-review "$w/next" --focus mutation/m1 --chars 400
 ```
+
+退行を調べるには `"$x" test source --read-review "$w/next" --focus retention` を実行します。
+終了0で、例では比較基準が1回目、判定が review になります。構造監査は別に確認してください。
+候補が未確認、固定ケースや要求行が消失、既検出の変異を見逃した、または同じ変異を
+比較できなくなった場合は hold です。失った変異は lost、比較不能は unchecked に分けます。
+保留中の案は次の比較基準にせず、再試行しても最後に保持できた案と比較します。
+0回目は元のモデルです。従来の履歴で比較基準の保存がない場合は、直前の案が review なら
+その案の固定 Plan、そうでなければ元のモデルから始めます。それ以前の操作列は復元できません。
+review は人による確認に進めるという意味です。履歴と入力は信頼できるものを使ってください。
+
+同じモデルと観測に対する Plan 単体の差し替えには
+[`test plan compare`](../skills/xiryu/references/test-plans.md#retain-test-cases) を使います。
+消えたケースやプロパティ検査の無効化を検出すると終了3、維持なら0、入力エラーは2です。
+ケースの ID とケース間の順序を除き、目的・要求名・事前状態・操作順・重複数を比較します。
+`--retain FILE` は候補に足りないケースを追加し、必要なプロパティ検査を有効にして
+新しいファイルへ書きます。静的比較なので、統合後に conformance で再実行してください。
+[過去の不具合での確認結果](../research/plan-retention/README.md)も参照してください。
 
 例では終了3、2回目の追加検出・喪失ともに0件、構造監査は引き続き FAIL です。
 読み出しは終了0、入力エラーは終了2です。読み出し時にドライバーは実行しません。
@@ -302,3 +319,53 @@ m2 は両方で検出されます。m1 の比較式は元の操作列で53回実
 
 差がないときも等価変異とは断定できません。[SortedList の追試](../research/review-loop/index/README.md)
 では操作列を見直し、調査に使わなかった行で効果を評価しました。
+
+## 操作数に上限があるときの再提案
+
+`test plan guide --domain protocol --max-steps N BASE SPEC OBS` は、利用者の AI に渡す入力操作の候補を JSON で返します。BASE は既存の固定 Plan です。モデルの入力操作のうち Plan にないものが `unplanned` です。実際の API 呼び出しや引数が網羅されたかは判定しません。
+
+1. 同じ Plan の conformance 成功時の JSON を `--report FILE` で渡すと、試していない入力が `not_attempted`、拒否だけだった入力が `rejected_only` に分かれます。両方を `targets` として AI に渡します。実装やドライバー、環境は別途固定してください。
+2. 利用者の AI が前提状態に到達する手順と引数を調べ、リセットから始まる独立した `strict_probe` を新しい ID で提案します。未記述の API は別途 `test source` の結果から調べます。
+3. 同じコマンドに `--probes POOL --out NEW` を追加します。既存ケースをすべて維持し、残りの操作数に収まる候補のうち、新しく狙える入力操作の種類が1ステップ当たり最も多いものを順次追加します。同率なら種類数、次にファイル順を優先します。最適解は保証しません。元の Plan がすでに予算を超える場合も自動で削りません。
+4. 終了3は保留です。追加可能なケースだけ書き出すことがあるので `written` を確認します。終了0もレビュー用で、終了2は入力・出力エラーです。書き出した Plan で conformance と既知の不具合の検査を再実行し、新しい結果で再診断します。リセットや実行時間は予算に含めません。
+
+[決済例のコマンド](../skills/xiryu/references/test-plans.md#budgeted-test-guidance)と[SortedSet の追試](../research/plan-retention/README.md)を参照してください。
+
+今後の拡張については[要求と実装の検証十分性を改善する設計案](proposals/verification-adequacy.ja.md)を参照してください。提案中の CLI と現行機能を区別しています。
+
+## 逐次実行の検証範囲
+
+既存のテストが到達可能な振る舞いのどこを確かめたかを調べるときは、固定 Plan の成功記録を渡します。モデル、観測、Plan が一致する信頼できる記録を使用してください。生成した PBT ケースは固定 Plan として再実行します。
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+p=examples/conformance/payment/plan.json
+s=examples/api/payment_v2_design.dsl
+o=examples/api/payment_diff_obs.toml
+w=$(mktemp -d)
+"$x" conformance --domain workflow "$s" "$o" --plan "$p" \
+  --cmd "python3 -B examples/conformance/payment/payment.py" --check-properties --json > "$w/run.json"
+"$x" test plan guide --domain workflow --max-steps 12 --report "$w/run.json" \
+  --analysis-out "$w/analysis" "$p" "$s" "$o"
+"$x" test source --read-review "$w/analysis"
+"$x" test source --read-review "$w/analysis" --focus gaps
+"$x" test source --read-review "$w/analysis" --focus gap/G1
+```
+
+全コマンドが終了0で、適合結果は CONFORMS、guide は review です。5/23状態、4/43遷移、3/108操作対を確認できます。G1 の pass_fraud_check は未試行です。示される3操作はモデル上の到達例です。実装での到達や検出は新しい Plan で確認してください。
+
+- 出力先は新規ディレクトリです。review.md は要約、analysis.json は集計と不足例、run.json は観測値を含む元記録です。共有時は観測値と実行情報に注意してください。分析と抜粋はドライバーを実行しません。
+- `metrics` は確認数と分母、`rates` はその比です。完全で一意な観測だけを数えます。遷移は前状態・操作・後状態、操作対は開始状態と連続して適用された2操作の組です。リセットや拒否、曖昧な観測をまたぎません。拒否は別集計です。
+- 状態割当1,024以下、入力操作16以下で環境操作のないモデルを対象に初期集合から全探索します。上限、初期状態なし、未対応の場合は確認数を残し、分母と率は null にします。分母0の場合も率は null です。
+- `gaps` は未適用の入力操作のほか各指標最大16例です。モデル上で到達不能な操作も元の guide の未適用一覧には残ります。詳細の `unreachable_in_model` を確認してください。候補状態が複数ある経路は必ずその状態に到達するとは限りません。
+- 元の guide の出力と終了コードを維持します。予算による保留は終了3で、この場合も分析は読めます。入力不一致、初期状態検査なし、既存出力先などは終了2です。`--probes` によるケース選択は別に実行します。分析は実行環境の同一性、形式検証、変異検出を判定しません。
+
+## 通常テストと観測の不足
+
+信頼できる使い捨ての Python プロジェクトで、[実行例](../skills/xiryu/references/test-plans.md#unit-call-gaps)の `--unit-gaps` を使用します。最初は `--candidate` と `--candidate-driver` を省きます。`--project` 内の `--unit` を原本のコピーで通常実行と計測付き実行を各2回行い、API 呼び出しと固定ケース、構造検査、PBT の再生を照合します。`--function` を付けたときだけ別途変異を採点します。
+
+1. `--read-review DIR --focus unit-gaps` で未観測の入力分類・閾値・呼び出し順を調べます。原本の呼び出しが取れない場合や計測が一致しない場合は unknown です。通常テスト側の順序は同一呼び出し元フレーム内、Plan 側はリセット単位で集計します。観測した引数についてアサーションの有無は分かりません。
+2. 利用者の AI が実 API の許容範囲、入力の作り方、観測する効果を確認します。[例](../research/unit-gaps/app/expanded.py)では正数だけを試す通常テストに、負数・ゼロを加えました。イテレータを包んで取得件数を数え、戻り値と拒否、入力の消費を分けます。単一の合否フラグしかない場合は、何が違ったかを特定できる観測を検討してください。
+3. [sources.toml](../research/unit-gaps/proposal/sources.toml) の `[inputs.操作名]` に negative、zero、none、true、false、negative_step、open_stop などを指定できます。`[observations.操作名]` は追加操作ごとに return、rejection、consumption、mutation（引数の変更）、state の各観測と snapshot のキーを対応付けます。同じステップで対応 API を1回呼び、obs.toml の直接写像に別々のキーを使います。
+4. `exception` を指定すると、そのクラス名の例外が API から step に届き、rejection が真になったことを確認します。この例では負数を渡す操作自体は applied とし、拒否は状態で表します。予期しない例外を成功や変異検出に変換しないでください。
+5. 別案を指定して再検査し、`--focus driver_check` で直前の状態との差、`--focus decision` で保留理由を読みます。観測の意味はドライバーに依存します。例では追加した要求が実装の説明に由来するため、再生成功でも採用は保留です。別案の厳密な構造検査は、最後の結果を上書きする操作同士が可換でないため FAIL です。通常テストとの比較から未知の不具合への効果は推定できません。

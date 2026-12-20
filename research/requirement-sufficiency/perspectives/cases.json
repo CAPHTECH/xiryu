@@ -1,0 +1,18 @@
+{
+  "A":["boundary","send","no receivers","emit",{"count":0}],
+  "B":["effects","send","one receiver","attach emit",{"count":1}],
+  "C":["multiplicity","send","two receivers","attach another emit",{"count":2}],
+  "D":["lifecycle","disconnect","detach before sending","attach detach emit",{"count":0}],
+  "E":["identity","connect","deliver only for matching sender","filter emit_a emit_b",{"sender":true}],
+  "F":["identity","disconnect","disconnect one of two senders","filter bind_second remove_one emit_a emit_b",{"sender":true}],
+  "G":["lifecycle","connected_to","temporary connection and exit","temporary emit exit emit",{"count":0}],
+  "H":["exceptions","muted","mute then restore on exceptional exit","attach mute emit raise_error emit",{"count":1}],
+  "I":["lifecycle","connect","weak receiver collected","attach collect emit",{"count":0}],
+  "J":["effects","send","keyword data and returned pair","attach emit",{"payload":true}],
+  "K":["effects","receiver_disconnected","explicit disconnect callback","attach detach",{"disconnected":true}],
+  "L":["concurrency","send_async","asynchronous receiver and result","attach await_send",{"result":true}],
+  "M":["boundary","connect","sender zero and a different integer","filter_zero emit_zero emit_one",{"sender":true}],
+  "N":["time","muted","nested mute interval","attach mute mute exit emit",{"count":0}],
+  "O":["multiplicity","send","two receivers and both return values","attach another emit",{"pairs":true}],
+  "P":["concurrency","send_async","wrap synchronous receiver for async send","attach await_wrapped",{"result":true}]
+}

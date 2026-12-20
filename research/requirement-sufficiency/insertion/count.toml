@@ -1,0 +1,4 @@
+schema = "xiryu-obs/v1"
+[map]
+state = "$.state"
+calls = "$.calls"

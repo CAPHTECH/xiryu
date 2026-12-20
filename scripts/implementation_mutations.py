@@ -1,6 +1,7 @@
 """Single-site edits on UTF-8 source bytes. No driver or model discovery."""
 import ast
 import hashlib
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -121,3 +122,35 @@ def prepare(args, dest, edit=None):
     if not exe.is_file():
         raise ValueError("missing built binary")
     return [str(exe)]
+
+
+ENTRY = str(Path(__file__).with_name("verified_entry.py").resolve())
+
+
+def instrument(argv, root, args, edit):
+    if not getattr(args, "verify_target", False):
+        return argv
+    if args.source.suffix != ".py":
+        # Direct Cargo binary, built into a fresh target directory by prepare().
+        path = Path(argv[0])
+        digest = sha(path.read_bytes())
+        if edit and digest == args.executables[args.cmd][0]:
+            raise ValueError("unchanged binary cannot establish mutation identity")
+        import shlex
+        args.executables[shlex.join(argv)] = (digest, path, root/args.source,
+                                             edit["sha256"] if edit else args.original)
+        return argv
+    return [*argv[:2], ENTRY, str(root/args.source), edit["sha256"] if edit else args.original,
+            str(root.parent/(root.name+".loaded")), *argv[2:]]
+
+
+def checked(argv, call):
+    if argv[2:3] != [ENTRY]:
+        return call()
+    src, expected, marker = Path(argv[3]), argv[4], Path(argv[5])
+    marker.unlink(missing_ok=True)
+    result = call()
+    if not marker.is_file() or marker.read_text() != expected or sha(src.read_bytes()) != expected:
+        raise ValueError("isolated target load not confirmed")
+    result["loaded_sha256"] = expected
+    return result

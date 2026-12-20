@@ -1,0 +1,748 @@
+{
+  "listener": {
+    "seeds": {
+      "s0": {
+        "paths": [
+          [
+            "bind",
+            "nested"
+          ],
+          [
+            "bind",
+            "sequential"
+          ]
+        ],
+        "slots": 0,
+        "expected": {
+          "delivered": false
+        }
+      }
+    },
+    "candidates": {
+      "c0": {
+        "seed": "s0",
+        "suffix": [
+          "subscribe",
+          "notify"
+        ],
+        "expected": {
+          "delivered": true
+        }
+      }
+    }
+  },
+  "cache": {
+    "seeds": {
+      "s0": {
+        "paths": [
+          [
+            "lease_a",
+            "tick"
+          ],
+          []
+        ],
+        "slots": 0,
+        "expected": {
+          "a": false,
+          "b": false,
+          "c": false
+        }
+      },
+      "s1": {
+        "paths": [
+          [
+            "lease_b",
+            "tick"
+          ],
+          []
+        ],
+        "slots": 0,
+        "expected": {
+          "a": false,
+          "b": false,
+          "c": false
+        }
+      },
+      "s2": {
+        "paths": [
+          [
+            "put_a",
+            "lease_b",
+            "tick"
+          ],
+          [
+            "put_a"
+          ]
+        ],
+        "slots": 1,
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "s3": {
+        "paths": [
+          [
+            "put_b",
+            "lease_a",
+            "tick"
+          ],
+          [
+            "put_b"
+          ]
+        ],
+        "slots": 1,
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "s4": {
+        "paths": [
+          [
+            "lease_a",
+            "put_b",
+            "tick"
+          ],
+          [
+            "put_b"
+          ]
+        ],
+        "slots": 1,
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "s5": {
+        "paths": [
+          [
+            "lease_b",
+            "put_a",
+            "tick"
+          ],
+          [
+            "put_a"
+          ]
+        ],
+        "slots": 1,
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "s6": {
+        "paths": [
+          [
+            "lease_a",
+            "lease_b",
+            "tick"
+          ],
+          []
+        ],
+        "slots": 0,
+        "expected": {
+          "a": false,
+          "b": false,
+          "c": false
+        }
+      },
+      "s7": {
+        "paths": [
+          [
+            "lease_a",
+            "drop_a"
+          ],
+          []
+        ],
+        "slots": 0,
+        "expected": {
+          "a": false,
+          "b": false,
+          "c": false
+        }
+      },
+      "s8": {
+        "paths": [
+          [
+            "lease_b",
+            "flush"
+          ],
+          []
+        ],
+        "slots": 0,
+        "expected": {
+          "a": false,
+          "b": false,
+          "c": false
+        }
+      },
+      "s9": {
+        "paths": [
+          [
+            "put_a",
+            "put_b",
+            "drop_b"
+          ],
+          [
+            "put_a"
+          ]
+        ],
+        "slots": 1,
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "s10": {
+        "paths": [
+          [
+            "lease_a",
+            "put_a",
+            "tick"
+          ],
+          [
+            "put_a"
+          ]
+        ],
+        "slots": 1,
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "s11": {
+        "paths": [
+          [
+            "lease_b",
+            "put_b",
+            "tick"
+          ],
+          [
+            "put_b"
+          ]
+        ],
+        "slots": 1,
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      }
+    },
+    "candidates": {
+      "c0": {
+        "seed": "s0",
+        "suffix": [
+          "add_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "c1": {
+        "seed": "s0",
+        "suffix": [
+          "add_b"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "c2": {
+        "seed": "s0",
+        "suffix": [
+          "put_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "c3": {
+        "seed": "s0",
+        "suffix": [
+          "put_b"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "c4": {
+        "seed": "s0",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": false,
+          "b": false,
+          "c": true
+        }
+      },
+      "c5": {
+        "seed": "s1",
+        "suffix": [
+          "add_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "c6": {
+        "seed": "s1",
+        "suffix": [
+          "add_b"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "c7": {
+        "seed": "s1",
+        "suffix": [
+          "put_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "c8": {
+        "seed": "s1",
+        "suffix": [
+          "put_b"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "c9": {
+        "seed": "s1",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": false,
+          "b": false,
+          "c": true
+        }
+      },
+      "c10": {
+        "seed": "s2",
+        "suffix": [
+          "add_b"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c11": {
+        "seed": "s2",
+        "suffix": [
+          "put_b"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c12": {
+        "seed": "s2",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": true
+        }
+      },
+      "c13": {
+        "seed": "s3",
+        "suffix": [
+          "add_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c14": {
+        "seed": "s3",
+        "suffix": [
+          "put_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c15": {
+        "seed": "s3",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": true
+        }
+      },
+      "c16": {
+        "seed": "s4",
+        "suffix": [
+          "add_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c17": {
+        "seed": "s4",
+        "suffix": [
+          "put_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c18": {
+        "seed": "s4",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": true
+        }
+      },
+      "c19": {
+        "seed": "s5",
+        "suffix": [
+          "add_b"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c20": {
+        "seed": "s5",
+        "suffix": [
+          "put_b"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c21": {
+        "seed": "s5",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": true
+        }
+      },
+      "c22": {
+        "seed": "s6",
+        "suffix": [
+          "add_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "c23": {
+        "seed": "s6",
+        "suffix": [
+          "add_b"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "c24": {
+        "seed": "s6",
+        "suffix": [
+          "put_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "c25": {
+        "seed": "s6",
+        "suffix": [
+          "put_b"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "c26": {
+        "seed": "s6",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": false,
+          "b": false,
+          "c": true
+        }
+      },
+      "c27": {
+        "seed": "s7",
+        "suffix": [
+          "add_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "c28": {
+        "seed": "s7",
+        "suffix": [
+          "add_b"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "c29": {
+        "seed": "s7",
+        "suffix": [
+          "put_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "c30": {
+        "seed": "s7",
+        "suffix": [
+          "put_b"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "c31": {
+        "seed": "s7",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": false,
+          "b": false,
+          "c": true
+        }
+      },
+      "c32": {
+        "seed": "s8",
+        "suffix": [
+          "add_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "c33": {
+        "seed": "s8",
+        "suffix": [
+          "add_b"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "c34": {
+        "seed": "s8",
+        "suffix": [
+          "put_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": false
+        }
+      },
+      "c35": {
+        "seed": "s8",
+        "suffix": [
+          "put_b"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": false
+        }
+      },
+      "c36": {
+        "seed": "s8",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": false,
+          "b": false,
+          "c": true
+        }
+      },
+      "c37": {
+        "seed": "s9",
+        "suffix": [
+          "add_b"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c38": {
+        "seed": "s9",
+        "suffix": [
+          "put_b"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c39": {
+        "seed": "s9",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": true
+        }
+      },
+      "c40": {
+        "seed": "s10",
+        "suffix": [
+          "add_b"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c41": {
+        "seed": "s10",
+        "suffix": [
+          "put_b"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c42": {
+        "seed": "s10",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": true,
+          "b": false,
+          "c": true
+        }
+      },
+      "c43": {
+        "seed": "s11",
+        "suffix": [
+          "add_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c44": {
+        "seed": "s11",
+        "suffix": [
+          "put_a"
+        ],
+        "expected": {
+          "a": true,
+          "b": true,
+          "c": false
+        }
+      },
+      "c45": {
+        "seed": "s11",
+        "suffix": [
+          "put_c"
+        ],
+        "expected": {
+          "a": false,
+          "b": true,
+          "c": true
+        }
+      }
+    }
+  }
+}

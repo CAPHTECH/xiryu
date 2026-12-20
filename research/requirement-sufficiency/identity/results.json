@@ -1,0 +1,203 @@
+{
+  "inference": {
+    "visible": [
+      "customer",
+      "event_id"
+    ],
+    "collision": [
+      [
+        "repeat",
+        1
+      ],
+      [
+        "same_customer_other_order",
+        2
+      ]
+    ],
+    "initial_keys": [
+      [
+        "order_id"
+      ],
+      [
+        "payment_id"
+      ],
+      [
+        "tenant",
+        "local_number"
+      ]
+    ],
+    "challenged_keys": [
+      [
+        "order_id"
+      ],
+      [
+        "tenant",
+        "local_number"
+      ]
+    ],
+    "missing_line": [],
+    "supplied_line": [
+      [
+        "order_id",
+        "line"
+      ],
+      [
+        "tenant",
+        "local_number",
+        "line"
+      ]
+    ],
+    "model_mismatches": {
+      "order_id": [
+        "split_shipment"
+      ],
+      "payment_id": [
+        "new_payment_same_order",
+        "shared_payment_other_order",
+        "split_shipment"
+      ],
+      "tenant+local_number": [
+        "split_shipment"
+      ],
+      "order_id+line": [],
+      "tenant+local_number+line": []
+    }
+  },
+  "models": {
+    "aggregate": {
+      "check": "VERIFIED",
+      "capabilities": "5/5 satisfied",
+      "ambiguity": {
+        "notify_a,notify_a": "DIVERGENT",
+        "notify_a,notify_b": "DIVERGENT"
+      }
+    },
+    "orders": {
+      "check": "VERIFIED",
+      "capabilities": "5/5 satisfied",
+      "ambiguity": {
+        "notify_a,notify_a": "NO_DIVERGENCE",
+        "notify_a,notify_b": "NO_DIVERGENCE"
+      }
+    }
+  },
+  "first_failures": {
+    "correct": {
+      "unit": null,
+      "equal_inputs": null,
+      "aggregate": null,
+      "keyed_total": null,
+      "keyed_full": null
+    },
+    "always": {
+      "unit": "aa",
+      "equal_inputs": "aaa",
+      "aggregate": null,
+      "keyed_total": {
+        "word": "aaa",
+        "step": 2,
+        "observed": {
+          "state": "ready",
+          "total": 2
+        }
+      },
+      "keyed_full": {
+        "word": "aaa",
+        "step": 2,
+        "observed": {
+          "state": "ready",
+          "total": 2,
+          "sent_a": 2,
+          "sent_b": 0
+        }
+      }
+    },
+    "global": {
+      "unit": "ab",
+      "equal_inputs": "aab",
+      "aggregate": null,
+      "keyed_total": {
+        "word": "aab",
+        "step": 3,
+        "observed": {
+          "state": "ready",
+          "total": 1
+        }
+      },
+      "keyed_full": {
+        "word": "aab",
+        "step": 3,
+        "observed": {
+          "state": "ready",
+          "total": 1,
+          "sent_a": 1,
+          "sent_b": 0
+        }
+      }
+    },
+    "swap": {
+      "unit": "aa",
+      "equal_inputs": "aaa",
+      "aggregate": null,
+      "keyed_total": null,
+      "keyed_full": {
+        "word": "aaa",
+        "step": 1,
+        "observed": {
+          "state": "ready",
+          "total": 1,
+          "sent_a": 0,
+          "sent_b": 1
+        }
+      }
+    },
+    "last_only": {
+      "unit": null,
+      "equal_inputs": "aba",
+      "aggregate": null,
+      "keyed_total": {
+        "word": "aba",
+        "step": 3,
+        "observed": {
+          "state": "ready",
+          "total": 3
+        }
+      },
+      "keyed_full": {
+        "word": "aba",
+        "step": 3,
+        "observed": {
+          "state": "ready",
+          "total": 3,
+          "sent_a": 2,
+          "sent_b": 1
+        }
+      }
+    }
+  },
+  "detected": {
+    "unit": [
+      "always",
+      "global",
+      "swap"
+    ],
+    "equal_inputs": [
+      "always",
+      "global",
+      "swap",
+      "last_only"
+    ],
+    "aggregate": [],
+    "keyed_total": [
+      "always",
+      "global",
+      "last_only"
+    ],
+    "keyed_full": [
+      "always",
+      "global",
+      "swap",
+      "last_only"
+    ]
+  }
+}

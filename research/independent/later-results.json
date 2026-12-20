@@ -1,0 +1,1647 @@
+{
+  "population": [
+    "25c42bc6a007e633523796a0ef095956dc2ee393",
+    "7df0f55010c357dc991ec13138dbdc0d8909e64d",
+    "1f1ae93568b1a214f039294e6e264c1db8f02b73",
+    "299b82cd4835410fb2c121799b758c4dfa42de1c",
+    "e8059080a5b0534dc8ca2472745427a26cf5d792",
+    "4348a0ec0bae76c537765599e2229d6272daabb0",
+    "a59ba81be87f92e6b75067837da1e21d8f5dd15e",
+    "c4ce05e30edd27ce082c6b4a6e8c57a7c8acfa30",
+    "9b2f584333716a1e3b6b545e82f76ab1568b3094",
+    "d023d35324f3015320700675b47c302221970f34",
+    "5f87eb4316aa11877963fca1a755257c39a2b70a",
+    "9971bedb2db953e9d682892c1964f2d42cc30c82",
+    "270267b3de1eb10d135b7309ea90045fe3eea1f9",
+    "c629214760c78c0a2235e896d335cccfb3a64466",
+    "fbd55137fe47b44f55190c3714c75f1b21bf834d",
+    "af341af7fd98bd77246930eed7260ee64f83201e",
+    "bafe069b729fc6456a603bd3a87483e50c36c852",
+    "e6ce1b0f65a57c459fc5004ad84158447b65b0ac",
+    "172bcb3c5c7f22f24da608d13fa25d1576248067",
+    "71e070b35d8c136484e91189719c2a4eccd36fc3",
+    "67fcf640477c78605580f5ee703a54c73c1e7a8a",
+    "f89d7a3331ba6b5421273e556c0a738e3dd1dd35",
+    "237642ea8a6fa817a1067369c7c06bd5130fe0da",
+    "031c1a62bd3d7ee5820e10769fd544e060cdcd35",
+    "ca0586d550e0d8d7bdee97bcaacb0d260d766245",
+    "ed1bd2d4706535c3b00f38aa28e104eb26744433",
+    "3eb4053e1aacac53853f6e0abae556f280726f01",
+    "262dbb9805710cf31140f7566037e9f6178b6c28",
+    "288d6da0058a3e1e56842bd1ce6f4fc669658aea",
+    "0c5183863a056c39919ae4dea470e2d7b1a3b57b",
+    "2b8d5cddce4ea01f88a973551cd50479cf5fa45f",
+    "def2dabea858b6ecb84ee0c52e6e07929f2c409c",
+    "feaddee0ff87a1f6dd648efa1d447acb2e6a0962",
+    "e426d256b90bcef9aa4509ea345fca68ff21ae0c",
+    "752799b5c88e0823f1bd93e073edab0a6a7e5648",
+    "d032cab7798c7a072ecbb8ade4dfa50030c75cb5",
+    "6b1907de293a655fb77881bf81948f95fd15bd7c",
+    "0e6dce3a7a8c6f9c5deb80779cc1d293c80e2974",
+    "1b74b56d03bbe0d7496b8431aabe41598850ec0d",
+    "ddd678209da01d97844d61a2bd963ce4b67c0a0c",
+    "caaec943d83fc6876f7032032a4c83e4f5183239",
+    "dee22c93f7617380875b68bfa55c3cb0e0b35570",
+    "b8fe92096c4693ed0b134be7de88e00efed131f7",
+    "ce676d24136e6efa932df8a4f3bf4801b89e1dd0",
+    "7847d4324a581da8d0919734a8e50b2a6573b780",
+    "dc2664b4a7c66209485c9f5e359137bf4b365eb3",
+    "63ee583047181a055c21e64e732a7011290ca837",
+    "237388cc3220bdc7cfacc6f766304a49b42fb8e7",
+    "794fe558a666309856d066d0d2ec2e072370bc36",
+    "0e6acdf9b60765ecf9634d6f5c132ac1bebc616b",
+    "069b30002a985c02f1ab18409290a699fd649376",
+    "07eb790b4aa1aee88d78963fc4f740b03a9fb4a1",
+    "4a02e3662142d4576b0f0c6ac58d5f46dc13ab01",
+    "71253170de729b440993ae510765026a5beb3de5",
+    "958990e22c4ab6daf434d89cf2b86d7a4a7a9e3c",
+    "6d6052d60b21518f229d8c089ba6d76a7900f65e",
+    "f51a53bfd2fe9504063a33ef5f4a73e30d82d0e2",
+    "aa3fd14cc9b0124d1dee1d94ae764617b78f9661",
+    "c6b640cadeb46bc9a3882b792b9709ca13ee8816",
+    "fc43f8c688689a7dcc92a3bc3467269d903764ab",
+    "842a2b17a8e3f78462fe20cd4a88abd32085c111",
+    "ec3e6a1988be5a19de21242543013dd4ce270a13",
+    "319b24382341582defc71a15c7f74e144253d614",
+    "f7b44bba5c4a73ed42bab52cb8ede9d742d95e16",
+    "03a08ec2459bd616362c8d7414bf9388d71a0a0f",
+    "ba7ef9425f6983deaf0aedb616e8cdf0ece2f517",
+    "1c85ece40f9549bcc542eb9af9893597ab58f888",
+    "b5ebe5364125b166606ae34d278ed6756bdae45e",
+    "45a9b5148598ad493e7ed53ee257f2208dbefbaf",
+    "975c157ed93566910f00c3b4ec11a9da14a63e49",
+    "5e4893f87d96de1d80203e7e9ee0d6b9b8f89dd0",
+    "ddc0d867703639bd81abd9bf9bd4c7db28365a50",
+    "edb3346f835ca917efbfda5e2d6664ab952da369",
+    "6294fa6186399adfb8fcc5d7f597dfad0f78e814",
+    "95ce3352d64a3e4c3c91972c647e76dce4745e75",
+    "06626d5d47dc4d3c205a84dcc55b62df66aae624",
+    "71b46b06fb48abcd2f7a26d74c148a650d340386",
+    "6d43b18491d6ae0388b5dfb7b0fad860f65fe745",
+    "18c57c720fc5a7672439ea45a5393a8c1ff40d1e",
+    "b290c272d9a238a2d942d83ece4d68180172db3e",
+    "a51da8244b6f9ec59ec05f81f1555f943d9506b2",
+    "d71c4ad9f828117e609269701f6df10419ae90c8",
+    "be5793a55f58ee29521d8cbc9f14019f5833454e",
+    "fdbd43c569feb4388302ddee0551d18edd39fadc",
+    "f91c7339f16392dd01702b0259bf03a017acc974",
+    "7c10fbd5cb4bf7bd241b286a33beb3d900a155c9",
+    "3f43b98e8704e09206ed791e934a2e6f850e0803",
+    "5a62e4f75460b614dd633945d273fd1ec8011a44",
+    "18ebe6f04ee2450dd4615f10a68e921cc16f10e5",
+    "f5e92de40c3f2fcaedd00033e3f86c9168f10088",
+    "06f31819121eb0620d3165fda73a44cbf71b140d",
+    "def2d821c0a15ede86578660e7dc48e44bad9579",
+    "073d23421b60e05a99872e7b174902f4aa151f31",
+    "f0f662ea0739a74b8830b13487165828ae8dd790",
+    "bcbdae2f8629c5eabec75a5991ebcd405184fcde",
+    "d6e0d18c81c77548dc4849c450401d2ebcbf0e18",
+    "584acbc614aadeeec802f71be55f9e7ffb2319b6",
+    "bf786892028efc2605089f839b69e4dd2b4dff6e",
+    "5e6ae76a61861156cee4adf37d324488ed55522f",
+    "867798d4cec55164b8cb184911b30e65097b40b8",
+    "b0106bae267a9b257ee1cb9241df706b68a81a0e",
+    "37ae0d6dd5e9bcc6f36979c94738d667d64d8968",
+    "205dcb9f4f255bef37b830f73f8a62901b0a841e",
+    "315fc8fe2d6473233124e3784562026f5a3a1476",
+    "923ee9312265de2bcca0a192526fe6659d681335",
+    "9f29db1aaf2a2705cf47b654ccf465d6b5e831ee",
+    "2af32e1202bd5f47563116cbceea4e6b36814afd",
+    "428a0a2c8d9efa1bf57df6d92563c610eaf817dc",
+    "1b7f033d50589295f9f9b600e2d76dddf29af920",
+    "4f399222d0b7953856db06d7f269bd3ede9e32e7",
+    "528e0356db163dc1fe997a382701d46679413aa3",
+    "b3adf9ede35e44ec11dff95bfcb854213a6457aa",
+    "70885b5a9c76bfd420afe1a9f354725f59741a1a",
+    "adeda34bd11ff636f5f19238cf422a73e1455483",
+    "11faeef6ab3c00fce47432966f4415e7e8029fd7",
+    "5927603151b117de31d155ec35513539c9c7544a",
+    "619ab9ce9a0b37ca3a30e7ea792a9f6c7f32f142",
+    "f22a1e61536d283875c5d345a9f0181af2ecccf7",
+    "f90849b63d0797669eb01e27fe5615d06c2ce11f",
+    "cf186b5de4797602fef76c3391da2d110b88a954",
+    "4332c7e59aa68a10bbf4aac278d336fe29e67013",
+    "120ee0a59927a25c93a7f9b105d868b0cc3b8b22",
+    "946323176bbcff2da0fe4c14b155f362c370edae",
+    "24be4400152530567fc308578ce5e8072ad77982",
+    "3dd5980a6d73bb9902a4ab1fb1eb05d512081f86",
+    "2ce52d104921364729df909c03f52ae7e2085f82",
+    "9a3d7e31e6956446453ee0a9224b842bf21e3022",
+    "24035f663924f7e80b239b32519cded0c4d249c9",
+    "f7134fa18cdf30b9b39545104d9f75aab38818a0",
+    "7554159ff271a13416598cec16fd4e897116634f",
+    "396e9187e7dd144f2f7d8b7bddefd7d90c71faaf",
+    "b10b4c5abe7dae1a42d4fcdcb4d659004a3e19ba",
+    "361b92567361f377489ce608d5e6280e4f6f986b",
+    "4a02cad913adc981834d75129e851e81f3eb19e6",
+    "11c8280461c0604e27a6cffc1f2cd4ab2e66b9c0",
+    "05bd1299b594931bc67deff25c552d0fab580355",
+    "5bd5c263f9378eece7be45a92505828467e032ac",
+    "70d5b0fa02e438c054bc6b771fd023f08d5405c4",
+    "7f21fb14112e8f30a32db772f6c04ff7bd085503",
+    "7b18730e1ea51045c1ce017357cd38b86d7755eb",
+    "113f3e6f5dc840264f830489c15147a77ed7307a",
+    "e9c2ead90dbb38d801c5ab3995b4cfabd6db45ce",
+    "d700eef6f5d430d1b03d8403c2a7536627fa6a46",
+    "682797a7321d9ea8e7008569c092e449c0602a02",
+    "4a984ac77715499a2bc52f9df532b9435a7ae289",
+    "b0adf482b3278d2e46c4372e670f07c57f0f3624",
+    "fb30d305443d0e0fb2bede97b7b9c317ad59907f",
+    "42a979897f533a7710c7b70b8040d1403f6b0772",
+    "4539302eeecf254e6b1f1ea0d370443a86eee606",
+    "cca32949f12d473fd823e37a5530c30d2faa1332",
+    "f7476246b401b6d13bc9a0a4b3ea98ad78aae1ac",
+    "626ee86a376a366bb831c441b6f722ed8a4cfef0",
+    "f9d784067f021835c2e5b0e3de60cac009fd2536",
+    "4005f18dab7d36f2ac85f02778a2bb058614f2e7",
+    "acdb1d9e0642996136bd6514642c76d8704ccfed",
+    "9431bd7ac2bf134499c2f8602265d45e0b1ea0e6",
+    "e7fe24a00bd75ceadef23e29933272fddbdc1c6f",
+    "d49571b46cf5955af2bb2f5c9b3a3be188db3467",
+    "28359e0177642409171be1ad4769aaae538eb0d8",
+    "01520779d119c1fcafdb6bf6d23005a3e64f4736",
+    "599c0e7293b1321295f69b2bb41a27112d2ce7af",
+    "0f9237f394914d7bd2b455b1dd169a5d3ae167ac",
+    "67da4b090ea898f6d7001332a9f8cd5b95f080b6",
+    "0709a375096d79dcef73de257d96c5680315ebd0",
+    "8e0251f10c89422f92bf55fe718e2481f1c51426",
+    "277b6aa21af0ba0c5e6b5229748a56bbcecad98a",
+    "fbe3b49c543a9f62d1862125d482399dab77af64",
+    "8726eb0a6c5efc21bc0a3438278a4fec6d133fe7",
+    "a16e9c1c9b06747be55a7e301f279f8fac77693e",
+    "cd08f8de54550a49ea4d1aa67b2b89120564363e",
+    "519aee10fc6be9c8421bcd4f43217539501ba103",
+    "efd3e11a9a017fb677deb29332e5f63a0c00eee6",
+    "e96a633546e3d906d68c28a045a78ecdd881e50b",
+    "cbca4aa4e730e74e58b4a0352b5fb1ae204d4ae9",
+    "610533d1d9132531f9c29f9e212fa6e23805eda4",
+    "ed6704c47b25078aa5848bfa006348fb202677d4",
+    "b619526dffcda93058ccca8a9d0bd707dbda181f",
+    "6ec8aa78a3a969e664be64ee98fb6a09692b7372",
+    "fb33cf2c24e21a0fbbb5abf2dc5e484ee76ad03f",
+    "ff4340e1b242ce9806de59dce5122b338a748a60",
+    "e39ae39c0af6c9fde93062d3084c8b967a171508",
+    "45b6bf81e12613bdefb23c2ab888c4dd0deb6212",
+    "30cb691b43bfa8c6bf8ce0e2893fa625cc2f65db",
+    "00a53d852c08690be80a67382f7e426497c7f6b2",
+    "cd228c1300551f7a08289d5366e684ee734f4853",
+    "c904030580fe25ff430b5129900b5d622f9952e1",
+    "e8a7f5a1ab9d9c5d12fef13ac272d5b06cfdbad3",
+    "dcc6db7b7c44a914d20792e9220af24d8a92616c",
+    "99d9e9ea31b67fd22cb09399d934bb0405617a4d",
+    "af9351c34209af719d182eef82562c9f04288581",
+    "8d678c7afbc19e7e1604fc9bb1ba596c93211003",
+    "433b97883a36b23b0f62127eb0264a76a033300a",
+    "f0a4ea4531af3cb8bac35f46ef29c9b2462a07d5",
+    "cedf39c8b1c908e1f6e8c5122eaf77e27e4fe663",
+    "edb9970d02e29a30d470d63aab9d94d61a85d349",
+    "b6e2142145552227e6586b8094d069412d8dbe3b",
+    "12803d1f4ccafc6c0700f4cbb5543f0085694426",
+    "cff0091112bbbe6b0f9caf6de7c60d0201439d28",
+    "e8a9797245c838ec45a3c1bbb02af27f4c4f435d",
+    "05ab1ef5a64af11a875531c8edc629d43a05ede3",
+    "bc8c7acad2bcf9e0dc93f45c79a19d61794da012",
+    "b3b67e7d32ddb859e20a85bcb12536b00c8975d6",
+    "2be4c2b8044506acd691ae1ffe6eb378d5e4b576",
+    "f5774b65f79c4d71c38b2adb2eefcaff0867d142",
+    "5a3cd80c6fbc1276feaec0c096df534c3d163341",
+    "221e87745a9efc7afc433027bf0fd9bcfd987498",
+    "7d5d553065f399062989ccb56f0d84ad0fd0b6a0",
+    "c890be732f43bab8c893bf788328079a73afe2e4",
+    "8bbfc3d41a6378f25d962c79f1eddb20742e3a6f",
+    "4dbce3249cdd6123163a6faa9de81074de97f4ef",
+    "bfa2adb6c558a51c24ce8ad665564904855a9dc7",
+    "22cccfbb1f9319c2d1ade120aa3d39bcc9a5f00a",
+    "0edba927d3c0fc00d76e6df51bc1d082aea5e5e8",
+    "449dee231ef258f8c1793793410da7524d4bd757",
+    "0d74505531b3b10279f8e18572ba6857b2748936",
+    "2175ce39eb257829b6d36110684e34a89cb8f45f",
+    "7efbc062ee46a577d90944a416b29f46127eefda",
+    "ae37eb38a1d3958d764ff3ec43107116dfe29135",
+    "0a2a50784488dbd9300eca41306d01aaed362c62",
+    "28f5e8f142d191626280e98ebc4ce3773c0db9cd",
+    "8ee69910e85013d8df180cee4e188a38aa424553",
+    "41ac0cd5575d799cb7ea0ae59c97fc61ce38f3ef",
+    "012fa831ee8ff5eedcec31ca767f1a7e8c6ef37d",
+    "d825a348f177f047b30950f669a52364a4dc83a3",
+    "e35235ca22a0f9acbadfcde28b52711747efb349",
+    "2f13b1cabecda6eb4cf670263b85f10e3c4ad0d8",
+    "2119c2aa88cd3b4dceb14dd5f37bad38949c6541",
+    "22e24e89d5a0d909a12f6c2a5b2e521ee6d8f7b9",
+    "bca63e7f81b1b91c9b68d4e299b5af6d0e11fd65",
+    "0eb960f75ee9d8996e9ebc9b2f22810775004077",
+    "a3e894b036a18380a0ce0a56d57cf1a77ed26527",
+    "f0378729be9c9b014a076ccaa09991823b75e8fb",
+    "94e594830d4ee16c57b9743438cbb4250104b965",
+    "3d517d50584c66ede399e5962de2207e71412ea1",
+    "3598d8a422d16260356927d6764206a90a047a76",
+    "807e47cb25b1ac3b09fea05a51847d03fcbd226a",
+    "baef3d13724d6f08f0f28dc018a25867dda19c34",
+    "e733192454b73bbea8645e4dcbee95b13eba714c",
+    "39cbab56a7af77df630703d097dd1e843031288e"
+  ],
+  "rows": [
+    {
+      "id": "0e6acdf9b60765ecf9634d6f5c132ac1bebc616b",
+      "api": "chunked",
+      "runs": {
+        "unit": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 213
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 222
+          }
+        ],
+        "confirmation": [
+          {
+            "status": "fail",
+            "evidence": [
+              [
+                "fail",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": [
+                    "test_more.ChunkedTests.test_negative"
+                  ]
+                }
+              ],
+              [
+                "fail",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": [
+                    "test_more.ChunkedTests.test_negative"
+                  ]
+                }
+              ]
+            ],
+            "ms": 208
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 209
+          }
+        ],
+        "basic": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 289
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 301
+          }
+        ],
+        "extended": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 296
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 300
+          }
+        ]
+      },
+      "unit": false,
+      "confirmation": true,
+      "basic": false,
+      "extended": false
+    },
+    {
+      "id": "6b1907de293a655fb77881bf81948f95fd15bd7c",
+      "api": "seekable",
+      "runs": {
+        "unit": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 14,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 14,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 230
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 14,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 14,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 236
+          }
+        ],
+        "confirmation": [
+          {
+            "status": "fail",
+            "evidence": [
+              [
+                "fail",
+                {
+                  "n": 16,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": [
+                    "test_more.SeekableTest.test_maxlen_zero_bool_does_not_drop_items",
+                    "test_more.SeekableTest.test_maxlen_zero_peek_does_not_drop_items"
+                  ]
+                }
+              ],
+              [
+                "fail",
+                {
+                  "n": 16,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": [
+                    "test_more.SeekableTest.test_maxlen_zero_bool_does_not_drop_items",
+                    "test_more.SeekableTest.test_maxlen_zero_peek_does_not_drop_items"
+                  ]
+                }
+              ]
+            ],
+            "ms": 223
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 16,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 16,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 243
+          }
+        ],
+        "basic": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 311
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 329
+          }
+        ],
+        "extended": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 318
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 327
+          }
+        ]
+      },
+      "unit": false,
+      "confirmation": true,
+      "basic": false,
+      "extended": false
+    },
+    {
+      "id": "71b46b06fb48abcd2f7a26d74c148a650d340386",
+      "api": "windowed",
+      "runs": {
+        "unit": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 255
+          },
+          {
+            "status": "error",
+            "evidence": [
+              [
+                "error",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [
+                    "test_more.WindowedTests.test_basic (n=0)"
+                  ],
+                  "failed": []
+                }
+              ],
+              [
+                "error",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [
+                    "test_more.WindowedTests.test_basic (n=0)"
+                  ],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 237
+          }
+        ],
+        "confirmation": [
+          {
+            "status": "fail",
+            "evidence": [
+              [
+                "fail",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": [
+                    "test_more.WindowedTests.test_invalid_n"
+                  ]
+                }
+              ],
+              [
+                "fail",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": [
+                    "test_more.WindowedTests.test_invalid_n"
+                  ]
+                }
+              ]
+            ],
+            "ms": 238
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 229
+          }
+        ],
+        "basic": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 313
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 317
+          }
+        ],
+        "extended": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 303
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 309
+          }
+        ]
+      },
+      "unit": null,
+      "confirmation": true,
+      "basic": false,
+      "extended": false
+    },
+    {
+      "id": "958990e22c4ab6daf434d89cf2b86d7a4a7a9e3c",
+      "api": "sliced",
+      "runs": {
+        "unit": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 5,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 5,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 231
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 5,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 5,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 224
+          }
+        ],
+        "confirmation": [
+          {
+            "status": "fail",
+            "evidence": [
+              [
+                "fail",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": [
+                    "test_more.SlicedTests.test_negative"
+                  ]
+                }
+              ],
+              [
+                "fail",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": [
+                    "test_more.SlicedTests.test_negative"
+                  ]
+                }
+              ]
+            ],
+            "ms": 224
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 232
+          }
+        ],
+        "basic": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 302
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 305
+          }
+        ],
+        "extended": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 305
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 299
+          }
+        ]
+      },
+      "unit": false,
+      "confirmation": true,
+      "basic": false,
+      "extended": false
+    },
+    {
+      "id": "b8fe92096c4693ed0b134be7de88e00efed131f7",
+      "reason": "invalid syntax (<unknown>, line 7302)"
+    },
+    {
+      "id": "ba7ef9425f6983deaf0aedb616e8cdf0ece2f517",
+      "api": "seekable",
+      "runs": {
+        "unit": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 12,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 12,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 227
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 12,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 12,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 206
+          }
+        ],
+        "confirmation": [
+          {
+            "status": "error",
+            "evidence": [
+              [
+                "error",
+                {
+                  "n": 14,
+                  "skips": 0,
+                  "errors": [
+                    "test_more.SeekableTest.test_getitem",
+                    "test_more.SeekableTest.test_getitem_maxlen"
+                  ],
+                  "failed": []
+                }
+              ],
+              [
+                "error",
+                {
+                  "n": 14,
+                  "skips": 0,
+                  "errors": [
+                    "test_more.SeekableTest.test_getitem",
+                    "test_more.SeekableTest.test_getitem_maxlen"
+                  ],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 229
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 14,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 14,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 213
+          }
+        ],
+        "basic": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 305
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 290
+          }
+        ],
+        "extended": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 297
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 291
+          }
+        ]
+      },
+      "unit": null,
+      "confirmation": null,
+      "basic": null,
+      "extended": null,
+      "reason": "no confirmed assertion regression"
+    },
+    {
+      "id": "d71c4ad9f828117e609269701f6df10419ae90c8",
+      "api": "locate",
+      "runs": {
+        "unit": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 202
+          },
+          {
+            "status": "error",
+            "evidence": [
+              [
+                "error",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [
+                    "test_more.LocateTests.test_window_size_large"
+                  ],
+                  "failed": []
+                }
+              ],
+              [
+                "error",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [
+                    "test_more.LocateTests.test_window_size_large"
+                  ],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 212
+          }
+        ],
+        "confirmation": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 201
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 6,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 205
+          }
+        ],
+        "basic": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 284
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 279
+          }
+        ],
+        "extended": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 282
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 285
+          }
+        ]
+      },
+      "unit": null,
+      "confirmation": false,
+      "basic": null,
+      "extended": null,
+      "reason": "no confirmed assertion regression"
+    },
+    {
+      "id": "e6ce1b0f65a57c459fc5004ad84158447b65b0ac",
+      "api": "peekable",
+      "runs": {
+        "unit": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 20,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 20,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 237
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 20,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 20,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 224
+          }
+        ],
+        "confirmation": [
+          {
+            "status": "fail",
+            "evidence": [
+              [
+                "fail",
+                {
+                  "n": 21,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": [
+                    "test_more.PeekableTests.test_slicing_negative_step_omitted_stop"
+                  ]
+                }
+              ],
+              [
+                "fail",
+                {
+                  "n": 21,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": [
+                    "test_more.PeekableTests.test_slicing_negative_step_omitted_stop"
+                  ]
+                }
+              ]
+            ],
+            "ms": 241
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 21,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 21,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 225
+          }
+        ],
+        "basic": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 299
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 288
+          }
+        ],
+        "extended": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 290
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 293
+          }
+        ]
+      },
+      "unit": false,
+      "confirmation": true,
+      "basic": false,
+      "extended": false
+    },
+    {
+      "id": "f89d7a3331ba6b5421273e556c0a738e3dd1dd35",
+      "api": "ichunked",
+      "runs": {
+        "unit": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 211
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 7,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 231
+          }
+        ],
+        "confirmation": [
+          {
+            "status": "error",
+            "evidence": [
+              [
+                "error",
+                {
+                  "n": 8,
+                  "skips": 0,
+                  "errors": [
+                    "test_more.IchunkedTests.test_zero_nonempty"
+                  ],
+                  "failed": [
+                    "test_more.IchunkedTests.test_negative"
+                  ]
+                }
+              ],
+              [
+                "error",
+                {
+                  "n": 8,
+                  "skips": 0,
+                  "errors": [
+                    "test_more.IchunkedTests.test_zero_nonempty"
+                  ],
+                  "failed": [
+                    "test_more.IchunkedTests.test_negative"
+                  ]
+                }
+              ]
+            ],
+            "ms": 223
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass",
+                {
+                  "n": 8,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ],
+              [
+                "pass",
+                {
+                  "n": 8,
+                  "skips": 0,
+                  "errors": [],
+                  "failed": []
+                }
+              ]
+            ],
+            "ms": 210
+          }
+        ],
+        "basic": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 292
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 289
+          }
+        ],
+        "extended": [
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 304
+          },
+          {
+            "status": "pass",
+            "evidence": [
+              [
+                "pass"
+              ],
+              [
+                "pass"
+              ]
+            ],
+            "ms": 293
+          }
+        ]
+      },
+      "unit": null,
+      "confirmation": null,
+      "basic": null,
+      "extended": null,
+      "reason": "no confirmed assertion regression"
+    }
+  ],
+  "summary": {
+    "comparable": [
+      "0e6acdf9b60765ecf9634d6f5c132ac1bebc616b",
+      "6b1907de293a655fb77881bf81948f95fd15bd7c",
+      "958990e22c4ab6daf434d89cf2b86d7a4a7a9e3c",
+      "e6ce1b0f65a57c459fc5004ad84158447b65b0ac"
+    ],
+    "excluded": [
+      "71b46b06fb48abcd2f7a26d74c148a650d340386",
+      "b8fe92096c4693ed0b134be7de88e00efed131f7",
+      "ba7ef9425f6983deaf0aedb616e8cdf0ece2f517",
+      "d71c4ad9f828117e609269701f6df10419ae90c8",
+      "f89d7a3331ba6b5421273e556c0a738e3dd1dd35"
+    ],
+    "detected": {
+      "unit": [],
+      "basic": [],
+      "extended": []
+    },
+    "rates": {
+      "unit": 0.0,
+      "basic": 0.0,
+      "extended": 0.0
+    },
+    "vs_unit": {
+      "basic": {
+        "additional": [],
+        "unit_only": [],
+        "missed": [
+          "0e6acdf9b60765ecf9634d6f5c132ac1bebc616b",
+          "6b1907de293a655fb77881bf81948f95fd15bd7c",
+          "958990e22c4ab6daf434d89cf2b86d7a4a7a9e3c",
+          "e6ce1b0f65a57c459fc5004ad84158447b65b0ac"
+        ],
+        "shared": [],
+        "combined": 0.0,
+        "gain_points": 0.0,
+        "recovered": 0.0
+      },
+      "extended": {
+        "additional": [],
+        "unit_only": [],
+        "missed": [
+          "0e6acdf9b60765ecf9634d6f5c132ac1bebc616b",
+          "6b1907de293a655fb77881bf81948f95fd15bd7c",
+          "958990e22c4ab6daf434d89cf2b86d7a4a7a9e3c",
+          "e6ce1b0f65a57c459fc5004ad84158447b65b0ac"
+        ],
+        "shared": [],
+        "combined": 0.0,
+        "gain_points": 0.0,
+        "recovered": 0.0
+      }
+    }
+  }
+}

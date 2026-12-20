@@ -1,0 +1,22 @@
+{
+  "review": "1. The `internal` transition from B to A should not raise an exception. This is because internal transitions do not leave the state. The spec should ensure that `internal` transitions do not raise exceptions.\n2. The `reflexive` transition from A to B should not raise an exception. This is because reflexive transitions do not leave the state. The spec should ensure that `reflexive` transitions do not raise exceptions.\n3. The `condition` for transitioning from A to B should not allow the transition if the condition fails. This is because the spec should ensure that transitions are only allowed if the conditions are met.",
+  "words": [
+    "IRLG",
+    "RLIG",
+    "GIRL",
+    "GIRL",
+    "IRLG",
+    "RLIG",
+    "GIRL",
+    "GIRL",
+    "IRLG",
+    "RLIG",
+    "GIRL",
+    "GIRL",
+    "IRLG",
+    "RLIG",
+    "GIRL",
+    "GIRL"
+  ],
+  "extract": "1. `'machine.prepare_event'`\n2. `'transition.prepare'`\n3. `'transition.conditions'`"
+}

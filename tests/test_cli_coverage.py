@@ -456,6 +456,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "--help"], "`xiryu trace`"),
                 (["trace", "--jsonl", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
+                (["test", "triage", "--help"], "`xiryu test`"),
                 (["test", "rank", "--help"], "`xiryu test`"),
                 (["conformance", "a", "b", "--cmd", "c"], "`xiryu conformance`"),
                 (["distinguish", "a", "--list-mutants"], "`xiryu distinguish`"),

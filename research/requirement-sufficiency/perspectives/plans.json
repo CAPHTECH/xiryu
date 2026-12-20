@@ -1,0 +1,16 @@
+{
+  "7": {
+    "A": "ABDEFG",
+    "P": "ABDCEH",
+    "C": "ABDEFG",
+    "X": "ABDEFG",
+    "X2": "EFGHIJ"
+  },
+  "19": {
+    "A": "IKMPOJ",
+    "P": "IKMANG",
+    "C": "ABCDEF",
+    "X": "ABCDEF",
+    "X2": "CEFGHI"
+  }
+}

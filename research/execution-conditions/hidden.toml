@@ -1,0 +1,5 @@
+schema = "xiryu-obs/v1"
+hidden = ["wrong"]
+ignore = ["$.wrong"]
+[map]
+unavailable = "$.unavailable"

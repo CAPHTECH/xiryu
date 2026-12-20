@@ -12,6 +12,22 @@ Run individual DSFL cases in pytest, Vitest, Jest, cargo test, Swift Testing, JU
 
 In a built checkout, use `xiryu test plan generate` for fixed cases and `xiryu test source`, `xiryu test diagnose` and `xiryu test rank` for review. Run `xiryu test diagnose --help` for options. Use [`test source --structure`](skills/xiryu/references/test-plans.md#structural-review) to review model laws and optionally trace Python dispatch. Use [`--propose DIR`](skills/xiryu/references/test-plans.md#proposal-feedback) for a short Markdown review and `--candidate DIR` to replay another abstraction. Use [review history](skills/xiryu/references/test-plans.md#review-history) to check for regressions with `--previous DIR` or retrieve a bounded excerpt with `--read-review DIR`. [Check changed drivers](skills/xiryu/references/test-plans.md#driver-review) with `--candidate-driver FILE` and compare detections with `--unit FILE`. Use [`--explain-survivors`](skills/xiryu/references/test-plans.md#surviving-edits) for opt-in Python expression traces after scoring.
 
+Use [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-test-cases) before replacing a plan. Exit 3 holds a proposal that drops cases or property checks. Replay a new `--retain FILE` plan. Read `test source --read-review DIR --focus retention` for lost checks across rounds.
+
+[Use `xiryu test plan guide --max-steps N`](skills/xiryu/references/test-plans.md#budgeted-test-guidance) to find missing input actions and fit AI-proposed probes into a total step budget. Replay any output, including partial plans on exit 3.
+
+[Analyze a serial run](skills/xiryu/references/test-plans.md#serial-plan-adequacy) with `test plan guide --report FILE --analysis-out DIR` to compare observed states, transitions and action orders with a finite model. Read `test source --read-review DIR --focus gaps` for examples.
+
+To [review a requirement against the implementation](skills/xiryu/references/test-plans.md#review-a-requirement-against-the-implementation), compare expected effects across paths. A `Decision review` summary requires manual review even when no hold reasons are listed.
+
+[Review test gaps](skills/xiryu/references/test-plans.md#reviewing-adequacy) with `test source --read-review DIR --focus decision` and `--focus gaps`. Use `--verify-target` when scoring edits, `test plan guide --strategy adequacy` for optional selection and `test plan reduce` to replay proposed deletions. Review holds and rerun before adoption.
+
+[Sample unit test gaps](skills/xiryu/references/test-plans.md#unit-call-gaps) with `test source --unit-gaps`. Compare argument classes and call order, then check rejection and side effects separately in a candidate driver.
+
+[Collect PBT counterexamples](skills/xiryu/references/test-plans.md#triage-independent-pbt-runs) with `xiryu test triage --runs N`. Each seed starts a fresh process. Exit 1 retains violations even when no signature reproduces. Add `--unit-review DIR` to prioritize enabled actions and sequences linked to sampled Python unit gaps.
+
+[Read triage findings](skills/xiryu/references/test-plans.md#read-findings-with-a-review) alongside a saved source review with `test source --read-review DIR --triage RUN --focus findings`. The lookup preserves the adoption decision.
+
 Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-mutations) to compare unit tests, fixed plans and PBT on isolated Python or Rust edits. Recheck proposed requirements without changing the original files. Reserve source lines with `--holdout-lines 23,26,29` to measure gains and losses after selection on the payment example.
 
 [Diagnose missing requirements](skills/xiryu/references/test-plans.md#diagnose-requirement-gaps) in a built checkout. Check a driver against independent requirements, compare implementation variants and replay proposed tests before changing the contract. Use `--pbt-plan FILE` with the diagnosis script to replay generated paths against surviving variants. Add `--suggest-obs` to test hidden return values and side effects exposed by the driver.
@@ -283,7 +299,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `domain init` | native | |
 | `domain extract` | native | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | native | writes `.sqlm`; checking it (`check --domain sql_migration`) is delegated |
-| `test` | delegated | Plan generation and reduction, source review, diagnosis, observation ranking and implementation mutations (checkout required) |
+| `test` | delegated | Plan generation and reduction, PBT triage, source review, diagnosis, observation ranking and implementation mutations (checkout required) |
 <!-- cli-coverage:end -->
 
 The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `conformance`, `test` and

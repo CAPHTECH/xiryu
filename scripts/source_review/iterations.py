@@ -9,6 +9,12 @@ def identity(args):
                  function=args.function, watch=args.watch_sequence, python=args.probe_python,
                  plan=sha((args.propose/"combined.json").read_bytes()))
 
+    if getattr(args, "unit_gaps", False):
+        basis["unit_gaps"] = True
+    if getattr(args, "verify_target", False):
+        basis["verify_target"] = True
+    if getattr(args, "max_rounds", None):
+        basis["max_rounds"] = args.max_rounds
     if args.unit:
         basis["unit"] = sha((args.project/args.unit).read_bytes())
     return basis
@@ -17,6 +23,7 @@ def identity(args):
 def record(args, result):
     result["basis"] = identity(args)
     history = []
+    prior = {}
     if args.previous:
         prior = json.loads((args.previous/"report.json").read_bytes())
         if not isinstance(prior, dict) or prior.get("basis") != result["basis"] or not prior.get("history"):
@@ -61,4 +68,49 @@ def record(args, result):
             row["delta"] = dict(previous=previous["round"], comparable=sorted(shared),
                                 added=sorted((after-before) & shared), lost=sorted((before-after) & shared),
                                 unresolved=sorted(row["edits"].keys()-shared))
+    if args.max_rounds and len(history) >= args.max_rounds:
+        raise ValueError("review budget already exhausted")
+    previous_reference = retention(args, result, prior, row)
     result["history"] = history + [row]
+    return previous_reference
+
+
+def retention(args, result, prior, row):
+    """Keep the last non-regressing reference across held or unscored attempts."""
+    from dsfl_plan import missing_cases
+
+    baseline = json.loads((args.propose/"plan.json").read_bytes())["cases"]
+    reference = prior.get("retention", {}).get("reference")
+    if reference is None:
+        # Older reports did not persist a reference. Only the last plan is available.
+        last = prior.get("history", [{}])[-1]
+        if last.get("status") == "review":
+            cases = json.loads((args.previous/"alternative/plan.json").read_bytes())["cases"]
+            reference = dict(round=last["round"], cases=cases, requirements=last["requirements"],
+                             detected=last.get("detected", []))
+        else:
+            reference = dict(round=0, cases=baseline, requirements=[], detected=[])
+    ready = row["status"] == "review"
+    cases = json.loads((args.propose/"alternative/plan.json").read_bytes())["cases"] if ready else []
+    required = reference["cases"] + missing_cases(baseline, reference["cases"])
+    lost_cases = missing_cases(required, cases) if ready else []
+    removed = sorted(set(reference["requirements"]) - set(row.get("requirements", []))) if ready else []
+    # A previous kill that is now excluded is not a survival or a successful retention.
+    mutations = result.get("mutations", {})
+    expected = set(reference["detected"])
+    expected.update(r["id"] for r in mutations.get("variants", [])
+                    if r.get("baseline", {}).get("outcome") == "killed")
+    reference = dict(reference, detected=sorted(expected))
+    shared = set(row.get("comparable", []))
+    lost = sorted((expected & shared) - set(row.get("detected", [])))
+    unchecked = sorted(expected - shared)
+    hold = not ready or lost_cases or removed or lost or unchecked
+    status = "hold" if hold else "review"
+    row["retention"] = status
+    result["retention"] = dict(status=status, compared_to=reference["round"], evaluated=ready,
+                               lost_cases=lost_cases, removed_requirements=removed,
+                               lost=lost, unchecked=unchecked, reference=reference)
+    if not hold:
+        result["retention"]["reference"] = dict(round=row["round"], cases=cases,
+                                                 requirements=row["requirements"], detected=row.get("detected", []))
+    return reference

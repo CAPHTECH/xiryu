@@ -4850,7 +4850,7 @@
    "level": "exact",
    "rc": 0,
    "stderr": "",
-   "stdout": "xiryu 0.6.0\n"
+   "stdout": "xiryu 0.7.0\n"
   },
   "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_version_and_core_check_modes_and_auto_steps_parity#1": {
    "level": "exact",
@@ -5290,6 +5290,14 @@
     "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_version_and_core_check_modes_and_auto_steps_parity#0"
    ],
    "reason": "Release 0.6.0: refresh CLI and Guard version output",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "test_rust_xiryu_cli_parity.RustXiryuCliParityTest.test_version_and_core_check_modes_and_auto_steps_parity#0"
+   ],
+   "reason": "Release 0.7.0: refresh CLI and Guard version output",
    "removed": []
   }
  ]

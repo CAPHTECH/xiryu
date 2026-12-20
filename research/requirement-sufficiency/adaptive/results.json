@@ -1,0 +1,752 @@
+{
+  "trials": [
+    {
+      "initial": {
+        "s0": [
+          {
+            "effects": {
+              "a": false,
+              "b": false,
+              "c": false
+            },
+            "slots": 1
+          },
+          {
+            "effects": {
+              "a": false,
+              "b": false,
+              "c": false
+            },
+            "slots": 0
+          }
+        ],
+        "s1": [
+          {
+            "effects": {
+              "a": false,
+              "b": false,
+              "c": false
+            },
+            "slots": 1
+          },
+          {
+            "effects": {
+              "a": false,
+              "b": false,
+              "c": false
+            },
+            "slots": 0
+          }
+        ],
+        "s2": [
+          {
+            "effects": {
+              "a": true,
+              "b": false,
+              "c": false
+            },
+            "slots": 2
+          },
+          {
+            "effects": {
+              "a": true,
+              "b": false,
+              "c": false
+            },
+            "slots": 1
+          }
+        ],
+        "s3": [
+          {
+            "effects": {
+              "a": false,
+              "b": true,
+              "c": false
+            },
+            "slots": 2
+          },
+          {
+            "effects": {
+              "a": false,
+              "b": true,
+              "c": false
+            },
+            "slots": 1
+          }
+        ],
+        "s4": [
+          {
+            "effects": {
+              "a": false,
+              "b": true,
+              "c": false
+            },
+            "slots": 2
+          },
+          {
+            "effects": {
+              "a": false,
+              "b": true,
+              "c": false
+            },
+            "slots": 1
+          }
+        ],
+        "s5": [
+          {
+            "effects": {
+              "a": true,
+              "b": false,
+              "c": false
+            },
+            "slots": 2
+          },
+          {
+            "effects": {
+              "a": true,
+              "b": false,
+              "c": false
+            },
+            "slots": 1
+          }
+        ],
+        "s6": [
+          {
+            "effects": {
+              "a": false,
+              "b": false,
+              "c": false
+            },
+            "slots": 2
+          },
+          {
+            "effects": {
+              "a": false,
+              "b": false,
+              "c": false
+            },
+            "slots": 0
+          }
+        ],
+        "s7": [
+          {
+            "effects": {
+              "a": false,
+              "b": false,
+              "c": false
+            },
+            "slots": 0
+          },
+          {
+            "effects": {
+              "a": false,
+              "b": false,
+              "c": false
+            },
+            "slots": 0
+          }
+        ],
+        "s8": [
+          {
+            "effects": {
+              "a": false,
+              "b": false,
+              "c": false
+            },
+            "slots": 0
+          },
+          {
+            "effects": {
+              "a": false,
+              "b": false,
+              "c": false
+            },
+            "slots": 0
+          }
+        ],
+        "s9": [
+          {
+            "effects": {
+              "a": true,
+              "b": false,
+              "c": false
+            },
+            "slots": 1
+          },
+          {
+            "effects": {
+              "a": true,
+              "b": false,
+              "c": false
+            },
+            "slots": 1
+          }
+        ],
+        "s10": [
+          {
+            "effects": {
+              "a": true,
+              "b": false,
+              "c": false
+            },
+            "slots": 1
+          },
+          {
+            "effects": {
+              "a": true,
+              "b": false,
+              "c": false
+            },
+            "slots": 1
+          }
+        ],
+        "s11": [
+          {
+            "effects": {
+              "a": false,
+              "b": true,
+              "c": false
+            },
+            "slots": 1
+          },
+          {
+            "effects": {
+              "a": false,
+              "b": true,
+              "c": false
+            },
+            "slots": 1
+          }
+        ]
+      },
+      "marks": {
+        "s0": "excess",
+        "s1": "excess",
+        "s2": "excess",
+        "s3": "excess",
+        "s4": "excess",
+        "s5": "excess",
+        "s6": "excess",
+        "s7": "consistent",
+        "s8": "consistent",
+        "s9": "consistent",
+        "s10": "consistent",
+        "s11": "consistent"
+      },
+      "selections": {
+        "7": {
+          "random": [
+            "c22",
+            "c35",
+            "c14",
+            "c15"
+          ],
+          "model": [
+            "c22",
+            "c35",
+            "c14",
+            "c10"
+          ],
+          "adaptive": [
+            "c22",
+            "c14",
+            "c10",
+            "c8"
+          ]
+        },
+        "19": {
+          "random": [
+            "c29",
+            "c28",
+            "c4",
+            "c21"
+          ],
+          "model": [
+            "c29",
+            "c4",
+            "c5",
+            "c41"
+          ],
+          "adaptive": [
+            "c4",
+            "c5",
+            "c17",
+            "c23"
+          ]
+        },
+        "31": {
+          "random": [
+            "c19",
+            "c4",
+            "c31",
+            "c42"
+          ],
+          "model": [
+            "c19",
+            "c4",
+            "c22",
+            "c44"
+          ],
+          "adaptive": [
+            "c19",
+            "c4",
+            "c22",
+            "c11"
+          ]
+        }
+      },
+      "failures": {}
+    }
+  ],
+  "listener": {
+    "initial": {
+      "s0": [
+        {
+          "effects": {
+            "delivered": false
+          },
+          "slots": 1
+        },
+        {
+          "effects": {
+            "delivered": false
+          },
+          "slots": 0
+        }
+      ]
+    },
+    "marks": {
+      "s0": "excess"
+    },
+    "selections": {
+      "7": {
+        "random": [
+          "c0"
+        ],
+        "model": [
+          "c0"
+        ],
+        "adaptive": [
+          "c0"
+        ]
+      },
+      "19": {
+        "random": [
+          "c0"
+        ],
+        "model": [
+          "c0"
+        ],
+        "adaptive": [
+          "c0"
+        ]
+      },
+      "31": {
+        "random": [
+          "c0"
+        ],
+        "model": [
+          "c0"
+        ],
+        "adaptive": [
+          "c0"
+        ]
+      }
+    },
+    "failures": {
+      "c0": [
+        {
+          "effects": {
+            "delivered": false
+          }
+        },
+        {
+          "effects": {
+            "delivered": true
+          }
+        }
+      ]
+    }
+  },
+  "baseline": 0,
+  "outcomes": [
+    {
+      "unit": {
+        "passed": 46,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 45,
+        "failed": [
+          "tests/test_cache.py::test_cache_memoize_coroutine"
+        ]
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 45,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 47,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 48,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 52,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 54,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 55,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 56,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "collection_error": "EvictionCause"
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 55,
+        "failed": [
+          "tests/test_cache.py::test_cache_repr"
+        ]
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 60,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 61,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 60,
+        "failed": [
+          "tests/test_cache.py::test_cache_on_delete"
+        ]
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 62,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 63,
+        "failed": []
+      },
+      "trial": 0
+    },
+    {
+      "unit": {
+        "passed": 64,
+        "failed": []
+      },
+      "trial": 0
+    }
+  ],
+  "changes": [
+    [
+      "7127f3c818a4700023b4195a524d3665e6b807a6",
+      "7905407bbf9ad3990625bf22e9f8a20e79c2de6a",
+      0,
+      1
+    ],
+    [
+      "7905407bbf9ad3990625bf22e9f8a20e79c2de6a",
+      "ecf60edf3cece0a15297b467f640154955dd4ed6",
+      2,
+      2
+    ],
+    [
+      "ecf60edf3cece0a15297b467f640154955dd4ed6",
+      "a6d46e924b2042c98413d253c3381dd93205cea9",
+      2,
+      2
+    ],
+    [
+      "5a57b27f9834c42cfd7bcac2297b056d54ded3eb",
+      "e2f5c7931685ad56a511ec812634163859d7df50",
+      3,
+      3
+    ],
+    [
+      "27dbc1088faade49748d09570e0664f9149dfefb",
+      "d19556492c449728f4d77cacc377b1c45c42080d",
+      3,
+      3
+    ],
+    [
+      "f601fcceb077d39777131ac2e7b07a468bd9b8c8",
+      "caf0630225f040a8d8e0230076ba29b23ddab1bf",
+      3,
+      3
+    ],
+    [
+      "c56001b22ddb6e558ea6d9cabfd2f6f7819d2e64",
+      "ef608a79b34258167cab2f5a2aa0372c745efaab",
+      3,
+      3
+    ],
+    [
+      "11af33ec3da8d53f4797705dc1f97b6dfeef37f3",
+      "47a85303822f038c01b335a1c4f65ed41f10f508",
+      3,
+      3
+    ],
+    [
+      "cadc01fe2c957152e634a23fbe1188c3317b80c9",
+      "d52220dd7abb832c012263fc0c4f5b219ee4dc65",
+      4,
+      4
+    ],
+    [
+      "797952bffb35d75c86f0bdf04d78adffd3d34430",
+      "d8cf89d515fec87a6204b00b56a68fe9250f4d64",
+      4,
+      4
+    ],
+    [
+      "d8cf89d515fec87a6204b00b56a68fe9250f4d64",
+      "01719eafe6b9e3e6c47d95b43b05c00f96d22015",
+      4,
+      4
+    ],
+    [
+      "01719eafe6b9e3e6c47d95b43b05c00f96d22015",
+      "daa966dc79cee9a87db700c974b95afa9d4b4350",
+      4,
+      4
+    ],
+    [
+      "daa966dc79cee9a87db700c974b95afa9d4b4350",
+      "aee9e57f2e79ef20951532743d125151716b0781",
+      5,
+      5
+    ],
+    [
+      "aee9e57f2e79ef20951532743d125151716b0781",
+      "f62809a9175211d02509162e7533341fe3aacfde",
+      5,
+      5
+    ],
+    [
+      "f62809a9175211d02509162e7533341fe3aacfde",
+      "971d10af05088dfccb91d52a7acdf1067f3d207a",
+      6,
+      6
+    ],
+    [
+      "ceba00e5a6a138557d548ea4c2696d2caafae045",
+      "0e46b4fab033d8c0cf5c97232fdf8111452bd7cf",
+      6,
+      6
+    ],
+    [
+      "53cb79236cf599e4d7a3607582270f47fa7e691d",
+      "e2ad55045458552352b10925643df679caf5c930",
+      6,
+      6
+    ],
+    [
+      "3143da085360b8a77b3c4792c119b6c507717120",
+      "11ba7fdb6bce909bc2bcbfa50cfc172463199d6d",
+      6,
+      6
+    ],
+    [
+      "11ba7fdb6bce909bc2bcbfa50cfc172463199d6d",
+      "51c88bae94405ea8289ea6ce9664ac6be858089f",
+      7,
+      7
+    ],
+    [
+      "51c88bae94405ea8289ea6ce9664ac6be858089f",
+      "0c31ca7605143b30f45bb75e18ce52dac0c53cde",
+      8,
+      9
+    ],
+    [
+      "d9c6d8b6315c9a2b50aea9c185b0ac506621666c",
+      "53d55c6c7477e475af09cf1f762fc881529ce65a",
+      8,
+      8
+    ],
+    [
+      "c686ffdfb1d51e91c53611cceb0304bb4a03239f",
+      "9567e312b97f12fbf55f5ebb88786732275c063f",
+      8,
+      8
+    ],
+    [
+      "9567e312b97f12fbf55f5ebb88786732275c063f",
+      "8a041cfb2299aad0948c239b35c0cebc87f36f48",
+      8,
+      10
+    ],
+    [
+      "0f4c82ca1161734813d72458b97d7d410bfe866d",
+      "e620899d254fa4ce6f082ba7904d90016b467b99",
+      8,
+      8
+    ],
+    [
+      "e620899d254fa4ce6f082ba7904d90016b467b99",
+      "05c9b74f385ea8749848e299b77264b9b57645a4",
+      11,
+      11
+    ],
+    [
+      "05c9b74f385ea8749848e299b77264b9b57645a4",
+      "ad3d8bcc89057c95e450032067a32110672c4388",
+      11,
+      11
+    ],
+    [
+      "dcbe7d68d99ba1c1436ee0571e7b48d715552c3f",
+      "37615381869b9ceb85af7143588947ba2fa59b67",
+      11,
+      11
+    ],
+    [
+      "37615381869b9ceb85af7143588947ba2fa59b67",
+      "ea9af9d2b9ec3a062f06f1706c2b4f801814189c",
+      11,
+      11
+    ],
+    [
+      "f80321b43a72c1671e26b4c5c940c92f493a685c",
+      "1a67797424c633009918eda03ebd1837db69876a",
+      11,
+      11
+    ],
+    [
+      "1a67797424c633009918eda03ebd1837db69876a",
+      "9ca195455b396505629e3c2e9c7f724c979ed6a4",
+      11,
+      11
+    ],
+    [
+      "354aef7210eacda17db0c269c20962cc95973488",
+      "29cc57bd6eb24c6fb2ffbe27f836d928a674592e",
+      11,
+      11
+    ],
+    [
+      "a90b5229d89c2902635ae6ef6bb86984c2c15196",
+      "346c6b42c945747e8d67294fe6d49df3d16b4ab5",
+      11,
+      11
+    ],
+    [
+      "346c6b42c945747e8d67294fe6d49df3d16b4ab5",
+      "bcabcdbf6a8fbe652d122dbdecc0333599e73983",
+      11,
+      11
+    ],
+    [
+      "bcabcdbf6a8fbe652d122dbdecc0333599e73983",
+      "99d4782f7e0bef60c5772718162e654547606e0e",
+      12,
+      12
+    ],
+    [
+      "99d4782f7e0bef60c5772718162e654547606e0e",
+      "7b5cea856468b4b8797caecf5fde26d39bd69a4c",
+      12,
+      13
+    ],
+    [
+      "7b5cea856468b4b8797caecf5fde26d39bd69a4c",
+      "1e653b9edc51b59b13e6111567232cca7039de2c",
+      14,
+      14
+    ],
+    [
+      "1e653b9edc51b59b13e6111567232cca7039de2c",
+      "c4a86c31c7bca4bf41a9a9fafdf9b3bc6620398c",
+      14,
+      14
+    ],
+    [
+      "ab709979deafd7e241050a9fa8ce8463d70a10fb",
+      "2ee2fa8a579cb2733f729c55d3030ddc27c1c425",
+      14,
+      14
+    ],
+    [
+      "2ee2fa8a579cb2733f729c55d3030ddc27c1c425",
+      "83ed348195a432d7794862527b1361a736118256",
+      14,
+      14
+    ],
+    [
+      "83ed348195a432d7794862527b1361a736118256",
+      "4b650d8299108e5793e1303d9398743277bd95e0",
+      14,
+      14
+    ],
+    [
+      "5e8d29eeaacb4cd01d97bb50369644eaf383727c",
+      "00d4cda02f55c812d9b605b4567b624baff4f39d",
+      15,
+      15
+    ],
+    [
+      "00d4cda02f55c812d9b605b4567b624baff4f39d",
+      "7ab09efaf6b278b1532060c85d696ea09f38eb0f",
+      16,
+      16
+    ]
+  ]
+}

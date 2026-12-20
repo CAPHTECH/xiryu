@@ -1,0 +1,239 @@
+{
+  "A": {
+    "aspect": "boundary",
+    "source": "Signal.send:272",
+    "question": "no receivers",
+    "missing_actions": [],
+    "missing_fields": [],
+    "unobserved": [],
+    "model": "match",
+    "executed": true,
+    "effect": "consistent"
+  },
+  "B": {
+    "aspect": "effects",
+    "source": "Signal.send:272",
+    "question": "one receiver",
+    "missing_actions": [],
+    "missing_fields": [],
+    "unobserved": [],
+    "model": "match",
+    "executed": true,
+    "effect": "consistent"
+  },
+  "C": {
+    "aspect": "multiplicity",
+    "source": "Signal.send:272",
+    "question": "two receivers",
+    "missing_actions": [],
+    "missing_fields": [],
+    "unobserved": [],
+    "model": "match",
+    "executed": false,
+    "effect": "unchecked"
+  },
+  "D": {
+    "aspect": "lifecycle",
+    "source": "Signal.disconnect:398",
+    "question": "detach before sending",
+    "missing_actions": [],
+    "missing_fields": [],
+    "unobserved": [],
+    "model": "match",
+    "executed": true,
+    "effect": "consistent"
+  },
+  "E": {
+    "aspect": "identity",
+    "source": "Signal.connect:106",
+    "question": "deliver only for matching sender",
+    "missing_actions": [
+      "emit_a",
+      "emit_b",
+      "filter"
+    ],
+    "missing_fields": [
+      "sender"
+    ],
+    "unobserved": [
+      "sender"
+    ],
+    "model": "unmodeled",
+    "executed": false,
+    "effect": "unchecked"
+  },
+  "F": {
+    "aspect": "identity",
+    "source": "Signal.disconnect:398",
+    "question": "disconnect one of two senders",
+    "missing_actions": [
+      "bind_second",
+      "emit_a",
+      "emit_b",
+      "filter",
+      "remove_one"
+    ],
+    "missing_fields": [
+      "sender"
+    ],
+    "unobserved": [
+      "sender"
+    ],
+    "model": "unmodeled",
+    "executed": false,
+    "effect": "unchecked"
+  },
+  "G": {
+    "aspect": "lifecycle",
+    "source": "Signal.connected_to:207",
+    "question": "temporary connection and exit",
+    "missing_actions": [
+      "exit",
+      "temporary"
+    ],
+    "missing_fields": [],
+    "unobserved": [],
+    "model": "unmodeled",
+    "executed": false,
+    "effect": "unchecked"
+  },
+  "H": {
+    "aspect": "exceptions",
+    "source": "Signal.muted:239",
+    "question": "mute then restore on exceptional exit",
+    "missing_actions": [
+      "mute",
+      "raise_error"
+    ],
+    "missing_fields": [],
+    "unobserved": [],
+    "model": "unmodeled",
+    "executed": false,
+    "effect": "unchecked"
+  },
+  "I": {
+    "aspect": "lifecycle",
+    "source": "Signal.connect:106",
+    "question": "weak receiver collected",
+    "missing_actions": [
+      "collect"
+    ],
+    "missing_fields": [],
+    "unobserved": [],
+    "model": "unmodeled",
+    "executed": false,
+    "effect": "unchecked"
+  },
+  "J": {
+    "aspect": "effects",
+    "source": "Signal.send:272",
+    "question": "keyword data and returned pair",
+    "missing_actions": [],
+    "missing_fields": [
+      "payload"
+    ],
+    "unobserved": [
+      "payload"
+    ],
+    "model": "missing_observation",
+    "executed": true,
+    "effect": "unchecked"
+  },
+  "K": {
+    "aspect": "effects",
+    "source": "Signal.receiver_disconnected:63",
+    "question": "explicit disconnect callback",
+    "missing_actions": [],
+    "missing_fields": [
+      "disconnected"
+    ],
+    "unobserved": [
+      "disconnected"
+    ],
+    "model": "missing_observation",
+    "executed": false,
+    "effect": "unchecked"
+  },
+  "L": {
+    "aspect": "concurrency",
+    "source": "Signal.send_async:304",
+    "question": "asynchronous receiver and result",
+    "missing_actions": [
+      "await_send"
+    ],
+    "missing_fields": [
+      "result"
+    ],
+    "unobserved": [
+      "result"
+    ],
+    "model": "unmodeled",
+    "executed": false,
+    "effect": "unchecked"
+  },
+  "M": {
+    "aspect": "boundary",
+    "source": "Signal.connect:106",
+    "question": "sender zero and a different integer",
+    "missing_actions": [
+      "emit_one",
+      "emit_zero",
+      "filter_zero"
+    ],
+    "missing_fields": [
+      "sender"
+    ],
+    "unobserved": [
+      "sender"
+    ],
+    "model": "unmodeled",
+    "executed": false,
+    "effect": "unchecked"
+  },
+  "N": {
+    "aspect": "time",
+    "source": "Signal.muted:239",
+    "question": "nested mute interval",
+    "missing_actions": [
+      "exit",
+      "mute"
+    ],
+    "missing_fields": [],
+    "unobserved": [],
+    "model": "unmodeled",
+    "executed": false,
+    "effect": "unchecked"
+  },
+  "O": {
+    "aspect": "multiplicity",
+    "source": "Signal.send:272",
+    "question": "two receivers and both return values",
+    "missing_actions": [],
+    "missing_fields": [
+      "pairs"
+    ],
+    "unobserved": [
+      "pairs"
+    ],
+    "model": "missing_observation",
+    "executed": false,
+    "effect": "unchecked"
+  },
+  "P": {
+    "aspect": "concurrency",
+    "source": "Signal.send_async:304",
+    "question": "wrap synchronous receiver for async send",
+    "missing_actions": [
+      "await_wrapped"
+    ],
+    "missing_fields": [
+      "result"
+    ],
+    "unobserved": [
+      "result"
+    ],
+    "model": "unmodeled",
+    "executed": false,
+    "effect": "unchecked"
+  }
+}

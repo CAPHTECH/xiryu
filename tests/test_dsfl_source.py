@@ -214,6 +214,11 @@ serve(reset, step, snapshot)
         self.assertEqual(self.source.read_text(), self.BUFFER)
         update = next(op for op in doc["operations"] if op["symbol"] == "Buffer.update")
         self.assertIn("missing_action", update)
+        decision = doc["proposals"]["diagnosis"]["decision"]
+        self.assertEqual(decision["reasons"], [])
+        self.assertFalse(decision["auto_adopt"])
+        self.assertIn("Decision review · manual review required · --focus decision or gaps",
+                      (out/"review.md").read_text(encoding="utf-8"))
         self.assertEqual(update["observed_via"], ["extend"])
         report = doc["proposals"]
         self.assertEqual(report, json.loads((out/"report.json").read_bytes()))
@@ -350,6 +355,25 @@ serve(reset, step, snapshot)
         self.assertEqual(second["history"][0], first["history"][0])
         self.assertEqual(second["history"][1]["delta"]["lost"], ["m1", "m2"])
         self.assertEqual(second["history"][1]["removed_requirements"], ["capability refill: put -> clear -> put"])
+        self.assertEqual(first["retention"]["status"], "review")
+        guard = second["retention"]
+        self.assertEqual(guard["status"], "hold")
+        self.assertEqual(guard["lost"], ["m1", "m2"])
+        self.assertEqual(guard["lost_cases"][0]["requirement"], "refill")
+        third = evaluate("three", "--previous", one.parent/"two", *mutations)
+        self.assertEqual(third["history"][-1]["delta"]["lost"], [])
+        self.assertEqual(third["retention"], guard)
+        proc = subprocess.run([*cli, "--read-review", one.parent/"three", "--focus", "retention"],
+                              capture_output=True, text=True, timeout=10)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["compared_to"], 1)
+        req.write_bytes((fixture/"count/required.txt").read_bytes())
+        model.write_text(good)
+        obs.write_bytes((fixture/"count/obs.toml").read_bytes())
+        restored = evaluate("restored", "--previous", one.parent/"three", *mutations)
+        self.assertEqual(restored["retention"]["status"], "review")
+        self.assertEqual(restored["retention"]["reference"]["round"], 4)
+        req.unlink()
         self.assertEqual(first, json.loads((one/"report.json").read_bytes()))
         obs.write_bytes((fixture/"count/obs.toml").read_bytes())
         model.write_text(good.replace("invariant not (present and cleared)", ""))
@@ -391,6 +415,242 @@ serve(reset, step, snapshot)
         self.assertEqual(proc.returncode, 3, proc.stderr)
         self.assertEqual(proc.stdout, (out/"review.md").read_text(encoding="utf-8"))
         return json.loads((out/"report.json").read_bytes())
+
+    def unit_gaps(self, name, app=None, proposal=None, candidate=True):
+        f = REPO/"research/unit-gaps"
+        app = app or f/"app"
+        out = self.source.parent/name
+        cmd = [native_xiryu(), "test", "source", "--structure", "--domain", "protocol",
+               "--probe-python", sys.executable, "--source", app/"service.py", "--driver", app/"base.py",
+               "--req", f/"required.txt", "--project", app, "--unit", "unit.py", "--unit-gaps",
+               "--propose", out, f/"model.dsl", f/"obs.toml"]
+        if candidate:
+            cmd.extend(["--candidate", proposal or f/"proposal", "--candidate-driver", app/"expanded.py"])
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        return json.loads((out/"report.json").read_bytes())
+
+    def aliased_tempdir(self):
+        import os
+        from unittest.mock import patch
+        alias = self.source.parent/"alias"
+        tmp = self.source.parent/"tmp"
+        tmp.mkdir()
+        if sys.platform == "win32":
+            alias = tmp.parent/"tmp"/".."/"tmp"
+        else:
+            alias.symlink_to(tmp, target_is_directory=True)
+        return patch.dict(os.environ, TMPDIR=str(alias))
+
+    def test_unseen_definition_has_no_invented_action(self):
+        import shutil
+        app = self.source.parent/"app"
+        shutil.copytree(REPO/"research/unit-gaps/app", app)
+        with (app/"service.py").open("a") as out:
+            out.write("\ndef untouched(): return 42\n")
+        sample = self.unit_gaps("unseen", app=app, candidate=False)["unit_gaps"]
+        self.assertIn(dict(api="untouched", kind="api", value="called", examples={}), sample["gaps"])
+        hints = sample["guidance"]["baseline"]
+        self.assertEqual(hints["actions"], [])
+        self.assertEqual(hints["pairs"], [["one", "one"]])
+
+    def test_unit_guidance_reaches_order_sensitive_failure(self):
+        import shlex
+        import shutil
+        root = self.source.parent
+        f = REPO/"research/unit-gaps"
+        review = root/"review"
+        sample = self.unit_gaps("review")["unit_gaps"]
+        self.assertEqual(sample["guidance"]["alternative"]["actions"], ["negative", "zero"])
+        self.assertIn(["negative", "zero"], sample["guidance"]["alternative"]["pairs"])
+        alt = review/"alternative"
+        app = root/"app"
+        shutil.copytree(f/"app", app)
+        # Introduce one stateful implementation fault after sampling the original.
+        service = app/"service.py"
+        service.write_text(service.read_text() + """
+original = take
+previous = None
+def take(stream, limit):
+    global previous
+    before, previous = previous, limit
+    if before == -1 and limit == 0:
+        next(stream)
+    return original(stream, limit)
+""")
+        base = app/"base.py"
+        base.write_text("import service\n" + base.read_text().replace(
+            "def reset():", "def reset():\n    service.previous = None"))
+        command = shlex.join([sys.executable, "-B", str(REPO/"scripts/source_review/witness.py"),
+                              str(alt/"rule.json"), str(app/"expanded.py")])
+
+        def run(name, expected, *flags, seed=4):
+            out = root/name
+            proc = subprocess.run([native_xiryu(), "test", "triage", "--domain", "protocol",
+                alt/"model.dsl", alt/"obs.toml", "--cmd", command, "--out", out,
+                "--seed", str(seed), "--runs", "1", "--depth", "3", *flags],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(proc.returncode, expected, proc.stderr + proc.stdout)
+            if expected == 2:
+                self.assertFalse((out/"findings.json").exists())
+                return
+            return json.loads((out/f"seed-{seed}/report.json").read_bytes())
+
+        flags = ["--unit-review", review, "--arm", "alternative"]
+        control = run("control", 0)
+        self.assertNotIn("unit", control["coverage"]["guidance"])
+        guided = run("guided", 1, *flags)
+        self.assertEqual(guided["violation"]["reason_code"], "EFFECT_MISMATCH")
+        self.assertEqual(guided["pbt"]["shrink"]["status"], "reproduced")
+        self.assertEqual(guided["plan"]["document"]["cases"][0]["steps"],
+                         [dict(action="negative"), dict(action="zero")])
+        stats = guided["coverage"]["guidance"]["unit"]
+        # Seed 4 chooses zero through ordinary coverage. Only count explicit priorities.
+        self.assertEqual(stats["pair_requests"], 0)
+        self.assertEqual(stats["untried_state_actions"], 2)
+        self.assertTrue(stats["examples"])
+        run("other-control", 0, seed=7)
+        successor = run("successor", 1, *flags, seed=7)
+        self.assertEqual(successor["coverage"]["guidance"]["unit"]["pair_requests"], 1)
+        self.assertEqual(successor["pbt"]["shrink"]["status"], "reproduced")
+        def read(name, focus, rc=0):
+            proc = subprocess.run([native_xiryu(), "test", "source", "--read-review", review,
+                                   "--triage", root/name, "--focus", focus, "--chars", "5000"],
+                                  capture_output=True, text=True, timeout=15)
+            self.assertEqual(proc.returncode, rc, proc.stderr + proc.stdout)
+            if rc == 0:
+                return json.loads(proc.stdout)
+
+        original = (review/"report.json").read_bytes()
+        app.rename(root/"offline")  # All lookups below must work offline.
+        self.assertEqual(read("control", "findings")["reproduced"], 0)
+        summary = read("guided", "findings")
+        self.assertEqual((summary["arm"], summary["decision"], summary["exit_code"]),
+                         ("alternative", "hold", 1))
+        self.assertEqual(summary["findings"][0]["id"], "F1")
+        detail = read("guided", "finding/F1")
+        self.assertEqual(detail["actions"], ["negative", "zero"])
+        self.assertTrue(detail["observed"]["consumed"])
+        self.assertIn(["take", "argument/limit", "zero"], [g["target"] for g in detail["related_by_action"]])
+        read("guided", "finding/F99", 2)
+        self.assertEqual(original, (review/"report.json").read_bytes())
+        index = root/"guided/findings.json"
+        broken = json.loads(index.read_bytes())
+        broken["findings"][0]["key"][0] = "OTHER"
+        index.write_text(json.dumps(broken))
+        read("guided", "finding/F1", 2)
+        broken["inputs"]["spec"] = "changed"
+        index.write_text(json.dumps(broken))
+        read("guided", "findings", 2)
+        (root/"offline").rename(app)
+        run("wrong-arm", 2, "--unit-review", review)
+        run("random", 2, *flags, "--pbt-strategy", "random")
+        (review/"report.json").write_text('{"unit_gaps":{"status":"unknown"}}')
+        run("unknown", 2, *flags)
+
+    def test_unit_calls_with_aliased_tempdir(self):
+        with self.aliased_tempdir():
+            report = self.unit_gaps("alias-review", candidate=False)
+        self.assertEqual(report["unit_gaps"]["status"], "sampled")
+
+    def test_sampled_unit_calls_and_effects(self):
+        first = self.unit_gaps("first", candidate=False)
+        report = self.unit_gaps("expanded")
+        self.assertNotIn("mutations", report)
+        self.assertEqual(report["unit_gaps"]["unit"], first["unit_gaps"]["unit"])
+        self.assertEqual(report["unit_gaps"]["unit"]["calls"][0]["inputs"]["limit"], ["positive"])
+        for key, doc in (("first", first), ("expanded", report)):
+            sample = json.loads(subprocess.check_output([native_xiryu(), "test", "source", "--read-review",
+                self.source.parent/key, "--focus", "unit-gaps", "--chars", "6000"]))
+            gaps = {g["value"]: g["examples"] for g in sample["gaps"] if g["kind"] == "argument/limit"}
+            self.assertEqual(set(gaps), {"negative", "zero"})
+            self.assertEqual("alternative" in gaps["negative"], key == "expanded")
+            self.assertIn("projection", {g["kind"] for g in doc["diagnosis"]["gaps"]})
+        self.assertEqual(report["alternative"]["replay"], "CONFORMS")
+        obs = report["alternative"]["driver_check"]["observations"]
+        self.assertEqual(obs[0]["exception"], "ValueError")
+        self.assertEqual(obs[0]["changed"], dict(rejection=True, consumption=False))
+        self.assertEqual(obs[1]["changed"], {"return": True, "consumption": False, "state": False})
+        self.assertIn("confirm_observation_contract", report["diagnosis"]["decision"]["reasons"])
+
+    def test_observation_mismatch(self):
+        import shutil
+        proposal = self.source.parent/"proposal"
+        shutil.copytree(REPO/"research/unit-gaps/proposal", proposal)
+        sources = proposal/"sources.toml"
+        original = sources.read_text()
+        for key, old, new, reason in [
+            ("exception", "ValueError", "TypeError", "API exception"),
+            ("absent", '"consumed"', '"missing"', "missing observation"),
+            ("duplicate", '"consumed"', '"rejected"', "distinct snapshot"),
+            ("rejection", 'rejection = "rejected"', 'rejection = "failed"', "expected rejection"),
+        ]:
+            sources.write_text(original.replace(old, new))
+            result = self.unit_gaps(key, proposal=proposal)
+            self.assertEqual(result["alternative"]["status"], "unconfirmed")
+            self.assertIn(reason, result["alternative"]["reason"])
+            self.assertEqual(result["diagnosis"]["decision"]["status"], "hold")
+
+    def test_unit_unknown_and_unexpected_exception(self):
+        import shutil
+        app = self.source.parent/"app"
+        shutil.copytree(REPO/"research/unit-gaps/app", app)
+        (app/"unit.py").write_text('print(\'{"status":"pass"}\')')
+        result = self.unit_gaps("unmeasured", app=app, candidate=False)
+        self.assertEqual(result["unit_gaps"]["status"], "unknown")
+        self.assertIn("unmeasured_unit_calls", result["diagnosis"]["decision"]["reasons"])
+        target = app/"service.py"
+        target.write_text(target.read_text().replace("raise ValueError", "raise TypeError"))
+        result = self.unit_gaps("wrong", app=app)
+        self.assertEqual(result["alternative"]["status"], "unconfirmed")
+        self.assertNotIn("replay", result["alternative"])
+
+    def test_observable_input_consumption_blocks_candidate(self):
+        import shutil
+        app = self.source.parent/"app"
+        shutil.copytree(REPO/"research/unit-gaps/app", app)
+        service = app/"service.py"
+        service.write_text(service.read_text().replace('raise ValueError', 'next(stream)\n        raise ValueError'))
+        report = self.unit_gaps("consumed", app=app)
+        alt = report["alternative"]
+        self.assertTrue(alt["driver_check"]["observations"][0]["changed"]["consumption"])
+        self.assertEqual(alt["status"], "unconfirmed")
+        self.assertIn("EFFECT_MISMATCH", alt["reason"])
+        self.assertEqual(report["diagnosis"]["decision"]["status"], "hold")
+
+    def test_unit_sample_does_not_change_scores(self):
+        app = REPO/"research/driver-review/app"
+        flags = ("--project", app, "--unit", "unit.py", "--function", "extend", "--verify-target")
+        plain = self.driver_review("plain", *flags)
+        sampled = self.driver_review("sampled", *flags, "--unit-gaps")
+        self.assertEqual(sampled["unit_gaps"]["status"], "sampled")
+        for k in ("comparable", "excluded", "detected", "scores", "unit_comparison"):
+            self.assertEqual(sampled["mutations"][k], plain["mutations"][k])
+
+    def test_verified_budgeted_review(self):
+        app = REPO/"research/driver-review/app"
+        opts = ("--project", app, "--function", "extend", "--unit", "unit.py",
+                "--verify-target", "--explain-survivors", "--max-rounds", "2")
+        first = self.driver_review("verified", *opts)
+        folder = self.source.parent/"verified"
+        source = json.loads((folder/"source.json").read_bytes())
+        site = next(o for o in source["operations"] if o["symbol"] == "extend")["boundary_sites"][0]
+        self.assertEqual(site["coverage"]["missing"], ["equal", "above"])
+        self.assertEqual(first["mutations"]["target_controls"]["status"], "passed")
+        for row in first["mutations"]["variants"]:
+            for arm in ("unit", "baseline", "alternative"):
+                self.assertEqual(row[arm]["loaded_sha256"], row["sha256"])
+        self.assertIn("unsupported_requirement", first["diagnosis"]["decision"]["reasons"])
+        self.assertEqual(first["retention"]["reference"]["round"], 0)
+        second = self.driver_review("verified2", *opts, "--previous", folder)
+        self.assertEqual(second["retention"]["reference"], first["retention"]["reference"])
+        reasons = second["diagnosis"]["decision"]["reasons"]
+        self.assertIn("no_new_evidence", reasons)
+        self.assertIn("budget_exhausted", reasons)
+        cmd = [native_xiryu(), "test", "source", "--read-review", folder, "--focus"]
+        key = json.loads(subprocess.check_output([*cmd, "gaps"]))[0]["id"]
+        self.assertTrue(json.loads(subprocess.check_output([*cmd, "gap/"+key]))["hypotheses"])
+        self.assertEqual(json.loads(subprocess.check_output([*cmd, "decision"]))["status"], "hold")
 
     def test_driver_evidence(self):
         app = REPO/"research/driver-review/app"
@@ -474,7 +734,8 @@ serve(reset, step, snapshot)
         flags = ["--project", app, "--function", "extend", "--unit", "unit.py", "--operation", "clear"]
         original = self.driver_review("plain", *flags)
         out = self.source.parent/"explain"
-        result = self.driver_review("explain", *flags, "--explain-survivors")
+        with self.aliased_tempdir():
+            result = self.driver_review("explain", *flags, "--explain-survivors")
         self.assertNotIn("explanations", original["mutations"])
         for key in ("scores", "detected", "comparable", "excluded", "unit_comparison"):
             self.assertEqual(result["mutations"][key], original["mutations"][key])

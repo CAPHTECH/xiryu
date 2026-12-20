@@ -1,0 +1,2 @@
+capability ship: approve -> dispatch -> finish
+capability stop: cancel -> finish

@@ -66,6 +66,245 @@ class PlanTest(unittest.TestCase):
             return p.stderr
         return json.loads(p.stdout)
 
+    def test_compare_retains_obligations_and_never_overwrites(self):
+        original = json.loads((PAY/"plan.json").read_bytes())
+        old = write(self.tmp/"old.json", dict(original, check_properties=True))
+        revised = json.loads(old.read_bytes())
+        revised["cases"][0]["purpose"] = "probe"
+        revised["check_properties"] = False
+        new = write(self.tmp/"new.json", revised)
+        cli = ["test", "plan", "compare", "--domain", "workflow", old]
+        args = [*cli, new, SPEC, OBS, "--retain", self.plan]
+        proc = run_native(args)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertTrue(report["properties_removed"])
+        self.assertEqual(report["lost"], original["cases"][:1])
+        retained = self.plan.read_bytes()
+        self.assertTrue(json.loads(retained)["check_properties"])
+        self.assertEqual(run_native(args).returncode, 2)
+        self.assertEqual(self.plan.read_bytes(), retained)
+        self.assertEqual(run_native([*cli, self.plan, SPEC, OBS]).returncode, 0)
+        self.drive(0, self.plan)
+        revised["inputs"] = {}
+        write(new, revised)
+        self.assertEqual(run_native([*cli, new, SPEC, OBS]).returncode, 2)
+
+    def test_compare_order_reset_and_duplicates(self):
+        doc = json.loads((PAY/"plan.json").read_bytes())
+        case = doc["cases"][0]
+        old = write(self.tmp/"old.json", dict(doc, cases=[case, dict(case, id="again")]))
+        new = write(self.tmp/"new.json", dict(doc, cases=[dict(case, id="renamed")]))
+        args = ["test", "plan", "compare", "--domain", "workflow", old, new, SPEC, OBS]
+        self.assertEqual([c["id"] for c in json.loads(run_native(args).stdout)["lost"]], ["again"])
+        write(new, dict(doc, cases=[dict(case, steps=list(reversed(case["steps"])))]))
+        self.assertEqual(len(json.loads(run_native(args).stdout)["lost"]), 2)
+
+    def test_guide_preserves_base_and_checks_execution(self):
+        base = PAY / "plan.json"
+        report = self.drive(0, base, flags=["--check-properties"])
+        write(self.report, report)
+        original = json.loads(base.read_bytes())
+        pool = self.tmp / "pool.json"
+        def probe(label, *actions):
+            return dict(id=label, purpose="strict_probe", steps=[dict(action=a) for a in actions])
+
+        start = ("submit_payment", "dispatch_async_checks")
+        risk = probe("risk", *start, "pass_fraud_check")
+        webhook = probe("webhook", *start, "receive_auth_webhook")
+        write(pool, dict(original, cases=[probe("long", *start, "retry_gateway_timeout", "pass_fraud_check"),
+                                         risk, webhook]))
+        args = ["test", "plan", "guide", "--domain", "workflow", base, SPEC, OBS, "--report", self.report,
+                "--probes", pool, "--out", self.plan, "--max-steps"]
+        for limit, reason in [(8, "base_over_budget"), (9, "no_capacity"), (11, "no_matching_probe_fits")]:
+            p = run_native([*args, str(limit)])
+            self.assertEqual(p.returncode, 3, p.stderr)
+            self.assertEqual(json.loads(p.stdout)["reason"], reason)
+            self.assertFalse(self.plan.exists())
+        p = run_native([*args, "12"])
+        self.assertEqual(p.returncode, 3, p.stderr)
+        guide = json.loads(p.stdout)
+        self.assertEqual(guide["selected"], ["risk"])
+        self.assertEqual(guide["remaining_steps"], 0)
+        self.assertEqual(guide["rejected_only"], [])
+        self.assertIn("pass_fraud_check", guide["targets"])
+        self.assertNotIn("pass_fraud_check", guide["untargeted"])
+        saved = self.plan.read_bytes()
+        self.assertEqual(json.loads(saved)["cases"], original["cases"] + [risk])
+        self.assertTrue(json.loads(saved)["check_properties"])
+        self.assertEqual(run_native([*args, "15"]).returncode, 2)
+        self.assertEqual(self.plan.read_bytes(), saved)
+        checked = self.drive(0, self.plan)
+        self.assertEqual(checked["coverage"]["actions"]["pass_fraud_check"]["applied"], 1)
+        self.assertEqual(run_native(["test", "plan", "compare", "--domain", "workflow",
+                                     base, self.plan, SPEC, OBS]).returncode, 0)
+
+    def test_guide_rejected_only_and_stale_report(self):
+        doc = json.loads((PAY / "plan.json").read_bytes())
+        doc["cases"] = [dict(id="early", purpose="probe", steps=[dict(action="pass_fraud_check")])]
+        write(self.plan, doc)
+        args = ["test", "plan", "guide", "--domain", "workflow", self.plan, SPEC, OBS, "--max-steps", "5"]
+        static = run_native(args)
+        self.assertEqual(static.returncode, 0, static.stderr)
+        self.assertNotIn("pass_fraud_check", json.loads(static.stdout)["targets"])
+        data = self.drive(0, self.plan)
+        write(self.report, data)
+        args.extend(["--report", self.report])
+        actual = run_native(args)
+        self.assertEqual(actual.returncode, 0, actual.stderr)
+        self.assertEqual(json.loads(actual.stdout)["rejected_only"], ["pass_fraud_check"])
+        self.assertIn("pass_fraud_check", json.loads(actual.stdout)["targets"])
+        data["plan"]["results"][0]["observations"].pop()
+        write(self.report, data)
+        self.assertEqual(run_native(args).returncode, 2)
+        write(self.report, self.drive(0, PAY / "plan.json"))
+        self.assertEqual(run_native(args).returncode, 2)
+
+    def test_guide_recomputes_gain_and_rejects_obligations(self):
+        base = PAY / "plan.json"
+        original = json.loads(base.read_bytes())
+        pool = self.tmp / "pool.json"
+        cases = [dict(id=str(i), purpose="strict_probe", steps=[dict(action=a)]) for i,a in enumerate(
+            ["pass_fraud_check", "pass_fraud_check", "receive_auth_webhook"])]
+        args = ["test", "plan", "guide", "--domain", "workflow", base, SPEC, OBS, "--max-steps", "11",
+                "--probes", pool, "--out", self.plan]
+        for bad in (dict(cases[0], purpose="witness"), dict(cases[0], id="second_retry"),
+                    dict(cases[0], requirement="risk"), dict(cases[0], steps=[])):
+            write(pool, dict(original, cases=[bad]))
+            self.assertEqual(run_native(args).returncode, 2)
+            self.assertFalse(self.plan.exists())
+        write(pool, dict(original, cases=cases))
+        self.assertEqual(json.loads(run_native(args).stdout)["selected"], ["0", "2"])
+
+    def analysis_args(self, plan, spec=SPEC, obs=OBS):
+        return ["test", "plan", "guide", "--domain", "workflow", "--max-steps", "12",
+                "--report", self.report, plan, spec, obs]
+
+    def test_analysis_payment_and_read_only_contract(self):
+        plan = PAY / "plan.json"
+        data = self.drive(0, plan, flags=["--check-properties"])
+        write(self.report, data)
+        folder = self.tmp / "analysis"
+        args = self.analysis_args(plan)
+        plain = run_native(args)
+        p = run_native([*args, "--analysis-out", folder])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout, plain.stdout)
+        self.assertEqual(json.loads((folder/"run.json").read_bytes()), data)
+        doc = json.loads((folder/"analysis.json").read_bytes())
+        self.assertEqual(doc["schema"], "xiryu-adequacy/v1")
+        self.assertEqual(doc["metrics"], {"states": [5, 23], "transitions": [4, 43], "ordered_pairs": [3, 108]})
+        self.assertEqual(doc["scope"]["exploration"], "complete")
+        self.assertEqual(doc["scope"]["formal_verification"], "not_evaluated")
+        self.assertEqual(doc["model_settings"]["mode"], "induction")
+        self.assertEqual(doc["model_settings"]["steps"], 6)
+        self.assertEqual(doc["evidence"]["inputs"], data["plan"]["document"]["inputs"])
+        self.assertEqual(len(doc["rejected_pairs"]), 1)
+        self.assertEqual(doc["rejected_pairs"][0]["state"]["auth_retries"], 2)
+        first = doc["gaps"][0]
+        self.assertEqual(first["path_hint"], ["submit_payment", "dispatch_async_checks", "pass_fraud_check"])
+        self.assertEqual(first["estimated_steps"], 3)
+        self.assertEqual(first["fact"], "not_attempted")
+        self.assertEqual(run_native([*args, "--analysis-out", folder]).returncode, 2)
+        self.assertEqual(json.loads((folder/"analysis.json").read_bytes()), doc)
+        for focus in ("gaps", "gap/G1"):
+            read = run_native(["test", "source", "--read-review", folder, "--focus", focus, "--chars", "10000"])
+            self.assertEqual(read.returncode, 0, read.stderr)
+            if focus == "gap/G1":
+                self.assertEqual(json.loads(read.stdout), first)
+            else:
+                self.assertIn("pass_fraud_check", read.stdout)
+
+    def test_analysis_invalid_evidence_no_output(self):
+        plan = PAY / "plan.json"
+        original = self.drive(0, plan)
+        folder = self.tmp / "bad"
+        args = [*self.analysis_args(plan), "--analysis-out", folder]
+        for change in (lambda d: d["settings"].update(check_init=False),
+                       lambda d: d["plan"]["document"]["inputs"].update(obs="wrong"),
+                       lambda d: d["plan"]["results"][0].update(status="NOT_RUN"),
+                       lambda d: d["plan"]["results"][0]["observations"][0]["state"].update(risk_passed=0),
+                       lambda d: d["plan"]["results"][0]["observations"][1].update(candidates=0),
+                       lambda d: d["plan"]["results"][0]["observations"][1].update(op="reset"),
+                       lambda d: d.update(status="INCOMPLETE")):
+            doc = json.loads(json.dumps(original))
+            change(doc)
+            write(self.report, doc)
+            p = run_native(args)
+            self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertNotIn("Traceback", p.stderr)
+            self.assertFalse(folder.exists())
+
+    def test_analysis_limits_keep_observations(self):
+        for reason, text in (("environment_actions", SPEC.read_text().replace(
+                "transition settle_capture:", "#: x.conformance.role: env\ntransition settle_capture:")),
+                ("assignment_limit", SPEC.read_text().replace("counter auth_retries 3", "counter auth_retries 50"))):
+            spec = self.tmp / "payment.dsl"
+            spec.write_text(text)
+            plan = PAY / "plan.json"
+            write(self.report, self.drive(0, plan, spec=spec))
+            folder = self.tmp / reason
+            p = run_native([*self.analysis_args(plan, spec), "--analysis-out", folder])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            doc = json.loads((folder/"analysis.json").read_bytes())
+            self.assertEqual(doc["scope"]["reason"], reason)
+            self.assertEqual(doc["metrics"]["transitions"], [4, None])
+            self.assertIsNone(doc["rates"]["transitions"])
+            self.assertFalse(any("path_hint" in gap for gap in doc["gaps"]))
+
+    def test_analysis_nondeterministic_orders_and_ambiguous_observations(self):
+        spec = self.tmp / "hidden.dsl"
+        spec.write_text("mode induction\nhorizon 2\nstates start, done\ninitial start\nroles user\n"
+                        "flags flag\ntransition flip: start -> done by user havoc flag\n"
+                        "transition stay: done -> done by user\nforbid state == start and flag\n")
+        obs = self.tmp / "hidden.toml"
+        obs.write_text('schema = "xiryu-obs/v1"\nhidden = ["flag"]\n[map]\nstate = "$.state"\n')
+        shutil.copy(PAY / "stdio_driver.py", self.tmp)
+        driver = self.tmp / "driver.py"
+        driver.write_text("""from stdio_driver import serve
+s = {}
+def step(action):
+    s.update(state="done")
+    return "applied", None
+serve(lambda: s.update(state="start"), step, s.copy)
+""")
+        write(self.plan, dict(schema="xiryu-test-plan/v1", domain="workflow",
+                              cases=[dict(id="one", purpose="strict_probe",
+                                          steps=[dict(action="flip"), dict(action="stay")])]))
+        write(self.report, self.drive(0, self.plan, [*PYTHON, str(driver)], spec=spec, obs=obs))
+        folder = self.tmp / "analysis"
+        p = run_native([*self.analysis_args(self.plan, spec, obs), "--analysis-out", folder])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        doc = json.loads((folder/"analysis.json").read_bytes())
+        self.assertEqual(doc["ambiguous_observations"], 2)
+        self.assertEqual(doc["metrics"], {"states": [1, 3], "transitions": [0, 4], "ordered_pairs": [0, 3]})
+
+    def test_analysis_true_guard_without_a_successor(self):
+        spec = self.tmp / "blocked.dsl"
+        spec.write_text("mode induction\nsteps 2\nflags a\ninit not a\n"
+                        "action keep: true => (a <-> next.a)\n"
+                        "action blocked: true => next.a and not next.a\ninvariant not a\n")
+        obs = self.tmp / "obs.toml"
+        obs.write_text('schema = "xiryu-obs/v1"\n[map]\na = "$.a"\n')
+        shutil.copy(PAY / "stdio_driver.py", self.tmp)
+        driver = self.tmp / "driver.py"
+        driver.write_text('from stdio_driver import serve\n'
+                          'serve(lambda: None, lambda action: ("applied", None), lambda: dict(a=False))\n')
+        write(self.plan, dict(schema="xiryu-test-plan/v1", domain="protocol",
+                              cases=[dict(id="one", purpose="strict_probe", steps=[dict(action="keep")] * 2)]))
+        p = run_native(["conformance", "--domain", "protocol", spec, obs, "--plan", self.plan,
+                        "--cmd", shlex.join([*PYTHON, str(driver)]), "--json"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.report.write_text(p.stdout)
+        folder = self.tmp / "analysis"
+        p = run_native(["test", "plan", "guide", "--domain", "protocol", "--max-steps", "3",
+                        "--report", self.report, "--analysis-out", folder, self.plan, spec, obs])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        doc = json.loads((folder/"analysis.json").read_bytes())
+        self.assertEqual(doc["metrics"], {"states": [1, 1], "transitions": [1, 1], "ordered_pairs": [1, 1]})
+        self.assertEqual(doc["gaps"][0]["reachability"], "unreachable_in_model")
+        self.assertNotIn("path_hint", doc["gaps"][0])
+
     def test_shared_targets(self):
         targets = [TARGET]
         if node := shutil.which("node"):

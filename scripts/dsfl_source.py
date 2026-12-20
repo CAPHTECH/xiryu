@@ -145,18 +145,29 @@ def main():
     p.add_argument("--candidate", type=Path, help="evaluate a separate protocol model, observations and optional additional requirements")
     p.add_argument("--candidate-driver", type=Path, help="explicitly run a trusted Python driver with --candidate")
     p.add_argument("--unit", type=Path, help="trusted project-relative unit reporter for --project")
+    p.add_argument("--unit-gaps", action="store_true", help="compare in-process unit and Plan calls on fresh samples")
     p.add_argument("--explain-survivors", action="store_true",
                    help="trace surviving Python edits separately, including short source excerpts in the review")
+    p.add_argument("--verify-target", action="store_true", help="require isolated Python module execution")
+    p.add_argument("--max-rounds", type=int, help="review budget for candidate history")
     p.add_argument("--previous", type=Path, help="extend the review history of a previous --candidate run")
-    p.add_argument("--project", type=Path, help="copy a trusted Python project for paired mutation comparisons")
+    p.add_argument("--project", type=Path, help="copy a trusted Python project for unit sampling or mutation comparisons")
     p.add_argument("--function", help="single Python function to mutate in --source")
     args = p.parse_args()
     if args.probe_python and not args.structure or args.watch_sequence and not args.probe_python:
         p.error("--probe-python requires --structure, --watch-sequence requires --probe-python")
     if args.propose and (not args.probe_python or args.domain != "protocol") or args.req and not args.propose:
         p.error("--req requires --propose, which requires --domain protocol and --probe-python")
+    if args.unit_gaps and not (args.unit and args.project):
+        p.error("--unit-gaps requires --project and --unit")
+    if args.unit_gaps and not args.function and (args.explain_survivors or args.verify_target):
+        p.error("mutation controls require --function")
     if args.explain_survivors and not args.project:
         p.error("--explain-survivors requires --project")
+    if args.verify_target and not args.project:
+        p.error("--verify-target requires --project")
+    if args.max_rounds is not None and (not args.candidate or args.max_rounds < 1):
+        p.error("--max-rounds requires --candidate and a positive budget")
     if args.unit and not args.project:
         p.error("--unit requires --project")
     if args.candidate_driver and (not args.candidate or args.candidate_driver.suffix != ".py"):
@@ -165,8 +176,15 @@ def main():
         p.error("--previous requires --candidate")
     if args.project and args.source.suffix != ".py":
         p.error("--project requires --source FILE.py")
-    if bool(args.function) != bool(args.project) or ((args.project or args.candidate) and not args.req):
+    if bool(args.function or args.unit_gaps) != bool(args.project) or ((args.project or args.candidate) and not args.req):
         p.error("--candidate and --project/--function require --propose and --req")
+    if args.previous and args.max_rounds:
+        try:
+            history = json.loads((args.previous/"report.json").read_bytes())["history"]
+            if len(history) >= args.max_rounds:
+                p.error("review budget already exhausted")
+        except (OSError, ValueError, TypeError, KeyError):
+            p.error("invalid previous review")
     try:
         report = inspect(args)
     except (OSError, ValueError, SyntaxError, plans.runner.XiryuError) as exc:

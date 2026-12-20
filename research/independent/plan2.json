@@ -1,0 +1,1 @@
+{"schema": "xiryu-test-plan/v1", "domain": "protocol", "check_properties": true, "cases": [{"id": "ordinary", "purpose": "strict_probe", "steps": [{"action": "ordinary"}]}, {"id": "boundaries", "purpose": "strict_probe", "steps": [{"action": "boundaries"}]}]}

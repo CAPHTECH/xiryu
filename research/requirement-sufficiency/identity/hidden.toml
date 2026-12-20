@@ -1,0 +1,5 @@
+schema = "xiryu-obs/v1"
+hidden = ["sent_a", "sent_b"]
+[map]
+state = "$.state"
+total = "$.total"

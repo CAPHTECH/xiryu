@@ -620,6 +620,54 @@ global sequence with `--watch-sequence NAME`. Inspect `probe.differences`, rejec
 no_path separately. A difference need not matter to the contract. A missing call may reflect limited
 sampling. See the [Japanese guide](../../../docs/structure-source.ja.md) for a historical replay.
 
+### Review a requirement against the implementation
+
+Start with an independently expected effect, its source and the cases that
+must remain possible. Record a hypothesis if the source is missing. Write
+a DSFL for the relevant state and transitions. Use `check` for safety and
+`capability` for required sequences. A witness shows one possible outcome.
+Check the expected effects separately, including rejected calls.
+
+| Evidence | Next action for the user's AI |
+|---|---|
+| Different orders or owners have the same total | Add an identifier, per-object observation or ordered log. Recheck both examples. |
+| An expected effect has no recorded value | Extend the driver and observation map. Distinguish absent, null and unobserved values. |
+| A reachable operation was never tried | Supply the binding and arguments. Exercise the boundary and one more call, including retry or reentry if supported. |
+| Two paths promise the same effect | Compare [equivalent paths](ambiguity.md#compare-equivalent-api-paths) and apply the direct expectation to both. |
+| A previously allowed example disappears | Check for overconstraint and lost coverage before accepting any gain. |
+
+Try this in a built checkout with the trusted disposable buffer example.
+The first pass uses a presence flag. For the second, inspect the supplied
+count model and its observation map. It models a capacity of three, a
+hypothesis here. In your project write your own candidate separately.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+p=research/structure-review
+w=$(mktemp -d)
+review_buffer() {
+  "$x" test source --structure --domain protocol --source "$p/app/buffer.py" \
+    --driver "$p/app/buffer.py" --probe-python python3 --watch-sequence data \
+    --req "$p/required.txt" --project "$p/app" --function put \
+    "$@" "$p/model.dsl" "$p/obs.toml"
+}
+review_buffer --propose "$w/before" || test "$?" = 3
+"$x" test source --read-review "$w/before" --focus gaps
+review_buffer --candidate "$p/count" --propose "$w/after" || test "$?" = 3
+"$x" test source --read-review "$w/after" --focus decision
+```
+
+Both proposals exit 3. The lookups exit 0. The initial summary requires
+manual review. Inspect the repeated put and the parity mismatch at step
+four. The count model catches two sampled edits previously missed. Its
+check is VERIFIED and replay CONFORMS, but strict structure still reports
+FAIL. The candidate is on hold. Confirm that the fourth put should be
+accepted without increasing size, and whether clear and refill are allowed.
+Stop adoption while evidence is missing. Keep the original, replay protected
+cases and compare added, lost and excluded detections. Evaluate on fresh
+examples before claiming improvement beyond these edits. See [proposal
+feedback](#proposal-feedback) for limits and evidence files.
+
 ### Proposal feedback
 
 When two concrete states collapse into one protocol state, start with the command below
@@ -659,6 +707,137 @@ This measures the entire proposal including added cases, with up to eight edits 
 function. Review independent examples before adoption. It establishes neither semantic
 equivalence nor generalization to new defects.
 
+### Serial plan adequacy
+
+When the question is which reachable states and operation orders a successful run
+actually checked, use the checkout's `test plan guide --analysis-out DIR`.
+Run on a trusted fixed-plan report with initial checking enabled. Use a separate
+call for selecting probes. No driver runs during analysis or reading.
+
+```sh
+(
+set -e
+x=xiryu-forge-rs/target/release/xiryu
+p=examples/conformance/payment/plan.json
+s=examples/api/payment_v2_design.dsl
+o=examples/api/payment_diff_obs.toml
+w=$(mktemp -d)
+"$x" conformance --domain workflow "$s" "$o" --plan "$p" \
+  --cmd "python3 -B examples/conformance/payment/payment.py" --check-properties --json > "$w/run.json"
+"$x" test plan guide --domain workflow --max-steps 12 --report "$w/run.json" \
+  --analysis-out "$w/analysis" "$p" "$s" "$o"
+"$x" test source --read-review "$w/analysis"
+"$x" test source --read-review "$w/analysis" --focus gaps
+"$x" test source --read-review "$w/analysis" --focus gap/G1
+)
+```
+
+All five calls exit 0. Expect CONFORMS, guide review, 5/23 states, 4/43 applied
+transitions and 3/108 consecutive action orders. G1 gives a model path for
+pass_fraud_check. Check inputs and replay before claiming implementation reachability.
+Guide can still return 3 on a budget hold. Input errors, failed or stale reports
+and existing output directories exit 2. Replay generated PBT plans as fixed plans first.
+
+- Keep the fresh directory private. It contains the supplied run including observations,
+  a short review and analysis.json (xiryu-adequacy/v1). Check scope, settings and
+  input hashes. The report cannot establish executable identity or prior detections.
+- Count only complete singleton states. Each order uses the starting state and two
+  adjacent applied actions. Reset, rejection or ambiguity breaks adjacency.
+  Rejections are recorded separately. At most 16 gap examples per graph metric
+  are shown, plus missing input actions. No example does not imply completeness.
+- The full denominator requires an exhaustive graph for up to 1,024 state assignments
+  and 16 input actions. Environment actions, budget exhaustion, no initial state or
+  larger models give unknown denominators. A missing or zero denominator gives a
+  null rate. The analysis neither proves the model nor evaluates mutation detection.
+
+### Budgeted test guidance
+
+Use `test plan guide` to tell the user's AI which DSFL inputs need attention. The AI
+chooses API bindings, arguments, prerequisites and candidate sequences. The CLI never
+calls a model or runs a driver. Start with a fixed plan and a total step limit.
+Supply a trusted successful conformance report for the exact plan to distinguish
+inputs never attempted from inputs only rejected. Without a report, `targets`
+only lists input names absent from the plan. Non-input actions are separate.
+
+```sh
+(
+set -e
+x=xiryu-forge-rs/target/release/xiryu
+base=examples/conformance/payment/plan.json
+spec=examples/api/payment_v2_design.dsl
+obs=examples/api/payment_diff_obs.toml
+w=$(mktemp -d)
+"$x" test plan guide --domain workflow --max-steps 12 "$base" "$spec" "$obs"
+cat > "$w/probes.json" <<'JSON'
+{"schema":"xiryu-test-plan/v1","domain":"workflow","cases":[
+  {"id":"risk","purpose":"strict_probe","steps":[{"action":"submit_payment"},{"action":"dispatch_async_checks"},{"action":"pass_fraud_check"}]},
+  {"id":"webhook","purpose":"strict_probe","steps":[{"action":"submit_payment"},{"action":"dispatch_async_checks"},{"action":"receive_auth_webhook"}]}
+]}
+JSON
+rc=0
+"$x" test plan guide --domain workflow --max-steps 12 "$base" "$spec" "$obs" \
+  --probes "$w/probes.json" --out "$w/next.json" || rc=$?
+test "$rc" = 3
+"$x" conformance --domain workflow "$spec" "$obs" --plan "$w/next.json" \
+  --cmd "python3 -B examples/conformance/payment/payment.py" --check-properties --json > "$w/run.json"
+"$x" test plan guide --domain workflow --max-steps 15 "$w/next.json" "$spec" "$obs" --report "$w/run.json"
+)
+```
+
+Expect five targets and three steps free (0), then `hold` with `written: true`
+and only risk selected (3). Replay conforms (0). The final call (0) shows four
+unattempted inputs and no inputs only rejected. The increased limit illustrates
+a separate planning round. Use the approved budget in practice.
+
+- Supply a separate pool of nonempty strict probes with fresh IDs, no requirement
+  labels or requirement digest. Keep the original cases in order. The CLI appends
+  whole probes by most additional target names per step, breaking ties by more
+  names then file order. It preserves property checks from the original plan,
+  supplied execution settings and pool. This greedy choice may be suboptimal.
+- The budget counts planned steps, excluding resets, setup, time and other runs.
+  A negative remaining count reports an over-budget original. Exit 3 holds when
+  the original exceeds the limit or targets remain with no capacity or no fitting
+  proposal. A partial output may exist. Read `written` before replaying a fresh
+  path. Exit 0 permits review, including when requesting suggestions. Exit 2
+  indicates bad input or write failure.
+- `untargeted` lists names still missing from the selection. A selected name
+  can still be rejected. Check the new report, driver inputs, prior mutation
+  detections and independent regressions before adopting anything. This does
+  not check unmodeled APIs or establish state or argument coverage.
+
+### Retain test cases
+
+Before replacing a plan for the same model and observation, compare its cases.
+Run from a checkout. The example deliberately removes a payment case.
+
+```sh
+(
+x=xiryu-forge-rs/target/release/xiryu
+p=examples/conformance/payment/plan.json
+w=$(mktemp -d)
+python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); p["cases"].pop(); print(json.dumps(p))' "$p" > "$w/revised.json"
+rc=0
+"$x" test plan compare --domain workflow "$p" "$w/revised.json" \
+  examples/api/payment_v2_design.dsl examples/api/payment_diff_obs.toml --retain "$w/merged.json" || rc=$?
+test "$rc" = 3 || exit 1
+
+"$x" conformance --domain workflow examples/api/payment_v2_design.dsl \
+  examples/api/payment_diff_obs.toml --plan "$w/merged.json" \
+  --cmd "python3 -B examples/conformance/payment/payment.py" --check-properties
+)
+```
+
+Expect `hold` (exit 3), lost `reject_third_retry`, then CONFORMS (0, two episodes).
+The comparison is static. It counts exact cases including purpose, required state,
+requirement and ordered steps, ignoring IDs and order between reset episodes.
+A missing case or disabled plan property checks triggers hold. Extra cases do not
+cancel losses. Exit 0 means review only. Exit 2 indicates invalid inputs or write
+failure. Input digests are checked when supplied. Use the same driver and environment.
+Optional `--retain FILE` requires matching requirement digests and a fresh path.
+It appends lost cases to the proposal, prefixes conflicting IDs with `retained/`,
+and retains property checks. The original verdict still applies to the proposal.
+Review the increased execution budget and replay against the implementation.
+
 ### Review history
 
 Run the proposal feedback example first. With the same shell variables, repeat the
@@ -672,6 +851,13 @@ candidate as a control, then read selected evidence without executing the driver
 "$x" test source --read-review "$w/next" --focus history --chars 600
 "$x" test source --read-review "$w/next" --focus mutation/m1 --chars 400
 ```
+
+Use `"$x" test source --read-review "$w/next" --focus retention` (exit 0).
+A hold keeps the reference across retries for unconfirmed proposals, missing fixed
+cases, removed requirement lines or lost or no longer comparable prior detections.
+Round 0 denotes the original. Older histories start from the last candidate if
+reviewable, otherwise the original. Only the last plan is recoverable from old output.
+Check structure separately. A review status permits human review only.
 
 Expect exit 3, round 2, unchanged detections, preserved protocol checks and strict
 structure FAIL. Reads exit 0 or 2 on error. Default focus is summary, default budget
@@ -799,3 +985,164 @@ results. Do not count any diagnostic observation as a kill.
    and the optional sequence. Unit propagation and child interpreter hits are
    unknown. Replays can fail or be unstable. Never treat unknown as success.
    See the [SortedList range experiment](../../../research/review-loop/index/README.md).
+
+## Reviewing adequacy
+
+Use a built checkout and disposable, trusted targets. Commands execute local code and drivers. A copied directory does not isolate external effects. Start with one baseline and keep the candidate separate.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+f=research/driver-review
+a=$f/app
+w=$(mktemp -d)
+"$x" test source --structure --domain protocol --probe-python python3 \
+  --source "$a/service.py" --driver "$a/base.py" --watch-sequence items \
+  --req "$f/required.txt" --candidate "$f/proposal" --candidate-driver "$a/expanded.py" \
+  --project "$a" --function extend --unit unit.py --verify-target --explain-survivors \
+  --max-rounds 2 --propose "$w/review" "$f/model.dsl" "$f/obs.toml"
+"$x" test source --read-review "$w/review" --focus decision
+"$x" test source --read-review "$w/review" --focus gaps
+```
+
+Expect 3 for source review and 0 for each lookup. The structural audit fails while the candidate conforms on the sample. The candidate detects both edits, one more than the unit reporter. Adoption remains on hold. Check the implementation-derived requirement with the user. Inspect `--focus gap/ID` for hypotheses and separate experiments, then follow its `focus` reference. Static comparison sites report below/equal/above at function entry for integer or built-in length arguments. Branch execution remains unchecked. A snapshot-only expression hit does not show driver reach. Read `survivor/ID` for expression changes and observed propagation. Neither establishes a persistent state change.
+
+Use the same arguments and `--previous "$w/review"` with a fresh output directory to compare. Set the same positive round limit throughout a budgeted series. Check `decision` separately from mechanical `retention`. A budgeted hold keeps the prior protected reference. A repeated unchanged observation or the last round requests a stop. Further rounds beyond the limit fail with exit 2. Missing gap IDs can reflect changed instrumentation. Confirm changed models, properties and sources manually. Begin a new baseline only for an approved contract. No automatic acceptance occurs.
+
+For `test mutate --verify-target` use the existing payment commands. Python records execution of the isolated module and checks the file digest each scored replay. Child-only imports are unconfirmed. Rust records the directly launched Cargo binary hash and checks the source and binary around replay. A separate Rust unit command cannot use this option. Target identity does not demonstrate that an expression ran. Fresh original copies run before and after. Failed controls invalidate comparison.
+
+For serial Plan analysis, optionally add `--bindings FILE` to `guide --report FILE --analysis-out DIR`. In a trusted Python adapter instantiate `scripts.plan_bindings.Bindings(plan_sha256)`, call `reset(case_id)` for every case, `create(1, "A", issued_id)` after creation and `use(2, "A", supplied_id)` on use. Write its `document` as JSON separately. Use the Plan digest from the matching run and one-based action positions. Only declared uses are checked. Keep concrete IDs local, supply simple aliases and clear all live resources on reset. Missing observations cannot establish identity. Unbound or mismatched references hold the analysis. The sidecar is driver testimony. No SDK handshake changes.
+
+Given a successful serial report and an independent pool of fresh strict probes, add `--strategy adequacy` to the budgeted guide invocation. Use repeated `--require-case ID` for mandatory probes. Marginal gains per step are ranked by required cases, separately reproduced detections, disabled inputs, ordered pairs, transitions and actions. Shorter cases then file order break ties. Uncertain paths stop prediction. Inspect `reasons`, `cost` and `written`. Check proposed arguments separately. Model predictions require replay. To measure detections supply `--cmd ORIGINAL --variant NAME COMMAND` with one or more trusted, already prepared variants. Use identical builds and independent resets. These external commands do not establish build provenance.
+
+To try removing a case use `test plan reduce --domain DOMAIN --exploratory ID --cmd ORIGINAL --variant NAME COMMAND --out NEW PLAN SPEC OBS`. Repeat `--exploratory` as needed. Only unlabeled strict probes qualify. The trial budget counts case deletions. Replays check properties and repeat the original and variants twice, comparing the first failure per variant including case and step. Exit 0 writes a review proposal, 3 keeps the original, 2 indicates invalid inputs or failed controls. Recheck with `compare`, which continues to hold deletions. Additional failures after the first, new defects and other schedules remain unchecked.
+
+Run `python3 -B research/execution-conditions/run.py` for controlled time, restart, delivery and concurrent counter examples. Exit 0 means the experiment ran. Read individual outcomes including deliberate violations. Run `python3 -B research/independent/summary.py` to check saved historical comparisons. These opened examples are for regression only.
+
+### Unit call gaps
+
+Use a disposable Python project when you need to identify inputs that the unit reporter did not exercise in a sample. Only run trusted code. Copying files does not isolate external effects. Start with the original and ask the user's AI to justify a candidate from the public contract. Add the candidate options below only when it is ready.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+f=research/unit-gaps
+a=$f/app
+w=$(mktemp -d)
+"$x" test source --structure --domain protocol --probe-python python3 \
+  --source "$a/service.py" --driver "$a/base.py" --req "$f/required.txt" \
+  --project "$a" --unit unit.py --unit-gaps --propose "$w/review" \
+  --candidate "$f/proposal" --candidate-driver "$a/expanded.py" "$f/model.dsl" "$f/obs.toml"
+"$x" test source --read-review "$w/review" --focus unit-gaps --chars 4000
+"$x" test source --read-review "$w/review" --focus driver_check
+"$x" test source --read-review "$w/review" --focus decision
+```
+
+Expect exit 3 for the review and 0 for each lookup. The reporter exercises positive limits. The candidate exercises negative and zero limits and conforms on this sample. Its strict structure check reports FAIL because the operations overwrite the last outcome and do not commute. The decision holds for human confirmation. Without `--function` no mutation scores are produced. With it, sampling runs separately from scoring. Use the same sampling options across rounds.
+
+- The reporter must print `{"status":"pass"}` and exit 0 on the original. Two plain and two profiled runs use fresh copies. The profiled calls must agree. Missing in-process calls or an unsuccessful sample yield `unknown`. Inspect the reason before continuing.
+- `unit-gaps` shows sampled argument classes, threshold positions, and adjacent calls. The reporter counts pairs from the same caller frame. Plans count pairs within a case, excluding reset and snapshot. Examples identify the first observed case and step per arm. Empty examples are hypotheses. Check reachability, legality and existing assertions separately. Child processes, other threads, generators, aliases, hidden state and unmeasured types can distort or escape sampling.
+- For newly bound actions, optional `[observations.ACTION]` in [sources.toml](../../../research/unit-gaps/proposal/sources.toml) associates return, rejection, consumption, mutation of arguments and state with distinct top-level snapshot keys mapped directly in obs.toml. Use one bound API call at that step. Check `driver_check.observations` for changes relative to the previous snapshot. The adapter supplies the meaning of each field. A constant or incorrectly measured field can conceal a defect.
+- An optional `exception` names the expected exception by class name. The trace must see it propagate from the bound API into step, and the mapped rejection flag must be true. Catch only the expected class for that action. Represent this modeled operation as applied, with rejection in the state. Leave unexpected exceptions as execution failures. Keep incidental error wording and internal implementation details out of the contract. Review new observations and single-field warnings even if replay succeeds.
+
+### Triage independent PBT runs
+
+Use this checkout command when a single early failure may hide other violations.
+Run trusted drivers in a disposable environment. Each seed starts a new process.
+External state still needs explicit cleanup by the driver.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+s=examples/api/payment_v2_design.dsl
+o=examples/api/payment_diff_obs.toml
+d="python3 -B examples/conformance/payment/payment.py"
+w=$(mktemp -d)
+"$x" test triage --domain workflow "$s" "$o" --cmd "$d 1" --out "$w/triage" --runs 4 --seed 7 --episodes 12 --depth 12
+# Expect exit 1. Replay the first reduced Plan on the repaired implementation.
+"$x" conformance --domain workflow "$s" "$o" --cmd "$d" --plan "$w/triage/seed-7/regression.json"
+```
+
+Expect four runs and three reproduced signatures for this one retry limit change,
+then CONFORMS (0). Read `findings.json` in the new output directory. Each run links
+its ordinary PBT report. Each finding links the shortest retained Plan among runs
+with the same failure key (reason, action, observation, sampled prior belief and,
+when applicable, forbidden conditions and state). The reducer checks the retained
+sequence twice. This establishes a repeatable discrepancy under those observations.
+Review the model, projection and driver before attributing an implementation defect.
+
+Seeds start at 0 by default. Each uses coverage guidance, one episode, depth 8
+and a separate 30-replay shrink budget by default. Use `--pbt-strategy random`
+for ordinary sampling. Each run still stops on its first violation. A common
+prefix may hide later defects across all seeds. Shrinking can stop before a
+minimal sequence is found. A disabled budget (0), failed confirmation or
+IMPLEMENTATION_ERROR produces no confirmed finding and still retains the verdict.
+
+Exit 0 means all samples conform, 1 includes any violation and 3 means incomplete
+without violations. Invalid traces stop the campaign with 5. Execution errors
+stop with 2 and may leave partial per-seed files without a final index.
+Use the original suite for adoption and coverage decisions. Keep discoveries
+on the current target separate from detection of later regressions.
+
+### Guide PBT from unit gaps
+
+Run the [unit call gaps example](#unit-call-gaps) first. In the same shell,
+use its alternative model, projection and driver. The review can remain on hold.
+
+```sh
+r=$w/review/alternative
+d="python3 -B scripts/source_review/witness.py $r/rule.json $a/expanded.py"
+"$x" test triage --domain protocol "$r/model.dsl" "$r/obs.toml" --cmd "$d" \
+  --out "$w/guided" --runs 2 --depth 4 --unit-review "$w/review" --arm alternative
+"$x" test triage --domain protocol "$r/model.dsl" "$r/obs.toml" --cmd "$d" \
+  --out "$w/control" --runs 2 --depth 4
+```
+
+Expect exit 0 for both. The guided run requests the successor twice across the
+two seeds. The flags select the sampled review arm (default `baseline`). Regenerate
+older reviews if they lack guidance. Unknown samples, missing links, mismatched
+model inputs and `--pbt-strategy random` with unit guidance give exit 2.
+Check the driver and source revision yourself. A model input match does not
+identify the implementation. The command always runs the supplied `--cmd`.
+
+- In `--focus unit-gaps`, a function or method with an API gap and no examples
+  was absent from both samples. It may be private or unreachable. Ask the user's
+  AI to justify the public API, arguments and observables. Only sampled links
+  enter guidance. Adjacent source calls within one step can suggest that action.
+  Only consecutive steps in the same case can suggest an action pair.
+- At a single known model state, a seeded coin flip reserves half the probability
+  for ordinary coverage. Otherwise prefer an enabled successor after its applied
+  predecessor, then untried linked actions and pair starts. Ordinary coverage
+  resumes after these priorities. Ambiguous states keep the belief-aware sampler.
+  A short budget can miss other paths and rejection checks. Compare with the
+  control using identical seeds, depth, episodes and replay limits.
+- Read `findings.json` and each seed's `report.json` under `coverage.guidance.unit`.
+  Request counts measure selection, not observed source calls. `untried_state_actions`
+  counts enabled direct hints left unrequested at visited singleton decision
+  states, excluding pair-only hints. Up to three state examples help plan another
+  probe. These counts do not measure all reachable states or assertion coverage.
+
+### Read findings with a review
+
+After [guided and control runs](#guide-pbt-from-unit-gaps), inspect the saved
+evidence without executing either driver or updating the review.
+
+```sh
+"$x" test source --read-review "$w/review" --triage "$w/guided" --focus findings
+"$x" test source --read-review "$w/review" --triage "$w/control" --focus findings
+```
+
+Both lookups exit 0. Expect `decision=hold`, `exit_code=0` for each campaign and
+`reproduced=0`. These fields refer to different checks. A clean sample leaves
+the proposal on hold. Check completed versus requested runs, unresolved results
+and the linked report for untried state examples. Mutation counts, if present,
+belong to the saved review arm.
+
+For a listed ID use the same command with `--focus finding/F1`. Read the reduced
+Plan relative to the triage directory. Compare its observations with the contract
+and replay on both implementations. Follow a related ID via
+`test source --read-review DIR --focus gap/ID` without `--triage`. Shared actions
+suggest related questions. They do not establish the cause of a discrepancy.
+Use `--chars` and `--offset` for longer responses.
+
+Guided lookups match the saved arm, guidance and combined Plan inputs. Other runs
+require a unique input match. Missing evidence, ambiguous matches and unavailable
+IDs exit 2. Matching inputs cannot authenticate artifacts or establish that the
+driver or implementation revision is unchanged. Keep the original reports.

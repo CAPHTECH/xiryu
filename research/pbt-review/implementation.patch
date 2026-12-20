@@ -56,7 +56,7 @@
 +++ b/xiryu-forge/delegate.py
 @@ -88 +88 @@
 -VERSION = "0.5.1"
-+VERSION = "0.6.0"
++VERSION = "0.7.0"
 @@ -393,0 +394,4 @@
 +
 +    p_test = sub.add_parser("test", help="Generate or reduce plans, inspect source, diagnose gaps, rank observations or mutate an implementation")

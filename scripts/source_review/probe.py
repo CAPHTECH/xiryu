@@ -46,6 +46,45 @@ def fingerprint(value):
     return None
 
 
+def bucket(value, site):
+    if site["measure"] == "length":
+        if type(value) not in (list, tuple, str, bytes, dict, set):
+            return "unknown"
+        value = len(value)
+    if type(value) is not int:
+        return "unknown"
+    n = site["threshold"]
+    return "below" if value < n else "above" if value > n else "equal"
+
+
+def describe(frame, symbols, source, sites, paired=False, extended=False):
+    code = frame.f_code
+    symbol = symbols.get(code.co_firstlineno)
+    if not symbol or code.co_name != symbol.split(".")[-1] or str(Path(code.co_filename).resolve()) != source:
+        return None
+    values = arguments(frame)
+    inputs = {k: shapes(v) for k, v in values.items()}
+    for k, v in values.items():
+        if type(v) in (list, tuple, str, bytes, dict, set):
+            inputs[k].append(f"length={len(v)}")
+        if extended:
+            if v is None:
+                inputs[k].append("none")
+            elif type(v) is bool:
+                inputs[k].append("true" if v else "false")
+            elif type(v) is slice:
+                if v.stop is None:
+                    inputs[k].append("open_stop")
+                if type(v.step) is int and v.step < 0:
+                    inputs[k].append("negative_step")
+    item = dict(api=symbol, inputs=inputs)
+    if symbol in sites:
+        item["boundaries"] = {s["id"]: bucket(values.get(s["parameter"]), s) for s in sites[symbol]}
+    if paired:
+        item["values"] = {k: fingerprint(v) for k, v in values.items()}
+    return item
+
+
 def probe(request):
     driver = Path(request["driver"])
     source = request["source"]
@@ -70,20 +109,27 @@ def probe(request):
             state.update(length=len(items), sequence=digest(items))
         return state
 
+    def exceptions(frame, event, arg):
+        # Observe the exception at the driver boundary, including a caught exception.
+        if frame.f_code is not step.__code__:
+            return None
+        if event == "exception":
+            cls, _, tb = arg
+            while tb:
+                code = tb.tb_frame.f_code
+                name = symbols.get(code.co_firstlineno)
+                if name and str(Path(code.co_filename).resolve()) == source:
+                    raised.append([name, cls.__name__])
+                    break
+                tb = tb.tb_next
+        return exceptions
+
     def record(frame, event, arg):
-        if event == "call" and frame.f_code is not step.__code__ and frame.f_code.co_firstlineno in symbols:
-            symbol = symbols[frame.f_code.co_firstlineno]
-            if (frame.f_code.co_name == symbol.split(".")[-1]
-                    and str(Path(frame.f_code.co_filename).resolve()) == source):
-                values = arguments(frame)
-                inputs = {k: shapes(v) for k, v in values.items()}
-                calls.setdefault(symbol, set()).update(item for items in inputs.values() for item in items)
-                for key, value in values.items():
-                    if type(value) in (list, tuple, str, bytes, dict, set):
-                        inputs[key].append(f"length={len(value)}")
-                item = dict(api=symbol, inputs=inputs)
-                if paired:
-                    item["values"] = {k: fingerprint(v) for k, v in values.items()}
+        if event == "call" and frame.f_code is not step.__code__:
+            item = describe(frame, symbols, source, request.get("sites", {}), paired, request.get("extended"))
+            if item:
+                calls.setdefault(item["api"], set()).update(
+                    x for shapes in item["inputs"].values() for x in shapes if not x.startswith("length="))
                 ordered.append(item)
 
     results = []
@@ -91,16 +137,22 @@ def probe(request):
         hooks["reset"]()
         trace = [observe()]
         for action in actions:
-            calls, ordered = {}, []
+            calls, ordered, raised = {}, [], []
+            if request.get("exceptions"):
+                sys.settrace(exceptions)
             sys.setprofile(record)
             try:
                 outcome, _ = step(action)
             finally:
                 sys.setprofile(None)
+                if request.get("exceptions"):
+                    sys.settrace(None)
             if outcome not in ("applied", "rejected"):
                 raise ValueError("expected applied or rejected")
             trace.append(dict(action=action, calls={s: sorted(v) for s, v in calls.items()},
                               ordered=ordered, outcome=outcome, state=observe()))
+            if request.get("exceptions"):
+                trace[-1]["raised"] = raised
             if outcome != "applied" and not paired:
                 break
         results.append(trace)

@@ -1,0 +1,492 @@
+[
+  {
+    "model": "webhook",
+    "baseline": "VERIFIED",
+    "candidates": [
+      {
+        "forbid": "payments_received > 1",
+        "violated_by": [
+          {
+            "step": 1,
+            "transition": "recv_payment_ok",
+            "set": {
+              "state": "processing",
+              "payments_received": 1
+            }
+          },
+          {
+            "step": 2,
+            "transition": "ship_order",
+            "set": {
+              "state": "ready",
+              "shipments": 1,
+              "true": [
+                "already_shipped"
+              ]
+            }
+          },
+          {
+            "step": 3,
+            "transition": "recv_payment_ok",
+            "set": {
+              "state": "processing",
+              "payments_received": 2
+            }
+          }
+        ],
+        "incompatible_sequences": [
+          "receive_again",
+          "deduplicate"
+        ],
+        "decision": "protect_sequence",
+        "comparison": "NO_DIVERGENCE"
+      },
+      {
+        "forbid": "shipments > 1",
+        "violated_by": [
+          {
+            "step": 1,
+            "transition": "recv_payment_ok",
+            "set": {
+              "state": "processing",
+              "payments_received": 1
+            }
+          },
+          {
+            "step": 2,
+            "transition": "ship_order",
+            "set": {
+              "state": "ready",
+              "shipments": 1,
+              "true": [
+                "already_shipped"
+              ]
+            }
+          },
+          {
+            "step": 3,
+            "transition": "recv_payment_ok",
+            "set": {
+              "state": "processing",
+              "payments_received": 2
+            }
+          },
+          {
+            "step": 4,
+            "transition": "ship_order",
+            "set": {
+              "state": "ready",
+              "shipments": 2
+            }
+          }
+        ],
+        "incompatible_sequences": [],
+        "decision": "ask",
+        "comparison": "DIVERGENT",
+        "same_input": {
+          "inputs": [
+            "recv_payment_ok",
+            "recv_payment_ok"
+          ],
+          "outcomes": [
+            1,
+            2
+          ],
+          "separates": true
+        }
+      }
+    ],
+    "states": 6,
+    "requirements": {
+      "receive_again": "SATISFIED",
+      "deduplicate": "SATISFIED"
+    },
+    "separate_checks": [],
+    "counters": {
+      "payments_received": {
+        "reachable": [
+          0,
+          1,
+          2
+        ],
+        "minimum_peaks": {
+          "receive_again": 2,
+          "deduplicate": 2
+        }
+      },
+      "shipments": {
+        "reachable": [
+          0,
+          1,
+          2
+        ],
+        "minimum_peaks": {
+          "receive_again": 1,
+          "deduplicate": 1
+        }
+      }
+    }
+  },
+  {
+    "model": "reship_required",
+    "baseline": "VERIFIED",
+    "candidates": [
+      {
+        "forbid": "payments_received > 1",
+        "violated_by": [
+          {
+            "step": 1,
+            "transition": "recv_payment_ok",
+            "set": {
+              "state": "processing",
+              "payments_received": 1
+            }
+          },
+          {
+            "step": 2,
+            "transition": "ship_order",
+            "set": {
+              "state": "ready",
+              "shipments": 1,
+              "true": [
+                "already_shipped"
+              ]
+            }
+          },
+          {
+            "step": 3,
+            "transition": "recv_payment_ok",
+            "set": {
+              "state": "processing",
+              "payments_received": 2
+            }
+          }
+        ],
+        "incompatible_sequences": [
+          "receive_again",
+          "deduplicate",
+          "reship"
+        ],
+        "decision": "protect_sequence",
+        "comparison": "NO_DIVERGENCE"
+      },
+      {
+        "forbid": "shipments > 1",
+        "violated_by": [
+          {
+            "step": 1,
+            "transition": "recv_payment_ok",
+            "set": {
+              "state": "processing",
+              "payments_received": 1
+            }
+          },
+          {
+            "step": 2,
+            "transition": "ship_order",
+            "set": {
+              "state": "ready",
+              "shipments": 1,
+              "true": [
+                "already_shipped"
+              ]
+            }
+          },
+          {
+            "step": 3,
+            "transition": "recv_payment_ok",
+            "set": {
+              "state": "processing",
+              "payments_received": 2
+            }
+          },
+          {
+            "step": 4,
+            "transition": "ship_order",
+            "set": {
+              "state": "ready",
+              "shipments": 2
+            }
+          }
+        ],
+        "incompatible_sequences": [
+          "reship"
+        ],
+        "decision": "protect_sequence",
+        "comparison": "DIVERGENT",
+        "same_input": {
+          "inputs": [
+            "recv_payment_ok",
+            "recv_payment_ok"
+          ],
+          "outcomes": [
+            1,
+            2
+          ],
+          "separates": true
+        }
+      }
+    ],
+    "states": 6,
+    "requirements": {
+      "receive_again": "SATISFIED",
+      "deduplicate": "SATISFIED",
+      "reship": "SATISFIED"
+    },
+    "separate_checks": [],
+    "counters": {
+      "payments_received": {
+        "reachable": [
+          0,
+          1,
+          2
+        ],
+        "minimum_peaks": {
+          "receive_again": 2,
+          "deduplicate": 2,
+          "reship": 2
+        }
+      },
+      "shipments": {
+        "reachable": [
+          0,
+          1,
+          2
+        ],
+        "minimum_peaks": {
+          "receive_again": 1,
+          "deduplicate": 1,
+          "reship": 2
+        }
+      }
+    }
+  },
+  {
+    "model": "guarded",
+    "baseline": "VERIFIED",
+    "candidates": [
+      {
+        "forbid": "payments_received > 1",
+        "violated_by": [
+          {
+            "step": 1,
+            "transition": "recv_payment_ok",
+            "set": {
+              "state": "processing",
+              "payments_received": 1
+            }
+          },
+          {
+            "step": 2,
+            "transition": "ship_order",
+            "set": {
+              "state": "ready",
+              "shipments": 1,
+              "true": [
+                "already_shipped"
+              ]
+            }
+          },
+          {
+            "step": 3,
+            "transition": "recv_payment_ok",
+            "set": {
+              "state": "processing",
+              "payments_received": 2
+            }
+          }
+        ],
+        "incompatible_sequences": [
+          "receive_again",
+          "deduplicate"
+        ],
+        "decision": "protect_sequence",
+        "comparison": "NO_DIVERGENCE"
+      }
+    ],
+    "states": 5,
+    "requirements": {
+      "receive_again": "SATISFIED",
+      "deduplicate": "SATISFIED"
+    },
+    "separate_checks": [],
+    "counters": {
+      "payments_received": {
+        "reachable": [
+          0,
+          1,
+          2
+        ],
+        "minimum_peaks": {
+          "receive_again": 2,
+          "deduplicate": 2
+        }
+      },
+      "shipments": {
+        "reachable": [
+          0,
+          1
+        ],
+        "minimum_peaks": {
+          "receive_again": 1,
+          "deduplicate": 1
+        }
+      }
+    }
+  },
+  {
+    "model": "blocked",
+    "baseline": "VERIFIED",
+    "candidates": [],
+    "states": 3,
+    "requirements": {
+      "receive_again": "UNSATISFIED",
+      "deduplicate": "UNSATISFIED"
+    },
+    "stop": "existing_requirement_loss"
+  },
+  {
+    "model": "assertion_only",
+    "baseline": "VIOLATION",
+    "candidates": [],
+    "stop": "existing_violation"
+  },
+  {
+    "model": "retry",
+    "baseline": "VERIFIED",
+    "candidates": [
+      {
+        "forbid": "auth_retries > 1",
+        "violated_by": [
+          {
+            "step": 1,
+            "transition": "submit_payment",
+            "set": {
+              "state": "fraud_screening"
+            }
+          },
+          {
+            "step": 2,
+            "transition": "dispatch_async_checks",
+            "set": {
+              "state": "gateway_retry"
+            }
+          },
+          {
+            "step": 3,
+            "transition": "retry_gateway_timeout",
+            "set": {
+              "auth_retries": 1
+            }
+          },
+          {
+            "step": 4,
+            "transition": "retry_gateway_timeout",
+            "set": {
+              "auth_retries": 2
+            }
+          }
+        ],
+        "incompatible_sequences": [
+          "second_retry_path"
+        ],
+        "decision": "protect_sequence"
+      }
+    ],
+    "states": 23,
+    "requirements": {
+      "second_retry_path": "SATISFIED",
+      "retry_available_before_limit": "SATISFIED"
+    },
+    "separate_checks": [
+      "retry_available_before_limit"
+    ],
+    "counters": {
+      "auth_retries": {
+        "reachable": [
+          0,
+          1,
+          2
+        ],
+        "minimum_peaks": {
+          "second_retry_path": 2
+        }
+      }
+    }
+  },
+  {
+    "model": "quota",
+    "baseline": "VERIFIED",
+    "candidates": [
+      {
+        "forbid": "accepted > 1",
+        "violated_by": [
+          {
+            "step": 1,
+            "transition": "accept",
+            "set": {
+              "accepted": 1
+            }
+          },
+          {
+            "step": 2,
+            "transition": "accept",
+            "set": {
+              "accepted": 2
+            }
+          }
+        ],
+        "incompatible_sequences": [
+          "two_requests"
+        ],
+        "decision": "protect_sequence"
+      },
+      {
+        "forbid": "accepted > 2",
+        "violated_by": [
+          {
+            "step": 1,
+            "transition": "accept",
+            "set": {
+              "accepted": 1
+            }
+          },
+          {
+            "step": 2,
+            "transition": "accept",
+            "set": {
+              "accepted": 2
+            }
+          },
+          {
+            "step": 3,
+            "transition": "accept",
+            "set": {
+              "accepted": 3
+            }
+          }
+        ],
+        "incompatible_sequences": [],
+        "decision": "ask"
+      }
+    ],
+    "states": 8,
+    "requirements": {
+      "two_requests": "SATISFIED"
+    },
+    "separate_checks": [],
+    "counters": {
+      "accepted": {
+        "reachable": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "minimum_peaks": {
+          "two_requests": 2
+        }
+      }
+    }
+  }
+]

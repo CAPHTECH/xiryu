@@ -1,0 +1,199 @@
+{
+  "comparisons": {
+    "7": {
+      "schema": "xiryu-plan-comparison/v1",
+      "status": "review",
+      "lost": [],
+      "added": [],
+      "properties_removed": false,
+      "scope": "Static case comparison only. Replay before adoption.",
+      "retained_cases": 2
+    },
+    "19": {
+      "schema": "xiryu-plan-comparison/v1",
+      "status": "hold",
+      "lost": [
+        {
+          "id": "row/0",
+          "purpose": "strict_probe",
+          "steps": [
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "add_1"
+            },
+            {
+              "action": "add_1"
+            }
+          ]
+        },
+        {
+          "id": "row/1",
+          "purpose": "strict_probe",
+          "steps": [
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "discard_0"
+            },
+            {
+              "action": "add_1"
+            }
+          ]
+        }
+      ],
+      "added": [
+        {
+          "id": "row/0",
+          "purpose": "strict_probe",
+          "steps": [
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "add_1"
+            },
+            {
+              "action": "clear"
+            }
+          ]
+        },
+        {
+          "id": "row/1",
+          "purpose": "strict_probe",
+          "steps": [
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "add_0"
+            },
+            {
+              "action": "discard_0"
+            },
+            {
+              "action": "union_0"
+            }
+          ]
+        }
+      ],
+      "properties_removed": false,
+      "scope": "Static case comparison only. Replay before adoption.",
+      "retained_cases": 4
+    },
+    "31": {
+      "schema": "xiryu-plan-comparison/v1",
+      "status": "review",
+      "lost": [],
+      "added": [],
+      "properties_removed": false,
+      "scope": "Static case comparison only. Replay before adoption.",
+      "retained_cases": 2
+    }
+  },
+  "versions": {
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": {
+      "7-initial": "pass",
+      "7-revised": "pass",
+      "7-fixed-budget": "pass",
+      "7-retained": "pass",
+      "19-initial": "pass",
+      "19-revised": [
+        "EFFECT_MISMATCH",
+        1,
+        5
+      ],
+      "19-fixed-budget": "pass",
+      "19-retained": [
+        "EFFECT_MISMATCH",
+        1,
+        5
+      ],
+      "31-initial": "pass",
+      "31-revised": "pass",
+      "31-fixed-budget": "pass",
+      "31-retained": "pass",
+      "pairs": [
+        "EFFECT_MISMATCH",
+        5,
+        2
+      ]
+    },
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": {
+      "7-initial": "pass",
+      "7-revised": "pass",
+      "7-fixed-budget": "pass",
+      "7-retained": "pass",
+      "19-initial": "pass",
+      "19-revised": "pass",
+      "19-fixed-budget": "pass",
+      "19-retained": "pass",
+      "31-initial": "pass",
+      "31-revised": "pass",
+      "31-fixed-budget": "pass",
+      "31-retained": "pass",
+      "pairs": [
+        "ENABLED_REJECTED",
+        6,
+        2
+      ]
+    },
+    "01242ace85227018708c6d81f742d330a74fc244^": {
+      "7-initial": "pass",
+      "7-revised": "pass",
+      "7-fixed-budget": "pass",
+      "7-retained": "pass",
+      "19-initial": "pass",
+      "19-revised": "pass",
+      "19-fixed-budget": "pass",
+      "19-retained": "pass",
+      "31-initial": "pass",
+      "31-revised": "pass",
+      "31-fixed-budget": "pass",
+      "31-retained": "pass",
+      "pairs": [
+        "ENABLED_REJECTED",
+        6,
+        2
+      ]
+    },
+    "01242ace85227018708c6d81f742d330a74fc244": {
+      "7-initial": "pass",
+      "7-revised": "pass",
+      "7-fixed-budget": "pass",
+      "7-retained": "pass",
+      "19-initial": "pass",
+      "19-revised": "pass",
+      "19-fixed-budget": "pass",
+      "19-retained": "pass",
+      "31-initial": "pass",
+      "31-revised": "pass",
+      "31-fixed-budget": "pass",
+      "31-retained": "pass",
+      "pairs": "pass"
+    }
+  }
+}

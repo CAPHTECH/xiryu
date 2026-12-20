@@ -1,0 +1,188 @@
+{
+  "7-control": {
+    "targets": [
+      "discard_0",
+      "reverse"
+    ],
+    "selected": [
+      "extra/row/2"
+    ],
+    "steps": 12,
+    "01242ace85227018708c6d81f742d330a74fc244^": "pass",
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": [
+      "EFFECT_MISMATCH",
+      2,
+      2
+    ],
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": "pass"
+  },
+  "7-guided": {
+    "targets": [
+      "discard_0",
+      "reverse"
+    ],
+    "selected": [
+      "extra/row/0"
+    ],
+    "steps": 12,
+    "01242ace85227018708c6d81f742d330a74fc244^": [
+      "ENABLED_REJECTED",
+      2,
+      2
+    ],
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": [
+      "ENABLED_REJECTED",
+      2,
+      2
+    ],
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": [
+      "ENABLED_REJECTED",
+      2,
+      2
+    ]
+  },
+  "19-control": {
+    "targets": [
+      "discard_1",
+      "reverse",
+      "union_1"
+    ],
+    "selected": [],
+    "steps": 20,
+    "01242ace85227018708c6d81f742d330a74fc244^": "pass",
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": [
+      "EFFECT_MISMATCH",
+      1,
+      5
+    ],
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": "pass"
+  },
+  "19-guided": {
+    "targets": [
+      "discard_1",
+      "reverse",
+      "union_1"
+    ],
+    "selected": [
+      "extra/row/0"
+    ],
+    "steps": 22,
+    "01242ace85227018708c6d81f742d330a74fc244^": [
+      "ENABLED_REJECTED",
+      4,
+      2
+    ],
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": [
+      "EFFECT_MISMATCH",
+      1,
+      5
+    ],
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": [
+      "ENABLED_REJECTED",
+      4,
+      2
+    ]
+  },
+  "31-control": {
+    "targets": [
+      "clear",
+      "reverse",
+      "union_1"
+    ],
+    "selected": [
+      "extra/row/2"
+    ],
+    "steps": 12,
+    "01242ace85227018708c6d81f742d330a74fc244^": [
+      "ENABLED_REJECTED",
+      2,
+      2
+    ],
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": [
+      "ENABLED_REJECTED",
+      2,
+      2
+    ],
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": [
+      "ENABLED_REJECTED",
+      2,
+      2
+    ]
+  },
+  "31-guided": {
+    "targets": [
+      "clear",
+      "reverse",
+      "union_1"
+    ],
+    "selected": [
+      "extra/row/0"
+    ],
+    "steps": 12,
+    "01242ace85227018708c6d81f742d330a74fc244^": "pass",
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": [
+      "EFFECT_MISMATCH",
+      2,
+      1
+    ],
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": "pass"
+  },
+  "7-base": {
+    "01242ace85227018708c6d81f742d330a74fc244^": "pass",
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": "pass"
+  },
+  "19-base": {
+    "01242ace85227018708c6d81f742d330a74fc244^": "pass",
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": [
+      "EFFECT_MISMATCH",
+      1,
+      5
+    ],
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": "pass"
+  },
+  "31-base": {
+    "01242ace85227018708c6d81f742d330a74fc244^": "pass",
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": "pass"
+  },
+  "19-base-witness": {
+    "01242ace85227018708c6d81f742d330a74fc244^": "pass",
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": [
+      "EFFECT_MISMATCH",
+      0,
+      5
+    ],
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": "pass"
+  },
+  "19-control-witness": {
+    "01242ace85227018708c6d81f742d330a74fc244^": "pass",
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": [
+      "EFFECT_MISMATCH",
+      0,
+      5
+    ],
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": "pass"
+  },
+  "19-guided-witness": {
+    "01242ace85227018708c6d81f742d330a74fc244^": "pass",
+    "01242ace85227018708c6d81f742d330a74fc244": "pass",
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98^": [
+      "EFFECT_MISMATCH",
+      0,
+      5
+    ],
+    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98": "pass"
+  }
+}

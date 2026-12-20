@@ -1,0 +1,32 @@
+[
+  {
+    "steps": [
+      "emit"
+    ],
+    "snapshot": {
+      "state": "ready",
+      "count": 0
+    }
+  },
+  {
+    "steps": [
+      "attach",
+      "emit"
+    ],
+    "snapshot": {
+      "state": "ready",
+      "count": 1
+    }
+  },
+  {
+    "steps": [
+      "attach",
+      "detach",
+      "emit"
+    ],
+    "snapshot": {
+      "state": "ready",
+      "count": 0
+    }
+  }
+]

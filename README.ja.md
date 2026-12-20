@@ -12,6 +12,22 @@
 
 ビルド済みのチェックアウトで、固定ケースは `xiryu test plan generate`、要求の見直しは `xiryu test source`、`xiryu test diagnose`、`xiryu test rank` を使います。オプションは `xiryu test diagnose --help` で確認できます。 [`test source --structure`](docs/structure-source.ja.md) ではモデルの構造と、明示指定時に Python の実際の呼び出しを照合できます。[`--propose DIR`](docs/structure-source.ja.md#改善案の再検証) で短い診断を表示し、`--candidate DIR` で別の抽象化を再検証できます。[反復評価](docs/structure-source.ja.md#反復評価)では `--previous DIR` で退行を確認し、`--read-review DIR` で根拠を絞り込めます。[`--candidate-driver FILE`](docs/structure-source.ja.md#ドライバーの変更を検査する) で変更前後を照合し、`--unit FILE` で通常テストへの追加検出を測れます。[`--explain-survivors`](docs/structure-source.ja.md#生存変異の調査) で採点後に Python の変異箇所と観測の差を調べられます。
 
+Plan の差し替え前に [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-test-cases) で消えたケースとプロパティ検査を確認します。保留は終了3です。`--retain FILE` で保存した新しい Plan を再実行します。要求の反復評価では `test source --read-review DIR --focus retention` で退行を確認できます。
+
+[`xiryu test plan guide --max-steps N`](skills/xiryu/references/test-plans.md#budgeted-test-guidance) で未検査の入力操作を調べ、利用者の AI が提案したケースを既存分を含む操作数の上限内で追加します。終了3でも一部を追加した Plan が出るため、`written` を確認して再実行します。
+
+[`test plan guide --report FILE --analysis-out DIR`](docs/structure-source.ja.md#逐次実行の検証範囲) で到達状態・遷移・操作順と検査実績を比較できます。`test source --read-review DIR --focus gaps` で不足の例を確認します。
+
+[要求と実装の照合](skills/xiryu/references/test-plans.md#review-a-requirement-against-the-implementation)では、操作経路ごとに期待する効果を比較します。`Decision review` は保留理由が空でも人による確認が必要です。
+
+[検査の不足と保留理由](skills/xiryu/references/test-plans.md#reviewing-adequacy)を `test source --read-review DIR --focus decision` と `--focus gaps` で確認できます。変異の実行対象の照合には `--verify-target`、追加ケースの選択には `test plan guide --strategy adequacy`、探索ケースの削減案の再検査には `test plan reduce` を使います。[実障害の評価結果](research/independent/README.md)も参照してください。
+
+[`test source --unit-gaps`](docs/structure-source.ja.md#通常テストと観測の不足) で、通常テストで確認できなかった引数や呼び出し順を調べ、別案の拒否・入力消費・状態変化を個別に検査できます。
+
+[`xiryu test triage --runs N`](skills/xiryu/references/test-plans.md#triage-independent-pbt-runs) はシードごとにプロセスを起動し直し、複数の反例を収集します。再現できない違反も終了コード1に反映します。`--unit-review DIR` で Python の通常テストで未観測だった呼び出しに対応する操作や順序を優先できます。
+
+[`test source --read-review DIR --triage RUN --focus findings`](skills/xiryu/references/test-plans.md#read-findings-with-a-review) で、採否と反例をまとめて確認できます。参照しても採否は変わりません。
+
 [`xiryu test mutate`](docs/implementation-mutation.ja.md) は Python・Rust の実装を一時コピーで変異させ、通常テスト、固定 Plan、PBT の検出力を比較します。要求と観測の候補を、原本を変更せずに再評価できます。 payment 例では `--holdout-lines 23,26,29` で候補選択に使わない変異を予約し、検出の増減を測れます。
 
 [要求の不足を診断する手順](docs/requirement-diagnosis.ja.md)では、ビルド済みのチェックアウトで要求から実装を検査し、比較用の実装が通過した原因を探ります。要求の変更候補と回帰テストを採用前に再実行できます。診断スクリプトに `--pbt-plan FILE` を渡すと、通過した比較対象にPBTの操作列を再実行します。`--suggest-obs` でドライバーが出力する戻り値や副作用の観測候補を検査できます。
@@ -225,7 +241,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `domain init` | ネイティブ | |
 | `domain extract` | ネイティブ | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | ネイティブ | `.sqlm` を出力。その検査（`check --domain sql_migration`）は委譲 |
-| `test` | 委譲 | 計画の生成と縮小、実装解析、要求診断、観測の順位付け、実装の変異テスト（チェックアウトが必要） |
+| `test` | 委譲 | 計画の生成と縮小、PBT の反例収集、実装解析、要求診断、観測の順位付け、実装の変異テスト（チェックアウトが必要） |
 <!-- cli-coverage:end -->
 
 ネイティブ CLI は `trace refine`（`--concurrent` を含む）、`trace attest`、`conformance`、`test`、SQL 用の `guard` を `xiryu-forge/delegate.py` に委譲します。`trace check` と設定ファイル用の `guard` はネイティブで動きます（#137）。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。

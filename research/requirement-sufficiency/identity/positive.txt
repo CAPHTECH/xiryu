@@ -1,0 +1,5 @@
+capability duplicate: notify_a -> notify_a
+capability distinct: notify_a -> notify_b
+capability delayed: notify_b -> notify_a -> notify_b
+must_enable receive_a: notify_a when state == ready
+must_enable receive_b: notify_b when state == ready
