@@ -1,0 +1,22 @@
+[
+  {
+    "zero": "consistent",
+    "other": "mismatch",
+    "pair": "mismatch"
+  },
+  {
+    "zero": "consistent",
+    "other": "mismatch",
+    "pair": "mismatch"
+  },
+  {
+    "zero": "consistent",
+    "other": "consistent",
+    "pair": "consistent"
+  },
+  {
+    "zero": "unchecked",
+    "other": "unchecked",
+    "pair": "consistent"
+  }
+]

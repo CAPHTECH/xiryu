@@ -156,3 +156,21 @@ sequence is `path_only` without an expected total and `conflict` with the
 external total of two. The aggregate model returns `alternative`.
 These are experiment labels for final projections on small finite graphs.
 They do not change CLI verdicts or establish implementation conformance.
+
+### Review missing scenarios
+
+Use this review when all current plans pass but a public contract describes
+more inputs or effects. For each scenario, record the source, exact sequence
+and independently expected outcome. Check whether the DSFL declares each
+action and represents that outcome. Check the observation mapping and the
+actual run log separately. For example, a count of two deliveries leaves
+the returned receiver identities unchecked.
+
+In a built research checkout run
+`python3 -B research/requirement-sufficiency/perspectives/check.py -v`,
+then `python3 -B research/requirement-sufficiency/perspectives/audit.py`.
+Exit 0 checks the saved Blinker experiment, including known mismatches.
+Of 16 supplied cases, nine lack modeled actions and eight require unmapped
+observations. These categories overlap. The experiment uses manual bindings
+and direct snapshot fields. It neither infers missing business concepts
+automatically nor establishes that AI ranking improves fault detection.

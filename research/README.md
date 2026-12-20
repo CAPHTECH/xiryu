@@ -3,6 +3,7 @@
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
 - [要求の十分性を検査する研究](requirement-sufficiency/README.md) は、要求を満たしながら候補の性質を破る実行と、制約を強めて失う必要な実行を比較します。[識別情報と観測の実験](requirement-sufficiency/conclusions.ja.md)では正当な複数発送と二重発送の違いを調べました。
+- [要求の観点漏れの診断](requirement-sufficiency/perspectives/README.md) は Blinker の通知処理について固定チェックリストとモデル・観測・実行の差を使う方法を比較します。
 - [状態遷移OSSの盲検比較](requirement-sufficiency/blind/README.md) は AI の案、Hypothesis、xiryu を同じ列数で比較し、開封後の4例を別集計します。
 - [操作列を事前に固定した時系列比較](ordered/README.md) は通常・誘導・混合の探索を比較し、旧版の時点で観測した差も別に追跡します。
 - [OSS の修正履歴による評価](oss-blind/README.md) では旧版で固定した検査を修正前後の両版に実行します。
