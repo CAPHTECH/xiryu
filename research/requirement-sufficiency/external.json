@@ -1,0 +1,12 @@
+{
+  "orders": [
+    {"source":"input admissibility", "steps":["notify_b","notify_a"]},
+    {"source":"one dispatch per distinct order", "steps":["notify_b","notify_a"], "expect":{"total":2}},
+    {"source":"retries do not repeat dispatch", "steps":["notify_a","notify_b","notify_a"], "expect":{"sent_a":1,"sent_b":1,"total":2}},
+    {"source":"first dispatch precedes second", "steps":["notify_a","notify_b"], "expect":{"dispatch_log":["a","b"]}}
+  ],
+  "cancel": [
+    {"source":"accept cancel request after shipping", "steps":["approve","dispatch","cancel"]},
+    {"source":"post-shipment request must leave shipment intact and not cancelled", "steps":["approve","dispatch","cancel"], "expect":{"sent":true,"cancelled":false}}
+  ]
+}

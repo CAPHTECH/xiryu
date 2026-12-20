@@ -139,3 +139,20 @@ the correct total. The checkout experiment
 exits 0 when the recorded controls, including intentional violations, match.
 These fixtures use two keys and synthetic policies. Confirm the actual contract
 before restricting the model or changing production observations.
+
+### When a new allowed sequence makes a warning disappear
+
+Keep the external source of the expected outcome alongside the inputs.
+A capability witness establishes feasibility. The observed effect in that
+witness cannot independently justify its own correctness. Check for alternative
+outcomes and missing observations, including callback order, cancellation
+effects and every recipient of a broadcast. When a condition is unclear, mark
+it unchecked and ask which effects are required.
+
+In a built research checkout, run
+`python3 -B research/requirement-sufficiency/external_study.py`.
+Exit 0 means the experiment ran. In the accounting fixture the B then A
+sequence is `path_only` without an expected total and `conflict` with the
+external total of two. The aggregate model returns `alternative`.
+These are experiment labels for final projections on small finite graphs.
+They do not change CLI verdicts or establish implementation conformance.

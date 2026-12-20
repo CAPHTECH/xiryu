@@ -1,0 +1,407 @@
+{
+  "orders": [
+    {
+      "case": {
+        "source": "input admissibility",
+        "steps": [
+          "notify_b",
+          "notify_a"
+        ]
+      },
+      "status": "path_only",
+      "missing": [],
+      "actual": [
+        {}
+      ]
+    },
+    {
+      "case": {
+        "source": "one dispatch per distinct order",
+        "steps": [
+          "notify_b",
+          "notify_a"
+        ],
+        "expect": {
+          "total": 2
+        }
+      },
+      "status": "match",
+      "missing": [],
+      "actual": [
+        {
+          "total": 2
+        }
+      ]
+    },
+    {
+      "case": {
+        "source": "retries do not repeat dispatch",
+        "steps": [
+          "notify_a",
+          "notify_b",
+          "notify_a"
+        ],
+        "expect": {
+          "sent_a": 1,
+          "sent_b": 1,
+          "total": 2
+        }
+      },
+      "status": "match",
+      "missing": [],
+      "actual": [
+        {
+          "sent_a": 1,
+          "sent_b": 1,
+          "total": 2
+        }
+      ]
+    },
+    {
+      "case": {
+        "source": "first dispatch precedes second",
+        "steps": [
+          "notify_a",
+          "notify_b"
+        ],
+        "expect": {
+          "dispatch_log": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "status": "missing_observation",
+      "missing": [
+        "dispatch_log"
+      ],
+      "actual": [
+        {}
+      ]
+    }
+  ],
+  "accounting": [
+    {
+      "case": {
+        "source": "input admissibility",
+        "steps": [
+          "notify_b",
+          "notify_a"
+        ]
+      },
+      "status": "path_only",
+      "missing": [],
+      "actual": [
+        {}
+      ]
+    },
+    {
+      "case": {
+        "source": "one dispatch per distinct order",
+        "steps": [
+          "notify_b",
+          "notify_a"
+        ],
+        "expect": {
+          "total": 2
+        }
+      },
+      "status": "conflict",
+      "missing": [],
+      "actual": [
+        {
+          "total": 1
+        }
+      ]
+    },
+    {
+      "case": {
+        "source": "retries do not repeat dispatch",
+        "steps": [
+          "notify_a",
+          "notify_b",
+          "notify_a"
+        ],
+        "expect": {
+          "sent_a": 1,
+          "sent_b": 1,
+          "total": 2
+        }
+      },
+      "status": "conflict",
+      "missing": [],
+      "actual": [
+        {
+          "sent_a": 1,
+          "sent_b": 1,
+          "total": 1
+        }
+      ]
+    },
+    {
+      "case": {
+        "source": "first dispatch precedes second",
+        "steps": [
+          "notify_a",
+          "notify_b"
+        ],
+        "expect": {
+          "dispatch_log": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "status": "missing_observation",
+      "missing": [
+        "dispatch_log"
+      ],
+      "actual": [
+        {}
+      ]
+    }
+  ],
+  "delayed": [
+    {
+      "case": {
+        "source": "input admissibility",
+        "steps": [
+          "notify_b",
+          "notify_a"
+        ]
+      },
+      "status": "path_only",
+      "missing": [],
+      "actual": [
+        {}
+      ]
+    },
+    {
+      "case": {
+        "source": "one dispatch per distinct order",
+        "steps": [
+          "notify_b",
+          "notify_a"
+        ],
+        "expect": {
+          "total": 2
+        }
+      },
+      "status": "match",
+      "missing": [],
+      "actual": [
+        {
+          "total": 2
+        }
+      ]
+    },
+    {
+      "case": {
+        "source": "retries do not repeat dispatch",
+        "steps": [
+          "notify_a",
+          "notify_b",
+          "notify_a"
+        ],
+        "expect": {
+          "sent_a": 1,
+          "sent_b": 1,
+          "total": 2
+        }
+      },
+      "status": "conflict",
+      "missing": [],
+      "actual": [
+        {
+          "sent_a": 2,
+          "sent_b": 1,
+          "total": 3
+        }
+      ]
+    },
+    {
+      "case": {
+        "source": "first dispatch precedes second",
+        "steps": [
+          "notify_a",
+          "notify_b"
+        ],
+        "expect": {
+          "dispatch_log": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "status": "missing_observation",
+      "missing": [
+        "dispatch_log"
+      ],
+      "actual": [
+        {}
+      ]
+    }
+  ],
+  "aggregate": [
+    {
+      "case": {
+        "source": "input admissibility",
+        "steps": [
+          "notify_b",
+          "notify_a"
+        ]
+      },
+      "status": "path_only",
+      "missing": [],
+      "actual": [
+        {}
+      ]
+    },
+    {
+      "case": {
+        "source": "one dispatch per distinct order",
+        "steps": [
+          "notify_b",
+          "notify_a"
+        ],
+        "expect": {
+          "total": 2
+        }
+      },
+      "status": "alternative",
+      "missing": [],
+      "actual": [
+        {
+          "total": 1
+        },
+        {
+          "total": 2
+        }
+      ]
+    },
+    {
+      "case": {
+        "source": "retries do not repeat dispatch",
+        "steps": [
+          "notify_a",
+          "notify_b",
+          "notify_a"
+        ],
+        "expect": {
+          "sent_a": 1,
+          "sent_b": 1,
+          "total": 2
+        }
+      },
+      "status": "missing_observation",
+      "missing": [
+        "sent_a",
+        "sent_b"
+      ],
+      "actual": [
+        {
+          "total": 1
+        },
+        {
+          "total": 2
+        },
+        {
+          "total": 3
+        }
+      ]
+    },
+    {
+      "case": {
+        "source": "first dispatch precedes second",
+        "steps": [
+          "notify_a",
+          "notify_b"
+        ],
+        "expect": {
+          "dispatch_log": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "status": "missing_observation",
+      "missing": [
+        "dispatch_log"
+      ],
+      "actual": [
+        {}
+      ]
+    }
+  ],
+  "normal": [
+    {
+      "case": {
+        "source": "accept cancel request after shipping",
+        "steps": [
+          "approve",
+          "dispatch",
+          "cancel"
+        ]
+      },
+      "status": "unreachable",
+      "missing": [],
+      "actual": []
+    },
+    {
+      "case": {
+        "source": "post-shipment request must leave shipment intact and not cancelled",
+        "steps": [
+          "approve",
+          "dispatch",
+          "cancel"
+        ],
+        "expect": {
+          "sent": true,
+          "cancelled": false
+        }
+      },
+      "status": "unreachable",
+      "missing": [],
+      "actual": []
+    }
+  ],
+  "overlap": [
+    {
+      "case": {
+        "source": "accept cancel request after shipping",
+        "steps": [
+          "approve",
+          "dispatch",
+          "cancel"
+        ]
+      },
+      "status": "path_only",
+      "missing": [],
+      "actual": [
+        {}
+      ]
+    },
+    {
+      "case": {
+        "source": "post-shipment request must leave shipment intact and not cancelled",
+        "steps": [
+          "approve",
+          "dispatch",
+          "cancel"
+        ],
+        "expect": {
+          "sent": true,
+          "cancelled": false
+        }
+      },
+      "status": "conflict",
+      "missing": [],
+      "actual": [
+        {
+          "cancelled": true,
+          "sent": true
+        }
+      ]
+    }
+  ]
+}

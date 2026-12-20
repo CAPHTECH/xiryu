@@ -1,4 +1,4 @@
-"""One command for the four research experiments and their interpretation controls."""
+"""One command for the requirement experiments and their interpretation controls."""
 import json
 from pathlib import Path
 import tempfile
@@ -6,6 +6,8 @@ import unittest
 
 import check_discovery
 import discover
+import external_study
+from blind import audit
 import identity_study
 import law_study
 import probe
@@ -22,6 +24,50 @@ class Research(unittest.TestCase):
             result = module.experiment(Path(tmp))
         self.assertEqual(result, json.loads((probe.HERE/evidence).read_bytes()))
         return result
+
+    def test_model_derived_question_can_disappear_without_fixing_the_effect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            results = external_study.experiment(folder)
+            text = (folder/"accounting.dsl").read_text()
+            original = law_study.DATA/"notify.txt"
+            extra = folder/"both_orders.txt"
+            extra.write_text(original.read_text() + "capability reverse: notify_b -> notify_a\n")
+            before = law_study.mine(folder, "before", text, original)
+            after = law_study.mine(folder, "after", text, extra)
+            self.assertEqual([q["law"][0] for q in before["questions"]], ["balance"])
+            self.assertEqual(after["questions"], [])
+            self.assertEqual(results["accounting"][1]["actual"], [{"total": 1}])
+            self.assertEqual(results["accounting"][1]["status"], "conflict")
+
+    def test_external_effects_are_not_inferred_from_paths(self):
+        result = self.replay(external_study, "external-results.json")
+        self.assertEqual({k: [r["status"] for r in rows] for k, rows in result.items()}, {
+            "orders": ["path_only", "match", "match", "missing_observation"],
+            "accounting": ["path_only", "conflict", "conflict", "missing_observation"],
+            "delayed": ["path_only", "match", "conflict", "missing_observation"],
+            "aggregate": ["path_only", "alternative", "missing_observation", "missing_observation"],
+            "normal": ["unreachable", "unreachable"],
+            "overlap": ["path_only", "conflict"],
+        })
+        self.assertEqual(result["aggregate"][1]["actual"], [{"total": 1}, {"total": 2}])
+        self.assertEqual(result["delayed"][2]["actual"], [{"sent_a": 2, "sent_b": 1, "total": 3}])
+        self.assertEqual(result["orders"][3]["missing"], ["dispatch_log"])
+        self.assertEqual(result["orders"][3]["actual"], [{}])
+        for steps, expected in [(["unknown"], {}), (["notify_a"], {"total": True})]:
+            with self.assertRaises(ValueError):
+                external_study.compare((identity_study.DATA/"orders.dsl").read_text(),
+                                       [dict(source="control", steps=steps, expect=expected)])
+
+    def test_blind_evidence_is_separate_from_posthoc(self):
+        report = audit.audit()
+        self.assertEqual(report["revisions"], 39)
+        self.assertEqual([arm["edges"] for arm in report["arms"].values()], [4, 11, 14])
+        self.assertFalse(any(arm["any_failure"] for arm in report["arms"].values()))
+        changes = report["posthoc"]
+        self.assertEqual(changes["21c9ac8"]["dispatch"], changes["f970687"]["dispatch"][::-1])
+        self.assertEqual(changes["f970687"]["dispatch"], [[False, "A", "B"], [False, "A", "C"]])
+        self.assertEqual(changes["9aedd0a"]["queue"], ["A", "B"])
 
     def test_previous_experiments(self):
         self.replay(probe, "results.json")
