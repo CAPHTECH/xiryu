@@ -312,6 +312,12 @@ For pytest, Vitest, Jest, cargo test, Swift Testing, JUnit 5 or Go, see
 [the test runner SDK guide](references/test-plans.md#framework-sdks). A test-name filter
 selects displayed cases and may still drive the entire plan. Use an isolated fixture.
 
+To regression-test xiryu itself in a built checkout, run
+`python3 -B tests/run_tests.py -p 'test_selftest*.py'` from the repository root.
+See [self-tests and mutation checks](references/test-plans.md#self-tests-and-mutation-checks)
+for inner failures, independent observations and the separate SDK matrix.
+Exit 0 covers the selected fixtures only.
+
 For a repeatable sequence use [serial implementation test plans](references/test-plans.md).
 Run `conformance --domain workflow SPEC OBS --plan FILE --cmd CMD --check-properties --json`.
 Exit 0 covers driven observations only, 1 means a violation, 2 an error, 3 incomplete or insufficient coverage and 5 an invalid projection.

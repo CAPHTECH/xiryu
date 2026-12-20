@@ -1,0 +1,6 @@
+mode bmc
+steps 1
+var a
+init not a
+action stay: true => not next.a
+forbid a

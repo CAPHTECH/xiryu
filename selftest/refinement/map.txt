@@ -1,0 +1,1 @@
+state := case (state == created or state == waiting) -> pending | (state == approved) -> authorized | (state == paid) -> captured | (state == blocked) -> blocked

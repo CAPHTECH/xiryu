@@ -14,7 +14,7 @@ See [Property-based tests](pbt.en.md) for the properties checked by each tier an
 | `pr-rust` | After `pr-kernel`, run `XIRYU_REQUIRE_CADICAL=1 cargo test` in `xiryu-kernel` and `cargo test --workspace` in `xiryu-forge-rs` with the release kernels available. Run the patch analysis skill example and compare its documented outcomes. |
 | `pr-smoke` | After both builds, check binary protocols and version, then run three parts of the Python smoke suite. Each requires `skipped=0`. |
 | `pr-light` | Keep the existing PR Light check name and require success from both builds, Rust tests and every smoke part. |
-| `verify-lean` | `lean XiryuSoundness.lean` and `lean XiryuTTSoundness.lean` in `xiryu-proof/`. |
+| `verify-lean` | `lean XiryuSoundness.lean` and `lean XiryuTTSoundness.lean` in `xiryu-proof/`, plus `XiryuDeclSoundness.lean`, `XiryuDeclBMC.lean` and `XiryuDeclFinite.lean`. |
 | `changes` | Classify TCB paths and check skill updates against the PR diff. PR Light requires this job on pull requests. |
 | `verify-tcb` | Only when the PR touches `xiryu-kernel/` (`xiryu-kernel` and `xiryu-tt`), `xiryu-proof/` or `.github/workflows/`, or when the path filter failed (fail-safe): the `xiryu-tt` vs Lean model differential test `python3 xiryu-proof/tt_difftest.py --tt xiryu-kernel/target/release/xiryu-tt --seed 7 --count 2000 --extract-rust-tests xiryu-kernel/tests/tt_cli/bounded.rs` ([`xiryu-proof/TT_MODEL_GAP.md`](../xiryu-proof/TT_MODEL_GAP.md) section 3). |
 
@@ -40,6 +40,13 @@ alternating entries from the remaining sorted test IDs and use four workers each
 Before the smoke jobs start, the kernel job checks the workflow matrix against all selected smoke IDs
 for omissions and duplicates. A run fails if a worker exits without reporting a selected item.
 The release and debug caches use separate exact keys for each workspace.
+
+The [DSFL self-tests](../selftest/README.md) exercise the built CLI. The smoke subset
+runs both payment cases in `test_selftest.SelfConformance`. Manual QA picks up the remaining
+verdict, evidence, lowering, refinement and mutation tests through normal discovery.
+The seven external SDK runners have a separate per-toolchain command in the guide.
+Record those results separately when validating the SDKs. Neither the smoke suite nor
+the full Python suite installs or executes those frameworks.
 
 The subset includes the TCB line-count budget in `tests/test_tcb_budget.py` (#55). The limits match the
 non-Kani counts at `4669772` under `xiryu-kernel/src/`, 493 for `main.rs` and 971 for `bin/xiryu-tt.rs`.
