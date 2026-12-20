@@ -154,7 +154,7 @@ def run(rev, api, cls):
 later = sys.argv[2:] == ["--later"]
 if later:
     start, end = end, "38a26e64cb4527d8130cc1c64bb182cd3841946e"
-for line in (here / "freeze-v2.sha256").read_text().splitlines():
+for line in (here / "reproduction.sha256").read_text().splitlines():
     expected, path = line.split()
     if hashlib.sha256((root / path).read_bytes()).hexdigest() != expected:
         sys.exit("changed frozen input " + path)
@@ -167,7 +167,11 @@ seen = set()
 for rev in sorted(revs):
     if tests not in git("diff", "--name-only", rev + "^", rev).decode().splitlines():
         continue
-    match = select(rev)
+    try:
+        match = select(rev)
+    except SyntaxError as exc:
+        rows.append(dict(id=rev, reason=str(exc)))
+        continue
     if match:
         delta = git("diff", rev + "^", rev, "--", source)
         patch = subprocess.check_output(

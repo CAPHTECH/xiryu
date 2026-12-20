@@ -1,0 +1,211 @@
+{
+  "scope": "post-disclosure",
+  "rows": [
+    {
+      "id": "0e6acdf9b60765ecf9634d6f5c132ac1bebc616b",
+      "api": "chunked",
+      "action": "negative_size",
+      "unit": false,
+      "extended": false,
+      "additional_probe": true,
+      "runs": [
+        [
+          [
+            1,
+            "CONFORMANCE_VIOLATED",
+            "EFFECT_MISMATCH",
+            1
+          ],
+          [
+            1,
+            "CONFORMANCE_VIOLATED",
+            "EFFECT_MISMATCH",
+            1
+          ]
+        ],
+        [
+          [
+            0,
+            "CONFORMS",
+            null,
+            null
+          ],
+          [
+            0,
+            "CONFORMS",
+            null,
+            null
+          ]
+        ]
+      ]
+    },
+    {
+      "id": "6b1907de293a655fb77881bf81948f95fd15bd7c",
+      "api": "seekable",
+      "action": "repeat_peek_without_cache",
+      "unit": false,
+      "extended": false,
+      "additional_probe": true,
+      "runs": [
+        [
+          [
+            1,
+            "CONFORMANCE_VIOLATED",
+            "EFFECT_MISMATCH",
+            1
+          ],
+          [
+            1,
+            "CONFORMANCE_VIOLATED",
+            "EFFECT_MISMATCH",
+            1
+          ]
+        ],
+        [
+          [
+            0,
+            "CONFORMS",
+            null,
+            null
+          ],
+          [
+            0,
+            "CONFORMS",
+            null,
+            null
+          ]
+        ]
+      ]
+    },
+    {
+      "id": "958990e22c4ab6daf434d89cf2b86d7a4a7a9e3c",
+      "api": "sliced",
+      "action": "negative_size",
+      "unit": false,
+      "extended": false,
+      "additional_probe": true,
+      "runs": [
+        [
+          [
+            1,
+            "CONFORMANCE_VIOLATED",
+            "EFFECT_MISMATCH",
+            1
+          ],
+          [
+            1,
+            "CONFORMANCE_VIOLATED",
+            "EFFECT_MISMATCH",
+            1
+          ]
+        ],
+        [
+          [
+            0,
+            "CONFORMS",
+            null,
+            null
+          ],
+          [
+            0,
+            "CONFORMS",
+            null,
+            null
+          ]
+        ]
+      ]
+    },
+    {
+      "id": "e6ce1b0f65a57c459fc5004ad84158447b65b0ac",
+      "api": "peekable",
+      "action": "reverse_prefix",
+      "unit": false,
+      "extended": false,
+      "additional_probe": true,
+      "runs": [
+        [
+          [
+            1,
+            "CONFORMANCE_VIOLATED",
+            "EFFECT_MISMATCH",
+            1
+          ],
+          [
+            1,
+            "CONFORMANCE_VIOLATED",
+            "EFFECT_MISMATCH",
+            1
+          ]
+        ],
+        [
+          [
+            0,
+            "CONFORMS",
+            null,
+            null
+          ],
+          [
+            0,
+            "CONFORMS",
+            null,
+            null
+          ]
+        ]
+      ]
+    }
+  ],
+  "summary": {
+    "comparable": [
+      "0e6acdf9b60765ecf9634d6f5c132ac1bebc616b",
+      "6b1907de293a655fb77881bf81948f95fd15bd7c",
+      "958990e22c4ab6daf434d89cf2b86d7a4a7a9e3c",
+      "e6ce1b0f65a57c459fc5004ad84158447b65b0ac"
+    ],
+    "excluded": [],
+    "detected": {
+      "unit": [],
+      "extended": [],
+      "additional_probe": [
+        "0e6acdf9b60765ecf9634d6f5c132ac1bebc616b",
+        "6b1907de293a655fb77881bf81948f95fd15bd7c",
+        "958990e22c4ab6daf434d89cf2b86d7a4a7a9e3c",
+        "e6ce1b0f65a57c459fc5004ad84158447b65b0ac"
+      ]
+    },
+    "rates": {
+      "unit": 0.0,
+      "extended": 0.0,
+      "additional_probe": 1.0
+    },
+    "vs_unit": {
+      "extended": {
+        "additional": [],
+        "unit_only": [],
+        "missed": [
+          "0e6acdf9b60765ecf9634d6f5c132ac1bebc616b",
+          "6b1907de293a655fb77881bf81948f95fd15bd7c",
+          "958990e22c4ab6daf434d89cf2b86d7a4a7a9e3c",
+          "e6ce1b0f65a57c459fc5004ad84158447b65b0ac"
+        ],
+        "shared": [],
+        "combined": 0.0,
+        "gain_points": 0.0,
+        "recovered": 0.0
+      },
+      "additional_probe": {
+        "additional": [
+          "0e6acdf9b60765ecf9634d6f5c132ac1bebc616b",
+          "6b1907de293a655fb77881bf81948f95fd15bd7c",
+          "958990e22c4ab6daf434d89cf2b86d7a4a7a9e3c",
+          "e6ce1b0f65a57c459fc5004ad84158447b65b0ac"
+        ],
+        "unit_only": [],
+        "missed": [],
+        "shared": [],
+        "combined": 1.0,
+        "gain_points": 100.0,
+        "recovered": 1.0
+      }
+    }
+  }
+}

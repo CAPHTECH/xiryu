@@ -1,0 +1,5 @@
+schema = "xiryu-obs/v1"
+[map]
+rejected = "$.rejected"
+retained = "$.retained"
+bounded = "$.bounded"
