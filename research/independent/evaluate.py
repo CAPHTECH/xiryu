@@ -151,24 +151,17 @@ def run(rev, api, cls):
     return result
 
 
-for line in (here / "freeze.sha256").read_text().splitlines():
+later = sys.argv[2:] == ["--later"]
+if later:
+    start, end = end, "38a26e64cb4527d8130cc1c64bb182cd3841946e"
+for line in (here / "freeze-v2.sha256").read_text().splitlines():
     expected, path = line.split()
     if hashlib.sha256((root / path).read_bytes()).hexdigest() != expected:
         sys.exit("changed frozen input " + path)
-revs = (
-    git(
-        "rev-list",
-        "--no-merges",
-        "-i",
-        "--grep=fix\\|bug",
-        start + ".." + end,
-        "--",
-        source,
-    )
-    .decode()
-    .split()
-)
-assert len(revs) == 52
+filters = [] if later else ["-i", r"--grep=fix\|bug"]
+revs = git("rev-list","--no-merges",*filters,start+".."+end,"--",source).decode().split()
+assert len(revs) == (239 if later else 52)
+assert not later or set(revs).isdisjoint(json.loads((here/"results.json").read_text())["population"])
 rows = []
 seen = set()
 for rev in sorted(revs):
