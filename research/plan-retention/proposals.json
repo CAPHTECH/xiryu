@@ -1,0 +1,38 @@
+{
+  "7": {
+    "control": [
+      "AH",
+      "BD",
+      "CE"
+    ],
+    "guided": [
+      "CG",
+      "CG",
+      "CG"
+    ]
+  },
+  "19": {
+    "control": [
+      "AA",
+      "BB",
+      "CC"
+    ],
+    "guided": [
+      "DG",
+      "FH",
+      "GH"
+    ]
+  },
+  "31": {
+    "control": [
+      "AE",
+      "AB",
+      "AG"
+    ],
+    "guided": [
+      "FH",
+      "GH",
+      "HF"
+    ]
+  }
+}

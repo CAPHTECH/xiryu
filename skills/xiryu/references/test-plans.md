@@ -659,6 +659,61 @@ This measures the entire proposal including added cases, with up to eight edits 
 function. Review independent examples before adoption. It establishes neither semantic
 equivalence nor generalization to new defects.
 
+### Budgeted test guidance
+
+Use `test plan guide` to tell the user's AI which DSFL inputs need attention. The AI
+chooses API bindings, arguments, prerequisites and candidate sequences. The CLI never
+calls a model or runs a driver. Start with a fixed plan and a total step limit.
+Supply a trusted successful conformance report for the exact plan to distinguish
+inputs never attempted from inputs only rejected. Without a report, `targets`
+only lists input names absent from the plan. Non-input actions are separate.
+
+```sh
+(
+set -e
+x=xiryu-forge-rs/target/release/xiryu
+base=examples/conformance/payment/plan.json
+spec=examples/api/payment_v2_design.dsl
+obs=examples/api/payment_diff_obs.toml
+w=$(mktemp -d)
+"$x" test plan guide --domain workflow --max-steps 12 "$base" "$spec" "$obs"
+cat > "$w/probes.json" <<'JSON'
+{"schema":"xiryu-test-plan/v1","domain":"workflow","cases":[
+  {"id":"risk","purpose":"strict_probe","steps":[{"action":"submit_payment"},{"action":"dispatch_async_checks"},{"action":"pass_fraud_check"}]},
+  {"id":"webhook","purpose":"strict_probe","steps":[{"action":"submit_payment"},{"action":"dispatch_async_checks"},{"action":"receive_auth_webhook"}]}
+]}
+JSON
+rc=0
+"$x" test plan guide --domain workflow --max-steps 12 "$base" "$spec" "$obs" \
+  --probes "$w/probes.json" --out "$w/next.json" || rc=$?
+test "$rc" = 3
+"$x" conformance --domain workflow "$spec" "$obs" --plan "$w/next.json" \
+  --cmd "python3 -B examples/conformance/payment/payment.py" --check-properties --json > "$w/run.json"
+"$x" test plan guide --domain workflow --max-steps 15 "$w/next.json" "$spec" "$obs" --report "$w/run.json"
+)
+```
+
+Expect five targets and three steps free (0), then `hold` with `written: true`
+and only risk selected (3). Replay conforms (0). The final call (0) shows four
+unattempted inputs and no inputs only rejected. The increased limit illustrates
+a separate planning round. Use the approved budget in practice.
+
+- Supply a separate pool of nonempty strict probes with fresh IDs, no requirement
+  labels or requirement digest. Keep the original cases in order. The CLI appends
+  whole probes by most additional target names per step, breaking ties by more
+  names then file order. It preserves property checks from the original plan,
+  supplied execution settings and pool. This greedy choice may be suboptimal.
+- The budget counts planned steps, excluding resets, setup, time and other runs.
+  A negative remaining count reports an over-budget original. Exit 3 holds when
+  the original exceeds the limit or targets remain with no capacity or no fitting
+  proposal. A partial output may exist. Read `written` before replaying a fresh
+  path. Exit 0 permits review, including when requesting suggestions. Exit 2
+  indicates bad input or write failure.
+- `untargeted` lists names still missing from the selection. A selected name
+  can still be rejected. Check the new report, driver inputs, prior mutation
+  detections and independent regressions before adopting anything. This does
+  not check unmodeled APIs or establish state or argument coverage.
+
 ### Retain test cases
 
 Before replacing a plan for the same model and observation, compare its cases.

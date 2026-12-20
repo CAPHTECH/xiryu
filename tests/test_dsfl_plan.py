@@ -100,6 +100,82 @@ class PlanTest(unittest.TestCase):
         write(new, dict(doc, cases=[dict(case, steps=list(reversed(case["steps"])))]))
         self.assertEqual(len(json.loads(run_native(args).stdout)["lost"]), 2)
 
+    def test_guide_preserves_base_and_checks_execution(self):
+        base = PAY / "plan.json"
+        report = self.drive(0, base, flags=["--check-properties"])
+        write(self.report, report)
+        original = json.loads(base.read_bytes())
+        pool = self.tmp / "pool.json"
+        def probe(label, *actions):
+            return dict(id=label, purpose="strict_probe", steps=[dict(action=a) for a in actions])
+
+        start = ("submit_payment", "dispatch_async_checks")
+        risk = probe("risk", *start, "pass_fraud_check")
+        webhook = probe("webhook", *start, "receive_auth_webhook")
+        write(pool, dict(original, cases=[probe("long", *start, "retry_gateway_timeout", "pass_fraud_check"),
+                                         risk, webhook]))
+        args = ["test", "plan", "guide", "--domain", "workflow", base, SPEC, OBS, "--report", self.report,
+                "--probes", pool, "--out", self.plan, "--max-steps"]
+        for limit, reason in [(8, "base_over_budget"), (9, "no_capacity"), (11, "no_matching_probe_fits")]:
+            p = run_native([*args, str(limit)])
+            self.assertEqual(p.returncode, 3, p.stderr)
+            self.assertEqual(json.loads(p.stdout)["reason"], reason)
+            self.assertFalse(self.plan.exists())
+        p = run_native([*args, "12"])
+        self.assertEqual(p.returncode, 3, p.stderr)
+        guide = json.loads(p.stdout)
+        self.assertEqual(guide["selected"], ["risk"])
+        self.assertEqual(guide["remaining_steps"], 0)
+        self.assertEqual(guide["rejected_only"], [])
+        self.assertIn("pass_fraud_check", guide["targets"])
+        self.assertNotIn("pass_fraud_check", guide["untargeted"])
+        saved = self.plan.read_bytes()
+        self.assertEqual(json.loads(saved)["cases"], original["cases"] + [risk])
+        self.assertTrue(json.loads(saved)["check_properties"])
+        self.assertEqual(run_native([*args, "15"]).returncode, 2)
+        self.assertEqual(self.plan.read_bytes(), saved)
+        checked = self.drive(0, self.plan)
+        self.assertEqual(checked["coverage"]["actions"]["pass_fraud_check"]["applied"], 1)
+        self.assertEqual(run_native(["test", "plan", "compare", "--domain", "workflow",
+                                     base, self.plan, SPEC, OBS]).returncode, 0)
+
+    def test_guide_rejected_only_and_stale_report(self):
+        doc = json.loads((PAY / "plan.json").read_bytes())
+        doc["cases"] = [dict(id="early", purpose="probe", steps=[dict(action="pass_fraud_check")])]
+        write(self.plan, doc)
+        args = ["test", "plan", "guide", "--domain", "workflow", self.plan, SPEC, OBS, "--max-steps", "5"]
+        static = run_native(args)
+        self.assertEqual(static.returncode, 0, static.stderr)
+        self.assertNotIn("pass_fraud_check", json.loads(static.stdout)["targets"])
+        data = self.drive(0, self.plan)
+        write(self.report, data)
+        args.extend(["--report", self.report])
+        actual = run_native(args)
+        self.assertEqual(actual.returncode, 0, actual.stderr)
+        self.assertEqual(json.loads(actual.stdout)["rejected_only"], ["pass_fraud_check"])
+        self.assertIn("pass_fraud_check", json.loads(actual.stdout)["targets"])
+        data["plan"]["results"][0]["observations"].pop()
+        write(self.report, data)
+        self.assertEqual(run_native(args).returncode, 2)
+        write(self.report, self.drive(0, PAY / "plan.json"))
+        self.assertEqual(run_native(args).returncode, 2)
+
+    def test_guide_recomputes_gain_and_rejects_obligations(self):
+        base = PAY / "plan.json"
+        original = json.loads(base.read_bytes())
+        pool = self.tmp / "pool.json"
+        cases = [dict(id=str(i), purpose="strict_probe", steps=[dict(action=a)]) for i,a in enumerate(
+            ["pass_fraud_check", "pass_fraud_check", "receive_auth_webhook"])]
+        args = ["test", "plan", "guide", "--domain", "workflow", base, SPEC, OBS, "--max-steps", "11",
+                "--probes", pool, "--out", self.plan]
+        for bad in (dict(cases[0], purpose="witness"), dict(cases[0], id="second_retry"),
+                    dict(cases[0], requirement="risk"), dict(cases[0], steps=[])):
+            write(pool, dict(original, cases=[bad]))
+            self.assertEqual(run_native(args).returncode, 2)
+            self.assertFalse(self.plan.exists())
+        write(pool, dict(original, cases=cases))
+        self.assertEqual(json.loads(run_native(args).stdout)["selected"], ["0", "2"])
+
     def test_shared_targets(self):
         targets = [TARGET]
         if node := shutil.which("node"):

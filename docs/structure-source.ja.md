@@ -319,3 +319,14 @@ m2 は両方で検出されます。m1 の比較式は元の操作列で53回実
 
 差がないときも等価変異とは断定できません。[SortedList の追試](../research/review-loop/index/README.md)
 では操作列を見直し、調査に使わなかった行で効果を評価しました。
+
+## 操作数に上限があるときの再提案
+
+`test plan guide --domain protocol --max-steps N BASE SPEC OBS` は、利用者の AI に渡す入力操作の候補を JSON で返します。BASE は既存の固定 Plan です。モデルの入力操作のうち Plan にないものが `unplanned` です。実際の API 呼び出しや引数が網羅されたかは判定しません。
+
+1. 同じ Plan の conformance 成功時の JSON を `--report FILE` で渡すと、試していない入力が `not_attempted`、拒否だけだった入力が `rejected_only` に分かれます。両方を `targets` として AI に渡します。実装やドライバー、環境は別途固定してください。
+2. 利用者の AI が前提状態に到達する手順と引数を調べ、リセットから始まる独立した `strict_probe` を新しい ID で提案します。未記述の API は別途 `test source` の結果から調べます。
+3. 同じコマンドに `--probes POOL --out NEW` を追加します。既存ケースをすべて維持し、残りの操作数に収まる候補のうち、新しく狙える入力操作の種類が1ステップ当たり最も多いものを順次追加します。同率なら種類数、次にファイル順を優先します。最適解は保証しません。元の Plan がすでに予算を超える場合も自動で削りません。
+4. 終了3は保留です。追加可能なケースだけ書き出すことがあるので `written` を確認します。終了0もレビュー用で、終了2は入力・出力エラーです。書き出した Plan で conformance と既知の不具合の検査を再実行し、新しい結果で再診断します。リセットや実行時間は予算に含めません。
+
+[決済例のコマンド](../skills/xiryu/references/test-plans.md#budgeted-test-guidance)と[SortedSet の追試](../research/plan-retention/README.md)を参照してください。

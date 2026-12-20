@@ -70,63 +70,64 @@ def replay(path, folder):
     raise ValueError(result.get("status"), v, proc.stderr[-300:])
 
 
-report = {"comparisons": {}, "versions": {}}
-for line in Path("frozen.jsonl").read_text().splitlines():
-    data = json.loads(line)
-    seed = str(data["seed"])
-    old, new = [plan(seed + str(i), rows) for i, rows in enumerate(data["turns"])]
-    merged = Path(seed + "-retained.json")
-    p = subprocess.run(
-        [
-            x,
-            "test",
-            "plan",
-            "compare",
-            "--domain",
-            "protocol",
-            old,
-            new,
-            *spec,
-            "--retain",
-            merged,
-        ],
-        stdout=subprocess.PIPE,
-    )
-    assert p.returncode in (0, 3)
-    report["comparisons"][seed] = json.loads(p.stdout)
-    plans.update(
-        {
-            seed + "-initial": old,
-            seed + "-revised": new,
-            seed + "-fixed-budget": old if p.returncode else new,
-            seed + "-retained": merged,
-        }
-    )
-plans["pairs"] = plan("pairs", list(itertools.product(ops, repeat=2)))
-for fix in (
-    "94b7d8f6e1e3514db0a315e840677c1d99f0bf98",
-    "01242ace85227018708c6d81f742d330a74fc244",
-):
-    for revision in (fix + "^", fix):
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp)
-            subprocess.run(
-                ["tar", "xf", "-"],
-                input=git("archive", revision, "sortedcontainers"),
-                cwd=folder,
-                check=True,
-            )
-            for name in ("driver.py", "stdio_driver.py"):
-                (folder / name).write_bytes(Path(name).read_bytes())
-            results = report["versions"][revision] = {}
-            for label, path in plans.items():
-                first = replay(path, folder)
-                assert first == replay(path, folder)
-                results[label] = first
-            print(
-                revision,
-                [k for k, v in results.items() if v != "pass"],
-                results["pairs"],
-                flush=True,
-            )
-Path("results.json").write_text(json.dumps(report, indent=2) + "\n")
+if __name__ == "__main__":
+    report = {"comparisons": {}, "versions": {}}
+    for line in Path("frozen.jsonl").read_text().splitlines():
+        data = json.loads(line)
+        seed = str(data["seed"])
+        old, new = [plan(seed + str(i), rows) for i, rows in enumerate(data["turns"])]
+        merged = Path(seed + "-retained.json")
+        p = subprocess.run(
+            [
+                x,
+                "test",
+                "plan",
+                "compare",
+                "--domain",
+                "protocol",
+                old,
+                new,
+                *spec,
+                "--retain",
+                merged,
+            ],
+            stdout=subprocess.PIPE,
+        )
+        assert p.returncode in (0, 3)
+        report["comparisons"][seed] = json.loads(p.stdout)
+        plans.update(
+            {
+                seed + "-initial": old,
+                seed + "-revised": new,
+                seed + "-fixed-budget": old if p.returncode else new,
+                seed + "-retained": merged,
+            }
+        )
+    plans["pairs"] = plan("pairs", list(itertools.product(ops, repeat=2)))
+    for fix in (
+        "94b7d8f6e1e3514db0a315e840677c1d99f0bf98",
+        "01242ace85227018708c6d81f742d330a74fc244",
+    ):
+        for revision in (fix + "^", fix):
+            with tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                subprocess.run(
+                    ["tar", "xf", "-"],
+                    input=git("archive", revision, "sortedcontainers"),
+                    cwd=folder,
+                    check=True,
+                )
+                for name in ("driver.py", "stdio_driver.py"):
+                    (folder / name).write_bytes(Path(name).read_bytes())
+                results = report["versions"][revision] = {}
+                for label, path in plans.items():
+                    first = replay(path, folder)
+                    assert first == replay(path, folder)
+                    results[label] = first
+                print(
+                    revision,
+                    [k for k, v in results.items() if v != "pass"],
+                    results["pairs"],
+                    flush=True,
+                )
+    Path("results.json").write_text(json.dumps(report, indent=2) + "\n")

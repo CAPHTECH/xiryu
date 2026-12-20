@@ -14,6 +14,8 @@ In a built checkout, use `xiryu test plan generate` for fixed cases and `xiryu t
 
 Use [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-test-cases) before replacing a plan. Exit 3 holds a proposal that drops cases or property checks. Replay a new `--retain FILE` plan. Read `test source --read-review DIR --focus retention` for lost checks across rounds.
 
+[Use `xiryu test plan guide --max-steps N`](skills/xiryu/references/test-plans.md#budgeted-test-guidance) to find missing input actions and fit AI-proposed probes into a total step budget. Replay any output, including partial plans on exit 3.
+
 Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-mutations) to compare unit tests, fixed plans and PBT on isolated Python or Rust edits. Recheck proposed requirements without changing the original files. Reserve source lines with `--holdout-lines 23,26,29` to measure gains and losses after selection on the payment example.
 
 [Diagnose missing requirements](skills/xiryu/references/test-plans.md#diagnose-requirement-gaps) in a built checkout. Check a driver against independent requirements, compare implementation variants and replay proposed tests before changing the contract. Use `--pbt-plan FILE` with the diagnosis script to replay generated paths against surviving variants. Add `--suggest-obs` to test hidden return values and side effects exposed by the driver.

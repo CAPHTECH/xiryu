@@ -49,3 +49,36 @@ study="$PWD/research/plan-retention"
 ```
 
 AI 生成をやり直す場合は Sorted Containers の prepare.sh 実行後にコピーの代わりに [前回の GGUF 環境](../ai-blind/README.md)で MODEL を設定して `python -B "$study/generate.py"` を使う。生成結果は環境に依存する。保存済み入力のハッシュ検査は再生成には適用しない。
+
+## 既存 Plan に最大2操作を追加する追試
+
+前回の[統合案](results.json)をすべて残し、[test plan guide](../../skills/xiryu/references/test-plans.md#budgeted-test-guidance) で開発版の実行結果から未適用の操作を調べた。既知の見逃しを使った追試で、未知の障害を使う盲検評価ではない。修正前後を再採点する前に [AI の提案](proposals.json) を保存した。
+
+同じローカルモデル、シード、操作の説明、既存の列を使い、各条件で2操作の候補を3列ずつ生成した。対照条件にも未検査の操作を狙うよう指示した。案内条件ではさらに未適用の操作名を記号に変換して渡した。どちらも同じ選択処理で最大1列を追加した。候補の生成、準備、再採点の実行は操作数の上限に含めていない。
+
+| シード | 上限 | 既存 | 対照 | 案内あり | 差集合の検出（既存 / 対照 / 案内） |
+|---|---:|---:|---|---|---|
+| 7 | 12 | 10 | CE / 12 | CG / 12 | × / × / ○ |
+| 19 | 22 | 20 | 追加なし / 20 | DG / 22 | × / × / ○ |
+| 31 | 12 | 10 | AG / 12 | FH / 12 | × / ○ / × |
+
+差集合を調べる G は、シード31の案内条件でも候補 GH に含まれた。未適用の操作を同数含む FH が先に並んでいたので、予算内で GH を選べなかった。未適用の操作名の数だけでは、同点のケースのどちらが有効かは判断できない。集計は同じ1件の不具合に対する 0/3、1/3、2/3 であり、一般的な改善率は推定できない。
+
+集合和を検出した既存の AAACE はシード19の全条件で同じ位置に残った。案内条件の Plan 全体では集合和の修正版でも後続の DG が差集合の違反を示す。そこで既存ケースを単独でも再生し、親版の5操作目の EFFECT_MISMATCH と修正版の適合を確認した。全体の不適合とは区別して [結果](budget-results.json) に `-witness` として記録した。各版とも2回一致を確認している。
+
+再現には上の Sorted Containers 用の環境変数を設定し、同じリポジトリのルートから次を実行する。Python 3.9 は過去版のドライバー用で、採点スクリプトは Python 3.11 以上を使う。
+
+```sh
+(
+  set -e
+  export CACHE_REPO=/absolute/path/to/python-sortedcontainers
+  cd "$(mktemp -d)"
+  bash "$study/prepare.sh"
+  cp "$study/frozen.jsonl" "$study/proposals.json" .
+  sha256sum -c "$study/freeze.sha256"
+  python3 -B "$study/budget.py"
+  cmp budget-results.json "$study/budget-results.json"
+)
+```
+
+提案を再生成する場合は別の空ディレクトリで準備し、frozen.jsonl のみコピーする。前述のモデル環境で `python -B "$study/budget.py" --generate` を実行する。採点は別の作業ディレクトリで行う。
