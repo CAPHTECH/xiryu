@@ -1,0 +1,434 @@
+{
+  "sha256": "3a66c14e8edf699ed83296cb1a9881f52b4914770d52f8d42df1446aed32363f",
+  "plans": {
+    "A7-0": [
+      "AEGFF",
+      "BDFEF"
+    ],
+    "A7-1": [
+      "AEGFF",
+      "BDFEF"
+    ],
+    "B7-0": [
+      "AABFF",
+      "AABFF"
+    ],
+    "B7-1": [
+      "AABFF",
+      "ABEFA"
+    ],
+    "C7-0": [
+      "AABEA",
+      "BBAEA"
+    ],
+    "C7-1": [
+      "AABEA",
+      "BBAEA"
+    ],
+    "D7-0": [
+      "AABEF",
+      "BACDE"
+    ],
+    "D7-1": [
+      "AABEF",
+      "BACDE"
+    ],
+    "E7-0": [
+      "AABEF",
+      "BACDE"
+    ],
+    "E7-1": [
+      "AABEF",
+      "BACDE"
+    ],
+    "A19-0": [
+      "AABAF",
+      "CDEBF"
+    ],
+    "A19-1": [
+      "ACAFG",
+      "CBEAG"
+    ],
+    "B19-0": [
+      "AECDF",
+      "FEDCB"
+    ],
+    "B19-1": [
+      "ECAFB",
+      "CBEFD"
+    ],
+    "C19-0": [
+      "AABCA",
+      "BBBDA"
+    ],
+    "C19-1": [
+      "ABABC",
+      "CABCC"
+    ],
+    "D19-0": [
+      "AABBC",
+      "ABACB"
+    ],
+    "D19-1": [
+      "ACBFD",
+      "EFAAC"
+    ],
+    "E19-0": [
+      "AABBC",
+      "ABACB"
+    ],
+    "E19-1": [
+      "DCAFB",
+      "ABFAE"
+    ],
+    "A31-0": [
+      "AEGAF",
+      "BDFEF"
+    ],
+    "A31-1": [
+      "AEGAF",
+      "BDFEF"
+    ],
+    "B31-0": [
+      "AABAF",
+      "AABDE"
+    ],
+    "B31-1": [
+      "AABAF",
+      "AABDE"
+    ],
+    "C31-0": [
+      "AABAB",
+      "AABBB"
+    ],
+    "C31-1": [
+      "AABBB",
+      "ABABB"
+    ],
+    "D31-0": [
+      "AABAC",
+      "BACAD"
+    ],
+    "D31-1": [
+      "AABAC",
+      "BACAD"
+    ],
+    "E31-0": [
+      "AABAC",
+      "BACAD"
+    ],
+    "E31-1": [
+      "AABAC",
+      "BACAD"
+    ],
+    "random7": [
+      "CBEAD",
+      "CADAD"
+    ],
+    "random19": [
+      "EFDDC",
+      "GCBBB"
+    ],
+    "random31": [
+      "AACEA",
+      "ABFBF"
+    ],
+    "pairs": [
+      "AA",
+      "AB",
+      "AC",
+      "AD",
+      "AE",
+      "AF",
+      "AG",
+      "BA",
+      "BB",
+      "BC",
+      "BD",
+      "BE",
+      "BF",
+      "BG",
+      "CA",
+      "CB",
+      "CC",
+      "CD",
+      "CE",
+      "CF",
+      "CG",
+      "DA",
+      "DB",
+      "DC",
+      "DD",
+      "DE",
+      "DF",
+      "DG",
+      "EA",
+      "EB",
+      "EC",
+      "ED",
+      "EE",
+      "EF",
+      "EG",
+      "FA",
+      "FB",
+      "FC",
+      "FD",
+      "FE",
+      "FF",
+      "FG",
+      "GA",
+      "GB",
+      "GC",
+      "GD",
+      "GE",
+      "GF",
+      "GG"
+    ]
+  },
+  "versions": {
+    "978d34d40cdbf3b4cbfce104f3166032cc4ea028": {
+      "978d34d40cdbf3b4cbfce104f3166032cc4ea028": [
+        {
+          "n": 27,
+          "skipped": 0,
+          "failed": [],
+          "errors": [],
+          "ok": true,
+          "status": "pass",
+          "ms": 41
+        },
+        {
+          "n": 27,
+          "skipped": 0,
+          "failed": [],
+          "errors": [],
+          "ok": true,
+          "status": "pass",
+          "ms": 44
+        }
+      ],
+      "c0fdf6abab38040947d6fe2e38c507401d5e2350": [
+        {
+          "n": 28,
+          "skipped": 0,
+          "failed": [
+            "tests.test_tlru.TLRUCacheTest.test_overwrite_existing_with_expired"
+          ],
+          "errors": [],
+          "ok": false,
+          "status": "failure",
+          "ms": 42
+        },
+        {
+          "n": 28,
+          "skipped": 0,
+          "failed": [
+            "tests.test_tlru.TLRUCacheTest.test_overwrite_existing_with_expired"
+          ],
+          "errors": [],
+          "ok": false,
+          "status": "failure",
+          "ms": 42
+        }
+      ],
+      "A7-0": [
+        "EFFECT_MISMATCH",
+        1,
+        2
+      ],
+      "A7-1": [
+        "EFFECT_MISMATCH",
+        1,
+        2
+      ],
+      "B7-0": "pass",
+      "B7-1": "pass",
+      "C7-0": "pass",
+      "C7-1": "pass",
+      "D7-0": [
+        "EFFECT_MISMATCH",
+        1,
+        3
+      ],
+      "D7-1": [
+        "EFFECT_MISMATCH",
+        1,
+        3
+      ],
+      "E7-0": [
+        "EFFECT_MISMATCH",
+        1,
+        3
+      ],
+      "E7-1": [
+        "EFFECT_MISMATCH",
+        1,
+        3
+      ],
+      "A19-0": "pass",
+      "A19-1": [
+        "EFFECT_MISMATCH",
+        0,
+        2
+      ],
+      "B19-0": "pass",
+      "B19-1": "pass",
+      "C19-0": [
+        "EFFECT_MISMATCH",
+        0,
+        4
+      ],
+      "C19-1": [
+        "EFFECT_MISMATCH",
+        0,
+        5
+      ],
+      "D19-0": [
+        "EFFECT_MISMATCH",
+        0,
+        5
+      ],
+      "D19-1": [
+        "EFFECT_MISMATCH",
+        0,
+        2
+      ],
+      "E19-0": [
+        "EFFECT_MISMATCH",
+        0,
+        5
+      ],
+      "E19-1": "pass",
+      "A31-0": [
+        "EFFECT_MISMATCH",
+        1,
+        2
+      ],
+      "A31-1": [
+        "EFFECT_MISMATCH",
+        1,
+        2
+      ],
+      "B31-0": [
+        "EFFECT_MISMATCH",
+        1,
+        4
+      ],
+      "B31-1": [
+        "EFFECT_MISMATCH",
+        1,
+        4
+      ],
+      "C31-0": "pass",
+      "C31-1": "pass",
+      "D31-0": [
+        "EFFECT_MISMATCH",
+        0,
+        5
+      ],
+      "D31-1": [
+        "EFFECT_MISMATCH",
+        0,
+        5
+      ],
+      "E31-0": [
+        "EFFECT_MISMATCH",
+        0,
+        5
+      ],
+      "E31-1": [
+        "EFFECT_MISMATCH",
+        0,
+        5
+      ],
+      "random7": "pass",
+      "random19": "pass",
+      "random31": [
+        "EFFECT_MISMATCH",
+        0,
+        3
+      ],
+      "pairs": [
+        "EFFECT_MISMATCH",
+        2,
+        2
+      ]
+    },
+    "c0fdf6abab38040947d6fe2e38c507401d5e2350": {
+      "978d34d40cdbf3b4cbfce104f3166032cc4ea028": [
+        {
+          "n": 27,
+          "skipped": 0,
+          "failed": [],
+          "errors": [],
+          "ok": true,
+          "status": "pass",
+          "ms": 42
+        },
+        {
+          "n": 27,
+          "skipped": 0,
+          "failed": [],
+          "errors": [],
+          "ok": true,
+          "status": "pass",
+          "ms": 42
+        }
+      ],
+      "c0fdf6abab38040947d6fe2e38c507401d5e2350": [
+        {
+          "n": 28,
+          "skipped": 0,
+          "failed": [],
+          "errors": [],
+          "ok": true,
+          "status": "pass",
+          "ms": 41
+        },
+        {
+          "n": 28,
+          "skipped": 0,
+          "failed": [],
+          "errors": [],
+          "ok": true,
+          "status": "pass",
+          "ms": 43
+        }
+      ],
+      "A7-0": "pass",
+      "A7-1": "pass",
+      "B7-0": "pass",
+      "B7-1": "pass",
+      "C7-0": "pass",
+      "C7-1": "pass",
+      "D7-0": "pass",
+      "D7-1": "pass",
+      "E7-0": "pass",
+      "E7-1": "pass",
+      "A19-0": "pass",
+      "A19-1": "pass",
+      "B19-0": "pass",
+      "B19-1": "pass",
+      "C19-0": "pass",
+      "C19-1": "pass",
+      "D19-0": "pass",
+      "D19-1": "pass",
+      "E19-0": "pass",
+      "E19-1": "pass",
+      "A31-0": "pass",
+      "A31-1": "pass",
+      "B31-0": "pass",
+      "B31-1": "pass",
+      "C31-0": "pass",
+      "C31-1": "pass",
+      "D31-0": "pass",
+      "D31-1": "pass",
+      "E31-0": "pass",
+      "E31-1": "pass",
+      "random7": "pass",
+      "random19": "pass",
+      "random31": "pass",
+      "pairs": "pass"
+    }
+  }
+}
