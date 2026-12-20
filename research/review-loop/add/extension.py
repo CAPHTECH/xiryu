@@ -1,4 +1,5 @@
 """Exercise the frozen SortedList.add extension in a disposable checkout."""
+import argparse
 import json
 import shutil
 import subprocess
@@ -11,7 +12,7 @@ sys.path.insert(0, str(HERE.parent))
 from evaluate import CLI, FIX, PYTHON, SOURCE, START, UNIT, checkout
 
 
-def main(repo, out, function="add"):
+def main(repo, out, function="add", explain=False):
     with tempfile.TemporaryDirectory() as tmp:
         project = Path(tmp)
         for subtree in ("sortedcontainers", "tests"):
@@ -25,7 +26,7 @@ def main(repo, out, function="add"):
                                "--operation", "SortedList.add", "--req", FIX/"required.txt",
                                "--candidate", HERE, "--candidate-driver", project/"extended.py",
                                "--project", project, "--function", function, "--unit", "unit.py",
-                               "--propose", out, FIX/"model.dsl", FIX/"obs.toml"])
+                               "--propose", out, *(["--explain-survivors"] if explain else []), FIX/"model.dsl", FIX/"obs.toml"])
         if proc.returncode != 3:
             raise SystemExit("review failed")
         report = json.loads((out/"report.json").read_bytes())
@@ -35,4 +36,10 @@ def main(repo, out, function="add"):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repo", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("function", nargs="?", default="add")
+    parser.add_argument("--explain-survivors", action="store_true")
+    args = parser.parse_args()
+    main(args.repo.resolve(), args.out.resolve(), args.function, args.explain_survivors)

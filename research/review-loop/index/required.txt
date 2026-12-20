@@ -1,0 +1,2 @@
+capability boundaries: fill -> index_window -> trim -> index_window
+capability shifted: fill -> add_low -> add_equal -> add_high -> index_window

@@ -468,3 +468,75 @@ serve(reset, step, snapshot)
         row = self.driver_review("no-ref", "--candidate", folder)["alternative"]
         self.assertIn("missing reference", row["reason"])
         self.assertEqual(row["status"], "unconfirmed")
+
+    def test_survivor_excerpts_and_score_isolation(self):
+        app = REPO/"research/driver-review/app"
+        flags = ["--project", app, "--function", "extend", "--unit", "unit.py", "--operation", "clear"]
+        original = self.driver_review("plain", *flags)
+        out = self.source.parent/"explain"
+        result = self.driver_review("explain", *flags, "--explain-survivors")
+        self.assertNotIn("explanations", original["mutations"])
+        for key in ("scores", "detected", "comparable", "excluded", "unit_comparison"):
+            self.assertEqual(result["mutations"][key], original["mutations"][key])
+        self.assertEqual(result["priorities"], [])  # the alternative catches both
+        self.assertNotIn("m2", result["mutations"]["explanations"])
+
+        def focus(key):
+            p = subprocess.run([native_xiryu(), "test", "source", "--read-review", out,
+                                "--focus", key, "--chars", "50000"], capture_output=True, timeout=10)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return json.loads(p.stdout)
+
+        info = focus("survivor/m1")
+        self.assertEqual(info["symbol"], "extend")
+        self.assertEqual(info["arms"]["baseline"]["infection"], "no_difference_seen")
+        self.assertEqual(info["arms"]["unit"]["reach"], "observed")
+        self.assertEqual(focus("operation/extend")["symbol"], "extend")
+        self.assertIn("len(values)", focus("code/m1")["6"])
+        self.assertEqual(focus("conditions/m1")[0]["expression"], "items != [1]")
+        self.assertEqual(focus("links/m1")["baseline"][0]["requirement"], "fill")
+        self.assertEqual(focus("api/extend")[0]["id"], "m1")
+        self.assertEqual(focus("requirement/fill")[0]["first"]["action"], "extend")
+        self.assertEqual(focus("action/oversized")[0]["finding"], "failure_path")
+        self.assertEqual(focus("priorities"), [])
+
+    def test_explanation_stages(self):
+        import shutil
+        fixture = REPO/"research/driver-review"
+        project = self.source.parent/"copy"
+        shutil.copytree(fixture/"app", project)
+        source = project/"service.py"
+        source.write_text("""items = []
+
+def extend(values):
+    if len(values) < 1:
+        pass
+    if len(values) < 1:
+        items.append(9)
+    if not values and len(items) < 2:
+        items.clear()
+    items.extend(values)
+
+def clear():
+    items.clear()
+""")
+        out = self.source.parent/"stages"
+        args = [native_xiryu(), "test", "source", "--domain", "protocol", "--structure",
+                "--source", source, "--driver", project/"base.py", "--watch-sequence", "items",
+                "--probe-python", sys.executable, "--req", fixture/"required.txt",
+                "--project", project, "--function", "extend", "--propose", out, "--explain-survivors",
+                fixture/"model.dsl", fixture/"obs.toml"]
+        p = subprocess.run(args, capture_output=True, timeout=60)
+        self.assertEqual(p.returncode, 3, p.stderr)
+        result = json.loads((out/"report.json").read_bytes())
+        rows = result["mutations"]["explanations"]
+        masked = rows["m1"]["arms"]["baseline"]
+        self.assertEqual(masked["infection"], "changed")
+        self.assertEqual(masked["first_change"]["phase"], "driver")
+        self.assertEqual(masked["propagation"], "no_difference_seen")
+        propagated = rows["m3"]["arms"]["baseline"]
+        self.assertEqual(propagated["propagation"], "changed")
+        self.assertEqual(propagated["first_output"]["other"], ["sequence"])
+        self.assertEqual(propagated["reveal"], "survived")
+        self.assertEqual(rows["m5"]["arms"]["baseline"]["reach"], "unobserved")
+        self.assertFalse(result["mutations"]["detected"]["baseline"])

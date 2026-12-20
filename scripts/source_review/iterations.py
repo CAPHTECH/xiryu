@@ -43,6 +43,11 @@ def record(args, result):
         last = next((r for r in reversed(history) if r.get("status") == "review"), None)
         if last:
             row["removed_requirements"] = sorted(set(last["requirements"])-set(row["requirements"]))
+    if "priorities" in result:
+        row["unresolved"] = result["priorities"]
+        if history and "unresolved" in history[-1]:
+            previous = {e["id"] for e in history[-1]["unresolved"]}
+            row["recurring"] = sorted(previous & {e["id"] for e in row["unresolved"]})
     mutations = result.get("mutations", {})
     if "alternative" in mutations.get("detected", {}):
         row.update(detected=mutations["detected"]["alternative"], comparable=mutations["comparable"],

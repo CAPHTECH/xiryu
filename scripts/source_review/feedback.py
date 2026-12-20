@@ -112,6 +112,9 @@ def compare(args, arms):
     if "alternative" in arms:
         before, after = map(set, (detected["baseline"], detected["alternative"]))
         result.update(added=sorted(after-before), lost=sorted(before-after))
+    if args.explain_survivors:
+        from . import survivors
+        result["explanations"] = survivors.explain(ctx, result, arms, drivers)
     return result
 
 
@@ -132,6 +135,9 @@ def evaluate(args, result, probe, requirements):
             row["reason"] = str(exc)[:500]
     if args.project:
         result["mutations"] = compare(args, arms)
+    if args.explain_survivors:
+        from . import survivors
+        result["priorities"] = survivors.priorities(result["mutations"])
     if args.candidate:
         iterations.record(args, result)
 
@@ -144,6 +150,10 @@ def summary(args, result, report):
              f"Structure {result['baseline']['structure']} · {len(probe['differences'])}/{probe['compared']} differing comparisons · "
              f"{len(probe['no_path'])} without paths · {len(probe['rejected'])} rejected cases",
              f"Mechanical proposals {len(ready)}/{len(rows)} replayed · {len(result['drafts'])} API drafts need review"]
+    if "priorities" in result:
+        lines.append("Survivors · --focus priorities or survivor/ID · sampled, equivalence unknown")
+        for entry in result["priorities"][:3]:
+            lines.append(f"- {entry['id']} · {entry['arm']} · {entry['next']}")
     if result["truncated"]:
         lines.append("Only the first eight differences were used.")
     indirect = [op for op in report["operations"] if "missing_action" in op and op.get("observed_via")]
@@ -204,6 +214,11 @@ def review(args, report, model, text, obs):
     result, requirements = proposals(args, report, model, text, obs)
     if args.candidate or args.project:
         evaluate(args, result, report["probe"]["plan"], requirements)
+    if args.explain_survivors:
+        symbol = next((op["symbol"] for op in report["operations"]
+                       if op["symbol"].split(".")[-1] == args.function), args.function)
+        for value in result["mutations"]["explanations"].values():
+            value["symbol"] = symbol
     write(args.propose/"report.json", result)
     (args.propose/"review.md").write_text(summary(args, result, report), encoding="utf-8")
     return result

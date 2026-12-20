@@ -47,6 +47,10 @@ def inspect(args):
         return not method.startswith("_") and hook not in ("step", "reset", "snapshot")
 
     selected = args.operation or [s for s in available if include(s)]
+    if getattr(args, "explain_survivors", False):
+        selected = list(selected)
+        selected_names = {s.partition("=")[0] for s in selected}
+        selected.extend(s for s in available if s.split(".")[-1] == args.function and s not in selected_names)
     if not selected:
         raise ValueError("no public operations found, select a function with --operation")
     results = []
@@ -141,6 +145,8 @@ def main():
     p.add_argument("--candidate", type=Path, help="evaluate a separate protocol model, observations and optional additional requirements")
     p.add_argument("--candidate-driver", type=Path, help="explicitly run a trusted Python driver with --candidate")
     p.add_argument("--unit", type=Path, help="trusted project-relative unit reporter for --project")
+    p.add_argument("--explain-survivors", action="store_true",
+                   help="trace surviving Python edits separately, including short source excerpts in the review")
     p.add_argument("--previous", type=Path, help="extend the review history of a previous --candidate run")
     p.add_argument("--project", type=Path, help="copy a trusted Python project for paired mutation comparisons")
     p.add_argument("--function", help="single Python function to mutate in --source")
@@ -149,6 +155,8 @@ def main():
         p.error("--probe-python requires --structure, --watch-sequence requires --probe-python")
     if args.propose and (not args.probe_python or args.domain != "protocol") or args.req and not args.propose:
         p.error("--req requires --propose, which requires --domain protocol and --probe-python")
+    if args.explain_survivors and not args.project:
+        p.error("--explain-survivors requires --project")
     if args.unit and not args.project:
         p.error("--unit requires --project")
     if args.candidate_driver and (not args.candidate or args.candidate_driver.suffix != ".py"):

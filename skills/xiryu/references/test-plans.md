@@ -750,3 +750,52 @@ See the [separate OSS evaluation](../../../research/review-loop/add/README.md).
   runs. Recheck any changes in the candidate driver and source declarations.
   Freeze proposals before a new evaluation. Never use a held-out failure as tuning data
   and then count the same failure as independent evidence.
+
+### Surviving edits
+
+Use this when a trusted Python project has surviving implementation edits.
+Check `xiryu test source --help` for `--explain-survivors`. If missing, use the
+native binary in the checkout with this guide. Compare an installed skill via
+`diff -qr skills/xiryu ~/.agents/skills/xiryu`. Run from the checkout root.
+The option runs additional copies of the drivers and unit reporter **after scoring**.
+It saves source and condition excerpts. Use disposable inputs, inspect local
+evidence for sensitive content before sharing and do not send the whole report by default.
+
+```sh
+w=$(mktemp -d)
+x=xiryu-forge-rs/target/release/xiryu
+p=research/driver-review
+"$x" test source --domain protocol --structure --probe-python python3 \
+  --source "$p/app/service.py" --driver "$p/app/base.py" --watch-sequence items \
+  --req "$p/required.txt" \
+  --project "$p/app" --function extend --unit unit.py --explain-survivors --propose "$w/review" \
+  "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/review" --focus priorities
+"$x" test source --read-review "$w/review" --focus survivor/m1
+"$x" test source --read-review "$w/review" --focus conditions/m1
+```
+
+Expect exit 3, m1 surviving both suites and m2 detected by both. Reads exit 0,
+or 2 for missing evidence. Use `--chars` and `--offset` to page through longer
+results. Do not count any diagnostic observation as a kill.
+
+1. Start with `priorities`. It lists comparable survivors in the alternative
+   (baseline when unavailable), shared misses first. Inspect `mutation/ID`
+   for scores and exclusions. Use `history` for recurring IDs and reasons.
+2. Read `survivor/ID` and `code/ID`. An unobserved expression suggests checking
+   the caller and precondition. An unchanged comparison suggests varying the boundary.
+   A changed comparison with no visible difference suggests masking or a missing
+   continuation. Check whether the first change is in the driver or its snapshot.
+   If output differs, check the projection, expected outcome and assertions.
+3. Follow `links/ID`, `api/SYMBOL`, `action/NAME` and `requirement/NAME`.
+   Distinguish an observed step from a failure path. A path can contain actions
+   that did not evaluate the expression. Use `operation/SYMBOL` for static
+   findings, `conditions/ID` for executed reporter or test condition lines and
+   `evidence/ID` for the full explanation. An executed if or assert line
+   does not establish that the test checks this mutation.
+4. Only Boolean or integer comparison results or edited literal operands
+   are compared. Infection here is an expression difference, not proof of
+   a persistent state change. Propagation compares raw snapshot fields, outcomes
+   and the optional sequence. Unit propagation and child interpreter hits are
+   unknown. Replays can fail or be unstable. Never treat unknown as success.
+   See the [SortedList range experiment](../../../research/review-loop/index/README.md).

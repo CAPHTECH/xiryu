@@ -244,3 +244,61 @@ p=research/driver-review
 比較可能な変異が0件ならスコアは null です。`--previous` には元のドライバーと通常テストを
 固定し、別案の変更履歴を残します。[OSS での評価結果](../research/review-loop/add/README.md)
 も参照してください。
+
+## 生存変異の調査
+
+Python の実装変異で、なぜテストが見逃したかを調べる場合は、採点時に
+`--explain-survivors` を指定します。別コピーで追加実行するため時間がかかります。
+指定ソースの変異箇所前後と、通常テストの条件式の一部がレポートに保存されます。
+外部に共有する前に内容を確認してください。次は元のバッチ処理を調べる例です。
+
+```sh
+w=$(mktemp -d)
+x=xiryu-forge-rs/target/release/xiryu
+p=research/driver-review
+"$x" test source --domain protocol --structure --probe-python python3 \
+  --source "$p/app/service.py" --driver "$p/app/base.py" --watch-sequence items \
+  --req "$p/required.txt" \
+  --project "$p/app" --function extend --unit unit.py --explain-survivors --propose "$w/review" \
+  "$p/model.dsl" "$p/obs.toml"
+"$x" test source --read-review "$w/review" --focus priorities
+"$x" test source --read-review "$w/review" --focus survivor/m1
+"$x" test source --read-review "$w/review" --focus conditions/m1
+```
+
+評価は終了3、読み出しは各終了0です。通常テストと元の DSFL の両方で m1 が生存し、
+m2 は両方で検出されます。m1 の比較式は元の操作列で53回実行され、比較結果に差がありません。
+通常テストの `items != [1]` も確認できます。AI が入力境界を調べたうえで、仕様上必要なら
+2件の入力を追加し、上記の別案の例で再評価します。
+
+| 調査対象 | `--focus` |
+|---|---|
+| 現在の DSFL が見逃した変異。通常テストとの共通の見逃しを優先 | `priorities` |
+| 到達・式の差・観測の差・元の判定 | `survivor/m1` |
+| 変異を含む最大5行、実行した条件の候補 | `code/m1`、`conditions/m1` |
+| ケース・ステップ・要求・操作へのリンク | `links/m1` |
+| API から生存変異へ、操作・要求から関連する変異へ | `api/extend`、`action/extend`、`requirement/fill` |
+| 採点結果、詳細根拠、前回から残る変異 | `mutation/m1`、`evidence/m1`、`history` |
+
+`--operation` で絞っても、変異対象の関数を診断に含めます。生存変異のリンクは
+変異式を観測したステップです。検出済みの failure_path は失敗までの操作列を表し、
+その全操作が変異式を実行したとは限りません。前の履歴に詳細診断がないときは
+共通の未解決 ID を計算しません。
+
+### 結果の読み方
+
+- reach は式の評価を観測できたかを示します。操作本体と snapshot を区別します。
+  unobserved はこの再生で観測できなかったという意味です。
+- infection は比較式の真偽または変更したリテラルの値の差です。代入後の状態や
+  任意の内部変数の差を証明しません。実行回数の不一致などは判定できないことがあります。
+- propagation は射影前の snapshot、操作の受理・拒否、任意の監視列の差です。
+  first_change と first_output はそれぞれ最初の差で、因果関係を示すものではありません。
+- reveal は計測前の採点結果です。比較可能な変異のうち各方式で生存したものを調べます。
+  同じ式を元・変異それぞれで2回計測し、DSFL は計測なしの再生とも観測を照合します。
+  例外・不安定な結果は unknown とし、元のスコアを変更しません。
+- 通常テストの条件は同一プロセス内で実行されたレポーター、test_*.py、*_test.py の
+  if と assert の行です。検査の意味や子プロセス内の実行は分かりません。
+  通常テストでの出力への伝播は unknown です。
+
+差がないときも等価変異とは断定できません。[SortedList の追試](../research/review-loop/index/README.md)
+では操作列を見直し、調査に使わなかった行で効果を評価しました。

@@ -15,6 +15,42 @@ def excerpt(folder, focus):
         if name == "operation":
             return next(row for row in source["operations"] if row["symbol"] == key)
     report = json.loads((folder/"report.json").read_bytes())
+    if focus == "priorities":
+        return report["priorities"]
+    if name in ("survivor", "links", "code", "conditions", "evidence"):
+        item = report["mutations"]["explanations"][key]
+        arms = item["arms"]
+        if name == "code":
+            return item["code"]
+        if name == "links":
+            return {arm: trace["links"] for arm, trace in arms.items()}
+        if name == "conditions":
+            return arms["unit"]["reporter_conditions"]
+        if name == "evidence":
+            return item
+        return dict(symbol=item["symbol"], line=item["line"], before=item["before"], after=item["after"],
+                    arms={arm: {k: v for k, v in trace.items() if k not in
+                                ("links", "reporter_conditions", "next")}
+                          for arm, trace in arms.items()})
+    if name in ("requirement", "action", "api"):
+        matches = []
+        for edit, item in report["mutations"]["explanations"].items():
+            for arm, trace in item["arms"].items():
+                hits = [link for link in trace["links"]
+                        if (item["symbol"] if name == "api" else link[name]) == key]
+                if hits:
+                    matches.append(dict(id=edit, symbol=item["symbol"], arm=arm, hits=len(hits), first=hits[0]))
+        for row in report["mutations"]["variants"]:
+            for arm in ("baseline", "alternative"):
+                result = row.get(arm, {})
+                if result.get("outcome") != "killed":
+                    continue
+                actions = result.get("actions") or []
+                if ((name == "action" and key in actions)
+                        or (name == "requirement" and result.get("requirement") == key)):
+                    matches.append(dict(id=row["id"], arm=arm, finding="failure_path",
+                                        case=result.get("case"), actions=actions))
+        return matches
     if focus in ("sources", "driver_check"):
         return report["alternative"][focus]
     if focus == "unit":
@@ -32,7 +68,9 @@ def read(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--read-review", required=True, type=Path)
     parser.add_argument("--focus", default="summary",
-                        help="summary, history, alternative, sources, driver_check, unit, drafts, candidate/NAME, mutation/ID, operation/SYMBOL, trace/INDEX")
+                        help="summary, history, alternative, sources, driver_check, unit, drafts, candidate/NAME, "
+                             "mutation/ID, operation/SYMBOL, trace/INDEX, priorities, survivor/ID, links/ID, "
+                             "code/ID, conditions/ID, evidence/ID, api/SYMBOL, action/NAME, requirement/NAME")
     parser.add_argument("--chars", type=int, default=1200)
     parser.add_argument("--offset", type=int, default=0)
     args = parser.parse_args(argv)
