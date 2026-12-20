@@ -47,7 +47,19 @@ printf '\nforbid shipments > 1\n' >> "$tmp"
   --internal-actions ship_order,dedup_ignore \
   --observe shipments \
   "$tmp"
+
+# 4. The original transitions still permit two shipments. Expect VIOLATION (1).
+rc=0
+"$x" check --domain workflow "$tmp" || rc=$?
+test "$rc" = 1
 ```
+
+Step 3 excludes the offending run from the comparison. Step 4 still reaches
+it. Before accepting a repair, update the transition guard if justified and
+recheck both safety and [independent positive capabilities](capability.md).
+Blocking all repeat notifications would also prevent the second shipment.
+Verify that a duplicate can still be received and ignored if the contract
+requires that behavior.
 
 Under `examples/api/payment_webhook_ambiguity.dsl`, `check` reports `VERIFIED` (`INFINITE-STEP VERIFIED (k-Induction)`), because shipping never exceeds payments received. Yet on two `recv_payment_ok` webhooks, both `dedup_ignore` (`shipments=1`) and `ship_order` (`shipments=2`) satisfy every stated safety requirement and reach the quiescent comparison point `state == ready`.
 

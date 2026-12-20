@@ -1,0 +1,3 @@
+# Research hypotheses for one order, not approved business rules.
+capability receive_again: recv_payment_ok -> ship_order -> recv_payment_ok
+capability deduplicate: recv_payment_ok -> ship_order -> recv_payment_ok -> dedup_ignore

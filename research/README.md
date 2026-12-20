@@ -2,6 +2,7 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
+- [要求の十分性を検査する研究](requirement-sufficiency/README.md) は、要求を満たしながら候補の性質を破る実行と、制約を強めて失う必要な実行を比較します。
 - [操作列を事前に固定した時系列比較](ordered/README.md) は通常・誘導・混合の探索を比較し、旧版の時点で観測した差も別に追跡します。
 - [OSS の修正履歴による評価](oss-blind/README.md) では旧版で固定した検査を修正前後の両版に実行します。
 - [要求改善の独立評価](mutation-holdout/README.md) は候補選択から外した実装変異で検出の増減を測ります。

@@ -1,0 +1,352 @@
+[
+  {
+    "model": "original",
+    "baseline": "VERIFIED",
+    "forbid": "shipments > 1",
+    "check": "VIOLATION",
+    "scope": "one 4-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees",
+    "capabilities": {
+      "receive_again": "SATISFIED",
+      "deduplicate": "SATISFIED"
+    },
+    "counterexample": [
+      {
+        "step": 1,
+        "transition": "recv_payment_ok",
+        "set": {
+          "state": "processing",
+          "payments_received": 1
+        }
+      },
+      {
+        "step": 2,
+        "transition": "ship_order",
+        "set": {
+          "state": "ready",
+          "shipments": 1,
+          "true": [
+            "already_shipped"
+          ]
+        }
+      },
+      {
+        "step": 3,
+        "transition": "recv_payment_ok",
+        "set": {
+          "state": "processing",
+          "payments_received": 2
+        }
+      },
+      {
+        "step": 4,
+        "transition": "ship_order",
+        "set": {
+          "state": "ready",
+          "shipments": 2
+        }
+      }
+    ],
+    "required_examples_over_limit": [],
+    "shipments": {
+      "status": "DIVERGENT",
+      "field": "shipments",
+      "horizon": {
+        "mode": "search",
+        "external_depth": 4,
+        "beyond_horizon_unchecked": false,
+        "max_internal_steps": null,
+        "max_states": 50000
+      },
+      "inputs": [
+        "recv_payment_ok",
+        "recv_payment_ok"
+      ],
+      "paths": [
+        {
+          "actions": [
+            "recv_payment_ok",
+            "ship_order",
+            "recv_payment_ok",
+            "dedup_ignore"
+          ],
+          "observed": {
+            "shipments": 1
+          }
+        },
+        {
+          "actions": [
+            "recv_payment_ok",
+            "ship_order",
+            "recv_payment_ok",
+            "ship_order"
+          ],
+          "observed": {
+            "shipments": 2
+          }
+        }
+      ]
+    },
+    "coarse": {
+      "status": "NO_DIVERGENCE",
+      "field": "already_shipped",
+      "horizon": {
+        "mode": "search",
+        "external_depth": 4,
+        "beyond_horizon_unchecked": false,
+        "max_internal_steps": null,
+        "max_states": 50000
+      }
+    },
+    "assertion_only": {
+      "status": "NO_DIVERGENCE",
+      "field": "shipments",
+      "horizon": {
+        "mode": "search",
+        "external_depth": 4,
+        "beyond_horizon_unchecked": false,
+        "max_internal_steps": null,
+        "max_states": 50000
+      }
+    },
+    "budget": {
+      "status": "INCOMPLETE",
+      "field": "shipments",
+      "horizon": {
+        "mode": "search",
+        "external_depth": 4,
+        "beyond_horizon_unchecked": false,
+        "max_internal_steps": null,
+        "max_states": 1
+      }
+    }
+  },
+  {
+    "model": "force_reship",
+    "baseline": "VERIFIED",
+    "forbid": "shipments > 1",
+    "check": "VIOLATION",
+    "scope": "one 4-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees",
+    "capabilities": {
+      "receive_again": "SATISFIED",
+      "deduplicate": "UNSATISFIED"
+    },
+    "counterexample": [
+      {
+        "step": 1,
+        "transition": "recv_payment_ok",
+        "set": {
+          "state": "processing",
+          "payments_received": 1
+        }
+      },
+      {
+        "step": 2,
+        "transition": "ship_order",
+        "set": {
+          "state": "ready",
+          "shipments": 1,
+          "true": [
+            "already_shipped"
+          ]
+        }
+      },
+      {
+        "step": 3,
+        "transition": "recv_payment_ok",
+        "set": {
+          "state": "processing",
+          "payments_received": 2
+        }
+      },
+      {
+        "step": 4,
+        "transition": "ship_order",
+        "set": {
+          "state": "ready",
+          "shipments": 2
+        }
+      }
+    ],
+    "required_examples_over_limit": [],
+    "shipments": {
+      "status": "NO_DIVERGENCE",
+      "field": "shipments",
+      "horizon": {
+        "mode": "search",
+        "external_depth": 4,
+        "beyond_horizon_unchecked": false,
+        "max_internal_steps": null,
+        "max_states": 50000
+      }
+    }
+  },
+  {
+    "model": "block_repeat",
+    "baseline": "VERIFIED",
+    "forbid": "shipments > 1",
+    "check": "VERIFIED",
+    "scope": "unbounded: every reachable state (k-induction, k=5, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees",
+    "capabilities": {
+      "receive_again": "UNSATISFIED",
+      "deduplicate": "UNSATISFIED"
+    },
+    "required_examples_over_limit": [],
+    "shipments": {
+      "status": "NO_DIVERGENCE",
+      "field": "shipments",
+      "horizon": {
+        "mode": "search",
+        "external_depth": 4,
+        "beyond_horizon_unchecked": false,
+        "max_internal_steps": null,
+        "max_states": 50000
+      }
+    }
+  },
+  {
+    "model": "guard_shipment",
+    "baseline": "VERIFIED",
+    "forbid": "shipments > 1",
+    "check": "VERIFIED",
+    "scope": "unbounded: every reachable state (k-induction, k=5, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees",
+    "capabilities": {
+      "receive_again": "SATISFIED",
+      "deduplicate": "SATISFIED"
+    },
+    "required_examples_over_limit": [],
+    "shipments": {
+      "status": "NO_DIVERGENCE",
+      "field": "shipments",
+      "horizon": {
+        "mode": "search",
+        "external_depth": 4,
+        "beyond_horizon_unchecked": false,
+        "max_internal_steps": null,
+        "max_states": 50000
+      }
+    }
+  },
+  {
+    "model": "retry_bound_0",
+    "baseline": "VERIFIED",
+    "forbid": "auth_retries > 0",
+    "check": "VIOLATION",
+    "scope": "one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees",
+    "capabilities": {
+      "second_retry_path": "SATISFIED",
+      "retry_available_before_limit": "SATISFIED"
+    },
+    "counterexample": [
+      {
+        "step": 1,
+        "transition": "submit_payment",
+        "set": {
+          "state": "fraud_screening"
+        }
+      },
+      {
+        "step": 2,
+        "transition": "dispatch_async_checks",
+        "set": {
+          "state": "gateway_retry"
+        }
+      },
+      {
+        "step": 3,
+        "transition": "retry_gateway_timeout",
+        "set": {
+          "auth_retries": 1
+        }
+      }
+    ],
+    "required_examples_over_limit": [
+      {
+        "name": "second_retry_path",
+        "actions": [
+          "submit_payment",
+          "dispatch_async_checks",
+          "retry_gateway_timeout",
+          "retry_gateway_timeout"
+        ],
+        "peak": 2
+      }
+    ]
+  },
+  {
+    "model": "retry_bound_1",
+    "baseline": "VERIFIED",
+    "forbid": "auth_retries > 1",
+    "check": "VIOLATION",
+    "scope": "one 4-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees",
+    "capabilities": {
+      "second_retry_path": "SATISFIED",
+      "retry_available_before_limit": "SATISFIED"
+    },
+    "counterexample": [
+      {
+        "step": 1,
+        "transition": "submit_payment",
+        "set": {
+          "state": "fraud_screening"
+        }
+      },
+      {
+        "step": 2,
+        "transition": "dispatch_async_checks",
+        "set": {
+          "state": "gateway_retry"
+        }
+      },
+      {
+        "step": 3,
+        "transition": "retry_gateway_timeout",
+        "set": {
+          "auth_retries": 1
+        }
+      },
+      {
+        "step": 4,
+        "transition": "retry_gateway_timeout",
+        "set": {
+          "auth_retries": 2
+        }
+      }
+    ],
+    "required_examples_over_limit": [
+      {
+        "name": "second_retry_path",
+        "actions": [
+          "submit_payment",
+          "dispatch_async_checks",
+          "retry_gateway_timeout",
+          "retry_gateway_timeout"
+        ],
+        "peak": 2
+      }
+    ]
+  },
+  {
+    "model": "retry_bound_2",
+    "baseline": "VERIFIED",
+    "forbid": "auth_retries > 2",
+    "check": "VERIFIED",
+    "scope": "unbounded: every reachable state (k-induction, k=7, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees",
+    "capabilities": {
+      "second_retry_path": "SATISFIED",
+      "retry_available_before_limit": "SATISFIED"
+    },
+    "required_examples_over_limit": []
+  },
+  {
+    "model": "restrict_retry",
+    "baseline": "VERIFIED",
+    "forbid": "auth_retries > 1",
+    "check": "VERIFIED",
+    "scope": "unbounded: every reachable state (k-induction, k=7, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees",
+    "capabilities": {
+      "second_retry_path": "UNSATISFIED",
+      "retry_available_before_limit": "UNSATISFIED"
+    },
+    "required_examples_over_limit": []
+  }
+]
