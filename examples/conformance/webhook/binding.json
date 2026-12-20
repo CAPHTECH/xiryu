@@ -1,0 +1,9 @@
+{
+  "reset": {"method":"POST","path":"/fixtures","save":{"fixture":"id"}},
+  "snapshot": {"method":"GET","path":"/fixtures/{fixture}"},
+  "actions": {
+    "submit":{"method":"POST","path":"/fixtures/{fixture}/orders","body":{"amount":100,"actor":"buyer"},"save":{"order":"id"}},
+    "tick":{"method":"POST","path":"/fixtures/{fixture}/tick","env":true,"body":{"target":{"ref":"order","type":"id"}}},
+    "webhook":{"method":"POST","path":"/fixtures/{fixture}/webhook","env":true,"body":{"actor":"gateway"}}
+  }
+}

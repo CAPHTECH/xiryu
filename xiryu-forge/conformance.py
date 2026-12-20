@@ -9,7 +9,7 @@ JSON state onto the abstract `.xry` state with the same fail-closed `obs.toml` p
 * `applied`  -- the spec action's guard must hold and its effect (with the automatic frame) and
   `trans` must explain the new abstract state (an abstract self-loop also needs `rank` to drop);
 * `rejected` -- a legitimate business refusal: the abstract state must stay unchanged (no `rank`
-  requirement), whatever the spec guard says (an implementation may refine a guard);
+  requirement). With --require-enabled, refusing a certainly enabled action fails;
 * `error`    -- always a violation (`IMPLEMENTATION_ERROR`);
 * `parallel` -- the outcomes and the final state must be explained by some serial order of the
   fired actions (linearizability of one barrier-synchronised firing);
@@ -47,6 +47,7 @@ import domain_tv
 import runner
 import rust_bridge
 import trace_check
+import test_plan
 import trace_refine as tr
 
 SCHEMA_VERSION = "xiryu-conformance/v1"
@@ -72,6 +73,7 @@ MAX_QUEUED_LINES = 8
 MAX_PAIR_CHECKS = 2_000_000  # separate budget of the static parallel-pair analysis
 
 REASON_IMPLEMENTATION_ERROR = "IMPLEMENTATION_ERROR"
+REASON_ENABLED_REJECTED = "ENABLED_REJECTED"
 REASON_REJECTED_STATE_CHANGED = "REJECTED_STATE_CHANGED"
 REASON_NON_LINEARIZABLE = "NON_LINEARIZABLE"
 REASON_NEVER_APPLIED = "NEVER_APPLIED"
@@ -610,10 +612,11 @@ class _Episode:
 
 
 class _Driver:
-    def __init__(self, model: _Model, child: _Child, *, check_init: bool) -> None:
+    def __init__(self, model: _Model, child: _Child, *, check_init: bool, require_enabled: bool = False) -> None:
         self.m = model
         self.child = child
         self.check_init = check_init
+        self.require_enabled = require_enabled
         self.n_steps = 0
         self.n_parallel = 0
         self.stats = {
@@ -680,7 +683,7 @@ class _Driver:
                              f"{where}: no abstract state consistent with the reset state satisfies `init`", observed=image)
         self._advance(ep, resp["state"], ghost, rank, b0)
 
-    def step(self, ep: _Episode, e_idx: int, t: int, act: str) -> None:
+    def step(self, ep: _Episode, e_idx: int, t: int, act: str) -> bool:
         shown = self.m.pub(act)  # the name sent over the protocol and shown in the report
         what = f"step `{shown}` (episode {e_idx}, step {t})"
         # Existential enabledness counts only tries where the spec could really fire `act`: guard true and
@@ -708,6 +711,10 @@ class _Driver:
             if not nb:
                 raise _Violation("CONFORMANCE_VIOLATED", REASON_REJECTED_STATE_CHANGED,
                                  f"{where}: a rejected request changed the abstract state", observed=image, belief=ep.belief)
+            if self.require_enabled and certain:
+                raise _Violation("CONFORMANCE_VIOLATED", REASON_ENABLED_REJECTED,
+                                 f"{where}: the action could fire in every possible pre-state",
+                                 observed=image, belief=ep.belief)
         else:
             st["applied"] += 1
             enabled = [s for s in ep.belief if self.m.guard(act, s)]
@@ -737,6 +744,7 @@ class _Driver:
                                  f"{where}: the new state does not match `{shown}` effect, auto-frame or `trans`",
                                  observed=image, belief=ep.belief)
         self._advance(ep, resp["state"], ghost, rank, nb)
+        return certain
 
     def parallel(self, ep: _Episode, e_idx: int, t: int, acts: list[str]) -> list[str] | None:
         shown = [self.m.pub(a) for a in acts]  # the names sent over the protocol and shown in the report
@@ -802,6 +810,43 @@ class _Driver:
         return witness
 
 
+def _planned_case(drv, ep, index, case, result, undriven, check_properties, probe_enabled):
+    model = drv.m
+    purpose = case["purpose"]
+    result["status"] = "RUNNING"
+
+    def observe():
+        reason = test_plan.observe(model, ep, result, check_properties)
+        if reason:
+            status = "INCOMPLETE" if reason == "PROPERTY_UNCERTAIN" else "CONFORMANCE_VIOLATED"
+            raise _Violation(status, reason, f"case {case['id']}: {result['observations'][-1]['forbids']}",
+                             belief=ep.belief)
+
+    drv.reset(ep, index)
+    observe()
+    for pos, step in enumerate(case["steps"], 1):
+        act = model.to_internal[step["action"]]
+        if act in undriven:
+            raise _Violation("INCOMPLETE", REASON_UNDRIVEN_ENV, f"cannot drive {step['action']}")
+        target = "before" in case and pos == len(case["steps"])
+        if target:
+            states = [model.pub_state(s) for s in ep.belief]
+            if case["before"] not in states:
+                raise _Violation("INCOMPLETE", "PATH_NOT_REACHED", "target pre-state was not reached")
+            if len(states) != 1:
+                raise _Violation("INCOMPLETE", "CONDITION_UNCERTAIN", "target pre-state is not fully observed")
+        drv.require_enabled = purpose == "required_path" or (target and purpose == "must_enable")
+        probe = purpose == "probe" or (target and purpose == "boundary")
+        certain = drv.step(ep, index, pos, act)
+        if probe and certain:
+            probe_enabled.add(act)
+        observe()
+        result["observations"][-1]["certainly_enabled"] = certain
+        if not probe and ep.log[-1]["outcome"] == "rejected":
+            raise _Violation("INCOMPLETE", "PATH_NOT_REACHED", f"{step['action']} was not applied")
+    result["status"] = "PASS"
+
+
 def _choose(rng: random.Random, model: _Model, drivable: list[str], ep: _Episode, stats: dict, pairs: list[dict],
             parallel_rate: float) -> tuple[str, list[str]] | None:
     enabled_all = [a for a in drivable if all(model.guard(a, s) for s in ep.belief)]
@@ -837,10 +882,13 @@ def _scope(report: dict[str, Any]) -> tuple[str, str]:
         + (f", env actions the implementation did not declare ({', '.join(und)})" if und else "")
         + ", implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec"
     )
+    if st == "INCOMPLETE":
+        return ("planned case incomplete: " + report["violation"]["reason_code"], unmodeled)
+    selection = "fixed plan" if "plan" in report else f"seed {report['settings']['seed']}"
     if st == "CONFORMS":
         return (
             f"{s.get('episodes', 0)} driven episode(s) ({s.get('steps', 0)} steps, {s.get('parallel', 0)} parallel firings, "
-            f"depth <= {report['settings']['depth']}, seed {report['settings']['seed']}) of the implementation conform to "
+            f"depth <= {report['settings']['depth']}, {selection}) of the implementation conform to "
             "the spec through the projection; dynamic conformance, not a proof",
             unmodeled,
         )
@@ -882,7 +930,11 @@ def drive(
     depth: int = DEFAULT_DEPTH,
     seed: int = 0,
     timeout: float = DEFAULT_TIMEOUT,
-    parallel_rate: float = DEFAULT_PARALLEL_RATE,
+    parallel_rate: float | None = None,
+    require_enabled: bool = False,
+    plan_path: str | None = None,
+    version: str | None = None,
+    check_properties: bool = False,
     check_init: bool = True,
     require_action_coverage: bool = False,
 ) -> dict[str, Any]:
@@ -895,6 +947,16 @@ def drive(
         raise runner.XiryuError(f"--depth must be in 1..{MAX_DEPTH}")
     if not (timeout > 0 and timeout <= 3600):
         raise runner.XiryuError("--timeout must be in (0, 3600] seconds")
+    if plan_path is not None:
+        if not domain or not check_init or parallel_rate not in (None, 0) or require_enabled:
+            raise runner.XiryuError("--plan requires --domain, reset checks, serial execution and case-specific policies")
+        parallel_rate = 0.0
+    elif check_properties:
+        raise runner.XiryuError("--check-properties requires --plan")
+    if parallel_rate is None:
+        parallel_rate = 0.0 if require_enabled else DEFAULT_PARALLEL_RATE
+    if require_enabled and parallel_rate != 0:
+        raise runner.XiryuError("--require-enabled needs serial execution (--parallel-rate 0)")
     if not 0 <= parallel_rate <= 1:
         raise runner.XiryuError("--parallel-rate must be in [0, 1]")
     naming: tr._Naming | None = None
@@ -932,34 +994,64 @@ def drive(
                      "require_action_coverage": bool(require_action_coverage)},
         "roles": {model.pub(a): r for a, r in roles.items()},
     }
+    if require_enabled:
+        report["settings"]["require_enabled"] = True
     if domain is not None:
         report["spec_domain"] = domain
         report["translation_validation"] = tv_info
         report["action_name_mapping"] = action_name_mapping
+    cases = None
+    if plan_path is not None:
+        identity = test_plan.inputs(domain, spec_text, obs_text, _decl_spec)
+        plan, digest = test_plan.read(plan_path, domain, model.to_internal, identity, (MAX_EPISODES, MAX_DEPTH))
+        check_properties = check_properties or plan.get("check_properties", False)
+        cases = plan["cases"]
+        valid = None
+        for i, case in enumerate(cases):
+            if "before" in case:
+                before = case["before"]
+                if valid is None:
+                    valid = {model.pub(n): {json.dumps(model.pub_state({n: v})[model.pub(n)]) for v in model._domain(n)}
+                             for n in model.names}
+                if before.keys() != valid.keys() or any(type(v) not in (int, bool, str) or json.dumps(v) not in valid[n]
+                                                        for n, v in before.items()):
+                    raise runner.XiryuError(f"cases[{i}].before: expected complete domain state")
+        probe_enabled = set()
+        results = [test_plan.record(case) for case in cases]
+        episodes = len(cases)
+        depth = max(len(c["steps"]) for c in cases)
+        report["settings"].update(episodes=episodes, depth=depth, seed=None, check_properties=check_properties)
+        report["plan"] = {"document": plan, "sha256": digest, "version": version, "results": results,
+                          "hidden": [model.pub(n) for n in obs.hidden],
+                          "properties": len(spec.forbids) if check_properties else None}
+        report["command"] = ["<external target>"]
     rng = random.Random(seed)
     violation: dict[str, Any] | None = None
     episodes_run = 0
     with domain_engine._install_termination_handlers():
         child = _Child(argv, timeout)
         try:
-            drv = _Driver(model, child, check_init=check_init)
+            drv = _Driver(model, child, check_init=check_init, require_enabled=require_enabled)
             hs = drv.handshake()
             report["handshake"] = {"env": [model.pub(a) for a in hs["env"]], "parallel": hs["parallel"]}
             undriven = [a for a, r in roles.items() if r == "env" and a not in hs["env"]]
             report["undriven_env"] = [model.pub(a) for a in undriven]
             drivable = [a.name for a in spec.actions if a.name not in undriven]
-            if not drivable:
+            if not drivable and cases is None:
                 raise runner.XiryuError(
                     "nothing to drive: every spec action is an env action the implementation did not declare (no verdict)"
                 )
-            pairs = _pair_analysis(model, drivable) if hs["parallel"] else []
+            pairs = _pair_analysis(model, drivable) if hs["parallel"] and cases is None else []
             ep = _Episode()
             e_idx = t = 0
-            try:
-                for e_idx in range(episodes):
+            for e_idx in range(episodes):
+                try:
                     ep = _Episode()
                     t = 0
                     episodes_run += 1
+                    if cases is not None:
+                        _planned_case(drv, ep, e_idx, cases[e_idx], results[e_idx], undriven, check_properties, probe_enabled)
+                        continue
                     drv.reset(ep, e_idx)
                     for t in range(1, depth + 1):
                         choice = _choose(rng, model, drivable, ep, drv.stats, pairs, parallel_rate)
@@ -970,33 +1062,46 @@ def drive(
                             drv.parallel(ep, e_idx, t, acts)
                         else:
                             drv.step(ep, e_idx, t, acts[0])
-            except _Violation as v:
-                violation = {
-                    "status": v.status,
-                    "reason_code": v.reason,
-                    "episode": e_idx,
-                    "step": t,
-                    "detail": v.detail,
-                    "observed": model.pub_state(v.observed),
-                    "prev_belief_size": len(v.belief) if v.belief is not None else None,
-                    "prev_belief_sample": ([model.pub_state(x) for x in tr._sample(v.belief)]
-                                           if v.belief is not None else None),
-                    "log": ep.log,
-                }
+                except _Violation as v:
+                    if cases is not None:
+                        t = max(0, len(ep.log) - 1)
+                        results[e_idx].update(status=v.status, reason=v.reason)
+                    violation = {
+                        "status": v.status,
+                        "reason_code": v.reason,
+                        "episode": e_idx,
+                        "step": t,
+                        "detail": v.detail,
+                        "observed": model.pub_state(v.observed),
+                        "prev_belief_size": len(v.belief) if v.belief is not None else None,
+                        "prev_belief_sample": ([model.pub_state(x) for x in tr._sample(v.belief)]
+                                               if v.belief is not None else None),
+                        "log": ep.log if cases is None else [
+                            {k: item[k] for k in ("op", "action", "outcome") if k in item}
+                            for item in ep.log
+                        ],
+                    }
+                    if v.status != "INCOMPLETE":
+                        break
             exit_code = child.close()
         finally:
             child.kill()
     # Without a violation the verdict would be CONFORMS, so an unclean shutdown must not be ignored.
-    if violation is None and exit_code is None:
+    if (cases is not None or violation is None) and exit_code is None:
         raise runner.XiryuError(f"implementation did not exit within {timeout:g}s after stdin was closed (killed; no verdict)")
-    if violation is None and child.trailing is not None:
+    if (cases is not None or violation is None) and child.trailing is not None:
         raise runner.XiryuError(f"implementation wrote {child.trailing} to stdout after its last answer (no verdict)")
-    if violation is None and exit_code != 0:
+    if (cases is not None or violation is None) and exit_code != 0:
         raise runner.XiryuError(f"implementation exited with code {exit_code} (no verdict){child.stderr_tail()}")
     report["implementation_exit_code"] = exit_code
 
-    if violation is None:
-        never = [a for a, s in drv.stats.items() if s["attempted_enabled"] > 0 and s["applied"] == 0]
+    if violation is None or violation["status"] == "INCOMPLETE":
+        # Unreached witnesses must not create an acceptance obligation. An independent
+        # probe with no successful application must still be reported even in a mixed plan.
+        if cases is None:
+            never = [a for a, s in drv.stats.items() if s["attempted_enabled"] > 0 and s["applied"] == 0]
+        else:
+            never = [a for a, st in drv.stats.items() if st["applied"] == 0 and a in probe_enabled]
         if never:
             violation = {
                 "status": "CONFORMANCE_VIOLATED",
@@ -1015,7 +1120,7 @@ def drive(
     unapplied = [a for a in drivable if drv.stats[a]["applied"] == 0]
     if violation is not None:
         status = violation.pop("status")
-        code = 5 if status == "INVALID_TRACE" else 1
+        code = {"INVALID_TRACE": 5, "INCOMPLETE": 3}.get(status, 1)
     elif require_action_coverage and unapplied:
         status, code = "COVERAGE_INSUFFICIENT", 3
     else:
@@ -1038,6 +1143,14 @@ def drive(
         },
         "violation": violation,
     })
+    if cases is not None:
+        if violation and violation["reason_code"] == REASON_NEVER_APPLIED:
+            never_names = {model.pub(a) for a in never}
+            for result in results:
+                if result["status"] == "PASS" and any(row.get("certainly_enabled") and row["action"] in never_names
+                                                      for row in result["observations"]):
+                    result.update(status=status, reason=REASON_NEVER_APPLIED)
+        report["coverage"]["plan"] = test_plan.summarize(results)
     scope, unmodeled = _scope(report)
     report["scope"], report["unmodeled"] = scope, unmodeled
     return report
@@ -1196,12 +1309,16 @@ def export_contracts(spec_text: str, *, base_dir: Path | None = None, source_nam
 # ------------------------------------------------------------------ text / CLI
 def format_text_report(report: dict[str, Any]) -> str:
     s = report["stats"]
+    selection = "fixed plan" if "plan" in report else f"seed {report['settings']['seed']}"
     lines = [
         f"[conformance] Result: {report['status']}",
         f"[conformance] Detail: {s['episodes']} episode(s), {s['steps']} step(s) + {s['parallel']} parallel firing(s) "
-        f"({s['applied']} applied, {s['rejected']} rejected); seed {report['settings']['seed']}, "
+        f"({s['applied']} applied, {s['rejected']} rejected); {selection}, "
         f"depth {report['settings']['depth']}; dynamic conformance, not a proof",
     ]
+    if "plan" in report:
+        for result in report["plan"]["results"]:
+            lines.append(f"[conformance] Case {domain_tv.printable(result['id'])}: {result['status']}")
     if report.get("spec_domain") is not None:
         tv = report.get("translation_validation") or {}
         lines.append(
@@ -1264,17 +1381,30 @@ def _run_conformance_cli(
     cmd: str | None,
     export_contracts_to: str | None,
     domain: str | None = None,
-    episodes: int = DEFAULT_EPISODES,
-    depth: int = DEFAULT_DEPTH,
-    seed: int = 0,
+    episodes: int | None = None,
+    depth: int | None = None,
+    seed: int | None = None,
     timeout: float = DEFAULT_TIMEOUT,
-    parallel_rate: float = DEFAULT_PARALLEL_RATE,
+    parallel_rate: float | None = None,
+    require_enabled: bool = False,
+    plan_path: str | None = None,
+    version: str | None = None,
+    check_properties: bool = False,
     check_init: bool = True,
     require_action_coverage: bool = False,
     json_out: str | None = None,
     json_compact: bool = False,
 ) -> int:
+    if plan_path is not None and any(v is not None for v in (episodes, depth, seed, export_contracts_to)):
+        raise runner.XiryuError("--plan conflicts with --episodes, --depth, --seed and --export-contracts")
+    if check_properties and plan_path is None:
+        raise runner.XiryuError("--check-properties requires --plan")
+    episodes = DEFAULT_EPISODES if episodes is None else episodes
+    depth = DEFAULT_DEPTH if depth is None else depth
+    seed = 0 if seed is None else seed
     if export_contracts_to is not None:
+        if require_enabled:
+            raise runner.XiryuError("--require-enabled requires --cmd")
         if domain is not None:
             raise runner.XiryuError(
                 "conformance --export-contracts does not support --domain "
@@ -1317,8 +1447,9 @@ def _run_conformance_cli(
     obs_text = runner._read_input(Path(obs_arg))
     report = drive(
         spec_text, obs_text, argv, base_dir=base_dir, source_name=source_name, obs_name=obs_arg,
+        plan_path=plan_path, version=version, check_properties=check_properties,
         domain=domain, episodes=episodes, depth=depth, seed=seed, timeout=timeout, parallel_rate=parallel_rate,
-        check_init=check_init, require_action_coverage=require_action_coverage,
+        check_init=check_init, require_action_coverage=require_action_coverage, require_enabled=require_enabled,
     )
     _emit(report, json_out, json_compact, format_text_report(report))
     return int(report["exit_code"])

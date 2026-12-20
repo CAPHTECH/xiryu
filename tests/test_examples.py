@@ -107,6 +107,18 @@ CONFORMANCE_EXAMPLE = {
     "conformance/booking.xry",
     "conformance/obs.toml",
     "conformance/booking_impl.py",
+    # Shared DSFL targets exercised by tests/test_distinguish.py.
+    "conformance/payment/plan.json",
+    "conformance/webhook/adapter.py",
+    "conformance/webhook/fixture.py",
+    "conformance/webhook/binding.json",
+    "conformance/webhook/obs.toml",
+    "conformance/webhook/plan.json",
+    "conformance/webhook/webhook.dsl",
+    "conformance/payment/payment.py",
+    "conformance/payment/stdio_driver.py",
+    "conformance/payment/payment.mjs",
+    "conformance/payment/stdio_driver.mjs",
 }
 # Declarative DSFL examples exercised by tests/test_declarative_dsfl.py and tests/test_infra_e2e.py.
 DECLARATIVE_EXAMPLES = {

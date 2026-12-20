@@ -2473,7 +2473,8 @@ fn evaluate_entry(
                 cond_ast,
                 cond_b,
             };
-            let run = capability::evaluate_must_enables(cfg, cm, &[compiled], depth_limit, cap)?;
+            let run =
+                capability::evaluate_must_enables(cfg, cm, &[compiled], depth_limit, cap, None)?;
             let rep = run.reports.into_iter().next().unwrap();
             let mapped_status = match rep.status {
                 "SATISFIED" => "SATISFIED",

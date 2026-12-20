@@ -222,7 +222,7 @@ Exit 0 complete match or allowed, 1 disallowed difference or acceptance change, 
 );
 
 pub(crate) const CAPABILITY: Cmd = cmd(
-    r#"usage: xiryu capability [-h] --domain DOMAIN_OR_TOML [--req FILE] [--capability SPEC] [--must-enable SPEC] [--depth N] [--max-states N] [--json] SPEC
+    r#"usage: xiryu capability [-h] --domain DOMAIN_OR_TOML [--req FILE] [--capability SPEC] [--must-enable SPEC] [--depth N] [--max-states N] [--test-paths] [--json] SPEC
 
 Check declarative action-sequence capabilities and conditional action enabledness.
   --domain DOMAIN_OR_TOML  Declarative schema (built-in template or .toml file)
@@ -231,6 +231,7 @@ Check declarative action-sequence capabilities and conditional action enablednes
   --must-enable SPEC       Enabledness rule "[name:] action when expr" (repeatable)
   --depth N                Maximum BFS depth for must_enable (default: explore to closure)
   --max-states N           State and per-enumeration budget for must_enable (default: 50000)
+  --test-paths             Include paths to matching must_enable states (requires --json)
   --json                   Emit xiryu-capability/v1 JSON
   -h, --help               Show this help
 Exit 0 all satisfied, 1 unsatisfied, 2 error or unsupported, 3 unreachable or incomplete, 4 proof rejected."#,
@@ -242,6 +243,7 @@ Exit 0 all satisfied, 1 unsatisfied, 2 error or unsupported, 3 unreachable or in
         int(&["--depth"]),
         int(&["--max-states"]),
         flag(&["--json"]),
+        flag(&["--test-paths"]),
     ],
 );
 

@@ -832,6 +832,7 @@ pub(super) fn evaluate_must_enables(
     rules: &[CompiledMustEnable],
     depth_limit: Option<usize>,
     cap: usize,
+    mut test_paths: Option<&mut Vec<Json>>,
 ) -> Result<MustEnableRun, CliErr> {
     let assume_next = shift_cur_to_next(&model.sem.assume).map_err(CliErr::msg)?;
     let rel_with_post: Vec<BExpr> = model
@@ -876,6 +877,7 @@ pub(super) fn evaluate_must_enables(
         });
     }
 
+    let mut path_budget = 100_000usize;
     let mut depth_hit = false;
     let mut stopped_early = false;
     let mut qi = 0usize;
@@ -908,7 +910,33 @@ pub(super) fn evaluate_must_enables(
             }
             if cond_a {
                 trackers[ri].matched_states += 1;
-                let rel_s = subst(&rel_with_post[rule.action_sem], Some(Layer::Cur), &cur_state);
+                // Record only the prefix. The implementation chooses its own legal successor.
+                if let Some(paths) = test_paths.as_deref_mut() {
+                    path_budget = path_budget
+                        .checked_sub(cur_depth + 1)
+                        .ok_or_else(|| CliErr::msg("--test-paths exceeds 100000 total steps"))?;
+                    let prefix = reconstruct_path(&queue, qi);
+                    model.replay(&prefix).map_err(CliErr::msg)?;
+                    let mut actions: Vec<Json> = prefix
+                        .iter()
+                        .filter_map(|(a, _)| {
+                            a.map(|i| Json::Str(model.sem.transitions[i].label.clone()))
+                        })
+                        .collect();
+                    actions.push(Json::Str(
+                        model.sem.transitions[rule.action_sem].label.clone(),
+                    ));
+                    paths.push(Json::Object(vec![
+                        ("name".into(), Json::Str(rule.name.clone())),
+                        ("actions".into(), Json::Array(actions)),
+                        ("before".into(), model.state_json(&cur_state)),
+                    ]));
+                }
+                let rel_s = subst(
+                    &rel_with_post[rule.action_sem],
+                    Some(Layer::Cur),
+                    &cur_state,
+                );
                 let fast_succ = match models(&model.sem, &rel_s, Layer::Next, cap, None) {
                     Ok(mut succs) if !succs.is_empty() => {
                         succs.sort();
@@ -1234,6 +1262,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     let mut depth: Option<usize> = None;
     let mut cap = crate::decl::DEFAULT_EXPLICIT_MAX_STATES;
     let mut json = false;
+    let mut test_paths = None;
     let mut i = 0;
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
@@ -1257,6 +1286,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 }
             }
             "--json" if inline.is_none() => json = true,
+            "--test-paths" if inline.is_none() => test_paths = Some(Vec::new()),
             "--" if inline.is_none() => {
                 files.extend(args[i + 1..].iter());
                 break;
@@ -1267,6 +1297,9 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
             _ => files.push(&args[i]),
         }
         i += 1;
+    }
+    if test_paths.is_some() && !json {
+        return Err(CliErr::msg("--test-paths requires --json"));
     }
     let [spec_path] = files.as_slice() else {
         return Err(CliErr::msg("capability requires exactly one SPEC"));
@@ -1518,6 +1551,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
             &compiled_mes,
             depth,
             cap,
+            test_paths.as_mut(),
         )?)
     };
 
@@ -1547,23 +1581,23 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     };
 
     if json {
-        println!(
-            "{}",
-            Json::Object(vec![
-                ("schema".into(), Json::Str("xiryu-capability/v1".into())),
-                ("status".into(), Json::Str(status.into())),
-                ("detail".into(), Json::Str(detail)),
-                ("scope".into(), Json::Str(SCOPE.into())),
-                ("evidence".into(), Json::Str(evidence.into())),
-                ("explored_states".into(), explored_states),
-                ("complete".into(), complete),
-                (
-                    "checks".into(),
-                    Json::Array(ordered_reports.iter().map(CheckReport::to_json).collect()),
-                ),
-            ])
-            .to_json_string()
-        );
+        let mut fields = vec![
+            ("schema".into(), Json::Str("xiryu-capability/v1".into())),
+            ("status".into(), Json::Str(status.into())),
+            ("detail".into(), Json::Str(detail)),
+            ("scope".into(), Json::Str(SCOPE.into())),
+            ("evidence".into(), Json::Str(evidence.into())),
+            ("explored_states".into(), explored_states),
+            ("complete".into(), complete),
+            (
+                "checks".into(),
+                Json::Array(ordered_reports.iter().map(CheckReport::to_json).collect()),
+            ),
+        ];
+        if let Some(paths) = test_paths {
+            fields.push(("test_paths".into(), Json::Array(paths)));
+        }
+        println!("{}", Json::Object(fields).to_json_string());
     } else {
         println!("[xiryu] Result: {status}");
         println!("[xiryu] Detail: {detail}");

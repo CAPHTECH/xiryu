@@ -86,3 +86,10 @@ must_enable retry_available_before_limit: retry_gateway_timeout when state == ga
 - **Sequence existence is not guaranteed completion**: `capability` shows that *at least one* execution path can perform the sequence; it does **not** prove the environment or scheduler will choose that path or complete the workflow (use `mode ltl_complete` with explicit fairness assumptions for liveness).
 - Safety (`forbid`) and liveness (`eventually` / `always_eventually`) properties in the `.dsl` are not checked by `xiryu capability`; run `xiryu check --domain` separately.
 - Real deployed code outside the model is unchecked unless paired with `trace refine` / `conformance`.
+
+## Drive an implementation
+
+Add `--test-paths --json` to include `test_paths` for the matching pre-states of must_enable rules.
+Each entry names a rule, its exact public `before` state and the prefix plus target `actions`.
+The export is limited to 100,000 total steps (error 2 above that limit). Only consume a SATISFIED report.
+See [serial plans](test-plans.md) for generation, coverage, replay and the distinction between witnesses and obligations.

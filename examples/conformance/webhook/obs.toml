@@ -1,0 +1,5 @@
+schema = "xiryu-obs/v1"
+[map]
+state = "$.phase"
+ticks = "$.elapsed"
+charges = "$.charges"

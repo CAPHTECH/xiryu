@@ -288,6 +288,17 @@ class ProtocolChecksTest(unittest.TestCase):
         logged = {e.get("action") for e in rep["violation"]["log"]} if rep["violation"] else set()
         self.assertNotIn("close", logged)
 
+    def test_require_enabled_mixed_hidden_states(self):
+        spec = ("mode bmc\nsteps 1\nvar armed\nvar fired\ninit not fired\n"
+                "action fire: armed and not fired => next.fired\nforbid false\n")
+        obs = 'schema = "xiryu-obs/v1"\nhidden = ["armed"]\n[map]\nfired = "$.fired"\n'
+        state = {"fired": False}
+        child = self._plan(handshake=[{"protocol": "xiryu-stdio/v1"}], reset=[{"state": state}],
+                           step=[{"outcome": "rejected", "state": state}])
+        report = _drive(child, spec, obs, episodes=1, depth=1, require_enabled=True)
+        self.assertEqual(report["status"], "CONFORMS")
+        self.assertEqual(report["coverage"]["actions"]["fire"]["attempted_enabled"], 0)
+
     def test_protocol_violations_fail_closed(self):
         cases = [
             (self._plan(handshake=[{"protocol": "other/v9"}]), "speaks protocol"),
@@ -605,10 +616,14 @@ class CliArgumentTest(unittest.TestCase):
                     else: out = {"outcome": "rejected", "state": st}
                     print(json.dumps(out), flush=True)
             '''), encoding="utf-8")
-            p = _cli(str(t / "s.xry"), str(t / "o.toml"), "--cmd", _cmd(sys.executable, t / "impl.py"), "--json")
-            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-            rep = json.loads(p.stdout)
-            self.assertEqual(rep["coverage"]["actions"]["set"]["attempted_enabled"], 0)
+            for flags in ((), ("--require-enabled",)):
+                with self.subTest(flags=flags):
+                    p = _cli(str(t / "s.xry"), str(t / "o.toml"), "--cmd",
+                             _cmd(sys.executable, t / "impl.py"), "--json", *flags)
+                    self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                    action = json.loads(p.stdout)["coverage"]["actions"]["set"]
+                    self.assertGreater(action["rejected"], 0)
+                    self.assertEqual(action["attempted_enabled"], 0)
 
     def _wide(self, t: Path, n: int) -> tuple[Path, Path, Path]:
         """`big` writes n bools but `assume not v0` leaves it no successor; `on` is an ordinary action."""

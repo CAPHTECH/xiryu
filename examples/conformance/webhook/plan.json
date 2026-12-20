@@ -1,0 +1,9 @@
+{
+  "schema":"xiryu-test-plan/v1", "domain":"workflow",
+  "cases":[
+    {"id":"late_delivery","purpose":"required_path","steps":[
+      {"action":"submit"},{"action":"tick"},{"action":"tick"},{"action":"webhook"}]},
+    {"id":"out_of_order_and_duplicate","purpose":"probe","steps":[
+      {"action":"webhook"},{"action":"submit"},{"action":"webhook"},{"action":"webhook"}]}
+  ]
+}
