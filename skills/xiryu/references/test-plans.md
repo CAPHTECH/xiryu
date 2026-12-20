@@ -659,6 +659,39 @@ This measures the entire proposal including added cases, with up to eight edits 
 function. Review independent examples before adoption. It establishes neither semantic
 equivalence nor generalization to new defects.
 
+### Retain test cases
+
+Before replacing a plan for the same model and observation, compare its cases.
+Run from a checkout. The example deliberately removes a payment case.
+
+```sh
+(
+x=xiryu-forge-rs/target/release/xiryu
+p=examples/conformance/payment/plan.json
+w=$(mktemp -d)
+python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); p["cases"].pop(); print(json.dumps(p))' "$p" > "$w/revised.json"
+rc=0
+"$x" test plan compare --domain workflow "$p" "$w/revised.json" \
+  examples/api/payment_v2_design.dsl examples/api/payment_diff_obs.toml --retain "$w/merged.json" || rc=$?
+test "$rc" = 3 || exit 1
+
+"$x" conformance --domain workflow examples/api/payment_v2_design.dsl \
+  examples/api/payment_diff_obs.toml --plan "$w/merged.json" \
+  --cmd "python3 -B examples/conformance/payment/payment.py" --check-properties
+)
+```
+
+Expect `hold` (exit 3), lost `reject_third_retry`, then CONFORMS (0, two episodes).
+The comparison is static. It counts exact cases including purpose, required state,
+requirement and ordered steps, ignoring IDs and order between reset episodes.
+A missing case or disabled plan property checks triggers hold. Extra cases do not
+cancel losses. Exit 0 means review only. Exit 2 indicates invalid inputs or write
+failure. Input digests are checked when supplied. Use the same driver and environment.
+Optional `--retain FILE` requires matching requirement digests and a fresh path.
+It appends lost cases to the proposal, prefixes conflicting IDs with `retained/`,
+and retains property checks. The original verdict still applies to the proposal.
+Review the increased execution budget and replay against the implementation.
+
 ### Review history
 
 Run the proposal feedback example first. With the same shell variables, repeat the
@@ -672,6 +705,13 @@ candidate as a control, then read selected evidence without executing the driver
 "$x" test source --read-review "$w/next" --focus history --chars 600
 "$x" test source --read-review "$w/next" --focus mutation/m1 --chars 400
 ```
+
+Use `"$x" test source --read-review "$w/next" --focus retention` (exit 0).
+A hold keeps the reference across retries for unconfirmed proposals, missing fixed
+cases, removed requirement lines or lost or no longer comparable prior detections.
+Round 0 denotes the original. Older histories start from the last candidate if
+reviewable, otherwise the original. Only the last plan is recoverable from old output.
+Check structure separately. A review status permits human review only.
 
 Expect exit 3, round 2, unchanged detections, preserved protocol checks and strict
 structure FAIL. Reads exit 0 or 2 on error. Default focus is summary, default budget

@@ -7,6 +7,7 @@
 - [paymentの追加検出力](payment-mutation/README.md) は通常テスト、固定Plan、併用を同じ変異で比較します。
 - [状態を持つ探索](stateful-pbt/README.md)、[探索の誘導](guided-pbt/README.md)、[探索方法の比較](pbt-review/README.md) は、予算や探索方法による差を調べます。過去の測定を再現するときは各実験の固定版を使用してください。
 - [観測の見直し](observation/README.md) は、実装の差を要求や観測の見直しにつなげる実験です。採用には業務上の判断が必要です。
+- [再提案で消えた操作列の保持](plan-retention/README.md) は、cachetools と SortedSet の過去の修正で保留・統合の効果と限界を調べます。
 - [AIへの診断情報と操作選択](ai-blind/README.md) は、cachetools の過去の不具合1件について、実装から再提案までの5条件で追加検出と見逃しを比較します。
 - [SDKの実行確認](sdk-runtime/README.md) は6言語で同じ操作列を再生し、実装を変えたときの判定と復元を確認します。
 - [xiryu 自身の追加検出力](selftest-feedback/README.md) は、実装コードを変異させて既存の検査と新しい自己テストの差を測ります。

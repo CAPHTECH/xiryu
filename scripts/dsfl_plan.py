@@ -1,5 +1,6 @@
-"""Generate a serial DSFL plan, extract a regression or minimize a reproduced failure."""
+"""Generate or compare serial DSFL plans, extract a regression or minimize a reproduced failure."""
 import argparse
+from collections import Counter
 import json
 import os
 import subprocess
@@ -17,6 +18,64 @@ DEFAULT_CLI = ROOT / "xiryu-forge-rs" / "target" / "release" / ("xiryu.exe" if o
 CLI = Path(os.environ.get("XIRYU_TEST_CLI") or DEFAULT_CLI)
 
 
+def load_model(args):
+    spec = runner._read_input(args.spec)
+    obs = runner._read_input(args.obs)
+    base, name = runner.include_base(args.spec)
+    parsed, decl, naming, roles, _ = cf.load_declarative_conformance_spec(
+        spec, args.domain, base_dir=base, source_name=name)
+    projection = cf.tr.load_obs(obs, parsed, str(args.obs), naming=naming)
+    model = cf._Model(parsed, projection, roles, naming)
+    return model, tp.inputs(args.domain, spec, obs, decl)
+
+
+def missing_cases(before, after):
+    # ID is only a label. Preserve multiplicity, reset boundaries and every obligation.
+    def key(case):
+        return json.dumps({k: v for k, v in case.items() if k != "id"}, sort_keys=True)
+
+    remaining = Counter(map(key, after))
+    missing = []
+    for case in before:
+        signature = key(case)
+        if not remaining[signature]:
+            missing.append(case)
+        else:
+            remaining[signature] -= 1
+    return missing
+
+
+def compare(args):
+    model, identity = load_model(args)
+    limits = (cf.MAX_EPISODES, cf.MAX_DEPTH)
+    old, new = [tp.read(path, args.domain, model.to_internal, identity, limits)[0]
+                for path in (args.original, args.candidate)]
+    lost = missing_cases(old["cases"], new["cases"])
+    weakened = old.get("check_properties", False) and not new.get("check_properties", False)
+    result = dict(schema="xiryu-plan-comparison/v1", status="hold" if lost or weakened else "review",
+                  lost=lost, added=missing_cases(new["cases"], old["cases"]),
+                  properties_removed=weakened, scope="Static case comparison only. Replay before adoption.")
+    if args.retain:
+        if old.get("requirements_sha256") != new.get("requirements_sha256"):
+            raise ValueError("cannot merge plans with different requirement digests")
+        cases = list(new["cases"])
+        if len(cases) + len(lost) > limits[0]:
+            raise ValueError("retained plan exceeds case limit")
+        ids = {c["id"] for c in cases}
+        for case in lost:
+            label = case["id"]
+            while label in ids:
+                label = "retained/" + label
+            ids.add(label)
+            cases.append(dict(case, id=label))
+        retained = dict(new, cases=cases, check_properties=weakened or new.get("check_properties", False))
+        with args.retain.open("x", encoding="utf-8") as f:
+            print(json.dumps(retained, indent=2), file=f)
+        result["retained_cases"] = len(cases)
+    print(json.dumps(result, indent=2))
+    return 3 if result["status"] == "hold" else 0
+
+
 def generate(args):
     run = subprocess.run([CLI, "capability", "--domain", args.domain, "--req", args.req,
                           "--test-paths", "--json", args.spec], stdout=subprocess.PIPE)
@@ -26,13 +85,7 @@ def generate(args):
     data = json.loads(run.stdout)
     if data["schema"] != "xiryu-capability/v1" or data["status"] != "SATISFIED":
         raise ValueError("model obligations not established")
-    spec = runner._read_input(args.spec)
-    obs = runner._read_input(args.obs)
-    base, name = runner.include_base(args.spec)
-    parsed, decl, naming, roles, _ = cf.load_declarative_conformance_spec(
-        spec, args.domain, base_dir=base, source_name=name)
-    projection = cf.tr.load_obs(obs, parsed, str(args.obs), naming=naming)
-    model = cf._Model(parsed, projection, roles, naming)
+    model, identity = load_model(args)
     cases = []
     seen = set()
     for check in data["checks"]:
@@ -52,7 +105,7 @@ def generate(args):
                                   steps=[{"action": a} for a in path["actions"]], before=path["before"]))
     if args.boundaries:
         cases.extend(boundaries(model, args.boundaries))
-    plan = dict(schema=tp.SCHEMA, domain=args.domain, cases=cases, inputs=tp.inputs(args.domain, spec, obs, decl),
+    plan = dict(schema=tp.SCHEMA, domain=args.domain, cases=cases, inputs=identity,
                 requirements_sha256=tp.digest(runner._read_input(args.req)))
     with tempfile.TemporaryDirectory() as td:
         path = Path(td) / "generated.json"
@@ -129,16 +182,23 @@ def main():
     gen.add_argument("--domain", required=True)
     gen.add_argument("--req", type=Path, required=True)
     gen.add_argument("--boundaries", metavar="ACTION")
+    comparison = modes.add_parser("compare", help="hold proposals missing previous cases or property checks")
+    comparison.add_argument("--domain", required=True)
+    comparison.add_argument("--retain", type=Path, help="write a new plan including missing cases for replay")
+    comparison.add_argument("original", type=Path)
+    comparison.add_argument("candidate", type=Path)
     ext = modes.add_parser("extract")
     shrink = modes.add_parser("minimize")
     shrink.add_argument("--cmd", required=True)
     shrink.add_argument("--budget", type=int, default=30)
     for mode in (ext, shrink):
         mode.add_argument("report", type=Path)
-    for mode in (gen, shrink):
+    for mode in (gen, shrink, comparison):
         mode.add_argument("spec", type=Path)
         mode.add_argument("obs", type=Path)
     args = parser.parse_args()
+    if args.mode == "compare":
+        return compare(args)
     if args.mode == "generate":
         plan = generate(args)
     else:
@@ -151,7 +211,7 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (ValueError, OSError, KeyError, TypeError, IndexError, runner.XiryuError) as e:
         print(f"dsfl_plan: {e}", file=sys.stderr)
         sys.exit(2)

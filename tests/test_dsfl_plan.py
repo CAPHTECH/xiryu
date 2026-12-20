@@ -66,6 +66,40 @@ class PlanTest(unittest.TestCase):
             return p.stderr
         return json.loads(p.stdout)
 
+    def test_compare_retains_obligations_and_never_overwrites(self):
+        original = json.loads((PAY/"plan.json").read_bytes())
+        old = write(self.tmp/"old.json", dict(original, check_properties=True))
+        revised = json.loads(old.read_bytes())
+        revised["cases"][0]["purpose"] = "probe"
+        revised["check_properties"] = False
+        new = write(self.tmp/"new.json", revised)
+        cli = ["test", "plan", "compare", "--domain", "workflow", old]
+        args = [*cli, new, SPEC, OBS, "--retain", self.plan]
+        proc = run_native(args)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertTrue(report["properties_removed"])
+        self.assertEqual(report["lost"], original["cases"][:1])
+        retained = self.plan.read_bytes()
+        self.assertTrue(json.loads(retained)["check_properties"])
+        self.assertEqual(run_native(args).returncode, 2)
+        self.assertEqual(self.plan.read_bytes(), retained)
+        self.assertEqual(run_native([*cli, self.plan, SPEC, OBS]).returncode, 0)
+        self.drive(0, self.plan)
+        revised["inputs"] = {}
+        write(new, revised)
+        self.assertEqual(run_native([*cli, new, SPEC, OBS]).returncode, 2)
+
+    def test_compare_order_reset_and_duplicates(self):
+        doc = json.loads((PAY/"plan.json").read_bytes())
+        case = doc["cases"][0]
+        old = write(self.tmp/"old.json", dict(doc, cases=[case, dict(case, id="again")]))
+        new = write(self.tmp/"new.json", dict(doc, cases=[dict(case, id="renamed")]))
+        args = ["test", "plan", "compare", "--domain", "workflow", old, new, SPEC, OBS]
+        self.assertEqual([c["id"] for c in json.loads(run_native(args).stdout)["lost"]], ["again"])
+        write(new, dict(doc, cases=[dict(case, steps=list(reversed(case["steps"])))]))
+        self.assertEqual(len(json.loads(run_native(args).stdout)["lost"]), 2)
+
     def test_shared_targets(self):
         targets = [TARGET]
         if node := shutil.which("node"):

@@ -185,6 +185,13 @@ def summary(args, result, report):
             lines.append(f"Requirements · {count} hypotheses · all sources unverified")
         current = result["history"][-1]
         lines.append(f"Round {current['round']} · original protocol checks {current['preservation']}")
+        guard = result["retention"]
+        lines.append(f"Retention {guard['status']} · reference round {guard['compared_to']} · "
+                     f"lost {guard['lost']} · unchecked {guard['unchecked']}")
+        if guard["lost_cases"]:
+            case = guard["lost_cases"][0]
+            actions = [s["action"] for s in case["steps"]]
+            lines.append(f"Missing {len(guard['lost_cases'])} fixed cases · {case['id']} · {actions[:8]}")
         if current.get("removed_requirements"):
             lines.append(f"Review {len(current['removed_requirements'])} removed or rewritten requirements in history.")
         if "delta" in current:
@@ -203,6 +210,8 @@ def summary(args, result, report):
             lines.append(f"- Added {m['added']} · lost {m['lost']}")
     if alt and alt["status"] == "unconfirmed":
         lines.append("Revise the alternative before comparing detection rates.")
+    elif alt and guard["status"] == "hold":
+        lines.append("Hold adoption. Inspect --focus retention, restore lost checks and rerun.")
     elif result.get("mutations", {}).get("lost") or (alt and current.get("delta", {}).get("lost")):
         lines.append("Investigate lost detections before adoption.")
     else:

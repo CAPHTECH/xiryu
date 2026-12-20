@@ -12,6 +12,8 @@
 
 ビルド済みのチェックアウトで、固定ケースは `xiryu test plan generate`、要求の見直しは `xiryu test source`、`xiryu test diagnose`、`xiryu test rank` を使います。オプションは `xiryu test diagnose --help` で確認できます。 [`test source --structure`](docs/structure-source.ja.md) ではモデルの構造と、明示指定時に Python の実際の呼び出しを照合できます。[`--propose DIR`](docs/structure-source.ja.md#改善案の再検証) で短い診断を表示し、`--candidate DIR` で別の抽象化を再検証できます。[反復評価](docs/structure-source.ja.md#反復評価)では `--previous DIR` で退行を確認し、`--read-review DIR` で根拠を絞り込めます。[`--candidate-driver FILE`](docs/structure-source.ja.md#ドライバーの変更を検査する) で変更前後を照合し、`--unit FILE` で通常テストへの追加検出を測れます。[`--explain-survivors`](docs/structure-source.ja.md#生存変異の調査) で採点後に Python の変異箇所と観測の差を調べられます。
 
+Plan の差し替え前に [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-test-cases) で消えたケースとプロパティ検査を確認します。保留は終了3です。`--retain FILE` で保存した新しい Plan を再実行します。要求の反復評価では `test source --read-review DIR --focus retention` で退行を確認できます。
+
 [`xiryu test mutate`](docs/implementation-mutation.ja.md) は Python・Rust の実装を一時コピーで変異させ、通常テスト、固定 Plan、PBT の検出力を比較します。要求と観測の候補を、原本を変更せずに再評価できます。 payment 例では `--holdout-lines 23,26,29` で候補選択に使わない変異を予約し、検出の増減を測れます。
 
 [要求の不足を診断する手順](docs/requirement-diagnosis.ja.md)では、ビルド済みのチェックアウトで要求から実装を検査し、比較用の実装が通過した原因を探ります。要求の変更候補と回帰テストを採用前に再実行できます。診断スクリプトに `--pbt-plan FILE` を渡すと、通過した比較対象にPBTの操作列を再実行します。`--suggest-obs` でドライバーが出力する戻り値や副作用の観測候補を検査できます。
