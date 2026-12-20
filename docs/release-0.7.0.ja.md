@@ -1,0 +1,18 @@
+# xiryu 0.7.0 公開用メモ
+
+0.6.0 以降、実装を検査した結果から、次に確認する要求・入力・観測を選べるようになりました。自動生成した案は候補のまま残り、利用者が採否を決めます。
+
+## 利用の流れ
+
+1. [通常テストの不足](structure-source.ja.md#通常テストと観測の不足)を `test source --unit-gaps` で調べます。Python の同一プロセスで観測した呼び出しと、固定ケース・構造検査・PBT で試した入力を比較します。未計測と未試行を区別してください。
+2. 利用者の AI が入力、操作列、正常応答、拒否、入力消費などの観測案を作ります。別案のドライバーとモデルを再検査し、`--read-review DIR --focus decision` で保留理由を確認します。出典や業務上の妥当性は人が確認します。
+3. [実装変異](implementation-mutation.ja.md)では Python と Rust の実装に対して通常テスト・固定 Plan・PBT の検出集合を比較できます。`--verify-target` で実行対象を確認し、`--holdout-lines` で選択に利用しない変異を予約できます。Python の生存変異は `test source --explain-survivors` で別途追跡できます。
+4. [逐次 Plan の分析](../skills/xiryu/references/test-plans.md#reviewing-adequacy)では実行済みの状態・遷移・操作順と到達可能な範囲を比較できます。`guide --strategy adequacy` は予算内で追加候補を選び、`reduce` は明示した探索ケースだけを試験的に削除します。既存ケースの削除は引き続き `compare` で保留します。
+
+## 配布と互換性
+
+ネイティブの検証は配布アーカイブから実行できます。`test` 系コマンドには同じ版のビルド済み checkout と Python が必要です。インストール済みバイナリから利用する場合は `XIRYU_HOME` に checkout の絶対パスを設定してください。信頼できる対象を使い捨て環境で実行してください。コピーは外部への副作用を隔離しません。既存 SDK の通信仕様と Plan v1 は維持しています。
+
+## 研究で確認できた範囲
+
+[more-itertools](../research/independent/README.md) の事前固定した検査は比較可能な4件のうち追加検出0件で、開封後に要求を補った回帰検査では4件を検出しました。[boltons](../research/boltons/README.md) の時系列追試でも追加検出は0件でした。標本数と対象 API に制限があり、未知の不具合の検出率が上がるとは言えません。未観測の入力分類は、追加検査を検討するための手掛かりです。
