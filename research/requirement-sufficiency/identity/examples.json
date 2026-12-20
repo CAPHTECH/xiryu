@@ -1,0 +1,14 @@
+{
+  "fields": ["order_id", "payment_id", "customer", "tenant", "local_number", "event_id", "line"],
+  "first": ["A", "P", "C", "T", "1", "E1", "L1"],
+  "examples": [
+    ["repeat", ["A", "P", "C", "T", "1", "E2", "L1"], 1],
+    ["same_customer_other_order", ["B", "Q", "C", "T", "2", "E2", "L1"], 2],
+    ["other_tenant_same_number", ["D", "R", "C", "U", "1", "E2", "L1"], 2]
+  ],
+  "challenges": [
+    ["new_payment_same_order", ["A", "Q", "C", "T", "1", "E2", "L1"], 1],
+    ["shared_payment_other_order", ["B", "P", "C", "T", "2", "E2", "L1"], 2]
+  ],
+  "split": ["split_shipment", ["A", "P", "C", "T", "1", "E2", "L2"], 2]
+}

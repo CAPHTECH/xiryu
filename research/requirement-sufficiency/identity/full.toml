@@ -1,0 +1,6 @@
+schema = "xiryu-obs/v1"
+[map]
+state = "$.state"
+total = "$.total"
+sent_a = "$.sent_a"
+sent_b = "$.sent_b"

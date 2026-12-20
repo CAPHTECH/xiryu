@@ -110,3 +110,32 @@ When `status` is not `DIVERGENT`, `advisory`, `initial_state`, `common_inputs`, 
 - The search carries no UNSAT uniqueness certificate (for declarative specs, 1-step DRAT TV certifies the lowering only).
 - `ambiguity` only compares **safety-satisfying** executions; run `xiryu check` separately to confirm the model cannot violate safety requirements.
 - Never claim uniqueness over implementations outside the model.
+
+### Check what the observations distinguish
+
+Ask for two examples that look identical at the chosen input boundary but require
+different outcomes. If both labels are trusted, the current information cannot
+determine a single answer. Ask which additional identifier matters. An order ID
+can distinguish two orders yet still conflate separate delivery lines.
+
+In a built research checkout, compare repeated notifications for a single key.
+
+```bash
+x=xiryu-forge-rs/target/release/xiryu
+p=research/requirement-sufficiency/identity
+for model in aggregate orders; do
+  rc=0
+  "$x" ambiguity --domain workflow --input-actions notify_a,notify_b,close,stay \
+    --inputs notify_a,notify_a --observe total "$p/$model.dsl" || rc=$?
+  echo "$model exit $rc"
+done
+```
+
+Expect DIVERGENT (1) for the aggregate model and NO_DIVERGENCE (0) for the
+per-order model on this sequence. Separately observe per-order effects in
+`conformance`. An implementation may dispatch to the wrong order while keeping
+the correct total. The checkout experiment
+`python3 -B research/requirement-sufficiency/identity_study.py --verify`
+exits 0 when the recorded controls, including intentional violations, match.
+These fixtures use two keys and synthetic policies. Confirm the actual contract
+before restricting the model or changing production observations.

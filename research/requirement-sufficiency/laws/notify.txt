@@ -1,0 +1,2 @@
+capability repeated: notify_a -> notify_a
+capability distinct: notify_a -> notify_b

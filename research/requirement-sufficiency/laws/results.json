@@ -1,0 +1,368 @@
+[
+  {
+    "model": "fulfillment",
+    "states": 8,
+    "hypotheses": 6,
+    "questions": [
+      {
+        "law": [
+          "exclusive",
+          "approved",
+          "cancelled"
+        ],
+        "examples": [
+          "ship",
+          "stop"
+        ],
+        "path": [
+          "approve",
+          "cancel"
+        ],
+        "before": {
+          "state": "open",
+          "approved": true,
+          "sent": false,
+          "cancelled": false
+        },
+        "after": {
+          "state": "open",
+          "approved": true,
+          "sent": false,
+          "cancelled": true
+        }
+      }
+    ]
+  },
+  {
+    "model": "overlap",
+    "states": 10,
+    "hypotheses": 6,
+    "questions": [
+      {
+        "law": [
+          "exclusive",
+          "approved",
+          "cancelled"
+        ],
+        "examples": [
+          "ship",
+          "stop"
+        ],
+        "path": [
+          "approve",
+          "cancel"
+        ],
+        "before": {
+          "state": "open",
+          "approved": true,
+          "sent": false,
+          "cancelled": false
+        },
+        "after": {
+          "state": "open",
+          "approved": true,
+          "sent": false,
+          "cancelled": true
+        }
+      },
+      {
+        "law": [
+          "exclusive",
+          "sent",
+          "cancelled"
+        ],
+        "examples": [
+          "ship",
+          "stop"
+        ],
+        "path": [
+          "approve",
+          "dispatch",
+          "cancel"
+        ],
+        "before": {
+          "state": "open",
+          "approved": true,
+          "sent": true,
+          "cancelled": false
+        },
+        "after": {
+          "state": "open",
+          "approved": true,
+          "sent": true,
+          "cancelled": true
+        }
+      }
+    ]
+  },
+  {
+    "model": "authorization",
+    "states": 10,
+    "hypotheses": 6,
+    "questions": [
+      {
+        "law": [
+          "exclusive",
+          "approved",
+          "cancelled"
+        ],
+        "examples": [
+          "ship",
+          "stop"
+        ],
+        "path": [
+          "approve",
+          "cancel"
+        ],
+        "before": {
+          "state": "open",
+          "approved": true,
+          "sent": false,
+          "cancelled": false
+        },
+        "after": {
+          "state": "open",
+          "approved": true,
+          "sent": false,
+          "cancelled": true
+        }
+      },
+      {
+        "law": [
+          "requires",
+          "dispatch",
+          "approved"
+        ],
+        "examples": [
+          "ship"
+        ],
+        "path": [
+          "dispatch"
+        ],
+        "before": {
+          "state": "open",
+          "approved": false,
+          "sent": false,
+          "cancelled": false
+        },
+        "after": {
+          "state": "open",
+          "approved": false,
+          "sent": true,
+          "cancelled": false
+        }
+      }
+    ]
+  },
+  {
+    "model": "forget",
+    "states": 6,
+    "hypotheses": 6,
+    "questions": [
+      {
+        "law": [
+          "irreversible",
+          "approved"
+        ],
+        "examples": [
+          "ship"
+        ],
+        "path": [
+          "approve",
+          "cancel"
+        ],
+        "before": {
+          "state": "open",
+          "approved": true,
+          "sent": false,
+          "cancelled": false
+        },
+        "after": {
+          "state": "open",
+          "approved": false,
+          "sent": false,
+          "cancelled": true
+        }
+      }
+    ]
+  },
+  {
+    "model": "fulfillment_clarified",
+    "states": 8,
+    "hypotheses": 5,
+    "questions": []
+  },
+  {
+    "model": "overlap_clarified",
+    "states": 10,
+    "hypotheses": 5,
+    "questions": [
+      {
+        "law": [
+          "exclusive",
+          "sent",
+          "cancelled"
+        ],
+        "examples": [
+          "cancel_approved",
+          "ship",
+          "stop"
+        ],
+        "path": [
+          "approve",
+          "dispatch",
+          "cancel"
+        ],
+        "before": {
+          "state": "open",
+          "approved": true,
+          "sent": true,
+          "cancelled": false
+        },
+        "after": {
+          "state": "open",
+          "approved": true,
+          "sent": true,
+          "cancelled": true
+        }
+      }
+    ]
+  },
+  {
+    "model": "orders",
+    "states": 7,
+    "hypotheses": 4,
+    "questions": []
+  },
+  {
+    "model": "accounting",
+    "states": 9,
+    "hypotheses": 4,
+    "questions": [
+      {
+        "law": [
+          "balance",
+          "total",
+          "sent_a",
+          "sent_b"
+        ],
+        "examples": [
+          "distinct",
+          "repeated"
+        ],
+        "path": [
+          "notify_b",
+          "notify_a"
+        ],
+        "before": {
+          "state": "ready",
+          "sent_a": 0,
+          "sent_b": 1,
+          "total": 1
+        },
+        "after": {
+          "state": "ready",
+          "sent_a": 1,
+          "sent_b": 1,
+          "total": 1
+        }
+      }
+    ]
+  },
+  {
+    "model": "interference",
+    "states": 7,
+    "hypotheses": 4,
+    "questions": [
+      {
+        "law": [
+          "unchanged",
+          "notify_a",
+          "sent_b"
+        ],
+        "examples": [
+          "distinct",
+          "repeated"
+        ],
+        "path": [
+          "notify_b",
+          "notify_a"
+        ],
+        "before": {
+          "state": "ready",
+          "sent_a": 0,
+          "sent_b": 1,
+          "total": 1
+        },
+        "after": {
+          "state": "ready",
+          "sent_a": 1,
+          "sent_b": 0,
+          "total": 1
+        }
+      }
+    ]
+  },
+  {
+    "model": "replay",
+    "states": 11,
+    "hypotheses": 4,
+    "questions": [
+      {
+        "law": [
+          "balance",
+          "total",
+          "sent_a",
+          "sent_b"
+        ],
+        "examples": [
+          "distinct",
+          "repeated"
+        ],
+        "path": [
+          "notify_b",
+          "notify_a",
+          "notify_a"
+        ],
+        "before": {
+          "state": "ready",
+          "sent_a": 1,
+          "sent_b": 1,
+          "total": 2
+        },
+        "after": {
+          "state": "ready",
+          "sent_a": 2,
+          "sent_b": 1,
+          "total": 2
+        }
+      },
+      {
+        "law": [
+          "idempotent",
+          "notify_a"
+        ],
+        "examples": [
+          "repeated"
+        ],
+        "path": [
+          "notify_b",
+          "notify_a",
+          "notify_a"
+        ],
+        "before": {
+          "state": "ready",
+          "sent_a": 1,
+          "sent_b": 1,
+          "total": 2
+        },
+        "after": {
+          "state": "ready",
+          "sent_a": 2,
+          "sent_b": 1,
+          "total": 2
+        }
+      }
+    ]
+  }
+]
