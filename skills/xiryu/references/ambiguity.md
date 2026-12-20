@@ -215,3 +215,27 @@ probe. With pymitter v1.1.3, `reproduce.py 2 2` records three calls.
 The count-only conformance check passes at depth 1 and reports
 CONFORMANCE_VIOLATED at depth 2. This follow-up rule is specific to the
 fixture. Synchronous re-entry does not cover concurrent or async scheduling.
+
+### Follow up on residual counts
+
+If two histories reach the same modeled state with the same visible result
+but leave different counts, try the same subsequent operation on both.
+Replay each history from a fresh instance. Measure counts separately if
+reading them may change the state.
+
+In a built research checkout run:
+
+```sh
+p=research/requirement-sufficiency/adaptive
+python3 -B "$p/check.py" -v
+python3 -B "$p/advise.py" listener
+python3 -B "$p/advise.py" cache --seed 7
+```
+
+Exit 0 indicates successful inspection of saved experiments. The listener
+example shows an effect_difference after subscribe and notify. The cache
+example reports no_difference_on_extension for the chosen writes. Its
+posthoc_differences came from additional read methods selected after
+opening the history. They are not blind detections. Counts can reflect
+lazy cleanup, and the supplied effects and operation vocabulary limit the
+conclusions. Confirm expected semantics before tightening a contract.

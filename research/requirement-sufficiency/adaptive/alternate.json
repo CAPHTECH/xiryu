@@ -1,0 +1,474 @@
+{
+  "observations": [
+    {
+      "s0": [
+        {
+          "in_a": true,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {
+            "a": null
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        }
+      ],
+      "s1": [
+        {
+          "in_a": false,
+          "in_b": true,
+          "has_a": false,
+          "has_b": false,
+          "many": {
+            "b": null
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        }
+      ],
+      "s2": [
+        {
+          "in_a": true,
+          "in_b": true,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "a": "A",
+            "b": null
+          }
+        },
+        {
+          "in_a": true,
+          "in_b": false,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "a": "A"
+          }
+        }
+      ],
+      "s3": [
+        {
+          "in_a": true,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "b": "B",
+            "a": null
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "b": "B"
+          }
+        }
+      ],
+      "s4": [
+        {
+          "in_a": true,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "error": "OrderedDict mutated during iteration"
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "b": "B"
+          }
+        }
+      ],
+      "s5": [
+        {
+          "in_a": true,
+          "in_b": true,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "error": "OrderedDict mutated during iteration"
+          }
+        },
+        {
+          "in_a": true,
+          "in_b": false,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "a": "A"
+          }
+        }
+      ],
+      "s6": [
+        {
+          "in_a": true,
+          "in_b": true,
+          "has_a": false,
+          "has_b": false,
+          "many": {
+            "error": "OrderedDict mutated during iteration"
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        }
+      ]
+    },
+    {
+      "s0": [
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {
+            "a": null
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        }
+      ],
+      "s1": [
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {
+            "b": null
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        }
+      ],
+      "s2": [
+        {
+          "in_a": true,
+          "in_b": false,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "a": "A",
+            "b": null
+          }
+        },
+        {
+          "in_a": true,
+          "in_b": false,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "a": "A"
+          }
+        }
+      ],
+      "s3": [
+        {
+          "in_a": false,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "b": "B",
+            "a": null
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "b": "B"
+          }
+        }
+      ],
+      "s4": [
+        {
+          "in_a": false,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "error": "OrderedDict mutated during iteration"
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "b": "B"
+          }
+        }
+      ],
+      "s5": [
+        {
+          "in_a": true,
+          "in_b": false,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "error": "OrderedDict mutated during iteration"
+          }
+        },
+        {
+          "in_a": true,
+          "in_b": false,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "a": "A"
+          }
+        }
+      ],
+      "s6": [
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {
+            "error": "OrderedDict mutated during iteration"
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        }
+      ]
+    },
+    {
+      "s0": [
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        },
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        }
+      ],
+      "s1": [
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        },
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        }
+      ],
+      "s2": [
+        {
+          "in_a": true,
+          "in_b": false,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "a": "A"
+          }
+        },
+        {
+          "in_a": true,
+          "in_b": false,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "a": "A"
+          }
+        }
+      ],
+      "s3": [
+        {
+          "in_a": false,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "b": "B"
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "b": "B"
+          }
+        }
+      ],
+      "s4": [
+        {
+          "in_a": false,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "b": "B"
+          }
+        },
+        {
+          "in_a": false,
+          "in_b": true,
+          "has_a": false,
+          "has_b": true,
+          "many": {
+            "b": "B"
+          }
+        }
+      ],
+      "s5": [
+        {
+          "in_a": true,
+          "in_b": false,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "a": "A"
+          }
+        },
+        {
+          "in_a": true,
+          "in_b": false,
+          "has_a": true,
+          "has_b": false,
+          "many": {
+            "a": "A"
+          }
+        }
+      ],
+      "s6": [
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        },
+        {
+          "in_a": false,
+          "in_b": false,
+          "has_a": false,
+          "has_b": false,
+          "many": {}
+        }
+      ]
+    }
+  ],
+  "revisions": {
+    "7127f3c818a4700023b4195a524d3665e6b807a6": 0,
+    "7905407bbf9ad3990625bf22e9f8a20e79c2de6a": 0,
+    "ecf60edf3cece0a15297b467f640154955dd4ed6": 0,
+    "a6d46e924b2042c98413d253c3381dd93205cea9": 0,
+    "5a57b27f9834c42cfd7bcac2297b056d54ded3eb": 0,
+    "e2f5c7931685ad56a511ec812634163859d7df50": 0,
+    "27dbc1088faade49748d09570e0664f9149dfefb": 0,
+    "d19556492c449728f4d77cacc377b1c45c42080d": 0,
+    "f601fcceb077d39777131ac2e7b07a468bd9b8c8": 0,
+    "caf0630225f040a8d8e0230076ba29b23ddab1bf": 0,
+    "c56001b22ddb6e558ea6d9cabfd2f6f7819d2e64": 0,
+    "ef608a79b34258167cab2f5a2aa0372c745efaab": 0,
+    "11af33ec3da8d53f4797705dc1f97b6dfeef37f3": 0,
+    "47a85303822f038c01b335a1c4f65ed41f10f508": 1,
+    "cadc01fe2c957152e634a23fbe1188c3317b80c9": 1,
+    "d52220dd7abb832c012263fc0c4f5b219ee4dc65": 1,
+    "797952bffb35d75c86f0bdf04d78adffd3d34430": 1,
+    "d8cf89d515fec87a6204b00b56a68fe9250f4d64": 1,
+    "01719eafe6b9e3e6c47d95b43b05c00f96d22015": 1,
+    "daa966dc79cee9a87db700c974b95afa9d4b4350": 2,
+    "aee9e57f2e79ef20951532743d125151716b0781": 2,
+    "f62809a9175211d02509162e7533341fe3aacfde": 2,
+    "971d10af05088dfccb91d52a7acdf1067f3d207a": 2,
+    "ceba00e5a6a138557d548ea4c2696d2caafae045": 2,
+    "0e46b4fab033d8c0cf5c97232fdf8111452bd7cf": 2,
+    "53cb79236cf599e4d7a3607582270f47fa7e691d": 2,
+    "e2ad55045458552352b10925643df679caf5c930": 2,
+    "3143da085360b8a77b3c4792c119b6c507717120": 2,
+    "11ba7fdb6bce909bc2bcbfa50cfc172463199d6d": 2,
+    "51c88bae94405ea8289ea6ce9664ac6be858089f": 2,
+    "0c31ca7605143b30f45bb75e18ce52dac0c53cde": 2,
+    "d9c6d8b6315c9a2b50aea9c185b0ac506621666c": 2,
+    "53d55c6c7477e475af09cf1f762fc881529ce65a": 2,
+    "c686ffdfb1d51e91c53611cceb0304bb4a03239f": 2,
+    "9567e312b97f12fbf55f5ebb88786732275c063f": 2,
+    "8a041cfb2299aad0948c239b35c0cebc87f36f48": 2,
+    "0f4c82ca1161734813d72458b97d7d410bfe866d": 2,
+    "e620899d254fa4ce6f082ba7904d90016b467b99": 2,
+    "05c9b74f385ea8749848e299b77264b9b57645a4": 2,
+    "ad3d8bcc89057c95e450032067a32110672c4388": 2,
+    "dcbe7d68d99ba1c1436ee0571e7b48d715552c3f": 2,
+    "37615381869b9ceb85af7143588947ba2fa59b67": 2,
+    "ea9af9d2b9ec3a062f06f1706c2b4f801814189c": 2,
+    "f80321b43a72c1671e26b4c5c940c92f493a685c": 2,
+    "1a67797424c633009918eda03ebd1837db69876a": 2,
+    "9ca195455b396505629e3c2e9c7f724c979ed6a4": 2,
+    "354aef7210eacda17db0c269c20962cc95973488": 2,
+    "29cc57bd6eb24c6fb2ffbe27f836d928a674592e": 2,
+    "a90b5229d89c2902635ae6ef6bb86984c2c15196": 2,
+    "346c6b42c945747e8d67294fe6d49df3d16b4ab5": 2,
+    "bcabcdbf6a8fbe652d122dbdecc0333599e73983": 2,
+    "99d4782f7e0bef60c5772718162e654547606e0e": 2,
+    "7b5cea856468b4b8797caecf5fde26d39bd69a4c": 2,
+    "1e653b9edc51b59b13e6111567232cca7039de2c": 2,
+    "c4a86c31c7bca4bf41a9a9fafdf9b3bc6620398c": 2,
+    "ab709979deafd7e241050a9fa8ce8463d70a10fb": 2,
+    "2ee2fa8a579cb2733f729c55d3030ddc27c1c425": 2,
+    "83ed348195a432d7794862527b1361a736118256": 2,
+    "4b650d8299108e5793e1303d9398743277bd95e0": 2,
+    "5e8d29eeaacb4cd01d97bb50369644eaf383727c": 2,
+    "00d4cda02f55c812d9b605b4567b624baff4f39d": 2,
+    "7ab09efaf6b278b1532060c85d696ea09f38eb0f": 2
+  }
+}
