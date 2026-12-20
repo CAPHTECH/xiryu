@@ -1,0 +1,781 @@
+{
+  "rows": [
+    {
+      "id": "6270b5e35ed902859df6188970eec5bee5ab73d1",
+      "module": "iterutils",
+      "runs": {
+        "confirm": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "unit": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "error",
+            "error"
+          ]
+        ],
+        "basic": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "guided": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": true,
+      "unit": null,
+      "basic": false,
+      "guided": false
+    },
+    {
+      "id": "f5f5cd867ee98f15def2b6a19bfba203de29b961",
+      "module": "iterutils",
+      "runs": {
+        "confirm": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "unit": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "basic": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "guided": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": true,
+      "unit": false,
+      "basic": false,
+      "guided": false
+    },
+    {
+      "id": "3e9983db7b59578add73c01cd31fa7ecd8da2e04",
+      "module": "iterutils",
+      "runs": {
+        "confirm": [
+          [
+            "timeout",
+            "timeout"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "ead236e278ca0466bf468de746b5960fb12d7e5b",
+      "module": "iterutils",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "4aa77cddb5d06def130df6f09aefab4018fa487c",
+      "module": "iterutils",
+      "runs": {
+        "confirm": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "unit": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "basic": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "guided": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": true,
+      "unit": false,
+      "basic": false,
+      "guided": false
+    },
+    {
+      "id": "49f381eedbdcd695f7ed95110ebb1088582de7f3",
+      "module": "iterutils",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "17374731bcc404908726a65734f941d789f23a78",
+      "module": "iterutils",
+      "runs": {
+        "confirm": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "unit": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "basic": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "guided": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": true,
+      "unit": false,
+      "basic": false,
+      "guided": false
+    },
+    {
+      "id": "1f07518303de8a087cb945c5c0375cbeeb09ba71",
+      "module": "iterutils",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "675afd8a9213a67f2dc114aeee5573d8a2ca1221",
+      "module": "iterutils",
+      "runs": {
+        "confirm": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "id": "3bbb9487aaa1e6d95a8d93aca7b58a4d0e9db966",
+      "module": "iterutils",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "243de3fb2c9c59c660800f786ddc875628b34027",
+      "module": "iterutils",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "3fe7b949a2307002c3e4dbecb858372f77f6bb78",
+      "module": "listutils",
+      "runs": {
+        "confirm": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "unit": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "basic": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "guided": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": true,
+      "unit": false,
+      "basic": false,
+      "guided": false
+    },
+    {
+      "id": "e00c10a809525027b8167fbb7ac233cfc25a01f5",
+      "module": "listutils",
+      "runs": {
+        "confirm": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "unit": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "basic": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "guided": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": true,
+      "unit": false,
+      "basic": false,
+      "guided": false
+    },
+    {
+      "id": "91b2bb47ae9b22953f61c17c20860bcb7dd1d6b1",
+      "module": "listutils",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "448b1db11afdde8edaf7c2c280a5b38f0d8672a7",
+      "module": "listutils",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "25e8d6b18ecba58d358c8f46a5cea554f99bdfb2",
+      "module": "listutils",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "f9c4f30511b58c543bda7e4c04193fd480f68b24",
+      "module": "listutils",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "40fffc5ba0a84315c79813daa47db35157d64556",
+      "module": "setutils",
+      "runs": {
+        "confirm": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "unit": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "basic": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "guided": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "fail",
+            "fail"
+          ]
+        ]
+      },
+      "confirm": true,
+      "unit": false,
+      "basic": false,
+      "guided": null
+    },
+    {
+      "id": "a180020c760b532e8889f161d97d05647adfee8c",
+      "module": "setutils",
+      "runs": {
+        "confirm": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "unit": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "basic": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "guided": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "fail",
+            "fail"
+          ]
+        ]
+      },
+      "confirm": true,
+      "unit": false,
+      "basic": false,
+      "guided": null
+    },
+    {
+      "id": "580a9c2d12755d472e534ca3e277e8f7e3ada49e",
+      "module": "setutils",
+      "runs": {
+        "confirm": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "id": "ec1ff9f6728f5f857402b294c218be731c62af5f",
+      "module": "setutils",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "d0a284fc7ef1aebceb54798600d73be4eeb76ed8",
+      "module": "setutils",
+      "runs": {
+        "confirm": [
+          [
+            "error",
+            "error"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": null
+    },
+    {
+      "id": "609cabe932a1ea1423b24568644945abb1b8bb84",
+      "module": "setutils",
+      "runs": {
+        "confirm": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "unit": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "basic": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ],
+        "guided": [
+          [
+            "fail",
+            "fail"
+          ],
+          [
+            "fail",
+            "fail"
+          ]
+        ]
+      },
+      "confirm": true,
+      "unit": false,
+      "basic": false,
+      "guided": null
+    },
+    {
+      "id": "a8fad5e5dea6cb39c522100392493d66611f1427",
+      "module": "setutils",
+      "runs": {
+        "confirm": [
+          [
+            "pass",
+            "pass"
+          ],
+          [
+            "pass",
+            "pass"
+          ]
+        ]
+      },
+      "confirm": false
+    }
+  ],
+  "scores": {
+    "comparable": [
+      "17374731bcc404908726a65734f941d789f23a78",
+      "3fe7b949a2307002c3e4dbecb858372f77f6bb78",
+      "4aa77cddb5d06def130df6f09aefab4018fa487c",
+      "e00c10a809525027b8167fbb7ac233cfc25a01f5",
+      "f5f5cd867ee98f15def2b6a19bfba203de29b961"
+    ],
+    "excluded": [
+      "1f07518303de8a087cb945c5c0375cbeeb09ba71",
+      "243de3fb2c9c59c660800f786ddc875628b34027",
+      "25e8d6b18ecba58d358c8f46a5cea554f99bdfb2",
+      "3bbb9487aaa1e6d95a8d93aca7b58a4d0e9db966",
+      "3e9983db7b59578add73c01cd31fa7ecd8da2e04",
+      "40fffc5ba0a84315c79813daa47db35157d64556",
+      "448b1db11afdde8edaf7c2c280a5b38f0d8672a7",
+      "49f381eedbdcd695f7ed95110ebb1088582de7f3",
+      "580a9c2d12755d472e534ca3e277e8f7e3ada49e",
+      "609cabe932a1ea1423b24568644945abb1b8bb84",
+      "6270b5e35ed902859df6188970eec5bee5ab73d1",
+      "675afd8a9213a67f2dc114aeee5573d8a2ca1221",
+      "91b2bb47ae9b22953f61c17c20860bcb7dd1d6b1",
+      "a180020c760b532e8889f161d97d05647adfee8c",
+      "a8fad5e5dea6cb39c522100392493d66611f1427",
+      "d0a284fc7ef1aebceb54798600d73be4eeb76ed8",
+      "ead236e278ca0466bf468de746b5960fb12d7e5b",
+      "ec1ff9f6728f5f857402b294c218be731c62af5f",
+      "f9c4f30511b58c543bda7e4c04193fd480f68b24"
+    ],
+    "detected": {
+      "unit": [],
+      "basic": [],
+      "guided": []
+    },
+    "rates": {
+      "unit": 0.0,
+      "basic": 0.0,
+      "guided": 0.0
+    },
+    "vs_unit": {
+      "basic": {
+        "additional": [],
+        "unit_only": [],
+        "missed": [
+          "17374731bcc404908726a65734f941d789f23a78",
+          "3fe7b949a2307002c3e4dbecb858372f77f6bb78",
+          "4aa77cddb5d06def130df6f09aefab4018fa487c",
+          "e00c10a809525027b8167fbb7ac233cfc25a01f5",
+          "f5f5cd867ee98f15def2b6a19bfba203de29b961"
+        ],
+        "shared": [],
+        "combined": 0.0,
+        "gain_points": 0.0,
+        "recovered": 0.0
+      },
+      "guided": {
+        "additional": [],
+        "unit_only": [],
+        "missed": [
+          "17374731bcc404908726a65734f941d789f23a78",
+          "3fe7b949a2307002c3e4dbecb858372f77f6bb78",
+          "4aa77cddb5d06def130df6f09aefab4018fa487c",
+          "e00c10a809525027b8167fbb7ac233cfc25a01f5",
+          "f5f5cd867ee98f15def2b6a19bfba203de29b961"
+        ],
+        "shared": [],
+        "combined": 0.0,
+        "gain_points": 0.0,
+        "recovered": 0.0
+      }
+    }
+  }
+}
