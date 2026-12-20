@@ -1,0 +1,2 @@
+capability ends: fill -> drop_first -> drop_middle -> clear
+capability blocks: fill -> extend -> trim -> drop_middle -> extend -> drop_first

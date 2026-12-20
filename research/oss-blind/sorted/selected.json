@@ -1,0 +1,58 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "protocol",
+  "cases": [
+    {
+      "id": "ends",
+      "purpose": "witness",
+      "requirement": "ends",
+      "steps": [
+        {
+          "action": "fill"
+        },
+        {
+          "action": "drop_first"
+        },
+        {
+          "action": "drop_middle"
+        },
+        {
+          "action": "clear"
+        }
+      ]
+    },
+    {
+      "id": "blocks",
+      "purpose": "witness",
+      "requirement": "blocks",
+      "steps": [
+        {
+          "action": "fill"
+        },
+        {
+          "action": "extend"
+        },
+        {
+          "action": "trim"
+        },
+        {
+          "action": "drop_middle"
+        },
+        {
+          "action": "extend"
+        },
+        {
+          "action": "drop_first"
+        }
+      ]
+    }
+  ],
+  "inputs": {
+    "domain": "590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69",
+    "spec": "e870a39015db4e7f6856dbd123aaf49a3934c3b40a552d3a1ce3cdfbf1da971f",
+    "obs": "8b6c6faddfa676d92bd2425edc0cc9a2cc131861557fa6983e41d0b4f1b5ddb1",
+    "model": "c785f2891a3002ba6463799bf656cbd05e62d8b22ba124668499817b3238d914"
+  },
+  "requirements_sha256": "7233b196177933e6c2babc009b32791fe0157fece254327b0560c129ac0e141a",
+  "check_properties": true
+}
