@@ -768,6 +768,22 @@ class VerdictLineFamiliesTest(unittest.TestCase):
             self.assertIn("HELD=None", p.stderr)
             self.assertEqual(p.stdout.count("[xiryu] Result: VIOLATION"), 3, p.stdout)
 
+    def test_chunked_json_is_held_until_commit(self):
+        mod = self.load_cli()
+        chunks = ['{"cases":[', '"操作"' + ' ' * 65536, ']}\n']
+        out = io.StringIO()
+        gate = mod._VerdictGate(out)
+        for commit in (False, True):
+            for chunk in chunks:
+                gate.write(chunk)
+                self.assertEqual(out.getvalue(), "")
+            if commit:
+                gate.release()
+            else:
+                gate.discard()
+                self.assertEqual(out.getvalue(), "")
+        self.assertEqual(out.getvalue(), "".join(chunks))
+
     def test_families(self):
         mod = self.load_cli()
         for line in self.VERDICTS:

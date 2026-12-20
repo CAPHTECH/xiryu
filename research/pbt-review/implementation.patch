@@ -1,0 +1,395 @@
+--- a/xiryu-forge/conformance.py
++++ b/xiryu-forge/conformance.py
+@@ -52,0 +53 @@
++import pbt_search
+@@ -839,15 +839,0 @@
+-def _generated_steps(drv, ep, rng, drivable, depth, case, result, labels, guidance):
+-    # Choose after each observation. Store only requests actually attempted.
+-    for _ in range(depth):
+-        if guidance is not None and len(ep.belief) == 1:
+-            choice = guidance.choose(ep, rng)
+-        else:
+-            choice = _choose(rng, drv.m, drivable, ep, drv.stats, [], 0.0)
+-        if choice is None:
+-            break
+-        step = labels[choice[1][0]]
+-        case["steps"].append(step)
+-        result["planned"] += 1
+-        yield step
+-
+-
+@@ -901,16 +887,2 @@
+-    enabled_some, disabled = [], []
+-    for a in drivable:
+-        pool = enabled_some if any(model.guard(a, s) for s in ep.belief) else disabled
+-        pool.append(a)
+-    if not enabled_some:
+-        if ep.deadlock_probed:
+-            return None  # abstract deadlock: one negative probe was made, end the episode
+-        ep.deadlock_probed = True
+-    if enabled_some and (not disabled or rng.random() < 0.8):
+-        unapplied = [a for a in enabled_some if stats[a]["applied"] == 0]
+-        pool = unapplied if unapplied and rng.random() < 0.5 else enabled_some
+-    elif disabled:
+-        pool = disabled
+-    else:
+-        return None
+-    return "step", [rng.choice(pool)]
++    action = pbt_search.random_action(rng, model, drivable, ep, stats)
++    return ("step", [action]) if action is not None else None
+@@ -1115 +1087 @@
+-                labels = {a: {"action": model.pub(a)} for a in drivable}
++                search = pbt_search.Search(model, drivable, rng, drv.stats, pbt_strategy, mutation_action)
+@@ -1117,2 +1088,0 @@
+-                guidance = (stateful_pbt.Guidance(model, drivable, mutation_action)
+-                            if pbt_strategy != "random" else None)
+@@ -1133 +1103 @@
+-                            generated = _generated_steps(drv, ep, rng, drivable, depth, case, results[-1], labels, guidance)
++                            generated = search.steps(ep, depth, case, results[-1])
+@@ -1232 +1202 @@
+-        if guidance is not None:
++        if search.guidance is not None:
+@@ -1234 +1204 @@
+-            report["coverage"]["guidance"] = guidance.summary()
++            report["coverage"]["guidance"] = search.guidance.summary()
+--- a/xiryu-forge/delegate.py
++++ b/xiryu-forge/delegate.py
+@@ -393,0 +394,4 @@
++
++    p_test = sub.add_parser("test", help="Generate or reduce plans, inspect source, diagnose gaps or rank observations")
++    p_test.add_argument("tool", choices=("plan", "source", "diagnose", "rank"))
++    p_test.add_argument("tool_args", nargs=argparse.REMAINDER)
+@@ -1343,0 +1348,15 @@
++    elif args.cmd == "test":
++        import runpy
++
++        scripts = Path(__file__).resolve().parents[1] / "scripts"
++        script = scripts / f"dsfl_{args.tool}.py"
++        if not script.is_file():
++            raise XiryuError(f"test {args.tool} requires a checkout with scripts/{script.name}")
++        original = sys.argv
++        sys.path.insert(0, str(scripts))
++        try:
++            sys.argv = [str(script), *args.tool_args]
++            runpy.run_path(str(script), run_name="__main__")
++        finally:
++            sys.argv = original
++            sys.path.remove(str(scripts))
+--- a/xiryu-forge/stateful_pbt.py
++++ b/xiryu-forge/stateful_pbt.py
+@@ -115,0 +116,3 @@
++        if attempts == 0:
++            result["status"] = "not_attempted"
++            return result
+@@ -146,54 +148,0 @@
+-
+-
+-class Guidance:
+-    """Serial request priorities. Only observed singleton states contribute to the map."""
+-
+-    def __init__(self, model, drivable, focus):
+-        self.model = model
+-        self.actions = drivable
+-        self.focus = model.to_internal.get(focus) if focus is not None else None
+-        if focus is not None and self.focus not in drivable:
+-            raise runner.XiryuError("--mutation-action must be a drivable public action")
+-        self.visits = {}
+-        self.probes = 0
+-        self.total = dict.fromkeys(drivable, 0)
+-
+-    def choose(self, ep, rng):
+-        # For ambiguous beliefs the caller keeps the ordinary belief-aware generator.
+-        state = ep.belief[0]
+-        key = tuple(state[name] for name in self.model.names)
+-        counts = self.visits.setdefault(key, {})
+-        enabled, disabled = [], []
+-        for a in self.actions:
+-            (enabled if self.model.guard(a, state) else disabled).append(a)
+-        if not enabled:
+-            if ep.deadlock_probed:
+-                return None
+-            ep.deadlock_probed = True
+-
+-        # Revisit the mutation site once per new pre-state, including the first
+-        # state in which the guard stops holding. Then explore other transitions.
+-        if self.focus is not None and self.focus not in counts:
+-            action = self.focus
+-        else:
+-            previous = self.model.to_internal.get(ep.log[-1].get("action"))
+-            if previous in disabled and previous not in counts and ep.log[-1]["outcome"] == "applied":
+-                action = previous
+-            else:
+-                # Keep negative probes, with a bias toward previously unseen edges.
+-                negative = [a for a in disabled if a not in counts]
+-                if not enabled or (negative and rng.random() < 0.2):
+-                    pool = negative or disabled
+-                else:
+-                    new = [a for a in enabled if not self.total[a]]
+-                    pool = new or enabled
+-                fewest = min(counts.get(a, 0) for a in pool)
+-                action = rng.choice([a for a in pool if counts.get(a, 0) == fewest])
+-        counts[action] = counts.get(action, 0) + 1
+-        self.probes += 1
+-        self.total[action] += 1
+-        return "step", [action]
+-
+-    def summary(self):
+-        return dict(source_states=len(self.visits), state_action_pairs=sum(map(len, self.visits.values())),
+-                    guided_requests=self.probes)
+--- a/xiryu-forge/test_plan.py
++++ b/xiryu-forge/test_plan.py
+@@ -140,0 +141,13 @@
++    # For long histories try contiguous blocks before the single-step pass.
++    # Reserve half the remaining budget for local edits if blocks do not help.
++    block = (len(steps) - 1) // 2 if len(steps) >= 16 else 0
++    limit = calls + (budget - calls) // 2
++    while block > 1 and calls + 2 <= limit:
++        i = 0
++        while i + block < len(steps) and calls + 2 <= limit:
++            candidate = steps[:i] + steps[i + block:]
++            if twice(candidate):
++                steps = candidate
++            else:
++                i += block
++        block //= 2
+--- a/scripts/dsfl_diagnose.py
++++ b/scripts/dsfl_diagnose.py
+@@ -39,0 +40,28 @@
++
++
++def suggest_projections(original, out):
++    """One explicit opt-in per diagnosis. Never invent a driver field from a model name."""
++    doc = tomllib.loads(original.read_text(encoding="utf-8-sig"))
++    hidden = doc.get("hidden", [])
++    ignored = doc.get("ignore", [])
++    fields = sorted(k for k in hidden if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", k)
++                    and "$." + k in ignored)
++    if not fields:
++        raise ValueError("--suggest-obs needs a hidden variable and matching ignored $.name path")
++    mapping = doc.pop("map", {})
++    if any(isinstance(v, dict) for v in doc.values()):
++        raise ValueError("use --audit-obs for additional TOML tables")
++
++    # The supported subset uses strings, booleans and arrays of strings.
++    def entry(k, v):
++        return json.dumps(k, ensure_ascii=False) + " = " + json.dumps(v, ensure_ascii=False)
++
++    for i, field in enumerate(fields, 1):
++        path = "$." + field
++        options = dict(doc, hidden=[k for k in hidden if k != field],
++                       ignore=[k for k in ignored if k != path])
++        lines = [entry(k, v) for k, v in options.items()] + ["", "[map]"]
++        lines.extend(entry(k, v) for k, v in {**mapping, field: path}.items())
++        obs = out / f"review-obs-{i}.toml"
++        obs.write_text("\n".join(lines) + "\n", encoding="utf-8")
++        yield obs
+@@ -111 +139 @@
+-def verified_case(args, idx, cmd, obs, case_plan, expected):
++def verified_case(args, idx, cmd, obs, case_plan, expected, *, history_key=None):
+@@ -127,0 +156,2 @@
++        return None
++    if history_key is not None and not (history_key(expected) == history_key(first) == history_key(again)):
+@@ -184 +214 @@
+-def review(args, idx, cmd, ref, variant, obs, stage):
++def review(args, idx, cmd, ref, variant, obs, stage, stage_path):
+@@ -191,2 +221,8 @@
+-        finding = {"requirements": "DETECTED", "explore": "MISSING_PATH",
+-                   "observation": "OBSERVATION_GAP"}[stage]
++        finding = {"requirements": "DETECTED", "explore": "MISSING_PATH", "pbt": "MISSING_PATH",
++                   "observation": "OBSERVATION_GAP", "pbt_observation": "OBSERVATION_GAP"}[stage]
++        if stage == "pbt" and v["reason_code"] == "ENABLED_REJECTED":
++            # Strict PBT enforces acceptance. A named capability may only promise a witness.
++            diff = dict(episode=v["episode"], step=v["step"])
++            rows = ref["plan"]["results"][v["episode"]]["observations"]
++            if rows[v["step"]]["outcome"] == "applied":
++                finding = "ACCEPTANCE_GAP"
+@@ -214 +250,2 @@
+-    result = verified_case(args, idx, cmd, obs, candidate, None if finding == "ACCEPTANCE_GAP" else variant)
++    expected = variant if variant["status"] == "CONFORMANCE_VIOLATED" else None
++    result = verified_case(args, idx, cmd, obs, candidate, expected)
+@@ -215,0 +253,7 @@
++        if stage in ("pbt", "pbt_observation") and v.get("episode", 0) and expected:
++            # A reset failure can require earlier episodes. Preserve the whole
++            # sampled plan and avoid inferring a rule from an isolated reset.
++            path = stage_path
++            again = drive(args, cmd, path, obs)
++            if evidence(again) == evidence(variant) and plans.failure(again) == plans.failure(variant):
++                return dict(item, finding="FULL_PLAN_ONLY", replay=path.name)
+@@ -226,0 +271,13 @@
++def load_pbt(path, plan):
++    """Only import requests. Never trust a prior verdict or carry over its command."""
++    text = plans.runner._read_input(path)
++    doc = plans.cf.tr._loads_raw(text, str(path))
++    if (not isinstance(doc, dict) or doc.get("schema") != plans.tp.SCHEMA
++            or doc.get("domain") != plan["domain"] or doc.get("inputs") != plan["inputs"]
++            or doc.get("check_properties") is not True or not isinstance(doc.get("cases"), list)
++            or not doc["cases"] or any(not isinstance(c, dict) or c.get("purpose") != "strict_probe"
++                                      or "requirement" in c for c in doc["cases"])):
++        raise ValueError("--pbt-plan requires strict probes with matching model and observation digests")
++    return doc
++
++
+@@ -228,0 +286 @@
++    sampled = load_pbt(args.pbt_plan, plan) if args.pbt_plan else None
+@@ -236,2 +294,2 @@
+-    def check(stage, doc, obs):
+-        path = write(args.out / (stage+".json" if stage != "requirements" else "plan.json"), doc)
++    def check(stage, doc, obs, suffix=""):
++        path = write(args.out / (stage+suffix+".json" if stage != "requirements" else "plan.json"), doc)
+@@ -240 +298,3 @@
+-        report["checks"][stage] = record
++        if suffix:
++            record["projection"] = obs.name
++        report["checks"][stage+suffix] = record
+@@ -257,4 +317,19 @@
+-    if not code and args.audit_obs:
+-        audit = plans.generate(argparse.Namespace(**{**vars(args), "obs": args.audit_obs}))
+-        audit["check_properties"] = True
+-        code = check("observation", audit, args.audit_obs)
++    if not code and sampled:
++        code = check("pbt", sampled, args.obs)
++    if not code and (args.audit_obs or args.suggest_obs):
++        projections = suggest_projections(args.obs, args.out) if args.suggest_obs else [args.audit_obs]
++        for index, obs in enumerate(projections, 1):
++            suffix = ""
++            if args.suggest_obs:
++                fields = check_projection(args.obs, obs)
++                added.extend(fields)
++                suffix = f"-{index}"
++                report.setdefault("observation_candidates", {})[obs.name] = fields
++            # Replay exactly the same requests. Only the projection digest changes.
++            digest = plans.tp.digest(plans.runner._read_input(obs))
++            for stage, source in (("observation", plan), ("pbt_observation", sampled)):
++                if source:
++                    audit = dict(source, inputs=dict(source["inputs"], obs=digest))
++                    code = check(stage, audit, obs, suffix)
++                    if code:
++                        return report, code
+@@ -267 +342,6 @@
+-            attempt = review(args, idx, cmd, ref, drive(args, cmd, path, obs), obs, stage)
++            attempt = review(args, idx, cmd, ref, drive(args, cmd, path, obs), obs, stage, path)
++            if args.suggest_obs and obs != args.obs:
++                attempt["projection"] = obs.name
++                if attempt["finding"] == "OBSERVATION_GAP":
++                    field, = report["observation_candidates"][obs.name]
++                    attempt["proposal"] = dict(observation=obs.name, mapping={field: "$." + field})
+@@ -288 +368,5 @@
+-    p.add_argument("--audit-obs", type=Path, help="second projection for survivors")
++    p.add_argument("--pbt-plan", type=Path, help="recheck a matching sampled or reduced PBT plan on survivors")
++    audit = p.add_mutually_exclusive_group()
++    audit.add_argument("--suggest-obs", action="store_true",
++                       help="try hidden variables with matching ignored $.name paths individually")
++    audit.add_argument("--audit-obs", type=Path, help="second projection for survivors")
+--- a/scripts/dsfl_plan.py
++++ b/scripts/dsfl_plan.py
+@@ -16 +16,2 @@
+-CLI = ROOT / "xiryu-forge-rs" / "target" / "release" / ("xiryu.exe" if os.name == "nt" else "xiryu")
++DEFAULT_CLI = ROOT / "xiryu-forge-rs" / "target" / "release" / ("xiryu.exe" if os.name == "nt" else "xiryu")
++CLI = Path(os.environ.get("XIRYU_TEST_CLI") or DEFAULT_CLI)
+--- /dev/null
++++ b/xiryu-forge/pbt_search.py
+@@ -0,0 +1,104 @@
++"""Serial request selection only. Conformance owns the process, observations and verdicts."""
++import runner
++
++
++def random_action(rng, model, drivable, ep, stats):
++    enabled_some, disabled = [], []
++    for a in drivable:
++        pool = enabled_some if any(model.guard(a, s) for s in ep.belief) else disabled
++        pool.append(a)
++    if not enabled_some:
++        if ep.deadlock_probed:
++            return None  # abstract deadlock: one negative probe was made, end the episode
++        ep.deadlock_probed = True
++    if enabled_some and (not disabled or rng.random() < 0.8):
++        unapplied = [a for a in enabled_some if stats[a]["applied"] == 0]
++        pool = unapplied if unapplied and rng.random() < 0.5 else enabled_some
++    elif disabled:
++        pool = disabled
++    else:
++        return None
++    return rng.choice(pool)
++
++
++class Guidance:
++    """Serial request priorities. Only observed singleton states contribute to the map."""
++
++    def __init__(self, model, drivable, focus):
++        self.model = model
++        self.actions = drivable
++        self.focus = model.to_internal.get(focus) if focus is not None else None
++        if focus is not None and self.focus not in drivable:
++            raise runner.XiryuError("--mutation-action must be a drivable public action")
++        self.visits = {}
++        self.probes = 0
++        self.total = dict.fromkeys(drivable, 0)
++
++    def choose(self, ep, rng):
++        # For ambiguous beliefs the caller keeps the ordinary belief-aware generator.
++        state = ep.belief[0]
++        key = tuple(state[name] for name in self.model.names)
++        counts = self.visits.setdefault(key, {})
++        enabled, disabled = [], []
++        for a in self.actions:
++            (enabled if self.model.guard(a, state) else disabled).append(a)
++        if not enabled:
++            if ep.deadlock_probed:
++                return None
++            ep.deadlock_probed = True
++
++        # Revisit the mutation site once per new pre-state, including the first
++        # state in which the guard stops holding. Then explore other transitions.
++        if self.focus is not None and self.focus not in counts:
++            action = self.focus
++        else:
++            previous = self.model.to_internal.get(ep.log[-1].get("action"))
++            if previous in disabled and previous not in counts and ep.log[-1]["outcome"] == "applied":
++                action = previous
++            else:
++                # Keep negative probes, with a bias toward previously unseen edges.
++                negative = [a for a in disabled if a not in counts]
++                if not enabled or (negative and rng.random() < 0.2):
++                    pool = negative or disabled
++                else:
++                    new = [a for a in enabled if not self.total[a]]
++                    pool = new or enabled
++                action = self.least_tried(pool, counts, rng)
++        counts[action] = counts.get(action, 0) + 1
++        self.probes += 1
++        self.total[action] += 1
++        return action
++
++    @staticmethod
++    def least_tried(pool, counts, rng):
++        fewest = min(counts.get(a, 0) for a in pool)
++        return rng.choice([a for a in pool if counts.get(a, 0) == fewest])
++
++    def summary(self):
++        return dict(source_states=len(self.visits), state_action_pairs=sum(map(len, self.visits.values())),
++                    guided_requests=self.probes)
++
++
++class Search:
++    """One seeded campaign. Selection resumes only after the caller checks the previous reply."""
++
++    def __init__(self, model, drivable, rng, stats, strategy, focus):
++        self.model = model
++        self.actions = drivable
++        self.rng = rng
++        self.stats = stats
++        self.labels = {a: {"action": model.pub(a)} for a in drivable}
++        self.guidance = Guidance(model, drivable, focus) if strategy != "random" else None
++
++    def steps(self, ep, depth, case, result):
++        for _ in range(depth):
++            if self.guidance is not None and len(ep.belief) == 1:
++                action = self.guidance.choose(ep, self.rng)
++            else:
++                action = random_action(self.rng, self.model, self.actions, ep, self.stats)
++            if action is None:
++                break
++            step = self.labels[action]
++            case["steps"].append(step)
++            result["planned"] += 1
++            yield step

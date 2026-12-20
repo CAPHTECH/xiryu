@@ -1,0 +1,14 @@
+--- a/scripts/dsfl_plan.py
++++ b/scripts/dsfl_plan.py
+@@ -16 +16,2 @@
+-CLI = ROOT / "xiryu-forge-rs" / "target" / "release" / ("xiryu.exe" if os.name == "nt" else "xiryu")
++DEFAULT_CLI = ROOT / "xiryu-forge-rs" / "target" / "release" / ("xiryu.exe" if os.name == "nt" else "xiryu")
++CLI = Path(os.environ.get("XIRYU_TEST_CLI") or DEFAULT_CLI)
+--- a/scripts/dsfl_diagnose.py
++++ b/scripts/dsfl_diagnose.py
+@@ -139 +139 @@
+-def verified_case(args, idx, cmd, obs, case_plan, expected):
++def verified_case(args, idx, cmd, obs, case_plan, expected, *, history_key=None):
+@@ -155,0 +156,2 @@
++        return None
++    if history_key is not None and not (history_key(expected) == history_key(first) == history_key(again)):

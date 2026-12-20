@@ -1,0 +1,7 @@
+capability order: push_a -> push_b -> pop -> pop -> pop
+capability reuse: push_b -> clear -> push_a -> pop
+capability duplicates: push_b -> push_b -> pop -> push_a -> pop
+capability purge: push_b -> push_a -> clear -> pop
+capability drain_three: push_a -> push_b -> push_a -> pop -> pop -> pop -> pop
+must_enable third_a: push_a when pair
+must_enable third_b: push_b when pair

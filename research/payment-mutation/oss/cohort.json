@@ -1,0 +1,762 @@
+{
+  "tinydb": {
+    "source": "02fe25fc7da803487a631ac29d380e8e8b8537de7fd9b09adbfc5309248712fc",
+    "edits": [
+      {
+        "symbol": "Table.search",
+        "line": 250,
+        "col": 11,
+        "op": "negate",
+        "old": "cached_results is not None",
+        "new": "not (cached_results is not None)",
+        "id": "t01",
+        "sha": "a4c6dac3fca3c969d65732f84d6736a92b312b35062f31b403d2646ac1e6d0f3"
+      },
+      {
+        "symbol": "Table.search",
+        "line": 251,
+        "col": 12,
+        "op": "return-none",
+        "old": "return cached_results[:]",
+        "new": "return None",
+        "id": "t02",
+        "sha": "0a05788bdf5da64b6af7c918b8370e03cd4b1dd5c91921baad699352094420c7"
+      },
+      {
+        "symbol": "Table.search",
+        "line": 277,
+        "col": 11,
+        "op": "negate",
+        "old": "is_cacheable()",
+        "new": "not (is_cacheable())",
+        "id": "t03",
+        "sha": "3fa0c7b0ee9673a5acf420e3ccda6e836f267b771647ba8fa0ea46d5e44f5ab2"
+      },
+      {
+        "symbol": "Table.search",
+        "line": 279,
+        "col": 12,
+        "op": "omit-write",
+        "old": "self._query_cache[cond] = docs[:]",
+        "new": "pass",
+        "id": "t04",
+        "sha": "90be0f2e2f7781abcf343723e1563935560a8831f0bc934ff8f2d249aa7cde2e"
+      },
+      {
+        "symbol": "Table.search",
+        "line": 281,
+        "col": 8,
+        "op": "return-none",
+        "old": "return docs",
+        "new": "return None",
+        "id": "t05",
+        "sha": "884fd1b467e2879ce4ef3e2623cf320676b26de306eb88cf99c74ce7ec0614b7"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 387,
+        "col": 11,
+        "op": "negate",
+        "old": "callable(fields)",
+        "new": "not (callable(fields))",
+        "id": "t06",
+        "sha": "49723f7f1c343c095a18f1e82d2395ff9a244def45c61b5567247fec19755780"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 391,
+        "col": 16,
+        "op": "omit-call",
+        "old": "fields(table[doc_id])",
+        "new": "pass",
+        "id": "t07",
+        "sha": "89f053f7a8a2730d07d087978acc01dcde497c54fe07f08d2856d8f9a851a6f5"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 395,
+        "col": 16,
+        "op": "omit-call",
+        "old": "table[doc_id].update(fields)",
+        "new": "pass",
+        "id": "t08",
+        "sha": "dc8c8e8e8d3704cdb31df187cced673e42ee649caa1cb51ffb0af5d358184c7c"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 397,
+        "col": 11,
+        "op": "negate",
+        "old": "doc_ids is not None",
+        "new": "not (doc_ids is not None)",
+        "id": "t09",
+        "sha": "d3f773abde19030755402dc2660df3f72db8462425766e0ad400f8e500dc904e"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 406,
+        "col": 20,
+        "op": "omit-call",
+        "old": "perform_update(table, doc_id)",
+        "new": "pass",
+        "id": "t10",
+        "sha": "fa568e7e8ca6a95d51c877f6a36857d4ea4fb0f0dcdcee32011afabcb4fb48b8"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 409,
+        "col": 12,
+        "op": "omit-call",
+        "old": "self._update_table(updater)",
+        "new": "pass",
+        "id": "t11",
+        "sha": "09aa499ebf4b47f1c198ae434d6a119b9ca6e50668c220454ea6abaa8b3e5ce3"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 411,
+        "col": 12,
+        "op": "return-none",
+        "old": "return updated_ids",
+        "new": "return None",
+        "id": "t12",
+        "sha": "2b7755ea7e3dae64bc5b2645728cbb4fb653ad7cdf373c8cb4d9fc9006e895ed"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 413,
+        "col": 13,
+        "op": "negate",
+        "old": "cond is not None",
+        "new": "not (cond is not None)",
+        "id": "t13",
+        "sha": "ceb64d3fd8c82ddf6ad8df2ae5a07a2b868b96f777891e4dc05a302e80c388d7"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 430,
+        "col": 23,
+        "op": "negate",
+        "old": "_cond(table[doc_id])",
+        "new": "not (_cond(table[doc_id]))",
+        "id": "t14",
+        "sha": "d075bf43cb8930ffcfd30a80e65e21bcfecaac39709d5d00e737a020ed2a8065"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 432,
+        "col": 24,
+        "op": "omit-call",
+        "old": "updated_ids.append(doc_id)",
+        "new": "pass",
+        "id": "t15",
+        "sha": "d0374a0a7b216b96eef8517dfea0c6936e565ffb9517d3fa15b0a904ca199682"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 435,
+        "col": 24,
+        "op": "omit-call",
+        "old": "perform_update(table, doc_id)",
+        "new": "pass",
+        "id": "t16",
+        "sha": "94be3839eef535701c4ce399b95ac4b07d622e06a3d84294a98c3afafa07743f"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 438,
+        "col": 12,
+        "op": "omit-call",
+        "old": "self._update_table(updater)",
+        "new": "pass",
+        "id": "t17",
+        "sha": "9ad40178ac7295d623c6cc6c66f964440ca37eeef6350b5f60fac1c53f9f13c9"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 440,
+        "col": 12,
+        "op": "return-none",
+        "old": "return updated_ids",
+        "new": "return None",
+        "id": "t18",
+        "sha": "404334aec91dab0316bbd6671054f775ae91f9100a397e98ce80e500a32d0832"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 451,
+        "col": 20,
+        "op": "omit-call",
+        "old": "updated_ids.append(doc_id)",
+        "new": "pass",
+        "id": "t19",
+        "sha": "c688effa4dff68ed162d00481d34e52327f38908192d9f77ed37b8ceed781b44"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 454,
+        "col": 20,
+        "op": "omit-call",
+        "old": "perform_update(table, doc_id)",
+        "new": "pass",
+        "id": "t20",
+        "sha": "d6003c8e9af4fce517f2920cb19062ad378d73002256cfbdf77b46e63fb85109"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 457,
+        "col": 12,
+        "op": "omit-call",
+        "old": "self._update_table(updater)",
+        "new": "pass",
+        "id": "t21",
+        "sha": "623cb7d02655a46f5f403e4689d18fad7c703108ca7f54da6f13a8fb2aa2ee3b"
+      },
+      {
+        "symbol": "Table.update",
+        "line": 459,
+        "col": 12,
+        "op": "return-none",
+        "old": "return updated_ids",
+        "new": "return None",
+        "id": "t22",
+        "sha": "f1c111d7c80ba91234164a5e0b4c77eaa689c1ace9dc23d661969d9c90e67585"
+      },
+      {
+        "symbol": "Table.upsert",
+        "line": 528,
+        "col": 11,
+        "op": "negate",
+        "old": "isinstance(document, self.document_class) and hasattr(document, 'doc_id')",
+        "new": "not (isinstance(document, self.document_class) and hasattr(document, 'doc_id'))",
+        "id": "t23",
+        "sha": "45baadd199e881eb701273c02a922639afbe0ac5e67f9143810448ff2c99ad4f"
+      },
+      {
+        "symbol": "Table.upsert",
+        "line": 534,
+        "col": 11,
+        "op": "negate",
+        "old": "doc_ids is None and cond is None",
+        "new": "not (doc_ids is None and cond is None)",
+        "id": "t24",
+        "sha": "c40e599277b3ddf5d4434fc3dc6a7f84950c6ee2d60f8a4aab9a5ea51c56bb3e"
+      },
+      {
+        "symbol": "Table.upsert",
+        "line": 547,
+        "col": 11,
+        "op": "negate",
+        "old": "updated_docs",
+        "new": "not (updated_docs)",
+        "id": "t25",
+        "sha": "0bdc5833dcdcb074eefbc2acb2f267ca580c39bed13ce44840bde8ab9ce9cd65"
+      },
+      {
+        "symbol": "Table.upsert",
+        "line": 548,
+        "col": 12,
+        "op": "return-none",
+        "old": "return updated_docs",
+        "new": "return None",
+        "id": "t26",
+        "sha": "13816050fc9eb8d626d5a32e0d703b3cc48368712b03b98ea614ec7c023b65dc"
+      },
+      {
+        "symbol": "Table.upsert",
+        "line": 552,
+        "col": 8,
+        "op": "return-none",
+        "old": "return [self.insert(document)]",
+        "new": "return None",
+        "id": "t27",
+        "sha": "f50c9d452b22ed6b116ca72f94c243c59299d0391b134df6fa7389f857364865"
+      },
+      {
+        "symbol": "Table.remove",
+        "line": 566,
+        "col": 11,
+        "op": "negate",
+        "old": "doc_ids is not None",
+        "new": "not (doc_ids is not None)",
+        "id": "t28",
+        "sha": "0f2802340ac6f2d3ffe63bd1248089f5f7a8fb48d180fc7f0410efce852638a7"
+      },
+      {
+        "symbol": "Table.remove",
+        "line": 578,
+        "col": 20,
+        "op": "omit-call",
+        "old": "table.pop(doc_id)",
+        "new": "pass",
+        "id": "t29",
+        "sha": "56bdbdbca68ce7f713b38422d8812990f3c11d3960a370be81a673b44a59e326"
+      },
+      {
+        "symbol": "Table.remove",
+        "line": 581,
+        "col": 12,
+        "op": "omit-call",
+        "old": "self._update_table(updater)",
+        "new": "pass",
+        "id": "t30",
+        "sha": "346c824212e3b81ca81ad77f0fe31fb790e0ced098755add29cb67c9574e4329"
+      },
+      {
+        "symbol": "Table.remove",
+        "line": 583,
+        "col": 12,
+        "op": "return-none",
+        "old": "return removed_ids",
+        "new": "return None",
+        "id": "t31",
+        "sha": "0fb3858a62123cb3ac0a198be668261fe859f9de4305a716b87910d246a1614a"
+      },
+      {
+        "symbol": "Table.remove",
+        "line": 585,
+        "col": 11,
+        "op": "negate",
+        "old": "cond is not None",
+        "new": "not (cond is not None)",
+        "id": "t32",
+        "sha": "a4b49afb04e2eb1504fdcbd35e3775c289bda93855589b692ae8af70dd7f602d"
+      },
+      {
+        "symbol": "Table.remove",
+        "line": 603,
+        "col": 23,
+        "op": "negate",
+        "old": "_cond(table[doc_id])",
+        "new": "not (_cond(table[doc_id]))",
+        "id": "t33",
+        "sha": "ae06166160cc034b4008722f357324ed2531d54f80be0b201c070b339cc3dac5"
+      },
+      {
+        "symbol": "Table.remove",
+        "line": 605,
+        "col": 24,
+        "op": "omit-call",
+        "old": "removed_ids.append(doc_id)",
+        "new": "pass",
+        "id": "t34",
+        "sha": "c32c567b0fc3ed91e28209b704efbad833aa968ed58e6aa9ebb224103cb19c44"
+      },
+      {
+        "symbol": "Table.remove",
+        "line": 608,
+        "col": 24,
+        "op": "omit-call",
+        "old": "table.pop(doc_id)",
+        "new": "pass",
+        "id": "t35",
+        "sha": "2274258c08c9f655b70d0445b8c11f16eb3eaee39a643084f27484b96d7b6b32"
+      },
+      {
+        "symbol": "Table.remove",
+        "line": 611,
+        "col": 12,
+        "op": "omit-call",
+        "old": "self._update_table(updater)",
+        "new": "pass",
+        "id": "t36",
+        "sha": "6a74dd204564f8cd805a90e0237d0d66391f1b54b47796839416906ec77ca5cd"
+      },
+      {
+        "symbol": "Table.remove",
+        "line": 613,
+        "col": 12,
+        "op": "return-none",
+        "old": "return removed_ids",
+        "new": "return None",
+        "id": "t37",
+        "sha": "e4facbec7810db64fb90f11fe56df7d15bfbb07860883ff57c188d43c2552ca9"
+      },
+      {
+        "symbol": "Table.truncate",
+        "line": 623,
+        "col": 8,
+        "op": "omit-call",
+        "old": "self._update_table(lambda table: table.clear())",
+        "new": "pass",
+        "id": "t38",
+        "sha": "2d299530eb2d6a760c911b827b34e0b62ed75c92902722e0d16995f4bc063297"
+      },
+      {
+        "symbol": "Table.truncate",
+        "line": 626,
+        "col": 8,
+        "op": "omit-write",
+        "old": "self._next_id = None",
+        "new": "pass",
+        "id": "t39",
+        "sha": "d4af5d7ea65cc8ba5798da7e00902d463f2855313a001affd1de93cbeae676c7"
+      },
+      {
+        "symbol": "Table.clear_cache",
+        "line": 642,
+        "col": 8,
+        "op": "omit-call",
+        "old": "self._query_cache.clear()",
+        "new": "pass",
+        "id": "t40",
+        "sha": "c08b18520ff17fe0a437ada1d5b92c6556ca27cecf4d3d9a95ac0770f5c1b1ff"
+      },
+      {
+        "symbol": "Table._update_table",
+        "line": 739,
+        "col": 11,
+        "op": "negate",
+        "old": "tables is None",
+        "new": "not (tables is None)",
+        "id": "t41",
+        "sha": "0f7977ec57ccfe4967eb830e0079c76a9a45697bc30662db57dfeb7da73771ea"
+      },
+      {
+        "symbol": "Table._update_table",
+        "line": 759,
+        "col": 8,
+        "op": "omit-call",
+        "old": "updater(table)",
+        "new": "pass",
+        "id": "t42",
+        "sha": "c760bf2f59979a7309292d75d436bcada25708a8d61866f281b25cd5cd0dcc92"
+      },
+      {
+        "symbol": "Table._update_table",
+        "line": 770,
+        "col": 8,
+        "op": "omit-call",
+        "old": "self._storage.write(tables)",
+        "new": "pass",
+        "id": "t43",
+        "sha": "d18f59a2d30ffde6cc3107f94c8d9304ec9b8a1e65bd4830318212db9686f11c"
+      },
+      {
+        "symbol": "Table._update_table",
+        "line": 773,
+        "col": 8,
+        "op": "omit-call",
+        "old": "self.clear_cache()",
+        "new": "pass",
+        "id": "t44",
+        "sha": "35254614ada8e0cbeb0fd7b6ffe7d65f009e7f956752ddcc527b8370e941fd01"
+      }
+    ]
+  },
+  "cachetools": {
+    "source": "6d9542d16181ce482197b78d1aa33db8b190ad5e7a16d056a17d23944629e643",
+    "edits": [
+      {
+        "symbol": "Cache.__setitem__",
+        "line": 73,
+        "col": 11,
+        "op": "inclusive",
+        "old": "size > maxsize",
+        "new": "size >= maxsize",
+        "id": "c01",
+        "sha": "8df5794fb3455f2c51403e854fc528eed43a9bf0b4e527d14158d002362d7969"
+      },
+      {
+        "symbol": "Cache.__setitem__",
+        "line": 73,
+        "col": 11,
+        "op": "negate",
+        "old": "size > maxsize",
+        "new": "not (size > maxsize)",
+        "id": "c02",
+        "sha": "7013cfe96554e9a6607426edebcfe1bc500012ba363230d155956ee014e815e4"
+      },
+      {
+        "symbol": "Cache.__setitem__",
+        "line": 75,
+        "col": 11,
+        "op": "negate",
+        "old": "key not in self.__data or self.__size[key] < size",
+        "new": "not (key not in self.__data or self.__size[key] < size)",
+        "id": "c03",
+        "sha": "5352b169cd00ebc524700d7d7bb0eb7f5205c39ade50f1742c8ad532f0b91213"
+      },
+      {
+        "symbol": "Cache.__setitem__",
+        "line": 75,
+        "col": 37,
+        "op": "inclusive",
+        "old": "self.__size[key] < size",
+        "new": "self.__size[key] <= size",
+        "id": "c04",
+        "sha": "6388ac2e1ba957a6f15955882b6933dca7952552d38412cf2bde8b30cb24fa47"
+      },
+      {
+        "symbol": "Cache.__setitem__",
+        "line": 76,
+        "col": 18,
+        "op": "inclusive",
+        "old": "self.__currsize + size > maxsize",
+        "new": "self.__currsize + size >= maxsize",
+        "id": "c05",
+        "sha": "e0a54d2b745c07c1dac055731d007e76eee1a6ce99b4d1d78252e99983709f69"
+      },
+      {
+        "symbol": "Cache.__setitem__",
+        "line": 78,
+        "col": 11,
+        "op": "negate",
+        "old": "key in self.__data",
+        "new": "not (key in self.__data)",
+        "id": "c06",
+        "sha": "27bfae2f21c4f95e59ab6d7d00321b2038283af4bdbac9d9e3562d9c192c301a"
+      },
+      {
+        "symbol": "Cache.__setitem__",
+        "line": 82,
+        "col": 8,
+        "op": "omit-write",
+        "old": "self.__data[key] = value",
+        "new": "pass",
+        "id": "c07",
+        "sha": "62285ee5c51551fb3633ee46db2e29ab006f6c0094bc690b31baef489fd9be50"
+      },
+      {
+        "symbol": "Cache.__setitem__",
+        "line": 83,
+        "col": 8,
+        "op": "omit-write",
+        "old": "self.__size[key] = size",
+        "new": "pass",
+        "id": "c08",
+        "sha": "5d8ff24bda921afcb018dc0400a4566b35496073dbac2834001774752da20e4a"
+      },
+      {
+        "symbol": "Cache.__setitem__",
+        "line": 84,
+        "col": 8,
+        "op": "omit-write",
+        "old": "self.__currsize += diffsize",
+        "new": "pass",
+        "id": "c09",
+        "sha": "a0ebb12e9b006646a2b0c14791cd86fc16431aba061292d73554e0fdbc3b6755"
+      },
+      {
+        "symbol": "Cache.__delitem__",
+        "line": 88,
+        "col": 8,
+        "op": "omit-write",
+        "old": "del self.__data[key]",
+        "new": "pass",
+        "id": "c10",
+        "sha": "7c672c9aafbe8377e0030c61522408ae7def6c2706ea2a17dcb9753ef9f864b9"
+      },
+      {
+        "symbol": "Cache.__delitem__",
+        "line": 89,
+        "col": 8,
+        "op": "omit-write",
+        "old": "self.__currsize -= size",
+        "new": "pass",
+        "id": "c11",
+        "sha": "3ba64e8ef996e6435790be9dd5db82f70f2e507644450896bad0d641d86f1729"
+      },
+      {
+        "symbol": "Cache.get",
+        "line": 104,
+        "col": 11,
+        "op": "negate",
+        "old": "key in self",
+        "new": "not (key in self)",
+        "id": "c12",
+        "sha": "cfcdd9d0f65d2101934d58c75326dcc4ae7a3d665f09575c1c297b866e61ed31"
+      },
+      {
+        "symbol": "Cache.get",
+        "line": 105,
+        "col": 12,
+        "op": "return-none",
+        "old": "return self[key]",
+        "new": "return None",
+        "id": "c13",
+        "sha": "0a0d67f24dbbdac6d436cfc04b0a6886d493bb911ec60a583463007ccc35e0f3"
+      },
+      {
+        "symbol": "Cache.get",
+        "line": 107,
+        "col": 12,
+        "op": "return-none",
+        "old": "return default",
+        "new": "return None",
+        "id": "c14",
+        "sha": "4b523728e612571a5df20ed7e08ff076fbac003acbc4793d8670f706c459374e"
+      },
+      {
+        "symbol": "Cache.pop",
+        "line": 110,
+        "col": 11,
+        "op": "negate",
+        "old": "key in self",
+        "new": "not (key in self)",
+        "id": "c15",
+        "sha": "02eebbb386cfce5acfee5bbffe3be7912af994cf7ee7da32d10cca3019806bce"
+      },
+      {
+        "symbol": "Cache.pop",
+        "line": 112,
+        "col": 12,
+        "op": "omit-write",
+        "old": "del self[key]",
+        "new": "pass",
+        "id": "c16",
+        "sha": "07166ecebaac1cd00c05a96d12f3fe1cadc06452a1070d54f835c15da3783414"
+      },
+      {
+        "symbol": "Cache.pop",
+        "line": 113,
+        "col": 13,
+        "op": "negate",
+        "old": "default is self.__marker",
+        "new": "not (default is self.__marker)",
+        "id": "c17",
+        "sha": "c7efaedad78361f79d0464d14aeec0a57ed1a3ddfa74577aa03172d9c1a1964c"
+      },
+      {
+        "symbol": "Cache.pop",
+        "line": 117,
+        "col": 8,
+        "op": "return-none",
+        "old": "return value",
+        "new": "return None",
+        "id": "c18",
+        "sha": "2426f674879b00cc877a2428765470668c402c65c1fc5c4d7040dae9a83d4bf5"
+      },
+      {
+        "symbol": "Cache.setdefault",
+        "line": 120,
+        "col": 11,
+        "op": "negate",
+        "old": "key in self",
+        "new": "not (key in self)",
+        "id": "c19",
+        "sha": "f0a92e8d40a1fc8b81cbaadb6b5961b01539f57c8949b0d1e9c0910c325015b8"
+      },
+      {
+        "symbol": "Cache.setdefault",
+        "line": 123,
+        "col": 12,
+        "op": "omit-write",
+        "old": "self[key] = value = default",
+        "new": "pass",
+        "id": "c20",
+        "sha": "c0b2aca78eb8a09b8e95bfa286e76df40432da486085ed48ebd131db0a0fd6c1"
+      },
+      {
+        "symbol": "Cache.setdefault",
+        "line": 124,
+        "col": 8,
+        "op": "return-none",
+        "old": "return value",
+        "new": "return None",
+        "id": "c21",
+        "sha": "590ec8bf8befaf3d5eb91fbcc433ca5cd91a24f5126b6cd4dc79c1dae67c1ebe"
+      },
+      {
+        "symbol": "LRUCache.__getitem__",
+        "line": 256,
+        "col": 11,
+        "op": "negate",
+        "old": "key in self",
+        "new": "not (key in self)",
+        "id": "c22",
+        "sha": "8cee83b017fa7ec90dab96e6c8367e185773ae8f94d2693418da61f8fea51b67"
+      },
+      {
+        "symbol": "LRUCache.__getitem__",
+        "line": 257,
+        "col": 12,
+        "op": "omit-call",
+        "old": "self.__touch(key)",
+        "new": "pass",
+        "id": "c23",
+        "sha": "1f93abf43ccf77f680a508520f815579438d7e39c26c235e7c588d7880522499"
+      },
+      {
+        "symbol": "LRUCache.__getitem__",
+        "line": 258,
+        "col": 8,
+        "op": "return-none",
+        "old": "return value",
+        "new": "return None",
+        "id": "c24",
+        "sha": "c91a50ea0b80d3ae5e35c39f1f7c3fa4babfd8fef593893ecc260622a6331bd0"
+      },
+      {
+        "symbol": "LRUCache.__setitem__",
+        "line": 261,
+        "col": 8,
+        "op": "omit-call",
+        "old": "cache_setitem(self, key, value)",
+        "new": "pass",
+        "id": "c25",
+        "sha": "049b86a3cb3b711fc2eb524774f36513a9f0d496d903e7cf481994768ea3b002"
+      },
+      {
+        "symbol": "LRUCache.__setitem__",
+        "line": 262,
+        "col": 8,
+        "op": "omit-call",
+        "old": "self.__touch(key)",
+        "new": "pass",
+        "id": "c26",
+        "sha": "26e2f954a3d47f2839dccf53e19cb53c24cc8a5f084124cb4ab07229efd379c1"
+      },
+      {
+        "symbol": "LRUCache.__delitem__",
+        "line": 265,
+        "col": 8,
+        "op": "omit-call",
+        "old": "cache_delitem(self, key)",
+        "new": "pass",
+        "id": "c27",
+        "sha": "8b2ae3bd0b1b7835043063125e386ca52d82dcf06f8f7cd4d9e9dece12dd0c71"
+      },
+      {
+        "symbol": "LRUCache.__delitem__",
+        "line": 266,
+        "col": 8,
+        "op": "omit-write",
+        "old": "del self.__order[key]",
+        "new": "pass",
+        "id": "c28",
+        "sha": "bf41a6d8e98dd600ca7906cc69bafd7fc7e58e3cf1563a6ea20e97531d37bebf"
+      },
+      {
+        "symbol": "LRUCache.popitem",
+        "line": 275,
+        "col": 12,
+        "op": "return-none",
+        "old": "return (key, self.pop(key))",
+        "new": "return None",
+        "id": "c29",
+        "sha": "1f1cf304050814520b6d452d3a37aba5cc3df20f034527a2aa23abd7a8badbde"
+      },
+      {
+        "symbol": "LRUCache.__touch",
+        "line": 280,
+        "col": 12,
+        "op": "omit-call",
+        "old": "self.__order.move_to_end(key)",
+        "new": "pass",
+        "id": "c30",
+        "sha": "03873b525b057b2487fd7e1979f3a0c6b94414e7096b59aff2e5b5fc6ab23fdd"
+      },
+      {
+        "symbol": "LRUCache.__touch",
+        "line": 282,
+        "col": 12,
+        "op": "omit-write",
+        "old": "self.__order[key] = None",
+        "new": "pass",
+        "id": "c31",
+        "sha": "21ae2c29562c2016c92dea012bf7c73f07a6c73c99fdb89160a12e5594dca464"
+      }
+    ]
+  }
+}

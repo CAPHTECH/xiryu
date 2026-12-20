@@ -1,0 +1,32 @@
+--- a/xiryu-forge/conformance.py
++++ b/xiryu-forge/conformance.py
+@@ -1103 +1103 @@
+-                            generated = search.steps(ep, depth, case, results[-1])
++                            generated = search.steps(ep, depth, case, results[-1], first=e_idx == 0 and episodes > 1)
+--- a/xiryu-forge/pbt_search.py
++++ b/xiryu-forge/pbt_search.py
+@@ -37 +37 @@
+-    def choose(self, ep, rng):
++    def choose(self, ep, rng, first):
+@@ -52 +52,8 @@
+-        if self.focus is not None and self.focus not in counts:
++        if first and enabled:
++            # Reserve one episode for depth. Do not spend its prefix on
++            # disabled requests before trying the enabled paths.
++            if self.focus in enabled and self.focus not in counts:
++                action = self.focus
++            else:
++                action = self.least_tried(enabled, counts, rng)
++        elif self.focus is not None and self.focus not in counts:
+@@ -93 +100 @@
+-    def steps(self, ep, depth, case, result):
++    def steps(self, ep, depth, case, result, *, first):
+@@ -96 +103 @@
+-                action = self.guidance.choose(ep, self.rng)
++                action = self.guidance.choose(ep, self.rng, first)
+--- a/xiryu-forge/stateful_pbt.py
++++ b/xiryu-forge/stateful_pbt.py
+@@ -116,3 +115,0 @@
+-        if attempts == 0:
+-            result["status"] = "not_attempted"
+-            return result

@@ -1,0 +1,8 @@
+schema = "xiryu-obs/v1"
+hidden = ["bad_ids"]
+[map]
+a = "$.a"
+b = "$.b"
+ma = "$.ma"
+mb = "$.mb"
+inconsistent = "$.inconsistent"

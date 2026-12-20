@@ -109,6 +109,7 @@ CONFORMANCE_EXAMPLE = {
     "conformance/booking_impl.py",
     # Shared DSFL targets exercised by tests/test_distinguish.py.
     "conformance/payment/plan.json",
+    "conformance/payment/first_retry.txt",  # exercised by tests/test_dsfl_diagnose.py
     "conformance/webhook/adapter.py",
     "conformance/webhook/fixture.py",
     "conformance/webhook/binding.json",

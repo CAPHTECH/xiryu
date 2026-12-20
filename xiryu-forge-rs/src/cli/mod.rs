@@ -2711,13 +2711,13 @@ fn cmd_domain_new(args: &[String]) -> ExitCode {
 }
 
 fn print_top_help() {
-    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard}} ...");
+    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard,test}} ...");
     println!();
     println!("xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)");
 }
 
 fn print_top_help_err() {
-    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard}} ...");
+    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard,test}} ...");
 }
 
 pub fn run_xiryu_cli() -> ExitCode {
@@ -2783,7 +2783,7 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
             trace_cmd::cmd_trace_check(&raw_args[3..])
         }
         "guard" => guard::run(raw_args),
-        "trace" | "conformance" | "distinguish" => {
+        "trace" | "conformance" | "distinguish" | "test" => {
             delegate_to_python(raw_args, &format!("`xiryu {first}`"))
         }
         "domain" => {

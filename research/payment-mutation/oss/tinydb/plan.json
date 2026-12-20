@@ -1,0 +1,1202 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "protocol",
+  "cases": [
+    {
+      "id": "refresh",
+      "purpose": "witness",
+      "requirement": "refresh",
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "drop_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_a/0",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_a/1",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_a/2",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "put_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_a/3",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "put_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_a/4",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "put_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_a/5",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "put_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_a/6",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "put_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_a/7",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "put_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_a/8",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_b/0",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_b/1",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_b/2",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "put_b"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_b/3",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "put_b"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_b/4",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "put_b"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_b/5",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "put_b"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_b/6",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "put_b"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_b/7",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "put_b"
+        }
+      ]
+    },
+    {
+      "id": "boundary/put_b/8",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_a/0",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "mark_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_a/1",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "mark_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_a/2",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_a/3",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_a/4",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "mark_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_a/5",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "mark_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_a/6",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "mark_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_a/7",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "mark_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_a/8",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "mark_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_all/0",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "mark_all"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_all/1",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "mark_all"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_all/2",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_all/3",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_all/4",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "mark_all"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_all/5",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "mark_all"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_all/6",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "mark_all"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_all/7",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "mark_all"
+        }
+      ]
+    },
+    {
+      "id": "boundary/mark_all/8",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "mark_all"
+        }
+      ]
+    },
+    {
+      "id": "boundary/drop_a/0",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "drop_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/drop_a/1",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "drop_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/drop_a/2",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "drop_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/drop_a/3",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "drop_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/drop_a/4",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "drop_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/drop_a/5",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "drop_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/drop_a/6",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "drop_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/drop_a/7",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "drop_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/drop_a/8",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "drop_a"
+        }
+      ]
+    },
+    {
+      "id": "boundary/truncate/0",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "truncate"
+        }
+      ]
+    },
+    {
+      "id": "boundary/truncate/1",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "truncate"
+        }
+      ]
+    },
+    {
+      "id": "boundary/truncate/2",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "truncate"
+        }
+      ]
+    },
+    {
+      "id": "boundary/truncate/3",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "truncate"
+        }
+      ]
+    },
+    {
+      "id": "boundary/truncate/4",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": false,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "truncate"
+        }
+      ]
+    },
+    {
+      "id": "boundary/truncate/5",
+      "purpose": "boundary",
+      "before": {
+        "a": false,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "truncate"
+        }
+      ]
+    },
+    {
+      "id": "boundary/truncate/6",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": false,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_a"
+        },
+        {
+          "action": "truncate"
+        }
+      ]
+    },
+    {
+      "id": "boundary/truncate/7",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": true,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "truncate"
+        }
+      ]
+    },
+    {
+      "id": "boundary/truncate/8",
+      "purpose": "boundary",
+      "before": {
+        "a": true,
+        "b": true,
+        "marked_a": false,
+        "marked_b": true,
+        "inconsistent": false
+      },
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "mark_all"
+        },
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "truncate"
+        }
+      ]
+    }
+  ],
+  "inputs": {
+    "domain": "590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69",
+    "spec": "58cbe7748f7cbdae3e0961238070853fd98093d78d841988e32e0926d17c0e95",
+    "obs": "69dcdf779ac4ec3c4e7f974561c56813100e3bef524a9a777ff9f6810ea1f20e",
+    "model": "76a845a2e01107acb040d2dfc15dfb54fa6920fc4c0f777258d6ea6539f40d23"
+  },
+  "requirements_sha256": "0ea443a67cb65628b9f70a5fae1247e2d4408e3c43f9bbe66342f6ac8558193c"
+}

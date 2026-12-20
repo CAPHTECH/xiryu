@@ -1,0 +1,96 @@
+{
+  "schema": "xiryu-source-review/v1",
+  "language": "python",
+  "source": "table.py",
+  "driver": "table.py",
+  "operations": [
+    {
+      "symbol": "Table.update",
+      "line": 370,
+      "action": "mark_all",
+      "signals": [
+        {
+          "kind": "return",
+          "lines": [
+            411,
+            440,
+            459
+          ],
+          "target": "updated_ids",
+          "candidates": [
+            {
+              "field": "update_result",
+              "snapshot_key": null,
+              "review": "instrument_driver",
+              "boolean_example": "flags update_result",
+              "mapping_example": {
+                "update_result": "$.update_result"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "symbol": "Table.remove",
+      "line": 554,
+      "action": "drop_by_id",
+      "signals": [
+        {
+          "kind": "return",
+          "lines": [
+            583,
+            613
+          ],
+          "target": "removed_ids",
+          "candidates": [
+            {
+              "field": "remove_result",
+              "snapshot_key": null,
+              "review": "instrument_driver",
+              "boolean_example": "flags remove_result",
+              "mapping_example": {
+                "remove_result": "$.remove_result"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "symbol": "Table.update_multiple",
+      "line": 461,
+      "action": "update_multiple",
+      "signals": [
+        {
+          "kind": "return",
+          "lines": [
+            511
+          ],
+          "target": "updated_ids",
+          "candidates": [
+            {
+              "field": "update_multiple_result",
+              "snapshot_key": null,
+              "review": "instrument_driver",
+              "boolean_example": "flags update_multiple_result",
+              "mapping_example": {
+                "update_multiple_result": "$.update_multiple_result"
+              }
+            }
+          ]
+        }
+      ],
+      "missing_action": {
+        "name": "update_multiple",
+        "review": [
+          "driver dispatch",
+          "guard",
+          "effect"
+        ],
+        "capability_example": "capability review_update_multiple: update_multiple"
+      }
+    }
+  ],
+  "scope": "Static hints only. Check API intent, driver, types and effects independently."
+}

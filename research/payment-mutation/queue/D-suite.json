@@ -1,0 +1,8 @@
+{
+  "domain": "protocol",
+  "spec": "queue.dsl",
+  "obs": "D.toml",
+  "plan": "D.json",
+  "whole_plan": true,
+  "check_properties": true
+}

@@ -1,0 +1,106 @@
+{
+  "ts": {
+    "repeated_arms": 72,
+    "n": 15,
+    "arms": {
+      "U": {
+        "kills": 12,
+        "union_with_U": 12,
+        "extra": [],
+        "median_s": 0.365
+      },
+      "R": {
+        "kills": 14,
+        "union_with_U": 15,
+        "extra": [
+          "clear_skip_single",
+          "peek_skip_single",
+          "singleton_empty"
+        ],
+        "median_s": 0.314
+      },
+      "S": {
+        "kills": 12,
+        "union_with_U": 15,
+        "extra": [
+          "clear_skip_single",
+          "peek_skip_single",
+          "singleton_empty"
+        ],
+        "median_s": 0.465
+      },
+      "D": {
+        "kills": 14,
+        "union_with_U": 15,
+        "extra": [
+          "clear_skip_single",
+          "peek_skip_single",
+          "singleton_empty"
+        ],
+        "median_s": 0.465
+      }
+    },
+    "U_only": [
+      "cap_two"
+    ],
+    "D_vs_R": [],
+    "D_only_vs_S": [
+      "pop_last_lost_return",
+      "pop_lost_return"
+    ],
+    "survived": []
+  },
+  "rs": {
+    "repeated_arms": 20,
+    "n": 15,
+    "arms": {
+      "U": {
+        "kills": 10,
+        "union_with_U": 10,
+        "extra": [],
+        "median_s": 0.032
+      },
+      "R": {
+        "kills": 14,
+        "union_with_U": 14,
+        "extra": [
+          "clear_only_first",
+          "pop_last_lost_return",
+          "pop_skip_single",
+          "singleton_empty"
+        ],
+        "median_s": 0.032
+      },
+      "S": {
+        "kills": 12,
+        "union_with_U": 13,
+        "extra": [
+          "clear_only_first",
+          "pop_skip_single",
+          "singleton_empty"
+        ],
+        "median_s": 0.214
+      },
+      "D": {
+        "kills": 14,
+        "union_with_U": 14,
+        "extra": [
+          "clear_only_first",
+          "pop_last_lost_return",
+          "pop_skip_single",
+          "singleton_empty"
+        ],
+        "median_s": 0.214
+      }
+    },
+    "U_only": [],
+    "D_vs_R": [],
+    "D_only_vs_S": [
+      "pop_last_lost_return",
+      "pop_lost_return"
+    ],
+    "survived": [
+      "cap_two"
+    ]
+  }
+}

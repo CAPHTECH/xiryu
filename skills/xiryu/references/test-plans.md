@@ -5,6 +5,13 @@ Use a fixed plan to reach a specific boundary repeatedly across languages. Use r
 Python 3.11+, CaDiCaL, kernel and Forge. The delegated driver needs this checkout.
 Use an isolated disposable target. Each case resets the fixture and can perform writes.
 
+From the checkout, replace `python3 -B scripts/dsfl_plan.py` with `xiryu test plan` for
+`generate`, `extract` or `minimize`. The same arguments work with `xiryu test source`,
+`xiryu test diagnose` and `xiryu test rank` in place of the corresponding scripts.
+When replaying from another directory, pass an absolute custom domain TOML path.
+A violation before the target action was attempted still fails conformance (exit 1)
+but earns no mutation credit (`not_attempted`).
+
 ## Compare targets
 
 ```sh
@@ -56,15 +63,128 @@ model requirements. Always inspect that verdict before testing the implementatio
 
 Extract and minimize operate on single-episode violations. They preserve the property
 setting and input digests. Minimize verifies the original twice and tries deleting
-one prefix action at a time. It accepts only repeated matches of reason, last action,
-observed state and sampled pre-state. It can miss shorter cases, especially with
+one prefix action at a time. For 16 or more actions it first tries deleting contiguous blocks with up to half the remaining budget. It accepts only repeated matches of reason, last action,
+observed state and sampled belief. Forbidden states also match the conditions and shared state. It can miss shorter cases, especially with
 nondeterminism. The original report is retained. Budget counts new executions.
 The repaired target above should pass the extracted and reduced plans (exit 0).
+
+## Stateful property testing
+
+Use a disposable driver with deterministic reset. Run from a built checkout with CaDiCaL.
+The example deliberately limits retries to one on the second run.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+s=examples/api/payment_v2_design.dsl
+o=examples/api/payment_diff_obs.toml
+d="python3 -B examples/conformance/payment/payment.py"
+w=$(mktemp -d)
+"$x" conformance --domain workflow "$s" "$o" --cmd "$d" --pbt "$w/good" \
+  --episodes 100 --depth 12 --seed 7 --require-action-coverage
+"$x" conformance --domain workflow "$s" "$o" --cmd "$d 1" --pbt "$w/bad" \
+  --episodes 100 --depth 12 --seed 42 --shrink-budget 30
+# Expect CONFORMANCE_VIOLATED (1) above. Replay on the repaired target.
+"$x" conformance --domain workflow "$s" "$o" --cmd "$d" --plan "$w/bad/regression.json"
+```
+
+Expect CONFORMS (0), ENABLED_REJECTED (1), then CONFORMS (0). The reduced case
+submits a payment, dispatches checks and retries twice. For SDKs set
+`XIRYU_SUITE="$w/bad/regression-suite.json"` in the test runner environment.
+
+- Use a new directory under an existing parent. Keep `--json-out` outside it.
+  Only serial declarative domains with reset checks are supported. Omit
+  `--plan`, `--export-contracts`, `--no-check-init` and nonzero parallel rates.
+  Selection uses the current possible model states and action coverage, including
+  negative requests. Inputs are public actions from the compiled model. There is
+  no arbitrary payload generation. A seed repeats choices given the same model,
+  runtime and responses. Use the recorded plan for exact requests.
+- Each episode checks initialization, guards, effects, rejection state and
+  mandatory acceptance of certainly enabled requests. All `forbid` conditions
+  are checked at reset and after each successful conformance check. If every
+  possible state violates a prohibition, the verdict is FORBID_REACHED (1).
+  Mixed evidence yields PROPERTY_UNCERTAIN (INCOMPLETE, 3). Exploration stops
+  on the first violation or incomplete case. Check `pbt.properties` for the
+  number of prohibitions. Zero leaves only the conformance checks.
+- `report.json` records the original run, seed, `plan.results`, `coverage.plan`
+  and `pbt.shrink`. `plan.json` records attempted requests. `suite.json` keeps
+  the optional action coverage gate (3 if insufficient). Repeat that flag when
+  replaying the full plan directly. SDK suites use absolute spec and observation
+  paths. Adjust them when moving fixtures. Use the same checkout version.
+  The SDK bridge uses its own 30-second whole-suite timeout. For longer runs,
+  set the suite's `timeout` in integer seconds (1–3600).
+- A single-episode violation saves `failure.json` (with a reference, only after detection is confirmed). The default budget is 30 extra
+  target launches for reduction. Use 0 to disable or at least 2 to confirm. Two matching fresh runs
+  of the original and of each accepted deletion are required. The comparison
+  includes the triggering step at the end of the candidate, failure reason,
+  action, observation, sampled belief and, for FORBID_REACHED, the forbidden
+  conditions and shared state. Block deletions (16+ actions) and the final single-action pass retain the last trigger
+  and may stop at the budget. This does not guarantee a shortest sequence.
+- Each trial launches a fresh process with its own checking budget. The CLI
+  can reuse a validated translation within one reduction when the model is
+  self-contained. Includes and inherited domains trigger fresh validation.
+  Editing the root spec or projection between trials stops reduction with
+  exit 2 and `replay_error`. Keep inputs stable through the last trial.
+- Only reproduced cases produce `regression.json` and `regression-suite.json`.
+  These check the isolated case without a whole-run coverage requirement.
+  An unconfirmed violation still returns 1. A driver error during reduction
+  returns 2 and leaves the initial report marked `replay_error`. An invalid
+  observation mapping returns 5. Coverage counts confirmed transitions without
+  a known denominator. Passing covers sampled behavior only. Check temporal
+  properties and independent requirements separately.
+
+### Guided exploration and surviving mutants
+
+Use `--pbt-strategy coverage` to explore more state/action combinations.
+Use `mutation` when a surviving implementation variant and the public action
+affected by its edit are available. The following example supplies a variant
+via the payment fixture's retry limit. The CLI never edits application code.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+s=examples/api/payment_v2_design.dsl
+o=examples/api/payment_diff_obs.toml
+d="python3 -B examples/conformance/payment/payment.py"
+w=$(mktemp -d)
+"$x" conformance --domain workflow "$s" "$o" --cmd "$d" --pbt "$w/coverage" \
+  --pbt-strategy coverage --episodes 12 --depth 12 --seed 7
+"$x" conformance --domain workflow "$s" "$o" --cmd "$d 1" --pbt "$w/mutant" \
+  --pbt-strategy mutation --mutation-action retry_gateway_timeout \
+  --reference-cmd "$d" --episodes 12 --depth 12 --seed 7
+"$x" conformance --domain workflow "$s" "$o" --cmd "$d" --plan "$w/mutant/regression.json"
+```
+
+Expect CONFORMS (0), CONFORMANCE_VIOLATED (1, mutation detected), then
+CONFORMS (0). The six-request failure reduces to four requests.
+
+- The default `random` retains the seeded policy. `coverage` counts requests
+  per unambiguous model state and action. It favors new enabled actions,
+  less-tried requests and negative probes including requests just disabled by
+  the preceding step. `mutation` additionally tries the affected action once
+  from each new state, even when disabled. Ambiguous beliefs use the random
+  policy. See `coverage.guidance` for source states, attempted pairs and guided
+  requests. Confirmed applied transitions remain in `coverage.plan`. These
+  counts do not establish exhaustive coverage or application line coverage.
+- `--cmd` is the variant and `--reference-cmd` is the clean implementation.
+  Both must support the same stdio protocol and be isolated. The latter flag
+  can also assess random or coverage runs. Mutation mode requires both commands
+  and one drivable `--mutation-action`. The user supplies this mapping.
+- Inspect `pbt.mutation.status` in report.json. Count only `detected`. The
+  original passes the sampled plan (reference.json) and a fresh variant repeats
+  the same violation at the same episode and step (confirmation.json).
+  `survived` describes this sample only. `not_attempted`, `inconclusive` and
+  `unconfirmed` give no detection credit. A target-reported IMPLEMENTATION_ERROR
+  gives no credit. The exit code still describes target conformance. A failing
+  reference or a process error aborts with 2.
+- Full-plan checks run even with `--shrink-budget 0`. That budget covers variant
+  reduction trials only. A reduced plan must also pass the reference before
+  publication. A failure depending on previous resets may reproduce only with
+  plan.json. In that case preserve the whole plan. Keep build and mutation IDs
+  separately. Neither the mutation site nor code execution is attested.
 
 ## Plan contract
 
 `xiryu-test-plan/v1` contains a domain and an ordered nonempty array of cases with unique
-IDs, purpose and nonempty steps. Each step has one public action name. See
+IDs, purpose and nonempty steps (a strict_probe may contain only reset with zero steps). Each step has one public action name. See
 [the hand-written plan](../../../examples/conformance/payment/plan.json).
 Limits are 10,000 cases and 1,000 steps per case. Only declarative domains and serial
 execution are supported. Do not combine with seed, depth, episode count, nonzero parallel
@@ -77,9 +197,10 @@ on the command line. The plan cannot supply a command.
 | witness | Try a model execution. A legal refusal leaves the path incomplete. |
 | must_enable | Reach the exact matching pre-state in `before`, then require the final action. |
 | boundary | Reach `before`, then probe the named action, including disabled cases. |
+| strict_probe | Reject refusal of a certainly enabled request. Allow legal rejections and continue. |
 | probe | Drive all requests under the ordinary conformance policy. |
 
-Generated plans carry requirement names and a requirements file digest. The runner
+Plans generated from requirements carry requirement names and a requirements file digest. The runner
 checks recorded spec, domain definition, compiled model and observation digests before
 launch. Regenerate after editing any input, including independent requirements.
 A hand-written plan without digests evaluates the current inputs. Preserve the target
@@ -178,3 +299,198 @@ These are selected model and implementation checks. Shared parsing and finite ob
 limit independence. For the separate real-runner checks use
 `python3 -B selftest/sdk/matrix.py pytest` with pytest installed, or another runner
 from the checkout's `selftest/README.md`. An unavailable tool is an error.
+
+## Diagnose requirement gaps
+
+### Source review
+
+Before running a driver, look for operations and effects absent from a declarative model.
+
+```sh
+p=research/observation/outbox
+python3 -B scripts/dsfl_source.py --domain protocol --source "$p/service.py" "$p/initial.dsl" "$p/initial.toml"
+```
+
+Expect exit 3 and `xiryu-source-review/v1` JSON. Inspect the source lines, review the
+`queued` declaration and expose `receipt` if the contract requires it. Repeat
+`--operation Class.method=action` to align different names. Omit the alias for new actions.
+Use `--driver FILE` for separate step and snapshot functions. The script parses
+source without importing the target. It checks direct assignments, selected mutator names
+and simple snapshot references. Helpers, aliases, dynamic calls and complex mappings can
+hide effects. Local writes may be irrelevant. A capability example requires an action
+and a reviewed initial path. Review types, initialization, guards, effects and mappings
+before replay. Exit 0 means no hints, 2 means error. Static results give no detection credit.
+See the [walkthrough](../../../docs/requirement-diagnosis.ja.md#python).
+
+Python uses the standard library. TypeScript (including TSX), Rust, Go, Kotlin and
+Swift use an optional Tree-sitter environment. From a built checkout with uv, run:
+
+```sh
+v=$(mktemp -d)
+uv venv --python 3.12 "$v/env"
+uv pip install --python "$v/env/bin/python" -r scripts/source_review/requirements.txt
+p=research/observation/outbox
+"$v/env/bin/python" -B scripts/dsfl_source.py --domain protocol \
+  --source "$p/languages/orders.rs" "$p/initial.dsl" "$p/initial.toml"
+```
+
+Expect exit 3. `Orders.submit` suggests declaring queued and observing receipt.
+`Orders.cancel` lacks a matching action. Switch to orders.ts, orders.go, orders.kt
+or orders.swift to compare. Run `"$v/env/bin/python" -B scripts/source_review/verify.py`
+to check the six examples and errors. This suite also runs the disposable Python
+order driver to compare rankings from each language. It does not execute the
+non-Python examples. The source extension selects the parser.
+Override with `--language python|typescript|tsx|rust|go|kotlin|swift`. Use unique
+function names per owner. Overloads and unsupported syntax can stop analysis (2).
+Mapping looks at simple names in step assignments and snapshot literals. A name
+match cannot establish data flow or coverage. Verify effects on a disposable driver.
+
+### Rank observation candidates
+
+Use a disposable original and one or more independently prepared implementation variants.
+Supply the source options above and the same model, mapping and strict PBT plan used for the original.
+
+```sh
+p=research/observation/outbox
+d="python3 -B $p/service.py"
+w=$(mktemp -d)
+xiryu-forge-rs/target/release/xiryu conformance --domain protocol "$p/model.dsl" "$p/obs.toml" \
+  --cmd "$d" --pbt "$w/sample" --pbt-strategy coverage --episodes 3 --depth 4 --seed 7
+python3 -B scripts/dsfl_rank.py --domain protocol --source "$p/service.py" \
+  --req "$p/required.txt" --cmd "$d" --pbt-plan "$w/sample/plan.json" \
+  --variant saved "$d unsaved" --variant message "$d missing_message" \
+  --variant receipt "$d missing_receipt" --variant both "$d both" \
+  --variant retry "$d lost_on_retry" \
+  --out "$w/rank" "$p/model.dsl" "$p/obs.toml"
+```
+
+Generation conforms (0). Ranking returns 3. Read `$w/rank/report.json` and `source.json`.
+Of five prepared faults, the baseline detects one. Adding queued detects three more,
+including lost_on_retry on the second submit. Receipt detects two, one shared with
+queued. The greedy ranking credits one further detection. For each field,
+count distinct failing histories among newly detected variants. Multiply by
+`--importance FIELD N` and divide by `--cost FIELD N` (positive integers up to
+1000000, both default to 1). Ties prefer more distinct histories overall, then
+field name. The same action, outcomes, visible states and reason up to the
+first confirmed failure count once per field. A matching history does not
+prove equivalent behavior. `priority` lists the scores and rates. The times
+in `elapsed_ms` include reference and confirmation runs and do not affect order.
+
+To evaluate a held-out set, replace `--variant retry "$d lost_on_retry"` above with
+`--holdout retry "$d lost_on_retry" --importance receipt 3 --cost receipt 2`.
+Use a fresh output directory. Receipt ranks first (1.5 vs 1). The held-out
+failure is detected only by queued, and the order remains fixed. Inspect
+`holdout.priority` for rates and unseen histories. Use different names and
+commands across sets and verify build independence separately. Candidates reference line numbers and independent replay
+files in their own directories. Inspect their attempt stage, reason and witness.
+
+Each variant name represents one trial. Use one name per distinct mutation.
+Only hidden variables with matching ignored direct paths and static hints are tried.
+New operations and state definitions need review first. Each candidate is evaluated
+separately on baseline survivors. Any unresolved trial removes that variant from
+the common comparison set. Rates are null for an empty set. The union of separate
+detections does not establish the result of a combined projection. Recheck it.
+Exit 0 requires a complete baseline with no outstanding work. Exit 3 means gains,
+survivors, exclusions or deferred hints. Input or tool errors return 2.
+Original nonconformance stops scoring and preserves its verdict. Source analysis
+does not establish which build the driver ran. See the [worked example](../../../docs/requirement-diagnosis.ja.md#ranking).
+
+### Replay and diagnosis
+
+Add `--pbt-plan DIR/plan.json` or a reduced `regression.json` to the checkout diagnosis script to exercise remaining variants.
+Use strict probes with property checks and matching inputs. The original must pass a fresh replay.
+With `--audit-obs` the same actions can also expose an observation gap. These findings do not increment
+`detected`. For `FULL_PLAN_ONLY`, replay the entire saved plan. An isolated case did not confirm the failure.
+Review any proposed rule independently. See the [payment example](../../../docs/requirement-diagnosis.ja.md#pbt).
+
+Use this checkout tool when requirements already drive a serial implementation and you
+want evidence about missed behaviours. Run from the root after building the CLI and kernel.
+Use disposable fixtures that reset deterministically. The tool runs commands multiple times,
+including requests outside model guards. Do not point it at live payment services.
+
+Start with an intentionally incomplete requirement for one retry. The two comparison
+drivers use the same application with the limit changed to one or three.
+
+```sh
+w=$(mktemp -d)
+p=examples/conformance/payment
+d="python3 -B $p/payment.py"
+diagnose_payment() {
+  python3 -B scripts/dsfl_diagnose.py --domain workflow --cmd "$d" \
+    --variant one "$d 1" --variant three "$d 3" \
+    examples/api/payment_v2_design.dsl examples/api/payment_diff_obs.toml "$@"
+}
+diagnose_payment --req "$p/first_retry.txt" --extend retry_gateway_timeout \
+  --depth 2 --out "$w/first" || test "$?" = 3
+cat "$w/first/review-1.txt"
+```
+
+Expect exit 3, zero detections on the initial plan, ACCEPTANCE_GAP for one and
+MISSING_PATH for three. Review the independent product requirement. In this example
+two retries should be allowed and a third refused. Only after that review, try the
+suggested exact pre-state and generate both allowed and refused boundary probes.
+
+```sh
+diagnose_payment --req "$w/first/review-1.txt" --boundaries retry_gateway_timeout \
+  --out "$w/rechecked"
+```
+
+Expect exit 0 and two DETECTED results. The original passes and the variants fail at
+steps 4 and 5 respectively. The suggested rule applies to one pre-state. Compare the
+broader independently maintained rule in `examples/api/payment_v2_capabilities.txt`.
+Do not assume every detail of the observed state belongs in the requirement.
+
+### Evidence and scope
+
+- Start with `--cmd` alone to run generated cases with property checks. Add any number of
+  named `--variant NAME COMMAND` options for separately built drivers speaking the same
+  protocol. No source mutation or build is performed. Confirm which implementation is
+  loaded separately. The commands are passed to conformance as argv strings.
+- A failing model obligation stops generation before the driver starts and preserves
+  the capability diagnostic and exit. The original must conform under each requested
+  check. A GUARD_FALSE on an applied path can indicate either a restrictive model or
+  an implementation error. The proposed capability records a question for review.
+- Repeat `--extend ACTION` to select the alphabet. Append suffixes of length 1 through
+  `--depth` (default 1) to reset and initial case prefixes. Skip identical action paths.
+  The default extra-case budget is 100. A length or case cutoff is reported. These probes
+  can include rejected requests. `--boundaries ACTION` instead includes existing model
+  boundaries in the initial plan. `--timeout` sets the per-driver-operation limit in seconds.
+- For a second check on the original requirement paths, supply `--audit-obs FILE` with
+  additional mappings for hidden variables. Keep all old mappings and settings. Remove
+  ignored paths only for newly mapped fields. Both drivers must already expose those
+  fields. The first actionable stage wins, so run the observation check separately if
+  exploration found an earlier difference.
+- Alternatively, pass `--suggest-obs` to the same script. Each simple hidden name with
+  an exact ignored `$.name` path gets its own `review-obs-N.toml`. For example, expose
+  a returned receipt and a recorded outbox event as separate booleans in the model
+  and driver. Replay the same requirements and optional PBT cases with one more
+  observation at a time. See the [outbox example](../../../docs/requirement-diagnosis.ja.md#outbox).
+  Use `observation_candidates` to locate the projections tried. A confirmed
+  OBSERVATION_GAP links the first successful `proposal.observation` and `proposal.mapping`
+  in the variant's attempts. Review, combine and rerun as primary input. Exit 3 for
+  review, 2 for no matching names. Use manual audit for ghost tables, nested paths
+  or joint observations. This cannot discover effects the driver never exposes.
+- Read `report.json` (also stdout, schema `xiryu-diagnosis/v1`). The original input files
+  are unchanged. Use a new directory each run. Only rely on candidates linked from a
+  completed report. A driver or protocol error can leave partial artifacts. Reports omit
+  commands and raw snapshots. Plans and proposals may contain model state values.
+- `plan.json` is the initial suite. A variant counts as DETECTED only if that plan
+  reports a case violation confirmed by replay. The standalone candidate must pass on
+  the original and reproduce twice on the variant. Match the first reason, step, final
+  action, observed state and sampled belief. A required path proposal must reproduce an
+  enabled refusal at the specified step. Use the corresponding projection for replay.
+- MISSING_PATH points to an extra probe. ACCEPTANCE_GAP tests a stronger acceptance
+  requirement when a variant refuses a call. An incomplete witness stays incomplete
+  in the initial result. Where possible, a unique scalar pre-state yields a proposed
+  `must_enable` rule. A linked proposal has passed generation and original replay, then
+  failed twice on that obligation on the variant. OBSERVATION_GAP identifies a failure
+  exposed with the additional mappings. None of these count as initial detections.
+- ALLOWED_DIFFERENCE needs a decision about permitted alternatives. SURVIVED means
+  no distinguishing evidence on the tested paths. UNCONFIRMED and UNRESOLVED include
+  unstable replays, implementation-reported errors and failures without a responsible
+  episode. No result proves semantic equivalence, requirement completeness or reachability
+  of a changed source line.
+- After successful generation the original's nonzero verdict takes precedence (1 violation,
+  3 incomplete, 5 invalid trace). A tool or protocol error gives 2. With a conforming
+  original, only an untruncated run with all supplied variants initially detected returns
+  0. Otherwise review the findings at exit 3. No variants means original checks only.

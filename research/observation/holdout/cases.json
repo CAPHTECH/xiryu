@@ -1,0 +1,75 @@
+{
+  "requirements": {
+    "schema": "xiryu-test-plan/v1",
+    "domain": "protocol",
+    "cases": [
+      {
+        "id": "submit_once",
+        "purpose": "witness",
+        "requirement": "submit_once",
+        "steps": [
+          {
+            "action": "submit"
+          }
+        ]
+      }
+    ],
+    "inputs": {
+      "domain": "590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69",
+      "spec": "efbf036cc5d353d20b7deb36b973740f94d134b0272d02f87997251e54e3c06d",
+      "obs": "eeeee07b33467fa6edd3bb3e0224fa2cbe6a538aa0f689e1f94b47eea6ecc06b",
+      "model": "5bbcbaf3707d55ec64cab648199e6b1bfff1c9509c84dd25d0b4cfb4eb25b0be"
+    },
+    "requirements_sha256": "d4c1b8c37fea269b055bc84442b6614ce688b658de1cb3699eb9bae8b8035dd9",
+    "check_properties": true
+  },
+  "pbt": {
+    "schema": "xiryu-test-plan/v1",
+    "domain": "protocol",
+    "inputs": {
+      "domain": "590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69",
+      "spec": "efbf036cc5d353d20b7deb36b973740f94d134b0272d02f87997251e54e3c06d",
+      "obs": "eeeee07b33467fa6edd3bb3e0224fa2cbe6a538aa0f689e1f94b47eea6ecc06b",
+      "model": "5bbcbaf3707d55ec64cab648199e6b1bfff1c9509c84dd25d0b4cfb4eb25b0be"
+    },
+    "cases": [
+      {
+        "id": "pbt/7/0",
+        "purpose": "strict_probe",
+        "steps": [
+          {
+            "action": "submit"
+          },
+          {
+            "action": "submit"
+          }
+        ]
+      },
+      {
+        "id": "pbt/7/1",
+        "purpose": "strict_probe",
+        "steps": [
+          {
+            "action": "submit"
+          },
+          {
+            "action": "submit"
+          }
+        ]
+      },
+      {
+        "id": "pbt/7/2",
+        "purpose": "strict_probe",
+        "steps": [
+          {
+            "action": "submit"
+          },
+          {
+            "action": "submit"
+          }
+        ]
+      }
+    ],
+    "check_properties": true
+  }
+}

@@ -1,0 +1,2 @@
+capability update: put_a -> put_b -> mark_all -> drop_a
+capability delete: put_a -> drop_by_id

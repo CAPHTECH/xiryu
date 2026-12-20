@@ -1,0 +1,8 @@
+schema = "xiryu-obs/v1"
+hidden = ["returned","value_b"]
+[map]
+occupied = "$.occupied"
+pair = "$.pair"
+front_b = "$.front_b"
+back_b = "$.back_b"
+bad = "$.bad"

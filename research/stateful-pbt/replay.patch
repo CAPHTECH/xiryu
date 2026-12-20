@@ -1,0 +1,439 @@
+--- a/xiryu-forge/conformance.py
++++ b/xiryu-forge/conformance.py
+@@ -31,6 +31,7 @@
+ import queue
+ import random
+ import re
++import shutil
+ import subprocess
+ import sys
+ import threading
+@@ -42,7 +43,7 @@
+ import annotation_reader
+ import bmc_compiler as bc
+ import domain_engine
+-from declarative_schema import DeclarativeSchema
++from declarative_schema import DeclarativeSchema, resolve_declarative_schema
+ import domain_tv
+ import runner
+ import rust_bridge
+@@ -835,13 +836,16 @@
+         return witness
+
+
+-def _generated_steps(drv, ep, rng, drivable, depth, case, result):
++def _generated_steps(drv, ep, rng, drivable, depth, case, result, labels, guidance):
+     # Choose after each observation. Store only requests actually attempted.
+     for _ in range(depth):
+-        choice = _choose(rng, drv.m, drivable, ep, drv.stats, [], 0.0)
++        if guidance is not None and len(ep.belief) == 1:
++            choice = guidance.choose(ep, rng)
++        else:
++            choice = _choose(rng, drv.m, drivable, ep, drv.stats, [], 0.0)
+         if choice is None:
+             break
+-        step = {"action": drv.m.pub(choice[1][0])}
++        step = labels[choice[1][0]]
+         case["steps"].append(step)
+         result["planned"] += 1
+         yield step
+@@ -973,6 +977,9 @@
+     require_enabled: bool = False,
+     plan_path: str | None = None,
+     pbt: bool = False,
++    pbt_strategy: str = "random",
++    mutation_action: str | None = None,
++    _replay_cache: dict | None = None,
+     version: str | None = None,
+     check_properties: bool = False,
+     check_init: bool = True,
+@@ -988,6 +995,8 @@
+     if not (timeout > 0 and timeout <= 3600):
+         raise runner.XiryuError("--timeout must be in (0, 3600] seconds")
+     if pbt:
++        if pbt_strategy not in ("random", "coverage", "mutation") or (pbt_strategy == "mutation") != bool(mutation_action):
++            raise runner.XiryuError("invalid PBT strategy or mutation action")
+         if not domain or plan_path is not None or not check_init or parallel_rate not in (None, 0):
+             raise runner.XiryuError("--pbt requires --domain, reset checks, serial execution and no --plan")
+         require_enabled = check_properties = True
+@@ -1008,9 +1017,19 @@
+     tv_info: dict[str, Any] | None = None
+     action_name_mapping: dict[str, str] | None = None
+     if domain is not None:
+-        spec, _decl_spec, naming, roles, tv = load_declarative_conformance_spec(
+-            spec_text, domain, base_dir=base_dir, source_name=source_name, command_label="conformance --domain"
+-        )
++        schema = resolve_declarative_schema(domain, "conformance --domain")
++        # A shrink session can share the validated translation, never the live
++        # model, checking budget, driver process or its observations.
++        compiled = None
++        if _replay_cache is not None:
++            schema_text = runner._read_input(schema.path)
++            key = schema.path, schema_text, spec_text, base_dir, source_name
++            compiled = _replay_cache.get(key)
++        if compiled is None:
++            compiled = load_declarative_conformance_spec(spec_text, schema, base_dir=base_dir, source_name=source_name)
++            if _replay_cache is not None and stateful_pbt.self_contained(schema, schema_text, spec_text):
++                _replay_cache[key] = compiled
++        spec, _decl_spec, naming, roles, tv = compiled
+         tv_info = {
+             "status": tv.status,
+             "obligations": len(tv.obligations),
+@@ -1047,7 +1066,7 @@
+         report["action_name_mapping"] = action_name_mapping
+     cases = None
+     if plan_path is not None or pbt:
+-        identity = test_plan.inputs(domain, spec_text, obs_text, _decl_spec)
++        identity = test_plan.inputs(domain, spec_text, obs_text, _decl_spec, schema=schema)
+         if pbt:
+             plan = dict(schema=test_plan.SCHEMA, domain=domain, inputs=identity, cases=[], check_properties=True)
+             digest = None
+@@ -1092,6 +1111,11 @@
+                 raise runner.XiryuError(
+                     "nothing to drive: every spec action is an env action the implementation did not declare (no verdict)"
+                 )
++            if pbt:
++                labels = {a: {"action": model.pub(a)} for a in drivable}
++                observations = {}
++                guidance = (stateful_pbt.Guidance(model, drivable, mutation_action)
++                            if pbt_strategy != "random" else None)
+             pairs = _pair_analysis(model, drivable) if hs["parallel"] and cases is None else []
+             ep = _Episode()
+             e_idx = t = 0
+@@ -1106,9 +1130,11 @@
+                             case = dict(id=f"pbt/{seed}/{e_idx}", purpose="strict_probe", steps=[])
+                             cases.append(case)
+                             results.append(test_plan.record(case))
+-                            generated = _generated_steps(drv, ep, rng, drivable, depth, case, results[-1])
++                            generated = _generated_steps(drv, ep, rng, drivable, depth, case, results[-1], labels, guidance)
+                         _planned_case(drv, ep, e_idx, cases[e_idx], results[e_idx], undriven,
+                                       check_properties, probe_enabled, generated)
++                        if pbt:
++                            stateful_pbt.share_observations(results[-1]["observations"], observations)
+                         continue
+                     drv.reset(ep, e_idx)
+                     for t in range(1, depth + 1):
+@@ -1203,6 +1229,11 @@
+     })
+     if pbt:
+         report["plan"]["sha256"] = test_plan.digest(stateful_pbt.encode(plan))
++        if guidance is not None:
++            report["settings"]["pbt_strategy"] = pbt_strategy
++            report["coverage"]["guidance"] = guidance.summary()
++            if mutation_action is not None:
++                report["settings"]["mutation_action"] = mutation_action
+     if cases is not None:
+         if violation and violation["reason_code"] == REASON_NEVER_APPLIED:
+             never_names = {model.pub(a) for a in never}
+@@ -1381,6 +1412,8 @@
+             lines.append(f"[conformance] Case {domain_tv.printable(result['id'])}: {result['status']}")
+     if "pbt" in report:
+         pb = report["pbt"]
++        if "mutation" in pb:
++            lines.append(f"[conformance] Mutation: {pb['mutation']['status']}")
+         lines.append(f"[conformance] PBT: {pb['properties']} state properties, {pb['shrink']['status']}, "
+                      f"artifacts in {domain_tv.printable(pb['directory'])}")
+     if report.get("spec_domain") is not None:
+@@ -1455,6 +1488,9 @@
+     require_enabled: bool = False,
+     plan_path: str | None = None,
+     pbt_dir: str | None = None,
++    pbt_strategy: str | None = None,
++    mutation_action: str | None = None,
++    reference_cmd: str | None = None,
+     shrink_budget: int | None = None,
+     version: str | None = None,
+     check_properties: bool = False,
+@@ -1463,6 +1499,15 @@
+     json_out: str | None = None,
+     json_compact: bool = False,
+ ) -> int:
++    if pbt_strategy is not None and pbt_dir is None:
++        raise runner.XiryuError("--pbt-strategy requires --pbt")
++    if pbt_strategy == "mutation":
++        if not mutation_action or not reference_cmd or not reference_cmd.strip():
++            raise runner.XiryuError("mutation requires --mutation-action and --reference-cmd")
++    elif mutation_action is not None:
++        raise runner.XiryuError("--mutation-action requires --pbt-strategy mutation")
++    if reference_cmd is not None and (not pbt_dir or not reference_cmd.strip()):
++        raise runner.XiryuError("--reference-cmd requires --pbt and a nonempty command")
+     if plan_path is not None and any(v is not None for v in (episodes, depth, seed, export_contracts_to)):
+         raise runner.XiryuError("--plan conflicts with --episodes, --depth, --seed and --export-contracts")
+     if pbt_dir is not None:
+@@ -1519,22 +1564,34 @@
+         argv = runner.split_llm_cmd(cmd or "")
+     except ValueError as e:
+         raise runner.XiryuError(f"--cmd cannot be split into a command line ({e}): {cmd!r}") from e
++    try:
++        reference = runner.split_llm_cmd(reference_cmd) if reference_cmd else None
++    except ValueError as e:
++        raise runner.XiryuError(f"--reference-cmd cannot be split into a command line ({e})") from e
+     obs_text = runner._read_input(Path(obs_arg))
+     if pbt_dir is not None:
+         stateful_pbt.prepare(Path(pbt_dir), json_out)
+     common = dict(base_dir=base_dir, source_name=source_name, obs_name=obs_arg, domain=domain,
+-                  timeout=timeout, version=version)
++                  timeout=timeout, version=version, _replay_cache={} if pbt_dir is not None else None)
+     report = drive(
+         spec_text, obs_text, argv, **common,
+         plan_path=plan_path, pbt=pbt_dir is not None, check_properties=check_properties,
++        pbt_strategy=pbt_strategy or "random", mutation_action=mutation_action,
+         episodes=episodes, depth=depth, seed=seed, parallel_rate=parallel_rate,
+         check_init=check_init, require_action_coverage=require_action_coverage, require_enabled=require_enabled,
+     )
+     if pbt_dir is not None:
+-        def replay(path):
+-            return drive(spec_text, obs_text, argv, **common, plan_path=str(path))
++        def replay(path, target=argv):
++            if runner._read_input(spec_path) != spec_text or runner._read_input(Path(obs_arg)) != obs_text:
++                raise runner.XiryuError("PBT inputs changed during reduction, regenerate the plan")
++            return drive(spec_text, obs_text, target, **common, plan_path=str(path))
+
+         stateful_pbt.save(Path(pbt_dir), spec_path, Path(obs_arg), report, replay,
+-                          30 if shrink_budget is None else shrink_budget)
++                          30 if shrink_budget is None else shrink_budget,
++                          reference=(lambda path: replay(path, reference)) if reference else None)
++        if json_compact and json_out in (None, "-"):
++            with (Path(pbt_dir) / "report.json").open(encoding="utf-8") as saved:
++                shutil.copyfileobj(saved, sys.stdout)
++            return int(report["exit_code"])
+     _emit(report, json_out, json_compact, format_text_report(report))
+     return int(report["exit_code"])
+--- a/xiryu-forge/delegate.py
++++ b/xiryu-forge/delegate.py
+@@ -238,10 +238,14 @@
+         self._real.flush()
+
+     def release(self) -> None:
+-        tail = self._partial + "".join(self._held or ())
++        # Keep the verdict until commit, then avoid joining a large JSON report
++        # into a second full-size string just to encode it again for stdout.
++        partial, held = self._partial, self._held
+         self._partial, self._held = "", None
+-        if tail:
+-            self._real.write(tail)
++        if partial:
++            self._real.write(partial)
++        if held:
++            self._real.writelines(held)
+         self._real.flush()
+
+     def discard(self) -> None:
+@@ -752,8 +756,14 @@
+     p_conf.add_argument("--plan", help="Run serial xiryu-test-plan/v1 cases with --domain and --cmd")
+     p_conf.add_argument("--pbt", metavar="DIR",
+                         help="Run serial stateful property tests and save the sampled plan in a new directory")
++    p_conf.add_argument("--pbt-strategy", choices=("random", "coverage", "mutation"),
++                        help="Serial exploration policy for --pbt (default random)")
++    p_conf.add_argument("--mutation-action", metavar="ACTION",
++                        help="Public action affected by the mutant running under --cmd")
++    p_conf.add_argument("--reference-cmd", metavar="CMD",
++                        help="Verify PBT detections against this original implementation (required for mutation)")
+     p_conf.add_argument("--shrink-budget", type=int, metavar="N",
+-                        help="Maximum extra driver launches to reproduce and reduce a PBT failure (default 30, 0 disables)")
++                        help="Maximum extra target launches during PBT reduction (default 30, 0 disables)")
+     p_conf.add_argument("--check-properties", action="store_true",
+                         help="Check forbid conditions at reset and after each planned request")
+     p_conf.add_argument("--episodes", type=int, help="Number of reset-to-depth episodes (default 20)")
+@@ -1342,6 +1352,8 @@
+                 export_contracts_to=args.export_contracts,
+                 plan_path=args.plan, version=VERSION, check_properties=args.check_properties,
+                 pbt_dir=args.pbt, shrink_budget=args.shrink_budget,
++                pbt_strategy=args.pbt_strategy, mutation_action=args.mutation_action,
++                reference_cmd=args.reference_cmd,
+                 domain=args.domain,
+                 episodes=args.episodes,
+                 depth=args.depth,
+--- a/xiryu-forge/stateful_pbt.py
++++ b/xiryu-forge/stateful_pbt.py
+@@ -2,11 +2,33 @@
+ import json
+ from pathlib import Path
+ import tempfile
++import tomllib
+
+ import runner
+ import test_plan
+
+
++def self_contained(schema, source, spec):
++    """Skip reuse if the root files might refer to additional model inputs."""
++    if schema.keywords.get("include", "include") in spec:
++        return False
++    try:
++        return "extends" not in tomllib.loads(source).get("domain", {})
++    except tomllib.TOMLDecodeError:
++        return False
++
++
++def share_observations(rows, pool):
++    """Share identical, finished rows across episodes. Never skip an observation."""
++    for i, row in enumerate(rows):
++        key = (row.get("action"), row.get("outcome"), row.get("certainly_enabled"),
++               row["candidates"], tuple(row["state"].items()))
++        if key in pool and pool[key] == row:
++            rows[i] = pool[key]
++        elif len(pool) < 1024:
++            pool[key] = row
++
++
+ def encode(doc):
+     return json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+@@ -24,7 +46,14 @@
+     path.write_bytes(encode(doc).encode("utf-8"))
+
+
+-def _shrink(directory, report, replay, budget):
++def _write_report_file(path, report):
++    # Stream the large nested plan and observations without a second full copy.
++    with path.open("w", encoding="utf-8", newline="\n") as out:
++        json.dump(report, out, ensure_ascii=False, separators=(",", ":"))
++        out.write("\n")
++
++
++def _shrink(directory, report, replay, budget, reference):
+     plan = report["plan"]["document"]
+     v = report["violation"]
+     case = plan["cases"][v["episode"]]
+@@ -48,20 +77,55 @@
+
+         try:
+             steps, _, reason = test_plan.reduce_steps(case["steps"], budget, reproduces)
++            if steps is not None:
++                regression = dict(plan, cases=[dict(case, steps=steps)])
++                if reference is not None:
++                    _write(path, regression)
++                    if reference(path)["status"] != "CONFORMS":
++                        info.update(status="reference_failed", stop=reason)
++                        return info
+         except runner.XiryuError:
+             # Preserve the original verdict on disk. The failed replay still exits 2.
+             info["status"] = "replay_error"
+             report["pbt"]["shrink"] = info
+-            _write(directory / "report.json", report)
++            _write_report_file(directory / "report.json", report)
+             raise
+     info.update(status="unconfirmed" if steps is None else "reproduced", stop=reason)
+     if steps is not None:
+-        _write(directory / "regression.json", dict(plan, cases=[dict(case, steps=steps)]))
++        _write(directory / "regression.json", regression)
+         info.update(steps=len(steps))
+     return info
+
+
+-def save(directory, spec, obs, report, replay, budget):
++def assess_mutant(directory, report, replay, reference):
++    """A detection requires a clean original and a matching full-plan rerun."""
++    path = directory / "plan.json"
++    baseline = reference(path)
++    _write_report_file(directory / "reference.json", baseline)
++    if baseline["status"] != "CONFORMS":
++        raise runner.XiryuError("original failed the sampled plan; see reference.json (no mutation verdict)")
++    action = report["settings"].get("mutation_action")
++    attempts = report["coverage"]["actions"][action]["attempted"] if action else None
++    result = dict(status="inconclusive", action=action, attempts=attempts, reference="CONFORMS")
++    if report["status"] == "CONFORMS":
++        result["status"] = "not_attempted" if attempts == 0 else "survived"
++    elif report["status"] == "CONFORMANCE_VIOLATED":
++        v = report["violation"]
++        if v["episode"] is None or v["reason_code"] == "IMPLEMENTATION_ERROR":
++            return result
++        second = replay(path)
++        _write_report_file(directory / "confirmation.json", second)
++        if (second["status"] == "CONFORMANCE_VIOLATED"
++                and second["violation"]["episode"] == v["episode"]
++                and second["violation"]["step"] == v["step"]
++                and test_plan.failure_key(second) == test_plan.failure_key(report)):
++            result["status"] = "detected"
++        else:
++            result["status"] = "unconfirmed"
++    return result
++
++
++def save(directory, spec, obs, report, replay, budget, reference=None):
+     """The full plan retains the coverage gate. An isolated counterexample tests only the failure."""
+     plan = report["plan"]["document"]
+     suite = dict(domain=plan["domain"], spec=str(spec.absolute()), obs=str(obs.absolute()),
+@@ -71,8 +135,65 @@
+     info = dict(directory=str(directory), properties=report["plan"]["properties"],
+                 shrink_budget=budget, shrink=dict(status="not_applicable", runs=0))
+     report["pbt"] = info
+-    if report["status"] == "CONFORMANCE_VIOLATED" and report["violation"]["episode"] is not None:
+-        info["shrink"] = _shrink(directory, report, replay, budget)
++    if reference is not None:
++        info["mutation"] = assess_mutant(directory, report, replay, reference)
++    if (report["status"] == "CONFORMANCE_VIOLATED" and report["violation"]["episode"] is not None
++            and (reference is None or info["mutation"]["status"] == "detected")):
++        info["shrink"] = _shrink(directory, report, replay, budget, reference)
+         if info["shrink"]["status"] == "reproduced":
+             _write(directory / "regression-suite.json", dict(suite, plan="regression.json"))
+-    _write(directory / "report.json", report)
++    _write_report_file(directory / "report.json", report)
++
++
++class Guidance:
++    """Serial request priorities. Only observed singleton states contribute to the map."""
++
++    def __init__(self, model, drivable, focus):
++        self.model = model
++        self.actions = drivable
++        self.focus = model.to_internal.get(focus) if focus is not None else None
++        if focus is not None and self.focus not in drivable:
++            raise runner.XiryuError("--mutation-action must be a drivable public action")
++        self.visits = {}
++        self.probes = 0
++        self.total = dict.fromkeys(drivable, 0)
++
++    def choose(self, ep, rng):
++        # For ambiguous beliefs the caller keeps the ordinary belief-aware generator.
++        state = ep.belief[0]
++        key = tuple(state[name] for name in self.model.names)
++        counts = self.visits.setdefault(key, {})
++        enabled, disabled = [], []
++        for a in self.actions:
++            (enabled if self.model.guard(a, state) else disabled).append(a)
++        if not enabled:
++            if ep.deadlock_probed:
++                return None
++            ep.deadlock_probed = True
++
++        # Revisit the mutation site once per new pre-state, including the first
++        # state in which the guard stops holding. Then explore other transitions.
++        if self.focus is not None and self.focus not in counts:
++            action = self.focus
++        else:
++            previous = self.model.to_internal.get(ep.log[-1].get("action"))
++            if previous in disabled and previous not in counts and ep.log[-1]["outcome"] == "applied":
++                action = previous
++            else:
++                # Keep negative probes, with a bias toward previously unseen edges.
++                negative = [a for a in disabled if a not in counts]
++                if not enabled or (negative and rng.random() < 0.2):
++                    pool = negative or disabled
++                else:
++                    new = [a for a in enabled if not self.total[a]]
++                    pool = new or enabled
++                fewest = min(counts.get(a, 0) for a in pool)
++                action = rng.choice([a for a in pool if counts.get(a, 0) == fewest])
++        counts[action] = counts.get(action, 0) + 1
++        self.probes += 1
++        self.total[action] += 1
++        return "step", [action]
++
++    def summary(self):
++        return dict(source_states=len(self.visits), state_action_pairs=sum(map(len, self.visits.values())),
++                    guided_requests=self.probes)
+--- a/xiryu-forge/test_plan.py
++++ b/xiryu-forge/test_plan.py
+@@ -15,8 +15,8 @@
+     return hashlib.sha256(text.encode()).hexdigest()
+
+
+-def inputs(domain, spec_text, obs_text, compiled):
+-    schema = resolve_declarative_schema(domain)
++def inputs(domain, spec_text, obs_text, compiled, *, schema=None):
++    schema = schema or resolve_declarative_schema(domain)
+     return {k: digest(v) for k, v in {
+         "domain": runner._read_input(schema.path), "spec": spec_text,
+         "obs": obs_text, "model": compiled.xry,

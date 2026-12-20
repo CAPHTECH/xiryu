@@ -1,0 +1,65 @@
+{
+  "schema": "xiryu-source-review/v1",
+  "language": "python",
+  "source": "service.py",
+  "driver": "service.py",
+  "operations": [
+    {
+      "symbol": "submit",
+      "line": 16,
+      "action": "submit",
+      "signals": [
+        {
+          "kind": "call",
+          "lines": [
+            17
+          ],
+          "target": "orders",
+          "candidates": [
+            {
+              "field": "saved",
+              "snapshot_key": "saved",
+              "review": "check_semantics"
+            }
+          ]
+        },
+        {
+          "kind": "call",
+          "lines": [
+            19
+          ],
+          "target": "outbox",
+          "candidates": [
+            {
+              "field": "queued",
+              "snapshot_key": "queued",
+              "review": "declare_state",
+              "boolean_example": "flags queued",
+              "mapping_example": {
+                "queued": "$.queued"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "return",
+          "lines": [
+            21
+          ],
+          "target": "order",
+          "candidates": [
+            {
+              "field": "receipt",
+              "snapshot_key": "receipt",
+              "review": "observe_hidden",
+              "mapping_example": {
+                "receipt": "$.receipt"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "scope": "Static hints only. Check API intent, driver, types and effects independently."
+}

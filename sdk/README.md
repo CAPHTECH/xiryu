@@ -6,6 +6,10 @@ languages. The runner discovers two cases. The first selected test starts a sing
 case, drives the operations and checks the observed state. SDKs only connect the
 application and report the result.
 
+For an optional [source review](../skills/xiryu/references/test-plans.md#source-review)
+in any of the six languages, use the checkout script before running the driver.
+Its parser dependencies are separate from each SDK.
+
 ## Quick start
 
 Use a built checkout with Python 3.11+, Rust and CaDiCaL on PATH. Start in the
@@ -31,6 +35,20 @@ Expect exit 1. The CLI reports a rejection on step 4 and stops before the next c
 second_retry CONFORMANCE_VIOLATED ENABLED_REJECTED step=4 retry_gateway_timeout auth_retries=1
 reject_third_retry NOT_RUN
 ```
+
+## Replay a generated property test
+
+After the [stateful payment example](../skills/xiryu/references/test-plans.md#stateful-property-testing),
+run the four-step case with either retry limit from the repository root.
+
+```sh
+(cd sdk/python && XIRYU_SUITE="$w/bad/regression-suite.json" .venv/bin/python -m pytest -q)
+(cd sdk/python && XIRYU_SUITE="$w/bad/regression-suite.json" PAYMENT_LIMIT=1 .venv/bin/python -m pytest -q)
+```
+
+Expect exit 0 then exit 1 with ENABLED_REJECTED at step 4. The same suite works
+with other runners whose drivers implement these actions. Use `suite.json` for
+the full sampled plan only if the driver supports all sampled actions.
 
 ## Packages
 

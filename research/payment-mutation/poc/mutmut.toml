@@ -1,0 +1,4 @@
+[tool.mutmut]
+source_paths=["examples/conformance/payment/payment.py"]
+also_copy=["sdk","examples/api","examples/conformance/payment/plan.json"]
+pytest_add_cli_args_test_selection=["sdk/python/test_payment.py"]

@@ -13,7 +13,8 @@ import conformance as cf
 import runner
 import test_plan as tp
 
-CLI = ROOT / "xiryu-forge-rs" / "target" / "release" / ("xiryu.exe" if os.name == "nt" else "xiryu")
+DEFAULT_CLI = ROOT / "xiryu-forge-rs" / "target" / "release" / ("xiryu.exe" if os.name == "nt" else "xiryu")
+CLI = Path(os.environ.get("XIRYU_TEST_CLI") or DEFAULT_CLI)
 
 
 def generate(args):
@@ -82,12 +83,7 @@ def boundaries(model, action):
                     queue.append((nxt, prefix + [{"action": model.pub(act)}]))
 
 
-def failure(report):
-    v = report.get("violation")
-    if report.get("status") != "CONFORMANCE_VIOLATED" or not v or v["episode"] is None:
-        raise ValueError("expected a single-episode implementation violation")
-    action = v["log"][-1].get("action")
-    return v["reason_code"], action, v["observed"], v["prev_belief_sample"]
+failure = tp.failure_key
 
 
 def extract(report):
@@ -104,7 +100,6 @@ def extract(report):
 def minimize(args, report, plan):
     expected = failure(report)
     case = plan["cases"][0]
-    calls = 0
     with tempfile.TemporaryDirectory() as td:
         path = Path(td) / "candidate.json"
         cmd = [CLI, "conformance", "--domain", plan["domain"], args.spec, args.obs,
@@ -113,8 +108,6 @@ def minimize(args, report, plan):
             cmd.append("--check-properties")
 
         def reproduces(steps):
-            nonlocal calls
-            calls += 1
             path.write_text(json.dumps(dict(plan, cases=[dict(case, steps=steps)])), encoding="utf-8")
             result = subprocess.run(cmd, stdout=subprocess.PIPE)
             if result.returncode != 1:
@@ -122,17 +115,9 @@ def minimize(args, report, plan):
             doc = json.loads(result.stdout)
             return doc["violation"]["episode"] == 0 and failure(doc) == expected
 
-        steps = case["steps"]
-        if args.budget < 2 or not reproduces(steps) or not reproduces(steps):
+        steps, calls, reason = tp.reduce_steps(case["steps"], args.budget, reproduces)
+        if steps is None:
             raise ValueError("need budget >= 2 and two reproductions of the same failure")
-        i = 0
-        while i < len(steps) - 1 and calls + 2 <= args.budget:
-            candidate = steps[:i] + steps[i+1:]
-            if reproduces(candidate) and reproduces(candidate):
-                steps = candidate
-            else:
-                i += 1
-        reason = "budget" if i < len(steps) - 1 else "single deletion pass"
         print(f"{calls} runs, {len(case['steps'])} -> {len(steps)} steps, stopped: {reason}", file=sys.stderr)
         return dict(plan, cases=[dict(case, steps=steps)])
 

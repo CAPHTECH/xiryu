@@ -88,7 +88,9 @@ In the command tables below, `"$XIRYU/xiryu-forge-rs/target/release/xiryu"` deno
 This block is checked against the implementation in CI (`tests/test_skill_contract.py`).
 
 <!-- skill-contract:begin -->
-Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs run natively too. Python DSFLs, other `trace` subcommands and SQL `guard` packs use `xiryu-forge/delegate.py` and require a checkout (set `XIRYU_HOME`). Without it they exit 2 and print no JSON.
+Use [test plans](references/test-plans.md) for implementation checks. Run `xiryu test plan generate` for fixed cases and `xiryu test source`, `test diagnose` or `test rank` to review gaps. Treat suggestions as hypotheses.
+
+Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs run natively too. Python DSFLs, `conformance` (including `--pbt DIR`), `test`, other `trace` subcommands and SQL `guard` packs use `xiryu-forge/delegate.py` and require a checkout (set `XIRYU_HOME`). Without it they exit 2 and print no JSON.
 
 | Input | Command |
 | :--- | :--- |
@@ -319,6 +321,35 @@ To regression-test xiryu itself in a built checkout, run
 See [self-tests and mutation checks](references/test-plans.md#self-tests-and-mutation-checks)
 for inner failures, independent observations and the separate SDK matrix.
 Exit 0 covers the selected fixtures only.
+
+For [source review](references/test-plans.md#source-review) in Python, TypeScript, Rust, Go, Kotlin or Swift, run `python3 -B scripts/dsfl_source.py --domain DOMAIN --source FILE SPEC OBS` before driving a variant. Install `scripts/source_review/requirements.txt` for non-Python input. Read `xiryu-source-review/v1`. Exit 3 means static hints, 0 means none found, 2 means error. Never infer a requirement or a test verdict from a source hint.
+
+To [rank observation candidates](references/test-plans.md#rank-observation-candidates), run `python3 -B scripts/dsfl_rank.py --domain DOMAIN --source FILE --req REQ --cmd CMD --variant NAME COMMAND --pbt-plan PLAN --out NEW_DIR SPEC OBS`.
+Read `xiryu-ranking/v1`. Compare `priority` (distinct failing histories, optional `--importance` and `--cost`) alongside raw detections. Use `--holdout NAME COMMAND` to evaluate the fixed order separately. Exit 3 calls for review.
+Check exclusions and deferred hints. Recheck combined mappings separately before adoption.
+
+To [diagnose requirement gaps](references/test-plans.md#diagnose-requirement-gaps) with a disposable
+implementation, use the checkout tool `python3 -B scripts/dsfl_diagnose.py --domain DOMAIN --req FILE --cmd CMD --out NEW_DIR SPEC OBS`.
+Add `--variant NAME COMMAND` for each independently prepared implementation, and `--extend ACTION` for bounded probes.
+Use `--pbt-plan DIR/plan.json` to check survivors on generated actions. Additional findings are review evidence and do not increase the independent detection count.
+With `--suggest-obs`, test ignored driver fields matching hidden variables individually. Review OBSERVATION_GAP proposals before adopting the generated TOML. Unreported effects remain unchecked.
+
+Read `xiryu-diagnosis/v1` and review candidate requirements with the owner. Never adopt behaviour solely because the original exhibits it.
+A successful diagnosis (0) covers the driven checks only. A surviving variant, review candidate or cutoff returns 3.
+Model failures and original nonconformance retain their own exit codes. A driver or tool error (2) gives no detection credit.
+
+For [stateful property testing](references/test-plans.md#stateful-property-testing), run
+`conformance --domain workflow SPEC OBS --cmd CMD --pbt NEW_DIR --seed 42 --episodes 100 --depth 12`.
+Serial requests check mandatory acceptance and forbid conditions, including reset.
+A pass (0) covers sampled observations only. Inspect `report.json` for violations (1),
+uncertainty or insufficient requested coverage (3). Replay a confirmed `regression.json`
+with `--plan`. Keep spec and projection files unchanged during reduction
+or replay stops with exit 2. Use `--shrink-budget 0` to disable reduction.
+Add [`--pbt-strategy coverage`](references/test-plans.md#guided-exploration-and-surviving-mutants)
+to prioritize less-tried state/action pairs. For an implementation mutant use
+`--cmd MUTANT --pbt-strategy mutation --mutation-action ACTION --reference-cmd ORIGINAL`.
+Count only `pbt.mutation.status == "detected"`. Reference and confirmation
+launches are independent of the shrink budget. No result proves equivalence.
 
 For a repeatable sequence use [serial implementation test plans](references/test-plans.md).
 Run `conformance --domain workflow SPEC OBS --plan FILE --cmd CMD --check-properties --json`.

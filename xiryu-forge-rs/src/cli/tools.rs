@@ -1100,6 +1100,16 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
     cmd.arg(&xiryu_py).args(raw_args);
     configure_python_tools(&mut cmd, &repo_root);
     let first_pos = raw_args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
+    if first_pos == Some("test") {
+        // Nested capability checks and replays must use the invoking binary, including installed builds.
+        match env::current_exe() {
+            Ok(exe) => { cmd.env("XIRYU_TEST_CLI", exe); }
+            Err(e) => {
+                eprintln!("[xiryu] ERROR: cannot locate the invoking test CLI: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
     let needs_hashseed = first_pos == Some("domain")
         || raw_args.iter().any(|a| {
             let head = a.split('=').next().unwrap_or("");

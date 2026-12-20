@@ -296,6 +296,7 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`trace attest`": Probe(
             ["trace", "attest", spec, str(work / "obs.toml"), str(work / "t.json"), "--lcov", str(work / "c.lcov")]
         ),
+        "`test`": Probe(["test", "source", "--source", spec, dsl, "obs.toml"]),
         "`conformance`": Probe(["conformance", spec, str(work / "obs.toml"), "--cmd", "impl"]),
         "`distinguish`": Probe(["distinguish", spec, "--list-mutants"]),
         "`guard`": Probe(["guard", "compose", "--from-stdin"], stdin="services:\n  web:\n    image: nginx\n"),
@@ -455,6 +456,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "--help"], "`xiryu trace`"),
                 (["trace", "--jsonl", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
+                (["test", "rank", "--help"], "`xiryu test`"),
                 (["conformance", "a", "b", "--cmd", "c"], "`xiryu conformance`"),
                 (["distinguish", "a", "--list-mutants"], "`xiryu distinguish`"),
                 (["guard", "postgres", "."], "`xiryu guard` with a SQL pack"),

@@ -1,0 +1,39 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "protocol",
+  "cases": [
+    {
+      "id": "update_ids",
+      "purpose": "witness",
+      "requirement": "update_ids",
+      "steps": [
+        {
+          "action": "insert_a"
+        },
+        {
+          "action": "mark_all"
+        }
+      ]
+    },
+    {
+      "id": "remove_ids",
+      "purpose": "witness",
+      "requirement": "remove_ids",
+      "steps": [
+        {
+          "action": "insert_a"
+        },
+        {
+          "action": "remove_by_id"
+        }
+      ]
+    }
+  ],
+  "inputs": {
+    "domain": "590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69",
+    "spec": "148d332d08f39f1ce88e1e633f1ba7cfd5d7fc366703ce614d19e82b722efdcc",
+    "obs": "2a4feed98e68a3eb261a36871b8ee912f4897c68d607d23a0c7a04d96f8c660a",
+    "model": "b468358593f069a7c6f7c207eab3bbff2f5594a4d6261d76135835023b7efcf4"
+  },
+  "requirements_sha256": "1ea0e981a5f06e6a133b541dfb224feca258da656061b05f2fc138bd837eb320"
+}

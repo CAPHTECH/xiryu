@@ -9,6 +9,13 @@ xiryu conformance SPEC.xry --export-contracts contracts.json
 
 `conformance` is Phase 4 of issue #29. [`trace refine`](trace-refinement.en.md) audits traces that already exist (the passive entry point); `conformance` instead starts the implementation itself, chooses the requests, and checks every answer as it arrives. It is meant as an intensifier for risky action pairs and boundaries, not as the main way to test an implementation. The native `xiryu` binary delegates the command to `xiryu-forge/delegate.py`.
 
+For declarative `.dsl` specs use `--domain DOMAIN` with `--cmd`. Add
+[`--pbt NEW_DIR`](../skills/xiryu/references/test-plans.md#stateful-property-testing)
+to generate serial requests with mandatory acceptance, check forbidden states
+at reset and after requests, and save reduced regression plans. Use [guided exploration](../skills/xiryu/references/test-plans.md#guided-exploration-and-surviving-mutants)
+to prioritize less-tried state/action pairs or confirm a violation against an
+original implementation and a separately supplied mutant.
+
 **Assurance.** A pass is `CONFORMS`: every driven answer is explained by the spec. This is dynamic conformance over the runs that were driven, never a proof. By default the driver does not check the spec's own properties. For [fixed serial plans](../skills/xiryu/references/test-plans.md), `--check-properties` checks observed states. For the model itself, run `xiryu check` on the spec, and `xiryu refine` against the requirements. Refinement transitivity (implementation ⊑ `.xry` ⊑ requirements) then carries those results over only as far as the driven runs go. Every verdict prints one `[xiryu] Scope: ...; unmodeled: ...` line, and the JSON report has the same text in `scope` / `unmodeled`.
 
 ## The implementation command (`--cmd`)
@@ -83,7 +90,7 @@ code owns the state. The driver here owns request selection and comparison with 
 With `--require-enabled`, a state-preserving rejection fails immediately with `ENABLED_REJECTED`
 (exit 1) if every possible pre-state admits a legal successor for the action, including the guard,
 effect, `trans` and `assume`. If only some states admit it, the usual refusal rules apply.
-The JSON settings include `require_enabled: true` only in this mode. It defaults to serial execution
+The JSON settings include `require_enabled: true` with this flag or `--pbt`. The flag defaults to serial execution
 and rejects nonzero `--parallel-rate` or `--export-contracts` (exit 2).
 Use `--require-action-coverage` separately for actions the run never applies.
 
@@ -163,5 +170,4 @@ External static verifiers (Kani, CBMC, ...) or skills can generate code-level co
 - #80 keeps the explicit pair enumeration above. Running `structure` directly would repeat the
   classification and add a solver dependency to the driver.
 - LCOV source attestation of driven runs (Phase 2).
-- `.dsl` specs.
 - Liveness, fairness and lassos.
