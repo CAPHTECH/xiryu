@@ -4,25 +4,25 @@ version = 4
 
 [[package]]
 name = "xiryu-decl-ir"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "xiryu-decl-semantics"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "xiryu-decl-ir",
 ]
 
 [[package]]
 name = "xiryu-decl-xry"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "xiryu-decl-ir",
 ]
 
 [[package]]
 name = "xiryu-forge-rs"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "xiryu-decl-ir",
  "xiryu-decl-semantics",
