@@ -165,7 +165,8 @@ def summary(args, result, report):
         sample = result["unit_gaps"]
         lines.append(f"Unit calls · {sample['status']} · --focus unit-gaps · assertions unchecked")
     decision = result["diagnosis"]["decision"]
-    lines.append(f"Decision {decision['status']} · {', '.join(decision['reasons'])} · --focus decision or gaps")
+    detail = ", ".join(decision["reasons"]) or "manual review required"
+    lines.append(f"Decision {decision['status']} · {detail} · --focus decision or gaps")
     if "priorities" in result:
         lines.append("Survivors · --focus priorities or survivor/ID · sampled, equivalence unknown")
         for entry in result["priorities"][:3]:

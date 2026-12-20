@@ -214,6 +214,11 @@ serve(reset, step, snapshot)
         self.assertEqual(self.source.read_text(), self.BUFFER)
         update = next(op for op in doc["operations"] if op["symbol"] == "Buffer.update")
         self.assertIn("missing_action", update)
+        decision = doc["proposals"]["diagnosis"]["decision"]
+        self.assertEqual(decision["reasons"], [])
+        self.assertFalse(decision["auto_adopt"])
+        self.assertIn("Decision review · manual review required · --focus decision or gaps",
+                      (out/"review.md").read_text(encoding="utf-8"))
         self.assertEqual(update["observed_via"], ["extend"])
         report = doc["proposals"]
         self.assertEqual(report, json.loads((out/"report.json").read_bytes()))

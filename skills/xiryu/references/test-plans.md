@@ -620,6 +620,54 @@ global sequence with `--watch-sequence NAME`. Inspect `probe.differences`, rejec
 no_path separately. A difference need not matter to the contract. A missing call may reflect limited
 sampling. See the [Japanese guide](../../../docs/structure-source.ja.md) for a historical replay.
 
+### Review a requirement against the implementation
+
+Start with an independently expected effect, its source and the cases that
+must remain possible. Record a hypothesis if the source is missing. Write
+a DSFL for the relevant state and transitions. Use `check` for safety and
+`capability` for required sequences. A witness shows one possible outcome.
+Check the expected effects separately, including rejected calls.
+
+| Evidence | Next action for the user's AI |
+|---|---|
+| Different orders or owners have the same total | Add an identifier, per-object observation or ordered log. Recheck both examples. |
+| An expected effect has no recorded value | Extend the driver and observation map. Distinguish absent, null and unobserved values. |
+| A reachable operation was never tried | Supply the binding and arguments. Exercise the boundary and one more call, including retry or reentry if supported. |
+| Two paths promise the same effect | Compare [equivalent paths](ambiguity.md#compare-equivalent-api-paths) and apply the direct expectation to both. |
+| A previously allowed example disappears | Check for overconstraint and lost coverage before accepting any gain. |
+
+Try this in a built checkout with the trusted disposable buffer example.
+The first pass uses a presence flag. For the second, inspect the supplied
+count model and its observation map. It models a capacity of three, a
+hypothesis here. In your project write your own candidate separately.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+p=research/structure-review
+w=$(mktemp -d)
+review_buffer() {
+  "$x" test source --structure --domain protocol --source "$p/app/buffer.py" \
+    --driver "$p/app/buffer.py" --probe-python python3 --watch-sequence data \
+    --req "$p/required.txt" --project "$p/app" --function put \
+    "$@" "$p/model.dsl" "$p/obs.toml"
+}
+review_buffer --propose "$w/before" || test "$?" = 3
+"$x" test source --read-review "$w/before" --focus gaps
+review_buffer --candidate "$p/count" --propose "$w/after" || test "$?" = 3
+"$x" test source --read-review "$w/after" --focus decision
+```
+
+Both proposals exit 3. The lookups exit 0. The initial summary requires
+manual review. Inspect the repeated put and the parity mismatch at step
+four. The count model catches two sampled edits previously missed. Its
+check is VERIFIED and replay CONFORMS, but strict structure still reports
+FAIL. The candidate is on hold. Confirm that the fourth put should be
+accepted without increasing size, and whether clear and refill are allowed.
+Stop adoption while evidence is missing. Keep the original, replay protected
+cases and compare added, lost and excluded detections. Evaluate on fresh
+examples before claiming improvement beyond these edits. See [proposal
+feedback](#proposal-feedback) for limits and evidence files.
+
 ### Proposal feedback
 
 When two concrete states collapse into one protocol state, start with the command below

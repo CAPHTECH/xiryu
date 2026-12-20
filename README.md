@@ -18,6 +18,8 @@ Use [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-tes
 
 [Analyze a serial run](skills/xiryu/references/test-plans.md#serial-plan-adequacy) with `test plan guide --report FILE --analysis-out DIR` to compare observed states, transitions and action orders with a finite model. Read `test source --read-review DIR --focus gaps` for examples.
 
+To [review a requirement against the implementation](skills/xiryu/references/test-plans.md#review-a-requirement-against-the-implementation), compare expected effects across paths. A `Decision review` summary requires manual review even when no hold reasons are listed.
+
 [Review test gaps](skills/xiryu/references/test-plans.md#reviewing-adequacy) with `test source --read-review DIR --focus decision` and `--focus gaps`. Use `--verify-target` when scoring edits, `test plan guide --strategy adequacy` for optional selection and `test plan reduce` to replay proposed deletions. Review holds and rerun before adoption.
 
 [Sample unit test gaps](skills/xiryu/references/test-plans.md#unit-call-gaps) with `test source --unit-gaps`. Compare argument classes and call order, then check rejection and side effects separately in a candidate driver.

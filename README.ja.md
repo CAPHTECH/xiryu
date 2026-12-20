@@ -18,6 +18,8 @@ Plan の差し替え前に [`xiryu test plan compare`](skills/xiryu/references/t
 
 [`test plan guide --report FILE --analysis-out DIR`](docs/structure-source.ja.md#逐次実行の検証範囲) で到達状態・遷移・操作順と検査実績を比較できます。`test source --read-review DIR --focus gaps` で不足の例を確認します。
 
+[要求と実装の照合](skills/xiryu/references/test-plans.md#review-a-requirement-against-the-implementation)では、操作経路ごとに期待する効果を比較します。`Decision review` は保留理由が空でも人による確認が必要です。
+
 [検査の不足と保留理由](skills/xiryu/references/test-plans.md#reviewing-adequacy)を `test source --read-review DIR --focus decision` と `--focus gaps` で確認できます。変異の実行対象の照合には `--verify-target`、追加ケースの選択には `test plan guide --strategy adequacy`、探索ケースの削減案の再検査には `test plan reduce` を使います。[実障害の評価結果](research/independent/README.md)も参照してください。
 
 [`test source --unit-gaps`](docs/structure-source.ja.md#通常テストと観測の不足) で、通常テストで確認できなかった引数や呼び出し順を調べ、別案の拒否・入力消費・状態変化を個別に検査できます。
