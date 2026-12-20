@@ -1,0 +1,6 @@
+schema = "xiryu-obs/v1"
+[map]
+state = "$.state"
+packed = "$.packed"
+signed = "$.signed"
+attempts = "$.attempts"

@@ -2,6 +2,7 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
+- [要求改善の独立評価](mutation-holdout/README.md) は候補選択から外した実装変異で検出の増減を測ります。
 - [paymentの追加検出力](payment-mutation/README.md) は通常テスト、固定Plan、併用を同じ変異で比較します。
 - [状態を持つ探索](stateful-pbt/README.md)、[探索の誘導](guided-pbt/README.md)、[探索方法の比較](pbt-review/README.md) は、予算や探索方法による差を調べます。過去の測定を再現するときは各実験の固定版を使用してください。
 - [観測の見直し](observation/README.md) は、実装の差を要求や観測の見直しにつなげる実験です。採用には業務上の判断が必要です。
