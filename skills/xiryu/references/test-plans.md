@@ -554,3 +554,24 @@ no exclusions or truncation. Exit 2 signals invalid inputs or failed setup.
 Exit 3 includes survivors, exclusions or truncation. Surviving tests cannot
 establish source coverage or equivalence. See the [Japanese guide](../../../docs/implementation-mutation.ja.md)
 for the Rust example and available edits.
+
+### Held-out implementation edits
+
+Choose source lines before looking at outcomes. Add `--holdout-lines 23,26,29`
+to the payment command above with a fresh output directory. Expect exit 3.
+Only line 25 supplies edits for diagnosis. The three reserved edits go from
+1/3 to 3/3 detections. PBT already detects all three. Line numbers refer to
+the first byte of each replacement, starting at line 1. Check the file after
+refactoring. Every requested line must have an edit within the global limit,
+and at least one development edit must remain.
+
+Read `baseline` and `review` as development results only. Before building any
+reserved copy the tool writes `selection.json` with the chosen artifacts and
+hashes. `holdout` compares the original fixed plan, PBT, optional unit tests
+and selected plan on one comparable cohort. `combined` excludes the selection.
+Check `excluded`, `added`, `lost`, `net_gain` (selected minus fixed) and, with
+units, `net_gain_with_unit` (unit + selected minus unit + fixed). Empty rates
+are null. A miss in either group's original fixed plan still means exit 3.
+These are separate source edits in the same project. Similar behaviors can
+occur in both groups. After examining the results use fresh edits for any
+further independent evaluation.

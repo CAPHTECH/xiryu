@@ -12,7 +12,7 @@
 
 ビルド済みのチェックアウトで、固定ケースは `xiryu test plan generate`、要求の見直しは `xiryu test source`、`xiryu test diagnose`、`xiryu test rank` を使います。オプションは `xiryu test diagnose --help` で確認できます。
 
-[`xiryu test mutate`](docs/implementation-mutation.ja.md) は Python・Rust の実装を一時コピーで変異させ、通常テスト、固定 Plan、PBT の検出力を比較します。要求と観測の候補を、原本を変更せずに再評価できます。
+[`xiryu test mutate`](docs/implementation-mutation.ja.md) は Python・Rust の実装を一時コピーで変異させ、通常テスト、固定 Plan、PBT の検出力を比較します。要求と観測の候補を、原本を変更せずに再評価できます。 payment 例では `--holdout-lines 23,26,29` で候補選択に使わない変異を予約し、検出の増減を測れます。
 
 [要求の不足を診断する手順](docs/requirement-diagnosis.ja.md)では、ビルド済みのチェックアウトで要求から実装を検査し、比較用の実装が通過した原因を探ります。要求の変更候補と回帰テストを採用前に再実行できます。診断スクリプトに `--pbt-plan FILE` を渡すと、通過した比較対象にPBTの操作列を再実行します。`--suggest-obs` でドライバーが出力する戻り値や副作用の観測候補を検査できます。
 

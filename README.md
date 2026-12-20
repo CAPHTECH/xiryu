@@ -12,7 +12,7 @@ Run individual DSFL cases in pytest, Vitest, Jest, cargo test, Swift Testing, JU
 
 In a built checkout, use `xiryu test plan generate` for fixed cases and `xiryu test source`, `xiryu test diagnose` and `xiryu test rank` for review. Run `xiryu test diagnose --help` for options.
 
-Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-mutations) to compare unit tests, fixed plans and PBT on isolated Python or Rust edits. Recheck proposed requirements without changing the original files.
+Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-mutations) to compare unit tests, fixed plans and PBT on isolated Python or Rust edits. Recheck proposed requirements without changing the original files. Reserve source lines with `--holdout-lines 23,26,29` to measure gains and losses after selection on the payment example.
 
 [Diagnose missing requirements](skills/xiryu/references/test-plans.md#diagnose-requirement-gaps) in a built checkout. Check a driver against independent requirements, compare implementation variants and replay proposed tests before changing the contract. Use `--pbt-plan FILE` with the diagnosis script to replay generated paths against surviving variants. Add `--suggest-obs` to test hidden return values and side effects exposed by the driver.
 

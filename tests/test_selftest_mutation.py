@@ -120,9 +120,74 @@ serve(reset, step, s.copy)
         self.assertEqual(complete["baseline"]["scores"]["fixed"], 1)
         self.assertEqual(complete["review"]["rounds"], [])
 
+        # Learning to observe receipt cannot help with a lost queue write.
+        separate = self.run_loop(project, "driver.py", "protocol", OUTBOX/"required.txt",
+                                 OUTBOX/"model.dsl", OUTBOX/"obs.toml",
+                                 ["--suggest-obs", "--episodes", "1", "--depth", "2",
+                                  "--holdout-lines", "10"], name="separate")
+        self.assertEqual(separate["review"]["added"], ["m2"])
+        self.assertEqual(separate["holdout"]["comparable"], ["m3"])
+        self.assertEqual(separate["holdout"]["net_gain"], 0)
+        self.assertEqual(separate["holdout"]["detected"]["selected"], [])
+
+    def test_holdout(self):
+        project = self.root/"delivery"
+        project.mkdir()
+        data = REPO/"research/mutation-holdout"
+        for path in (data/"delivery.py", data/"unit.py", PAY/"stdio_driver.py"):
+            shutil.copy(path, project)
+        adapter = project/"unit.py"
+        adapter.write_text(f"""from pathlib import Path
+decision = Path({str(self.root/"output"/"selection.json")!r})
+if decision.exists() != (Path.cwd().name in ("m1", "m4", "m5", "m6")):
+    raise RuntimeError("evaluation ran before selection or development ran after selection")
+""" + adapter.read_text())
+        doc = self.run_loop(project, "delivery.py", "workflow", data/"required.txt",
+                            data/"delivery.dsl", data/"obs.toml",
+                            ["--unit", "unit.py", "--holdout-lines", "11,15,17,19"])
+        h = doc["holdout"]
+        out = self.root/"output"
+        self.assertEqual(h["frozen"], json.loads((out/"selection.json").read_bytes()))
+        self.assertEqual(h["frozen"]["selection"], doc["review"]["selection"])
+        self.assertEqual(h["frozen"]["sha256"]["selected_plan"],
+                         mutations.sha((out/doc["review"]["selection"]["plan"]).read_bytes()))
+        self.assertEqual(doc["baseline"]["comparable"], ["m2", "m3"])
+        for rnd in doc["review"]["rounds"]:
+            self.assertLessEqual(set(rnd["findings"]), {"m2", "m3"})
+        self.assertEqual(h["comparable"], ["m1", "m4", "m5", "m6"])
+        self.assertEqual(h["detected"]["unit"], ["m1", "m4"])
+        self.assertEqual(h["detected"]["fixed"], ["m1"])
+        self.assertEqual(h["added"], ["m4", "m5", "m6"])
+        self.assertEqual(h["lost"], [])
+        self.assertEqual(h["selected_additional_to_unit"], ["m5", "m6"])
+        self.assertEqual((h["net_gain"], h["net_gain_with_unit"]), (0.75, 0.5))
+
+    def test_holdout_limits(self):
+        for lines in ("23,25,26,29", "24"):
+            self.run_loop(extra=["--holdout-lines", lines], code=2)
+        rows = [dict(line=i, sha256="same") for i in (1, 2)]
+        with self.assertRaises(ValueError):
+            loop.partition(rows, [1])
+        self.assertEqual(loop.partition(rows, None), (rows, []))
+        doc = self.run_loop(extra=["--rounds", "0", "--holdout-lines", "23,25,29"])
+        self.assertEqual(doc["baseline"]["scores"]["fixed"], 1)
+        self.assertEqual(doc["holdout"]["net_gain"], 0)
+        self.assertEqual(doc["holdout"]["scores"]["selected"], 0)
+
+    def test_paired_losses(self):
+        kill, live = dict(outcome="killed"), dict(outcome="survived")
+        rows = [dict(id="a", fixed=kill, selected=live, pbt=live, unit=live),
+                dict(id="b", fixed=live, selected=kill, pbt=live, unit=kill),
+                dict(id="c", fixed=kill, selected=dict(outcome="timeout"), pbt=live, unit=live)]
+        h = loop.paired(rows, True)
+        self.assertEqual((h["excluded"], h["added"], h["lost"]), (["c"], ["b"], ["a"]))
+        self.assertEqual((h["net_gain"], h["net_gain_with_unit"]), (0, -0.5))
+        self.assertIsNone(loop.paired(rows[2:], False)["net_gain"])
+
     def test_budget_and_no_credit(self):
         doc = self.run_loop(extra=["--limit", "1", "--rounds", "0", "--episodes", "1"])
         self.assertTrue(doc["truncated"])
+        self.assertNotIn("holdout", doc)
         self.assertEqual(doc["review"]["rounds"], [])
         self.assertIsNone(doc["baseline"]["additional_to_unit"])
         self.assertIsNone(doc["baseline"]["gain_over_unit"])

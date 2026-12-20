@@ -67,7 +67,7 @@ def score(rows, methods):
                                           for m in methods)}
     kills = {m: {r["id"] for r in rows if r["id"] in valid and r[m]["outcome"] == "killed"}
              for m in methods}
-    combined = set.union(*kills.values())
+    combined = set.union(*(ids for method, ids in kills.items() if method != "selected"))
     kills["combined"] = combined
     kills["fixed_pbt"] = kills["fixed"] | kills["pbt"]
     if "unit" in kills:
@@ -193,26 +193,7 @@ def reevaluate(args, commands, sample, scores):
                 score=len(known)/len(valid) if valid else None)
 
 
-def run(args, tmp):
-    start = time.monotonic()
-    source = mutations.local_path(args.project, args.source)
-    args.original = mutations.sha(source.read_bytes())
-    rows, truncated = mutations.manifest(source, args.function, args.limit)
-    args.out.mkdir()
-    original = tmp/"original"
-    base = mutations.prepare(args, original)
-    args.cmd = shlex.join(base)
-    base_binary = mutations.sha(Path(base[0]).read_bytes()) if args.bin else None
-    if args.unit and unit(args, original)["outcome"] != "survived":
-        raise ValueError("original failed unit tests")
-    try:
-        fixed = checked_plan(args)
-    except SystemExit as exc:
-        raise ValueError("cannot generate the initial requirement plan") from exc
-    pbt = generate_sample(args)
-    sample = diagnosis.load_pbt(pbt, json.loads(fixed.read_bytes()))
-    if diagnosis.drive(args, args.cmd, pbt, args.obs)["status"] != "CONFORMS":
-        raise ValueError("original failed PBT replay")
+def execute(args, tmp, rows, checks):
     commands = {}
     for row in rows:
         root = tmp/row["id"]
@@ -231,10 +212,91 @@ def run(args, tmp):
             row["binary_sha256"] = mutations.sha(Path(argv[0]).read_bytes())
         if args.unit:
             row["unit"] = measure(lambda: unit(args, root))
-        for kind, path in (("fixed", fixed), ("pbt", pbt)):
-            row[kind] = measure(lambda: probe(args, cmd, path))
+        for kind, (context, path) in checks.items():
+            row[kind] = measure(lambda: probe(context, cmd, path))
+    return commands
+
+
+def partition(rows, lines):
+    if not lines:
+        return rows, []
+    held = [r for r in rows if r["line"] in lines]
+    train = [r for r in rows if r["line"] not in lines]
+    if not train or {r["line"] for r in held} != set(lines):
+        raise ValueError("reserve supported lines within --limit and leave at least one development edit")
+    if {r["sha256"] for r in train} & {r["sha256"] for r in held}:
+        raise ValueError("same mutated source in both groups")
+    return train, held
+
+
+def paired(rows, with_unit):
+    methods = ["fixed", "pbt", "selected"] + (["unit"] if with_unit else [])
+    result = score(rows, methods)
+    detected = result["detected"]
+    before, after = set(detected["fixed"]), set(detected["selected"])
+    n = len(result["comparable"])
+    result.update(added=sorted(after-before), lost=sorted(before-after),
+                  net_gain=(len(after)-len(before))/n if n else None)
+    if with_unit:
+        unit_ids = set(detected["unit"])
+        detected["unit_selected"] = sorted(unit_ids | after)
+        result["scores"]["unit_selected"] = len(unit_ids | after)/n if n else None
+        result["selected_additional_to_unit"] = sorted(after-unit_ids)
+        result["net_gain_with_unit"] = (len(after-unit_ids)-len(before-unit_ids))/n if n else None
+    return result
+
+
+def evaluate_holdout(args, tmp, held, checks, selection):
+    plan = args.out/selection["plan"]
+    obs = args.out/selection["observation"] if selection["observation"] else args.obs
+    context = options(args, obs=obs)
+    if diagnosis.drive(context, args.cmd, plan, obs)["status"] != "CONFORMS":
+        raise ValueError("original failed selected plan replay")
+    # Persist the decision before preparing any held-out copy. No feedback to reevaluate.
+    files = dict(original_plan=checks["fixed"][1], pbt=checks["pbt"][1], selected_plan=plan,
+                 original_obs=args.obs, selected_obs=obs, spec=args.spec, original_req=args.req,
+                 selected_req=args.out/selection["requirements"] if selection["requirements"] else args.req)
+    frozen = {key: mutations.sha(path.read_bytes()) for key, path in files.items()}
+    decision = dict(selection=selection, sha256=frozen, lines=sorted(set(args.holdout_lines)),
+                    edits={r["id"]: r["sha256"] for r in held})
+    diagnosis.write(args.out/"selection.json", decision)
+    execute(args, tmp, held, dict(checks, selected=(context, plan)))
+    if any(mutations.sha(path.read_bytes()) != frozen[key] for key, path in files.items()):
+        raise ValueError("evaluation inputs changed during holdout")
+    return dict(frozen=decision, variants=held, **paired(held, bool(args.unit)))
+
+
+def run(args, tmp):
+    start = time.monotonic()
+    source = mutations.local_path(args.project, args.source)
+    args.original = mutations.sha(source.read_bytes())
+    rows, truncated = mutations.manifest(source, args.function, args.limit)
+    rows, held = partition(rows, args.holdout_lines)
+    args.out.mkdir()
+    original = tmp/"original"
+    base = mutations.prepare(args, original)
+    args.cmd = shlex.join(base)
+    base_binary = mutations.sha(Path(base[0]).read_bytes()) if args.bin else None
+    if args.unit and unit(args, original)["outcome"] != "survived":
+        raise ValueError("original failed unit tests")
+    try:
+        fixed = checked_plan(args)
+    except SystemExit as exc:
+        raise ValueError("cannot generate the initial requirement plan") from exc
+    pbt = generate_sample(args)
+    sample = diagnosis.load_pbt(pbt, json.loads(fixed.read_bytes()))
+    if diagnosis.drive(args, args.cmd, pbt, args.obs)["status"] != "CONFORMS":
+        raise ValueError("original failed PBT replay")
+    checks = {"fixed": (args, fixed), "pbt": (args, pbt)}
+    commands = execute(args, tmp, rows, checks)
     scores = score(rows, ["fixed", "pbt"] + (["unit"] if args.unit else []))
     review = reevaluate(args, commands, sample, scores)
+    extra = {}
+    complete = True
+    if held:
+        evaluation = evaluate_holdout(args, tmp, held, checks, review["selection"])
+        extra["holdout"] = evaluation
+        complete = not evaluation["excluded"] and evaluation["detected"]["fixed"] == evaluation["comparable"]
     if mutations.sha(source.read_bytes()) != args.original:
         raise ValueError("source changed during run")
     return dict(schema="xiryu-mutation/v1", original_binary=base_binary,
@@ -242,7 +304,7 @@ def run(args, tmp):
                             build_timeout=args.build_timeout), source=str(args.source), original=args.original,
                 function=args.function, truncated=truncated, seed=args.seed, episodes=args.episodes,
                 depth=args.depth, variants=rows, baseline=scores, review=review,
-                elapsed_ms=elapsed(start), exit_code=0 if not truncated and not scores["excluded"]
+                **extra, elapsed_ms=elapsed(start), exit_code=0 if complete and not truncated and not scores["excluded"]
                 and scores["detected"]["fixed"] == scores["comparable"] else 3)
 
 
@@ -257,6 +319,8 @@ def main():
     p.add_argument("--domain", required=True)
     p.add_argument("--req", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--holdout-lines", type=lambda value: [int(n) for n in value.split(",")],
+                   help="comma-separated source lines reserved for evaluation after selection")
     p.add_argument("--suggest-obs", action="store_true")
     for name, default in (("seed", 7), ("episodes", 8), ("depth", 12), ("limit", 8),
                           ("rounds", 3), ("timeout", 30), ("build-timeout", 180)):
