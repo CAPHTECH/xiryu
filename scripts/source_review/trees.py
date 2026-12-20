@@ -148,7 +148,7 @@ def collect(source, lang, owner, method, fn, body):
                             source.fields.setdefault((owner, value), set()).add(field)
 
 
-def parse(content, language):
+def syntax_tree(content, language):
     try:
         from tree_sitter_language_pack import get_parser
         parser = get_parser(language)
@@ -160,6 +160,11 @@ def parse(content, language):
         while child := next((n for n in bad.children if n.has_error), None):
             bad = child
         raise ValueError(f"{language} parse error near line {bad.start_point.row + 1}")
+    return root
+
+
+def parse(content, language):
+    root = syntax_tree(content, language)
     source = Source()
     for owner, method, fn, body in declarations(root):
         collect(source, language, owner, method, fn, body)

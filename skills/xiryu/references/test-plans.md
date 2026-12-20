@@ -505,3 +505,52 @@ Do not assume every detail of the observed state belongs in the requirement.
   3 incomplete, 5 invalid trace). A tool or protocol error gives 2. With a conforming
   original, only an untruncated run with all supplied variants initially detected returns
   0. Otherwise review the findings at exit 3. No variants means original checks only.
+
+## Implementation mutations
+
+Use `xiryu test mutate` to compare a fixed requirement plan and a coverage-guided
+PBT sample on the same source edits. Optionally include an ordinary test adapter.
+Use a built checkout, CaDiCaL and a trusted disposable project. Drivers, adapters
+and build scripts have normal process access. Source copies do not isolate files
+outside the copy, network services or persistent state. Reset the fixture each time.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+p=examples/conformance/payment
+w=$(mktemp -d)
+"$x" test mutate --project "$p" --source payment.py --function step --unit unit.py \
+  --domain workflow --req "$p/first_retry.txt" --out "$w/run" \
+  examples/api/payment_v2_design.dsl examples/api/payment_diff_obs.toml
+```
+
+Expect exit 3 and `xiryu-mutation/v1` on stdout and in `report.json`. The initial
+unit and fixed plans each detect one of five edits. PBT detects all five. Two
+rounds add an acceptance condition and boundary checks, raising the fixed-plan
+count to five. Inspect `review.selection` and each round's diagnosis before
+editing requirements. Paths are relative to the output directory. Null means
+keep the input. These are proposals evaluated on the same edits used to derive
+them. Require independent review before adoption.
+
+Choose a project-relative UTF-8 source file and one unambiguous function.
+Python uses the source as a stdio driver unless `--driver FILE` is supplied.
+An optional project-relative `--unit FILE` Python adapter runs in each copy
+and emits only `{"status":"pass"}` with exit 0 or `{"status":"failed","test":"name"}`
+with exit 1 for an actual assertion. Rust requires `--bin NAME`, the grammar pack
+in `scripts/source_review/requirements.txt`, a lockfile and cached dependencies.
+Each build uses its own target directory. The driver inherits the CLI working
+directory. Read project files relative to the copied script or binary.
+
+Use `--limit` to bound edits, `--seed`, `--episodes` and `--depth` for PBT,
+`--rounds 0` for measurement alone and `--suggest-obs` for matching hidden fields.
+Only a strict increase in the detected set with a passing original and no
+unresolved comparisons advances the loop. The first qualifying change wins.
+Check `baseline.excluded` before interpreting rates. Failures must repeat and
+all methods use the same comparable cohort. An empty denominator yields null.
+`baseline.gain_over_unit` divides extra detections from fixed and PBT together
+by the cohort size (null without unit tests). `gain_over_fixed` does the same
+for PBT additions to fixed. Neither includes the review rounds.
+Exit 0 requires every enumerated edit detected by the initial fixed plan, with
+no exclusions or truncation. Exit 2 signals invalid inputs or failed setup.
+Exit 3 includes survivors, exclusions or truncation. Surviving tests cannot
+establish source coverage or equivalence. See the [Japanese guide](../../../docs/implementation-mutation.ja.md)
+for the Rust example and available edits.

@@ -116,6 +116,8 @@ class Models(unittest.TestCase):
             "pipeline": ["parse -> solve -> accept_first -> accept_second -> finish",
                          "parse -> solve -> witness", "bad_input", "parse -> bad_protocol",
                          "parse -> solve -> reject_first", "parse -> solve -> accept_first -> reject_second"],
+            "mutation": ["prepare -> measure -> suggest -> verify -> choose",
+                         "prepare -> measure -> suggest -> uncertain"],
             "feedback": ["sample -> reference -> confirm -> repeat -> publish",
                          "sample -> reference -> confirm -> repeat -> reject",
                          "sample -> reference -> confirm -> disable", "diagnose -> rank -> review"],
