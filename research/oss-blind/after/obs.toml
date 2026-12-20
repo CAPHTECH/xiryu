@@ -1,0 +1,6 @@
+schema = "xiryu-obs/v1"
+
+[map]
+ready = "$.ready"
+inserted = "$.inserted"
+wrong = "$.wrong"
