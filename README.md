@@ -22,7 +22,7 @@ Use [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-tes
 
 [Sample unit test gaps](skills/xiryu/references/test-plans.md#unit-call-gaps) with `test source --unit-gaps`. Compare argument classes and call order, then check rejection and side effects separately in a candidate driver.
 
-[Collect PBT counterexamples](skills/xiryu/references/test-plans.md#triage-independent-pbt-runs) with `xiryu test triage --runs N`. Each seed starts a fresh process. Exit 1 retains violations even when no signature reproduces.
+[Collect PBT counterexamples](skills/xiryu/references/test-plans.md#triage-independent-pbt-runs) with `xiryu test triage --runs N`. Each seed starts a fresh process. Exit 1 retains violations even when no signature reproduces. Add `--unit-review DIR` to prioritize enabled actions and sequences linked to sampled Python unit gaps.
 
 Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-mutations) to compare unit tests, fixed plans and PBT on isolated Python or Rust edits. Recheck proposed requirements without changing the original files. Reserve source lines with `--holdout-lines 23,26,29` to measure gains and losses after selection on the payment example.
 

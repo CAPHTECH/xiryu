@@ -951,6 +951,7 @@ def drive(
     pbt: bool = False,
     pbt_strategy: str = "random",
     mutation_action: str | None = None,
+    unit_guidance: dict | None = None,
     _replay_cache: dict | None = None,
     version: str | None = None,
     check_properties: bool = False,
@@ -1040,6 +1041,8 @@ def drive(
     if plan_path is not None or pbt:
         identity = test_plan.inputs(domain, spec_text, obs_text, _decl_spec, schema=schema)
         if pbt:
+            if unit_guidance is not None and unit_guidance["inputs"] != identity:
+                raise runner.XiryuError("unit review does not match PBT domain, model, spec or observations")
             plan = dict(schema=test_plan.SCHEMA, domain=domain, inputs=identity, cases=[], check_properties=True)
             digest = None
         else:
@@ -1084,7 +1087,8 @@ def drive(
                     "nothing to drive: every spec action is an env action the implementation did not declare (no verdict)"
                 )
             if pbt:
-                search = pbt_search.Search(model, drivable, rng, drv.stats, pbt_strategy, mutation_action)
+                search = pbt_search.Search(model, drivable, rng, drv.stats, pbt_strategy, mutation_action,
+                                           unit_guidance)
                 observations = {}
             pairs = _pair_analysis(model, drivable) if hs["parallel"] and cases is None else []
             ep = _Episode()
@@ -1460,6 +1464,7 @@ def _run_conformance_cli(
     pbt_dir: str | None = None,
     pbt_strategy: str | None = None,
     mutation_action: str | None = None,
+    unit_guidance: dict | None = None,
     reference_cmd: str | None = None,
     shrink_budget: int | None = None,
     version: str | None = None,
@@ -1546,7 +1551,7 @@ def _run_conformance_cli(
     report = drive(
         spec_text, obs_text, argv, **common,
         plan_path=plan_path, pbt=pbt_dir is not None, check_properties=check_properties,
-        pbt_strategy=pbt_strategy or "random", mutation_action=mutation_action,
+        pbt_strategy=pbt_strategy or "random", mutation_action=mutation_action, unit_guidance=unit_guidance,
         episodes=episodes, depth=depth, seed=seed, parallel_rate=parallel_rate,
         check_init=check_init, require_action_coverage=require_action_coverage, require_enabled=require_enabled,
     )

@@ -1032,3 +1032,41 @@ without violations. Invalid traces stop the campaign with 5. Execution errors
 stop with 2 and may leave partial per-seed files without a final index.
 Use the original suite for adoption and coverage decisions. Keep discoveries
 on the current target separate from detection of later regressions.
+
+### Guide PBT from unit gaps
+
+Run the [unit call gaps example](#unit-call-gaps) first. In the same shell,
+use its alternative model, projection and driver. The review can remain on hold.
+
+```sh
+r=$w/review/alternative
+d="python3 -B scripts/source_review/witness.py $r/rule.json $a/expanded.py"
+"$x" test triage --domain protocol "$r/model.dsl" "$r/obs.toml" --cmd "$d" \
+  --out "$w/guided" --runs 2 --depth 4 --unit-review "$w/review" --arm alternative
+"$x" test triage --domain protocol "$r/model.dsl" "$r/obs.toml" --cmd "$d" \
+  --out "$w/control" --runs 2 --depth 4
+```
+
+Expect exit 0 for both. The guided run requests the successor twice across the
+two seeds. The flags select the sampled review arm (default `baseline`). Regenerate
+older reviews if they lack guidance. Unknown samples, missing links, mismatched
+model inputs and `--pbt-strategy random` with unit guidance give exit 2.
+Check the driver and source revision yourself. A model input match does not
+identify the implementation. The command always runs the supplied `--cmd`.
+
+- In `--focus unit-gaps`, a function or method with an API gap and no examples
+  was absent from both samples. It may be private or unreachable. Ask the user's
+  AI to justify the public API, arguments and observables. Only sampled links
+  enter guidance. Adjacent source calls within one step can suggest that action.
+  Only consecutive steps in the same case can suggest an action pair.
+- At a single known model state, a seeded coin flip reserves half the probability
+  for ordinary coverage. Otherwise prefer an enabled successor after its applied
+  predecessor, then untried linked actions and pair starts. Ordinary coverage
+  resumes after these priorities. Ambiguous states keep the belief-aware sampler.
+  A short budget can miss other paths and rejection checks. Compare with the
+  control using identical seeds, depth, episodes and replay limits.
+- Read `findings.json` and each seed's `report.json` under `coverage.guidance.unit`.
+  Request counts measure selection, not observed source calls. `untried_state_actions`
+  counts enabled direct hints left unrequested at visited singleton decision
+  states, excluding pair-only hints. Up to three state examples help plan another
+  probe. These counts do not measure all reachable states or assertion coverage.

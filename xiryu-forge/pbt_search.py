@@ -24,7 +24,7 @@ def random_action(rng, model, drivable, ep, stats):
 class Guidance:
     """Serial request priorities. Only observed singleton states contribute to the map."""
 
-    def __init__(self, model, drivable, focus):
+    def __init__(self, model, drivable, focus, unit=None):
         self.model = model
         self.actions = drivable
         self.focus = model.to_internal.get(focus) if focus is not None else None
@@ -33,6 +33,45 @@ class Guidance:
         self.visits = {}
         self.probes = 0
         self.total = dict.fromkeys(drivable, 0)
+        self.unit = unit
+        if unit is not None:
+            def resolve(name):
+                action = model.to_internal.get(name)
+                if action not in drivable:
+                    raise runner.XiryuError("unit review contains an undrivable action")
+                return action
+
+            self.targets = {resolve(a) for a in unit["actions"]}
+            self.follow = {}
+            for a, b in unit["pairs"]:
+                self.follow.setdefault(resolve(a), set()).add(resolve(b))
+            self.attempted_pairs = set()
+            self.remaining = {}
+            self.direct = 0
+
+    def unit_choice(self, ep, key, counts, enabled, rng):
+        if key not in self.remaining:
+            self.remaining[key] = self.targets.intersection(enabled)
+        # Leave ordinary coverage (including negative probes) a chance even
+        # when every new state has the same set of enabled hints.
+        if rng.random() >= 0.5:
+            return None
+        # Try a missing successor even if it was tried after another predecessor.
+        last = ep.log[-1]
+        previous = self.model.to_internal.get(last.get("action"))
+        if last.get("outcome") == "applied" and previous in self.follow:
+            choices = [a for a in enabled if a in self.follow[previous]
+                       and (key, previous, a) not in self.attempted_pairs]
+            if choices:
+                action = self.least_tried(choices, counts, rng)
+                self.attempted_pairs.add((key, previous, action))
+                return action
+        unseen = [a for a in enabled if a not in counts]
+        choices = [a for a in unseen if a in self.targets] or [a for a in unseen if a in self.follow]
+        if choices:
+            self.direct += 1
+            return self.least_tried(choices, self.total, rng)
+        return None
 
     def choose(self, ep, rng):
         # For ambiguous beliefs the caller keeps the ordinary belief-aware generator.
@@ -49,7 +88,10 @@ class Guidance:
 
         # Revisit the mutation site once per new pre-state, including the first
         # state in which the guard stops holding. Then explore other transitions.
-        if self.focus is not None and self.focus not in counts:
+        preferred = self.unit_choice(ep, key, counts, enabled, rng) if self.unit is not None else None
+        if preferred is not None:
+            action = preferred
+        elif self.focus is not None and self.focus not in counts:
             action = self.focus
         else:
             previous = self.model.to_internal.get(ep.log[-1].get("action"))
@@ -64,6 +106,8 @@ class Guidance:
                     new = [a for a in enabled if not self.total[a]]
                     pool = new or enabled
                 action = self.least_tried(pool, counts, rng)
+        if self.unit is not None:
+            self.remaining[key].discard(action)
         counts[action] = counts.get(action, 0) + 1
         self.probes += 1
         self.total[action] += 1
@@ -75,20 +119,30 @@ class Guidance:
         return rng.choice([a for a in pool if counts.get(a, 0) == fewest])
 
     def summary(self):
-        return dict(source_states=len(self.visits), state_action_pairs=sum(map(len, self.visits.values())),
-                    guided_requests=self.probes)
+        result = dict(source_states=len(self.visits), state_action_pairs=sum(map(len, self.visits.values())),
+                      guided_requests=self.probes)
+        if self.unit is not None:
+            examples = []
+            for key, actions in self.remaining.items():
+                if actions and len(examples) < 3:
+                    examples.append(dict(state=self.model.pub_state(dict(zip(self.model.names, key))),
+                                         actions=sorted(self.model.pub(a) for a in actions)))
+            result["unit"] = dict(untried_state_actions=sum(map(len, self.remaining.values())), examples=examples,
+                                  arm=self.unit["arm"], actions=self.unit["actions"], pairs=self.unit["pairs"],
+                                  action_requests=self.direct, pair_requests=len(self.attempted_pairs))
+        return result
 
 
 class Search:
     """One seeded campaign. Selection resumes only after the caller checks the previous reply."""
 
-    def __init__(self, model, drivable, rng, stats, strategy, focus):
+    def __init__(self, model, drivable, rng, stats, strategy, focus, unit=None):
         self.model = model
         self.actions = drivable
         self.rng = rng
         self.stats = stats
         self.labels = {a: {"action": model.pub(a)} for a in drivable}
-        self.guidance = Guidance(model, drivable, focus) if strategy != "random" else None
+        self.guidance = Guidance(model, drivable, focus, unit) if strategy != "random" else None
 
     def steps(self, ep, depth, case, result):
         for _ in range(depth):

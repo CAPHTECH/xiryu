@@ -437,6 +437,82 @@ serve(reset, step, snapshot)
             alias.symlink_to(tmp, target_is_directory=True)
         return patch.dict(os.environ, TMPDIR=str(alias))
 
+    def test_unseen_definition_has_no_invented_action(self):
+        import shutil
+        app = self.source.parent/"app"
+        shutil.copytree(REPO/"research/unit-gaps/app", app)
+        with (app/"service.py").open("a") as out:
+            out.write("\ndef untouched(): return 42\n")
+        sample = self.unit_gaps("unseen", app=app, candidate=False)["unit_gaps"]
+        self.assertIn(dict(api="untouched", kind="api", value="called", examples={}), sample["gaps"])
+        hints = sample["guidance"]["baseline"]
+        self.assertEqual(hints["actions"], [])
+        self.assertEqual(hints["pairs"], [["one", "one"]])
+
+    def test_unit_guidance_reaches_order_sensitive_failure(self):
+        import shlex
+        import shutil
+        root = self.source.parent
+        f = REPO/"research/unit-gaps"
+        review = root/"review"
+        sample = self.unit_gaps("review")["unit_gaps"]
+        self.assertEqual(sample["guidance"]["alternative"]["actions"], ["negative", "zero"])
+        self.assertIn(["negative", "zero"], sample["guidance"]["alternative"]["pairs"])
+        alt = review/"alternative"
+        app = root/"app"
+        shutil.copytree(f/"app", app)
+        # Introduce one stateful implementation fault after sampling the original.
+        service = app/"service.py"
+        service.write_text(service.read_text() + """
+original = take
+previous = None
+def take(stream, limit):
+    global previous
+    before, previous = previous, limit
+    if before == -1 and limit == 0:
+        next(stream)
+    return original(stream, limit)
+""")
+        base = app/"base.py"
+        base.write_text("import service\n" + base.read_text().replace(
+            "def reset():", "def reset():\n    service.previous = None"))
+        command = shlex.join([sys.executable, "-B", str(REPO/"scripts/source_review/witness.py"),
+                              str(alt/"rule.json"), str(app/"expanded.py")])
+
+        def run(name, expected, *flags, seed=4):
+            out = root/name
+            proc = subprocess.run([native_xiryu(), "test", "triage", "--domain", "protocol",
+                alt/"model.dsl", alt/"obs.toml", "--cmd", command, "--out", out,
+                "--seed", str(seed), "--runs", "1", "--depth", "3", *flags],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(proc.returncode, expected, proc.stderr + proc.stdout)
+            if expected == 2:
+                self.assertFalse((out/"findings.json").exists())
+                return
+            return json.loads((out/f"seed-{seed}/report.json").read_bytes())
+
+        flags = ["--unit-review", review, "--arm", "alternative"]
+        control = run("control", 0)
+        self.assertNotIn("unit", control["coverage"]["guidance"])
+        guided = run("guided", 1, *flags)
+        self.assertEqual(guided["violation"]["reason_code"], "EFFECT_MISMATCH")
+        self.assertEqual(guided["pbt"]["shrink"]["status"], "reproduced")
+        self.assertEqual(guided["plan"]["document"]["cases"][0]["steps"],
+                         [dict(action="negative"), dict(action="zero")])
+        stats = guided["coverage"]["guidance"]["unit"]
+        # Seed 4 chooses zero through ordinary coverage. Only count explicit priorities.
+        self.assertEqual(stats["pair_requests"], 0)
+        self.assertEqual(stats["untried_state_actions"], 2)
+        self.assertTrue(stats["examples"])
+        run("other-control", 0, seed=7)
+        successor = run("successor", 1, *flags, seed=7)
+        self.assertEqual(successor["coverage"]["guidance"]["unit"]["pair_requests"], 1)
+        self.assertEqual(successor["pbt"]["shrink"]["status"], "reproduced")
+        run("wrong-arm", 2, "--unit-review", review)
+        run("random", 2, *flags, "--pbt-strategy", "random")
+        (review/"report.json").write_text('{"unit_gaps":{"status":"unknown"}}')
+        run("unknown", 2, *flags)
+
     def test_unit_calls_with_aliased_tempdir(self):
         with self.aliased_tempdir():
             report = self.unit_gaps("alias-review", candidate=False)

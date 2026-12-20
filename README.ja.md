@@ -22,7 +22,7 @@ Plan の差し替え前に [`xiryu test plan compare`](skills/xiryu/references/t
 
 [`test source --unit-gaps`](docs/structure-source.ja.md#通常テストと観測の不足) で、通常テストで確認できなかった引数や呼び出し順を調べ、別案の拒否・入力消費・状態変化を個別に検査できます。
 
-[`xiryu test triage --runs N`](skills/xiryu/references/test-plans.md#triage-independent-pbt-runs) はシードごとにプロセスを起動し直し、複数の反例を収集します。再現できない違反も終了コード1に反映します。
+[`xiryu test triage --runs N`](skills/xiryu/references/test-plans.md#triage-independent-pbt-runs) はシードごとにプロセスを起動し直し、複数の反例を収集します。再現できない違反も終了コード1に反映します。`--unit-review DIR` で Python の通常テストで未観測だった呼び出しに対応する操作や順序を優先できます。
 
 [`xiryu test mutate`](docs/implementation-mutation.ja.md) は Python・Rust の実装を一時コピーで変異させ、通常テスト、固定 Plan、PBT の検出力を比較します。要求と観測の候補を、原本を変更せずに再評価できます。 payment 例では `--holdout-lines 23,26,29` で候補選択に使わない変異を予約し、検出の増減を測れます。
 

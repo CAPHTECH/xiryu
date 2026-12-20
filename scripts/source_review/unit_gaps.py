@@ -42,10 +42,10 @@ def classes(calls):
     return result
 
 
-def compare(unit, samples, sites):
+def compare(unit, samples, sites, symbols):
     observed = classes(unit["calls"])
     observed.update((a, "next", b) for a, b in unit["pairs"])
-    candidates = set()
+    candidates = {(api, "api", "called") for api in symbols}
     for api, rules in sites.items():
         for site in rules:
             candidates.update((api, "site/"+site["id"], v) for v in ("below", "equal", "above")
@@ -57,22 +57,36 @@ def compare(unit, samples, sites):
                 if value in group:
                     candidates.update((api, key, v) for v in group)
     links = {}
-    for arm, (cases, traces) in samples.items():
-        for case, trace in zip(cases, traces, strict=True):
+    guidance = {}
+    for arm, (plan, traces) in samples.items():
+        actions, pairs = set(), set()
+        for case, trace in zip(plan["cases"], traces, strict=True):
             previous = None
             for i, event in enumerate(trace[1:], 1):
                 for call in event["ordered"]:
                     facts = classes([call])
+                    action = event["action"]
+                    if facts - observed:
+                        actions.add(action)
                     if previous:
-                        facts.add((previous, "next", call["api"]))
-                    previous = call["api"]
+                        api, step, prior = previous
+                        pair = (api, "next", call["api"])
+                        facts.add(pair)
+                        # An intervening step without calls still breaks action adjacency.
+                        if pair not in observed:
+                            if step == i:
+                                actions.add(action)
+                            elif step == i - 1:
+                                pairs.add((prior, action))
+                    previous = call["api"], i, action
                     for fact in facts:
                         links.setdefault(fact, {}).setdefault(arm, dict(case=case["id"], step=i,
                                                                        action=event["action"]))
+        guidance[arm] = dict(inputs=plan["inputs"], actions=sorted(actions), pairs=sorted(pairs))
     gaps = [dict(api=a, kind=k, value=v, examples=links.get((a, k, v), {}))
             for a, k, v in sorted((candidates | links.keys()) - observed)]
     return dict(status="sampled", scope="entry classes and adjacent calls only; legality and assertions unchecked",
-                unit=unit, sites=sites, gaps=gaps)
+                unit=unit, sites=sites, gaps=gaps, guidance=guidance)
 
 
 def inspect(args, report, arms):
@@ -91,7 +105,7 @@ def inspect(args, report, arms):
             plan = json.loads(path.read_bytes())
             traces = structure.collect(trial, symbols, driver_review.paths(plan), paired=True, sites=sites,
                                        extended=True)
-            samples[label] = plan["cases"], traces
-        return compare(unit, samples, sites)
+            samples[label] = plan, traces
+        return compare(unit, samples, sites, symbols.values())
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         return dict(status="unknown", reason="unit or driver sampling failed", error=type(exc).__name__)
