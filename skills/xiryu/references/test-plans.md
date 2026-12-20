@@ -575,3 +575,16 @@ are null. A miss in either group's original fixed plan still means exit 3.
 These are separate source edits in the same project. Similar behaviors can
 occur in both groups. After examining the results use fresh edits for any
 further independent evaluation.
+
+### Historical OSS comparisons
+
+Use the [historical replay guide](../../../research/oss-blind/reproduce.md) in
+a built checkout to compare frozen plans with past OSS fixes. Use a disposable
+environment for upstream test code. Keep the parent's ordinary tests separate
+from the fix's regression tests. The latter are evidence for adjudication only.
+Run `python3 -B research/oss-blind/compare.py cachetools WORK/a/raw.json` after
+the replay, substituting the actual work directory. Exit 0 and `matched 14 pairs`
+mean the recorded observations match apart from timing, including expected
+failures. This does not establish 14 bugs, a detection rate, or that all tests
+passed. Read the inclusion decisions before citing a denominator. Never use
+opened cases as new blind evidence for a tuned model.

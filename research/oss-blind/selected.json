@@ -1,0 +1,80 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "protocol",
+  "cases": [
+    {
+      "id": "expires",
+      "purpose": "witness",
+      "requirement": "expires",
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "get_a"
+        },
+        {
+          "action": "advance"
+        }
+      ]
+    },
+    {
+      "id": "replace",
+      "purpose": "witness",
+      "requirement": "replace",
+      "steps": [
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "remove_a"
+        },
+        {
+          "action": "get_b"
+        }
+      ]
+    },
+    {
+      "id": "flush",
+      "purpose": "witness",
+      "requirement": "flush",
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "clear"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "advance"
+        },
+        {
+          "action": "expire"
+        },
+        {
+          "action": "put_a"
+        }
+      ]
+    }
+  ],
+  "inputs": {
+    "domain": "590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69",
+    "spec": "86df25739543dfab192b5554aa8276255d8a1d1eaad3e907e026fb756adb7cc6",
+    "obs": "5791a9c8f4fb4cf243872dacb85df98e66aa21d48aa19e7872ad2218c3e420e8",
+    "model": "2407573d5356f608884a7dadf87622fa6cfb4233654b43e24025b17d363baf95"
+  },
+  "requirements_sha256": "3bb7b2866b6fd2e5363c9ae67f3316c3200e33dcac6ab301b6b35dad1478b2d6",
+  "check_properties": true
+}

@@ -1,0 +1,3 @@
+capability expires: put_a -> get_a -> advance
+capability replace: put_b -> put_a -> put_b -> remove_a -> get_b
+capability flush: put_a -> put_b -> clear -> put_b -> advance -> expire -> put_a

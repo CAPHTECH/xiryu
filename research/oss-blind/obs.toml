@@ -1,0 +1,7 @@
+schema = "xiryu-obs/v1"
+hidden = ["inconsistent"]
+ignore = ["$.inconsistent"]
+
+[map]
+a = "$.a"
+b = "$.b"
