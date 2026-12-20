@@ -91,7 +91,7 @@ jobs:
           test "$("$bin_dir/xiryu-kernel$exe" --protocol | tr -d '\r')" = "xiryu-kernel protocol 2"
           test "$("$bin_dir/xiryu-tt$exe" --protocol | tr -d '\r')" = "xiryu-tt protocol 2"
           test "$("$forge_dir/xiryu-forge$exe" --protocol | tr -d '\r')" = "xiryu-forge protocol 9"
-          test "$("$forge_dir/xiryu$exe" --version | tr -d '\r')" = "xiryu 0.5.1"
+          test "$("$forge_dir/xiryu$exe" --version | tr -d '\r')" = "xiryu 0.6.0"
 
       - name: Build pinned static CaDiCaL (Linux, musl via Alpine)
         if: runner.os == 'Linux'

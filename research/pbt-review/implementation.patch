@@ -54,6 +54,9 @@
 +            report["coverage"]["guidance"] = search.guidance.summary()
 --- a/xiryu-forge/delegate.py
 +++ b/xiryu-forge/delegate.py
+@@ -88 +88 @@
+-VERSION = "0.5.1"
++VERSION = "0.6.0"
 @@ -393,0 +394,4 @@
 +
 +    p_test = sub.add_parser("test", help="Generate or reduce plans, inspect source, diagnose gaps or rank observations")
