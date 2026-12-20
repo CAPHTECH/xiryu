@@ -1070,3 +1070,31 @@ identify the implementation. The command always runs the supplied `--cmd`.
   counts enabled direct hints left unrequested at visited singleton decision
   states, excluding pair-only hints. Up to three state examples help plan another
   probe. These counts do not measure all reachable states or assertion coverage.
+
+### Read findings with a review
+
+After [guided and control runs](#guide-pbt-from-unit-gaps), inspect the saved
+evidence without executing either driver or updating the review.
+
+```sh
+"$x" test source --read-review "$w/review" --triage "$w/guided" --focus findings
+"$x" test source --read-review "$w/review" --triage "$w/control" --focus findings
+```
+
+Both lookups exit 0. Expect `decision=hold`, `exit_code=0` for each campaign and
+`reproduced=0`. These fields refer to different checks. A clean sample leaves
+the proposal on hold. Check completed versus requested runs, unresolved results
+and the linked report for untried state examples. Mutation counts, if present,
+belong to the saved review arm.
+
+For a listed ID use the same command with `--focus finding/F1`. Read the reduced
+Plan relative to the triage directory. Compare its observations with the contract
+and replay on both implementations. Follow a related ID via
+`test source --read-review DIR --focus gap/ID` without `--triage`. Shared actions
+suggest related questions. They do not establish the cause of a discrepancy.
+Use `--chars` and `--offset` for longer responses.
+
+Guided lookups match the saved arm, guidance and combined Plan inputs. Other runs
+require a unique input match. Missing evidence, ambiguous matches and unavailable
+IDs exit 2. Matching inputs cannot authenticate artifacts or establish that the
+driver or implementation revision is unchanged. Keep the original reports.

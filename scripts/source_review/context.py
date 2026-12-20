@@ -83,9 +83,83 @@ def excerpt(folder, focus):
     raise ValueError("unknown focus")
 
 
+def triage_excerpt(folder, directory, focus):
+    """Correlate saved evidence only. Never run a command from either artifact."""
+    review = json.loads((folder/"report.json").read_bytes())
+    index = json.loads((directory/"findings.json").read_bytes())
+    if index["schema"] != "xiryu-test-triage/v1" or not index["inputs"]:
+        raise ValueError("unsupported triage index")
+    models = {arm: json.loads((base/"combined.json").read_bytes())["inputs"]
+              for arm, base in (("baseline", folder), ("alternative", folder/"alternative"))
+              if (base/"combined.json").is_file()}
+    hints = index.get("unit_guidance")
+    if hints:
+        arm = hints["arm"]
+        sample = review["unit_gaps"]
+        if (arm not in ("baseline", "alternative") or sample["status"] != "sampled"
+                or hints != dict(sample["guidance"][arm], arm=arm)):
+            raise ValueError("unit guidance differs from review")
+    else:
+        matches = [arm for arm, inputs in models.items() if inputs == index["inputs"]]
+        if len(matches) != 1:
+            raise ValueError("need a unique matching review arm")
+        arm = matches[0]
+    if models[arm] != index["inputs"] or (hints and hints["inputs"] != index["inputs"]):
+        raise ValueError("triage model differs from review")
+    diagnosis = review["diagnosis"]
+    decision = diagnosis["decision"]
+    result = dict(arm=arm, decision=decision["status"], reasons=decision["reasons"],
+                  scope="Saved model match only. Check target revision, driver and contract before attribution.")
+    if "mutations" in review:
+        mutations = review["mutations"]
+        result["mutations"] = dict(comparable=len(mutations["comparable"]),
+                                   survived=len(mutations["survived"][arm]), excluded=len(mutations["excluded"]))
+    if focus == "findings":
+        runs = index["runs"]
+        unresolved = [r for r in runs if r["exit_code"] and not r.get("finding")]
+        result.update(exit_code=index["exit_code"], completed=len(runs), requested=index["requested"],
+                      unresolved=len(unresolved), first_unresolved=unresolved[:1],
+                      reproduced=len(index["findings"]),
+                      next="Inspect finding/ID, unresolved reports and untried state examples before revising.")
+        remaining = [r for r in runs if r.get("untried_state_actions")]
+        if remaining:
+            result["untried_example_report"] = remaining[0]["report"]
+        result["findings"] = [dict(id=f["id"], reason=f["key"][0], action=f["key"][1],
+                                   runs=len(f["seeds"]), steps=f["steps"]) for f in index["findings"]]
+        return result
+    if not focus.startswith("finding/"):
+        raise ValueError("use --focus findings or finding/ID with --triage")
+    item = next(f for f in index["findings"] if f["id"] == focus.split("/", 1)[1])
+    seed = next(s for s in item["seeds"] if type(s) is int and item["plan"] == f"seed-{s}/regression.json")
+    run = next(r for r in index["runs"] if r["seed"] == seed)
+    import test_plan
+    saved = directory/f"seed-{seed}"
+    report = json.loads((saved/"report.json").read_bytes())
+    plan = json.loads((saved/"regression.json").read_bytes())
+    case, = plan["cases"]
+    actions = [step["action"] for step in case["steps"]]
+    if (run.get("finding") != item["id"] or run["shrink"] != "reproduced"
+            or report["pbt"]["shrink"]["status"] != "reproduced"
+            or report["settings"]["seed"] != seed or list(test_plan.failure_key(report)) != item["key"]
+            or report["plan"]["document"]["inputs"] != index["inputs"]
+            or plan["inputs"] != index["inputs"] or len(actions) != item["steps"]
+            or (actions[-1] if actions else None) != item["key"][1]):
+        raise ValueError("inconsistent regression evidence")
+    if len(item["key"]) > 4:
+        result.update(forbids=item["key"][4], state=item["key"][5])
+    result.update(id=item["id"], plan=item["plan"], reason=item["key"][0], actions=actions,
+                  observed=item["key"][2], prior_sample=item["key"][3],
+                  next="Replay the Plan on both targets. Inspect gap/ID and verify the observation independently.",
+                  related_by_action=[dict(id=g["id"], target=g["target"])
+                                     for g in diagnosis["gaps"] if g["kind"] == "unit_gap"
+                                     and g["fact"].get(arm, {}).get("action") in actions])
+    return result
+
+
 def read(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--read-review", required=True, type=Path)
+    parser.add_argument("--triage", type=Path, help="saved test triage directory for findings or finding/ID")
     parser.add_argument("--focus", default="summary",
                         help="summary, decision, gaps, gap/ID, history, retention, alternative, sources, driver_check, unit, unit-gaps, drafts, candidate/NAME, "
                              "mutation/ID, operation/SYMBOL, trace/INDEX, priorities, survivor/ID, links/ID, "
@@ -96,7 +170,8 @@ def read(argv):
     if args.chars < 80 or args.offset < 0:
         parser.error("use at least 80 characters and a nonnegative offset")
     try:
-        value = excerpt(args.read_review, args.focus)
+        value = (triage_excerpt(args.read_review, args.triage, args.focus) if args.triage
+                 else excerpt(args.read_review, args.focus))
         text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     except (ValueError, OSError, LookupError, StopIteration, TypeError, AttributeError) as exc:
         parser.error(f"unavailable review evidence {args.focus}: {exc}")

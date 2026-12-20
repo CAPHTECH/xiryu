@@ -508,6 +508,36 @@ def take(stream, limit):
         successor = run("successor", 1, *flags, seed=7)
         self.assertEqual(successor["coverage"]["guidance"]["unit"]["pair_requests"], 1)
         self.assertEqual(successor["pbt"]["shrink"]["status"], "reproduced")
+        def read(name, focus, rc=0):
+            proc = subprocess.run([native_xiryu(), "test", "source", "--read-review", review,
+                                   "--triage", root/name, "--focus", focus, "--chars", "5000"],
+                                  capture_output=True, text=True, timeout=15)
+            self.assertEqual(proc.returncode, rc, proc.stderr + proc.stdout)
+            if rc == 0:
+                return json.loads(proc.stdout)
+
+        original = (review/"report.json").read_bytes()
+        app.rename(root/"offline")  # All lookups below must work offline.
+        self.assertEqual(read("control", "findings")["reproduced"], 0)
+        summary = read("guided", "findings")
+        self.assertEqual((summary["arm"], summary["decision"], summary["exit_code"]),
+                         ("alternative", "hold", 1))
+        self.assertEqual(summary["findings"][0]["id"], "F1")
+        detail = read("guided", "finding/F1")
+        self.assertEqual(detail["actions"], ["negative", "zero"])
+        self.assertTrue(detail["observed"]["consumed"])
+        self.assertIn(["take", "argument/limit", "zero"], [g["target"] for g in detail["related_by_action"]])
+        read("guided", "finding/F99", 2)
+        self.assertEqual(original, (review/"report.json").read_bytes())
+        index = root/"guided/findings.json"
+        broken = json.loads(index.read_bytes())
+        broken["findings"][0]["key"][0] = "OTHER"
+        index.write_text(json.dumps(broken))
+        read("guided", "finding/F1", 2)
+        broken["inputs"]["spec"] = "changed"
+        index.write_text(json.dumps(broken))
+        read("guided", "findings", 2)
+        (root/"offline").rename(app)
         run("wrong-arm", 2, "--unit-review", review)
         run("random", 2, *flags, "--pbt-strategy", "random")
         (review/"report.json").write_text('{"unit_gaps":{"status":"unknown"}}')
