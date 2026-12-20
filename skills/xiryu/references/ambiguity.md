@@ -193,3 +193,25 @@ whether notification stops after a temporary subscription is interrupted.
 A missing pair is a review question. A null proposal means only that all
 feasible pairs in the saved model were covered. For example, an operation
 during dispatch can escape every test if timing was never represented.
+
+### Compare insertion timing
+
+For synchronous event delivery, try the same operation before dispatch,
+inside a callback and after dispatch. Observe entry and exit order, remaining
+registrations and the next delivery. A correct call count can hide an occupied
+registration slot. Ask whether interrupted invocations consume their allowance.
+
+In a built research checkout, run:
+
+```sh
+p=research/requirement-sufficiency/insertion
+python3 -B "$p/check.py" -v
+python3 -B "$p/questions.py"
+```
+
+Exit 0 checks the recorded experiment, including expected violations.
+The example proposes depth 2 after a registration survived the depth 1
+probe. With pymitter v1.1.3, `reproduce.py 2 2` records three calls.
+The count-only conformance check passes at depth 1 and reports
+CONFORMANCE_VIOLATED at depth 2. This follow-up rule is specific to the
+fixture. Synchronous re-entry does not cover concurrent or async scheduling.

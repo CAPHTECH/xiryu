@@ -1,0 +1,60 @@
+{
+  "ddd1114149d2e47ad46f764d13429dfc2f478f3a": {
+    "sequential": {
+      "before": 0,
+      "returned_function": true,
+      "installed": true,
+      "calls": [
+        1,
+        2,
+        3
+      ]
+    },
+    "nested": {
+      "before": 1,
+      "returned_function": true,
+      "installed": false,
+      "calls": [
+        1,
+        2
+      ]
+    },
+    "other_event": {
+      "before": 1,
+      "returned_function": true,
+      "installed": false,
+      "calls": [
+        1
+      ]
+    }
+  },
+  "98c58a4b7dee768a1d1def4a21adf52d8dbace81": {
+    "sequential": {
+      "before": 0,
+      "returned_function": true,
+      "installed": true,
+      "calls": [
+        1,
+        2,
+        3
+      ]
+    },
+    "nested": {
+      "before": 1,
+      "returned_function": true,
+      "installed": false,
+      "calls": [
+        1,
+        2
+      ]
+    },
+    "other_event": {
+      "before": 1,
+      "returned_function": true,
+      "installed": false,
+      "calls": [
+        1
+      ]
+    }
+  }
+}

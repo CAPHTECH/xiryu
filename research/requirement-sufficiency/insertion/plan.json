@@ -1,0 +1,801 @@
+{
+  "cases": {
+    "once_repeat_before": {
+      "inputs": [
+        "once",
+        "repeat",
+        "before"
+      ],
+      "expected": {
+        "log": [
+          "+nested",
+          "-nested"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "once_repeat_during": {
+      "inputs": [
+        "once",
+        "repeat",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "once_repeat_after": {
+      "inputs": [
+        "once",
+        "repeat",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "once_cancel_before": {
+      "inputs": [
+        "once",
+        "cancel",
+        "before"
+      ],
+      "expected": {
+        "log": [],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "once_cancel_during": {
+      "inputs": [
+        "once",
+        "cancel",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "once_cancel_after": {
+      "inputs": [
+        "once",
+        "cancel",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "once_replace_before": {
+      "inputs": [
+        "once",
+        "replace",
+        "before"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "once_replace_during": {
+      "inputs": [
+        "once",
+        "replace",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "once_replace_after": {
+      "inputs": [
+        "once",
+        "replace",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "once_clear_all_before": {
+      "inputs": [
+        "once",
+        "clear_all",
+        "before"
+      ],
+      "expected": {
+        "log": [],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "once_clear_all_during": {
+      "inputs": [
+        "once",
+        "clear_all",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "once_clear_all_after": {
+      "inputs": [
+        "once",
+        "clear_all",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "once_interrupt_during": {
+      "inputs": [
+        "once",
+        "interrupt",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "!outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": true
+      }
+    },
+    "twice_repeat_before": {
+      "inputs": [
+        "twice",
+        "repeat",
+        "before"
+      ],
+      "expected": {
+        "log": [
+          "+nested",
+          "-nested",
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_repeat_during": {
+      "inputs": [
+        "twice",
+        "repeat",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "+nested",
+          "-nested",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_repeat_after": {
+      "inputs": [
+        "twice",
+        "repeat",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer",
+          "+nested",
+          "-nested"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_cancel_before": {
+      "inputs": [
+        "twice",
+        "cancel",
+        "before"
+      ],
+      "expected": {
+        "log": [],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_cancel_during": {
+      "inputs": [
+        "twice",
+        "cancel",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_cancel_after": {
+      "inputs": [
+        "twice",
+        "cancel",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_replace_before": {
+      "inputs": [
+        "twice",
+        "replace",
+        "before"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_replace_during": {
+      "inputs": [
+        "twice",
+        "replace",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_replace_after": {
+      "inputs": [
+        "twice",
+        "replace",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_clear_all_before": {
+      "inputs": [
+        "twice",
+        "clear_all",
+        "before"
+      ],
+      "expected": {
+        "log": [],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_clear_all_during": {
+      "inputs": [
+        "twice",
+        "clear_all",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_clear_all_after": {
+      "inputs": [
+        "twice",
+        "clear_all",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "twice_interrupt_during": {
+      "inputs": [
+        "twice",
+        "interrupt",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "!outer",
+          "+probe1",
+          "-probe1"
+        ],
+        "registered": [
+          1,
+          0,
+          0
+        ],
+        "interrupted": true
+      }
+    },
+    "persistent_repeat_before": {
+      "inputs": [
+        "persistent",
+        "repeat",
+        "before"
+      ],
+      "expected": {
+        "log": [
+          "+nested",
+          "-nested",
+          "+outer",
+          "-outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_repeat_during": {
+      "inputs": [
+        "persistent",
+        "repeat",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "+nested",
+          "-nested",
+          "-outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_repeat_after": {
+      "inputs": [
+        "persistent",
+        "repeat",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer",
+          "+nested",
+          "-nested",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_cancel_before": {
+      "inputs": [
+        "persistent",
+        "cancel",
+        "before"
+      ],
+      "expected": {
+        "log": [],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_cancel_during": {
+      "inputs": [
+        "persistent",
+        "cancel",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_cancel_after": {
+      "inputs": [
+        "persistent",
+        "cancel",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_replace_before": {
+      "inputs": [
+        "persistent",
+        "replace",
+        "before"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_replace_during": {
+      "inputs": [
+        "persistent",
+        "replace",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_replace_after": {
+      "inputs": [
+        "persistent",
+        "replace",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_clear_all_before": {
+      "inputs": [
+        "persistent",
+        "clear_all",
+        "before"
+      ],
+      "expected": {
+        "log": [],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_clear_all_during": {
+      "inputs": [
+        "persistent",
+        "clear_all",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_clear_all_after": {
+      "inputs": [
+        "persistent",
+        "clear_all",
+        "after"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "-outer"
+        ],
+        "registered": [
+          0,
+          0,
+          0
+        ],
+        "interrupted": false
+      }
+    },
+    "persistent_interrupt_during": {
+      "inputs": [
+        "persistent",
+        "interrupt",
+        "during"
+      ],
+      "expected": {
+        "log": [
+          "+outer",
+          "!outer",
+          "+probe1",
+          "-probe1",
+          "+probe2",
+          "-probe2"
+        ],
+        "registered": [
+          1,
+          1,
+          1
+        ],
+        "interrupted": true
+      }
+    }
+  },
+  "rejected": [
+    "once_interrupt_before",
+    "once_interrupt_after",
+    "twice_interrupt_before",
+    "twice_interrupt_after",
+    "persistent_interrupt_before",
+    "persistent_interrupt_after"
+  ]
+}
