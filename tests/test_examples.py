@@ -118,6 +118,7 @@ CONFORMANCE_EXAMPLE = {
     "conformance/payment/payment.py",
     "conformance/payment/stdio_driver.py",
     "conformance/payment/payment.mjs",
+    "conformance/payment/service.mjs",
     "conformance/payment/stdio_driver.mjs",
 }
 # Declarative DSFL examples exercised by tests/test_declarative_dsfl.py and tests/test_infra_e2e.py.

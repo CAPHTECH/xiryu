@@ -1,8 +1,6 @@
 """Payment service with configurable retry policy for the DSFL demo."""
 import sys
 
-from stdio_driver import serve
-
 
 def payment(limit=2, reject_all=False):
     st = {}
@@ -45,5 +43,6 @@ def payment(limit=2, reject_all=False):
 
 
 if __name__ == "__main__":
+    from stdio_driver import serve
     limit = int(sys.argv[1]) if len(sys.argv) > 1 else 2
     serve(*payment(limit, sys.argv[2:] == ["reject_all"]))

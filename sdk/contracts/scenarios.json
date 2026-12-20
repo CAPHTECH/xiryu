@@ -1,0 +1,11 @@
+{
+  "normal": {"exit": 0, "status": "CONFORMS", "cases": ["PASS", "PASS"]},
+  "one_retry": {"exit": 1, "status": "CONFORMANCE_VIOLATED", "reason": "ENABLED_REJECTED", "cases": ["CONFORMANCE_VIOLATED", "NOT_RUN"]},
+  "coverage": {"exit": 3, "status": "COVERAGE_INSUFFICIENT", "cases": ["PASS", "PASS"]},
+  "env": {"exit": 3, "status": "INCOMPLETE", "reason": "UNDRIVEN_ENV", "cases": ["INCOMPLETE", "INCOMPLETE"]},
+  "projection": {"exit": 5, "status": "INVALID_TRACE", "reason": "UNMAPPED_FIELD", "cases": ["INVALID_TRACE", "NOT_RUN"]},
+  "malformed": {"exit": 2},
+  "version": {"exit": 2},
+  "absent": {"exit": 2},
+  "timeout": {"exit": 2}
+}

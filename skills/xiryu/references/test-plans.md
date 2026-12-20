@@ -133,3 +133,24 @@ strings. Unknown fields or missing references fail before that request. Only 403
 time, phase and charge count even after rejection. The adapter does not retry writes.
 A separate GET is meaningful here because the fixture changes only on driven events.
 Do not assume that for an independently advancing production service.
+
+## Framework SDKs
+
+Use the [monorepo SDKs](../../../sdk/README.md) for native test discovery and reporting.
+They use a built checkout and the existing conformance command. Run only the package you need.
+For example, in a Python 3.11+ environment with pytest 8+ installed, run from the checkout:
+
+```sh
+(cd sdk/python && python3 -m pytest --collect-only -q)
+(cd sdk/python && python3 -m pytest -v)
+(cd sdk/python && PAYMENT_LIMIT=1 python3 -m pytest -v -rs)
+```
+
+Collection lists two IDs without starting the target. Expect two passes (exit 0),
+then second_retry fails at retry_gateway_timeout step 4 with ENABLED_REJECTED
+and reject_third_retry is NOT_RUN (pytest exit 1). Use the unfiltered runner for a suite verdict.
+`whole_plan: true` explicitly permits all operations when a selected case starts.
+A green filtered view cannot establish that all cases passed. Missing tooling, invalid output,
+insufficient coverage and incomplete execution are not successful conformance.
+Framework exit codes differ from the CLI's. Run `python3 sdk/verify.py pytest` after setup
+to check error paths too. It returns 0 when the expected positive and negative outcomes agree.

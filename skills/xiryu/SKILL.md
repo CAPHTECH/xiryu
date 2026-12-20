@@ -308,6 +308,10 @@ OBSERVATIONALLY_EQUIVALENT requires closure over the driven inputs and mapped ob
 Both `meta --obs` and `distinguish` finish checking the current search depth before reporting a witness. A state budget cutoff prevents expansion of a partial next depth.
 INCOMPLETE, UNSUPPORTED and ERROR leave the question open. The audit exit and score stay unchanged.
 
+For pytest, Vitest, Jest, cargo test, Swift Testing, JUnit 5 or Go, see
+[the test runner SDK guide](references/test-plans.md#framework-sdks). A test-name filter
+selects displayed cases and may still drive the entire plan. Use an isolated fixture.
+
 For a repeatable sequence use [serial implementation test plans](references/test-plans.md).
 Run `conformance --domain workflow SPEC OBS --plan FILE --cmd CMD --check-properties --json`.
 Exit 0 covers driven observations only, 1 means a violation, 2 an error, 3 incomplete or insufficient coverage and 5 an invalid projection.
