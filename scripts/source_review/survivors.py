@@ -11,7 +11,7 @@ import implementation_mutations as edits
 
 def replay(ctx, row, edit, entry, cases, wrap=True):
     with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)/"copy"
+        root = Path(temp).resolve()/"copy"
         edits.prepare(ctx, root, edit)
         unit = cases is None
         request = dict(source=str(root/ctx.source), entry=str(root/entry), offset=row["offset"],

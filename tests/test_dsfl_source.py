@@ -425,7 +425,7 @@ serve(reset, step, snapshot)
         self.assertEqual(proc.returncode, 3, proc.stderr)
         return json.loads((out/"report.json").read_bytes())
 
-    def test_unit_calls_with_aliased_tempdir(self):
+    def aliased_tempdir(self):
         import os
         from unittest.mock import patch
         alias = self.source.parent/"alias"
@@ -435,7 +435,10 @@ serve(reset, step, snapshot)
             alias = tmp.parent/"tmp"/".."/"tmp"
         else:
             alias.symlink_to(tmp, target_is_directory=True)
-        with patch.dict(os.environ, TMPDIR=str(alias)):
+        return patch.dict(os.environ, TMPDIR=str(alias))
+
+    def test_unit_calls_with_aliased_tempdir(self):
+        with self.aliased_tempdir():
             report = self.unit_gaps("alias-review", candidate=False)
         self.assertEqual(report["unit_gaps"]["status"], "sampled")
 
@@ -620,7 +623,8 @@ serve(reset, step, snapshot)
         flags = ["--project", app, "--function", "extend", "--unit", "unit.py", "--operation", "clear"]
         original = self.driver_review("plain", *flags)
         out = self.source.parent/"explain"
-        result = self.driver_review("explain", *flags, "--explain-survivors")
+        with self.aliased_tempdir():
+            result = self.driver_review("explain", *flags, "--explain-survivors")
         self.assertNotIn("explanations", original["mutations"])
         for key in ("scores", "detected", "comparable", "excluded", "unit_comparison"):
             self.assertEqual(result["mutations"][key], original["mutations"][key])
