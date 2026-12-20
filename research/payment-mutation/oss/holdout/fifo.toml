@@ -1,0 +1,8 @@
+schema = "xiryu-obs/v1"
+
+hidden = ["last_a", "last_b", "last_c"]
+[map]
+a = "$.a"
+b = "$.b"
+c = "$.c"
+inconsistent = "$.inconsistent"

@@ -1,0 +1,10 @@
+schema = "xiryu-obs/v1"
+hidden = ["returned_a", "returned_b", "invalid_ids"]
+ignore = ["$.returned_a", "$.returned_b", "$.invalid_ids"]
+
+[map]
+a = "$.a"
+b = "$.b"
+marked_a = "$.marked_a"
+marked_b = "$.marked_b"
+inconsistent = "$.inconsistent"

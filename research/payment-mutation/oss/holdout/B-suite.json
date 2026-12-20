@@ -1,0 +1,8 @@
+{
+  "domain": "protocol",
+  "spec": "fifo.dsl",
+  "obs": "fifo.toml",
+  "plan": "B.json",
+  "whole_plan": true,
+  "check_properties": true
+}

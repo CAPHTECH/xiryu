@@ -1,0 +1,2 @@
+capability auto: auto_pair -> mark_one -> mark_both -> mark_none
+capability explicit: explicit_pair -> mark_none -> mark_both

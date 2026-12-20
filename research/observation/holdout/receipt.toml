@@ -1,0 +1,7 @@
+"schema" = "xiryu-obs/v1"
+"hidden" = ["queued"]
+"ignore" = ["$.queued"]
+
+[map]
+"saved" = "$.saved"
+"receipt" = "$.receipt"

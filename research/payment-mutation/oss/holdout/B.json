@@ -1,0 +1,35 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "protocol",
+  "cases": [
+    {
+      "id": "basic",
+      "purpose": "witness",
+      "requirement": "basic",
+      "steps": [
+        {
+          "action": "put_a"
+        },
+        {
+          "action": "put_b"
+        },
+        {
+          "action": "get_a"
+        },
+        {
+          "action": "put_c"
+        },
+        {
+          "action": "get_b"
+        }
+      ]
+    }
+  ],
+  "inputs": {
+    "domain": "590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69",
+    "spec": "20a1d325e16b83bbb4f6591e3e1699b2f36bd6557d055cbcc2baa4cfe36081e8",
+    "obs": "46db12b6629194f8307e71f8c180a49823991a8ad53d90af2f87d58b75e41238",
+    "model": "816f0aa46f78303184a5704b28312c9c8ef5c2e1ba0baaa6fd84e87608d6ebec"
+  },
+  "requirements_sha256": "f4b08953db4b38db307023cf99c5b824fd0d6179d687299e5bad68459b1e0b5c"
+}

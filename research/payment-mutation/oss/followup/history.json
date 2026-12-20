@@ -1,0 +1,29 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "protocol",
+  "cases": [
+    {
+      "id": "overwrite",
+      "purpose": "witness",
+      "requirement": "overwrite",
+      "steps": [
+        {
+          "action": "write_one"
+        },
+        {
+          "action": "write_two"
+        },
+        {
+          "action": "fetch_value"
+        }
+      ]
+    }
+  ],
+  "inputs": {
+    "domain": "590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69",
+    "spec": "c6806bf34a556e8437b008df50c4721e1055163a492ea010871db16f9a17ffa6",
+    "obs": "903f5008e0a09dea02f06560016c04f4b0e25be52bb19eea61c1158132492d08",
+    "model": "adea02233425780b4ffcd59e5be3b3a95dd5de03980e9d24cfb4e2c162e2c3c0"
+  },
+  "requirements_sha256": "2e164c7d2cccee55fd71f265811750e7affb90169eea1e47c7d3683f1164466b"
+}

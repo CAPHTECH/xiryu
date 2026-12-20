@@ -1,0 +1,1 @@
+capability basic: put_a -> put_b -> get_a -> put_c -> get_b

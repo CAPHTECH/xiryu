@@ -1,0 +1,1 @@
+capability update: put_a -> put_b -> mark_all -> drop_a

@@ -1,0 +1,382 @@
+{
+  "schema": "xiryu-ranking/v1",
+  "source": "source.json",
+  "deferred": [],
+  "candidates": {
+    "queued": {
+      "checks": {
+        "requirements": {
+          "status": "CONFORMS"
+        },
+        "pbt": {
+          "status": "CONFORMS"
+        }
+      },
+      "variants": {
+        "message": {
+          "outcome": "detected",
+          "attempts": [
+            {
+              "stage": "requirements",
+              "status": "CONFORMANCE_VIOLATED",
+              "reason": "EFFECT_MISMATCH",
+              "step": 1,
+              "case": "submit_once",
+              "requirement": "submit_once",
+              "actions": [
+                "submit"
+              ]
+            }
+          ],
+          "stage": "requirements",
+          "witness": {
+            "plan": "candidate-1.json",
+            "violation": {
+              "status": "CONFORMANCE_VIOLATED",
+              "reason": "EFFECT_MISMATCH",
+              "step": 1,
+              "case": "submit_once",
+              "requirement": "submit_once",
+              "actions": [
+                "submit"
+              ]
+            }
+          }
+        },
+        "receipt": {
+          "outcome": "survived",
+          "attempts": [
+            {
+              "stage": "requirements",
+              "status": "CONFORMS"
+            },
+            {
+              "stage": "pbt",
+              "status": "CONFORMS"
+            }
+          ]
+        },
+        "both": {
+          "outcome": "detected",
+          "attempts": [
+            {
+              "stage": "requirements",
+              "status": "CONFORMANCE_VIOLATED",
+              "reason": "EFFECT_MISMATCH",
+              "step": 1,
+              "case": "submit_once",
+              "requirement": "submit_once",
+              "actions": [
+                "submit"
+              ]
+            }
+          ],
+          "stage": "requirements",
+          "witness": {
+            "plan": "candidate-3.json",
+            "violation": {
+              "status": "CONFORMANCE_VIOLATED",
+              "reason": "EFFECT_MISMATCH",
+              "step": 1,
+              "case": "submit_once",
+              "requirement": "submit_once",
+              "actions": [
+                "submit"
+              ]
+            }
+          }
+        },
+        "retry": {
+          "outcome": "detected",
+          "attempts": [
+            {
+              "stage": "requirements",
+              "status": "CONFORMS"
+            },
+            {
+              "stage": "pbt",
+              "status": "CONFORMANCE_VIOLATED",
+              "reason": "REJECTED_STATE_CHANGED",
+              "step": 2,
+              "case": "pbt/7/0",
+              "requirement": null,
+              "actions": [
+                "submit",
+                "submit"
+              ]
+            }
+          ],
+          "stage": "pbt",
+          "witness": {
+            "plan": "candidate-4.json",
+            "violation": {
+              "status": "CONFORMANCE_VIOLATED",
+              "reason": "REJECTED_STATE_CHANGED",
+              "step": 2,
+              "case": "pbt/7/0",
+              "requirement": null,
+              "actions": [
+                "submit",
+                "submit"
+              ]
+            }
+          }
+        }
+      },
+      "sites": [
+        {
+          "symbol": "submit",
+          "action": "submit",
+          "lines": [
+            19
+          ]
+        }
+      ],
+      "projection": "review-obs-1.toml",
+      "directory": "review-obs-1"
+    },
+    "receipt": {
+      "checks": {
+        "requirements": {
+          "status": "CONFORMS"
+        },
+        "pbt": {
+          "status": "CONFORMS"
+        }
+      },
+      "variants": {
+        "message": {
+          "outcome": "survived",
+          "attempts": [
+            {
+              "stage": "requirements",
+              "status": "CONFORMS"
+            },
+            {
+              "stage": "pbt",
+              "status": "CONFORMS"
+            }
+          ]
+        },
+        "receipt": {
+          "outcome": "detected",
+          "attempts": [
+            {
+              "stage": "requirements",
+              "status": "CONFORMANCE_VIOLATED",
+              "reason": "EFFECT_MISMATCH",
+              "step": 1,
+              "case": "submit_once",
+              "requirement": "submit_once",
+              "actions": [
+                "submit"
+              ]
+            }
+          ],
+          "stage": "requirements",
+          "witness": {
+            "plan": "candidate-2.json",
+            "violation": {
+              "status": "CONFORMANCE_VIOLATED",
+              "reason": "EFFECT_MISMATCH",
+              "step": 1,
+              "case": "submit_once",
+              "requirement": "submit_once",
+              "actions": [
+                "submit"
+              ]
+            }
+          }
+        },
+        "both": {
+          "outcome": "detected",
+          "attempts": [
+            {
+              "stage": "requirements",
+              "status": "CONFORMANCE_VIOLATED",
+              "reason": "EFFECT_MISMATCH",
+              "step": 1,
+              "case": "submit_once",
+              "requirement": "submit_once",
+              "actions": [
+                "submit"
+              ]
+            }
+          ],
+          "stage": "requirements",
+          "witness": {
+            "plan": "candidate-3.json",
+            "violation": {
+              "status": "CONFORMANCE_VIOLATED",
+              "reason": "EFFECT_MISMATCH",
+              "step": 1,
+              "case": "submit_once",
+              "requirement": "submit_once",
+              "actions": [
+                "submit"
+              ]
+            }
+          }
+        },
+        "retry": {
+          "outcome": "survived",
+          "attempts": [
+            {
+              "stage": "requirements",
+              "status": "CONFORMS"
+            },
+            {
+              "stage": "pbt",
+              "status": "CONFORMS"
+            }
+          ]
+        }
+      },
+      "sites": [
+        {
+          "symbol": "submit",
+          "action": "submit",
+          "lines": [
+            21
+          ]
+        }
+      ],
+      "projection": "review-obs-2.toml",
+      "directory": "review-obs-2"
+    }
+  },
+  "scope": "Fixed variants and plans. Individual observation gains only.",
+  "baseline": {
+    "checks": {
+      "requirements": {
+        "status": "CONFORMS"
+      },
+      "pbt": {
+        "status": "CONFORMS"
+      }
+    },
+    "variants": {
+      "saved": {
+        "outcome": "detected",
+        "attempts": [
+          {
+            "stage": "requirements",
+            "status": "CONFORMANCE_VIOLATED",
+            "reason": "EFFECT_MISMATCH",
+            "step": 1,
+            "case": "submit_once",
+            "requirement": "submit_once",
+            "actions": [
+              "submit"
+            ]
+          }
+        ],
+        "stage": "requirements",
+        "witness": {
+          "plan": "candidate-1.json",
+          "violation": {
+            "status": "CONFORMANCE_VIOLATED",
+            "reason": "EFFECT_MISMATCH",
+            "step": 1,
+            "case": "submit_once",
+            "requirement": "submit_once",
+            "actions": [
+              "submit"
+            ]
+          }
+        }
+      },
+      "message": {
+        "outcome": "survived",
+        "attempts": [
+          {
+            "stage": "requirements",
+            "status": "CONFORMS"
+          },
+          {
+            "stage": "pbt",
+            "status": "CONFORMS"
+          }
+        ]
+      },
+      "receipt": {
+        "outcome": "survived",
+        "attempts": [
+          {
+            "stage": "requirements",
+            "status": "CONFORMS"
+          },
+          {
+            "stage": "pbt",
+            "status": "CONFORMS"
+          }
+        ]
+      },
+      "both": {
+        "outcome": "survived",
+        "attempts": [
+          {
+            "stage": "requirements",
+            "status": "CONFORMS"
+          },
+          {
+            "stage": "pbt",
+            "status": "CONFORMS"
+          }
+        ]
+      },
+      "retry": {
+        "outcome": "survived",
+        "attempts": [
+          {
+            "stage": "requirements",
+            "status": "CONFORMS"
+          },
+          {
+            "stage": "pbt",
+            "status": "CONFORMS"
+          }
+        ]
+      }
+    }
+  },
+  "ranking": [
+    {
+      "field": "queued",
+      "detected": [
+        "both",
+        "message",
+        "retry"
+      ],
+      "additional": [
+        "both",
+        "message",
+        "retry"
+      ]
+    },
+    {
+      "field": "receipt",
+      "detected": [
+        "both",
+        "receipt"
+      ],
+      "additional": [
+        "receipt"
+      ]
+    }
+  ],
+  "baseline_detected": [
+    "saved"
+  ],
+  "additional_detected": [
+    "both",
+    "message",
+    "receipt",
+    "retry"
+  ],
+  "excluded": [],
+  "comparable": 5,
+  "baseline_rate": 0.2,
+  "additional_rate": 0.8,
+  "exit_code": 3
+}

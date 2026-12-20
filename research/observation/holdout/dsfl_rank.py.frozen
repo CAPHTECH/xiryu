@@ -1,0 +1,152 @@
+"""Rank static observation hints by additional confirmed detections on fixed plans."""
+import argparse
+from pathlib import Path
+import json
+import sys
+import tomllib
+
+import dsfl_diagnose as diagnosis
+import dsfl_plan as plans
+import dsfl_source as source
+
+
+def select(review, obs):
+    ignored = tomllib.loads(obs.read_text(encoding="utf-8-sig")).get("ignore", [])
+    sites, deferred = {}, []
+    for op in review["operations"]:
+        if "missing_action" in op:
+            deferred.append(dict(symbol=op["symbol"], reason="missing_action"))
+            continue
+        for signal in op["signals"]:
+            for hint in signal["candidates"]:
+                field = hint["field"]
+                origin = dict(symbol=op["symbol"], action=op["action"], lines=signal["lines"])
+                if hint["review"] == "observe_hidden" and "$."+field in ignored and "mapping_example" in hint:
+                    sites.setdefault(field, []).append(origin)
+                elif hint["review"] != "check_semantics":
+                    reason = "manual_projection" if hint["review"] == "observe_hidden" else hint["review"]
+                    deferred.append(dict(origin, field=field, reason=reason))
+    return sites, deferred
+
+
+def prioritize(hits):
+    """Greedy marginal coverage. Deterministic ties and no duplicate credit."""
+    remaining = dict(hits)
+    seen = set()
+    result = []
+    while remaining:
+        field = min(remaining, key=lambda f: (-len(hits[f]-seen), -len(hits[f]), f))
+        detected = remaining.pop(field)
+        result.append(dict(field=field, detected=sorted(detected), additional=sorted(detected-seen)))
+        seen.update(detected)
+    return result, sorted(seen)
+
+
+def evaluate(args, obs, inputs, variants, folder):
+    """Only a confirmed single-case violation earns credit. Save each witness separately."""
+    folder.mkdir()
+    local = argparse.Namespace(**{**vars(args), "out": folder})
+    result = dict(checks={}, variants={})
+    paths = {}
+    for stage, doc in inputs.items():
+        path = diagnosis.write(folder/(stage+".json"), doc)
+        ref = diagnosis.drive(local, args.cmd, path, obs)
+        result["checks"][stage] = diagnosis.evidence(ref)
+        if ref["status"] != "CONFORMS":
+            return result, ref["exit_code"]
+        paths[stage] = path
+    for index, (name, cmd) in enumerate(variants, 1):
+        row = result["variants"][name] = dict(outcome="survived", attempts=[])
+        for stage, path in paths.items():
+            doc = diagnosis.drive(local, cmd, path, obs)
+            item = dict(stage=stage, **diagnosis.evidence(doc))
+            row["attempts"].append(item)
+            if doc["status"] == "CONFORMS":
+                continue
+            row["outcome"] = "unresolved"
+            v = doc.get("violation") or {}
+            if (doc["status"] == "CONFORMANCE_VIOLATED" and v.get("episode") is not None
+                    and v["reason_code"] != "IMPLEMENTATION_ERROR"):
+                witness = diagnosis.verified_case(local, index, cmd, obs, plans.extract(doc), doc)
+                if witness:
+                    row.update(outcome="detected", stage=stage, witness=witness)
+            break
+    return result, 0
+
+
+def rank(args):
+    plan = plans.generate(args)
+    plan["check_properties"] = True
+    inputs = dict(requirements=plan, pbt=diagnosis.load_pbt(args.pbt_plan, plan))
+    review = source.inspect(args)
+    sites, deferred = select(review, args.obs)
+    args.out.mkdir()
+    diagnosis.write(args.out/"source.json", review)
+    report = dict(schema="xiryu-ranking/v1", source="source.json", deferred=deferred,
+                  candidates={}, scope="Fixed variants and plans. Individual observation gains only.")
+    base, code = evaluate(args, args.obs, inputs, args.variant, args.out/"baseline")
+    report["baseline"] = base
+    if code:
+        return report, code
+    rows = base["variants"]
+    survivors = [(name, cmd) for name, cmd in args.variant if rows[name]["outcome"] == "survived"]
+    excluded = {k for k, row in rows.items() if row["outcome"] == "unresolved"}
+    known = sorted(k for k, row in rows.items() if row["outcome"] == "detected")
+    hits = {}
+    if sites and survivors:
+        for obs in diagnosis.suggest_projections(args.obs, args.out):
+            field, = diagnosis.check_projection(args.obs, obs)
+            if field not in sites:
+                continue
+            digest = plans.tp.digest(plans.runner._read_input(obs))
+            rebound = {stage: dict(doc, inputs=dict(doc["inputs"], obs=digest))
+                       for stage, doc in inputs.items()}
+            run, code = evaluate(args, obs, rebound, survivors, args.out/obs.stem)
+            report["candidates"][field] = dict(run, sites=sites[field], projection=obs.name,
+                                               directory=obs.stem)
+            if code:
+                return report, code
+            hits[field] = set()
+            for name, row in run["variants"].items():
+                if row["outcome"] == "unresolved":
+                    excluded.add(name)
+                elif row["outcome"] == "detected":
+                    hits[field].add(name)
+    elif sites:
+        deferred.extend(dict(field=f, reason="no_survivors") for f in sites)
+    ranking, gained = prioritize({field: names-excluded for field, names in hits.items()})
+    comparable = len(rows) - len(excluded)
+    report.update(ranking=ranking, baseline_detected=known, additional_detected=gained,
+                  excluded=sorted(excluded), comparable=comparable,
+                  baseline_rate=len(known)/comparable if comparable else None,
+                  additional_rate=len(gained)/comparable if comparable else None)
+    return report, 3 if gained or deferred or excluded or survivors else 0
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    source.source_options(p)
+    p.add_argument("--req", type=Path, required=True)
+    p.add_argument("--cmd", required=True, help="original disposable driver")
+    p.add_argument("--variant", nargs=2, action="append", required=True, metavar=("NAME", "COMMAND"))
+    p.add_argument("--pbt-plan", type=Path, required=True, help="fixed strict PBT plan")
+    p.add_argument("--out", type=Path, required=True, help="new directory")
+    p.add_argument("--timeout", type=int, default=30)
+    p.add_argument("--boundaries", metavar="ACTION")
+    args = p.parse_args()
+    if not 1 <= args.timeout <= 3600 or len({name for name, _ in args.variant}) != len(args.variant):
+        p.error("use unique variant names and a timeout in 1..3600 seconds")
+    try:
+        report, code = rank(args)
+        report["exit_code"] = code
+        diagnosis.write(args.out/"report.json", report)
+        print(json.dumps(report, indent=2))
+        return code
+    except (ValueError, OSError, SyntaxError, KeyError, TypeError, IndexError, AttributeError,
+            plans.runner.XiryuError) as exc:
+        print(f"dsfl_rank: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

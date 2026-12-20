@@ -1,0 +1,2 @@
+capability update_ids: insert_a -> mark_all
+capability remove_ids: insert_a -> remove_by_id

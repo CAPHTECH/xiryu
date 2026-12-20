@@ -1,0 +1,29 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "protocol",
+  "cases": [
+    {
+      "id": "third",
+      "purpose": "witness",
+      "requirement": "third",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        }
+      ]
+    }
+  ],
+  "inputs": {
+    "domain": "590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69",
+    "spec": "8e40c8b692894768c9afeae01e26017a45d0fb771cf9bc63ee69778bff4ab171",
+    "obs": "0eba487e42a95c860cce6e3e3eda3096c6f41d39481edb9726f3f71efc8a436a",
+    "model": "fbd10f7755a3e24d29d9d488e982d866c45165f293b00a4a33fc8b571a5f62b7"
+  },
+  "requirements_sha256": "965139124d07781299f89684372955e940dd8cc796a7f4dfe2c479d6da283289"
+}

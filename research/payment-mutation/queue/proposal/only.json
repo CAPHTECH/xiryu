@@ -1,0 +1,757 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "protocol",
+  "cases": [
+    {
+      "id": "third_a/0",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": false,
+        "returned": false,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_a/1",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": true,
+        "returned": false,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_a/2",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": false,
+        "returned": false,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_a/3",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": true,
+        "returned": false,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_a/4",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": false,
+        "returned": true,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_a/5",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": true,
+        "returned": true,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_a/6",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": false,
+        "returned": true,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_a/7",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": true,
+        "returned": true,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_a/8",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": false,
+        "returned": true,
+        "value_b": true,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_a/9",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": true,
+        "returned": true,
+        "value_b": true,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_a/10",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": false,
+        "returned": true,
+        "value_b": true,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_a/11",
+      "purpose": "must_enable",
+      "requirement": "third_a",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_a"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": true,
+        "returned": true,
+        "value_b": true,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/0",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": false,
+        "returned": false,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/1",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": true,
+        "returned": false,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/2",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": false,
+        "returned": false,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/3",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": true,
+        "returned": false,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/4",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": false,
+        "returned": true,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/5",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": true,
+        "returned": true,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/6",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": false,
+        "returned": true,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/7",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": true,
+        "returned": true,
+        "value_b": false,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/8",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": false,
+        "returned": true,
+        "value_b": true,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/9",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": false,
+        "middle_b": false,
+        "back_b": true,
+        "returned": true,
+        "value_b": true,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/10",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_a"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": false,
+        "returned": true,
+        "value_b": true,
+        "bad": false
+      }
+    },
+    {
+      "id": "third_b/11",
+      "purpose": "must_enable",
+      "requirement": "third_b",
+      "steps": [
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "push_b"
+        },
+        {
+          "action": "pop"
+        },
+        {
+          "action": "push_b"
+        }
+      ],
+      "before": {
+        "occupied": true,
+        "pair": true,
+        "triple": false,
+        "front_b": true,
+        "middle_b": false,
+        "back_b": true,
+        "returned": true,
+        "value_b": true,
+        "bad": false
+      }
+    }
+  ],
+  "inputs": {
+    "domain": "590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69",
+    "spec": "42b99bfb9c39b60d8c03b7e88ebaf100e3e31d2700990059d6e80e6e58efc9f2",
+    "obs": "18c0feaa85a1a88839c36e7c638c289f9344adc916f6c604906be5850aa71629",
+    "model": "31742aedb7d09e98141759c830f66ebe0596e218fe30dc2493a0ed9583b6df12"
+  },
+  "requirements_sha256": "05ad45105970e26b5f007d8518a9e104c9e09dfcae8b11d0f39f5eecb6ea366e"
+}

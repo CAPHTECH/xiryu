@@ -1,0 +1,8 @@
+{
+  "domain": "protocol",
+  "spec": "batch.dsl",
+  "obs": "batch.toml",
+  "plan": "F.json",
+  "whole_plan": true,
+  "check_properties": true
+}

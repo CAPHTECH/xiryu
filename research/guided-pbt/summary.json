@@ -1,0 +1,286 @@
+{
+  "unit": {
+    "detected": [
+      3,
+      3,
+      3
+    ],
+    "first_batch": [
+      3,
+      3,
+      3
+    ],
+    "score": 0.1875,
+    "additional_to_unit": [
+      0,
+      0,
+      0
+    ],
+    "additional_to_fixed": [
+      1,
+      1,
+      1
+    ],
+    "missed": [
+      [
+        "M1",
+        "M10",
+        "M11",
+        "M12",
+        "M13",
+        "M14",
+        "M15",
+        "M16",
+        "M2",
+        "M3",
+        "M7",
+        "M8",
+        "M9"
+      ],
+      [
+        "M1",
+        "M10",
+        "M11",
+        "M12",
+        "M13",
+        "M14",
+        "M15",
+        "M16",
+        "M2",
+        "M3",
+        "M7",
+        "M8",
+        "M9"
+      ],
+      [
+        "M1",
+        "M10",
+        "M11",
+        "M12",
+        "M13",
+        "M14",
+        "M15",
+        "M16",
+        "M2",
+        "M3",
+        "M7",
+        "M8",
+        "M9"
+      ]
+    ],
+    "median_ms": 56.4,
+    "median_steps": null
+  },
+  "fixed": {
+    "detected": [
+      6,
+      6,
+      6
+    ],
+    "first_batch": [
+      6,
+      6,
+      6
+    ],
+    "score": 0.375,
+    "additional_to_unit": [
+      4,
+      4,
+      4
+    ],
+    "additional_to_fixed": [
+      0,
+      0,
+      0
+    ],
+    "missed": [
+      [
+        "M10",
+        "M11",
+        "M12",
+        "M13",
+        "M14",
+        "M15",
+        "M16",
+        "M6",
+        "M8",
+        "M9"
+      ],
+      [
+        "M10",
+        "M11",
+        "M12",
+        "M13",
+        "M14",
+        "M15",
+        "M16",
+        "M6",
+        "M8",
+        "M9"
+      ],
+      [
+        "M10",
+        "M11",
+        "M12",
+        "M13",
+        "M14",
+        "M15",
+        "M16",
+        "M6",
+        "M8",
+        "M9"
+      ]
+    ],
+    "median_ms": 361.8,
+    "median_steps": 4.0
+  },
+  "random": {
+    "detected": [
+      13,
+      14,
+      15
+    ],
+    "first_batch": [
+      11,
+      11,
+      10
+    ],
+    "score": 0.875,
+    "additional_to_unit": [
+      11,
+      11,
+      12
+    ],
+    "additional_to_fixed": [
+      7,
+      8,
+      9
+    ],
+    "missed": [
+      [
+        "M11",
+        "M6",
+        "M8"
+      ],
+      [
+        "M12",
+        "M8"
+      ],
+      [
+        "M12"
+      ]
+    ],
+    "median_ms": 157.6,
+    "median_steps": 11.5
+  },
+  "coverage": {
+    "detected": [
+      16,
+      16,
+      15
+    ],
+    "first_batch": [
+      10,
+      12,
+      11
+    ],
+    "score": 0.9791666666666666,
+    "additional_to_unit": [
+      13,
+      13,
+      12
+    ],
+    "additional_to_fixed": [
+      10,
+      10,
+      9
+    ],
+    "missed": [
+      [],
+      [],
+      [
+        "M11"
+      ]
+    ],
+    "median_ms": 162.0,
+    "median_steps": 20,
+    "added_to_random": [
+      [
+        "M11",
+        "M6",
+        "M8"
+      ],
+      [
+        "M12",
+        "M8"
+      ],
+      [
+        "M12"
+      ]
+    ],
+    "lost_vs_random": [
+      [],
+      [],
+      [
+        "M11"
+      ]
+    ]
+  },
+  "mutation": {
+    "detected": [
+      16,
+      15,
+      15
+    ],
+    "first_batch": [
+      13,
+      15,
+      14
+    ],
+    "score": 0.9583333333333334,
+    "additional_to_unit": [
+      13,
+      12,
+      12
+    ],
+    "additional_to_fixed": [
+      10,
+      9,
+      9
+    ],
+    "missed": [
+      [],
+      [
+        "M16"
+      ],
+      [
+        "M16"
+      ]
+    ],
+    "median_ms": 154.9,
+    "median_steps": 7.0,
+    "added_to_random": [
+      [
+        "M11",
+        "M6",
+        "M8"
+      ],
+      [
+        "M12",
+        "M8"
+      ],
+      [
+        "M12"
+      ]
+    ],
+    "lost_vs_random": [
+      [],
+      [
+        "M16"
+      ],
+      [
+        "M16"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+schema = "xiryu-obs/v1"
+hidden = ["changed"]
+[map]
+stored = "$.stored"
+fetched = "$.fetched"
+read_new = "$.read_new"

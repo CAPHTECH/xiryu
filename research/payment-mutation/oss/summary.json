@@ -1,0 +1,151 @@
+{
+  "tinydb": {
+    "n": 44,
+    "complete": 34,
+    "arms": {
+      "U": {
+        "count": {
+          "error": 7,
+          "killed": 34,
+          "pass": 3
+        },
+        "median_s": 5.799,
+        "complete_kills": 31,
+        "complete_union": 31,
+        "extra_on_green": []
+      },
+      "E": {
+        "count": {
+          "no_line_hit": 17,
+          "error": 13,
+          "killed": 6,
+          "pass": 8
+        },
+        "median_s": 0.515,
+        "complete_kills": null,
+        "complete_union": null,
+        "extra_on_green": []
+      },
+      "R": {
+        "count": {
+          "error": 9,
+          "no_line_hit": 8,
+          "pass": 8,
+          "killed": 19
+        },
+        "median_s": 0.515,
+        "complete_kills": 19,
+        "complete_union": 31,
+        "extra_on_green": []
+      },
+      "D": {
+        "count": {
+          "error": 9,
+          "no_line_hit": 8,
+          "pass": 8,
+          "killed": 19
+        },
+        "median_s": 0.791,
+        "complete_kills": 19,
+        "complete_union": 31,
+        "extra_on_green": []
+      }
+    },
+    "upstream_pass": [
+      "t19",
+      "t22",
+      "t31"
+    ],
+    "D_vs_R": [],
+    "D_unresolved_U": [],
+    "U_on_green_D": [
+      "t02",
+      "t03",
+      "t04",
+      "t07",
+      "t10",
+      "t11",
+      "t26",
+      "t29",
+      "t30",
+      "t34",
+      "t37",
+      "t39"
+    ]
+  },
+  "cachetools": {
+    "n": 31,
+    "complete": 15,
+    "arms": {
+      "U": {
+        "count": {
+          "killed": 21,
+          "timeout": 5,
+          "error": 5
+        },
+        "median_s": 2.719,
+        "complete_kills": 15,
+        "complete_union": 15,
+        "extra_on_green": []
+      },
+      "E": {
+        "count": {
+          "pass": 5,
+          "error": 6,
+          "killed": 11,
+          "no_line_hit": 7,
+          "timeout": 2
+        },
+        "median_s": 0.515,
+        "complete_kills": null,
+        "complete_union": null,
+        "extra_on_green": []
+      },
+      "R": {
+        "count": {
+          "pass": 4,
+          "error": 6,
+          "killed": 12,
+          "no_line_hit": 7,
+          "timeout": 2
+        },
+        "median_s": 0.515,
+        "complete_kills": 7,
+        "complete_union": 15,
+        "extra_on_green": []
+      },
+      "D": {
+        "count": {
+          "pass": 4,
+          "error": 6,
+          "killed": 12,
+          "no_line_hit": 7,
+          "timeout": 2
+        },
+        "median_s": 0.815,
+        "complete_kills": 7,
+        "complete_union": 15,
+        "extra_on_green": []
+      }
+    },
+    "upstream_pass": [],
+    "D_vs_R": [],
+    "D_unresolved_U": [
+      "c07",
+      "c10",
+      "c22",
+      "c23",
+      "c25"
+    ],
+    "U_on_green_D": [
+      "c01",
+      "c12",
+      "c13",
+      "c14",
+      "c17",
+      "c18",
+      "c19",
+      "c21"
+    ]
+  }
+}

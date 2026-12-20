@@ -1,0 +1,11 @@
+schema = "xiryu-obs/v1"
+
+[map]
+a = "$.a"
+b = "$.b"
+marked_a = "$.marked_a"
+marked_b = "$.marked_b"
+inconsistent = "$.inconsistent"
+returned_a = "$.returned_a"
+returned_b = "$.returned_b"
+invalid_ids = "$.invalid_ids"

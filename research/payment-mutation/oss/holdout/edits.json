@@ -1,0 +1,442 @@
+{
+  "tinydb": {
+    "source": "02fe25fc7da803487a631ac29d380e8e8b8537de7fd9b09adbfc5309248712fc",
+    "edits": [
+      {
+        "symbol": "Table.insert",
+        "line": 150,
+        "col": 11,
+        "op": "negate",
+        "old": "not isinstance(document, Mapping)",
+        "new": "not (not isinstance(document, Mapping))",
+        "id": "vt01",
+        "sha": "68481ce568d7c9292822aece31a098ca1dd84e1e02f096f9d77faf6614c387f4"
+      },
+      {
+        "symbol": "Table.insert",
+        "line": 154,
+        "col": 11,
+        "op": "negate",
+        "old": "isinstance(document, self.document_class)",
+        "new": "not (isinstance(document, self.document_class))",
+        "id": "vt02",
+        "sha": "8e8b8a0beb2b10213d3ab6a0725dce7265793748523253a4318b781acd47aea2"
+      },
+      {
+        "symbol": "Table.insert",
+        "line": 160,
+        "col": 12,
+        "op": "omit-write",
+        "old": "self._next_id = None",
+        "new": "pass",
+        "id": "vt03",
+        "sha": "3eecaaf5f3c0c22373ada138b963f094e0ca3b8796d69203c3713a7aab4695a2"
+      },
+      {
+        "symbol": "Table.insert",
+        "line": 167,
+        "col": 15,
+        "op": "negate",
+        "old": "doc_id in table",
+        "new": "not (doc_id in table)",
+        "id": "vt04",
+        "sha": "4b2ebac277d6b36ec0dcd93f8e83d8c41a6488e031dbba545882d3376253eb4e"
+      },
+      {
+        "symbol": "Table.insert",
+        "line": 174,
+        "col": 12,
+        "op": "omit-write",
+        "old": "table[doc_id] = dict(document)",
+        "new": "pass",
+        "id": "vt05",
+        "sha": "715b5b8e84a350ae0308bc599c19bdf607c6c2f0b8310a45a72eff7e3236ca33"
+      },
+      {
+        "symbol": "Table.insert",
+        "line": 177,
+        "col": 8,
+        "op": "omit-call",
+        "old": "self._update_table(updater)",
+        "new": "pass",
+        "id": "vt06",
+        "sha": "807e86c10a4905f23a39297b95aefcccbc9e32d6bae6bf11e108a0f947c89506"
+      },
+      {
+        "symbol": "Table.insert",
+        "line": 179,
+        "col": 8,
+        "op": "return-none",
+        "old": "return doc_id",
+        "new": "return None",
+        "id": "vt07",
+        "sha": "f5017ee8ed67858fd0123653e7ffa6c6e91996a51515546c0ad4f51e1773896e"
+      },
+      {
+        "symbol": "Table.insert_multiple",
+        "line": 194,
+        "col": 19,
+        "op": "negate",
+        "old": "not isinstance(document, Mapping)",
+        "new": "not (not isinstance(document, Mapping))",
+        "id": "vt08",
+        "sha": "3c49f658299774dc65c63f625a83bb928fdc6ae98847c21219a8b5aef217915e"
+      },
+      {
+        "symbol": "Table.insert_multiple",
+        "line": 197,
+        "col": 19,
+        "op": "negate",
+        "old": "isinstance(document, self.document_class)",
+        "new": "not (isinstance(document, self.document_class))",
+        "id": "vt09",
+        "sha": "218ce4961b1bc704c2b7b38bf1e66875e90694fb233abd2da59832b3aa98e255"
+      },
+      {
+        "symbol": "Table.insert_multiple",
+        "line": 199,
+        "col": 23,
+        "op": "negate",
+        "old": "document.doc_id in table",
+        "new": "not (document.doc_id in table)",
+        "id": "vt10",
+        "sha": "18f6bb1efd5ee4895f8974639ccb8bc48f716568f2276183241775118aa8b6c0"
+      },
+      {
+        "symbol": "Table.insert_multiple",
+        "line": 209,
+        "col": 20,
+        "op": "omit-call",
+        "old": "doc_ids.append(doc_id)",
+        "new": "pass",
+        "id": "vt11",
+        "sha": "0eccb74fa08be7a3ab10a34ae437ec1d585c04cd36964dcfd17feb766f009141"
+      },
+      {
+        "symbol": "Table.insert_multiple",
+        "line": 210,
+        "col": 20,
+        "op": "omit-write",
+        "old": "table[doc_id] = dict(document)",
+        "new": "pass",
+        "id": "vt12",
+        "sha": "fcc5dffe2b01124f3e7070d3ad9c914a0e19f6bd5566498f3026ad788bd131d1"
+      },
+      {
+        "symbol": "Table.insert_multiple",
+        "line": 217,
+        "col": 16,
+        "op": "omit-call",
+        "old": "doc_ids.append(doc_id)",
+        "new": "pass",
+        "id": "vt13",
+        "sha": "1b571b3dec7300658ba09167472a484302811f9bfd52edf3742d080a95230d32"
+      },
+      {
+        "symbol": "Table.insert_multiple",
+        "line": 218,
+        "col": 16,
+        "op": "omit-write",
+        "old": "table[doc_id] = dict(document)",
+        "new": "pass",
+        "id": "vt14",
+        "sha": "5677d7bfa7f4bf4121e2c4e589f1b4c5f53c3aa0b8ccfc04fd8b9a4254779291"
+      },
+      {
+        "symbol": "Table.insert_multiple",
+        "line": 221,
+        "col": 8,
+        "op": "omit-call",
+        "old": "self._update_table(updater)",
+        "new": "pass",
+        "id": "vt15",
+        "sha": "082cf9e9a3d1826b612a363defda43e421d9c7e6c70445b465aa3c4489c876bf"
+      },
+      {
+        "symbol": "Table.insert_multiple",
+        "line": 223,
+        "col": 8,
+        "op": "return-none",
+        "old": "return doc_ids",
+        "new": "return None",
+        "id": "vt16",
+        "sha": "1abaa8379e1c1fadd61102b7c3c3a3130e3d70824194a1ff61d6eaccad360f7f"
+      },
+      {
+        "symbol": "Table.all",
+        "line": 237,
+        "col": 8,
+        "op": "return-none",
+        "old": "return list(iter(self))",
+        "new": "return None",
+        "id": "vt17",
+        "sha": "3b89ef3745d75726af28c25964b62b4035c0fb6696b65533d35f44e678dcec24"
+      },
+      {
+        "symbol": "Table.get",
+        "line": 304,
+        "col": 11,
+        "op": "negate",
+        "old": "doc_id is not None",
+        "new": "not (doc_id is not None)",
+        "id": "vt18",
+        "sha": "49eab640ae6c695682d1fcff6fc017f1897300e1e2ce482e86d55945210e4526"
+      },
+      {
+        "symbol": "Table.get",
+        "line": 308,
+        "col": 15,
+        "op": "negate",
+        "old": "raw_doc is None",
+        "new": "not (raw_doc is None)",
+        "id": "vt19",
+        "sha": "d9917afd2e3cbf9954628e6d304d92ba46ec0f45b68fa9297d1dbe46d87b17b3"
+      },
+      {
+        "symbol": "Table.get",
+        "line": 312,
+        "col": 12,
+        "op": "return-none",
+        "old": "return self.document_class(raw_doc, doc_id)",
+        "new": "return None",
+        "id": "vt20",
+        "sha": "b6abf14d877bf6f5d9bdab436ac0f0ad134c6f0a14f6bf0b92711f6c8022236b"
+      },
+      {
+        "symbol": "Table.get",
+        "line": 314,
+        "col": 13,
+        "op": "negate",
+        "old": "doc_ids is not None",
+        "new": "not (doc_ids is not None)",
+        "id": "vt21",
+        "sha": "950ed14c97103e93a84598d9d0716b398a100ed32e192e8fd991e184ebc01450"
+      },
+      {
+        "symbol": "Table.get",
+        "line": 329,
+        "col": 13,
+        "op": "negate",
+        "old": "cond is not None",
+        "new": "not (cond is not None)",
+        "id": "vt22",
+        "sha": "674ab50358d206ab05dffd41d76ec7624c1a652831c426db5926653dca491645"
+      },
+      {
+        "symbol": "Table.get",
+        "line": 336,
+        "col": 19,
+        "op": "negate",
+        "old": "cond(doc)",
+        "new": "not (cond(doc))",
+        "id": "vt23",
+        "sha": "54fc837306ce2ce13d90844d6baddf4b20f9b1c940cfd8afc96cf59356f35b9b"
+      },
+      {
+        "symbol": "Table.contains",
+        "line": 360,
+        "col": 11,
+        "op": "negate",
+        "old": "doc_id is not None",
+        "new": "not (doc_id is not None)",
+        "id": "vt24",
+        "sha": "900343bcbb10fd7357e335bfe61a84d45e3d7917a8bc264228dd789f6f54e1c3"
+      },
+      {
+        "symbol": "Table.contains",
+        "line": 362,
+        "col": 12,
+        "op": "return-none",
+        "old": "return self.get(doc_id=doc_id) is not None",
+        "new": "return None",
+        "id": "vt25",
+        "sha": "3d20c01c29a8dc66201193ab457077c9086e3991e604ab97fe44cae22d56fa4e"
+      },
+      {
+        "symbol": "Table.contains",
+        "line": 364,
+        "col": 13,
+        "op": "negate",
+        "old": "cond is not None",
+        "new": "not (cond is not None)",
+        "id": "vt26",
+        "sha": "da01fb51b51847a22a6fe0aae821a2dc7cc8b46189a68e6a71e839ba48aab4d0"
+      },
+      {
+        "symbol": "Table.contains",
+        "line": 366,
+        "col": 12,
+        "op": "return-none",
+        "old": "return self.get(cond) is not None",
+        "new": "return None",
+        "id": "vt27",
+        "sha": "77163041a2b58707a8207bad1955c35db71f8822285d036a477fb84cd90b9939"
+      },
+      {
+        "symbol": "Table.update_multiple",
+        "line": 475,
+        "col": 15,
+        "op": "negate",
+        "old": "callable(fields)",
+        "new": "not (callable(fields))",
+        "id": "vt28",
+        "sha": "73d828f341429106a8d3090a153bd449c993def4b6922ec80f6531877f3b5593"
+      },
+      {
+        "symbol": "Table.update_multiple",
+        "line": 478,
+        "col": 16,
+        "op": "omit-call",
+        "old": "fields(table[doc_id])",
+        "new": "pass",
+        "id": "vt29",
+        "sha": "71e2eb74649154b79a8f2e82eeafb4f0b3f5fb28e9ceab7a6d39203a3274f183"
+      },
+      {
+        "symbol": "Table.update_multiple",
+        "line": 482,
+        "col": 16,
+        "op": "omit-call",
+        "old": "table[doc_id].update(fields)",
+        "new": "pass",
+        "id": "vt30",
+        "sha": "2ffec91f6cb6ec8e08f84bcb22619046b8c56d7b2ec81673272121e5f1b633a6"
+      },
+      {
+        "symbol": "Table.update_multiple",
+        "line": 501,
+        "col": 23,
+        "op": "negate",
+        "old": "_cond(table[doc_id])",
+        "new": "not (_cond(table[doc_id]))",
+        "id": "vt31",
+        "sha": "f36fade51d1e16fbbfb3175991885ea93878721a084de8b36f8f3949674c456e"
+      },
+      {
+        "symbol": "Table.update_multiple",
+        "line": 503,
+        "col": 24,
+        "op": "omit-call",
+        "old": "updated_ids.append(doc_id)",
+        "new": "pass",
+        "id": "vt32",
+        "sha": "7c540f02ad52658258135356aebe19c81a6e160414326f1c18c4212362a55687"
+      },
+      {
+        "symbol": "Table.update_multiple",
+        "line": 506,
+        "col": 24,
+        "op": "omit-call",
+        "old": "perform_update(fields, table, doc_id)",
+        "new": "pass",
+        "id": "vt33",
+        "sha": "c8e3e556253f2dba60fb972a05e5f2f531bf44a27d5096f8739e5d8d54851eeb"
+      },
+      {
+        "symbol": "Table.update_multiple",
+        "line": 509,
+        "col": 8,
+        "op": "omit-call",
+        "old": "self._update_table(updater)",
+        "new": "pass",
+        "id": "vt34",
+        "sha": "b4fdc9e58a16e642ada085837c1c43dc7cf7f273071a29eca5587c5ba9d8e67a"
+      },
+      {
+        "symbol": "Table.update_multiple",
+        "line": 511,
+        "col": 8,
+        "op": "return-none",
+        "old": "return updated_ids",
+        "new": "return None",
+        "id": "vt35",
+        "sha": "913b3df38f901eba0f044fcc7a32c5e90bd6a106ee849ff1365526b954034ee2"
+      },
+      {
+        "symbol": "Table.count",
+        "line": 635,
+        "col": 8,
+        "op": "return-none",
+        "old": "return len(self.search(cond))",
+        "new": "return None",
+        "id": "vt36",
+        "sha": "d888cc197c01fbfc97220d1fd45c42ec4ea7c7ab0db1f09816ef7aaa890960a8"
+      },
+      {
+        "symbol": "Table.__len__",
+        "line": 649,
+        "col": 8,
+        "op": "return-none",
+        "old": "return len(self._read_table())",
+        "new": "return None",
+        "id": "vt37",
+        "sha": "7d4a66094402b47d898a07016dc38e346fddea223972721545ecd8e238d11cc2"
+      }
+    ]
+  },
+  "cachetools": {
+    "source": "6d9542d16181ce482197b78d1aa33db8b190ad5e7a16d056a17d23944629e643",
+    "edits": [
+      {
+        "symbol": "FIFOCache.__setitem__",
+        "line": 150,
+        "col": 8,
+        "op": "omit-call",
+        "old": "cache_setitem(self, key, value)",
+        "new": "pass",
+        "id": "vc01",
+        "sha": "3107c306ec2ac96b308f9398139cd2811d6e7afdb72c620f2b8ce4f9f34c35e1"
+      },
+      {
+        "symbol": "FIFOCache.__setitem__",
+        "line": 152,
+        "col": 12,
+        "op": "omit-call",
+        "old": "self.__order.move_to_end(key)",
+        "new": "pass",
+        "id": "vc02",
+        "sha": "a4df02ec75cb7661e70330092d5d47c054810434a24892ce6658ae1e8a476987"
+      },
+      {
+        "symbol": "FIFOCache.__setitem__",
+        "line": 154,
+        "col": 12,
+        "op": "omit-write",
+        "old": "self.__order[key] = None",
+        "new": "pass",
+        "id": "vc03",
+        "sha": "5508f266a1699a9a10e0a117689cff860686fef7e4fd51dac51b88218f414b15"
+      },
+      {
+        "symbol": "FIFOCache.__delitem__",
+        "line": 157,
+        "col": 8,
+        "op": "omit-call",
+        "old": "cache_delitem(self, key)",
+        "new": "pass",
+        "id": "vc04",
+        "sha": "7b68b9ba26bd777459d77bb228d51c95e86b8800b65acd8eb64e40e32820d18e"
+      },
+      {
+        "symbol": "FIFOCache.__delitem__",
+        "line": 158,
+        "col": 8,
+        "op": "omit-write",
+        "old": "del self.__order[key]",
+        "new": "pass",
+        "id": "vc05",
+        "sha": "078ed141cb51d7f37c3a7172f4ff5f059d72dc6c9f6d40daf9a7b782bc41c82f"
+      },
+      {
+        "symbol": "FIFOCache.popitem",
+        "line": 167,
+        "col": 12,
+        "op": "return-none",
+        "old": "return (key, self.pop(key))",
+        "new": "return None",
+        "id": "vc06",
+        "sha": "aba828373e4f3714369e044436f040330d1df030ddd997aa94ce6ba13ff3ca47"
+      }
+    ]
+  }
+}
