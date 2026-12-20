@@ -117,6 +117,7 @@ CONFORMANCE_EXAMPLE = {
     "conformance/webhook/plan.json",
     "conformance/webhook/webhook.dsl",
     "conformance/payment/payment.py",
+    "conformance/payment/unit.py",  # exercised by tests/test_selftest_mutation.py
     "conformance/payment/stdio_driver.py",
     "conformance/payment/payment.mjs",
     "conformance/payment/service.mjs",

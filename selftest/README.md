@@ -150,6 +150,18 @@ reachability and three deliberate bypasses of the model.
   detect both variants. This gives no evidence that a real business requirement
   should require a particular side effect.
 
+## Automatic mutations and candidate review
+
+The [mutation workflow](mutation/requirements.dsl) checks the evidence required to
+select an improved plan. [The tests](../tests/test_selftest_mutation.py) compare
+the initial, sampled and reviewed detection sets, replay candidate plans on the
+original, exercise isolated observation changes and reject tradeoffs and uncertain
+comparisons. A separate control automatically mutates the production reducer in
+a copy. Changing its minimum budget check from less than two to at most two
+prevents the required two calls. Run `python3 -B tests/run_tests.py -p 'test_selftest_mutation.py'`
+and expect exit 0. See the [usage guide](../skills/xiryu/references/test-plans.md#implementation-mutations)
+for application projects. The tests check these contracts on finite fixtures.
+
 ## Isolated implementation mutations
 
 With the Linux release builds above, run from the repository root.

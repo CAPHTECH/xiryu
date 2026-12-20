@@ -59,8 +59,8 @@
 +VERSION = "0.6.0"
 @@ -393,0 +394,4 @@
 +
-+    p_test = sub.add_parser("test", help="Generate or reduce plans, inspect source, diagnose gaps or rank observations")
-+    p_test.add_argument("tool", choices=("plan", "source", "diagnose", "rank"))
++    p_test = sub.add_parser("test", help="Generate or reduce plans, inspect source, diagnose gaps, rank observations or mutate an implementation")
++    p_test.add_argument("tool", choices=("plan", "source", "diagnose", "rank", "mutate"))
 +    p_test.add_argument("tool_args", nargs=argparse.REMAINDER)
 @@ -1343,0 +1348,15 @@
 +    elif args.cmd == "test":

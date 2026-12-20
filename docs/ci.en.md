@@ -43,8 +43,9 @@ The release and debug caches use separate exact keys for each workspace.
 
 The [DSFL self-tests](../selftest/README.md) exercise the built CLI. The smoke subset
 runs both payment cases in `test_selftest.SelfConformance` and checks regression export,
-replay order and observation gains in `test_selftest_feedback`. The isolated source mutation
-comparison is a separate developer command. Manual QA picks up the remaining
+replay order and observation gains in `test_selftest_feedback`. The smoke suite also exercises the Python mutation loop and checks
+detection gains with `test_selftest_mutation`. The larger seven-edit comparison
+and the Rust application example are separate developer commands. Manual QA picks up the remaining
 verdict, evidence, lowering, refinement and mutation tests through normal discovery.
 The seven external SDK runners have a separate per-toolchain command in the guide.
 Record those results separately when validating the SDKs. Neither the smoke suite nor

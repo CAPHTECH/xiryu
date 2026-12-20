@@ -1,0 +1,293 @@
+"""Compare isolated source mutations and recheck temporary requirement candidates."""
+import argparse
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+import dsfl_diagnose as diagnosis
+import dsfl_plan as plans
+import implementation_mutations as mutations
+from observation_priority import history
+
+
+def options(args, **changes):
+    return argparse.Namespace(**{**vars(args), **changes})
+
+
+def elapsed(start):
+    return round(1000 * (time.monotonic() - start), 2)
+
+
+def unit(args, root):
+    """An ordinary process error is never evidence of an assertion failure."""
+    script = mutations.local_path(root, args.unit)
+    proc = subprocess.run([sys.executable, "-B", script], cwd=root, capture_output=True, timeout=args.timeout)
+    data = json.loads(proc.stdout)
+    if proc.returncode == 0 and data == {"status": "pass"}:
+        return dict(outcome="survived")
+    if (proc.returncode == 1 and isinstance(data, dict) and data.get("status") == "failed"
+            and isinstance(data.get("test"), str) and data["test"].strip()):
+        return dict(outcome="killed", test=data["test"])
+    raise ValueError("unit command must report pass/0 or a named failed assertion/1")
+
+
+def probe(args, cmd, path):
+    doc = diagnosis.drive(args, cmd, path, args.obs)
+    if doc["status"] == "CONFORMS":
+        return dict(outcome="survived")
+    violation = doc.get("violation") or {}
+    if (doc["status"] != "CONFORMANCE_VIOLATED" or violation.get("episode") is None
+            or violation["reason_code"] == "IMPLEMENTATION_ERROR"):
+        return dict(outcome="unresolved", **diagnosis.evidence(doc))
+    key = json.dumps(plans.failure(doc), sort_keys=True).encode()
+    return dict(outcome="killed", history=history(doc), failure=mutations.sha(key),
+                **diagnosis.evidence(doc))
+
+
+def measure(call):
+    start = time.monotonic()
+    try:
+        row = call()
+        if row["outcome"] == "killed" and call() != row:
+            row = dict(outcome="unconfirmed")
+    except subprocess.TimeoutExpired:
+        row = dict(outcome="timeout")
+    except (ValueError, OSError, plans.runner.XiryuError) as exc:
+        row = dict(outcome="error", detail=str(exc))
+    return dict(row, elapsed_ms=elapsed(start))
+
+
+def score(rows, methods):
+    valid = {r["id"] for r in rows if all(r.get(m, {}).get("outcome") in ("killed", "survived")
+                                          for m in methods)}
+    kills = {m: {r["id"] for r in rows if r["id"] in valid and r[m]["outcome"] == "killed"}
+             for m in methods}
+    combined = set.union(*kills.values())
+    kills["combined"] = combined
+    kills["fixed_pbt"] = kills["fixed"] | kills["pbt"]
+    if "unit" in kills:
+        kills["unit_fixed"] = kills["unit"] | kills["fixed"]
+        kills["unit_pbt"] = kills["unit"] | kills["pbt"]
+    return dict(comparable=sorted(valid), excluded=sorted({r["id"] for r in rows} - valid),
+                detected={k: sorted(v) for k, v in kills.items()},
+                scores={k: len(v)/len(valid) if valid else None for k, v in kills.items()},
+                gain_over_unit=len(combined-kills["unit"])/len(valid) if valid and "unit" in kills else None,
+                gain_over_fixed=len(kills["pbt"]-kills["fixed"])/len(valid) if valid else None,
+                additional_to_unit=sorted(combined-kills["unit"]) if "unit" in kills else None,
+                additional_to_fixed=sorted(kills["pbt"]-kills["fixed"]))
+
+
+def generate_sample(args):
+    dest = args.out/"sample"
+    proc = subprocess.run([plans.CLI, "conformance", "--domain", args.domain, args.spec, args.obs,
+                           "--cmd", args.cmd, "--pbt", dest, "--pbt-strategy", "coverage",
+                           "--episodes", str(args.episodes), "--depth", str(args.depth),
+                           "--seed", str(args.seed), "--timeout", str(args.timeout), "--json"],
+                          capture_output=True)
+    if proc.returncode or json.loads(proc.stdout)["status"] != "CONFORMS":
+        raise ValueError("original failed PBT generation; check inputs and sample/report.json")
+    return dest/"plan.json"
+
+
+def checked_plan(args):
+    plan = plans.generate(args)
+    plan["check_properties"] = True
+    path = diagnosis.write(args.out/"plan.json", plan)
+    if diagnosis.drive(args, args.cmd, path, args.obs)["status"] != "CONFORMS":
+        raise ValueError("original failed fixed plan")
+    return path
+
+
+def proposals(args, report):
+    for variant in report["variants"]:
+        attempt = variant["attempts"][-1]
+        proposal = attempt.get("proposal", {})
+        if "requirements" in proposal:
+            yield variant["name"], dict(req=args.out/proposal["requirements"])
+        elif "observation" in proposal:
+            yield variant["name"], dict(obs=args.out/proposal["observation"])
+        elif variant["finding"] == "MISSING_PATH" and attempt.get("reason") == "GUARD_FALSE":
+            yield variant["name"], dict(boundaries=attempt["actions"][-1])
+
+
+def assess(known, results):
+    after = {n for n, result in results.items() if result["outcome"] == "killed"}
+    unresolved = [n for n, r in results.items() if r["outcome"] not in ("killed", "survived")]
+    lost = known - after - set(unresolved)
+    status = "unresolved" if unresolved else "improved" if after > known else "no_gain"
+    return dict(results=results, added=sorted(after-known), lost=sorted(lost),
+                unresolved=unresolved, status=status)
+
+
+def reevaluate(args, commands, sample, scores):
+    """Only strictly increasing detection sets can seed the next review round."""
+    valid = scores["comparable"]
+    known = set(scores["detected"]["fixed"])
+    current = args
+    rounds = []
+    for i in range(1, args.rounds+1):
+        survivors = [(name, commands[name]) for name in valid if name not in known]
+        if not survivors:
+            break
+        start = time.monotonic()
+        folder = args.out/f"round-{i}"
+        folder.mkdir()
+        context = options(current, variant=survivors, out=folder/"diagnosis", extend=[], audit_obs=None)
+        plan = plans.generate(context)
+        # Replay identical actions with the current trial projection.
+        rebound = dict(sample, inputs=dict(sample["inputs"], obs=plan["inputs"]["obs"]))
+        context.pbt_plan = diagnosis.write(folder/"probes.json", rebound)
+        if context.suggest_obs:
+            obs = tomllib.loads(context.obs.read_text(encoding="utf-8-sig"))
+            context.suggest_obs = any("$."+k in obs.get("ignore", []) for k in obs.get("hidden", []))
+        row = dict(directory=folder.name, candidates=[], before=sorted(known))
+        rounds.append(row)
+        try:
+            diagnosis_report, code = diagnosis.diagnose(context, plan)
+            diagnosis.write(context.out/"report.json", dict(diagnosis_report, exit_code=code))
+            if code not in (0, 3) or not diagnosis_report["variants"]:
+                raise ValueError("original failed diagnostic probes")
+            row["findings"] = {v["name"]: v["finding"] for v in diagnosis_report["variants"]}
+            seen = set()
+            for name, change in proposals(context, diagnosis_report):
+                key, value = next(iter(change.items()))
+                identity = key, value.read_bytes() if isinstance(value, Path) else value
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                trial = folder/f"candidate-{len(seen)}"
+                trial.mkdir()
+                candidate = options(current, out=trial, **change)
+                entry = dict(from_variant=name, directory=trial.name, change=key,
+                             value=str(value.relative_to(args.out)) if isinstance(value, Path) else value)
+                row["candidates"].append(entry)
+                try:
+                    path = checked_plan(candidate)
+                except (SystemExit, ValueError, plans.runner.XiryuError):
+                    entry["status"] = "invalid"
+                    continue
+                results = {n: measure(lambda: probe(candidate, commands[n], path)) for n in valid}
+                entry.update(assess(known, results))
+                if entry["status"] == "improved":
+                    after = known.union(entry["added"])
+                    known, current = after, candidate
+                    break
+        except (ValueError, plans.runner.XiryuError) as exc:
+            row["error"] = str(exc)
+        row.update(after=sorted(known), elapsed_ms=elapsed(start))
+        if row["after"] == row["before"]:
+            break
+
+    def artifact(path):
+        return str(path.relative_to(args.out)) if path.is_relative_to(args.out) else None
+
+    selection = dict(plan=artifact(current.out/"plan.json"), requirements=artifact(current.req),
+                     observation=artifact(current.obs), boundaries=current.boundaries)
+    return dict(rounds=rounds, selection=selection, detected=sorted(known),
+                added=sorted(known-set(scores["detected"]["fixed"])),
+                score=len(known)/len(valid) if valid else None)
+
+
+def run(args, tmp):
+    start = time.monotonic()
+    source = mutations.local_path(args.project, args.source)
+    args.original = mutations.sha(source.read_bytes())
+    rows, truncated = mutations.manifest(source, args.function, args.limit)
+    args.out.mkdir()
+    original = tmp/"original"
+    base = mutations.prepare(args, original)
+    args.cmd = shlex.join(base)
+    base_binary = mutations.sha(Path(base[0]).read_bytes()) if args.bin else None
+    if args.unit and unit(args, original)["outcome"] != "survived":
+        raise ValueError("original failed unit tests")
+    try:
+        fixed = checked_plan(args)
+    except SystemExit as exc:
+        raise ValueError("cannot generate the initial requirement plan") from exc
+    pbt = generate_sample(args)
+    sample = diagnosis.load_pbt(pbt, json.loads(fixed.read_bytes()))
+    if diagnosis.drive(args, args.cmd, pbt, args.obs)["status"] != "CONFORMS":
+        raise ValueError("original failed PBT replay")
+    commands = {}
+    for row in rows:
+        root = tmp/row["id"]
+        build = time.monotonic()
+        try:
+            argv = mutations.prepare(args, root, row)
+            cmd = shlex.join(argv)
+        except (SyntaxError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            row["build"] = "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "invalid"
+            continue
+        finally:
+            row["prepare_ms"] = elapsed(build)
+        commands[row["id"]] = cmd
+        row["build"] = "ok"
+        if args.bin:
+            row["binary_sha256"] = mutations.sha(Path(argv[0]).read_bytes())
+        if args.unit:
+            row["unit"] = measure(lambda: unit(args, root))
+        for kind, path in (("fixed", fixed), ("pbt", pbt)):
+            row[kind] = measure(lambda: probe(args, cmd, path))
+    scores = score(rows, ["fixed", "pbt"] + (["unit"] if args.unit else []))
+    review = reevaluate(args, commands, sample, scores)
+    if mutations.sha(source.read_bytes()) != args.original:
+        raise ValueError("source changed during run")
+    return dict(schema="xiryu-mutation/v1", original_binary=base_binary,
+                limits=dict(mutations=args.limit, rounds=args.rounds, timeout=args.timeout,
+                            build_timeout=args.build_timeout), source=str(args.source), original=args.original,
+                function=args.function, truncated=truncated, seed=args.seed, episodes=args.episodes,
+                depth=args.depth, variants=rows, baseline=scores, review=review,
+                elapsed_ms=elapsed(start), exit_code=0 if not truncated and not scores["excluded"]
+                and scores["detected"]["fixed"] == scores["comparable"] else 3)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--project", type=Path, required=True)
+    p.add_argument("--source", type=Path, required=True)
+    p.add_argument("--function", required=True)
+    p.add_argument("--driver", type=Path, help="project-relative Python driver (default source)")
+    p.add_argument("--bin", help="Cargo binary name")
+    p.add_argument("--unit", type=Path, help="project-relative Python test adapter")
+    p.add_argument("--domain", required=True)
+    p.add_argument("--req", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--suggest-obs", action="store_true")
+    for name, default in (("seed", 7), ("episodes", 8), ("depth", 12), ("limit", 8),
+                          ("rounds", 3), ("timeout", 30), ("build-timeout", 180)):
+        p.add_argument("--"+name, type=int, default=default)
+    p.add_argument("spec", type=Path)
+    p.add_argument("obs", type=Path)
+    args = p.parse_args()
+    args.boundaries = None
+    if (args.source.suffix not in (".py", ".rs") or bool(args.bin) != (args.source.suffix == ".rs")
+            or (args.bin and args.driver) or args.source == args.unit):
+        p.error("choose a .py source or .rs with --bin, and a separate unit adapter")
+    if args.out.resolve().is_relative_to(args.project.resolve()):
+        p.error("output must be outside the project")
+    if args.bin and (Path(args.bin).name != args.bin or args.bin in (".", "..")):
+        p.error("--bin must be a Cargo binary name")
+    if not (1 <= args.limit <= 100 and 0 <= args.rounds <= 10 and 1 <= args.episodes <= plans.cf.MAX_EPISODES
+            and 1 <= args.depth <= plans.cf.MAX_DEPTH and 1 <= args.timeout <= 3600
+            and 1 <= args.build_timeout <= 3600):
+        p.error("invalid mutation, round, generation or time budget")
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            if Path(td).resolve().is_relative_to(args.project.resolve()):
+                raise ValueError("project must not contain the temporary directory")
+            report = run(args, Path(td))
+        diagnosis.write(args.out/"report.json", report)
+        print(json.dumps(report, indent=2))
+        return report["exit_code"]
+    except (ValueError, OSError, SyntaxError, subprocess.SubprocessError, plans.runner.XiryuError) as e:
+        print(f"dsfl_mutate: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

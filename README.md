@@ -12,6 +12,8 @@ Run individual DSFL cases in pytest, Vitest, Jest, cargo test, Swift Testing, JU
 
 In a built checkout, use `xiryu test plan generate` for fixed cases and `xiryu test source`, `xiryu test diagnose` and `xiryu test rank` for review. Run `xiryu test diagnose --help` for options.
 
+Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-mutations) to compare unit tests, fixed plans and PBT on isolated Python or Rust edits. Recheck proposed requirements without changing the original files.
+
 [Diagnose missing requirements](skills/xiryu/references/test-plans.md#diagnose-requirement-gaps) in a built checkout. Check a driver against independent requirements, compare implementation variants and replay proposed tests before changing the contract. Use `--pbt-plan FILE` with the diagnosis script to replay generated paths against surviving variants. Add `--suggest-obs` to test hidden return values and side effects exposed by the driver.
 
 [Review source in all six SDK languages](skills/xiryu/references/test-plans.md#source-review) for possible missing operations, returns and writes with `scripts/dsfl_source.py`. [Rank observation candidates](skills/xiryu/references/test-plans.md#rank-observation-candidates) by distinct failure histories, optionally weighting business importance and cost. Use `--holdout` to check the fixed order on separate variants.
@@ -281,7 +283,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `domain init` | native | |
 | `domain extract` | native | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | native | writes `.sqlm`; checking it (`check --domain sql_migration`) is delegated |
-| `test` | delegated | Plan generation and reduction, source review, diagnosis and observation ranking (checkout required) |
+| `test` | delegated | Plan generation and reduction, source review, diagnosis, observation ranking and implementation mutations (checkout required) |
 <!-- cli-coverage:end -->
 
 The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `conformance`, `test` and
