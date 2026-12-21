@@ -1,0 +1,137 @@
+"""Compile a complete deterministic product into a replayable protocol fixture."""
+import json
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import conformance as cf
+import test_plan as tp
+
+
+def identifier(name):
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name) or "__" in name:
+        raise ValueError(f"unsupported protocol identifier {name!r}")
+    return name
+
+
+def flatten(graph):
+    if len(graph["initial"]) != 1:
+        raise ValueError("a fixed plan needs a unique reset state")
+    fields = {key: identifier(key.replace(".", "_")) for key in graph["initial"][0]}
+    actions = {tuple(group): identifier("_and_".join(op.replace(".", "_") for op in group))
+               for group in graph["groups"]}
+    names = [*fields.values(), *actions.values()]
+    if len(set(names)) != len(names) or not fields:
+        raise ValueError("empty or colliding protocol names")
+
+    def state(raw):
+        return tuple(raw[key] for key in fields)
+
+    start = state(graph["initial"][0])
+    edges = {}
+    for row in graph["edges"]:
+        key = state(row["from"]), actions[tuple(row["actions"])]
+        target = state(row["to"])
+        if key in edges and edges[key] != target:
+            raise ValueError("a fixed plan needs deterministic transitions")
+        edges[key] = target
+    return fields, actions, start, edges
+
+
+def protocol(fields, actions, start, edges):
+    states = [start, *edges.values()]
+    lines = ["mode bmc", "steps 1"]
+    for i, name in enumerate(fields.values()):
+        values = sorted({state[i] for state in states})
+        if type(start[i]) is bool:
+            lines.append(f"var {name}")
+        elif type(start[i]) is int:
+            lines.append(f"int {name} {min(values)}..{max(values)}")
+        else:
+            lines.append(f"enum {name} = " + " | ".join(map(identifier, values)))
+
+    def condition(state, prefix=""):
+        parts = []
+        for key, value in zip(fields.values(), state, strict=True):
+            name = prefix + key
+            if type(value) is bool:
+                parts.append(name if value else f"not {name}")
+            else:
+                parts.append(f"{name} == {value}")
+        return "(" + " and ".join(parts) + ")"
+
+    lines.append("init " + condition(start))
+    for action in actions.values():
+        pairs = [(condition(src), condition(dst, "next.")) for (src, op), dst in edges.items() if op == action]
+        guard = " or ".join(src for src, _ in pairs) or "false"
+        effect = " or ".join(f"({src} and {dst})" for src, dst in pairs) or "true"
+        lines.append(f"action {action}: {guard} => {effect}")
+    lines.append("forbid false")
+    obs = ['schema = "xiryu-obs/v1"', '[map]', *(f'{name} = "$.{name}"' for name in fields.values())]
+    return "\n".join(lines) + "\n", "\n".join(obs) + "\n"
+
+
+def checked_cases(model, fields, actions, start, edges):
+    # Check the parsed protocol independently, including disabled state/action pairs.
+    def key(state):
+        public = model.pub_state(state)
+        return tuple(public[k] for k in fields.values())
+
+    states = model.all_states(cf.MAX_PAIR_STATES)
+    if states is None:
+        raise ValueError("generated protocol exceeds conformance state budget")
+    queue = [(s, []) for s in states if all(cf.domain_tv._eval_a(i, s, None) for i in model.spec.inits)]
+    if len(queue) != 1 or key(queue[0][0]) != start:
+        raise ValueError("generated protocol reset mismatch")
+    seen = {start}
+    cases = []
+    for i, (s, prefix) in enumerate(queue):
+        for action in actions.values():
+            if len(cases) >= cf.MAX_EPISODES or len(prefix) >= cf.MAX_DEPTH:
+                raise ValueError("product exceeds plan limits")
+            dst = edges.get((key(s), action))
+            successors = model.successors(model.to_internal[action], s)
+            if [key(n) for n in successors] != ([] if dst is None else [dst]):
+                raise ValueError(f"generated transition mismatch for {action}")
+            steps = prefix + [{"action": action}]
+            cases.append(dict(id=f"product/{i}/{action}", purpose="strict_probe", steps=steps))
+            if dst is not None and dst not in seen:
+                seen.add(dst)
+                queue.append((successors[0], steps))
+    if seen != {start, *edges.values()}:
+        raise ValueError("unreachable exported states")
+    return cases
+
+
+def generate(cli, args, load_model):
+    if not args.out or any(x is not None for x in (args.domain, args.req, args.spec, args.obs, args.boundaries)):
+        raise ValueError("use generate --compose MODEL --out NEW_DIRECTORY")
+    proc = subprocess.run([cli, "compose", "--json", "--graph", args.compose], stdout=subprocess.PIPE)
+    if proc.returncode:
+        if proc.stdout:
+            print(proc.stdout.decode(), end="")
+        return proc.returncode
+    doc = json.loads(proc.stdout)
+    if doc["schema"] != "xiryu-compose/v1" or doc["result"] != "SAFE" or not doc["model"]["safe"]:
+        raise ValueError("expected complete SAFE product")
+    fields, actions, start, edges = flatten(doc["model"]["graph"])
+    spec, obs = protocol(fields, actions, start, edges)
+    with tempfile.TemporaryDirectory() as td:
+        config = SimpleNamespace(domain="protocol", spec=Path(td)/"model.dsl", obs=Path(td)/"obs.toml")
+        config.spec.write_text(spec, encoding="utf8")
+        config.obs.write_text(obs, encoding="utf8")
+        model, identity = load_model(config)
+        cases = checked_cases(model, fields, actions, start, edges)
+        plan = dict(schema=tp.SCHEMA, domain="protocol", inputs=identity, cases=cases)
+        path = Path(td)/"plan.json"
+        path.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf8")
+        tp.read(path, "protocol", model.to_internal, identity, (cf.MAX_EPISODES, cf.MAX_DEPTH))
+        mapping = {"fields": fields, "actions": {v: list(k) for k, v in actions.items()}}
+        args.out.mkdir()
+        for file in (config.spec, config.obs, path):
+            (args.out/file.name).write_bytes(file.read_bytes())
+        (args.out/"mapping.json").write_text(json.dumps(mapping, indent=2) + "\n", encoding="utf8")
+    print(json.dumps({"states": doc["model"]["states"], "edges": len(edges), "cases": len(cases)}))
+    return 0

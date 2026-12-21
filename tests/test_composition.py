@@ -1,11 +1,13 @@
 """Explicit product and cross-version contract checks against checkout requirements."""
 import json
+import shlex
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import EXAMPLES, result_line, run_xiryu
+from helpers import EXAMPLES, requires_cadical, requires_kernel, result_line, run_xiryu
 
 ROOT = EXAMPLES / "composition"
 BASE = ROOT / "checkout.json"
@@ -73,6 +75,9 @@ class Composition(unittest.TestCase):
         change = self.check(1, "CHANGED", BASE, candidate)
         lost = change["delta"]["regressions"]
         self.assertEqual(lost["blocked"], ["payment.refund"])
+        blocked = change["delta"]["impact"]["first_divergence"]["blocked"]["payment.refund"]
+        self.assertEqual(blocked["divergence"]["failed_guards"], ["payment.refund"])
+        self.assertEqual(blocked["old_path"][-1]["actions"], ["payment.refund"])
         trace = lost["violations"]["paid_without_stock"]
         self.assertEqual(trace[-1]["actions"], ["stock.release"])
         self.assertEqual(trace[-1]["violations"], [])
@@ -222,3 +227,113 @@ class Composition(unittest.TestCase):
                     self.assertEqual((proc.returncode, proc.stdout), (2, ""))
                     self.assertIn("incomparable component state columns", proc.stderr)
                     self.assertIn("payment.extra", proc.stderr)
+
+    @requires_cadical
+    @requires_kernel
+    def test_declarative_impact(self):
+        system, revised = ROOT / "system.toml", ROOT / "revised.toml"
+        graph = self.check(0, "SAFE", "--graph", system)["model"]["graph"]
+        self.assertEqual(graph["initial"], [{"payment.state": "unpaid", "stock.units": 0}])
+        self.assertEqual(len(graph["edges"]), 4)
+        report = self.check(1, "CHANGED", system, revised)
+        impact = report["delta"]["impact"]
+        self.assertEqual(impact["changed_guards"], ["stock.release"])
+        self.assertEqual(impact["affected_actions"], ["payment.refund", "stock.release", "stock.reserve"])
+        divergence = impact["first_divergence"]["violations"]["paid_without_stock"]
+        self.assertEqual((divergence["step"], divergence["reason"], divergence["failed_guards"]),
+                         (3, "guard_false", ["stock.release"]))
+        self.assertNotIn("graph", self.check(1, "VIOLATION", "--graph", revised)["model"])
+        self.assertNotIn("graph", self.check(3, "INCOMPLETE", "--graph", "--depth=1", system)["model"])
+        self.check(2, None, "--graph", system, revised)
+
+    @requires_cadical
+    @requires_kernel
+    def test_local_safety_and_old_obligations(self):
+        src = (ROOT / "inventory.dsl").read_text(encoding="utf8").replace("units > 1", "units == 1")
+        self.data = {"components": {"stock": {"domain": "protocol", "spec": "stock.dsl"}},
+                     "require": ["stock.reserve"]}
+        spec = self.path / "stock.dsl"
+        spec.write_text(src, encoding="utf8")
+        bad = self.check(1, "VIOLATION", self.write())
+        rule, = bad["model"]["violations"]
+        self.assertEqual(bad["model"]["violations"][rule][-1]["state"], {"stock.units": 1})
+        spec.write_text(src.replace("reserve: units == 0", "reserve: false"), encoding="utf8")
+        old = self.write("old.json")
+        self.data["components"]["stock"]["spec"] = "new.dsl"
+        (self.path / "new.dsl").write_text(src.replace("forbid units == 1", "forbid false"), encoding="utf8")
+        result = self.check(1, "CHANGED", old, self.write())
+        self.assertIn(rule, result["delta"]["regressions"]["violations"])
+        self.assertEqual(result["delta"]["impact"]["first_divergence"]["violations"][rule]["reason"],
+                         "local_transition")
+        self.data["forbid"] = {"impossible": {"stock.units": 9}}
+        self.check(2, None, self.write())
+        del self.data["forbid"]
+        self.data["initial"] = {"stock.units": True}
+        self.check(2, None, self.write())
+
+    @requires_cadical
+    @requires_kernel
+    def test_domain_and_label_errors(self):
+        self.data = {"components": {"pay": {"domain": "state_machine", "spec": "pay.dsl"}},
+                     "require": ["pay.charge"]}
+        spec = self.path / "pay.dsl"
+        src = (ROOT / "payment.dsl").read_text(encoding="utf8")
+        spec.write_text(src, encoding="utf8")
+        self.data["initial"] = {"pay.state": "missing"}
+        self.check(2, None, self.write())
+        del self.data["initial"]
+        self.check(0, "SAFE", self.write())
+        spec.write_text(src.replace("mode induction", "mode ltl") + "eventually state == paid\n", encoding="utf8")
+        self.check(2, None, self.write())
+        self.data["components"]["pay"] = {"domain": "workflow", "spec": str(EXAMPLES / "api/payment_v2_design.dsl")}
+        self.data["require"] = ["pay.settle_capture"]
+        self.check(0, "SAFE", self.write())
+
+    @requires_cadical
+    @requires_kernel
+    def test_generated_product_against_checkout(self):
+        out = self.path / "suite"
+        args = ["test", "plan", "generate", "--compose", str(ROOT / "system.toml"), "--out", str(out)]
+        run = run_xiryu(*args)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout), {"cases": 12, "states": 3, "edges": 4})
+        contents = {f.name: f.read_bytes() for f in out.iterdir()}
+        self.assertEqual(run_xiryu(*args).returncode, 2)
+        self.assertEqual(contents, {f.name: f.read_bytes() for f in out.iterdir()})
+        cmd = shlex.join([sys.executable, "-B", str(ROOT / "checkout.py")])
+        replay = ["conformance", "--domain", "protocol", str(out / "model.dsl"), str(out / "obs.toml"),
+                  "--plan", str(out / "plan.json"), "--json", "--cmd"]
+        good = run_xiryu(*replay, cmd)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertEqual(json.loads(good.stdout)["stats"], dict(episodes=12, steps=24, applied=16, rejected=8, parallel=0))
+        bad = run_xiryu(*replay, cmd + " --bug")
+        self.assertEqual(bad.returncode, 1, bad.stderr)
+        failure = json.loads(bad.stdout)["violation"]
+        self.assertEqual((failure["reason_code"], failure["step"]), ("GUARD_FALSE", 3))
+        self.assertEqual(failure["observed"], {"payment_state": "paid", "stock_units": 0})
+        unsafe = self.path / "unsafe"
+        refused = run_xiryu(*args[:4], str(ROOT / "revised.toml"), "--out", str(unsafe))
+        self.assertEqual(refused.returncode, 1)
+        self.assertFalse(unsafe.exists())
+
+    @requires_cadical
+    @requires_kernel
+    def test_atomic_plan_and_refused_ambiguous_reset(self):
+        self.data["guards"] = {}
+        self.data["sync"] = [["stock.reserve", "payment.charge"], ["payment.refund", "stock.release"]]
+        out = self.path / "atomic"
+        args = ["test", "plan", "generate", "--compose", str(self.write()), "--out"]
+        run = run_xiryu(*args, str(out))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout), {"states": 2, "edges": 2, "cases": 4})
+        mapping = json.loads((out / "mapping.json").read_text(encoding="utf8"))
+        self.assertEqual(mapping["actions"]["payment_charge_and_stock_reserve"],
+                         ["payment.charge", "stock.reserve"])
+        spec = self.path / "stock.xry"
+        spec.write_text(spec.read_text(encoding="utf8").replace("init not reserved", "init true"),
+                        encoding="utf8")
+        refused = self.path / "refused"
+        proc = run_xiryu(*args, str(refused))
+        self.assertEqual(proc.returncode, 2, proc)
+        self.assertIn("unique reset", proc.stderr)
+        self.assertFalse(refused.exists())

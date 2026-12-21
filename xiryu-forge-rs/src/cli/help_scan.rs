@@ -198,17 +198,18 @@ pub(crate) const PROVE: Cmd = cmd(
 );
 
 pub(crate) const COMPOSE: Cmd = cmd(
-    r#"usage: xiryu compose [-h] [--depth N] [--max-tuples N] [--json] [OLD] MODEL
+    r#"usage: xiryu compose [-h] [--depth N] [--max-tuples N] [--json] [--graph] [OLD] MODEL
 
-Check a finite product or compare OLD to MODEL (JSON manifests).
-Fields: components (name to Boolean BMC .xry path), initial, guards, sync,
+Check a finite product or compare OLD to MODEL (JSON or TOML manifests).
+Fields: components (Boolean .xry path or domain/spec pair), initial, guards, sync,
 require and forbid. All state variables are observed. Explicit search only.
   --depth N       Maximum actions per path (default 32)
   --max-tuples N  Candidate tuples per model (default 10000)
   --json          Emit xiryu-compose/v1
+  --graph         Export the reachable graph for one SAFE model with --json
 Exit 0 SAFE or MATCH, 1 VIOLATION, BLOCKED or CHANGED, 2 invalid or incomparable,
 3 INCOMPLETE. A match requires two safe complete products."#,
-    &[int(&["--depth"]), int(&["--max-tuples"]), flag(&["--json"])],
+    &[int(&["--depth"]), int(&["--max-tuples"]), flag(&["--json"]), flag(&["--graph"])],
 );
 
 pub(crate) const DIFF: Cmd = cmd(

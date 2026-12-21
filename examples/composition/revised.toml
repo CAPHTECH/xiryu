@@ -1,0 +1,11 @@
+require = ["stock.reserve", "stock.release", "payment.charge", "payment.refund"]
+
+[components]
+stock = { domain = "protocol", spec = "inventory.dsl" }
+payment = { domain = "state_machine", spec = "payment.dsl" }
+
+[guards]
+"payment.charge" = { "stock.units" = 1 }
+
+[forbid]
+paid_without_stock = { "payment.state" = "paid", "stock.units" = 0 }

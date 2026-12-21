@@ -4,6 +4,7 @@
 //! assumptions and DRAT-certify the absence of out-of-scope first divergences.
 mod allow;
 mod certify;
+pub(super) mod component;
 
 use super::*;
 use crate::cnf::Val;

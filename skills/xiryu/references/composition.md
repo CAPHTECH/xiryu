@@ -1,6 +1,6 @@
 # Check interacting requirements
 
-Use native `compose` for finite Boolean components, cross-component safety and
+Use native `compose` for scalar declarative DSFLs and Boolean .xry components, cross-component safety and
 changes to reachable operations. Use [diff](diff.md) for one declarative DSFL
 and [the Rust API](patch-analysis.md) for custom projections or fairness.
 `guard compose` checks Docker Compose files separately.
@@ -37,9 +37,9 @@ with `delta.added`. In reverse the same path appears in `delta.removed`.
 
 - Resolve component paths relative to each JSON file. Keep each version's
   components in its own directory when changing their content.
-  Each component uses BMC, up to eight Boolean variables, named framed
+  Each plain .xry path uses BMC, up to eight Boolean variables, named framed
   actions and literal `forbid false`. Put real safety rules in the manifest.
-  The importer rejects local safety predicates, maps, global transition
+  The .xry importer rejects local safety predicates, maps, global transition
   constraints and temporal properties. All variables are observable.
 - A pattern is a conjunction of Boolean equalities. An empty pattern is
   true. Optional `initial` filters the Cartesian product of local initial
@@ -83,5 +83,89 @@ step has no actions. Violations never prune exploration.
   `delta` is null on cutoff, in single mode or when no difference exists.
   Component import is outside the budget. Product depth replaces local steps.
 
-This is explicit model exploration. It gives no kernel proof, translation
-validation, guarantee of requirement completeness or implementation test.
+The explicit product has no kernel proof. It covers only the declared model.
+
+## Compose declarative requirements
+
+Use [system.toml](../../../examples/composition/system.toml) with CaDiCaL and
+the kernel on PATH or configured for the built CLI. Component paths and custom
+domain TOML paths resolve relative to the manifest. JSON supports the same
+objects. Plain .xry paths can coexist with declarative components.
+
+```toml
+require = ["stock.reserve", "payment.charge", "payment.refund", "stock.release"]
+
+[components]
+stock = { domain = "protocol", spec = "inventory.dsl" }
+payment = { domain = "state_machine", spec = "payment.dsl" }
+
+[guards]
+"payment.charge" = { "stock.units" = 1 }
+"stock.release" = { "payment.state" = "unpaid" }
+
+[forbid]
+paid_without_stock = { "payment.state" = "paid", "stock.units" = 0 }
+```
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=examples/composition
+"$x" compose --json --graph "$d/system.toml"
+"$x" compose --json "$d/system.toml" "$d/revised.toml"
+```
+
+Expect SAFE (0) with three states and four edges, then CHANGED (1).
+Only one SAFE model can export `model.graph`. On a comparison inspect
+`delta.impact`. It lists changed cross-component guards, changes to synchronization
+and initial filters, and all actions on added or removed reachable edges.
+An affected action can be downstream of another edit. For each old obligation
+that regressed, `first_divergence` identifies the earliest step of one shortest
+witness absent from the other graph. Read the new violation path in
+`delta.regressions.violations`, or the old path under `first_divergence.blocked`.
+The release guard fails on step 3 of the candidate path in the old product.
+Other reasons include an initial state difference, missing operation group
+or local transition difference. This does not isolate a unique causal edit.
+
+Each declarative component goes through the same one-step translation validation
+as `diff`. Use BMC or induction with named deterministic operations and scalar
+Boolean, integer or enum fields. Global raw transitions, container internals,
+fairness and temporal obligations are unsupported. Components retain initial
+conditions, assumptions and local forbidden valuations, including those unreachable
+before a change. Each forbidden valuation becomes a named product rule.
+Compare matching field types and enum label sets. Component import errors
+(including rejected validation and local enumeration limits) stop with exit 2.
+Import has a 4096 enumeration budget, at most 4096 local reachable states and
+100000 state/action pairs per component. Product limits are separate.
+No induction or temporal claim transfers to the product.
+
+## Generate implementation tests
+
+Run from a checkout with the delegated test tools built. Use a fresh directory
+and a disposable implementation. Each case resets the target and may write data.
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=examples/composition
+out=$(mktemp -d)/suite
+"$x" test plan generate --compose "$d/system.toml" --out "$out"
+"$x" conformance --domain protocol "$out/model.dsl" "$out/obs.toml" --plan "$out/plan.json" --cmd "python3 -B $d/checkout.py"
+"$x" conformance --domain protocol "$out/model.dsl" "$out/obs.toml" --plan "$out/plan.json" --cmd "python3 -B $d/checkout.py --bug"
+```
+
+Generation (0) cross-checks reset and all reachable state/action successors in
+the generated protocol against the exported graph. It writes a protocol DSL,
+a full observation map, a bound `xiryu-test-plan/v1` plan and `mapping.json`.
+Use the mapping to implement the flat state and operation names. A synchronized
+group is one atomic driver operation. The plan probes every group in each
+reachable state along one shortest path, including disabled actions.
+The fixture encodes the reachable transition graph, with `forbid false` as
+a placeholder. Regenerate after source changes. It requires a unique reset,
+determinism, distinct protocol identifiers and a small enough model for
+the protocol and conformance limits. Unsafe, incomplete and invalid products
+do not produce a suite. Existing output directories are refused.
+
+The correct driver yields CONFORMS (0) with 12 resets and 24 steps including
+8 rejections. The buggy version releases stock after payment and yields
+CONFORMANCE_VIOLATED (1), GUARD_FALSE at step 3. This tests the observed
+serial paths. It does not cover hidden state, concurrent implementation
+schedules or histories that reach the same abstract state by other paths.
