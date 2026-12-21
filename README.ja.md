@@ -8,6 +8,8 @@
 
 [テストランナー用 SDK](sdk/README.md) を使うと、pytest、Vitest、Jest、cargo test、Swift Testing、JUnit 5、Go で DSFL のケースごとに結果を確認できます。各パッケージは同じ CLI を使い、依存関係は言語別に管理します。
 
+[逐次Plan](skills/xiryu/references/test-plans.md#plan-contract)で全体が `NEVER_APPLIED` になると、対象操作を試したプローブは後続操作を実行できなくても違反になります。無関係な未完了ケースは未完了のままです。
+
 [状態を持つプロパティベーステスト（PBT）](docs/stateful-pbt.ja.md)では、DSFLから操作列を生成し、実装の応答と禁止条件を検査します。再現できた反例はSDKで回帰テストに使えます。
 
 ビルド済みのチェックアウトで、固定ケースは `xiryu test plan generate`、要求の見直しは `xiryu test source`、`xiryu test diagnose`、`xiryu test rank` を使います。オプションは `xiryu test diagnose --help` で確認できます。 [`test source --structure`](docs/structure-source.ja.md) ではモデルの構造と、明示指定時に Python の実際の呼び出しを照合できます。[`--propose DIR`](docs/structure-source.ja.md#改善案の再検証) で短い診断を表示し、`--candidate DIR` で別の抽象化を再検証できます。[反復評価](docs/structure-source.ja.md#反復評価)では `--previous DIR` で退行を確認し、`--read-review DIR` で根拠を絞り込めます。[`--candidate-driver FILE`](docs/structure-source.ja.md#ドライバーの変更を検査する) で変更前後を照合し、`--unit FILE` で通常テストへの追加検出を測れます。[`--explain-survivors`](docs/structure-source.ja.md#生存変異の調査) で採点後に Python の変異箇所と観測の差を調べられます。

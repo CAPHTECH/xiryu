@@ -35,14 +35,16 @@ def check(runner):
     collected = snapshot("collected", collect(runner))
     for name in verify.CASES:
         code, calls, output = verify.check(runner, name)
-        if name not in ("normal", "one_retry", "coverage", "malformed", "absent"):
-            continue
         result = "failed" if code else "passed"
         skipped = "NOT_RUN" in output or (runner == "kotlin" and "<skipped" in output)
         if skipped and "ENABLED_REJECTED" in output:
             result = "stopped"
         if "COVERAGE_INSUFFICIENT" in output:
             result = "uncovered"
+        if "UNDRIVEN_ENV" in output:
+            result = "incomplete"
+        if "UNMAPPED_FIELD" in output:
+            result = "invalid"
         events = [("collect", collected), (name, snapshot(result, calls))]
         # Both case reports share the observed total. We cannot timestamp individual reads.
         if result in ("passed", "stopped"):

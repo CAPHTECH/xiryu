@@ -8,6 +8,8 @@
 
 Run individual DSFL cases in pytest, Vitest, Jest, cargo test, Swift Testing, JUnit 5 or Go with the [test runner SDKs](sdk/README.md). Each package uses the shared checkout CLI and has its own dependencies.
 
+In a [serial Plan](skills/xiryu/references/test-plans.md#plan-contract), a run-level `NEVER_APPLIED` marks the contributing probes as violations even if a later step could not run. Unrelated incomplete cases remain incomplete.
+
 [Stateful property testing](skills/xiryu/references/test-plans.md#stateful-property-testing) generates DSFL action sequences, checks responses and forbidden states, and saves reproducible cases for SDK regression tests.
 
 In a built checkout, use `xiryu test plan generate` for fixed cases and `xiryu test source`, `xiryu test diagnose` and `xiryu test rank` for review. Run `xiryu test diagnose --help` for options. Use [`test source --structure`](skills/xiryu/references/test-plans.md#structural-review) to review model laws and optionally trace Python dispatch. Use [`--propose DIR`](skills/xiryu/references/test-plans.md#proposal-feedback) for a short Markdown review and `--candidate DIR` to replay another abstraction. Use [review history](skills/xiryu/references/test-plans.md#review-history) to check for regressions with `--previous DIR` or retrieve a bounded excerpt with `--read-review DIR`. [Check changed drivers](skills/xiryu/references/test-plans.md#driver-review) with `--candidate-driver FILE` and compare detections with `--unit FILE`. Use [`--explain-survivors`](skills/xiryu/references/test-plans.md#surviving-edits) for opt-in Python expression traces after scoring.

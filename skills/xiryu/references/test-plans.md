@@ -223,7 +223,12 @@ It can exhaust the checking budget. It does not enumerate all paths. The report
 lists requested cases and observations separately, including projected state, candidate
 count, step outcome, unmet cases and distinct confirmed transitions. The denominator
 is unknown. Hidden states or alternate branches can prevent confirmed coverage.
-Run-level NEVER_APPLIED still applies to ordinary probe runs.
+Run-level NEVER_APPLIED applies when a probe tried a certainly enabled action
+and that action was never applied across the run. The overall exit is 1.
+Each contributing probe reports CONFORMANCE_VIOLATED, even if a later
+step left that case incomplete. The run-level episode remains null. Read
+the observations for the actual steps. A witness refusal alone cannot
+establish this obligation. Unrelated incomplete cases retain their reasons.
 
 | Exit | Interpretation |
 |---|---|
@@ -296,6 +301,8 @@ python3 -B tests/test_selftest.py
 python3 -B tests/run_tests.py -p 'test_selftest*.py'
 xiryu-forge-rs/target/release/xiryu meta --domain workflow --strict --verify-mutants-tv selftest/compiler/retries.dsl
 ```
+
+Run `python3 -B tests/test_selftest.py SelfConformance.test_mixed_probe` in a built checkout. Exit 0 checks the rejection and acceptance controls against the [attribution workflow](../../../selftest/attribution/requirements.dsl). The inner exits are 1 and 3. These serial payment examples do not cover every cause of incompleteness.
 
 The first two commands exit 0 when the checks pass. The outer payment test requires
 both inner CONFORMS/0 and CONFORMANCE_VIOLATED/1 with the expected stopping point.

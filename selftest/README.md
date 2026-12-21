@@ -36,6 +36,8 @@ and projects the actual observations. The inner command always targets the payme
 service. The outer result must be CONFORMS. The [test](../tests/test_selftest.py)
 also compares the full order of operations with a hand-written sequence.
 
+The [mixed Plan study](conformance/comparison.md) checks attribution when a probe rejects an enabled action before an undriven step. Run `python3 -B tests/test_selftest.py SelfConformance.test_mixed_probe` for the two controls (exit 0).
+
 ## What each check covers
 
 - **Models.** Run `$x check --domain workflow selftest/pipeline/requirements.dsl`
@@ -112,7 +114,7 @@ python3 -B selftest/sdk/matrix.py kotlin
 
 Each command requires all nine [SDK scenarios](../sdk/contracts/scenarios.json)
 and exits 0 only when the observed runner outcomes and launch counts match.
-The SDK workflow additionally checks normal, one_retry, coverage, malformed and absent.
+The SDK workflow replays all nine scenarios, distinguishing an undriven environment from an invalid projection.
 The two case reports and the total launches check sharing at suite granularity.
 They cannot establish precise timestamps for individual cache reads.
 NOT_RUN is a skip in pytest, Go and JUnit, and a diagnostic failure in the other runners.

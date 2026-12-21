@@ -11,9 +11,48 @@ from native_cli import native_xiryu, run_native
 
 ROOT = REPO / "selftest"
 FLOW = ROOT / "conformance"
+sys.path.insert(0, str(ROOT))
+from model import replay, state
 
 
 class SelfConformance(unittest.TestCase):
+    def test_mixed_probe(self):
+        # A witness, a probe and an independent undriven action share one plan.
+        api = REPO / "examples/api"
+        payment = REPO / "examples/conformance/payment"
+        doc = json.loads((payment / "plan.json").read_bytes())
+        witness, probe = doc["cases"]
+        witness["purpose"] = "witness"
+        env = {"action": "pass_fraud_check"}
+        probe["steps"] = probe["steps"][:3] + [env]
+        doc["cases"].append(dict(id="other", purpose="probe", steps=[env]))
+        initial = state("ready", witness_unreached=False, witness_passed=False,
+                        probe_violation=False, probe_undriven=False,
+                        other_undriven=False, global_never=False, exit_one=False, exit_three=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            spec, plan = Path(tmp)/"mixed.dsl", Path(tmp)/"plan.json"
+            spec.write_text((api/"payment_v2_design.dsl").read_text().replace(
+                "transition pass_fraud_check:", "#: x.conformance.role: env\ntransition pass_fraud_check:"))
+            plan.write_text(json.dumps(doc))
+            for action, args in [("reject", ["1", "reject_all"]), ("accept", ["2"])]:
+                with self.subTest(action=action):
+                    driver = shlex.join([sys.executable, "-B", str(payment/"payment.py"), *args])
+                    p = run_native(["conformance", "--domain", "workflow", spec,
+                                    api/"payment_diff_obs.toml", "--plan", plan, "--cmd", driver, "--json"])
+                    report = json.loads(p.stdout)
+                    self.assertEqual(p.returncode, report["exit_code"])
+                    rows = [(r["status"], r.get("reason")) for r in report["plan"]["results"]]
+                    violation = ("CONFORMANCE_VIOLATED", "NEVER_APPLIED")
+                    undriven = ("INCOMPLETE", "UNDRIVEN_ENV")
+                    observed = state(report["status"].removeprefix("CONFORMANCE_").lower(),
+                                     witness_unreached=rows[0] == ("INCOMPLETE", "PATH_NOT_REACHED"),
+                                     witness_passed=rows[0][0] == "PASS",
+                                     probe_violation=rows[1] == violation, probe_undriven=rows[1] == undriven,
+                                     other_undriven=rows[2] == undriven,
+                                     global_never=report["violation"]["reason_code"] == "NEVER_APPLIED",
+                                     exit_one=p.returncode == 1, exit_three=p.returncode == 3)
+                    replay("attribution", initial, [(action, observed)])
+
     def test_payment(self):
         spec = FLOW / "requirements.dsl"
         for args in (["check"], ["capability", "--capability", "run_normal",

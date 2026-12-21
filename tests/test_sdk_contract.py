@@ -97,6 +97,28 @@ serve(start, request, snapshot)
                 report = bridge.run(config, ids[:1], target)
                 self.assertIn("NEVER_APPLIED", report["cases"][ids[0]]["message"])
 
+    @requires_cadical
+    @requires_kernel
+    def test_rejected_probe_before_undriven_step(self):
+        from unittest.mock import patch
+        config, ids = bridge.load(CONFIG)
+        plan = json.loads(Path(config["plan"]).read_bytes())
+        probe = plan["cases"][1]
+        plan["cases"] = [probe]
+        probe["steps"] = probe["steps"][:3] + [{"action": "pass_fraud_check"}]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XIRYU_BIN=str(native_xiryu())):
+            spec = Path(config["spec"]).read_text().replace(
+                "transition pass_fraud_check:", "#: x.conformance.role: env\ntransition pass_fraud_check:")
+            config.update(spec=str(Path(tmp)/"env.dsl"), plan=str(Path(tmp)/"probe.json"))
+            Path(config["spec"]).write_text(spec)
+            Path(config["plan"]).write_text(json.dumps(plan))
+            for args, status, reason in [(["1", "reject_all"], "CONFORMANCE_VIOLATED", "NEVER_APPLIED"),
+                                         (["2"], "INCOMPLETE", "UNDRIVEN_ENV")]:
+                report = bridge.run(config, ids[1:], [sys.executable, "-B", str(PAYMENT), *args])
+                case = report["cases"][ids[1]]
+                self.assertEqual((report["status"], case["status"]), (status, status))
+                self.assertIn(reason, case["message"])
+
     def test_only_permitted_observations_are_displayed(self):
         row = dict(id="sample", status="CONFORMANCE_VIOLATED", reason="ENABLED_REJECTED")
         violation = dict(episode=0, reason_code=row["reason"], step=4,

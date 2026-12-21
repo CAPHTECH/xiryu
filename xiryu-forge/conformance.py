@@ -866,7 +866,7 @@ def _planned_case(drv, ep, index, case, result, undriven, check_properties, prob
         probe = purpose in ("probe", "strict_probe") or (target and purpose == "boundary")
         certain = drv.step(ep, index, pos, act)
         if probe and certain:
-            probe_enabled.add(act)
+            probe_enabled.setdefault(act, set()).add(index)
         observe()
         result["observations"][-1]["certainly_enabled"] = certain
         if not probe and ep.log[-1]["outcome"] == "rejected":
@@ -1059,7 +1059,7 @@ def drive(
                 if before.keys() != valid.keys() or any(type(v) not in (int, bool, str) or json.dumps(v) not in valid[n]
                                                         for n, v in before.items()):
                     raise runner.XiryuError(f"cases[{i}].before: expected complete domain state")
-        probe_enabled = set()
+        probe_enabled = {}
         results = [test_plan.record(case) for case in cases]
         if not pbt:
             episodes = len(cases)
@@ -1210,11 +1210,11 @@ def drive(
                 report["settings"]["mutation_action"] = mutation_action
     if cases is not None:
         if violation and violation["reason_code"] == REASON_NEVER_APPLIED:
-            never_names = {model.pub(a) for a in never}
-            for result in results:
-                if result["status"] == "PASS" and any(row.get("certainly_enabled") and row["action"] in never_names
-                                                      for row in result["observations"]):
-                    result.update(status=status, reason=REASON_NEVER_APPLIED)
+            # A later undriven step can leave the contributing probe incomplete.
+            # Attribute only actual probe attempts, never an unrelated witness.
+            for action in never:
+                for index in probe_enabled[action]:
+                    results[index].update(status=status, reason=REASON_NEVER_APPLIED)
         report["coverage"]["plan"] = test_plan.summarize(results)
     scope, unmodeled = _scope(report)
     report["scope"], report["unmodeled"] = scope, unmodeled
