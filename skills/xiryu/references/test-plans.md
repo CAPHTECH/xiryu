@@ -12,6 +12,16 @@ When replaying from another directory, pass an absolute custom domain TOML path.
 A violation before the target action was attempted still fails conformance (exit 1)
 but earns no mutation credit (`not_attempted`).
 
+## Test multiple components
+
+Use [a composed protocol fixture](composition.md#generate-implementation-tests) to check
+one deterministic SAFE model against a serial driver. Run
+`xiryu test plan generate --compose examples/composition/system.toml --out NEW_DIR`.
+For deeper or larger products, repeat the `compose` options `--depth N` and
+`--max-tuples N`. Exit 3 means incomplete exploration. A plan exceeding the
+serial replay check budget exits 2 before output, including repeated prefixes.
+Read `mapping.json` before wiring the driver. Generation alone runs no implementation.
+
 ## Compare targets
 
 ```sh

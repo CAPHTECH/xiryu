@@ -1,8 +1,9 @@
-//! Reachable labelled graphs with full Boolean state observations.
+//! Reachable labelled graphs with full state observations.
 mod manifest;
 use super::{help_scan, split_flag, take_opt_val, CliErr, ExitCode, Json, Path};
 use crate::compose::{Limits, Product, Report, Status, Trace, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use xiryu_decl_ir::VarValues;
 
 fn obj<const N: usize>(pairs: [(&str, Json); N]) -> Json {
     Json::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
@@ -10,30 +11,32 @@ fn obj<const N: usize>(pairs: [(&str, Json); N]) -> Json {
 fn strings<'a>(values: impl IntoIterator<Item = &'a String>) -> Json {
     Json::Array(values.into_iter().cloned().map(Json::Str).collect())
 }
-fn witness(model: &Product, path: &Trace) -> Result<Json, String> {
-    model.replay(path)?;
+type Columns = BTreeMap<String, VarValues>;
+fn state_json(state: &State, columns: &Columns) -> Json {
+    Json::Object(
+        state
+            .iter()
+            .map(|(key, v)| {
+                let value = match v {
+                    Value::Bool(b) => Json::Bool(*b),
+                    Value::Int(i) => match columns.get(key) {
+                        Some(VarValues::Strings(names)) => Json::Str(names[*i as usize].clone()),
+                        _ => Json::Int(*i),
+                    },
+                };
+                (key.clone(), value)
+            })
+            .collect(),
+    )
+}
+fn witness(side: &Side, path: &Trace) -> Result<Json, String> {
+    side.model.replay(path)?;
     Ok(Json::Array(
         path.iter()
             .map(|s| {
                 obj([
                     ("actions", strings(&s.actions)),
-                    (
-                        "state",
-                        Json::Object(
-                            s.observations
-                                .iter()
-                                .map(|(k, v)| {
-                                    (
-                                        k.clone(),
-                                        match v {
-                                            Value::Bool(b) => Json::Bool(*b),
-                                            Value::Int(i) => Json::Int(*i),
-                                        },
-                                    )
-                                })
-                                .collect(),
-                        ),
-                    ),
+                    ("state", state_json(&s.observations, &side.columns)),
                     ("violations", strings(s.violations.iter().map(|(_, n)| n))),
                 ])
             })
@@ -44,6 +47,7 @@ fn witness(model: &Product, path: &Trace) -> Result<Json, String> {
 struct Side {
     model: Product,
     report: Report,
+    columns: Columns,
 }
 
 type State = BTreeMap<String, Value>;
@@ -58,12 +62,16 @@ fn edge(path: &Trace) -> Edge<'_> {
     )
 }
 impl Side {
-    fn explore(model: Product, limits: Limits) -> Result<Self, String> {
+    fn explore((model, columns): (Product, Columns), limits: Limits) -> Result<Self, String> {
         let report = model.graph_report(limits)?;
         if report.status == Status::ContradictoryInitial {
             return Err("no admissible initial state".into());
         }
-        Ok(Self { model, report })
+        Ok(Self {
+            model,
+            report,
+            columns,
+        })
     }
     fn complete(&self) -> bool {
         matches!(self.report.status, Status::Complete | Status::Blocked(_))
@@ -89,7 +97,7 @@ impl Side {
         }
         let violations = failures
             .into_iter()
-            .map(|(n, p)| Ok((n.clone(), witness(&self.model, p)?)))
+            .map(|(n, p)| Ok((n.clone(), witness(self, p)?)))
             .collect::<Result<_, String>>()?;
         let (status, blocked) = match &self.report.status {
             Status::Complete => ("Complete", vec![]),
@@ -108,7 +116,12 @@ impl Side {
     }
     // Rules only observe states. Recheck the old obligations on the new
     // graph even when the candidate deleted or weakened them.
-    fn regressions(&self, old: &Side) -> Result<Json, String> {
+    fn regressions(&self, old: &Side) -> Result<(Json, Json), String> {
+        let mut violations = vec![];
+        let mut blocked = vec![];
+        let before = old.report.prefixes.iter().map(edge).collect();
+        let guards = old.guards();
+        let groups = old.model.operation_groups()?;
         let already_failed: BTreeSet<_> = old
             .report
             .prefixes
@@ -127,7 +140,11 @@ impl Side {
                     .iter()
                     .all(|(key, value)| state.get(key) == Some(value))
             }) {
-                broken.push((rule.name.clone(), witness(&self.model, path)?));
+                violations.push((
+                    rule.name.clone(),
+                    divergence(path, &before, &guards, &groups)?,
+                ));
+                broken.push((rule.name.clone(), witness(self, path)?));
             }
         }
         let mut lost = old.required();
@@ -141,23 +158,151 @@ impl Side {
                 lost.remove(name);
             }
         }
-        Ok(obj([
-            ("violations", Json::Object(broken)),
-            ("blocked", strings(&lost)),
-        ]))
+        if !lost.is_empty() {
+            let after = self.report.prefixes.iter().map(edge).collect();
+            let guards = self.guards();
+            let groups = self.model.operation_groups()?;
+            for name in &lost {
+                let path = old
+                    .report
+                    .prefixes
+                    .iter()
+                    .find(|p| p.last().unwrap().actions.contains(name))
+                    .ok_or("missing old reachability witness")?;
+                blocked.push((
+                    name.clone(),
+                    obj([
+                        ("old_path", witness(old, path)?),
+                        ("divergence", divergence(path, &after, &guards, &groups)?),
+                    ]),
+                ));
+            }
+        }
+        Ok((
+            obj([
+                ("violations", Json::Object(broken)),
+                ("blocked", strings(&lost)),
+            ]),
+            obj([
+                ("violations", Json::Object(violations)),
+                ("blocked", Json::Object(blocked)),
+            ]),
+        ))
     }
 
     // Graph exploration is breadth first. The first unmatched edge has
     // a shortest distinguishing prefix in this direction.
-    fn extra(&self, other: &Self) -> Result<Json, String> {
+    fn extra(&self, other: &Self, affected: &mut BTreeSet<String>) -> Result<Json, String> {
         let seen: BTreeSet<_> = other.report.prefixes.iter().map(edge).collect();
+        let mut first = None;
         for path in &self.report.prefixes {
-            if !seen.contains(&edge(path)) {
-                return witness(&self.model, path);
+            let key = edge(path);
+            if !seen.contains(&key) {
+                affected.extend(key.1.iter().cloned());
+                first.get_or_insert(path);
             }
         }
-        Ok(Json::Null)
+        first
+            .map(|p| witness(self, p))
+            .transpose()
+            .map(|v| v.unwrap_or(Json::Null))
     }
+
+    fn graph(&self) -> Result<Json, String> {
+        let groups = self.model.operation_groups()?;
+        let mut initial = vec![];
+        let mut edges = vec![];
+        for path in &self.report.prefixes {
+            let (from, actions, to) = edge(path);
+            let target = state_json(to, &self.columns);
+            match from {
+                None => initial.push(target),
+                Some(source) => edges.push(obj([
+                    ("from", state_json(source, &self.columns)),
+                    ("actions", strings(actions)),
+                    ("to", target),
+                ])),
+            }
+        }
+        // Disabled steps may still be applied by a faulty implementation.
+        // Keep their observations representable even if the graph never visits them.
+        let domains = self
+            .columns
+            .iter()
+            .filter_map(|(key, values)| {
+                let domain = match values {
+                    VarValues::Empty => return None,
+                    VarValues::Strings(names) => strings(names),
+                    VarValues::Ints(values) => {
+                        Json::Array(values.iter().copied().map(Json::Int).collect())
+                    }
+                };
+                Some((key.clone(), domain))
+            })
+            .collect();
+        Ok(obj([
+            ("domains", Json::Object(domains)),
+            ("initial", Json::Array(initial)),
+            ("groups", Json::Array(groups.iter().map(strings).collect())),
+            ("edges", Json::Array(edges)),
+        ]))
+    }
+
+    fn guards(&self) -> BTreeMap<String, crate::compose::Pattern> {
+        self.model
+            .domains
+            .iter()
+            .flat_map(|d| {
+                d.actions
+                    .iter()
+                    .filter(|a| !a.guard.is_empty())
+                    .map(|a| (format!("{}.{}", d.name, a.name), a.guard.clone()))
+            })
+            .collect()
+    }
+}
+
+// Each endpoint is fully observed. The first absent edge identifies the
+// earliest step where this particular witness stops replaying on the other side.
+fn divergence(
+    path: &Trace,
+    other: &BTreeSet<Edge<'_>>,
+    guards: &BTreeMap<String, crate::compose::Pattern>,
+    groups: &[Vec<String>],
+) -> Result<Json, String> {
+    for (i, step) in path.iter().enumerate() {
+        let from = i.checked_sub(1).map(|j| &path[j].observations);
+        if other.contains(&(from, step.actions.as_slice(), &step.observations)) {
+            continue;
+        }
+        let failed: Vec<_> = step
+            .actions
+            .iter()
+            .filter(|name| {
+                guards.get(*name).is_some_and(|pattern| {
+                    pattern
+                        .iter()
+                        .any(|(k, v)| from.and_then(|s| s.get(k)) != Some(v))
+                })
+            })
+            .collect();
+        let reason = if i == 0 {
+            "initial_state"
+        } else if !groups.contains(&step.actions) {
+            "missing_operation_group"
+        } else if !failed.is_empty() {
+            "guard_false"
+        } else {
+            "local_transition"
+        };
+        return Ok(obj([
+            ("step", Json::Int(i as i64)),
+            ("actions", strings(&step.actions)),
+            ("reason", Json::Str(reason.into())),
+            ("failed_guards", strings(failed)),
+        ]));
+    }
+    Err("regression witness also replays on the other side".into())
 }
 
 fn compare(old: &Side, new: &Side) -> Result<Json, String> {
@@ -175,16 +320,36 @@ fn compare(old: &Side, new: &Side) -> Result<Json, String> {
         .filter(|k| a.get(*k) != b.get(*k))
         .collect();
     let (before, after) = (old.required(), new.required());
-    let added = new.extra(old)?;
-    let removed = old.extra(new)?;
+    let mut affected = BTreeSet::new();
+    let added = new.extra(old, &mut affected)?;
+    let removed = old.extra(new, &mut affected)?;
     if changed.is_empty() && before == after && added == Json::Null && removed == Json::Null {
         return Ok(Json::Null);
     }
+    let (left, right) = (old.guards(), new.guards());
+    let guards: BTreeSet<_> = left
+        .keys()
+        .chain(right.keys())
+        .filter(|k| left.get(*k) != right.get(*k))
+        .collect();
+    let groups = |side: &Side| side.model.sync.iter().cloned().collect::<BTreeSet<_>>();
+    let (regressions, divergences) = new.regressions(old)?;
+    let impact = obj([
+        ("first_divergence", divergences),
+        ("changed_guards", strings(guards)),
+        ("affected_actions", strings(&affected)),
+        ("sync_changed", Json::Bool(groups(old) != groups(new))),
+        (
+            "initial_filter_changed",
+            Json::Bool(old.model.initial != new.model.initial),
+        ),
+    ]);
     Ok(obj([
+        ("impact", impact),
         ("added", added),
         ("removed", removed),
         ("changed_rules", strings(changed)),
-        ("regressions", new.regressions(old)?),
+        ("regressions", regressions),
         ("added_require", strings(after.difference(&before))),
         ("removed_require", strings(before.difference(&after))),
     ]))
@@ -195,7 +360,18 @@ fn check_columns(base: &Product, after: &Product) -> Result<(), String> {
         model
             .domains
             .iter()
-            .flat_map(|d| d.public.keys().map(|k| format!("{}.{k}", d.name)))
+            .flat_map(|d| {
+                d.public.keys().map(|k| {
+                    format!(
+                        "{}.{k} ({})",
+                        d.name,
+                        match d.public[k][0] {
+                            Value::Bool(_) => "bool",
+                            Value::Int(_) => "int",
+                        }
+                    )
+                })
+            })
             .collect::<BTreeSet<_>>()
     };
     let a = columns(base);
@@ -210,7 +386,10 @@ fn check_columns(base: &Product, after: &Product) -> Result<(), String> {
     Ok(())
 }
 
-fn evaluate(files: &[&str], limits: Limits, json: bool) -> Result<ExitCode, String> {
+fn evaluate(files: &[&str], limits: Limits, json: bool, graph: bool) -> Result<ExitCode, String> {
+    if graph && (!json || files.len() != 1) {
+        return Err("--graph requires --json and one model".into());
+    }
     let (baseline, candidate) = match files {
         [model] => (None, *model),
         [a, b] => (Some(*a), *b),
@@ -220,7 +399,14 @@ fn evaluate(files: &[&str], limits: Limits, json: bool) -> Result<ExitCode, Stri
     let before = baseline.map(load).transpose()?;
     let after = load(candidate)?;
     if let Some(base) = &before {
-        check_columns(base, &after)?;
+        check_columns(&base.0, &after.0)?;
+        // Boolean .xry components have no declaration metadata. Compare
+        // declared domains only for enum and integer columns on either side.
+        for (key, values) in base.1.iter().chain(&after.1) {
+            if !matches!(values, VarValues::Empty) && base.1.get(key) != after.1.get(key) {
+                return Err(format!("incomparable declared values for {key}"));
+            }
+        }
     }
     let explore = |(file, model)| Side::explore(model, limits).map_err(|e| format!("{file}: {e}"));
     let old = baseline.zip(before).map(explore).transpose()?;
@@ -243,7 +429,12 @@ fn evaluate(files: &[&str], limits: Limits, json: bool) -> Result<ExitCode, Stri
     } else {
         ("SAFE", 0)
     };
-    let current = new.summary()?;
+    let mut current = new.summary()?;
+    if graph && new.report.safe() {
+        if let Json::Object(fields) = &mut current {
+            fields.push(("graph".into(), new.graph()?));
+        }
+    }
     let previous = old
         .as_ref()
         .map(Side::summary)
@@ -281,11 +472,13 @@ fn parse(args: &[String]) -> Result<ExitCode, CliErr> {
         tuples: 10000,
     };
     let mut json = false;
+    let mut graph = false;
     let mut files = vec![];
     let mut i = 0;
     while i < args.len() {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
+            "--graph" if inline.is_none() => graph = true,
             "--json" if inline.is_none() => json = true,
             "--depth" | "--max-tuples" => {
                 let n = take_opt_val(args, &mut i, inline, flag)?
@@ -308,7 +501,7 @@ fn parse(args: &[String]) -> Result<ExitCode, CliErr> {
         }
         i += 1;
     }
-    evaluate(&files, limits, json).map_err(CliErr::msg)
+    evaluate(&files, limits, json, graph).map_err(CliErr::msg)
 }
 pub(super) fn run(args: &[String]) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::COMPOSE) {

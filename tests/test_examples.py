@@ -73,6 +73,8 @@ PROVE_EXPECTED = {
 }
 # Product components and manifests exercised together by tests/test_composition.py.
 COMPOSITION_EXAMPLES = {
+    "composition/inventory.dsl", "composition/payment.dsl", "composition/checkout.py",
+    "composition/system.toml", "composition/revised.toml",
     "composition/stock.xry", "composition/payment.xry",
     "composition/checkout.json", "composition/relaxed.json",
 }

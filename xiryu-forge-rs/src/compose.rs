@@ -302,6 +302,10 @@ impl Product {
         Ok(self.explore(limits, &self.plan()?, Exploration::Histories))
     }
 
+    pub(crate) fn operation_groups(&self) -> Result<Vec<Vec<String>>, String> {
+        Ok(self.plan()?.into_keys().collect())
+    }
+
     /// Expand each reachable state once, retaining a shortest path to each edge.
     pub(crate) fn graph_report(&self, limits: Limits) -> Result<Report, String> {
         Ok(self.explore(limits, &self.plan()?, Exploration::Graph))

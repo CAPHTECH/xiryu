@@ -310,8 +310,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
     gen = modes.add_parser("generate")
-    gen.add_argument("--domain", required=True)
-    gen.add_argument("--req", type=Path, required=True)
+    gen.add_argument("--domain")
+    gen.add_argument("--compose", type=Path, help="generate a protocol fixture from a SAFE product")
+    gen.add_argument("--depth", type=int, help="product search depth for --compose")
+    gen.add_argument("--max-tuples", type=int, help="product tuple budget for --compose")
+    gen.add_argument("--out", type=Path, help="new directory for --compose")
+    gen.add_argument("--req", type=Path)
+    gen.add_argument("spec", type=Path, nargs="?")
+    gen.add_argument("obs", type=Path, nargs="?")
     gen.add_argument("--boundaries", metavar="ACTION")
     comparison = modes.add_parser("compare", help="hold proposals missing previous cases or property checks")
     comparison.add_argument("--domain", required=True)
@@ -345,7 +351,7 @@ def main():
     shrink.add_argument("--budget", type=int, default=30)
     for mode in (ext, shrink):
         mode.add_argument("report", type=Path)
-    for mode in (gen, shrink, comparison, guidance, reduce):
+    for mode in (shrink, comparison, guidance, reduce):
         mode.add_argument("spec", type=Path)
         mode.add_argument("obs", type=Path)
     args = parser.parse_args()
@@ -359,6 +365,13 @@ def main():
     if args.mode == "compare":
         return compare(args)
     if args.mode == "generate":
+        if args.compose:
+            import composition_plan
+            return composition_plan.generate(CLI, args, load_model)
+        if args.depth is not None or args.max_tuples is not None:
+            parser.error("--depth and --max-tuples require --compose")
+        if args.out or not (args.domain and args.req and args.spec and args.obs):
+            parser.error("generate needs --domain, --req, spec and obs or --compose MODEL --out DIR")
         plan = generate(args)
     else:
         report = json.loads(args.report.read_bytes())
