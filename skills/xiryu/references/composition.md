@@ -49,7 +49,10 @@ with `delta.added`. In reverse the same path appears in `delta.removed`.
   with one atomic operation. Guards read the same prestate. This would
   block checkout with the example's charge guard. Each member must come
   from a different component and may belong to only one group.
-- Supply at least one named `forbid` pattern or one `require` action.
+- The product needs at least one forbidden pattern or required action.
+  Supply a named `forbid` pattern or a `require` action in the manifest
+  unless a declarative component contributes at least one forbidden
+  valuation. A local `forbid false` contributes none.
   Check forbidden patterns initially and after each step. Each required
   action must occur on some path. This does not establish availability
   in every state, progress, deadlock freedom or eventual execution.
