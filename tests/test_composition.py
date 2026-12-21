@@ -337,3 +337,57 @@ class Composition(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc)
         self.assertIn("unique reset", proc.stderr)
         self.assertFalse(refused.exists())
+
+    @requires_cadical
+    @requires_kernel
+    def test_integer_range_changes_are_incomparable(self):
+        # Even when the reachable graph is unchanged, the old forbidden
+        # valuation table cannot judge newly declared integers.
+        src = (ROOT / "inventory.dsl").read_text(encoding="utf8")
+        src = src.replace("units > 1", "units == 1")
+        for limit in (1, 2):
+            filename = f"stock{limit}.dsl"
+            (self.path / filename).write_text(src.replace("0..1", f"0..{limit}"), encoding="utf8")
+            self.data = {"components": {"stock": {"domain": "protocol", "spec": filename}},
+                         "guards": {"stock.reserve": {"stock.units": 1}}}
+            self.write(f"model{limit}.json")
+        a, b = self.path / "model1.json", self.path / "model2.json"
+        self.check(0, "MATCH", a, a)
+        self.check(2, None, a, b)
+        self.check(2, None, "--depth=0", b, a)
+
+    @requires_cadical
+    @requires_kernel
+    def test_generated_observations_include_unreachable_values(self):
+        for name in ("payment.dsl", "inventory.dsl"):
+            shutil.copy(ROOT / name, self.path)
+        self.data = {"components": {"payment": {"domain": "state_machine", "spec": "payment.dsl"},
+                                    "stock": {"domain": "protocol", "spec": "inventory.dsl"}},
+                     "forbid": {"invalid": {"payment.state": "paid", "stock.units": 0}}}
+        for action, guard in (("payment.charge", {"payment.state": "paid"}),
+                              ("stock.reserve", {"stock.units": 1})):
+            with self.subTest(action=action):
+                self.data["guards"] = {"payment.charge": {"stock.units": 1}, action: guard}
+                out = self.path / action
+                gen = run_xiryu("test", "plan", "generate", "--compose", str(self.write()), "--out", str(out))
+                self.assertEqual(gen.returncode, 0, gen.stderr)
+                cmd = shlex.join([sys.executable, "-B", str(ROOT / "checkout.py")])
+                run = run_xiryu("conformance", "--domain", "protocol", str(out / "model.dsl"),
+                                str(out / "obs.toml"), "--plan", str(out / "plan.json"), "--json", "--cmd", cmd)
+                report = json.loads(run.stdout)
+                self.assertEqual((run.returncode, report["status"], report["violation"]["reason_code"]),
+                                 (1, "CONFORMANCE_VIOLATED", "GUARD_FALSE"))
+
+    @requires_cadical
+    @requires_kernel
+    def test_sparse_product_keeps_full_domains(self):
+        (self.path / "counter.dsl").write_text(
+            "mode bmc\nsteps 1\nint count 0..63\ninit count == 0\n"
+            "action go: count == 0 => next.count == 1\nforbid false\n", encoding="utf8")
+        self.data = {"components": {k: {"domain": "protocol", "spec": "counter.dsl"} for k in "abc"},
+                     "require": [f"{k}.go" for k in "abc"]}
+        out = self.path / "suite"
+        proc = run_xiryu("test", "plan", "generate", "--compose", str(self.write()), "--out", str(out))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout), {"states": 8, "edges": 12, "cases": 24})
+        self.assertEqual((out / "model.dsl").read_text(encoding="utf8").count("0..63"), 3)

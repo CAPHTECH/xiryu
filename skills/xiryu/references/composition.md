@@ -115,7 +115,7 @@ d=examples/composition
 ```
 
 Expect SAFE (0) with three states and four edges, then CHANGED (1).
-Only one SAFE model can export `model.graph`. On a comparison inspect
+Only one SAFE model can export `model.graph`. Its `domains` object lists the declared integer and enum values by qualified field name. Boolean fields always admit both values. On a comparison inspect
 `delta.impact`. It lists changed cross-component guards, changes to synchronization
 and initial filters, and all actions on added or removed reachable edges.
 An affected action can be downstream of another edit. For each old obligation
@@ -132,7 +132,7 @@ Boolean, integer or enum fields. Global raw transitions, container internals,
 fairness and temporal obligations are unsupported. Components retain initial
 conditions, assumptions and local forbidden valuations, including those unreachable
 before a change. Each forbidden valuation becomes a named product rule.
-Compare matching field types and enum label sets. Component import errors
+Compare matching field types, integer ranges and enum label sets. Changes to these domains exit 2 even if the same values are reachable. Component import errors
 (including rejected validation and local enumeration limits) stop with exit 2.
 Import has a 4096 enumeration budget, at most 4096 local reachable states and
 100000 state/action pairs per component. Product limits are separate.
@@ -158,7 +158,7 @@ a full observation map, a bound `xiryu-test-plan/v1` plan and `mapping.json`.
 Use the mapping to implement the flat state and operation names. A synchronized
 group is one atomic driver operation. The plan probes every group in each
 reachable state along one shortest path, including disabled actions.
-The fixture encodes the reachable transition graph, with `forbid false` as
+The fixture keeps declared values even when no legal path reaches them. For example, applying a disabled charge and returning a declared but unreachable paid state reports GUARD_FALSE. Values outside the declaration can still cause INVALID_TRACE. The fixture encodes the reachable transition graph, with `forbid false` as
 a placeholder. Regenerate after source changes. It requires a unique reset,
 determinism, distinct protocol identifiers and a small enough model for
 the protocol and conformance limits. Unsafe, incomplete and invalid products

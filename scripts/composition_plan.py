@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import conformance as cf
+import distinguish
 import test_plan as tp
 
 
@@ -40,31 +41,35 @@ def flatten(graph):
     return fields, actions, start, edges
 
 
-def protocol(fields, actions, start, edges):
-    states = [start, *edges.values()]
+def protocol(fields, actions, start, edges, domains):
     lines = ["mode bmc", "steps 1"]
-    for i, name in enumerate(fields.values()):
-        values = sorted({state[i] for state in states})
+    for i, (key, name) in enumerate(fields.items()):
         if type(start[i]) is bool:
             lines.append(f"var {name}")
         elif type(start[i]) is int:
-            lines.append(f"int {name} {min(values)}..{max(values)}")
+            lines.append(f"int {name} {min(domains[key])}..{max(domains[key])}")
         else:
-            lines.append(f"enum {name} = " + " | ".join(map(identifier, values)))
+            lines.append(f"enum {name} = " + " | ".join(map(identifier, domains[key])))
 
-    def condition(state, prefix=""):
+    def condition(state, prefix="", written=None):
         parts = []
         for key, value in zip(fields.values(), state, strict=True):
+            if written is not None and key not in written:
+                continue
             name = prefix + key
             if type(value) is bool:
                 parts.append(name if value else f"not {name}")
             else:
                 parts.append(f"{name} == {value}")
-        return "(" + " and ".join(parts) + ")"
+        return "(" + " and ".join(parts) + ")" if parts else "true"
 
     lines.append("init " + condition(start))
     for action in actions.values():
-        pairs = [(condition(src), condition(dst, "next.")) for (src, op), dst in edges.items() if op == action]
+        # Frame a field only if it is unchanged on every edge of this action.
+        transitions = [(src, dst) for (src, op), dst in edges.items() if op == action]
+        written = {name for i, name in enumerate(fields.values())
+                   if any(src[i] != dst[i] for src, dst in transitions)}
+        pairs = [(condition(src), condition(dst, "next.", written)) for src, dst in transitions]
         guard = " or ".join(src for src, _ in pairs) or "false"
         effect = " or ".join(f"({src} and {dst})" for src, dst in pairs) or "true"
         lines.append(f"action {action}: {guard} => {effect}")
@@ -79,12 +84,13 @@ def checked_cases(model, fields, actions, start, edges):
         public = model.pub_state(state)
         return tuple(public[k] for k in fields.values())
 
-    states = model.all_states(cf.MAX_PAIR_STATES)
-    if states is None:
-        raise ValueError("generated protocol exceeds conformance state budget")
-    queue = [(s, []) for s in states if all(cf.domain_tv._eval_a(i, s, None) for i in model.spec.inits)]
-    if len(queue) != 1 or key(queue[0][0]) != start:
+    # The generated init fixes every field. Narrow by these literals before
+    # checking uniqueness, without enumerating the entire product.
+    initial = distinguish._DetModel("compose", model.spec, model.obs, model.roles,
+                                    naming=model.naming).initial_state
+    if key(initial) != start:
         raise ValueError("generated protocol reset mismatch")
+    queue = [(initial, [])]
     seen = {start}
     cases = []
     for i, (s, prefix) in enumerate(queue):
@@ -116,8 +122,9 @@ def generate(cli, args, load_model):
     doc = json.loads(proc.stdout)
     if doc["schema"] != "xiryu-compose/v1" or doc["result"] != "SAFE" or not doc["model"]["safe"]:
         raise ValueError("expected complete SAFE product")
-    fields, actions, start, edges = flatten(doc["model"]["graph"])
-    spec, obs = protocol(fields, actions, start, edges)
+    graph = doc["model"]["graph"]
+    fields, actions, start, edges = flatten(graph)
+    spec, obs = protocol(fields, actions, start, edges, graph["domains"])
     with tempfile.TemporaryDirectory() as td:
         config = SimpleNamespace(domain="protocol", spec=Path(td)/"model.dsl", obs=Path(td)/"obs.toml")
         config.spec.write_text(spec, encoding="utf8")

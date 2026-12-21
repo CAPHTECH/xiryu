@@ -3,6 +3,7 @@ mod manifest;
 use super::{help_scan, split_flag, take_opt_val, CliErr, ExitCode, Json, Path};
 use crate::compose::{Limits, Product, Report, Status, Trace, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use xiryu_decl_ir::VarValues;
 
 fn obj<const N: usize>(pairs: [(&str, Json); N]) -> Json {
     Json::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
@@ -10,7 +11,6 @@ fn obj<const N: usize>(pairs: [(&str, Json); N]) -> Json {
 fn strings<'a>(values: impl IntoIterator<Item = &'a String>) -> Json {
     Json::Array(values.into_iter().cloned().map(Json::Str).collect())
 }
-use xiryu_decl_ir::VarValues;
 type Columns = BTreeMap<String, VarValues>;
 fn state_json(state: &State, columns: &Columns) -> Json {
     Json::Object(
@@ -224,7 +224,24 @@ impl Side {
                 ])),
             }
         }
+        // Disabled steps may still be applied by a faulty implementation.
+        // Keep their observations representable even if the graph never visits them.
+        let domains = self
+            .columns
+            .iter()
+            .filter_map(|(key, values)| {
+                let domain = match values {
+                    VarValues::Empty => return None,
+                    VarValues::Strings(names) => strings(names),
+                    VarValues::Ints(values) => {
+                        Json::Array(values.iter().copied().map(Json::Int).collect())
+                    }
+                };
+                Some((key.clone(), domain))
+            })
+            .collect();
         Ok(obj([
+            ("domains", Json::Object(domains)),
             ("initial", Json::Array(initial)),
             ("groups", Json::Array(groups.iter().map(strings).collect())),
             ("edges", Json::Array(edges)),
@@ -383,15 +400,12 @@ fn evaluate(files: &[&str], limits: Limits, json: bool, graph: bool) -> Result<E
     let after = load(candidate)?;
     if let Some(base) = &before {
         check_columns(&base.0, &after.0)?;
-        let enums = |columns: &Columns| {
-            columns
-                .iter()
-                .filter(|(_, v)| matches!(v, VarValues::Strings(_)))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect::<BTreeMap<_, _>>()
-        };
-        if enums(&base.1) != enums(&after.1) {
-            return Err("incomparable enum labels".into());
+        // Boolean .xry components have no declaration metadata. Compare
+        // declared domains only for enum and integer columns on either side.
+        for (key, values) in base.1.iter().chain(&after.1) {
+            if !matches!(values, VarValues::Empty) && base.1.get(key) != after.1.get(key) {
+                return Err(format!("incomparable declared values for {key}"));
+            }
         }
     }
     let explore = |(file, model)| Side::explore(model, limits).map_err(|e| format!("{file}: {e}"));
