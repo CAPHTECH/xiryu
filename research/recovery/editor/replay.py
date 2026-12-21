@@ -20,6 +20,15 @@ def check(code, message, *args):
     return r.stdout
 
 
+DRIVER = shlex.join([sys.executable, "-B", str(HERE/"driver.py")])
+
+
+def variant_command(tmp):
+    # Only shadow editor.py. Use the same adapter and observations in both runs.
+    original = "import runpy,sys; sys.path.insert(0,sys.argv[1]); runpy.run_path('driver.py',run_name='__main__')"
+    return shlex.join([sys.executable, "-B", "-c", original, str(tmp)])
+
+
 def replay(tmp):
     domain = ["--domain", "protocol"]
     for path in ("job.xry", "dict.xry", "ui.xry"):
@@ -48,10 +57,8 @@ def replay(tmp):
 
     # Keep the first request, public names and all observed fields identical.
     (tmp/"editor.py").write_text(revision(EDITS["M1"]))
-    # Only shadow editor.py. Use the same adapter and observations in both runs.
-    original = "import runpy,sys; sys.path.insert(0,sys.argv[1]); runpy.run_path('driver.py',run_name='__main__')"
-    before = shlex.join([sys.executable, "-B", "-c", original, str(tmp)])
-    after = shlex.join([sys.executable, "-B", str(HERE/"driver.py")])
+    before = variant_command(tmp)
+    after = DRIVER
 
     def run(driver, spec, code, reason):
         return check(code, reason, "conformance", *domain, spec, fixture/"obs.toml",

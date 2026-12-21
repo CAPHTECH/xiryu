@@ -1,20 +1,17 @@
 """Post-freeze reproduction. Run only in an isolated environment with reviewed code."""
-import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-from evaluate import HERE, trial
+from evaluate import HERE, load_key, trial
 
 
 def replay(repo):
-    key = (HERE/"key.json").read_bytes()
-    if hashlib.sha256(key).hexdigest() != (HERE/"key.sha256").read_text().strip():
-        raise ValueError("candidate list changed")
+    key = load_key(HERE/"key.json")
     frozen = json.loads((HERE/"frozen.json").read_text())
-    for i, (_, fix, parent) in enumerate(json.loads(key)["pairs"]):
+    for i, (_, fix, parent) in enumerate(key["pairs"]):
         with tempfile.TemporaryDirectory() as tmp:
             sources, tests = {}, {}
             for rev, test in [(parent, "U"), (fix, "R")]:

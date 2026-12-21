@@ -1,4 +1,5 @@
 """Run the pre-registered probes on fresh, pinned snapshots."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,13 @@ import time
 
 HERE = Path(__file__).resolve().parent
 CLI = HERE.parents[2]/"xiryu-forge-rs/target/release/xiryu"
+
+
+def load_key(path):
+    key = path.read_text(encoding="utf8").encode()
+    if hashlib.sha256(key).hexdigest() != (HERE/"key.sha256").read_text().strip():
+        raise ValueError("candidate list changed")
+    return json.loads(key)
 
 
 def execute(work, *cmd):
@@ -75,8 +83,8 @@ def trial(source, tests, i, frozen=None):
 
 def freeze(panels):
     result = []
-    for i in range(3):
-        parent = panels / "code" / str(i)
+    for i, _ in enumerate(load_key(panels/"key.json")["pairs"]):
+        parent = panels / "runtime" / str(i)
         tests = {"U": parent/"tests/test_number.py"}
         result.append(trial(parent, tests, i))
     return result

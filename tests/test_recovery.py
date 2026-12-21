@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from helpers import requires_kernel, requires_cadical
+
 RECOVERY = Path(__file__).resolve().parents[1]/"research/recovery"
 
 
@@ -61,3 +63,40 @@ class RecoveryEvidence(unittest.TestCase):
                 trial["code0"][3] = {"exit": None, "detail": "no parent value"}
         path.write_text(json.dumps(data))
         self.assertNotEqual(self.score().returncode, 0)
+
+    def test_shortening_both_files_cannot_change_the_denominator(self):
+        for name in ("key", "raw"):
+            path = self.blind/f"{name}.json"
+            data = json.loads(path.read_text())
+            (data["pairs"] if name == "key" else data).pop()
+            path.write_text(json.dumps(data))
+        result = self.score()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("candidate list changed", result.stderr)
+
+    def test_failure_ids_are_distinct_even_if_error_messages_differ(self):
+        path = self.blind/"raw.json"
+        data = json.loads(path.read_text())
+        parent = json.loads((self.blind/"key.json").read_text())["pairs"][1][2]
+        for trial in data[1][parent]:
+            lines = trial["R"]["detail"]
+            lines[0] = lines[1].split(" - ")[0] + " - ValueError: another detail"
+        path.write_text(json.dumps(data))
+        self.assertNotEqual(self.score().returncode, 0)
+
+    @requires_kernel
+    @requires_cadical
+    def test_editor_followup(self):
+        result = subprocess.run([sys.executable, "-B", RECOVERY/"editor/followup.py"],
+                                capture_output=True, text=True, timeout=90)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertIn("M8 implementation: pair missed, extended and composed plans detected", result.stdout)
+
+    @requires_kernel
+    def test_mutation_reach_requires_inserted_write(self):
+        result = subprocess.run([sys.executable, "-B", RECOVERY/"editor/experiment.py"],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result)
+        evidence = json.loads(result.stdout)["evidence"]
+        self.assertEqual(evidence["M7"]["reached_by"], ["suf", "scf", "ssfg", "susgf", "ssgf"])
+        self.assertTrue(evidence["M8"]["reached"])

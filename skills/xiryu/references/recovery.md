@@ -39,6 +39,22 @@ python3 -B research/recovery/blind/score.py
 
 Run without Python optimization so assertions are active. Each exits 0 on successful reproduction, including expected failures. The editor driver checks display presence and text separately. An unexpected string on rejection yields IMPLEMENTATION_ERROR (1). The editor comparison gives CHANGED (1), first divergence at step 3. The corrected fixture conforms on 24 cases. The guard deletion yields GUARD_FALSE (1). See [decision record](../../../research/recovery/README.md).
 
+## Review a passing plan and its model together
+
+From the built checkout run `python3 -B research/recovery/editor/followup.py` (exit 0).
+Use `test source --structure` to locate effects to observe. Feed a fixed replay report to
+[plan adequacy](test-plans.md#serial-plan-adequacy) and inspect missing paths. Run
+`meta --strict --verify-mutants-tv --obs` on the declarative model to find weakenings
+that its properties miss. Check each distinguishing input on the actual implementation.
+Keep the previous cases, compare the revised model with diff, and preserve normal paths with capability.
+
+The sample identifies missing cancellations and a second dictionary update. The extra invariant
+raises caught model weakenings from 3 to 6 of 8. One survives and one remains inconclusive
+(strict exit 1). Both models detect the implementation's repeated update defect only when
+that input is tried. Six cases cover all five applied transitions but just three rejected pairs,
+compared with 19 in the generated suite. Keep the full suite. Count these
+[follow-up probes](../../../research/recovery/editor/experiment.md) separately from held-out results.
+
 ## Evaluate before recommending adoption
 
 Freeze inputs, observations and requirements independently. Compare unit-only, initial model, revised model and both unions on the same valid faults. Count both gains and losses. Keep misses, alarms on allowed implementations, costs and unavailable outcomes. Count neither compilation errors nor unstable observations as detections. An empty denominator has no score.

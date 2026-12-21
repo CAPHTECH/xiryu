@@ -4,7 +4,7 @@ import json
 import sys
 import re
 
-HERE = Path(__file__).resolve().parent
+from evaluate import HERE, load_key
 
 
 def response(record):
@@ -42,7 +42,7 @@ def score(path):
         raise RuntimeError("evidence checks require Python assertions; disable -O")
     data = json.loads(path.read_text())
     frozen = json.loads((HERE/"frozen.json").read_text())
-    key = json.loads((HERE/"key.json").read_text())
+    key = load_key(HERE/"key.json")
     archive = json.loads((HERE/"raw.json").read_text())
     elapsed = 0
     totals = {arm: dict(detected=0, eligible=0, alarms=0, returned=0) for arm in ("code", "guide")}
@@ -61,7 +61,7 @@ def score(path):
                     failed = re.search(r"(\d+) failed", summary)
                     assert len(failures) == (int(failed[1]) if failed else 0)
                     assert all(line.startswith("FAILED ") for line in failures)
-                    assert len(set(failures)) == len(failures)
+                    assert len({line.partition(" - ")[0] for line in failures}) == len(failures)
                     assert re.fullmatch(r"(?:\d+ failed, )?\d+ passed in [0-9.]+s", summary), summary
                     elapsed += sum(t[name]["ms"] for t in trials)
                 else:

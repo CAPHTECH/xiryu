@@ -187,16 +187,20 @@ def main():
     classes, evidence, costs = {}, {}, {}
     for name, edit in versions.items():
         source = revision(edit)
-        line = SOURCE[:SOURCE.index(edit[0])].count("\n")+1 if edit else None
+        # M7 inserts a write under an existing guard. Executing the guard
+        # alone does not establish that the write ran.
+        line = None
+        if edit:
+            line = SOURCE[:SOURCE.index(edit[0])].count("\n") + 1 + edit[1].count("\n")
         filename = name + "/editor.py"
         namespace = {}
         exec(compile(source, filename, "exec"), namespace)
         cls = classes[name] = namespace["Editor"]
-        reached = set()
+        reached_by = []
 
         def record(frame, event, arg):
-            if event == "line" and frame.f_code.co_filename == filename:
-                reached.add(frame.f_lineno)
+            if event == "line" and frame.f_code.co_filename == filename and frame.f_lineno == line:
+                reached_by.append(seq)
             return record
 
         traces = {}
@@ -230,7 +234,8 @@ def main():
                     failed.append(seq)
             costs[arm] = costs.get(arm, 0) + time.perf_counter_ns()-before
             failures[arm] = failed
-        evidence[name] = dict(sha256=digest(source), line=line, reached=line in reached if edit else None,
+        evidence[name] = dict(sha256=digest(source), line=line, reached=bool(reached_by) if edit else None,
+                              reached_by=list(dict.fromkeys(reached_by)),
                               failures=failures)
     assert evidence["fixed"] == evidence["restored"]
     assert all(evidence[name]["reached"] for name in EDITS)

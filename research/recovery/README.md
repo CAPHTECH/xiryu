@@ -34,6 +34,7 @@
 ```sh
 python3 -B research/recovery/editor/replay.py
 python3 -B research/recovery/editor/experiment.py
+python3 -B research/recovery/editor/followup.py
 python3 -B research/recovery/blind/score.py
 ```
 
