@@ -1,0 +1,10 @@
+require = ["job.finish", "dict.update"]
+sync = [["job.finish", "ui.show"]]
+[components]
+job = "job.xry"
+dict = "dict.xry"
+ui = "ui.xry"
+[guards]
+"dict.update" = {"job.pending" = true}
+[forbid]
+stale = {"ui.shown" = true, "dict.changed" = true}

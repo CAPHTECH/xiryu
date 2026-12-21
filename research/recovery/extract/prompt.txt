@@ -1,0 +1,11 @@
+Read Python service.py (normal mode only) and TypeScript orders.ts + store.ts.
+Only public business actions, fixed order=7, fresh initialized state. Exclude harness/reset
+and unsupported actions. Count persistent writes by enclosing method and terminal field
+(including mutations through aliases or delegates); external effects are changes to
+the outgoing message queue. Report observable boundary guards, not all boolean expressions.
+Return JSON with py and ts objects each with operations, writes, guards, effects arrays
+of compact symbol labels (qualify methods with class, guard with action and rejection condition).
+Also supply DSFL transition proposal (text field "dsl" in each object, protocol domain,
+flags saved, receipt, queued; action names submit, cancel where present; mode induction,
+steps 3; init all false; forbid false). Identify unresolved references in "unknown" array.
+Same budget: at most 3 minutes, one draft, no testing or looking at oracle or other panels.

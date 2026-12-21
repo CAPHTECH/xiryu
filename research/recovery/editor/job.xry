@@ -1,0 +1,9 @@
+mode bmc
+steps 4
+var started
+var pending
+init not started and not pending
+action start: not started => next.started and next.pending
+action cancel: pending => not next.pending
+action finish: pending => not next.pending
+forbid false

@@ -1,0 +1,14 @@
+{
+  "ts": {
+    "operations":["Orders.submit","Orders.cancel"],
+    "writes":["Ledger.persist.saved","Ledger.persist.queued","Orders.submit.receipt","Orders.cancel.saved","Orders.cancel.queued","Orders.cancel.receipt"],
+    "guards":["submit.saved","cancel.empty"],
+    "effects":["enqueue","dequeue"]
+  },
+  "py": {
+    "operations":["submit"],
+    "writes":["submit.orders","submit.outbox","step.receipt"],
+    "guards":["step.duplicate"],
+    "effects":["enqueue"]
+  }
+}

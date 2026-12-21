@@ -1,0 +1,73 @@
+# Review tests and requirements together
+
+Use this for a software review, a passing suite with suspected gaps, or a request to
+improve detection. Apply it to the affected behavior in the user's project or in
+[xiryu self-tests](test-plans.md#self-tests-and-mutation-checks). For review only,
+return evidence and proposed changes. For authorized fixes, iterate in separate
+working files. Run trusted drivers on disposable targets with external effects isolated.
+
+## Establish the baseline
+
+1. Name the changed behavior, the independent source of its contract and a normal
+   path that must still work. Include rejection, return values, state, writes and
+   ordering where relevant. Mark unsupported expectations as hypotheses.
+2. Locate the relevant DSFL, observations, driver, tests and Plan. Without a model,
+   start with direct tests and [draft a model](recovery.md) if in scope. Without
+   a driver, report model results separately and leave implementation replay open.
+3. Run the affected unit tests and model check. Replay the original [Plan](test-plans.md#generate-replay-and-reduce)
+   with conformance and save its report. Record revisions, reset conditions and
+   bounds. Reproduce any failure before using this baseline for comparisons.
+
+## Find the missing evidence
+
+Map changed public operations to DSFL actions and driver bindings with
+[test source --structure](test-plans.md#structural-review) where supported.
+Check unmatched operations against the contract. A missing action, an absent
+driver binding and an untried input require different fixes. Static matches
+do not prove execution. Start with the cheapest relevant row. Gaps can coexist.
+
+| Signal | Next check | What to propose |
+|---|---|---|
+| **Test gap**. A reachable action, order or rejection was never tried. | Use [test plan guide](test-plans.md#serial-plan-adequacy) with `--report FILE --analysis-out DIR`. Inspect path hints, rejected pairs and retries even if all applied transitions ran. | Keep existing cases. Supply legal arguments and bindings, then replay the missing sequence as a strict probe. |
+| **Observation gap**. Different histories look identical despite a relevant effect. | Use [test source --structure](test-plans.md#structural-review) and [distinguish](distinguish.md). Check driver reach, responses, object identity and ordered side effects. | Capture the missing effect and rerun both histories. An unobserved write is unknown. |
+| **Requirement gap**. A model change permits independently forbidden behavior. | Check structure and run declarative `meta --domain DOMAIN --strict --verify-mutants-tv --obs OBS --json-out REPORT SPEC`. Inspect survivors and their distinguishing inputs. Check redundancy, assumptions and search limits first. | Propose an independently justified property or abstraction. Replay the witness. A surviving weakening alone cannot establish a missing requirement. |
+| **Implementation defect**. An observed result contradicts a confirmed contract. | Replay the smallest failing sequence from reset. Check the build, binding, adapter and expected effects at the first divergence. | Preserve the failing case, correct the implementation when authorized and check the normal path again. |
+
+For longer sequences use [stateful PBT](test-plans.md#stateful-property-testing)
+with recorded seeds and replay reduced failures. When measuring detection, use
+[implementation mutations](test-plans.md#implementation-mutations) and
+[test diagnose](test-plans.md#replay-and-diagnosis) where supported. Check that
+the changed code ran. Keep implementation edits separate from model weakenings.
+Reserve independent cases before tuning. Never count build errors, timeouts or
+inconclusive results as detections.
+
+## Recheck and decide
+
+- Change one factor at a time. If both tests and DSFL change, run old and new
+  Plans against each model on the same original and faulty builds, with the same
+  observations where compatible. Recheck the restored original. If observations
+  also change, isolate that comparison or report that attribution remains open.
+- Run check, meta, diff and capability as applicable. Compare intended behavior
+  changes, retained positive paths and rejected effects. A matching transition
+  graph does not establish equivalent properties.
+- For authorized improvements, repeat on the next reproducible gap within the
+  agreed budget. Follow [candidate evaluation](test-plans.md#reviewing-adequacy).
+  Stop on hold, lost detections, a failed control, unclear obligations, exhausted
+  budget or no new evidence. Keep the prior baseline. Never adopt a requirement
+  solely because it matches current code.
+- Report each finding with its contract source, shortest reproduced input, expected
+  and observed effects, verdict and exit, and proposed action. List gains and losses
+  by case, remaining survivors, unobserved effects and limits. For mutation scores,
+  compare unit, DSFL and union on the same eligible edits. Keep follow-up findings
+  separate from held-out results. Passing checks cannot establish completeness.
+
+## Reproduce the distinction
+
+From a built xiryu checkout with CaDiCaL available, run
+`python3 -B research/recovery/editor/followup.py`. Exit 0 checks the
+[editor comparison](recovery.md#review-a-passing-plan-and-its-model-together),
+including expected failures. The old two cases miss the repeated update under
+both models. Six cases detect it at step 3 under both (GUARD_FALSE, exit 1).
+Restoring the implementation yields CONFORMS (0). The extra invariant separately
+raises caught model weakenings from 3/8 to 6/8. Strict meta still exits 1.
+This example validates the procedure. Run the actual project's checks for its verdict.

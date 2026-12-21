@@ -1,0 +1,4 @@
+referencesProvider True
+definition persist [('store.ts', 5)]
+references queued [('orders.ts', 17), ('store.ts', 3), ('store.ts', 8)]
+references saved [('orders.ts', 8), ('orders.ts', 15), ('orders.ts', 16), ('store.ts', 2), ('store.ts', 6)]

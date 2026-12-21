@@ -1,0 +1,6 @@
+schema = "xiryu-obs/v1"
+[map]
+dict_changed = "$.dict_changed"
+job_pending = "$.job_pending"
+job_started = "$.job_started"
+ui_shown = "$.ui_shown"

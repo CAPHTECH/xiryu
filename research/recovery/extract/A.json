@@ -1,0 +1,18 @@
+{
+  "py": {
+    "operations": ["submit"],
+    "writes": ["submit.orders", "submit.outbox", "step.receipt"],
+    "guards": ["submit: orders nonempty"],
+    "effects": ["submit.outbox.append"],
+    "dsl": "domain protocol\nmode induction\nsteps 3\nflags saved receipt queued\ninit !saved && !receipt && !queued\naction submit when !saved -> saved=true, receipt=true, queued=true\nforbid false",
+    "unknown": []
+  },
+  "ts": {
+    "operations": ["Orders.submit", "Orders.cancel"],
+    "writes": ["Ledger.persist.saved", "Ledger.persist.queued", "Orders.submit.receipt", "Orders.cancel.saved", "Orders.cancel.queued", "Orders.cancel.receipt"],
+    "guards": ["Orders.submit: saved", "Orders.cancel: !saved"],
+    "effects": ["Ledger.persist.queued=true", "Orders.cancel.queued=false"],
+    "dsl": "domain protocol\nmode induction\nsteps 3\nflags saved receipt queued\ninit !saved && !receipt && !queued\naction submit when !saved -> saved=true, receipt=true, queued=true\naction cancel when saved -> saved=false, receipt=false, queued=false\nforbid false",
+    "unknown": []
+  }
+}

@@ -1,0 +1,103 @@
+[
+  {
+    "fn": "ordinal",
+    "args": [
+      -1
+    ],
+    "expected": "-1st",
+    "evidence": "number.py ordinal any integer; test_ordinal 1st. Conjecture: suffix uses magnitude."
+  },
+  {
+    "fn": "ordinal",
+    "args": [
+      -112
+    ],
+    "expected": "-112th",
+    "evidence": "number.py ordinal special case; test_ordinal 12th. Conjecture: teen exception applies to negatives."
+  },
+  {
+    "fn": "intcomma",
+    "args": [
+      "-999.999",
+      2
+    ],
+    "expected": "-1,000.00",
+    "evidence": "number.py intcomma fixed precision before grouping; test_intcomma rounding."
+  },
+  {
+    "fn": "intcomma",
+    "args": [
+      "hello, world"
+    ],
+    "expected": "hello, world",
+    "evidence": "number.py intcomma ValueError fallback; test_intcomma None. Conjecture: preserve invalid input including separators."
+  },
+  {
+    "fn": "intword",
+    "args": [
+      "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    ],
+    "expected": "1.0 googol",
+    "evidence": "number.py intword docstring and human_powers; test_intword excludes 10**101. Conjecture: exact googol included."
+  },
+  {
+    "fn": "intword",
+    "args": [
+      -999999
+    ],
+    "expected": "-1.0 million",
+    "evidence": "test_intword 999999999 promotion and negative million; number.py intword negative_prefix."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      0
+    ],
+    "expected": "0",
+    "evidence": "number.py fractional integer comment; test_fractional whole numbers. Conjecture: zero follows whole numbers."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      -1.5
+    ],
+    "expected": "-1 1/2",
+    "evidence": "test_fractional 1.5; number.py fractional mixed form. Conjecture: single leading sign."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      1.99999
+    ],
+    "expected": "2",
+    "evidence": "number.py fractional limit_denominator(1000). Conjecture: carry rounded unit into whole number."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      999.9,
+      "V"
+    ],
+    "expected": "1.00 kV",
+    "evidence": "number.py metric prefix and precision docstring. Conjecture: promote on rounding to 1000."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      1e+33,
+      "W"
+    ],
+    "expected": "1.00 x 10³³ W",
+    "evidence": "number.py metric scientific cutoff and ordinary unit spacing; test_metric Hz. Conjecture: preserve space on fallback."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      123,
+      "V",
+      2
+    ],
+    "expected": "120 V",
+    "evidence": "number.py metric precision docstring; test_metric 123.456. Conjecture: round tens when precision below integer width."
+  }
+]

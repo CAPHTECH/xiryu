@@ -1,0 +1,14 @@
+[
+  {"fn":"fractional","args":[0],"expected":"0","evidence":"README.md:173 and number.py fractional whole-number rule, applied to zero."},
+  {"fn":"fractional","args":[-1.5],"expected":"-1 1/2","evidence":"README.md:167 mixed fraction. Conjecture that a negative mixed number uses one leading sign."},
+  {"fn":"fractional","args":[1.99999],"expected":"2","evidence":"number.py fractional whole-number form and denominator limit of 1000. Conjecture that rounding carries into the whole part."},
+  {"fn":"ordinal","args":[-21],"expected":"-21st","evidence":"number.py ordinal accepts any integer. Conjecture that the magnitude determines the English suffix."},
+  {"fn":"ordinal","args":[-113],"expected":"-113th","evidence":"number.py ordinal examples 12th and 111th. Conjecture that the teen exception applies to negative magnitudes."},
+  {"fn":"intword","args":["10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"],"expected":"1.0 googol","evidence":"number.py intword explicitly advertises googol support. README.md:74-77 show default precision."},
+  {"fn":"intword","args":["1000000000000000000000000000000000000"],"expected":"1000.0 decillion","evidence":"number.py intword names decillion and googol. Conjecture that the last applicable named power is retained between them."},
+  {"fn":"intcomma","args":["9007199254740993",2],"expected":"9,007,199,254,740,993.00","evidence":"number.py intcomma accepts integer strings and describes rounding after the decimal point. Exact integer above binary64 precision."},
+  {"fn":"intcomma","args":["a,b"],"expected":"a,b","evidence":"number.py intcomma None example and ordinal fallback. Conjecture that unparseable input retains its punctuation."},
+  {"fn":"metric","args":[999.99,"V"],"expected":"1.00 kV","evidence":"number.py metric prefix selection and 1500 V example. Conjecture that prefix selection accounts for rounding to three digits."},
+  {"fn":"metric","args":[123,"W",2],"expected":"120 W","evidence":"number.py metric precision argument. Conjecture that two significant digits round tens while preserving scale."},
+  {"fn":"metric","args":[1e40,"W"],"expected":"1.00 x 10⁴⁰ W","evidence":"number.py metric examples for 1e40 and watts. Conjecture that scientific fallback retains unit spacing."}
+]

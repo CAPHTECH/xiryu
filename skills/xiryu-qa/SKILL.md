@@ -17,6 +17,10 @@ versions, CaDiCaL, inputs, seeds, flags and time budgets. Record commands, logs
 and any differences. Rerun both sides when a change in instrumentation or
 dependencies would invalidate a comparison.
 
+For changes to modeled behavior, apply the [adequacy review workflow](../xiryu/references/adequacy-review.md)
+to the affected self-test. Keep independent expected verdicts and negative controls.
+If no model covers the change, report the gap and run the relevant direct tests.
+
 ## Select and run checks
 
 Start with the smallest reproducer that fails for the expected reason. Trace

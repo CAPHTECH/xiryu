@@ -1,0 +1,912 @@
+[
+  {
+    "50a413af6b3d3e052f1f631728ecae2267df6523": [
+      {
+        "U": {
+          "exit": 0,
+          "ms": 658,
+          "detail": [
+            "212 passed in 0.16s"
+          ]
+        },
+        "R": {
+          "exit": 1,
+          "ms": 519,
+          "detail": [
+            "FAILED test_number.py::test_intword[test_args28-2.0 googol] - AssertionError:...",
+            "FAILED test_number.py::test_intword[test_args31-10.0 googol] - AssertionError...",
+            "2 failed, 217 passed in 0.13s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 844, "value": "-21th"},
+          {"exit": 0, "ms": 359, "value": "-113th"},
+          {"exit": 0, "ms": 345, "value": "-1,000,000.00"},
+          {"exit": 1, "ms": 380, "value": "onetwo"},
+          {"exit": 1, "ms": 368, "value": "9,007,199,254,740,994.0"},
+          {"exit": 1, "ms": 412, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 366, "value": "-1 million"},
+          {"exit": 1, "ms": 330, "value": "0/1"},
+          {"exit": 1, "ms": 450, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 347, "value": "1 1/1"},
+          {"exit": 1, "ms": 663, "value": "1000 Hz"},
+          {"exit": 1, "ms": 839, "value": "1.00 x 10³³V"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 468, "value": "-21th"},
+          {"exit": 0, "ms": 224, "value": "-113th"},
+          {"exit": 0, "ms": 223, "value": "-1,000,000.00"},
+          {"exit": 0, "ms": 231, "value": "onetwo"},
+          {"exit": 0, "ms": 248, "value": "9,007,199,254,740,994.0"},
+          {"exit": 0, "ms": 235, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 239, "value": "-1 million"},
+          {"exit": 0, "ms": 240, "value": "0/1"},
+          {"exit": 0, "ms": 233, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 223, "value": "1 1/1"},
+          {"exit": 0, "ms": 230, "value": "1000 Hz"},
+          {"exit": 0, "ms": 218, "value": "1.00 x 10³³V"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 237, "value": "0/1"},
+          {"exit": 1, "ms": 233, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 225, "value": "1 1/1"},
+          {"exit": 1, "ms": 247, "value": "-21th"},
+          {"exit": 0, "ms": 253, "value": "-13th"},
+          {"exit": 1, "ms": 308, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 414, "value": "-1.00 million"},
+          {"exit": 0, "ms": 259, "value": "-1,000.00"},
+          {"exit": 0, "ms": 309, "value": "-1"},
+          {"exit": 0, "ms": 297, "value": "1.00 x 10¹"},
+          {"exit": 0, "ms": 327, "value": "1%"},
+          {"exit": 1, "ms": 323, "value": "1000 V"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 579, "value": "0/1"},
+          {"exit": 0, "ms": 386, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 329, "value": "1 1/1"},
+          {"exit": 0, "ms": 325, "value": "-21th"},
+          {"exit": 0, "ms": 258, "value": "-13th"},
+          {"exit": 0, "ms": 288, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 268, "value": "-1.00 million"},
+          {"exit": 0, "ms": 255, "value": "-1,000.00"},
+          {"exit": 0, "ms": 394, "value": "-1"},
+          {"exit": 0, "ms": 290, "value": "1.00 x 10¹"},
+          {"exit": 0, "ms": 265, "value": "1%"},
+          {"exit": 0, "ms": 287, "value": "1000 V"}
+        ]
+      },
+      {
+        "U": {
+          "exit": 0,
+          "ms": 695,
+          "detail": [
+            "212 passed in 0.17s"
+          ]
+        },
+        "R": {
+          "exit": 1,
+          "ms": 706,
+          "detail": [
+            "FAILED test_number.py::test_intword[test_args28-2.0 googol] - AssertionError:...",
+            "FAILED test_number.py::test_intword[test_args31-10.0 googol] - AssertionError...",
+            "2 failed, 217 passed in 0.19s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 280, "value": "-21th"},
+          {"exit": 0, "ms": 270, "value": "-113th"},
+          {"exit": 0, "ms": 265, "value": "-1,000,000.00"},
+          {"exit": 1, "ms": 265, "value": "onetwo"},
+          {"exit": 1, "ms": 261, "value": "9,007,199,254,740,994.0"},
+          {"exit": 1, "ms": 249, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 345, "value": "-1 million"},
+          {"exit": 1, "ms": 328, "value": "0/1"},
+          {"exit": 1, "ms": 232, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 247, "value": "1 1/1"},
+          {"exit": 1, "ms": 244, "value": "1000 Hz"},
+          {"exit": 1, "ms": 243, "value": "1.00 x 10³³V"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 226, "value": "-21th"},
+          {"exit": 0, "ms": 236, "value": "-113th"},
+          {"exit": 0, "ms": 218, "value": "-1,000,000.00"},
+          {"exit": 0, "ms": 238, "value": "onetwo"},
+          {"exit": 0, "ms": 216, "value": "9,007,199,254,740,994.0"},
+          {"exit": 0, "ms": 216, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 235, "value": "-1 million"},
+          {"exit": 0, "ms": 224, "value": "0/1"},
+          {"exit": 0, "ms": 238, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 243, "value": "1 1/1"},
+          {"exit": 0, "ms": 235, "value": "1000 Hz"},
+          {"exit": 0, "ms": 251, "value": "1.00 x 10³³V"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 240, "value": "0/1"},
+          {"exit": 1, "ms": 240, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 241, "value": "1 1/1"},
+          {"exit": 1, "ms": 248, "value": "-21th"},
+          {"exit": 0, "ms": 221, "value": "-13th"},
+          {"exit": 1, "ms": 232, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 236, "value": "-1.00 million"},
+          {"exit": 0, "ms": 235, "value": "-1,000.00"},
+          {"exit": 0, "ms": 233, "value": "-1"},
+          {"exit": 0, "ms": 237, "value": "1.00 x 10¹"},
+          {"exit": 0, "ms": 255, "value": "1%"},
+          {"exit": 1, "ms": 223, "value": "1000 V"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 241, "value": "0/1"},
+          {"exit": 0, "ms": 237, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 253, "value": "1 1/1"},
+          {"exit": 0, "ms": 264, "value": "-21th"},
+          {"exit": 0, "ms": 220, "value": "-13th"},
+          {"exit": 0, "ms": 248, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 256, "value": "-1.00 million"},
+          {"exit": 0, "ms": 231, "value": "-1,000.00"},
+          {"exit": 0, "ms": 262, "value": "-1"},
+          {"exit": 0, "ms": 249, "value": "1.00 x 10¹"},
+          {"exit": 0, "ms": 249, "value": "1%"},
+          {"exit": 0, "ms": 229, "value": "1000 V"}
+        ]
+      }
+    ],
+    "38c99686b9c9e211a3e27c5e1ad99bfdc8e82f04": [
+      {
+        "U": {
+          "exit": 1,
+          "ms": 747,
+          "detail": [
+            "FAILED test_number.py::test_intword[test_args30-expected30] - AssertionError:...",
+            "1 failed, 211 passed in 0.18s"
+          ]
+        },
+        "R": {
+          "exit": 0,
+          "ms": 693,
+          "detail": [
+            "219 passed in 0.18s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 246, "value": "-21th"},
+          {"exit": 0, "ms": 227, "value": "-113th"},
+          {"exit": 0, "ms": 216, "value": "-1,000,000.00"},
+          {"exit": 1, "ms": 242, "value": "onetwo"},
+          {"exit": 1, "ms": 236, "value": "9,007,199,254,740,994.0"},
+          {"exit": 0, "ms": 242, "value": "1.0 googol"},
+          {"exit": 0, "ms": 236, "value": "-1 million"},
+          {"exit": 1, "ms": 264, "value": "0/1"},
+          {"exit": 1, "ms": 241, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 230, "value": "1 1/1"},
+          {"exit": 1, "ms": 245, "value": "1000 Hz"},
+          {"exit": 1, "ms": 245, "value": "1.00 x 10³³V"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 247, "value": "-21th"},
+          {"exit": 0, "ms": 245, "value": "-113th"},
+          {"exit": 0, "ms": 230, "value": "-1,000,000.00"},
+          {"exit": 0, "ms": 226, "value": "onetwo"},
+          {"exit": 0, "ms": 203, "value": "9,007,199,254,740,994.0"},
+          {"exit": 1, "ms": 211, "value": "1.0 googol"},
+          {"exit": 0, "ms": 222, "value": "-1 million"},
+          {"exit": 0, "ms": 225, "value": "0/1"},
+          {"exit": 0, "ms": 220, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 210, "value": "1 1/1"},
+          {"exit": 0, "ms": 229, "value": "1000 Hz"},
+          {"exit": 0, "ms": 206, "value": "1.00 x 10³³V"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 201, "value": "0/1"},
+          {"exit": 1, "ms": 196, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 197, "value": "1 1/1"},
+          {"exit": 1, "ms": 190, "value": "-21th"},
+          {"exit": 0, "ms": 227, "value": "-13th"},
+          {"exit": 0, "ms": 205, "value": "1.0 googol"},
+          {"exit": 0, "ms": 204, "value": "-1.00 million"},
+          {"exit": 0, "ms": 195, "value": "-1,000.00"},
+          {"exit": 0, "ms": 204, "value": "-1"},
+          {"exit": 0, "ms": 222, "value": "1.00 x 10¹"},
+          {"exit": 0, "ms": 242, "value": "1%"},
+          {"exit": 1, "ms": 206, "value": "1000 V"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 228, "value": "0/1"},
+          {"exit": 0, "ms": 229, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 233, "value": "1 1/1"},
+          {"exit": 0, "ms": 233, "value": "-21th"},
+          {"exit": 0, "ms": 223, "value": "-13th"},
+          {"exit": 1, "ms": 251, "value": "1.0 googol"},
+          {"exit": 0, "ms": 232, "value": "-1.00 million"},
+          {"exit": 0, "ms": 245, "value": "-1,000.00"},
+          {"exit": 0, "ms": 206, "value": "-1"},
+          {"exit": 0, "ms": 253, "value": "1.00 x 10¹"},
+          {"exit": 0, "ms": 222, "value": "1%"},
+          {"exit": 0, "ms": 250, "value": "1000 V"}
+        ]
+      },
+      {
+        "U": {
+          "exit": 1,
+          "ms": 674,
+          "detail": [
+            "FAILED test_number.py::test_intword[test_args30-expected30] - AssertionError:...",
+            "1 failed, 211 passed in 0.18s"
+          ]
+        },
+        "R": {
+          "exit": 0,
+          "ms": 591,
+          "detail": [
+            "219 passed in 0.14s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 257, "value": "-21th"},
+          {"exit": 0, "ms": 240, "value": "-113th"},
+          {"exit": 0, "ms": 210, "value": "-1,000,000.00"},
+          {"exit": 1, "ms": 202, "value": "onetwo"},
+          {"exit": 1, "ms": 225, "value": "9,007,199,254,740,994.0"},
+          {"exit": 0, "ms": 212, "value": "1.0 googol"},
+          {"exit": 0, "ms": 221, "value": "-1 million"},
+          {"exit": 1, "ms": 234, "value": "0/1"},
+          {"exit": 1, "ms": 219, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 237, "value": "1 1/1"},
+          {"exit": 1, "ms": 198, "value": "1000 Hz"},
+          {"exit": 1, "ms": 221, "value": "1.00 x 10³³V"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 216, "value": "-21th"},
+          {"exit": 0, "ms": 215, "value": "-113th"},
+          {"exit": 0, "ms": 206, "value": "-1,000,000.00"},
+          {"exit": 0, "ms": 205, "value": "onetwo"},
+          {"exit": 0, "ms": 211, "value": "9,007,199,254,740,994.0"},
+          {"exit": 1, "ms": 206, "value": "1.0 googol"},
+          {"exit": 0, "ms": 227, "value": "-1 million"},
+          {"exit": 0, "ms": 234, "value": "0/1"},
+          {"exit": 0, "ms": 221, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 199, "value": "1 1/1"},
+          {"exit": 0, "ms": 226, "value": "1000 Hz"},
+          {"exit": 0, "ms": 213, "value": "1.00 x 10³³V"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 220, "value": "0/1"},
+          {"exit": 1, "ms": 220, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 210, "value": "1 1/1"},
+          {"exit": 1, "ms": 242, "value": "-21th"},
+          {"exit": 0, "ms": 213, "value": "-13th"},
+          {"exit": 0, "ms": 225, "value": "1.0 googol"},
+          {"exit": 0, "ms": 234, "value": "-1.00 million"},
+          {"exit": 0, "ms": 222, "value": "-1,000.00"},
+          {"exit": 0, "ms": 215, "value": "-1"},
+          {"exit": 0, "ms": 214, "value": "1.00 x 10¹"},
+          {"exit": 0, "ms": 245, "value": "1%"},
+          {"exit": 1, "ms": 225, "value": "1000 V"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 226, "value": "0/1"},
+          {"exit": 0, "ms": 225, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 231, "value": "1 1/1"},
+          {"exit": 0, "ms": 228, "value": "-21th"},
+          {"exit": 0, "ms": 213, "value": "-13th"},
+          {"exit": 1, "ms": 218, "value": "1.0 googol"},
+          {"exit": 0, "ms": 217, "value": "-1.00 million"},
+          {"exit": 0, "ms": 212, "value": "-1,000.00"},
+          {"exit": 0, "ms": 226, "value": "-1"},
+          {"exit": 0, "ms": 219, "value": "1.00 x 10¹"},
+          {"exit": 0, "ms": 229, "value": "1%"},
+          {"exit": 0, "ms": 214, "value": "1000 V"}
+        ]
+      }
+    ]
+  },
+  {
+    "5cb0323fa93ea9b70da385f521da8df70861963a": [
+      {
+        "U": {
+          "exit": 0,
+          "ms": 562,
+          "detail": [
+            "191 passed in 0.12s"
+          ]
+        },
+        "R": {
+          "exit": 1,
+          "ms": 667,
+          "detail": [
+            "FAILED test_number.py::test_metric[[1.5123, '', 0]-2] - ValueError: Format sp...",
+            "FAILED test_number.py::test_metric[[10.5123, '', 0]-11] - ValueError: Format ...",
+            "FAILED test_number.py::test_metric[[10.5123, '', 1]-11] - ValueError: Format ...",
+            "FAILED test_number.py::test_metric[[1, '', 0]-1] - ValueError: Format specifi...",
+            "FAILED test_number.py::test_metric[[10, '', 0]-10] - ValueError: Format speci...",
+            "FAILED test_number.py::test_metric[[100, '', 0]-100] - ValueError: Format spe...",
+            "FAILED test_number.py::test_metric[[1000, '', 0]-1 k] - ValueError: Format sp...",
+            "FAILED test_number.py::test_metric[[10, '', 1]-10] - ValueError: Format speci...",
+            "FAILED test_number.py::test_metric[[100, '', 1]-100] - ValueError: Format spe...",
+            "FAILED test_number.py::test_metric[[100, '', 2]-100] - ValueError: Format spe...",
+            "10 failed, 202 passed in 0.21s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 281, "value": "-1th"},
+          {"exit": 0, "ms": 251, "value": "-112th"},
+          {"exit": 0, "ms": 256, "value": "-1,000.00"},
+          {"exit": 1, "ms": 260, "value": "hello world"},
+          {"exit": 1, "ms": 285, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 262, "value": "-1.0 million"},
+          {"exit": 1, "ms": 254, "value": "0/1"},
+          {"exit": 1, "ms": 262, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 250, "value": "1 1/1"},
+          {"exit": 1, "ms": 254, "value": "1000 V"},
+          {"exit": 1, "ms": 275, "value": "1.00 x 10³³W"},
+          {"exit": 1, "ms": 253, "exception": "ValueError"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 247, "value": "-1th"},
+          {"exit": 0, "ms": 235, "value": "-112th"},
+          {"exit": 0, "ms": 240, "value": "-1,000.00"},
+          {"exit": 0, "ms": 243, "value": "hello world"},
+          {"exit": 0, "ms": 264, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 252, "value": "-1.0 million"},
+          {"exit": 0, "ms": 252, "value": "0/1"},
+          {"exit": 0, "ms": 280, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 266, "value": "1 1/1"},
+          {"exit": 0, "ms": 251, "value": "1000 V"},
+          {"exit": 0, "ms": 261, "value": "1.00 x 10³³W"},
+          {"exit": null, "detail": "no parent value"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 242, "value": "-1th"},
+          {"exit": 1, "ms": 247, "value": "-21th"},
+          {"exit": 0, "ms": 254, "value": "-1"},
+          {"exit": 1, "ms": 233, "value": "0/1"},
+          {"exit": 1, "ms": 270, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 256, "value": "1 1/1"},
+          {"exit": 1, "ms": 242, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 247, "value": "-1.0 million"},
+          {"exit": 1, "ms": 244, "value": "9,007,199,254,740,992.00"},
+          {"exit": 1, "ms": 252, "value": "1000 V"},
+          {"exit": 1, "ms": 241, "value": "1.00 x 10⁴⁰W"},
+          {"exit": 1, "ms": 247, "exception": "ValueError"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 239, "value": "-1th"},
+          {"exit": 0, "ms": 231, "value": "-21th"},
+          {"exit": 0, "ms": 220, "value": "-1"},
+          {"exit": 0, "ms": 212, "value": "0/1"},
+          {"exit": 0, "ms": 214, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 214, "value": "1 1/1"},
+          {"exit": 0, "ms": 214, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 215, "value": "-1.0 million"},
+          {"exit": 0, "ms": 226, "value": "9,007,199,254,740,992.00"},
+          {"exit": 0, "ms": 212, "value": "1000 V"},
+          {"exit": 0, "ms": 209, "value": "1.00 x 10⁴⁰W"},
+          {"exit": null, "detail": "no parent value"}
+        ]
+      },
+      {
+        "U": {
+          "exit": 0,
+          "ms": 444,
+          "detail": [
+            "191 passed in 0.10s"
+          ]
+        },
+        "R": {
+          "exit": 1,
+          "ms": 505,
+          "detail": [
+            "FAILED test_number.py::test_metric[[1.5123, '', 0]-2] - ValueError: Format sp...",
+            "FAILED test_number.py::test_metric[[10.5123, '', 0]-11] - ValueError: Format ...",
+            "FAILED test_number.py::test_metric[[10.5123, '', 1]-11] - ValueError: Format ...",
+            "FAILED test_number.py::test_metric[[1, '', 0]-1] - ValueError: Format specifi...",
+            "FAILED test_number.py::test_metric[[10, '', 0]-10] - ValueError: Format speci...",
+            "FAILED test_number.py::test_metric[[100, '', 0]-100] - ValueError: Format spe...",
+            "FAILED test_number.py::test_metric[[1000, '', 0]-1 k] - ValueError: Format sp...",
+            "FAILED test_number.py::test_metric[[10, '', 1]-10] - ValueError: Format speci...",
+            "FAILED test_number.py::test_metric[[100, '', 1]-100] - ValueError: Format spe...",
+            "FAILED test_number.py::test_metric[[100, '', 2]-100] - ValueError: Format spe...",
+            "10 failed, 202 passed in 0.18s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 202, "value": "-1th"},
+          {"exit": 0, "ms": 200, "value": "-112th"},
+          {"exit": 0, "ms": 202, "value": "-1,000.00"},
+          {"exit": 1, "ms": 195, "value": "hello world"},
+          {"exit": 1, "ms": 203, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 197, "value": "-1.0 million"},
+          {"exit": 1, "ms": 196, "value": "0/1"},
+          {"exit": 1, "ms": 195, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 204, "value": "1 1/1"},
+          {"exit": 1, "ms": 205, "value": "1000 V"},
+          {"exit": 1, "ms": 200, "value": "1.00 x 10³³W"},
+          {"exit": 1, "ms": 198, "exception": "ValueError"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 195, "value": "-1th"},
+          {"exit": 0, "ms": 195, "value": "-112th"},
+          {"exit": 0, "ms": 192, "value": "-1,000.00"},
+          {"exit": 0, "ms": 199, "value": "hello world"},
+          {"exit": 0, "ms": 201, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 204, "value": "-1.0 million"},
+          {"exit": 0, "ms": 194, "value": "0/1"},
+          {"exit": 0, "ms": 198, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 199, "value": "1 1/1"},
+          {"exit": 0, "ms": 199, "value": "1000 V"},
+          {"exit": 0, "ms": 204, "value": "1.00 x 10³³W"},
+          {"exit": null, "detail": "no parent value"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 196, "value": "-1th"},
+          {"exit": 1, "ms": 198, "value": "-21th"},
+          {"exit": 0, "ms": 195, "value": "-1"},
+          {"exit": 1, "ms": 194, "value": "0/1"},
+          {"exit": 1, "ms": 200, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 191, "value": "1 1/1"},
+          {"exit": 1, "ms": 199, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 197, "value": "-1.0 million"},
+          {"exit": 1, "ms": 193, "value": "9,007,199,254,740,992.00"},
+          {"exit": 1, "ms": 196, "value": "1000 V"},
+          {"exit": 1, "ms": 200, "value": "1.00 x 10⁴⁰W"},
+          {"exit": 1, "ms": 224, "exception": "ValueError"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 210, "value": "-1th"},
+          {"exit": 0, "ms": 203, "value": "-21th"},
+          {"exit": 0, "ms": 197, "value": "-1"},
+          {"exit": 0, "ms": 196, "value": "0/1"},
+          {"exit": 0, "ms": 200, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 198, "value": "1 1/1"},
+          {"exit": 0, "ms": 204, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 215, "value": "-1.0 million"},
+          {"exit": 0, "ms": 203, "value": "9,007,199,254,740,992.00"},
+          {"exit": 0, "ms": 208, "value": "1000 V"},
+          {"exit": 0, "ms": 206, "value": "1.00 x 10⁴⁰W"},
+          {"exit": null, "detail": "no parent value"}
+        ]
+      }
+    ],
+    "e5a3976c5a053ae681ec388308d95065e4e35498": [
+      {
+        "U": {
+          "exit": 0,
+          "ms": 444,
+          "detail": [
+            "191 passed in 0.10s"
+          ]
+        },
+        "R": {
+          "exit": 0,
+          "ms": 435,
+          "detail": [
+            "212 passed in 0.11s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 213, "value": "-1th"},
+          {"exit": 0, "ms": 254, "value": "-112th"},
+          {"exit": 0, "ms": 294, "value": "-1,000.00"},
+          {"exit": 1, "ms": 289, "value": "hello world"},
+          {"exit": 1, "ms": 282, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 266, "value": "-1.0 million"},
+          {"exit": 1, "ms": 269, "value": "0/1"},
+          {"exit": 1, "ms": 241, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 234, "value": "1 1/1"},
+          {"exit": 1, "ms": 244, "value": "1000 V"},
+          {"exit": 1, "ms": 230, "value": "1.00 x 10³³W"},
+          {"exit": 1, "ms": 247, "value": "123 V"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 203, "value": "-1th"},
+          {"exit": 0, "ms": 211, "value": "-112th"},
+          {"exit": 0, "ms": 206, "value": "-1,000.00"},
+          {"exit": 0, "ms": 194, "value": "hello world"},
+          {"exit": 0, "ms": 212, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 226, "value": "-1.0 million"},
+          {"exit": 0, "ms": 213, "value": "0/1"},
+          {"exit": 0, "ms": 241, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 238, "value": "1 1/1"},
+          {"exit": 0, "ms": 232, "value": "1000 V"},
+          {"exit": 0, "ms": 267, "value": "1.00 x 10³³W"},
+          {"exit": null, "detail": "no parent value"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 295, "value": "-1th"},
+          {"exit": 1, "ms": 253, "value": "-21th"},
+          {"exit": 0, "ms": 272, "value": "-1"},
+          {"exit": 1, "ms": 284, "value": "0/1"},
+          {"exit": 1, "ms": 278, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 285, "value": "1 1/1"},
+          {"exit": 1, "ms": 262, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 292, "value": "-1.0 million"},
+          {"exit": 1, "ms": 288, "value": "9,007,199,254,740,992.00"},
+          {"exit": 1, "ms": 287, "value": "1000 V"},
+          {"exit": 1, "ms": 282, "value": "1.00 x 10⁴⁰W"},
+          {"exit": 1, "ms": 305, "value": "123 W"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 299, "value": "-1th"},
+          {"exit": 0, "ms": 301, "value": "-21th"},
+          {"exit": 0, "ms": 306, "value": "-1"},
+          {"exit": 0, "ms": 301, "value": "0/1"},
+          {"exit": 0, "ms": 300, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 280, "value": "1 1/1"},
+          {"exit": 0, "ms": 301, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 260, "value": "-1.0 million"},
+          {"exit": 0, "ms": 282, "value": "9,007,199,254,740,992.00"},
+          {"exit": 0, "ms": 288, "value": "1000 V"},
+          {"exit": 0, "ms": 288, "value": "1.00 x 10⁴⁰W"},
+          {"exit": null, "detail": "no parent value"}
+        ]
+      },
+      {
+        "U": {
+          "exit": 0,
+          "ms": 573,
+          "detail": [
+            "191 passed in 0.13s"
+          ]
+        },
+        "R": {
+          "exit": 0,
+          "ms": 642,
+          "detail": [
+            "212 passed in 0.16s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 254, "value": "-1th"},
+          {"exit": 0, "ms": 259, "value": "-112th"},
+          {"exit": 0, "ms": 281, "value": "-1,000.00"},
+          {"exit": 1, "ms": 282, "value": "hello world"},
+          {"exit": 1, "ms": 257, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 267, "value": "-1.0 million"},
+          {"exit": 1, "ms": 270, "value": "0/1"},
+          {"exit": 1, "ms": 259, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 260, "value": "1 1/1"},
+          {"exit": 1, "ms": 280, "value": "1000 V"},
+          {"exit": 1, "ms": 256, "value": "1.00 x 10³³W"},
+          {"exit": 1, "ms": 257, "value": "123 V"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 256, "value": "-1th"},
+          {"exit": 0, "ms": 261, "value": "-112th"},
+          {"exit": 0, "ms": 260, "value": "-1,000.00"},
+          {"exit": 0, "ms": 284, "value": "hello world"},
+          {"exit": 0, "ms": 284, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 278, "value": "-1.0 million"},
+          {"exit": 0, "ms": 297, "value": "0/1"},
+          {"exit": 0, "ms": 276, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 258, "value": "1 1/1"},
+          {"exit": 0, "ms": 291, "value": "1000 V"},
+          {"exit": 0, "ms": 278, "value": "1.00 x 10³³W"},
+          {"exit": null, "detail": "no parent value"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 261, "value": "-1th"},
+          {"exit": 1, "ms": 265, "value": "-21th"},
+          {"exit": 0, "ms": 247, "value": "-1"},
+          {"exit": 1, "ms": 228, "value": "0/1"},
+          {"exit": 1, "ms": 246, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 227, "value": "1 1/1"},
+          {"exit": 1, "ms": 221, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 232, "value": "-1.0 million"},
+          {"exit": 1, "ms": 227, "value": "9,007,199,254,740,992.00"},
+          {"exit": 1, "ms": 241, "value": "1000 V"},
+          {"exit": 1, "ms": 241, "value": "1.00 x 10⁴⁰W"},
+          {"exit": 1, "ms": 236, "value": "123 W"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 218, "value": "-1th"},
+          {"exit": 0, "ms": 229, "value": "-21th"},
+          {"exit": 0, "ms": 209, "value": "-1"},
+          {"exit": 0, "ms": 213, "value": "0/1"},
+          {"exit": 0, "ms": 215, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 217, "value": "1 1/1"},
+          {"exit": 0, "ms": 216, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 218, "value": "-1.0 million"},
+          {"exit": 0, "ms": 207, "value": "9,007,199,254,740,992.00"},
+          {"exit": 0, "ms": 208, "value": "1000 V"},
+          {"exit": 0, "ms": 210, "value": "1.00 x 10⁴⁰W"},
+          {"exit": null, "detail": "no parent value"}
+        ]
+      }
+    ]
+  },
+  {
+    "4569090681adf0bacdb2dbfbec2a79bd76c5cde5": [
+      {
+        "U": {
+          "exit": 0,
+          "ms": 415,
+          "detail": [
+            "188 passed in 0.09s"
+          ]
+        },
+        "R": {
+          "exit": 1,
+          "ms": 500,
+          "detail": [
+            "FAILED test_number.py::test_intword[test_args25-1000.0 decillion] - Assertion...",
+            "1 failed, 190 passed in 0.13s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 193, "value": "-21th"},
+          {"exit": 1, "ms": 208, "value": "-79st"},
+          {"exit": 1, "ms": 205, "value": "abcdef"},
+          {"exit": 0, "ms": 202, "value": "-1,000.00"},
+          {"exit": 1, "ms": 204, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 1, "ms": 206, "value": "0.0 googol"},
+          {"exit": 1, "ms": 199, "value": "0/1"},
+          {"exit": 1, "ms": 194, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 214, "value": "1 1/1"},
+          {"exit": 1, "ms": 202, "value": "1000 V"},
+          {"exit": 1, "ms": 201, "exception": "ValueError"},
+          {"exit": 1, "ms": 212, "value": "1.00 x 10³³V"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 200, "value": "-21th"},
+          {"exit": 0, "ms": 211, "value": "-79st"},
+          {"exit": 0, "ms": 218, "value": "abcdef"},
+          {"exit": 0, "ms": 229, "value": "-1,000.00"},
+          {"exit": 0, "ms": 193, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 205, "value": "0.0 googol"},
+          {"exit": 0, "ms": 202, "value": "0/1"},
+          {"exit": 0, "ms": 208, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 208, "value": "1 1/1"},
+          {"exit": 0, "ms": 199, "value": "1000 V"},
+          {"exit": null, "detail": "no parent value"},
+          {"exit": 0, "ms": 205, "value": "1.00 x 10³³V"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 223, "value": "0/1"},
+          {"exit": 1, "ms": 193, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 190, "value": "1 1/1"},
+          {"exit": 1, "ms": 199, "value": "-21th"},
+          {"exit": 0, "ms": 191, "value": "-113th"},
+          {"exit": 1, "ms": 198, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 1, "ms": 215, "value": "0.0 googol"},
+          {"exit": 1, "ms": 197, "value": "9,007,199,254,740,992.00"},
+          {"exit": 1, "ms": 205, "value": "ab"},
+          {"exit": 1, "ms": 198, "value": "1000 V"},
+          {"exit": 1, "ms": 218, "exception": "ValueError"},
+          {"exit": 1, "ms": 189, "value": "1.00 x 10⁴⁰W"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 206, "value": "0/1"},
+          {"exit": 0, "ms": 198, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 208, "value": "1 1/1"},
+          {"exit": 0, "ms": 199, "value": "-21th"},
+          {"exit": 0, "ms": 205, "value": "-113th"},
+          {"exit": 0, "ms": 205, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 201, "value": "0.0 googol"},
+          {"exit": 0, "ms": 206, "value": "9,007,199,254,740,992.00"},
+          {"exit": 0, "ms": 201, "value": "ab"},
+          {"exit": 0, "ms": 198, "value": "1000 V"},
+          {"exit": null, "detail": "no parent value"},
+          {"exit": 0, "ms": 194, "value": "1.00 x 10⁴⁰W"}
+        ]
+      },
+      {
+        "U": {
+          "exit": 0,
+          "ms": 428,
+          "detail": [
+            "188 passed in 0.10s"
+          ]
+        },
+        "R": {
+          "exit": 1,
+          "ms": 445,
+          "detail": [
+            "FAILED test_number.py::test_intword[test_args25-1000.0 decillion] - Assertion...",
+            "1 failed, 190 passed in 0.11s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 201, "value": "-21th"},
+          {"exit": 1, "ms": 203, "value": "-79st"},
+          {"exit": 1, "ms": 194, "value": "abcdef"},
+          {"exit": 0, "ms": 196, "value": "-1,000.00"},
+          {"exit": 1, "ms": 197, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 1, "ms": 195, "value": "0.0 googol"},
+          {"exit": 1, "ms": 203, "value": "0/1"},
+          {"exit": 1, "ms": 205, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 196, "value": "1 1/1"},
+          {"exit": 1, "ms": 191, "value": "1000 V"},
+          {"exit": 1, "ms": 193, "exception": "ValueError"},
+          {"exit": 1, "ms": 198, "value": "1.00 x 10³³V"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 195, "value": "-21th"},
+          {"exit": 0, "ms": 193, "value": "-79st"},
+          {"exit": 0, "ms": 189, "value": "abcdef"},
+          {"exit": 0, "ms": 194, "value": "-1,000.00"},
+          {"exit": 0, "ms": 196, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 192, "value": "0.0 googol"},
+          {"exit": 0, "ms": 189, "value": "0/1"},
+          {"exit": 0, "ms": 188, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 193, "value": "1 1/1"},
+          {"exit": 0, "ms": 195, "value": "1000 V"},
+          {"exit": null, "detail": "no parent value"},
+          {"exit": 0, "ms": 203, "value": "1.00 x 10³³V"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 188, "value": "0/1"},
+          {"exit": 1, "ms": 185, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 190, "value": "1 1/1"},
+          {"exit": 1, "ms": 190, "value": "-21th"},
+          {"exit": 0, "ms": 199, "value": "-113th"},
+          {"exit": 1, "ms": 191, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 1, "ms": 192, "value": "0.0 googol"},
+          {"exit": 1, "ms": 199, "value": "9,007,199,254,740,992.00"},
+          {"exit": 1, "ms": 188, "value": "ab"},
+          {"exit": 1, "ms": 192, "value": "1000 V"},
+          {"exit": 1, "ms": 190, "exception": "ValueError"},
+          {"exit": 1, "ms": 183, "value": "1.00 x 10⁴⁰W"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 194, "value": "0/1"},
+          {"exit": 0, "ms": 194, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 185, "value": "1 1/1"},
+          {"exit": 0, "ms": 190, "value": "-21th"},
+          {"exit": 0, "ms": 195, "value": "-113th"},
+          {"exit": 0, "ms": 197, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 193, "value": "0.0 googol"},
+          {"exit": 0, "ms": 193, "value": "9,007,199,254,740,992.00"},
+          {"exit": 0, "ms": 195, "value": "ab"},
+          {"exit": 0, "ms": 192, "value": "1000 V"},
+          {"exit": null, "detail": "no parent value"},
+          {"exit": 0, "ms": 184, "value": "1.00 x 10⁴⁰W"}
+        ]
+      }
+    ],
+    "8705e2967ee610a36143e2379bf091d75a1ed9b7": [
+      {
+        "U": {
+          "exit": 0,
+          "ms": 405,
+          "detail": [
+            "188 passed in 0.09s"
+          ]
+        },
+        "R": {
+          "exit": 0,
+          "ms": 431,
+          "detail": [
+            "191 passed in 0.10s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 193, "value": "-21th"},
+          {"exit": 1, "ms": 183, "value": "-79st"},
+          {"exit": 1, "ms": 208, "value": "abcdef"},
+          {"exit": 0, "ms": 200, "value": "-1,000.00"},
+          {"exit": 1, "ms": 212, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 223, "value": "1000.0 decillion"},
+          {"exit": 1, "ms": 199, "value": "0/1"},
+          {"exit": 1, "ms": 186, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 193, "value": "1 1/1"},
+          {"exit": 1, "ms": 190, "value": "1000 V"},
+          {"exit": 1, "ms": 194, "exception": "ValueError"},
+          {"exit": 1, "ms": 204, "value": "1.00 x 10³³V"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 200, "value": "-21th"},
+          {"exit": 0, "ms": 207, "value": "-79st"},
+          {"exit": 0, "ms": 200, "value": "abcdef"},
+          {"exit": 0, "ms": 203, "value": "-1,000.00"},
+          {"exit": 0, "ms": 205, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 1, "ms": 204, "value": "1000.0 decillion"},
+          {"exit": 0, "ms": 196, "value": "0/1"},
+          {"exit": 0, "ms": 198, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 196, "value": "1 1/1"},
+          {"exit": 0, "ms": 190, "value": "1000 V"},
+          {"exit": null, "detail": "no parent value"},
+          {"exit": 0, "ms": 181, "value": "1.00 x 10³³V"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 163, "value": "0/1"},
+          {"exit": 1, "ms": 153, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 155, "value": "1 1/1"},
+          {"exit": 1, "ms": 156, "value": "-21th"},
+          {"exit": 0, "ms": 160, "value": "-113th"},
+          {"exit": 1, "ms": 155, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 159, "value": "1000.0 decillion"},
+          {"exit": 1, "ms": 153, "value": "9,007,199,254,740,992.00"},
+          {"exit": 1, "ms": 153, "value": "ab"},
+          {"exit": 1, "ms": 170, "value": "1000 V"},
+          {"exit": 1, "ms": 151, "exception": "ValueError"},
+          {"exit": 1, "ms": 147, "value": "1.00 x 10⁴⁰W"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 150, "value": "0/1"},
+          {"exit": 0, "ms": 147, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 145, "value": "1 1/1"},
+          {"exit": 0, "ms": 144, "value": "-21th"},
+          {"exit": 0, "ms": 147, "value": "-113th"},
+          {"exit": 0, "ms": 148, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 1, "ms": 147, "value": "1000.0 decillion"},
+          {"exit": 0, "ms": 148, "value": "9,007,199,254,740,992.00"},
+          {"exit": 0, "ms": 147, "value": "ab"},
+          {"exit": 0, "ms": 146, "value": "1000 V"},
+          {"exit": null, "detail": "no parent value"},
+          {"exit": 0, "ms": 146, "value": "1.00 x 10⁴⁰W"}
+        ]
+      },
+      {
+        "U": {
+          "exit": 0,
+          "ms": 317,
+          "detail": [
+            "188 passed in 0.08s"
+          ]
+        },
+        "R": {
+          "exit": 0,
+          "ms": 321,
+          "detail": [
+            "191 passed in 0.08s"
+          ]
+        },
+        "code": [
+          {"exit": 1, "ms": 147, "value": "-21th"},
+          {"exit": 1, "ms": 144, "value": "-79st"},
+          {"exit": 1, "ms": 144, "value": "abcdef"},
+          {"exit": 0, "ms": 145, "value": "-1,000.00"},
+          {"exit": 1, "ms": 145, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 143, "value": "1000.0 decillion"},
+          {"exit": 1, "ms": 145, "value": "0/1"},
+          {"exit": 1, "ms": 148, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 145, "value": "1 1/1"},
+          {"exit": 1, "ms": 146, "value": "1000 V"},
+          {"exit": 1, "ms": 145, "exception": "ValueError"},
+          {"exit": 1, "ms": 144, "value": "1.00 x 10³³V"}
+        ],
+        "code0": [
+          {"exit": 0, "ms": 146, "value": "-21th"},
+          {"exit": 0, "ms": 148, "value": "-79st"},
+          {"exit": 0, "ms": 145, "value": "abcdef"},
+          {"exit": 0, "ms": 145, "value": "-1,000.00"},
+          {"exit": 0, "ms": 147, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 1, "ms": 146, "value": "1000.0 decillion"},
+          {"exit": 0, "ms": 145, "value": "0/1"},
+          {"exit": 0, "ms": 148, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 145, "value": "1 1/1"},
+          {"exit": 0, "ms": 148, "value": "1000 V"},
+          {"exit": null, "detail": "no parent value"},
+          {"exit": 0, "ms": 146, "value": "1.00 x 10³³V"}
+        ],
+        "guide": [
+          {"exit": 1, "ms": 144, "value": "0/1"},
+          {"exit": 1, "ms": 149, "value": "-1 -1/2"},
+          {"exit": 1, "ms": 145, "value": "1 1/1"},
+          {"exit": 1, "ms": 143, "value": "-21th"},
+          {"exit": 0, "ms": 143, "value": "-113th"},
+          {"exit": 1, "ms": 147, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 0, "ms": 147, "value": "1000.0 decillion"},
+          {"exit": 1, "ms": 145, "value": "9,007,199,254,740,992.00"},
+          {"exit": 1, "ms": 142, "value": "ab"},
+          {"exit": 1, "ms": 147, "value": "1000 V"},
+          {"exit": 1, "ms": 144, "exception": "ValueError"},
+          {"exit": 1, "ms": 144, "value": "1.00 x 10⁴⁰W"}
+        ],
+        "guide0": [
+          {"exit": 0, "ms": 143, "value": "0/1"},
+          {"exit": 0, "ms": 144, "value": "-1 -1/2"},
+          {"exit": 0, "ms": 149, "value": "1 1/1"},
+          {"exit": 0, "ms": 146, "value": "-21th"},
+          {"exit": 0, "ms": 143, "value": "-113th"},
+          {"exit": 0, "ms": 146, "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+          {"exit": 1, "ms": 156, "value": "1000.0 decillion"},
+          {"exit": 0, "ms": 144, "value": "9,007,199,254,740,992.00"},
+          {"exit": 0, "ms": 145, "value": "ab"},
+          {"exit": 0, "ms": 148, "value": "1000 V"},
+          {"exit": null, "detail": "no parent value"},
+          {"exit": 0, "ms": 145, "value": "1.00 x 10⁴⁰W"}
+        ]
+      }
+    ]
+  }
+]

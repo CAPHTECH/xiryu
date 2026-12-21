@@ -1,0 +1,84 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "protocol",
+  "cases": [
+    {
+      "id": "valid",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_finish_and_ui_show"
+        }
+      ]
+    },
+    {
+      "id": "expired",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        },
+        {
+          "action": "job_finish_and_ui_show"
+        }
+      ]
+    },
+    {
+      "id": "extra3",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_cancel"
+        }
+      ]
+    },
+    {
+      "id": "extra4",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        },
+        {
+          "action": "job_cancel"
+        }
+      ]
+    },
+    {
+      "id": "extra5",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "dict_update"
+        }
+      ]
+    },
+    {
+      "id": "extra6",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        },
+        {
+          "action": "dict_update"
+        }
+      ]
+    }
+  ]
+}

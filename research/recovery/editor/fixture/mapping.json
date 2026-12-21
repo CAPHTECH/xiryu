@@ -1,0 +1,23 @@
+{
+  "fields": {
+    "dict.changed": "dict_changed",
+    "job.pending": "job_pending",
+    "job.started": "job_started",
+    "ui.shown": "ui_shown"
+  },
+  "actions": {
+    "dict_update": [
+      "dict.update"
+    ],
+    "job_cancel": [
+      "job.cancel"
+    ],
+    "job_finish_and_ui_show": [
+      "job.finish",
+      "ui.show"
+    ],
+    "job_start": [
+      "job.start"
+    ]
+  }
+}

@@ -325,6 +325,8 @@ from the checkout's `selftest/README.md`. An unavailable tool is an error.
 
 ### Source review
 
+Starting from code without a trusted model? [Recover the implementation first](recovery.md), then replay alternatives without promoting guesses into required behavior.
+
 Before running a driver, look for operations and effects absent from a declarative model.
 
 ```sh

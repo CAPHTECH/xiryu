@@ -1,0 +1,741 @@
+{
+  "scores": {
+    "U": {
+      "ids": [
+        "M3"
+      ],
+      "count": 1,
+      "n": 9,
+      "fraction": 0.1111111111111111
+    },
+    "D0": {
+      "ids": [
+        "M3",
+        "M4",
+        "M6"
+      ],
+      "count": 3,
+      "n": 9,
+      "fraction": 0.3333333333333333
+    },
+    "inputs": {
+      "ids": [
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M9"
+      ],
+      "count": 5,
+      "n": 9,
+      "fraction": 0.5555555555555556
+    },
+    "effects": {
+      "ids": [
+        "M2",
+        "M3",
+        "M4",
+        "M6",
+        "M7"
+      ],
+      "count": 5,
+      "n": 9,
+      "fraction": 0.5555555555555556
+    },
+    "rule": {
+      "ids": [
+        "M1",
+        "M3",
+        "M4",
+        "M6"
+      ],
+      "count": 4,
+      "n": 9,
+      "fraction": 0.4444444444444444
+    },
+    "D1": {
+      "ids": [
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7",
+        "M9"
+      ],
+      "count": 8,
+      "n": 9,
+      "fraction": 0.8888888888888888
+    },
+    "U+D0": {
+      "ids": [
+        "M3",
+        "M4",
+        "M6"
+      ],
+      "count": 3,
+      "n": 9,
+      "fraction": 0.3333333333333333
+    },
+    "U+D1": {
+      "ids": [
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7",
+        "M9"
+      ],
+      "count": 8,
+      "n": 9,
+      "fraction": 0.8888888888888888
+    }
+  },
+  "gained": [
+    "M1",
+    "M2",
+    "M5",
+    "M7",
+    "M9"
+  ],
+  "lost": [],
+  "additional": [
+    "M1",
+    "M2",
+    "M4",
+    "M5",
+    "M6",
+    "M7",
+    "M9"
+  ],
+  "before_version_observation": {
+    "D0": [
+      "M3",
+      "M4"
+    ],
+    "rule": [
+      "M1",
+      "M3",
+      "M4",
+      "M6"
+    ]
+  },
+  "seed": 7,
+  "python": "3.13.5",
+  "platform": "Linux",
+  "alarms_per_two": {
+    "U": [],
+    "D0": [],
+    "inputs": [],
+    "effects": [],
+    "rule": [],
+    "D1": []
+  },
+  "evidence": {
+    "fixed": {
+      "sha256": "33e4fcf62d1fc61abe644dcd7301b0846783ee151b43195fc20bf1fa276b255e",
+      "line": null,
+      "reached": null,
+      "reached_by": [],
+      "failures": {
+        "U": [],
+        "exact": [
+          "suf"
+        ],
+        "D0": [],
+        "inputs": [],
+        "effects": [],
+        "rule": [],
+        "D1": []
+      }
+    },
+    "alternate": {
+      "sha256": "707374e0a67320ef1bb997ad418c2c545a926050a271b3c635a49589de349976",
+      "line": 18,
+      "reached": true,
+      "reached_by": [
+        "suf",
+        "susgf"
+      ],
+      "failures": {
+        "U": [],
+        "exact": [
+          "suf"
+        ],
+        "D0": [],
+        "inputs": [],
+        "effects": [],
+        "rule": [],
+        "D1": []
+      }
+    },
+    "M1": {
+      "sha256": "d30c73aedaae2569a774fb7f6cb363a892577112a1c2f9b0e1b189b84d41ca02",
+      "line": 28,
+      "reached": true,
+      "reached_by": [
+        "sf",
+        "suf",
+        "scf",
+        "ssfg",
+        "susgf",
+        "ssgf"
+      ],
+      "failures": {
+        "U": [],
+        "exact": [],
+        "D0": [],
+        "inputs": [],
+        "effects": [],
+        "rule": [
+          "suf"
+        ],
+        "D1": [
+          "suf"
+        ]
+      }
+    },
+    "M2": {
+      "sha256": "1512782880209c8efacbdd5bdfc4a8175c75b40397cc0a8da1eedf418f779aaa",
+      "line": 31,
+      "reached": true,
+      "reached_by": [
+        "sf",
+        "ssfg",
+        "susgf",
+        "ssgf"
+      ],
+      "failures": {
+        "U": [],
+        "exact": [
+          "suf"
+        ],
+        "D0": [],
+        "inputs": [],
+        "effects": [
+          "sf"
+        ],
+        "rule": [],
+        "D1": [
+          "sf",
+          "ssfg",
+          "susgf",
+          "ssgf"
+        ]
+      }
+    },
+    "M3": {
+      "sha256": "f8052b3bc22d6d1c9dda76b111437d35b37c562d9edf941208c918badfbaea90",
+      "line": 28,
+      "reached": true,
+      "reached_by": [
+        "sf",
+        "suf",
+        "scf",
+        "ssfg",
+        "susgf",
+        "ssgf"
+      ],
+      "failures": {
+        "U": [
+          "sf"
+        ],
+        "exact": [
+          "sf",
+          "suf"
+        ],
+        "D0": [
+          "sf"
+        ],
+        "inputs": [
+          "sf",
+          "ssfg",
+          "susgf",
+          "ssgf"
+        ],
+        "effects": [
+          "sf"
+        ],
+        "rule": [
+          "sf"
+        ],
+        "D1": [
+          "sf",
+          "ssfg",
+          "susgf",
+          "ssgf"
+        ]
+      }
+    },
+    "M4": {
+      "sha256": "01e7a39fca22e7c6f79cca23a2094555bed14a1eee13d6f5f2d55e8cc99c7635",
+      "line": 22,
+      "reached": true,
+      "reached_by": [
+        "scf"
+      ],
+      "failures": {
+        "U": [],
+        "exact": [
+          "suf",
+          "scf"
+        ],
+        "D0": [
+          "scf"
+        ],
+        "inputs": [
+          "scf"
+        ],
+        "effects": [
+          "scf"
+        ],
+        "rule": [
+          "scf"
+        ],
+        "D1": [
+          "scf"
+        ]
+      }
+    },
+    "M5": {
+      "sha256": "4e40c106ab0553115d66d615a8b6e4ab85871c45af5bfd90d3f6d597bf811c70",
+      "line": 28,
+      "reached": true,
+      "reached_by": [
+        "sf",
+        "suf",
+        "scf",
+        "ssfg",
+        "susgf",
+        "ssgf"
+      ],
+      "failures": {
+        "U": [],
+        "exact": [
+          "suf"
+        ],
+        "D0": [],
+        "inputs": [
+          "ssfg"
+        ],
+        "effects": [],
+        "rule": [],
+        "D1": [
+          "ssfg"
+        ]
+      }
+    },
+    "M6": {
+      "sha256": "56fd484898d83edd0823800bbd71b95e98e4829944f13772c5451b154b736be7",
+      "line": 18,
+      "reached": true,
+      "reached_by": [
+        "suf",
+        "susgf"
+      ],
+      "failures": {
+        "U": [],
+        "exact": [
+          "suf"
+        ],
+        "D0": [
+          "suf"
+        ],
+        "inputs": [
+          "suf",
+          "susgf"
+        ],
+        "effects": [
+          "suf"
+        ],
+        "rule": [
+          "suf"
+        ],
+        "D1": [
+          "suf",
+          "susgf"
+        ]
+      }
+    },
+    "M7": {
+      "sha256": "83c55cb2f8c84235479a3b5f582495a23bb54c05aa5f10152c27285d5a61de8b",
+      "line": 29,
+      "reached": true,
+      "reached_by": [
+        "suf",
+        "scf",
+        "ssfg",
+        "susgf",
+        "ssgf"
+      ],
+      "failures": {
+        "U": [],
+        "exact": [
+          "suf"
+        ],
+        "D0": [],
+        "inputs": [],
+        "effects": [
+          "suf",
+          "scf"
+        ],
+        "rule": [],
+        "D1": [
+          "suf",
+          "scf",
+          "ssfg",
+          "susgf",
+          "ssgf"
+        ]
+      }
+    },
+    "M8": {
+      "sha256": "f774160bd223f8221274b5a46f695eb232a26d354331f167dbc3e949671b27dc",
+      "line": 16,
+      "reached": true,
+      "reached_by": [
+        "suf",
+        "susgf"
+      ],
+      "failures": {
+        "U": [],
+        "exact": [
+          "suf"
+        ],
+        "D0": [],
+        "inputs": [],
+        "effects": [],
+        "rule": [],
+        "D1": []
+      }
+    },
+    "M9": {
+      "sha256": "e5790ca832ac575dba50937da853f6ca54ad8e2eeedc568ba00b9d4900984072",
+      "line": 32,
+      "reached": true,
+      "reached_by": [
+        "sf",
+        "ssfg",
+        "susgf",
+        "ssgf"
+      ],
+      "failures": {
+        "U": [],
+        "exact": [
+          "suf"
+        ],
+        "D0": [],
+        "inputs": [
+          "ssfg",
+          "susgf",
+          "ssgf"
+        ],
+        "effects": [],
+        "rule": [],
+        "D1": [
+          "ssfg",
+          "susgf",
+          "ssgf"
+        ]
+      }
+    },
+    "restored": {
+      "sha256": "33e4fcf62d1fc61abe644dcd7301b0846783ee151b43195fc20bf1fa276b255e",
+      "line": null,
+      "reached": null,
+      "reached_by": [],
+      "failures": {
+        "U": [],
+        "exact": [
+          "suf"
+        ],
+        "D0": [],
+        "inputs": [],
+        "effects": [],
+        "rule": [],
+        "D1": []
+      }
+    }
+  },
+  "history": {
+    "pairs": 6,
+    "differences": [
+      [
+        "s",
+        "su"
+      ],
+      [
+        "s",
+        "suu"
+      ],
+      [
+        "s",
+        "suuu"
+      ]
+    ],
+    "shortest": [
+      "s",
+      "su"
+    ],
+    "controls": {
+      "different": [
+        [
+          [
+            true,
+            false,
+            "old",
+            [
+              [
+                "write",
+                "old"
+              ],
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ],
+          [
+            false,
+            false,
+            "old",
+            [
+              [
+                "write",
+                "old"
+              ],
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            false,
+            true,
+            null,
+            []
+          ],
+          [
+            true,
+            false,
+            null,
+            []
+          ]
+        ]
+      ],
+      "same": [
+        [
+          [
+            true,
+            false,
+            "old",
+            [
+              [
+                "write",
+                "old"
+              ],
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ],
+          [
+            false,
+            false,
+            "old",
+            [
+              [
+                "write",
+                "old"
+              ],
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            true,
+            false,
+            "old",
+            [
+              [
+                "write",
+                "old"
+              ],
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ],
+          [
+            false,
+            false,
+            "old",
+            [
+              [
+                "write",
+                "old"
+              ],
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ]
+        ]
+      ],
+      "both_wrong": [
+        [
+          [
+            true,
+            false,
+            "old",
+            [
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ],
+          [
+            false,
+            false,
+            "old",
+            [
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            true,
+            false,
+            "old",
+            [
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ],
+          [
+            false,
+            false,
+            "old",
+            [
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ]
+        ]
+      ],
+      "environment": [
+        [
+          [
+            true,
+            false,
+            "old",
+            [
+              [
+                "write",
+                "old"
+              ],
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ],
+          [
+            false,
+            false,
+            "old",
+            [
+              [
+                "write",
+                "old"
+              ],
+              [
+                "display",
+                "old"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            true,
+            false,
+            "other",
+            [
+              [
+                "write",
+                "other"
+              ],
+              [
+                "display",
+                "other"
+              ]
+            ]
+          ],
+          [
+            false,
+            false,
+            "other",
+            [
+              [
+                "write",
+                "other"
+              ],
+              [
+                "display",
+                "other"
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "metrics": {
+      "pending": {
+        "states": 1,
+        "separated": 0,
+        "missed": 3,
+        "ns": 6232
+      },
+      "pending_version": {
+        "states": 2,
+        "separated": 3,
+        "missed": 0,
+        "ns": 4047
+      }
+    },
+    "elapsed_ns": 79620
+  },
+  "arm_ns": {
+    "U": 45021,
+    "exact": 93378,
+    "D0": 59729,
+    "inputs": 124293,
+    "effects": 54274,
+    "rule": 46807,
+    "D1": 98886
+  },
+  "elapsed_ns": 6026145
+}

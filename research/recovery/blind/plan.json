@@ -1,0 +1,1 @@
+{"schema":"xiryu-test-plan/v1","domain":"protocol","cases":[{"id":"prediction","purpose":"strict_probe","steps":[{"action":"invoke"}]}]}

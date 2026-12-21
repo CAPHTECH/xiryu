@@ -1,0 +1,104 @@
+[
+  {
+    "fn": "ordinal",
+    "args": [
+      -1
+    ],
+    "expected": "-1st",
+    "evidence": "number.py ordinal docstring covers any integer. Conjecture: use the magnitude for suffix selection."
+  },
+  {
+    "fn": "ordinal",
+    "args": [
+      -21,
+      "female"
+    ],
+    "expected": "-21st",
+    "evidence": "number.py ordinal any integer and both genders. Conjecture: negative compound ordinal retains English suffix."
+  },
+  {
+    "fn": "apnumber",
+    "args": [
+      -1
+    ],
+    "expected": "-1",
+    "evidence": "number.py apnumber Returns spells out only 0–9. Lower boundary."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      0
+    ],
+    "expected": "0",
+    "evidence": "README.md:177 and number.py fractional whole-number option. Infer zero is a whole number."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      -1.5
+    ],
+    "expected": "-1 1/2",
+    "evidence": "README.md:171 mixed number. Conjecture: a single leading minus signs the entire mixed number."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      1.99999
+    ],
+    "expected": "2",
+    "evidence": "number.py fractional whole-number option. Conjecture: approximation to a full unit carries into the integer."
+  },
+  {
+    "fn": "intword",
+    "args": [
+      "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    ],
+    "expected": "1.0 googol",
+    "evidence": "number.py intword explicitly includes googol. Infer its exact lower boundary follows million formatting."
+  },
+  {
+    "fn": "intword",
+    "args": [
+      -999999
+    ],
+    "expected": "-1.0 million",
+    "evidence": "README.md:78 and tests/test_number.py test_intword rollover and negative cases. Infer symmetric rollover."
+  },
+  {
+    "fn": "intcomma",
+    "args": [
+      "9007199254740993",
+      2
+    ],
+    "expected": "9,007,199,254,740,993.00",
+    "evidence": "number.py intcomma rounding after the decimal point and test_intcomma zero padding. Infer exact integer digits above 2^53."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      999.99,
+      "V"
+    ],
+    "expected": "1.00 kV",
+    "evidence": "number.py metric prefix and precision rules. Conjecture: round across the prefix boundary."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      1e+40,
+      "W"
+    ],
+    "expected": "1.00 x 10⁴⁰ W",
+    "evidence": "number.py metric fallback example and W example. Conjecture: retain the space before W."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      123,
+      "W",
+      2
+    ],
+    "expected": "120 W",
+    "evidence": "number.py metric precision specifies digits. Conjecture: round to two significant digits when the integer part has three."
+  }
+]
