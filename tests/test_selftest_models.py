@@ -113,6 +113,7 @@ class Refinement(unittest.TestCase):
 class Models(unittest.TestCase):
     def test_reachability(self):
         paths = {
+            "attribution": ["reject", "accept"],
             "pipeline": ["parse -> solve -> accept_first -> accept_second -> finish",
                          "parse -> solve -> witness", "bad_input", "parse -> bad_protocol",
                          "parse -> solve -> reject_first", "parse -> solve -> accept_first -> reject_second"],
@@ -122,7 +123,8 @@ class Models(unittest.TestCase):
                          "sample -> reference -> confirm -> repeat -> reject",
                          "sample -> reference -> confirm -> disable", "diagnose -> rank -> review"],
             "sdk": ["collect -> normal -> read_next", "collect -> one_retry -> read_stopped",
-                    "collect -> absent", "collect -> malformed", "collect -> coverage"],
+                    "collect -> absent", "collect -> malformed", "collect -> coverage",
+                    "collect -> env", "collect -> projection", "collect -> version", "collect -> timeout"],
             "verdict": ["safe", "unsafe", "bad_input", "empty", "bad_proof", "true_theorem",
                         "false_theorem", "missing", "normal", "one_retry", "unavailable",
                         "env", "coverage", "projection"],
