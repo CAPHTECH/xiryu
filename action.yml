@@ -9,7 +9,7 @@ branding:
 # tag. Inputs reach the shell only through environment variables (no ${{ }} inside `run:`).
 inputs:
   version:
-    description: "xiryu release tag to install, e.g. v0.7.0 (required; exact vMAJOR.MINOR.PATCH, no ranges or latest)"
+    description: "xiryu release tag to install, e.g. v0.8.0 (required; exact vMAJOR.MINOR.PATCH, no ranges or latest)"
     required: true
   pack:
     description: "Built-in pack (k8s, compose, terraform, postgres, mysql) or path to a data-only .toml pack in the repository"
