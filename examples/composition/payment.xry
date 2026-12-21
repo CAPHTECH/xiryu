@@ -1,0 +1,7 @@
+mode bmc
+steps 3
+var paid
+init not paid
+action charge: not paid => next.paid
+action refund: paid => not next.paid
+forbid false

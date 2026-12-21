@@ -6,6 +6,7 @@
 
 mod ambiguity;
 mod capability;
+mod composition;
 mod decl_expr;
 mod diff;
 mod judgment;
@@ -2711,13 +2712,13 @@ fn cmd_domain_new(args: &[String]) -> ExitCode {
 }
 
 fn print_top_help() {
-    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard,test}} ...");
+    println!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,compose,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard,test}} ...");
     println!();
     println!("xiryu (犀龍): AI-forged DSFL + Minimal Trusted Proof Kernels (DRAT & Dependent Types)");
 }
 
 fn print_top_help_err() {
-    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard,test}} ...");
+    eprintln!("usage: xiryu [-h] [--version] {{check,meta,forge,prove,refine,compose,diff,capability,ambiguity,judgment,structure,domain,trace,conformance,distinguish,guard,test}} ...");
 }
 
 pub fn run_xiryu_cli() -> ExitCode {
@@ -2764,6 +2765,7 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "meta" => cmd_meta(&raw_args[1..]),
         "forge" => cmd_forge(&raw_args[1..]),
         "prove" => cmd_prove(&raw_args[1..]),
+        "compose" => composition::run(&raw_args[1..]),
         "diff" => diff::cmd_diff(&raw_args[1..]),
         "capability" => capability::cmd_capability(&raw_args[1..]),
         "ambiguity" => ambiguity::cmd_ambiguity(&raw_args[1..]),

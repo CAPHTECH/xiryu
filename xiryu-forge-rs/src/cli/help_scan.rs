@@ -113,6 +113,7 @@ pub(crate) const TOP: Cmd = Cmd {
         ("forge", &FORGE),
         ("prove", &PROVE),
         ("refine", &REFINE),
+        ("compose", &COMPOSE),
         ("diff", &DIFF),
         ("capability", &CAPABILITY),
         ("ambiguity", &AMBIGUITY),
@@ -194,6 +195,20 @@ pub(crate) const PROVE: Cmd = cmd(
         val(&["--nat-var"]),
         val(&["-o", "--out"]),
     ],
+);
+
+pub(crate) const COMPOSE: Cmd = cmd(
+    r#"usage: xiryu compose [-h] [--depth N] [--max-tuples N] [--json] [OLD] MODEL
+
+Check a finite product or compare OLD to MODEL (JSON manifests).
+Fields: components (name to Boolean BMC .xry path), initial, guards, sync,
+require and forbid. All state variables are observed. Explicit search only.
+  --depth N       Maximum actions per path (default 32)
+  --max-tuples N  Candidate tuples per model (default 10000)
+  --json          Emit xiryu-compose/v1
+Exit 0 SAFE or MATCH, 1 VIOLATION, BLOCKED or CHANGED, 2 invalid or incomparable,
+3 INCOMPLETE. A match requires two safe complete products."#,
+    &[int(&["--depth"]), int(&["--max-tuples"]), flag(&["--json"])],
 );
 
 pub(crate) const DIFF: Cmd = cmd(

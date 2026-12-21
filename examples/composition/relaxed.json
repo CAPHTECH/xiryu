@@ -1,0 +1,8 @@
+{
+  "components": {"stock": "stock.xry", "payment": "payment.xry"},
+  "guards": {
+    "payment.charge": {"stock.reserved": true}
+  },
+  "require": ["stock.reserve", "payment.charge", "payment.refund", "stock.release"],
+  "forbid": {"paid_without_stock": {"payment.paid": true, "stock.reserved": false}}
+}

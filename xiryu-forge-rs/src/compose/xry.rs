@@ -8,6 +8,15 @@ impl Domain {
     /// Enumerate a small, Boolean action-only .xry component. Nothing is public by default.
     /// State bit i corresponds to declaration i. Use a literal forbid false placeholder.
     pub fn from_xry(name: &str, source: &str) -> Result<Self, String> {
+        Self::import(name, source, false)
+    }
+
+    // Full observations make the reachable labelled graph sufficient for comparison.
+    pub(crate) fn observed(name: &str, source: &str) -> Result<Self, String> {
+        Self::import(name, source, true)
+    }
+
+    fn import(name: &str, source: &str, expose: bool) -> Result<Self, String> {
         let spec = parse_xry_spec(source).map_err(|e| format!("{name}: {e}"))?;
         // Without actions or trans, BMC leaves the next valuation unconstrained.
         // An empty local edge set would instead make this component inert.
@@ -44,6 +53,14 @@ impl Domain {
             states,
             ..Default::default()
         };
+        if expose {
+            for (i, decl) in spec.decls.iter().enumerate() {
+                domain.public.insert(
+                    decl.name.clone(),
+                    rows.iter().map(|row| Value::Bool(row[i])).collect(),
+                );
+            }
+        }
         'init: for (s, row) in rows.iter().enumerate() {
             for init in &spec.inits {
                 if !eval_ast(init, row, None, None)? {
