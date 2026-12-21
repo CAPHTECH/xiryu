@@ -71,6 +71,11 @@ PROVE_EXPECTED = {
         "QED [le_max_right]",
     ],
 }
+# Product components and manifests exercised together by tests/test_composition.py.
+COMPOSITION_EXAMPLES = {
+    "composition/stock.xry", "composition/payment.xry",
+    "composition/checkout.json", "composition/relaxed.json",
+}
 # Inputs exercised together by tests/test_refine.py.
 REFINE_EXAMPLE = {"refine/design.xry", "refine/requirements.xry", "refine/map.txt"}
 # Trace refinement example exercised by tests/test_trace_refine.py (`xiryu-forge/delegate.py trace refine`).
@@ -244,6 +249,7 @@ class ExampleInventoryTest(unittest.TestCase):
         known = (
             set(CHECK_EXPECTED)
             | set(PROVE_EXPECTED)
+            | COMPOSITION_EXAMPLES
             | REFINE_EXAMPLE
             | TRACE_REFINE_EXAMPLE
             | SOURCE_ATTEST_EXAMPLE

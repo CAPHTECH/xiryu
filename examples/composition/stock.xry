@@ -1,0 +1,7 @@
+mode bmc
+steps 3
+var reserved
+init not reserved
+action reserve: not reserved => next.reserved
+action release: reserved => not next.reserved
+forbid false

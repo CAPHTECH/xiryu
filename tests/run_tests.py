@@ -43,6 +43,7 @@ HEAVY_MODULES = frozenset({"test_domain_dsl", "test_domain_tv"})
 SMOKE_TESTS = (
     # CLI, skill and output contracts
     "test_skill_contract",
+    "test_composition",
     "test_diff",
     "test_capability",
     "test_ambiguity",

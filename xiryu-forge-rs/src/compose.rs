@@ -302,6 +302,11 @@ impl Product {
         Ok(self.explore(limits, &self.plan()?, Exploration::Histories))
     }
 
+    /// Expand each reachable state once, retaining a shortest path to each edge.
+    pub(crate) fn graph_report(&self, limits: Limits) -> Result<Report, String> {
+        Ok(self.explore(limits, &self.plan()?, Exploration::Graph))
+    }
+
     fn explore(&self, limits: Limits, plan: &Plan<'_>, mode: Exploration) -> Report {
         let mut required = BTreeSet::new();
         for d in &self.domains {
