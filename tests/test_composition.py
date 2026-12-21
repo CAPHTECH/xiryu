@@ -391,3 +391,46 @@ class Composition(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout), {"states": 8, "edges": 12, "cases": 24})
         self.assertEqual((out / "model.dsl").read_text(encoding="utf8").count("0..63"), 3)
+
+    @requires_cadical
+    @requires_kernel
+    def test_plan_generation_honors_compose_limits(self):
+        (self.path / "counter.dsl").write_text(
+            "mode bmc\nsteps 2\nint i 0..34\ninit i == 0\n"
+            "action bump: i < 34 => next.i == i + 1\nforbid false\n", encoding="utf8")
+        self.data = {"components": {"c": {"domain": "protocol", "spec": "counter.dsl"}},
+                     "require": ["c.bump"]}
+        out = self.path / "suite"
+        args = ["test", "plan", "generate", "--compose", str(self.write()), "--out", str(out)]
+        for flags, status in [([], "DepthLimit"), (["--depth", "34", "--max-tuples", "34"], "TupleLimit")]:
+            with self.subTest(status=status):
+                run = run_xiryu(*args, *flags)
+                self.assertEqual(run.returncode, 3, run.stderr)
+                self.assertEqual(json.loads(run.stdout)["model"]["status"], status)
+                self.assertFalse(out.exists())
+        run = run_xiryu(*args, "--depth", "34", "--max-tuples", "35")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout), {"states": 35, "edges": 34, "cases": 35})
+        cases = json.loads((out / "plan.json").read_text(encoding="utf8"))["cases"]
+        self.assertEqual(len(cases[-1]["steps"]), 35)
+
+    @requires_cadical
+    @requires_kernel
+    def test_generation_accounts_for_replayed_prefixes(self):
+        # The joint step tries 40**3 assignments. All second-state probes
+        # repeat it after reset, including those ending in a rejection.
+        (self.path / "set.dsl").write_text(
+            "mode bmc\nsteps 1\nint n 0..39\ninit n == 0\n"
+            "action setmax: n == 0 => next.n == 39\nforbid false\n", encoding="utf8")
+        idle = "".join(f"action idle{i}: false => true\n" for i in range(79))
+        (self.path / "idle.xry").write_text(
+            f"mode bmc\nsteps 1\nvar flag\ninit not flag\n{idle}forbid false\n", encoding="utf8")
+        components = {k: {"domain": "protocol", "spec": "set.dsl"} for k in "abc"}
+        self.data = {"components": {**components, "x": "idle.xry"},
+                     "sync": [[f"{k}.setmax" for k in "abc"]], "require": ["a.setmax"]}
+        out = self.path / "suite"
+        proc = run_xiryu("test", "plan", "generate", "--compose", str(self.write()), "--out", str(out))
+        self.assertEqual(proc.returncode, 2, proc)
+        self.assertIn("replay", proc.stderr)
+        self.assertIn("state checks", proc.stderr)
+        self.assertFalse(out.exists())

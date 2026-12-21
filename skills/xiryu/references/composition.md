@@ -152,6 +152,13 @@ out=$(mktemp -d)/suite
 "$x" conformance --domain protocol "$out/model.dsl" "$out/obs.toml" --plan "$out/plan.json" --cmd "python3 -B $d/checkout.py --bug"
 ```
 
+Pass the same `--depth N` and `--max-tuples N` as in `compose` to reproduce
+its search scope (defaults 32 and 10000). Incomplete search exits 3.
+Increasing these bounds leaves the protocol limits in place. Before writing,
+generation checks the serial replay budget for a correct, fully observed driver,
+counting repeated prefixes after every reset. Exceeding that budget exits 2.
+This check runs no driver and cannot predict timeouts or driver errors.
+
 Generation (0) cross-checks reset and all reachable state/action successors in
 the generated protocol against the exported graph. It writes a protocol DSL,
 a full observation map, a bound `xiryu-test-plan/v1` plan and `mapping.json`.

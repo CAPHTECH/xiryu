@@ -275,7 +275,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2. Use [`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) with Python 3.11+ and a checkout to classify survivors. Only exhaustive search establishes equivalence under the chosen observations. Classification preserves the audit score and exit code. Use separate files for the observation contract and report. |
 | `forge` | native | |
 | `prove` | native | `--domain` accepts declarative DSFLs only |
-| `compose` | native | Compose declarative DSFLs or Boolean .xry files in TOML or JSON. Inspect regression paths and run `test plan generate --compose MODEL --out DIR` on SAFE products. [Checkout example](skills/xiryu/references/composition.md) |
+| `compose` | native | Compose declarative DSFLs or Boolean .xry files in TOML or JSON. Inspect regression paths and run `test plan generate --compose MODEL [--depth N] [--max-tuples N] --out DIR` on SAFE products. [Checkout example](skills/xiryu/references/composition.md) |
 | `diff` | native | Shortest distinguishing finite history for two declarative DSFL versions under `--domain`, or one spec across `--old-domain` / `--new-domain` (optional `--allow` with DRAT certification) |
 | `capability` | native | Action-sequence reachability (`capability`) and conditional enabledness (`must_enable`) on a declarative DSFL |
 | `ambiguity` | native | Search one finite-state safety model (`.xry` or declarative DSFL) for observationally diverging execution pairs on identical initial state and external inputs |

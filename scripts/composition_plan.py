@@ -86,26 +86,39 @@ def checked_cases(model, fields, actions, start, edges):
 
     # The generated init fixes every field. Narrow by these literals before
     # checking uniqueness, without enumerating the entire product.
-    initial = distinguish._DetModel("compose", model.spec, model.obs, model.roles,
-                                    naming=model.naming).initial_state
+    deterministic = distinguish._DetModel("compose", model.spec, model.obs, model.roles,
+                                          naming=model.naming)
+    initial = deterministic.initial_state
+    replay = deterministic.model
     if key(initial) != start:
         raise ValueError("generated protocol reset mismatch")
-    queue = [(initial, [])]
+    queue = [(initial, [], 0)]
     seen = {start}
     cases = []
-    for i, (s, prefix) in enumerate(queue):
+    for i, (s, prefix, prefix_cost) in enumerate(queue):
         for action in actions.values():
             if len(cases) >= cf.MAX_EPISODES or len(prefix) >= cf.MAX_DEPTH:
                 raise ValueError("product exceeds plan limits")
             dst = edges.get((key(s), action))
-            successors = model.successors(model.to_internal[action], s)
+            internal = model.to_internal[action]
+            successors = model.successors(internal, s)
             if [key(n) for n in successors] != ([] if dst is None else [dst]):
                 raise ValueError(f"generated transition mismatch for {action}")
+            # Mirror serial conformance on a correct, fully observed target.
+            # Each fresh case pays for its entire path, even on cache hits.
+            remaining = replay.budget[0]
+            try:
+                replay._tick(prefix_cost)
+                enabled = replay.can_fire(internal, s)
+                if enabled != bool(successors) or (enabled and not replay.step_ok(internal, s, successors[0])):
+                    raise ValueError(f"generated replay mismatch for {action}")
+            except cf._BudgetExceeded as exc:
+                raise ValueError(f"plan replay at product/{i}/{action}: {exc}") from exc
             steps = prefix + [{"action": action}]
             cases.append(dict(id=f"product/{i}/{action}", purpose="strict_probe", steps=steps))
             if dst is not None and dst not in seen:
                 seen.add(dst)
-                queue.append((successors[0], steps))
+                queue.append((successors[0], steps, remaining - replay.budget[0]))
     if seen != {start, *edges.values()}:
         raise ValueError("unreachable exported states")
     return cases
@@ -114,7 +127,11 @@ def checked_cases(model, fields, actions, start, edges):
 def generate(cli, args, load_model):
     if not args.out or any(x is not None for x in (args.domain, args.req, args.spec, args.obs, args.boundaries)):
         raise ValueError("use generate --compose MODEL --out NEW_DIRECTORY")
-    proc = subprocess.run([cli, "compose", "--json", "--graph", args.compose], stdout=subprocess.PIPE)
+    command = [cli, "compose", "--json", "--graph"]
+    for flag, value in (("--depth", args.depth), ("--max-tuples", args.max_tuples)):
+        if value is not None:
+            command.extend([flag, str(value)])
+    proc = subprocess.run([*command, "--", args.compose], stdout=subprocess.PIPE)
     if proc.returncode:
         if proc.stdout:
             print(proc.stdout.decode(), end="")

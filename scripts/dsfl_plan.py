@@ -312,6 +312,8 @@ def main():
     gen = modes.add_parser("generate")
     gen.add_argument("--domain")
     gen.add_argument("--compose", type=Path, help="generate a protocol fixture from a SAFE product")
+    gen.add_argument("--depth", type=int, help="product search depth for --compose")
+    gen.add_argument("--max-tuples", type=int, help="product tuple budget for --compose")
     gen.add_argument("--out", type=Path, help="new directory for --compose")
     gen.add_argument("--req", type=Path)
     gen.add_argument("spec", type=Path, nargs="?")
@@ -366,6 +368,8 @@ def main():
         if args.compose:
             import composition_plan
             return composition_plan.generate(CLI, args, load_model)
+        if args.depth is not None or args.max_tuples is not None:
+            parser.error("--depth and --max-tuples require --compose")
         if args.out or not (args.domain and args.req and args.spec and args.obs):
             parser.error("generate needs --domain, --req, spec and obs or --compose MODEL --out DIR")
         plan = generate(args)
