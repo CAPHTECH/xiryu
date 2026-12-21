@@ -40,6 +40,14 @@ def run(tmp):
     check(3, '"queued"', sys.executable, "-B", ROOT/"scripts/dsfl_source.py", *domain,
           "--source", EX/"service.py", EX/"initial.dsl", EX/"initial.toml")
     check(1, "Result: FAIL", CLI, "structure", *domain, "--strict", EX/"initial.dsl")
+    # A misspelled operation must never be dispatched as cancel.
+    requests = [{"op": "reset"}, {"op": "step", "action": "submit"},
+                {"op": "step", "action": "typo"}]
+    invalid = subprocess.run(["node", HERE/"driver.mjs"], text=True, capture_output=True,
+                             input="".join(json.dumps(r)+"\n" for r in requests), timeout=30)
+    assert invalid.returncode != 0 and "unknown action: typo" in invalid.stderr
+    reset, submitted = map(json.loads, invalid.stdout.splitlines())
+    assert not reset["state"]["saved"] and submitted["state"]["saved"]
     shutil.copy(HERE/"driver.mjs", tmp)
     shutil.copy(HERE/"orders.ts", tmp)
     store = (HERE/"store.ts").read_text()
@@ -65,6 +73,8 @@ def run(tmp):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("evidence checks require Python assertions; disable -O")
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as folder:
         run(Path(folder))

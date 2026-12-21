@@ -259,4 +259,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("evidence checks require Python assertions; disable -O")
     main()

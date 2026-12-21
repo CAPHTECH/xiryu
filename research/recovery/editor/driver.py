@@ -22,12 +22,14 @@ def step(action):
         ok = service.finish(0, "old")
     else:
         raise ValueError(action)
+    if service.display is not None and service.display != "old":
+        return "error", "unexpected conversion text"
     return ("applied" if ok else "rejected"), None
 
 
 def snapshot():
     return dict(job_started=bool(service.requests), job_pending=service.active is not None,
-                dict_changed=bool(service.version), ui_shown=service.display == "old")
+                dict_changed=bool(service.version), ui_shown=service.display is not None)
 
 
 if __name__ == "__main__":

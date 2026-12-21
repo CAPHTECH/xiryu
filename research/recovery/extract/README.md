@@ -29,7 +29,7 @@ A は3ソースだけ（約20秒）、B は加えて初期 DSFL に対するフ�
 |orders.ts:7–11 submit → store.ts:5–8 Ledger.persist、別名 target|対応。AST でも代入2件。LSP 定義は Ledger のみ。Preview.persist は同名の到達対象外|submit と cancel 後の再 submit で3項目|
 |orders.ts:14–19 cancel|対応。saved の8、15行は読取りで、16行が解除。queued の17行と receipt の18行も解除|withdraw の2操作目で解除し重複取消を拒否|
 
-Node 26.13.0 が実際の TS を実行。Python 3.13.5 で replay.py は約2.2秒。両モデルの check は VERIFIED（0）、厳密な structure は両方 FAIL（1）。Python は受理後の行き止まり、TS は操作順で有効性が変わる。有限な操作の再生成功と別問題。
+Node 26.13.0 が実際の TS を実行。ドライバーが未知の操作を取消に変換せず、エラーで停止することも確認する。Python 3.13.5 で replay.py は約2.2秒。両モデルの check は VERIFIED（0）、厳密な structure は両方 FAIL（1）。Python は受理後の行き止まり、TS は操作順で有効性が変わる。有限な操作の再生成功と別問題。
 全群で正常版の警報0/2。実装側の固定対照は Python の missing_message と lost_on_retry、TS は一時コピーの target.queued への代入を false にする。saved だけなら0/3、同じ入力で全観測にすると3/3（書込み欠落2件で EFFECT_MISMATCH、重複拒否時の消失で REJECTED_STATE_CHANGED、各1）。固定 Plan と seed 7 の PBT で確認。
 再生前は静的対応だけで実行確認0件、再生後に3件を実証。B−A、C−B は各分類・検出とも追加0、喪失0。同じ記述を得た小例なので新しい常駐 LSP や変換器を導入する根拠は得られなかった。
 

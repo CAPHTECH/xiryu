@@ -42,6 +42,7 @@ def replay(tmp):
     assert first["step"] == 3 and first["failed_guards"] == ["job.finish"]
     fixture = tmp/"generated"
     check(0, '"cases": 24', "test", "plan", "generate", "--compose", "accepted.toml", "--out", fixture)
+    assert {p.name for p in fixture.iterdir()} == {p.name for p in (HERE/"fixture").iterdir()}
     for file in fixture.iterdir():
         assert file.read_bytes() == (HERE/"fixture"/file.name).read_bytes(), file
 
@@ -66,9 +67,19 @@ def replay(tmp):
               "pair.json", "--cmd", driver)
     clean = run(after, fixture/"model.dsl", 0, "24 episode(s), 64 step(s)")
     run(before, fixture/"model.dsl", 1, "GUARD_FALSE")
-    assert clean == run(after, fixture/"model.dsl", 0, "CONFORMS")
+    restored = run(after, fixture/"model.dsl", 0, "CONFORMS")
+    assert clean == restored
+    # A rejected callback writing unexpected text used to look like no display.
+    invalid = revision(('if token != self.active or self.requests[token] != self.version:',
+                        'if token != self.active or self.requests[token] != self.version:\n'
+                        '            self.display = "other"'))
+    (tmp/"editor.py").write_text(invalid)
+    check(1, "IMPLEMENTATION_ERROR", "conformance", *domain, "requirement.dsl",
+          fixture/"obs.toml", "--plan", "pair.json", "--cmd", before)
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("evidence checks require Python assertions; disable -O")
     with tempfile.TemporaryDirectory() as folder:
         replay(Path(folder))

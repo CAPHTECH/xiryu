@@ -41,6 +41,6 @@ cmp "$b/key.json" "$w/panels/key.json"
 python3 -B "$b/score.py" "$w/raw.json"
 ```
 
-score の終了0は保存した判定と反復の検算成功。時間は変わる。各試行で別コピーを作り、版識別用メタデータだけを補う。
+score の終了0は保存した判定と反復の検算成功。親の実測値と予測の期待値から各終了値を再計算し、同じ呼び出しの観測結果も照合する。出力の detected は対象外を除く原因数に対する親版だけで失敗した原因数、alarms は対象の修正版で値を返した呼び出しに対する不一致数。例外は後者の分母に含めない。時間は変わる。各試行で別コピーを作り、版識別用メタデータだけを補う。
 raw の code/guide が D1、code0/guide0 が D0。予測ファイル名の数字は候補番号で、raw の群名末尾の0と異なる。
 既存研究は [cachetools 手順](../../oss-blind/reproduce.md) の run.py と compare.py で matched 14 pairs を再現。prepare.sh の選定表も一致し、校正用 test mutate は生存変異ありの終了3だった。別途、複数版の同時提示で情報漏れを発見した経緯は FREEZE.md に記録した。

@@ -10,6 +10,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     shop = new Orders()
     console.log(JSON.stringify({state: state()}))
   } else if (op === 'step') {
+    if (action !== 'submit' && action !== 'cancel') throw Error('unknown action: ' + action)
     const ok = action === 'submit' ? shop.submit(7) : shop.cancel()
     console.log(JSON.stringify({outcome:ok ? 'applied' : 'rejected', state:state()}))
   } else throw Error(op)
