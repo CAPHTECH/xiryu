@@ -345,13 +345,17 @@ impl Product {
         let mut cursor = 0;
         let mut expanded = BTreeSet::new();
         while cursor < report.prefixes.len() {
-            let path = report.prefixes[cursor].clone();
+            let index = cursor;
+            let path = &report.prefixes[index];
             cursor += 1;
             let current = path.last().unwrap();
             let at_bound = path.len() > limits.depth;
             if (at_bound || mode == Exploration::Graph) && expanded.contains(&current.state) {
                 continue;
             }
+            // Keep the endpoint while appending successors. Only new prefixes
+            // need a copy of the history, never a discarded revisit.
+            let current = current.clone();
             expanded.insert(current.state.clone());
             for (keys, group) in plan {
                 let choices: Vec<Vec<_>> = group
@@ -385,7 +389,7 @@ impl Product {
                     }
                     seen.insert(next.clone());
                     report.states = seen.len();
-                    let mut extended = path.clone();
+                    let mut extended = report.prefixes[index].clone();
                     extended.push(self.step(next, keys.clone()));
                     report.prefixes.push(extended);
                 }

@@ -58,8 +58,7 @@ fn edge(path: &Trace) -> Edge<'_> {
     )
 }
 impl Side {
-    fn load(file: &str, limits: Limits) -> Result<Self, String> {
-        let model = manifest::load(Path::new(file))?;
+    fn explore(model: Product, limits: Limits) -> Result<Self, String> {
         let report = model.graph_report(limits)?;
         if report.status == Status::ContradictoryInitial {
             return Err("no admissible initial state".into());
@@ -68,13 +67,6 @@ impl Side {
     }
     fn complete(&self) -> bool {
         matches!(self.report.status, Status::Complete | Status::Blocked(_))
-    }
-    fn columns(&self) -> BTreeSet<String> {
-        self.model
-            .domains
-            .iter()
-            .flat_map(|d| d.public.keys().map(|k| format!("{}.{k}", d.name)))
-            .collect()
     }
     fn required(&self) -> BTreeSet<String> {
         self.model
@@ -169,9 +161,6 @@ impl Side {
 }
 
 fn compare(old: &Side, new: &Side) -> Result<Json, String> {
-    if old.columns() != new.columns() {
-        return Err("incomparable component state columns".into());
-    }
     let rules = |side: &Side| {
         side.model
             .rules
@@ -201,13 +190,41 @@ fn compare(old: &Side, new: &Side) -> Result<Json, String> {
     ]))
 }
 
+fn check_columns(base: &Product, after: &Product) -> Result<(), String> {
+    let columns = |model: &Product| {
+        model
+            .domains
+            .iter()
+            .flat_map(|d| d.public.keys().map(|k| format!("{}.{k}", d.name)))
+            .collect::<BTreeSet<_>>()
+    };
+    let a = columns(base);
+    let b = columns(after);
+    if a != b {
+        return Err(format!(
+            "incomparable component state columns (old only: {:?}, model only: {:?})",
+            a.difference(&b).collect::<Vec<_>>(),
+            b.difference(&a).collect::<Vec<_>>()
+        ));
+    }
+    Ok(())
+}
+
 fn evaluate(files: &[&str], limits: Limits, json: bool) -> Result<ExitCode, String> {
-    let load = |file: &&str| Side::load(file, limits).map_err(|e| format!("{file}: {e}"));
-    let (old, new) = match files {
-        [model] => (None, load(model)?),
-        [a, b] => (Some(load(a)?), load(b)?),
+    let (baseline, candidate) = match files {
+        [model] => (None, *model),
+        [a, b] => (Some(*a), *b),
         _ => return Err("expected [OLD] MODEL".into()),
     };
+    let load = |file: &str| manifest::load(Path::new(file)).map_err(|e| format!("{file}: {e}"));
+    let before = baseline.map(load).transpose()?;
+    let after = load(candidate)?;
+    if let Some(base) = &before {
+        check_columns(base, &after)?;
+    }
+    let explore = |(file, model)| Side::explore(model, limits).map_err(|e| format!("{file}: {e}"));
+    let old = baseline.zip(before).map(explore).transpose()?;
+    let new = explore((candidate, after))?;
     let complete = new.complete() && old.as_ref().is_none_or(Side::complete);
     let delta = match &old {
         Some(a) if complete => compare(a, &new)?,
@@ -253,7 +270,8 @@ fn evaluate(files: &[&str], limits: Limits, json: bool) -> Result<ExitCode, Stri
         if delta != Json::Null {
             println!("Delta: {}", delta.to_json_string());
         }
-        println!("[xiryu] Result: {result} (explicit product)");
+        println!("[xiryu] Result: {result}");
+        println!("[xiryu] Scope: explicit product exploration");
     }
     Ok(ExitCode::from(code))
 }

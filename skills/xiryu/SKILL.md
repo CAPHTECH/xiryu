@@ -221,7 +221,7 @@ XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
 "$XIRYU/xiryu-forge-rs/target/release/xiryu" check "$XIRYU/examples/poc_ltl/liveness_approval.xry" > cex.txt
 "$XIRYU/xiryu-forge-rs/target/release/xiryu" trace check --json --from-cex "$XIRYU/examples/poc_ltl/liveness_approval.xry" cex.txt
 ```
-For cross-component rules use [composition](references/composition.md). `compose MODEL` checks one product and `compose OLD MODEL` compares two. Read both safety summaries and the delta in `xiryu-compose/v1`. Explicit search only. Exit 0 requires SAFE or MATCH, 1 signals CHANGED, BLOCKED or VIOLATION, 2 an error, 3 incomplete search. Never infer liveness or implementation conformance.
+For cross-component rules use [composition](references/composition.md). `compose MODEL` checks one product and `compose OLD MODEL` compares two. Read both safety summaries and the delta in `xiryu-compose/v1`. State columns must match before exploration. Read the plain verdict on the Result line and the explicit search scope separately. Exit 0 requires SAFE or MATCH, 1 signals CHANGED, BLOCKED or VIOLATION, 2 an error, 3 incomplete search. Never infer liveness or implementation conformance.
 
 For `diff`, read [Version comparison and payment replay](references/diff.md).
 Exit 0 gives `MATCH` (no finite execution difference) or `ALLOWED` (with `--allow FILE`:

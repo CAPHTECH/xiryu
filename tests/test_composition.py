@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import EXAMPLES, run_xiryu
+from helpers import EXAMPLES, result_line, run_xiryu
 
 ROOT = EXAMPLES / "composition"
 BASE = ROOT / "checkout.json"
@@ -197,3 +197,28 @@ class Composition(unittest.TestCase):
         self.assertEqual(end["actions"], ["stock.reserve"])
         self.assertEqual(start["state"], end["state"])
         self.assertIsNone(change["delta"]["removed"])
+
+    def test_plain_result_matches_cli_contract(self):
+        self.data["guards"]["payment.charge"] = {"payment.paid": True}
+        for args, expected, code in [
+            ([BASE], "SAFE", 0), ([BASE, BASE], "MATCH", 0),
+            ([self.write()], "BLOCKED", 1), ([LOOSE], "VIOLATION", 1), ([BASE, LOOSE], "CHANGED", 1),
+            (["--depth", 0, BASE], "INCOMPLETE", 3),
+        ]:
+            with self.subTest(result=expected):
+                proc = run_xiryu("compose", *map(str, args))
+                self.assertEqual((proc.returncode, result_line(proc.stdout)), (code, expected))
+                self.assertIn("[xiryu] Scope: explicit product exploration", proc.stdout.splitlines())
+
+    def test_incomparable_columns_precede_search_limits(self):
+        path = self.path / "payment.xry"
+        path.write_text(path.read_text(encoding="utf8").replace("var paid", "var paid\nvar extra"),
+                        encoding="utf8")
+        changed = self.write()
+        for limit in ("--depth=0", "--max-tuples=1"):
+            for a, b in ((BASE, changed), (changed, BASE)):
+                with self.subTest(limit=limit, baseline=a.name):
+                    proc = run_xiryu("compose", "--json", limit, str(a), str(b))
+                    self.assertEqual((proc.returncode, proc.stdout), (2, ""))
+                    self.assertIn("incomparable component state columns", proc.stderr)
+                    self.assertIn("payment.extra", proc.stderr)

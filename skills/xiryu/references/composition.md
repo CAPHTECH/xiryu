@@ -56,7 +56,8 @@ with `delta.added`. In reverse the same path appears in `delta.removed`.
 
 ## Read xiryu-compose/v1
 
-Read `result`, `exit_code`, `model` and optional baseline `old` (null in
+Plain output keeps the verdict alone on the `[xiryu] Result:` line and the
+exploration method on the `[xiryu] Scope:` line. With `--json`, read `result`, `exit_code`, `model` and optional baseline `old` (null in
 single mode). Each summary has `status`, `states`, `safe`, `blocked` and
 `violations`. Each violation includes one shortest replayed trace with
 qualified actions, full state and current rule failures. The initial
@@ -75,7 +76,7 @@ step has no actions. Violations never prune exploration.
   violation labels, which may be empty. Identical unsafe products still
   exit 1 with BLOCKED or VIOLATION.
 - **2 ERROR** includes invalid wiring, empty initial products and different
-  state columns. Read stderr. No JSON is emitted.
+  state columns. Column mismatches take precedence over depth and tuple limits. Read stderr. No JSON is emitted.
 - **3 INCOMPLETE** means depth (default 32 actions) or tuple budget
   (default 10000 per product, including rejected initial tuples) ran out.
   Keep reported violations. Absence of a violation is inconclusive.
