@@ -1,0 +1,4 @@
+{"schema":"xiryu-test-plan/v1","domain":"protocol","cases":[
+  {"id":"valid","purpose":"strict_probe","steps":[{"action":"job_start"},{"action":"job_finish_and_ui_show"}]},
+  {"id":"expired","purpose":"strict_probe","steps":[{"action":"job_start"},{"action":"dict_update"},{"action":"job_finish_and_ui_show"}]}
+]}

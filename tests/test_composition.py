@@ -434,3 +434,24 @@ class Composition(unittest.TestCase):
         self.assertIn("replay", proc.stderr)
         self.assertIn("state checks", proc.stderr)
         self.assertFalse(out.exists())
+
+    @requires_cadical
+    @requires_kernel
+    def test_editor_recovery(self):
+        editor = EXAMPLES.parent / "research/recovery/editor"
+        new = editor / "accepted.toml"
+        self.check(0, "SAFE", new)
+        self.check(1, "BLOCKED", editor / "blocked.toml")
+        self.check(0, "SAFE", editor / "masked.toml")
+        comparison = self.check(1, "CHANGED", new, editor / "original.toml")
+        first = comparison["delta"]["impact"]["first_divergence"]["violations"]["stale"]
+        self.assertEqual((first["step"], first["failed_guards"]), (3, ["job.finish"]))
+        out = self.path / "suite"
+        gen = run_xiryu("test", "plan", "generate", "--compose", str(new), "--out", str(out))
+        self.assertEqual(gen.returncode, 0, gen)
+        self.assertEqual(json.loads(gen.stdout)["cases"], 24)
+        run = run_xiryu("conformance", "--domain", "protocol", str(out / "model.dsl"),
+                        str(out / "obs.toml"), "--plan", str(out / "plan.json"),
+                        "--cmd", shlex.join([sys.executable, "-B", str(editor / "driver.py")]))
+        self.assertEqual(run.returncode, 0, run)
+        self.assertIn("24 episode(s), 64 step(s)", run.stdout)

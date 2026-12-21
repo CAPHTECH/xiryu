@@ -1,5 +1,6 @@
 """Static suggestions are review material and never execute the application."""
 import json
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -816,3 +817,18 @@ def clear():
         self.assertEqual(alt["preservation"]["original"], {"mode": "induction", "steps": 2})
         self.assertEqual(alt["preservation"]["candidate"], {"mode": "bmc", "steps": 1})
         self.assertIn("weaker verification scope", alt["reason"])
+
+    def test_recovery_rejected_duplicate_must_preserve_queue(self):
+        recovered = REPO / "research/recovery/extract"
+        for mode, obs, code, marker in [
+                ("normal", "reviewed", 0, "CONFORMS"),
+                ("lost_on_retry", "obs", 0, "CONFORMS"),
+                ("lost_on_retry", "reviewed", 1, "REJECTED_STATE_CHANGED")]:
+            with self.subTest(mode=mode, obs=obs):
+                cmd = shlex.join([sys.executable, "-B", str(EXAMPLE/"service.py"), mode])
+                result = subprocess.run([native_xiryu(), "conformance", "--domain", "protocol",
+                                         recovered/"implementation.dsl", EXAMPLE/f"{obs}.toml",
+                                         "--plan", recovered/"plan.json", "--cmd", cmd],
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, code, result)
+                self.assertIn(marker, result.stdout)

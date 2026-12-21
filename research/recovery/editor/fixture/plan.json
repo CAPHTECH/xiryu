@@ -1,0 +1,348 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "protocol",
+  "inputs": {
+    "domain": "590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69",
+    "spec": "d8a086fbbf54c5de9ab2efd412856d90dc481b698db4d6705e5e88d8f95f58a9",
+    "obs": "6f18388b55012905a295500b9ee7e05246e3c0c3be62a162d2e6d878a3707532",
+    "model": "46c8bd312afd1a1b2a843b71919d1d79f895721defed257f3a4e14291dacaf08"
+  },
+  "cases": [
+    {
+      "id": "product/0/dict_update",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "dict_update"
+        }
+      ]
+    },
+    {
+      "id": "product/0/job_cancel",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_cancel"
+        }
+      ]
+    },
+    {
+      "id": "product/0/job_finish_and_ui_show",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_finish_and_ui_show"
+        }
+      ]
+    },
+    {
+      "id": "product/0/job_start",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        }
+      ]
+    },
+    {
+      "id": "product/1/dict_update",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        }
+      ]
+    },
+    {
+      "id": "product/1/job_cancel",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_cancel"
+        }
+      ]
+    },
+    {
+      "id": "product/1/job_finish_and_ui_show",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_finish_and_ui_show"
+        }
+      ]
+    },
+    {
+      "id": "product/1/job_start",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_start"
+        }
+      ]
+    },
+    {
+      "id": "product/2/dict_update",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        },
+        {
+          "action": "dict_update"
+        }
+      ]
+    },
+    {
+      "id": "product/2/job_cancel",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        },
+        {
+          "action": "job_cancel"
+        }
+      ]
+    },
+    {
+      "id": "product/2/job_finish_and_ui_show",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        },
+        {
+          "action": "job_finish_and_ui_show"
+        }
+      ]
+    },
+    {
+      "id": "product/2/job_start",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        },
+        {
+          "action": "job_start"
+        }
+      ]
+    },
+    {
+      "id": "product/3/dict_update",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_cancel"
+        },
+        {
+          "action": "dict_update"
+        }
+      ]
+    },
+    {
+      "id": "product/3/job_cancel",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_cancel"
+        },
+        {
+          "action": "job_cancel"
+        }
+      ]
+    },
+    {
+      "id": "product/3/job_finish_and_ui_show",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_cancel"
+        },
+        {
+          "action": "job_finish_and_ui_show"
+        }
+      ]
+    },
+    {
+      "id": "product/3/job_start",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_cancel"
+        },
+        {
+          "action": "job_start"
+        }
+      ]
+    },
+    {
+      "id": "product/4/dict_update",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_finish_and_ui_show"
+        },
+        {
+          "action": "dict_update"
+        }
+      ]
+    },
+    {
+      "id": "product/4/job_cancel",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_finish_and_ui_show"
+        },
+        {
+          "action": "job_cancel"
+        }
+      ]
+    },
+    {
+      "id": "product/4/job_finish_and_ui_show",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_finish_and_ui_show"
+        },
+        {
+          "action": "job_finish_and_ui_show"
+        }
+      ]
+    },
+    {
+      "id": "product/4/job_start",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "job_finish_and_ui_show"
+        },
+        {
+          "action": "job_start"
+        }
+      ]
+    },
+    {
+      "id": "product/5/dict_update",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        },
+        {
+          "action": "job_cancel"
+        },
+        {
+          "action": "dict_update"
+        }
+      ]
+    },
+    {
+      "id": "product/5/job_cancel",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        },
+        {
+          "action": "job_cancel"
+        },
+        {
+          "action": "job_cancel"
+        }
+      ]
+    },
+    {
+      "id": "product/5/job_finish_and_ui_show",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        },
+        {
+          "action": "job_cancel"
+        },
+        {
+          "action": "job_finish_and_ui_show"
+        }
+      ]
+    },
+    {
+      "id": "product/5/job_start",
+      "purpose": "strict_probe",
+      "steps": [
+        {
+          "action": "job_start"
+        },
+        {
+          "action": "dict_update"
+        },
+        {
+          "action": "job_cancel"
+        },
+        {
+          "action": "job_start"
+        }
+      ]
+    }
+  ]
+}

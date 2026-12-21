@@ -1,0 +1,6 @@
+mode bmc
+steps 4
+var changed
+init not changed
+action update: not changed => next.changed
+forbid false

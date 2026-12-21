@@ -1,0 +1,6 @@
+mode bmc
+steps 4
+var shown
+init not shown
+action show: not shown => next.shown
+forbid false

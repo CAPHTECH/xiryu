@@ -1,0 +1,4 @@
+{"schema":"xiryu-test-plan/v1","domain":"protocol","cases":[
+  {"id":"duplicate","purpose":"strict_probe","steps":[{"action":"submit"},{"action":"submit"}]},
+  {"id":"withdraw","purpose":"strict_probe","steps":[{"action":"submit"},{"action":"cancel"},{"action":"cancel"},{"action":"submit"}]}
+]}

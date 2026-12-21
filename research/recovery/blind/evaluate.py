@@ -58,7 +58,9 @@ def trial(source, tests, i, frozen=None):
             shutil.copyfile(test, work/"test_number.py")
             r = execute(work, sys.executable, "-B", "-m", "pytest", "-q", "--tb=short",
                         "--disable-warnings", "test_number.py")
-            r["detail"] = r["detail"].splitlines()[-10:]
+            lines = r["detail"].splitlines()
+            # Preserve every failure ID even when there are ten or more failures.
+            r["detail"] = [line for line in lines if line.startswith("FAILED ")] + lines[-1:]
             out[group] = r
         for panel in ["code", "guide"]:
             calls = json.loads((HERE/f"{panel}{i}.json").read_text())
