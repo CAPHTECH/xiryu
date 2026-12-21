@@ -1,0 +1,103 @@
+[
+  {
+    "fn": "ordinal",
+    "args": [
+      -21
+    ],
+    "expected": "-21st",
+    "evidence": "ordinal doc says any integer; test_ordinal 101. Conjecture: suffix follows magnitude."
+  },
+  {
+    "fn": "ordinal",
+    "args": [
+      -113,
+      "female"
+    ],
+    "expected": "-113th",
+    "evidence": "ordinal special case and female table. Conjecture: teens use magnitude for both genders."
+  },
+  {
+    "fn": "intcomma",
+    "args": [
+      "-999,999.999",
+      2
+    ],
+    "expected": "-1,000,000.00",
+    "evidence": "intcomma separator cleanup and fixed precision before grouping; test_intcomma rounding."
+  },
+  {
+    "fn": "intcomma",
+    "args": [
+      "one,two"
+    ],
+    "expected": "one,two",
+    "evidence": "intcomma conversion exception returns str(value). Conjecture: preserve original invalid text."
+  },
+  {
+    "fn": "intcomma",
+    "args": [
+      "9007199254740993.25"
+    ],
+    "expected": "9,007,199,254,740,993.25",
+    "evidence": "test_intcomma decimal string with no ndigits. Conjecture: grouping preserves decimal precision beyond binary64."
+  },
+  {
+    "fn": "intword",
+    "args": [
+      "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    ],
+    "expected": "1.0 googol",
+    "evidence": "intword docs and final human_powers entry; test_intword covers 10**101. Conjecture: exact upper endpoint included."
+  },
+  {
+    "fn": "intword",
+    "args": [
+      -999999,
+      "%.0f"
+    ],
+    "expected": "-1 million",
+    "evidence": "intword negative_prefix and powers_difference; test_intword promotion and custom formats."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      0
+    ],
+    "expected": "0",
+    "evidence": "fractional integer comment and test_fractional(1). Conjecture: zero is also whole."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      -1.5
+    ],
+    "expected": "-1 1/2",
+    "evidence": "test_fractional positive 1.5. Conjecture: mixed number takes a single sign."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      1.9999
+    ],
+    "expected": "2",
+    "evidence": "fractional limit_denominator(1000). Conjecture: carry rounded unit fraction into whole."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      999.9,
+      "Hz"
+    ],
+    "expected": "1.00 kHz",
+    "evidence": "metric prefix selection docs and test_metric three digits. Conjecture: reconsider prefix after rounding."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      1e+33,
+      "V"
+    ],
+    "expected": "1.00 x 10³³ V",
+    "evidence": "metric exponent >=33 fallback and test_metric ordinary units. Conjecture: preserve spacing in scientific fallback."
+  }
+]

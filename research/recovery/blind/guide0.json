@@ -1,0 +1,105 @@
+[
+  {
+    "fn": "fractional",
+    "args": [
+      0
+    ],
+    "expected": "0",
+    "evidence": "README.md Human-readable floating point numbers shows 1 as '1'. The fractional docstring lists whole numbers. Inferred for zero."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      -1.5
+    ],
+    "expected": "-1 1/2",
+    "evidence": "README.md Human-readable floating point numbers shows 1.5 as '1 1/2'. Conjecture that a negative mixed number takes one leading sign."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      1.99999
+    ],
+    "expected": "2",
+    "evidence": "README.md whole-number example and number.py fractional limit_denominator(1000). Conjecture that a rounded fraction of one carries into the whole part."
+  },
+  {
+    "fn": "ordinal",
+    "args": [
+      -21
+    ],
+    "expected": "-21st",
+    "evidence": "number.py ordinal promises any integer and illustrates 101st. Conjecture that the suffix follows magnitude."
+  },
+  {
+    "fn": "ordinal",
+    "args": [
+      -13
+    ],
+    "expected": "-13th",
+    "evidence": "tests/test_number.py test_ordinal covers 13th. Conjecture that teen exceptions apply to negative integers too."
+  },
+  {
+    "fn": "intword",
+    "args": [
+      "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    ],
+    "expected": "1.0 googol",
+    "evidence": "number.py intword explicitly includes googol. Inferred exact upper endpoint with default precision. test_intword checks plain digits only above it at 10**101."
+  },
+  {
+    "fn": "intword",
+    "args": [
+      -999999,
+      "%.2f"
+    ],
+    "expected": "-1.00 million",
+    "evidence": "README.md Integer humanization and test_intword rounding at 999999999. Inferred promotion with custom precision and negative sign."
+  },
+  {
+    "fn": "intcomma",
+    "args": [
+      "-999.999",
+      2
+    ],
+    "expected": "-1,000.00",
+    "evidence": "README.md Integer humanization and number.py intcomma ndigits examples. Inferred grouping after rounding across a thousands boundary."
+  },
+  {
+    "fn": "apnumber",
+    "args": [
+      -1
+    ],
+    "expected": "-1",
+    "evidence": "README.md Integer humanization and number.py apnumber specify spelling only for 0 through 9."
+  },
+  {
+    "fn": "scientific",
+    "args": [
+      9.999,
+      2
+    ],
+    "expected": "1.00 x 10¹",
+    "evidence": "README.md Scientific notation precision examples. Inferred normalized exponent after rounding."
+  },
+  {
+    "fn": "clamp",
+    "args": [
+      0.01,
+      "{:.0%}",
+      0.01,
+      0.99
+    ],
+    "expected": "1%",
+    "evidence": "number.py clamp specifies strictly smaller than floor and illustrates equality at ceil."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      999.9,
+      "V"
+    ],
+    "expected": "1.00 kV",
+    "evidence": "number.py metric prefix selection and 1500 V example. Conjecture that three-digit rounding promotes 1000 V to kV."
+  }
+]

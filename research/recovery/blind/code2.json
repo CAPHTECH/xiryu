@@ -1,0 +1,103 @@
+[
+  {
+    "fn": "ordinal",
+    "args": [
+      -21
+    ],
+    "expected": "-21st",
+    "evidence": "number.py ordinal any integer and test_ordinal(101). Conjecture suffix follows absolute digits."
+  },
+  {
+    "fn": "ordinal",
+    "args": [
+      -79
+    ],
+    "expected": "-79th",
+    "evidence": "number.py ordinal teen exception. Conjecture negative modulo 10 should not turn a trailing 9 into st."
+  },
+  {
+    "fn": "intcomma",
+    "args": [
+      "abc,def"
+    ],
+    "expected": "abc,def",
+    "evidence": "number.py intcomma exception branch. Conjecture preserve original punctuation on parse failure."
+  },
+  {
+    "fn": "intcomma",
+    "args": [
+      "-999.999",
+      2
+    ],
+    "expected": "-1,000.00",
+    "evidence": "number.py intcomma fixed rounding before signed grouping and test_intcomma precision cases."
+  },
+  {
+    "fn": "intword",
+    "args": [
+      "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    ],
+    "expected": "1.0 googol",
+    "evidence": "number.py intword explicitly includes googol and test_intword excludes 10**101. Conjecture inclusive upper endpoint."
+  },
+  {
+    "fn": "intword",
+    "args": [
+      "1000000000000000000000000000000000000"
+    ],
+    "expected": "1000.0 decillion",
+    "evidence": "number.py powers jumps from 33 to 100. Conjecture retain decillions until googol to preserve magnitude."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      0
+    ],
+    "expected": "0",
+    "evidence": "number.py fractional whole number output and test_fractional(1). Conjecture zero also a whole number."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      -1.5
+    ],
+    "expected": "-1 1/2",
+    "evidence": "test_number.py test_fractional(1.5). Conjecture conventional single sign for negative mixed fractions."
+  },
+  {
+    "fn": "fractional",
+    "args": [
+      1.99999
+    ],
+    "expected": "2",
+    "evidence": "number.py fractional limit_denominator(1000). Conjecture carry a rounded unit into whole part."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      999.99,
+      "V"
+    ],
+    "expected": "1.00 kV",
+    "evidence": "number.py metric prefix selection and precision. Conjecture promote prefix on rounding overflow."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      123,
+      "W",
+      2
+    ],
+    "expected": "120 W",
+    "evidence": "number.py metric precision specifies digit count. Conjecture round to tens when precision below integer width."
+  },
+  {
+    "fn": "metric",
+    "args": [
+      1e+33,
+      "V"
+    ],
+    "expected": "1.00 x 10³³ V",
+    "evidence": "number.py metric fallback at exponent 33 and test_metric unit spacing. Conjecture preserve space in scientific fallback."
+  }
+]
