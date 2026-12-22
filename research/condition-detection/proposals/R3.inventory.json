@@ -1,0 +1,73 @@
+{"schema": "xiryu-api-inventory/draft-2", "target": "tomlkit-0.15.0",
+ "scope": {"include": ["tomlkit"], "exclude": [], "unresolved": []},
+ "apis": [
+  {"id": "tomlkit.parse", "origin": "tomlkit/parser.py", "review": "included", "modes": [
+    {"id": "parse-aot-header-single-close", "when": {"feature": "aot-header-single-close"}, "actions": ["parse"]},
+    {"id": "parse-tab-inside-bare-key", "when": {"feature": "tab-inside-bare-key"}, "actions": ["parse"]},
+    {"id": "parse-bare-carriage-return", "when": {"feature": "bare-carriage-return"}, "actions": ["parse"]},
+    {"id": "parse-long-escape-surrogate", "when": {"feature": "long-escape-surrogate"}, "actions": ["parse"]},
+    {"id": "parse-short-escape-non-hex", "when": {"feature": "short-escape-non-hex"}, "actions": ["parse"]},
+    {"id": "parse-special-float-other-spelling", "when": {"feature": "special-float-other-spelling"}, "actions": ["parse"]},
+    {"id": "parse-zero-uppercase-exponent", "when": {"feature": "zero-uppercase-exponent"}, "actions": ["parse"]},
+    {"id": "parse-non-ascii-digit", "when": {"feature": "non-ascii-digit"}, "actions": ["parse"]},
+    {"id": "parse-inline-closed-by-bracket", "when": {"feature": "inline-closed-by-bracket"}, "actions": ["parse"]},
+    {"id": "parse-date-then-space-in-collection", "when": {"feature": "date-then-space-in-collection"}, "actions": ["parse"]},
+    {"id": "parse-indented-deep-headers", "when": {"feature": "indented-deep-headers"}, "actions": ["parse"]},
+    {"id": "parse-aot-split-by-other-table", "when": {"feature": "aot-split-by-other-table"}, "actions": ["parse"]},
+    {"id": "parse-aot-header-respelled", "when": {"feature": "aot-header-respelled"}, "actions": ["parse"]},
+    {"id": "parse-child-of-earlier-aot", "when": {"feature": "child-of-earlier-aot"}, "actions": ["parse"]},
+    {"id": "parse-repeated-table-header", "when": {"feature": "repeated-table-header"}, "actions": ["parse"]},
+    {"id": "parse-repeated-key-in-table", "when": {"feature": "repeated-key-in-table"}, "actions": ["parse"]},
+    {"id": "parse-out-of-order-table", "when": {"feature": "out-of-order-table"}, "actions": ["parse"]}]},
+  {"id": "tomlkit.set", "origin": "docs/quickstart.rst", "review": "included", "modes": [
+    {"id": "set-new-key-in-inline-dotted", "when": {"container": "inline-dotted", "key_state": "missing"}, "actions": ["set"]},
+    {"id": "set-table-item-in-inline", "when": {"container": "inline", "value_kind": "tagged-table"}, "actions": ["set"]},
+    {"id": "set-dict-in-dotted-before-pair", "when": {"container": "dotted", "value_kind": "dict", "after_container": "pair"}, "actions": ["set"]},
+    {"id": "set-dict-over-dotted-table", "when": {"container": "root", "old_kind": "dotted", "value_kind": "dict"}, "actions": ["set"]},
+    {"id": "set-scalar-over-table-between-tables", "when": {"container": "root", "old_kind": "table", "value_kind": "int", "before_target": "header", "after_target": "header"}, "actions": ["set"]},
+    {"id": "set-dict-over-scalar-before-dotted-pair", "when": {"container": "root", "old_kind": "int", "value_kind": "dict", "after_target": "dotted-pair"}, "actions": ["set"]},
+    {"id": "set-after-unterminated-dotted-pair", "when": {"container": "root", "key_state": "missing", "ending": "no-newline", "last_entry": "dotted-pair"}, "actions": ["set"]},
+    {"id": "set-in-unterminated-aot-header", "when": {"container": "aot-element", "key_state": "missing", "ending": "no-newline", "last_entry": "header"}, "actions": ["set"]},
+    {"id": "set-scalar-in-aot", "when": {"container": "aot", "key_state": "existing", "value_kind": "int"}, "actions": ["set"]},
+    {"id": "set-over-split-child-of-out-of-order", "when": {"container": "out-of-order", "old_kind": "out-of-order", "value_kind": "dict"}, "actions": ["set"]},
+    {"id": "set-new-key-in-parent-after-child", "when": {"container": "parent-after-child", "key_state": "missing", "value_kind": "int"}, "actions": ["set"]},
+    {"id": "set-array-slice", "when": {"container": "array", "key_state": "slice"}, "actions": ["set"]},
+    {"id": "set-multiline-leading-newline", "when": {"value_kind": "multiline-leading-newline"}, "actions": ["set"]},
+    {"id": "set-multiline-carriage-return", "when": {"value_kind": "multiline-carriage-return"}, "actions": ["set"]}]},
+  {"id": "tomlkit.delete", "origin": "tomlkit/container.py", "review": "included", "modes": [
+    {"id": "delete-middle-of-inline", "when": {"container": "inline", "member": "middle"}, "actions": ["delete"]},
+    {"id": "delete-only-member-of-inline-dotted", "when": {"container": "inline-dotted", "member": "only"}, "actions": ["delete"]},
+    {"id": "delete-only-member-of-super-table", "when": {"container": "super", "member": "only"}, "actions": ["delete"]},
+    {"id": "delete-array-slice-from-end", "when": {"container": "array", "key_state": "slice-from-end"}, "actions": ["delete"]},
+    {"id": "delete-last-value-after-comment", "when": {"container": "array", "layout": "commented", "member": "last"}, "actions": ["delete"]},
+    {"id": "delete-from-out-of-order-table", "when": {"container": "out-of-order", "key_state": "existing"}, "actions": ["delete"]}]},
+  {"id": "tomlkit.clear", "origin": "tomlkit/items.py", "review": "included", "modes": [
+    {"id": "clear-aot", "when": {"container": "aot"}, "actions": ["clear"]}]},
+  {"id": "tomlkit.append", "origin": "tomlkit/items.py", "review": "included", "modes": [
+    {"id": "append-to-unterminated-aot", "when": {"container": "aot", "ending": "no-newline"}, "actions": ["append"]},
+    {"id": "append-after-last-value-comment", "when": {"container": "array", "layout": "comment-after-last-value"}, "actions": ["append"]}]},
+  {"id": "tomlkit.insert", "origin": "tomlkit/items.py", "review": "included", "modes": [
+    {"id": "insert-inside-comma-on-next-line", "when": {"container": "array", "layout": "comma-on-next-line", "position": "inside"}, "actions": ["insert"]}]},
+  {"id": "tomlkit.reverse", "origin": "tomlkit/items.py", "review": "included", "modes": [
+    {"id": "reverse-unterminated-aot", "when": {"container": "aot", "ending": "no-newline"}, "actions": ["reverse"]}]},
+  {"id": "tomlkit.add_line", "origin": "tomlkit/items.py", "review": "included", "modes": [
+    {"id": "add-line-dict", "when": {"container": "array", "value_kind": "dict"}, "actions": ["add_line"]},
+    {"id": "add-line-comment-last", "when": {"container": "array", "comment_option": "yes", "layout": "single-line"}, "actions": ["add_line"]}]},
+  {"id": "tomlkit.add", "origin": "docs/quickstart.rst", "review": "included", "modes": [
+    {"id": "add-dotted-key-to-inline", "when": {"container": "inline", "key_state": "dotted-new-head"}, "actions": ["add"]},
+    {"id": "add-dotted-sibling-in-indented-table", "when": {"container": "table", "key_state": "dotted-existing-head", "indented": "yes"}, "actions": ["add"]}]},
+  {"id": "tomlkit.comment", "origin": "docs/quickstart.rst", "review": "included", "modes": [
+    {"id": "comment-on-inline-member", "when": {"parent": "inline"}, "actions": ["comment"]},
+    {"id": "comment-on-bool", "when": {"container": "bool", "parent": "root"}, "actions": ["comment"]}]},
+  {"id": "tomlkit.copy", "origin": "tomlkit/container.py", "review": "included", "modes": [
+    {"id": "deepcopy-with-inline", "when": {"how": "deepcopy", "inline": "yes"}, "actions": ["copy"]},
+    {"id": "pickle-many-tables", "when": {"how": "pickle", "headers": "many"}, "actions": ["copy"]}]},
+  {"id": "tomlkit.sorted_dump", "origin": "tomlkit/api.py", "review": "included", "modes": [
+    {"id": "sorted-dump-many-tables", "when": {"headers": "many"}, "actions": ["sorted_dump"]}]},
+  {"id": "tomlkit.arith", "origin": "tomlkit/items.py", "review": "included", "modes": [
+    {"id": "int-power-float", "when": {"container": "int", "operator": "**", "operand": "float"}, "actions": ["arith"]},
+    {"id": "round-float", "when": {"container": "float", "operator": "round"}, "actions": ["arith"]},
+    {"id": "string-plus-escape", "when": {"container": "string", "operator": "+", "operand": "string-with-escape"}, "actions": ["arith"]},
+    {"id": "bool-in-array-arithmetic", "when": {"container": "bool", "parent": "array"}, "actions": ["arith"]},
+    {"id": "date-plus-timedelta", "when": {"container": "date", "operator": "+", "operand": "timedelta"}, "actions": ["arith"]}]}
+ ]}

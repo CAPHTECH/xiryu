@@ -24,9 +24,9 @@ def facts(values):
             "expected string classifications")
     for key, value in values.items():
         if key.endswith("_form"):
-            require(value in ("supplied", "omitted"), "invalid argument form")
+            require(value in ("supplied", "omitted"), f"{key}: the _form suffix is reserved for supplied or omitted")
         if key.endswith("_effective"):
-            require(value in ("null", "value"), "invalid effective value")
+            require(value in ("null", "value"), f"{key}: the _effective suffix is reserved for null or value")
 
 
 def inventory(doc):

@@ -92,6 +92,16 @@ Run `python3 -B tests/run_tests.py -p test_reach_blind.py` in a checkout
 Both arms reached all targets. The sequential pilot cannot establish the
 incremental benefit of feedback or generalize to unseen faults.
 
+A later comparison on TOML Kit gave six separate proposers the same budget.
+Condition lists with reach feedback did not increase detection: 19, 22 and 24
+later-fixed defects without a list, 7, 21 and 22 with one. Source reading
+filled every slot with a disagreement, so spare budget was the limit. Use the
+list to track untested conditions. Do not promise more detected defects.
+Put one suspected cause in each case. A second probe behind the first hides
+its repair. Replay `python3 -B tests/run_tests.py -p test_condition_detection.py`
+(exit 0, four tests) for the [stored records](../../../research/condition-detection/README.md).
+The records cover one project and one model with three proposers per arm.
+
 ## Audit project adapter evidence
 
 Use the [checkout scripts](../../../docs/api-audit.ja.md) when
@@ -120,6 +130,8 @@ events record exits 2. INVALID_TRACE exits 5 without call attribution.
 Use [the example writer](../../../research/project-adapter/events.py) or emit
 the same records from the project's language. Serial fixed Plans only.
 One of three reviewed conditions is reached at the rejected fourth step.
+Fact names ending in _form accept only supplied or omitted, and names ending
+in _effective only null or value. Name other classifications differently.
 Read hold before trusting attribution. Inspect missing fields and unlisted
 APIs. Without calls.json, a passing Plan cannot establish API reach. Omit
 --run for static review. Use --null-default API PARAM only for a confirmed

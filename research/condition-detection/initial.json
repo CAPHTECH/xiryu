@@ -1,0 +1,14 @@
+[
+ {"id":"i01","why":"quickstart: parse and add a key","steps":[{"op":"parse","text":"[table]\nfoo = \"bar\"  # String\n"},{"op":"set","path":["table"],"key":"baz","value":13}]},
+ {"id":"i02","why":"quickstart: add and remove a table","steps":[{"op":"parse","text":"[table]\nfoo = \"bar\"\n"},{"op":"set","path":[],"key":"table2","value":{"$":"table","items":[["array",[1,2,3]]]}},{"op":"pop","path":[],"key":"table2"}]},
+ {"id":"i03","why":"quickstart: write from scratch","steps":[{"op":"new"},{"op":"add","path":[],"key":null,"value":{"$":"comment","text":"doc"}},{"op":"add","path":[],"key":null,"value":{"$":"nl"}},{"op":"add","path":[],"key":"title","value":"TOML Example"},{"op":"add","path":[],"key":"owner","value":{"$":"table","items":[["name","Tom"],["dob",{"$":"value","raw":"1979-05-27T07:32:00Z"}]]}},{"op":"comment","path":["owner","dob"],"arg":"First class dates"}]},
+ {"id":"i04","why":"array edits","steps":[{"op":"parse","text":"a = [1, 2, 3]\n"},{"op":"append","path":["a"],"value":4},{"op":"insert","path":["a"],"index":0,"value":0},{"op":"delete","path":["a"],"key":2}]},
+ {"id":"i05","why":"array of tables edits","steps":[{"op":"parse","text":"[[p]]\nn = 1\n\n[[p]]\nn = 2\n"},{"op":"append","path":["p"],"value":{"n":3}},{"op":"delete","path":["p"],"key":0}]},
+ {"id":"i06","why":"inline table edits","steps":[{"op":"parse","text":"t = {a = 1, b = 2}\n"},{"op":"set","path":["t"],"key":"c","value":3},{"op":"delete","path":["t"],"key":"a"}]},
+ {"id":"i07","why":"dotted key","steps":[{"op":"parse","text":"a.b = 1\n"},{"op":"get","path":["a"],"key":"b"},{"op":"set","path":["a"],"key":"b","value":2}]},
+ {"id":"i08","why":"nested tables","steps":[{"op":"parse","text":"[a]\nx = 1\n\n[a.b]\ny = 2\n"},{"op":"set","path":["a","b"],"key":"y","value":"z"},{"op":"delete","path":["a"],"key":"x"}]},
+ {"id":"i09","why":"deep copy is independent","steps":[{"op":"parse","text":"a = 1\n[t]\nb = [1]\n"},{"op":"copy","how":"deepcopy"},{"op":"append","path":["t","b"],"value":2}]},
+ {"id":"i10","why":"missing key","steps":[{"op":"parse","text":"a = 1\n"},{"op":"delete","path":[],"key":"b"},{"op":"get","path":[],"key":"b","default":5}]},
+ {"id":"i11","why":"multi-line array","steps":[{"op":"parse","text":"a = [1, 2]\n"},{"op":"multiline","path":["a"],"arg":true},{"op":"add_line","path":["a"],"values":[3,4],"options":{"comment":"more"}}]},
+ {"id":"i12","why":"invalid document and arithmetic","steps":[{"op":"parse","text":"a = \n"},{"op":"parse","text":"a = 1\nb = 1.5\n"},{"op":"arith","path":["a"],"operator":"+","operand":2},{"op":"arith","path":["b"],"operator":"neg"}]}
+]

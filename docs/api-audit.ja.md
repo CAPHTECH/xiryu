@@ -46,6 +46,8 @@ target には対象の版と構成を識別できる名前を使う。scope の 
 candidate は未判断、excluded は reason 必須。どちらも modes は空で分母に入らない。
 included は1件以上の条件を持つ。条件は API 内の id、公開操作名の配列 actions、
 文字列の分類値を並べた when で表す。空の when は呼出し自体を確認する。
+分類キーの末尾 _form は supplied か omitted、_effective は null か value だけに使える予約語。
+別の意味の分類には key_shape など他の名前を使う。
 複数の条件を同じ操作に割り当ててもよい。実行結果や期待値を入力条件に混ぜない。
 
 記録は任意。--cmd には信頼できるコマンドだけを明示する。--check-properties と
