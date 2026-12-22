@@ -1,0 +1,20 @@
+[
+  {
+    "fix": "b6201eceedfc719e996dcbc3f6c17f21011fb236",
+    "parent": "4a74682e0186b5f2d25906aa190cd639c705a958",
+    "test": "tests/test_tenacity.py::TestWaitConditions::test_wait_falsy_callable_is_called",
+    "why": "Newest qualifying synchronous direct-call failure. A callable wait strategy with false truth value must still determine the sleep recorded by a list append callback."
+  },
+  {
+    "fix": "26f719dc73d3c5612b9c1b8d18a7883837790ad8",
+    "parent": "949dcfa6c0a4f0109dbbd019ff58208a580d185b",
+    "test": "tests/test_tenacity.py::TestEnabled::test_enabled_false_call_raises_original_exception",
+    "why": "Synchronous direct-call disabling interacts with exception propagation and invocation count."
+  },
+  {
+    "fix": "e5179bdab9939a748dc3e88ff21309e12e5361e0",
+    "parent": "8779333a4759e56427b5d7ba23cacd3fe6054d61",
+    "test": "tests/test_tenacity.py::TestRetryConditions::test_retry_try_again_with_cause_reraise",
+    "why": "Explicit retry interacts with retry_never, stop and rethrow of implicit exception context. Test also observes attempt count."
+  }
+]
