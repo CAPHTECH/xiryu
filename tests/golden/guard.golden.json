@@ -40,7 +40,7 @@
   },
   "fail": {
    "files": {
-    "out.sarif": "dcc4c7e36d876b8235aeb0c45a7608381feeb5c417637075df1e0e75d12657be",
+    "out.sarif": "9c7aabcef1a9d1fbe5f389a5e53db82504b357ea97c1267827789e6b1dc5a424",
     "report.json": "83837d3240696e4f3d61d699b8276036b97d41b1ba363f54656c87cddf5a5ad0"
    },
    "level": "exact",
@@ -98,7 +98,7 @@
   "missing": {
    "files": {
     "a.json": "d3fa7736f26fb334fa34bce3f1fbb9310c782fada611f6bcf3ee05d74eba7842",
-    "b.sarif": "f88b8122eeb5d2af12eb9ef80c36b134b62a8b0c1992d376d4145d2ae1d05055"
+    "b.sarif": "4817f048a81d35138572e99f898152b3370de3f555137312a932952d5dd5afec"
    },
    "level": "exact",
    "rc": 2,
@@ -178,7 +178,7 @@
   },
   "waiver_2000": {
    "files": {
-    "out.sarif": "dee6e321b1390673399b2ef64266c8d0f288c600807f5aae1594b3ba474e048e"
+    "out.sarif": "39202ce705dea0556c7cc1b8caf514ed664e08b421091d3ab4c8331db22c2a46"
    },
    "level": "exact",
    "rc": 1,
@@ -198,7 +198,7 @@
   },
   "waiver_2099": {
    "files": {
-    "out.sarif": "65375698ffa054dcbf070224dbcb1f492287a9326ea39b883cac38c8f0d9bdd3"
+    "out.sarif": "ea3ef05a83cf9260f7d171db16d879220cc6933bf08012f97b89509638c5fbe8"
    },
    "level": "exact",
    "rc": 0,
@@ -302,6 +302,17 @@
     "waiver_2099"
    ],
    "reason": "Release 0.8.0: refresh CLI and Guard version output",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "fail",
+    "missing",
+    "waiver_2000",
+    "waiver_2099"
+   ],
+   "reason": "Release 0.8.1: refresh CLI and Guard version output",
    "removed": []
   }
  ]
