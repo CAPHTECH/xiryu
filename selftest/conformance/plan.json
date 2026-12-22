@@ -3,6 +3,7 @@
   "domain": "workflow",
   "cases": [
     {"id":"normal","purpose":"required_path","steps":[{"action":"run_normal"}]},
-    {"id":"one_retry","purpose":"required_path","steps":[{"action":"run_one_retry"}]}
+    {"id":"one_retry","purpose":"required_path","steps":[{"action":"run_one_retry"}]},
+    {"id":"changed_rejection","purpose":"required_path","steps":[{"action":"run_changed_rejection"}]}
   ]
 }

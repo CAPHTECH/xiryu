@@ -1,0 +1,7 @@
+{
+  "schema":"xiryu-test-plan/v1",
+  "domain":"workflow",
+  "cases":[
+    {"id":"empty","purpose":"required_path","steps":[{"action":"empty"}]}
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "xiryu-api-inventory/draft-2",
+  "target": "payment-demo/limit-1",
+  "scope": {"include":["payment"], "exclude":[], "unresolved":[]},
+  "apis": [
+    {"id":"payment.step","origin":"examples/conformance/payment/payment.py","review":"included",
+     "modes":[
+       {"id":"retry","when":{"operation":"retry_gateway_timeout","prior":"one"},"actions":["retry_gateway_timeout"]},
+       {"id":"third","when":{"operation":"retry_gateway_timeout","prior":"two"},"actions":["retry_gateway_timeout"]},
+       {"id":"settle","when":{"operation":"settle_capture"},"actions":["settle_capture"]}
+     ]},
+    {"id":"payment.reset","origin":"payment.py","review":"excluded","reason":"case setup","modes":[]},
+    {"id":"payment.snapshot","origin":"payment.py","review":"candidate","modes":[]}
+  ]
+}

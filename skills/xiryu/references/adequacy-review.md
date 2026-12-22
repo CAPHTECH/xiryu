@@ -92,6 +92,88 @@ Run `python3 -B tests/run_tests.py -p test_reach_blind.py` in a checkout
 Both arms reached all targets. The sequential pilot cannot establish the
 incremental benefit of feedback or generalize to unseen faults.
 
+## Audit project adapter evidence
+
+Use the [checkout scripts](../../../docs/api-audit.ja.md) when
+a project can supply an API inventory and per-step observations. Start with
+the fixed Plan. Use an unused run directory for each trusted driver execution.
+
+```sh
+p=research/project-adapter
+d=$(mktemp -d)
+run="$d/$(basename "$d")-payment"
+python3 -B scripts/dsfl_record.py --domain workflow "$p/payment.json" \
+  examples/api/payment_v2_design.dsl examples/api/payment_diff_obs.toml \
+  --plan examples/conformance/payment/plan.json --run "$run" \
+  --cmd "python3 -B $p/payment_demo.py --driver"
+python3 -B scripts/dsfl_audit.py --domain workflow "$p/payment.json" \
+  examples/api/payment_v2_design.dsl examples/api/payment_diff_obs.toml \
+  --plan examples/conformance/payment/plan.json --run "$run" --json
+```
+
+Expect record exit 1 for this intentionally failing test and audit exit 0.
+Keep the original exit code for CI. Only record runs the explicitly supplied
+driver. For a new project write the run ID from XIRYU_AUDIT_RUN_ID to
+XIRYU_AUDIT_EVENTS as a JSONL header, then one reset or step record per
+request. Include a calls array on every step, even when empty. On mismatched
+events record exits 2. INVALID_TRACE exits 5 without call attribution.
+Use [the example writer](../../../research/project-adapter/events.py) or emit
+the same records from the project's language. Serial fixed Plans only.
+One of three reviewed conditions is reached at the rejected fourth step.
+Read hold before trusting attribution. Inspect missing fields and unlisted
+APIs. Without calls.json, a passing Plan cannot establish API reach. Omit
+--run for static review. Use --null-default API PARAM only for a confirmed
+null default. Model replay checks decision sequences given the classifications.
+Driver honesty, internal branches and omitted requirements remain unchecked.
+
+## Compare failure reasons
+
+In a built checkout run `python3 -B research/project-adapter/selfcheck.py "$(mktemp -d)/study"`.
+Expect script exit 0. Compare the third condition in audit.json across baseline,
+model and full. An unresolved action becomes absent from the Plan, then reached.
+For the same one-retry case the changed service produces identical counts and a
+different rejection reason. The old projection passes (exit 0). The new one
+returns EFFECT_MISMATCH (exit 1). Both audits flag a different call.
+Review the inner JSON to confirm the reason. This isolates an outer DSFL gap.
+The Python test already checked the original reason. Reach depends on a
+manually reviewed inventory and cannot establish that all reasons are modeled.
+
+## Review same-exit verdicts
+
+As the project AI, start from the public contract. Pick outcomes sharing an
+exit code and identify concrete inputs for each. Record input facts and proposed
+actions in the [inventory](../../../research/project-adapter/verdict/inventory.json)
+before changing the model. Keep expected verdicts out of the reach conditions.
+Review unresolved action names for typos and existing equivalent actions before
+adding requirements. For absent actions add cases, then inspect the actual verdicts.
+
+Run `python3 -B research/project-adapter/verdict_check.py "$(mktemp -d)/study"`
+in a built checkout. Expect script exit 0. The induction case progresses from
+unresolved to absent to reached. Both full and collapse reach 2/2. Only collapse
+misreads INCONCLUSIVE as VACUOUS and yields EFFECT_MISMATCH (outer exit 1).
+The raw checks both exit 3. The control tests the consumer. Other ways of
+producing these verdicts and completeness of the proposed conditions remain open.
+
+## Review optional adapter contracts
+
+Run `python3 -B research/project-adapter/review.py` in a built checkout.
+Expect exit 0, two VERIFIED models, 26 possible sequences, 17 impossible
+sequences and four expected VIOLATION witnesses on weakened copies.
+A stricter copy stays VERIFIED but fails the must-enable check for credit.
+See the [draft contract](../../../research/project-adapter/contract.md).
+Keep call form separate from effective value. Require one matching call
+and finish checking run identity before awarding credit. The design check uses classified inputs. Use audit.py for actual files.
+
+## Check a serial adapter session
+
+In a built checkout, run `python3 -B research/project-adapter/check.py`.
+The [session experiment](../../../research/project-adapter/README.md)
+compares payment exchanges with a shared workflow and a Plan-specific one.
+Expect exit 0, two VERIFIED models, four SATISFIED replays, five UNSATISFIED
+controls and a VIOLATION after removing the success guard. The inner failure
+is expected. Recheck the projection of requests, replies and case completion
+for each new driver. These traces cannot certify its internal API calls.
+
 ## Check a proposed execution condition
 
 Choose a boundary, invalid argument or ordered combination from the requirement.

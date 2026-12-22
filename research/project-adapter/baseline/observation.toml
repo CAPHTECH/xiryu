@@ -1,0 +1,15 @@
+schema = "xiryu-obs/v1"
+# Project the current driver onto the original observations.
+ignore = ["$.enabled_rejected", "$.rejected_state_changed"]
+
+[map]
+state = "$.state"
+first_passed = "$.first_passed"
+second_ran = "$.second_ran"
+second_passed = "$.second_passed"
+second_reset = "$.second_reset"
+four_steps = "$.four_steps"
+nine_steps = "$.nine_steps"
+eight_applied = "$.eight_applied"
+three_applied = "$.three_applied"
+one_rejected = "$.one_rejected"

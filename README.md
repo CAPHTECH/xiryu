@@ -36,6 +36,8 @@ Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-m
 
 [Review source in all six SDK languages](skills/xiryu/references/test-plans.md#source-review) for possible missing operations, returns and writes with `scripts/dsfl_source.py`. [Rank observation candidates](skills/xiryu/references/test-plans.md#rank-observation-candidates) by distinct failure histories, optionally weighting business importance and cost. Use `--holdout` to check the fixed order on separate variants.
 
+[Audit API conditions](skills/xiryu/references/adequacy-review.md#audit-project-adapter-evidence) against a declarative spec, a serial Plan and optional project records. The experimental checkout scripts keep API reach separate from conformance.
+
 ## 60-second quickstart with your AI agent (no CLI commands to memorize)
 
 1. **Install once (skill + prebuilt native binary + bundled CaDiCaL; Linux / Apple Silicon macOS):**

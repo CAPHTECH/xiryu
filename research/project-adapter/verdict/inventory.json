@@ -1,0 +1,12 @@
+{
+  "schema": "xiryu-api-inventory/draft-2",
+  "target": "selftest/verdict",
+  "scope": {"include":["check exit 3 on two core fixtures"],"exclude":["domain checks","other exits"],"unresolved":[]},
+  "apis": [
+    {"id":"xiryu.check","origin":"README.md (Exit codes)","review":"included",
+     "modes":[
+       {"id":"contradictory_initial","when":{"fixture":"empty.xry","mode":"bmc"},"actions":["empty"]},
+       {"id":"failed_induction_step","when":{"fixture":"cti.xry","mode":"induction"},"actions":["cti"]}
+     ]}
+  ]
+}

@@ -125,7 +125,7 @@ class Models(unittest.TestCase):
             "sdk": ["collect -> normal -> read_next", "collect -> one_retry -> read_stopped",
                     "collect -> absent", "collect -> malformed", "collect -> coverage",
                     "collect -> env", "collect -> projection", "collect -> version", "collect -> timeout"],
-            "verdict": ["safe", "unsafe", "bad_input", "empty", "bad_proof", "true_theorem",
+            "verdict": ["safe", "unsafe", "bad_input", "empty", "cti", "bad_proof", "true_theorem",
                         "false_theorem", "missing", "normal", "one_retry", "unavailable",
                         "env", "coverage", "projection"],
         }

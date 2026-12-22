@@ -2,6 +2,7 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
+- [プロジェクト専用アダプターと LSP の接続設計](project-adapter/README.md) では、API 一覧と実際の呼出し記録を既存のテスト結果に対応付け、判定列を DSFL で検査できます。
 - [到達情報の有無を比較する](reach-blind/README.md) では NetworkX の最短経路を使い、目標に届くことと過去の修正を検出することを分けて測りました。
 - [指定した発生条件まで実行できたか](reach/README.md) では操作列、引数、事前状態と結果を照合し、既知3件を追試します。
 - [対応表なしで観測関係を提案する](auto-relations/README.md) では xiryu 自身の判定を照合し、anytree と treelib の過去の修正で追加検出を評価しました。

@@ -1,0 +1,13 @@
+{
+  "schema": "xiryu-api-inventory/draft-2",
+  "target": "selftest/conformance",
+  "scope": {"include":["payment serial Plan"], "exclude":["other CLI commands"], "unresolved":[]},
+  "apis": [
+    {"id":"xiryu.conformance","origin":"selftest/conformance/driver.py","review":"included",
+     "modes":[
+       {"id":"normal","when":{"limit":"2","driver":"record"},"actions":["run_normal"]},
+       {"id":"one_retry","when":{"limit":"1","driver":"record"},"actions":["run_one_retry"]},
+       {"id":"changed_rejection","when":{"limit":"1","driver":"record_reset"},"actions":["run_changed_rejection"]}
+     ]}
+  ]
+}
