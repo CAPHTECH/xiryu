@@ -1,0 +1,20 @@
+[
+  {
+    "fix": "895963729231fe02153afe92ecc946a400247f1d",
+    "parent": "a8c67dbce27cb5d518fa662bc6a46b026a64432a",
+    "test": "networkx/classes/tests/test_function.py::TestFunction::test_freeze",
+    "reason": "Frozen graph accepted clear_edges, violating the structural mutation restriction."
+  },
+  {
+    "fix": "b17c43c8495f58a6b02abffa1471026a1650ab93",
+    "parent": "0b1c0eba717904ca28c76663789d11784d180620",
+    "test": "networkx/classes/tests/test_coreviews.py::TestUnionAtlas::test_len",
+    "reason": "Overlapping predecessor and successor keys inflate the length of a directed graph adjacency union exposed by to_undirected(as_view=True)."
+  },
+  {
+    "fix": "f21f284c7d985726878cd38195716b44e7d054b1",
+    "parent": "9beaf7a0b59fe21775cd93862d9c7b28152a2d8c",
+    "test": "networkx/classes/tests/test_subgraphviews.py::TestEdgeSubGraph::test_consistent_edges",
+    "reason": "Filtered MultiDiGraph edge_subgraph incorrectly reports excluded neighbors and edges between retained nodes."
+  }
+]
