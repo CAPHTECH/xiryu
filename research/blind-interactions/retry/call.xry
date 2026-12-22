@@ -1,0 +1,8 @@
+mode bmc
+steps 4
+var selected
+var explicit
+init not selected and not explicit
+action automatic: not selected => next.selected
+action force: not selected => next.selected and next.explicit
+forbid false

@@ -1,0 +1,15 @@
+mode bmc
+steps 4
+var marked
+var changed
+var ended
+var aborted
+init not marked and not changed and not ended and not aborted
+action begin_and_mark: not marked => next.marked
+action replace: marked and not changed => next.changed
+action delete: marked and not changed => next.changed
+action pop: marked and not changed => next.changed
+action evict: marked and not changed => next.changed
+action commit: changed and not ended => next.ended
+action abort: changed and not ended => next.ended and next.aborted
+forbid false

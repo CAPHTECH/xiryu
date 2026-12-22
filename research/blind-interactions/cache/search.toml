@@ -1,0 +1,9 @@
+[components]
+entry = "entry.xry"
+txn = "txn.xry"
+
+[guards]
+"txn.begin_and_mark" = {"entry.seeded" = true}
+
+[forbid]
+unseeded = {"txn.marked" = true, "entry.seeded" = false}

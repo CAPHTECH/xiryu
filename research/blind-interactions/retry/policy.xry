@@ -1,0 +1,15 @@
+mode bmc
+steps 4
+var configured
+var started
+var ended
+var expired
+init not configured and not started and not ended and not expired
+action configure: not configured => next.configured
+action fixed_raise: configured and not started => next.started
+action fixed_return: configured and not started => next.started
+action linear_raise: configured and not started => next.started
+action linear_return: configured and not started => next.started
+action advance: started and not ended => next.ended
+action elapse: started and not ended => next.ended and next.expired
+forbid false
