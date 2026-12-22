@@ -1,0 +1,14 @@
+[
+  {"cls": "bidict", "case": "dup", "steps": [["f", "forceput", ["b", 4]], ["f", "update", [["d", 5], ["a", 3]]], ["i", "forceput", [4, "c"]]]},
+  {"cls": "bidict", "case": "unhashable", "steps": [["i", "forceput", [2, "d"]], ["f", "update", [["a", 5], ["e", []]]], ["i", "forceput", [3, "f"]]]},
+  {"cls": "bidict", "case": "unpack", "steps": [["f", "forceput", ["d", 2]], ["i", "update", [[4, "e"], [5]]], ["f", "forceput", ["a", 3]]]},
+  {"cls": "bidict", "case": "stream", "steps": [["i", "forceput", [4, "a"]], ["i", "interrupted", [[2, "e"], [5, "f"]]], ["f", "forceput", ["b", 4]]]},
+  {"cls": "bidict", "case": "collapse", "steps": [["f", "forceput", ["d", 4]], ["i", "mixed", [[3, "a"], [2, "e"]]], ["f", "forceput", ["c", 2]]]},
+  {"cls": "bidict", "case": "large", "steps": [["f", "forceput", ["b", 1]], ["i", "update", [[1, "d"], [4, "e"], [5, "f"]]], ["f", "forceput", ["e", 3]]]},
+  {"cls": "OrderedBidict", "case": "dup", "steps": [["f", "forceput", ["b", 4]], ["f", "update", [["d", 5], ["a", 3]]], ["i", "forceput", [4, "c"]]]},
+  {"cls": "OrderedBidict", "case": "unhashable", "steps": [["i", "forceput", [2, "d"]], ["f", "update", [["a", 5], ["e", []]]], ["i", "forceput", [3, "f"]]]},
+  {"cls": "OrderedBidict", "case": "unpack", "steps": [["f", "forceput", ["d", 2]], ["i", "update", [[4, "e"], [5]]], ["f", "forceput", ["a", 3]]]},
+  {"cls": "OrderedBidict", "case": "stream", "steps": [["i", "forceput", [4, "a"]], ["i", "interrupted", [[2, "e"], [5, "f"]]], ["f", "forceput", ["b", 4]]]},
+  {"cls": "OrderedBidict", "case": "collapse", "steps": [["f", "forceput", ["d", 4]], ["i", "mixed", [[3, "a"], [2, "e"]]], ["f", "forceput", ["c", 2]]]},
+  {"cls": "OrderedBidict", "case": "large", "steps": [["f", "forceput", ["b", 1]], ["i", "update", [[1, "d"], [4, "e"], [5, "f"]]], ["f", "forceput", ["e", 3]]]}
+]
