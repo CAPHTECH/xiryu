@@ -2,11 +2,15 @@
 """Build, verify and smoke-test the single per-platform xiryu release archive (Issue #24).
 
 One archive per platform carries everything needed to verify specs without Python, Cargo
-or a separately installed solver (flat layout, no sub-directories):
+or a separately installed solver:
 
     xiryu, xiryu-forge, xiryu-kernel, xiryu-tt, cadical   (`.exe` on Windows)
     THIRD_PARTY_LICENSES                                  (CaDiCaL, Rust std, musl, ... licenses)
     LICENSE                                               (xiryu, Apache-2.0)
+    share/xiryu/                                          (Python sources and the agent skill)
+
+``share/xiryu`` holds the files tracked by git under BUNDLE_PATHS. ``xiryu`` finds it next to itself
+and runs the delegated commands from it (they need Python 3.11+), so no checkout is needed.
 
 Archive names: ``xiryu-<platform>.tar.gz`` (Linux / macOS) and ``xiryu-<platform>.zip``
 (Windows). ``xiryu`` finds ``cadical``, ``xiryu-kernel`` and ``xiryu-tt`` next to itself,
@@ -49,6 +53,18 @@ PLATFORMS = (
 )
 BINARIES = ("xiryu", "xiryu-forge", "xiryu-kernel", "xiryu-tt", "cadical")
 TEXT_FILES = ("THIRD_PARTY_LICENSES", "LICENSE")
+BUNDLE_PREFIX = "share/xiryu/"
+# `sdk/bridge.py` is imported by scripts/dsfl_diagnose.py; the example is the installer's smoke check.
+BUNDLE_PATHS = (
+    "xiryu-forge",
+    "domains",
+    "scripts",
+    "sdk/bridge.py",
+    "skills/xiryu",
+    "examples/poc_rbac/policy.xry",
+)
+# install.sh and install.ps1 accept only these characters in member names.
+_BUNDLE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)+")
 THIRD_PARTY_LICENSES = HERE / "THIRD_PARTY_LICENSES"
 CADICAL_SHA = "f13d74439a5b5c963ac5b02d05ce93a8098018b8"
 # Third-party components the release binaries bundle or statically link (Issue #34). Each must
@@ -112,8 +128,29 @@ def binary_names(platform: str) -> list[str]:
     return [f"{b}{exe}" for b in BINARIES]
 
 
+def bundle_sources() -> dict[str, Path]:
+    """{archive member: checkout file} for `share/xiryu`. Only files tracked by git, so local domains,
+    caches and build output never reach a release."""
+    proc = subprocess.run(["git", "ls-files", "-z", "--", *BUNDLE_PATHS], cwd=REPO, capture_output=True)
+    if proc.returncode != 0:
+        raise PackagingError(f"git ls-files failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
+    names = [n for n in proc.stdout.decode("utf-8").split("\0") if n]
+    for path in BUNDLE_PATHS:
+        if not any(n == path or n.startswith(path + "/") for n in names):
+            raise PackagingError(f"no tracked files for bundled path {path}")
+    out: dict[str, Path] = {}
+    for n in names:
+        if not _BUNDLE_NAME_RE.fullmatch(n):
+            raise PackagingError(f"bundled file name the installers would refuse: {n!r}")
+        src = REPO / n
+        if src.is_symlink() or not src.is_file():
+            raise PackagingError(f"bundled path is not a regular file: {n}")
+        out[BUNDLE_PREFIX + n] = src
+    return out
+
+
 def expected_members(platform: str) -> list[str]:
-    return sorted(binary_names(platform) + list(TEXT_FILES))
+    return sorted(binary_names(platform) + list(TEXT_FILES) + list(bundle_sources()))
 
 
 def _epoch() -> int:
@@ -253,6 +290,7 @@ def package(platform: str, kernel_dir: Path, forge_dir: Path, cadical: Path, out
         f"cadical{exe}": cadical,
         "THIRD_PARTY_LICENSES": THIRD_PARTY_LICENSES,
         "LICENSE": REPO / "LICENSE",
+        **bundle_sources(),
     }
     for name, src in sources.items():
         if not src.is_file():
@@ -298,7 +336,8 @@ def package(platform: str, kernel_dir: Path, forge_dir: Path, cadical: Path, out
 
 
 def verify(archive: Path, platform: str | None = None) -> list[str]:
-    """Exact member set, regular files only, no paths, executable binaries. Returns members."""
+    """Exact member set, regular files only, executable binaries, bundled files identical to this
+    checkout's. Returns members."""
     plat = platform or platform_of_archive(archive.name)
     if archive.name != archive_name(plat):
         raise PackagingError(f"archive name {archive.name!r} does not match platform {plat!r}")
@@ -323,7 +362,7 @@ def verify(archive: Path, platform: str | None = None) -> list[str]:
                     raise PackagingError(f"binary member is not executable: {m.name} ({oct(m.mode)})")
                 seen.append(m.name)
     for name in seen:
-        if "/" in name or "\\" in name or name in ("", ".", ".."):
+        if "\\" in name or any(part in ("", ".", "..") for part in name.split("/")):
             raise PackagingError(f"unexpected archive member: {name}")
     if len(seen) != len(set(seen)):
         raise PackagingError(f"duplicate archive member in {archive.name}: {sorted(seen)}")
@@ -334,6 +373,7 @@ def verify(archive: Path, platform: str | None = None) -> list[str]:
             f"{archive.name}: member set mismatch (unexpected: {extra or 'none'}, missing: {missing or 'none'})"
         )
     _verify_license_members(archive, plat)
+    _verify_bundle_members(archive, plat)
     return sorted(seen)
 
 
@@ -355,6 +395,19 @@ def _verify_license_members(archive: Path, plat: str) -> None:
     check_license_file(_read_member(archive, plat, "THIRD_PARTY_LICENSES").decode("utf-8"))
 
 
+def _verify_bundle_members(archive: Path, plat: str) -> None:
+    sources = bundle_sources()
+    if is_windows(plat):
+        with zipfile.ZipFile(archive) as zf:
+            got = {n: zf.read(n) for n in sources}
+    else:
+        with tarfile.open(archive, "r:gz") as tf:
+            got = {m.name: tf.extractfile(m).read() for m in tf if m.name in sources}
+    for name, src in sources.items():
+        if got[name] != src.read_bytes():
+            raise PackagingError(f"{archive.name}: {name} differs from {src}")
+
+
 def _extract(archive: Path, dest: Path) -> None:
     plat = platform_of_archive(archive.name)
     verify(archive, plat)
@@ -367,6 +420,7 @@ def _extract(archive: Path, dest: Path) -> None:
                 f = tf.extractfile(m)
                 assert f is not None
                 target = dest / m.name
+                target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(f.read())
                 os.chmod(target, m.mode & 0o777)
 
@@ -386,8 +440,7 @@ def _solver_free_env(extract_dir: Path) -> dict[str, str]:
 
 def _python_free_env(env: dict[str, str]) -> dict[str, str]:
     """`env` with every PATH directory that holds a Python interpreter removed, so the native
-    binary cannot reach Python (the smoke also runs outside any checkout without XIRYU_HOME, so
-    there is no xiryu-forge/delegate.py to hand a command to either)."""
+    binary cannot reach Python and a delegated command would fail."""
     py_names = ("python", "python3", "python.exe", "python3.exe")
     out = dict(env)
     out["PATH"] = os.pathsep.join(
@@ -410,10 +463,10 @@ def smoke(archive: Path, examples: Path, version: str | None = None) -> None:
       2. `xiryu check` on a VERIFIED spec exits 0 with only the archive's files available
          (no XIRYU_CADICAL, no cadical on PATH, no XIRYU_HOME);
       3. `xiryu check` on a VIOLATION spec exits 1 (CaDiCaL produced a model);
-      4. without Python on PATH (and outside any checkout, so nothing can be handed to
-         xiryu-forge/delegate.py): a declarative DSFL (`check --domain cluster`, VERIFIED 0 / VIOLATION 1), its
+      4. without Python on PATH (so nothing can be handed to xiryu-forge/delegate.py): a declarative DSFL (`check --domain cluster`, VERIFIED 0 / VIOLATION 1), its
          acceptance gate (`domain check cluster`, exit 0) and the dependent-type proof bridge
          (`prove --equiv ... --domain workflow`, exit 0 with QED from the bundled xiryu-tt);
+         with Python, `trace refine --help` runs from the bundled share/xiryu (exit 0);
       5. fault injection: with the bundled cadical removed the same check exits 2 with the
          solver-not-found error, proving step 2 used the adjacent binary; with the bundled
          xiryu-tt removed, `prove` exits 2, proving step 4 used the adjacent proof kernel.
@@ -462,6 +515,10 @@ def smoke(archive: Path, examples: Path, version: str | None = None) -> None:
             raise PackagingError(
                 f"xiryu check violation.xry with bundled cadical: exit {p.returncode}\n{p.stdout}\n{p.stderr}"
             )
+
+        p = _run([xiryu, "trace", "refine", "--help"], dict(env, XIRYU_PYTHON=sys.executable), work)
+        if p.returncode != 0 or "usage:" not in p.stdout:
+            raise PackagingError(f"xiryu trace refine --help from the bundle: exit {p.returncode}\n{p.stderr}")
 
         no_py = _python_free_env(env)
         prove = [xiryu, "prove", "--equiv", "require_before(paid, approved)", "not paid or approved",

@@ -176,7 +176,7 @@ What CI already checks for each platform (from `release.yml`):
 | `windows-x86_64` | windows-latest / `x86_64-pc-windows-msvc` | `--protocol` / `--version`; `verify` + `smoke`; archive E2E (`--home .`) | startup on clean Windows with `VCRUNTIME140.dll` available and no MSYS2 [U] (see below) |
 
 Checks after the release is published. Run them from the root of a checkout of the released
-tag, because `verify` compares the archived notice files with the checkout's:
+tag, because `verify` compares the archived notice files and `share/xiryu` with the checkout's:
 
 ```bash
 TAG=v0.3.5
@@ -187,7 +187,7 @@ gh release download "$TAG" -R CAPHTECH/xiryu -D "$REL"
 ls "$REL"                                  # 4 archives + SHA256SUMS.txt, nothing else
 (cd "$REL" && sha256sum -c SHA256SUMS.txt) # macOS: shasum -a 256 -c SHA256SUMS.txt
 for a in "$REL"/xiryu-*.tar.gz "$REL"/xiryu-*.zip; do
-  python3 "$REPO_DIR/packaging/package_release.py" verify "$a"   # exact flat member list + notice files
+  python3 "$REPO_DIR/packaging/package_release.py" verify "$a"   # exact member list, notice files and share/xiryu
 done
 ```
 
@@ -228,9 +228,9 @@ Per-platform extras:
   remains unverified [U]. Startup in Windows Sandbox or a fresh VM also remains unverified [U].
 - **install.sh** (Linux, macOS): `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --prebuilt`.
   Without `--ref`, it downloads from `releases/latest/download`. Expect the log line for the
-  single archive, not "using legacy split archives".
+  single archive, not "using legacy split archives" or "This release has no bundled Python sources".
 - **install.ps1** (Windows): `.\install.ps1 -Prebuilt -Ref v0.3.5` (without `-Prebuilt`, a checkout
-  with `cargo` builds from source instead, `install.ps1` line 144); expect
+  with `cargo` builds from source instead); expect
   `Verified native Windows CLI: xiryu 0.3.5`.
 
 ## 3. mise on real machines (Linux / macOS / Windows)

@@ -4,8 +4,9 @@
 .DESCRIPTION
     Downloads the SHA-256-verified single release archive `xiryu-windows-x86_64.zip`
     (`xiryu.exe`, `xiryu-forge.exe`, `xiryu-kernel.exe`, `xiryu-tt.exe`, a static
-    `cadical.exe`, THIRD_PARTY_LICENSES, LICENSE) or builds from source via Cargo,
-    installing them into `<Prefix>\bin`. `xiryu.exe` uses the `cadical.exe` next to it,
+    `cadical.exe`, THIRD_PARTY_LICENSES, LICENSE, and `share\xiryu` with the Python sources
+    and the agent skill) or builds from source via Cargo, installing them into `<Prefix>\bin`.
+    Commands that run in Python use `bin\share\xiryu` and need Python 3.11+. `xiryu.exe` uses the `cadical.exe` next to it,
     so no PATH or XIRYU_CADICAL setup is needed. Releases up to v0.3.2 (split
     `xiryu-kernels-*` / `xiryu-forge-*` zips without CaDiCaL) are still accepted.
 #>
@@ -44,6 +45,13 @@ if ($Uninstall) {
             Remove-Item -Force $p
             Say "Removed $p"
         }
+    }
+    $p = Join-Path $BinDir "share\xiryu"
+    if (Test-Path $p) {
+        Remove-Item -Recurse -Force $p
+        Say "Removed $p"
+        $share = Join-Path $BinDir "share"
+        if (-not (Get-ChildItem -Force $share)) { Remove-Item -Force $share }
     }
     exit 0
 }
@@ -90,7 +98,26 @@ function Verify-ZipSha256([string]$SumsPath, [string]$ZipPath, [string]$ArchiveN
     }
 }
 
-function Safe-ExtractZip([string]$ZipPath, [string]$OutDir, [string[]]$AllowedNames, [string[]]$AltAllowedNames = @()) {
+# Replace bin\share\xiryu with the prepared directory $NewDir. DSFLs that the user added with
+# `xiryu domain new` live in its domains\; keep them.
+function Install-Bundle([string]$NewDir, [string]$OutDir) {
+    $dest = Join-Path $OutDir "share\xiryu"
+    $oldDomains = Join-Path $dest "domains"
+    if (Test-Path $oldDomains) {
+        foreach ($d in (Get-ChildItem -Directory $oldDomains)) {
+            $keep = Join-Path $NewDir (Join-Path "domains" $d.Name)
+            if ($d.Name -ne "__pycache__" -and -not (Test-Path $keep)) {
+                Copy-Item -Recurse -Force $d.FullName $keep
+                Say "Kept added domain: $($d.Name)"
+            }
+        }
+    }
+    if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+    Move-Item -Force $NewDir $dest
+}
+
+function Safe-ExtractZip([string]$ZipPath, [string]$OutDir, [string[]]$AllowedNames, [string[]]$AltAllowedNames = @(), [switch]$AllowBundle) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $normPrimary = ($AllowedNames | Sort-Object -Unique) -join ","
     $normAlt = ($AltAllowedNames | Sort-Object -Unique) -join ","
@@ -102,8 +129,15 @@ function Safe-ExtractZip([string]$ZipPath, [string]$OutDir, [string[]]$AllowedNa
     $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
     try {
         $seen = @()
+        $bundle = @{}
         foreach ($entry in $zip.Entries) {
             $name = $entry.FullName
+            # Same rule as install.sh: regular files below share/xiryu/, no hidden or ".." components.
+            if ($AllowBundle -and $name -cmatch '^share/xiryu(/[A-Za-z0-9_][A-Za-z0-9._-]*)+\z') {
+                if ($bundle.ContainsKey($name)) { Fail "duplicate archive member: $name" }
+                $bundle[$name] = $true
+                continue
+            }
             if ($name.Contains("/") -or $name.Contains("\") -or $name -eq ".." -or [string]::IsNullOrEmpty($name)) {
                 Fail "unexpected archive member: $name"
             }
@@ -120,12 +154,22 @@ function Safe-ExtractZip([string]$ZipPath, [string]$OutDir, [string[]]$AllowedNa
         if ($normSeen -ne $normPrimary -and (-not $normAlt -or $normSeen -ne $normAlt)) {
             Fail "incomplete binary archive: $ZipPath (got: $normSeen)"
         }
+        if ($bundle.Count -gt 0) {
+            foreach ($f in @("share/xiryu/xiryu-forge/delegate.py", "share/xiryu/skills/xiryu/SKILL.md")) {
+                if (-not $bundle.ContainsKey($f)) { Fail "incomplete binary archive: $ZipPath has no $f" }
+            }
+        }
         foreach ($entry in $zip.Entries) {
             $dest = Join-Path $stageDir $entry.FullName
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
             [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
         }
         foreach ($m in $seen) {
             Move-Item -Force (Join-Path $stageDir $m) (Join-Path $OutDir $m)
+        }
+        if ($bundle.Count -gt 0) { Install-Bundle (Join-Path $stageDir "share\xiryu") $OutDir }
+        elseif ($AllowBundle -and (Test-Path (Join-Path $OutDir "share\xiryu"))) {
+            Warn "this release has no Python sources; $(Join-Path $OutDir 'share\xiryu') is left from another version (remove it, or set XIRYU_HOME to a matching checkout)"
         }
     }
     finally {
@@ -157,6 +201,15 @@ if ($BuildFromSource -or (-not $Prebuilt -and $IsLocalCheckout -and (Get-Command
     Copy-Item -Force (Join-Path $SrcDir "xiryu-kernel\target\release\xiryu-tt.exe") (Join-Path $BinDir "xiryu-tt.exe")
     Copy-Item -Force (Join-Path $SrcDir "xiryu-forge-rs\target\release\xiryu-forge.exe") (Join-Path $BinDir "xiryu-forge.exe")
     Copy-Item -Force (Join-Path $SrcDir "xiryu-forge-rs\target\release\xiryu.exe") (Join-Path $BinDir "xiryu.exe")
+    # Same Python sources and skill as the release archive (packaging/package_release.py BUNDLE_PATHS).
+    $NewBundle = Join-Path $BinDir (".xiryu-bundle." + $PID)
+    if (Test-Path $NewBundle) { Remove-Item -Recurse -Force $NewBundle }
+    foreach ($rel in @("xiryu-forge", "domains", "scripts", "sdk\bridge.py", "skills\xiryu", "examples\poc_rbac\policy.xry")) {
+        $to = Join-Path $NewBundle $rel
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+        Copy-Item -Recurse -Force (Join-Path $SrcDir $rel) $to
+    }
+    Install-Bundle $NewBundle $BinDir
 }
 else {
     $Base = if ($ReleaseBaseUrl) { $ReleaseBaseUrl.TrimEnd("/") } elseif ($Ref -like "v*") { "https://github.com/CAPHTECH/xiryu/releases/download/$Ref" } else { "https://github.com/CAPHTECH/xiryu/releases/latest/download" }
@@ -172,7 +225,7 @@ else {
             $SZip = Join-Path $Tmp $SingleName
             Fetch-Asset "$Base/$SingleName" $SZip
             Verify-ZipSha256 $SumsPath $SZip $SingleName
-            Safe-ExtractZip $SZip $BinDir @("xiryu.exe", "xiryu-forge.exe", "xiryu-kernel.exe", "xiryu-tt.exe", "cadical.exe", "THIRD_PARTY_LICENSES", "LICENSE")
+            Safe-ExtractZip $SZip $BinDir @("xiryu.exe", "xiryu-forge.exe", "xiryu-kernel.exe", "xiryu-tt.exe", "cadical.exe", "THIRD_PARTY_LICENSES", "LICENSE") -AllowBundle
         }
         else {
             # Releases up to v0.3.2: split kernel / forge zips, CaDiCaL installed separately.
@@ -222,11 +275,15 @@ elseif (-not (Get-Command cadical.exe -ErrorAction SilentlyContinue)) {
     Warn "CaDiCaL SAT solver was not found (XIRYU_CADICAL, cadical.exe next to xiryu.exe, or PATH); set XIRYU_CADICAL before running verification commands"
 }
 
-if ($InstallSkill -and $IsLocalCheckout) {
+if ($InstallSkill) {
+    $SkillSrc = if ($IsLocalCheckout) { Join-Path $ScriptDir "skills\xiryu" } else { Join-Path $BinDir "share\xiryu\skills\xiryu" }
+    if (-not (Test-Path (Join-Path $SkillSrc "SKILL.md"))) {
+        Fail "this release has no bundled skill; install it with ``gh skill install CAPHTECH/xiryu xiryu``"
+    }
     $SkillDest = if ($env:XIRYU_SKILL_DIR) { $env:XIRYU_SKILL_DIR } else { Join-Path $HOME ".agents\skills\xiryu" }
     if (Test-Path $SkillDest) { Remove-Item -Recurse -Force $SkillDest }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $SkillDest) | Out-Null
-    Copy-Item -Recurse -Force (Join-Path $ScriptDir "skills\xiryu") $SkillDest
+    Copy-Item -Recurse -Force $SkillSrc $SkillDest
     Say "Installed AI agent skill to $SkillDest"
 }
 

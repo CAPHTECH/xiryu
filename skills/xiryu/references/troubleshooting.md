@@ -14,8 +14,8 @@ $XIRYU/tests/                            # parallel test runner: python3 tests/r
 `xiryu-forge/delegate.py` finds the kernels relative to its own location, so you can run it from any cwd; spec and
 proof paths are resolved against your cwd. `xiryu-forge/delegate.py` does not read `XIRYU_HOME` (this skill uses it as a
 convention for the checkout location). The native `xiryu` binary does: it takes `$XIRYU_HOME` as the checkout
-if it contains `xiryu-forge/delegate.py`, otherwise the nearest ancestor directory of its own executable that does, and uses
-that checkout for `domains/`, the declarative templates and the commands it runs through `xiryu-forge/delegate.py`.
+if it contains `xiryu-forge/delegate.py`, otherwise `share/xiryu` next to its own executable (the release archive) or the nearest ancestor directory that does, and uses
+it for `domains/`, the declarative templates and the commands it runs through `xiryu-forge/delegate.py`.
 
 Requirements: Python 3.11+, Rust `cargo` (to build kernels), CaDiCaL for `check`/`meta`/`structure`/`refine`/`forge`/`domain`
 (`prove` — standalone `.xrytt` and `--equiv`/`--implies` incl. `--nat-var` — does not need CaDiCaL). The solver is taken from `XIRYU_CADICAL` if set (it must be an executable file),

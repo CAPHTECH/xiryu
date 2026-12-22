@@ -116,6 +116,9 @@ pub fn find_on_path_names(names: &[&str]) -> Option<PathBuf> {
     None
 }
 
+/// The files the delegated commands need: a checkout, or the `share/xiryu` directory of a release
+/// archive. `XIRYU_HOME` wins, then the bundle next to this executable (same version as the binary),
+/// then the nearest directory above the executable.
 pub fn find_repo_root() -> Option<PathBuf> {
     if let Some(v) = env::var_os("XIRYU_HOME").filter(|s| !s.is_empty()) {
         let p = PathBuf::from(v);
@@ -124,6 +127,11 @@ pub fn find_repo_root() -> Option<PathBuf> {
         }
     }
     if let Ok(exe) = env::current_exe() {
+        if let Some(bundle) = exe.parent().map(|d| d.join("share").join("xiryu")) {
+            if bundle.join("xiryu-forge/delegate.py").is_file() {
+                return Some(bundle);
+            }
+        }
         for anc in exe.ancestors() {
             if anc.join("xiryu-forge/delegate.py").is_file() {
                 return Some(anc.to_path_buf());

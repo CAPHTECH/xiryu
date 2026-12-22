@@ -52,7 +52,9 @@ def _fake_inputs(root: Path, exe: str = "") -> tuple[Path, Path, Path]:
 
 
 def _member_bytes(name: str) -> bytes:
-    """Archive member content that `verify` accepts: the real notice files, dummy binaries."""
+    """Archive member content that `verify` accepts: the real notice files and bundle, dummy binaries."""
+    if name.startswith(pr.BUNDLE_PREFIX):
+        return (REPO / name[len(pr.BUNDLE_PREFIX):]).read_bytes()
     if name == "THIRD_PARTY_LICENSES":
         return pr.THIRD_PARTY_LICENSES.read_bytes()
     if name == "LICENSE":
@@ -74,14 +76,37 @@ class ArchiveLayoutTest(unittest.TestCase):
         self.assertEqual(pr.archive_name("linux-x86_64"), "xiryu-linux-x86_64.tar.gz")
         self.assertEqual(pr.archive_name("windows-x86_64"), "xiryu-windows-x86_64.zip")
         self.assertEqual(
-            pr.expected_members("darwin-aarch64"),
+            [m for m in pr.expected_members("darwin-aarch64") if not m.startswith("share/xiryu/")],
             sorted(["xiryu", "xiryu-forge", "xiryu-kernel", "xiryu-tt", "cadical", "THIRD_PARTY_LICENSES", "LICENSE"]),
         )
         self.assertIn("cadical.exe", pr.expected_members("windows-x86_64"))
         with self.assertRaises(pr.PackagingError):
             pr.archive_name("plan9-mips")
 
-    def test_package_tar_is_flat_exact_executable_and_deterministic(self) -> None:
+    def test_bundle_holds_tracked_sources_and_skill_only(self) -> None:
+        members = set(pr.expected_members("linux-x86_64"))
+        for path in ("xiryu-forge/delegate.py", "domains/sql_migration/translator.py", "scripts/dsfl_plan.py",
+                     "sdk/bridge.py", "skills/xiryu/SKILL.md", "examples/poc_rbac/policy.xry"):
+            self.assertIn("share/xiryu/" + path, members)
+        self.assertFalse([m for m in members if "__pycache__" in m or "/target/" in m])
+        stray = REPO / "domains" / "untracked_probe.tmp"
+        stray.write_text("x", encoding="utf-8")
+        try:
+            self.assertEqual(set(pr.expected_members("linux-x86_64")), members)
+        finally:
+            stray.unlink()
+
+    def test_verify_rejects_a_changed_or_dropped_bundled_file(self) -> None:
+        plat, victim = "linux-x86_64", "share/xiryu/xiryu-forge/delegate.py"
+        with tempfile.TemporaryDirectory() as td:
+            for content, why in ((b"print('x')\n", "delegate.py differs from"), (None, "missing: .*delegate.py")):
+                entries = [(n, content if n == victim else _member_bytes(n),
+                            0o755 if n in pr.binary_names(plat) else 0o644, tarfile.REGTYPE)
+                           for n in pr.expected_members(plat) if n != victim or content is not None]
+                with self.subTest(why=why), self.assertRaisesRegex(pr.PackagingError, why):
+                    pr.verify(self._tar(Path(td) / pr.archive_name(plat), entries))
+
+    def test_package_tar_is_exact_executable_and_deterministic(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             kdir, fdir, cad = _fake_inputs(root)
@@ -338,6 +363,26 @@ class SiblingCadicalDiscoveryTest(unittest.TestCase):
                 on_path.unlink()
                 with self.assertRaises(runner.ToolNotFoundError):
                     runner.find_cadical()
+
+    def test_native_prefers_home_then_bundle_then_ancestor(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            shutil.copy2(_native("xiryu"), _fake_bin(root / "bin" / "xiryu"))
+            homes = {"home": root / "home", "bundle": root / "bin/share/xiryu", "ancestor": root}
+            for name, h in homes.items():
+                (h / "xiryu-forge").mkdir(parents=True, exist_ok=True)
+                (h / "xiryu-forge/delegate.py").write_text(f"print({name!r})\n", encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if not k.startswith("XIRYU_")}
+            env["XIRYU_PYTHON"] = sys.executable
+
+            def used(extra: dict[str, str]) -> str:
+                return subprocess.run([str(root / "bin/xiryu"), "trace", "refine"], env={**env, **extra}, cwd=root,
+                                      capture_output=True, text=True, timeout=60).stdout.strip()
+
+            self.assertEqual(used({"XIRYU_HOME": str(homes["home"])}), "home")
+            self.assertEqual(used({}), "bundle")
+            shutil.rmtree(root / "bin/share")
+            self.assertEqual(used({}), "ancestor")
 
     def test_native_delegation_hands_sibling_cadical_to_python(self) -> None:
         """`xiryu trace` delegates to Python; the bundled solver next to the native binary

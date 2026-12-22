@@ -23,7 +23,7 @@ The Scope line and `--json` are described in [Agent output](#agent-output-scope-
 The native binary runs built-in and custom `config_policy` packs directly. The archive includes the
 Compose, Kubernetes and Terraform packs and needs no Python for these checks. SQL packs (`postgres`,
 `mysql` and custom packs using `sql_migration`) still run through `xiryu-forge/delegate.py` and the Python DSFL
-acceptance gate. They require a checkout and Python 3.11+ (cached like `check --domain sql_migration`).
+acceptance gate. They require Python 3.11+ (with v0.8.1 and earlier also a checkout; cached like `check --domain sql_migration`).
 
 ## Built-in packs
 
@@ -242,8 +242,8 @@ Always pin the action to a full commit SHA (`uses: CAPHTECH/xiryu@<sha> # v1.x.y
 installs and runs code in your workflow. `@v1` is meant to stay compatible within major version 1 (inputs,
 outputs, exit codes), but a SHA pin is what makes the run reproducible. `version` must be an exact release
 tag (`vMAJOR.MINOR.PATCH`); the action copies `install.sh` out of its own checkout and runs
-`install.sh --prebuilt --ref <version>`, which clones that tag and installs the SHA-256-verified single
-release archive of the same tag, then checks `xiryu --version`. Inputs: `pack`, `targets` (one per line),
+`install.sh --prebuilt --ref <version>`, which installs the SHA-256-verified single release archive of that
+tag (for v0.8.1 and earlier it also clones the tag), then checks `xiryu --version`. Inputs: `pack`, `targets` (one per line),
 `waivers`, `strict`, `audit-log`, `changed-only` (+ `base-ref`, default the pull request base SHA),
 `sarif-file`, `upload-sarif` (default `true`; skipped for pull requests from forks, which cannot write
 security events), `xiryu-path` (use an existing binary instead of installing). Outputs: `exit-code`,

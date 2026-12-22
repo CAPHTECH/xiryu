@@ -15,13 +15,13 @@ python3 tests/archive_e2e.py dist/xiryu-linux-x86_64.tar.gz --phases A        # 
 ```
 
 The script checks the archive's member set, unpacks it into an empty temporary directory that is not
-inside any checkout, and runs only the unpacked binaries.
+inside any checkout, and runs only the unpacked files.
 
 | Phase | Environment | What must hold |
 | :--- | :--- | :--- |
-| A | no checkout, no Python on `PATH`, no `XIRYU_*`, no `cadical` on `PATH` | The README 60-second demo (`<!-- readme-demo -->`) prints the README's stdout (after elapsed times such as `in 0.10s` are normalized) and exit codes, and `domain extract -o` must write its file: the committed output is deleted from the demo copy first. This covers the built-in declarative templates `cluster` / `config_policy` and `domain extract terraform`. Every **native** row of the README `cli-coverage` table runs with a pinned exit code and output (`forge` / `domain new --declarative` use `cat` / `cmd /c type` as the LLM, run from a work directory whose path contains a space). The **delegated** rows fail closed with exit 2, empty stdout and a message that names the missing checkout, with two exceptions: `domain list` (checkout has Python DSFLs) falls back to the native listing and exits 0, as the table says, and `domain new` (Python DSFL) is not run (see below). |
+| A | no checkout, no Python on `PATH`, no `XIRYU_*`, no `cadical` on `PATH` | The README 60-second demo (`<!-- readme-demo -->`) prints the README's stdout (after elapsed times such as `in 0.10s` are normalized) and exit codes, and `domain extract -o` must write its file: the committed output is deleted from the demo copy first. This covers the built-in declarative templates `cluster` / `config_policy` and `domain extract terraform`. Every **native** row of the README `cli-coverage` table runs with a pinned exit code and output (`forge` / `domain new --declarative` use `cat` / `cmd /c type` as the LLM, run from a work directory whose path contains a space). The **delegated** rows fail closed with exit 2, empty stdout and a message that names the missing Python, with two exceptions: `domain list` (checkout has Python DSFLs) falls back to the native listing and exits 0, as the table says, and `domain new` (Python DSFL) is not run (see below). |
 | B | `--home`: a stub `xiryu-forge/delegate.py` that records its argv, plus Python | The probes of `tests/test_cli_coverage.py`, run against the archive binary. Every row is native or delegated as the table says. A delegated run's argv, stdout, stderr and exit code pass through unchanged. |
-| C | `--home`: a clean copy of `xiryu-forge/delegate.py`, `xiryu-forge/` and `domains/` with no built binaries (the state right after `git clone`), plus Python | The delegated rows run for real on the archive's kernels and solver. Exit codes 0 / 1 / 3 / 5 pass through. Runs with deterministic output print the same stdout as `python3 xiryu-forge/delegate.py` (after elapsed times are normalized) with the same exit code. |
+| C | the archive plus Python, no `XIRYU_HOME` (`--home` supplies only input files) | The delegated rows run for real from the archive's `share/xiryu` on its kernels and solver. Exit codes 0 / 1 / 3 / 5 pass through. Runs with deterministic output print the same stdout as `python3 xiryu-forge/delegate.py` (after elapsed times are normalized) with the same exit code. |
 
 Rows without an explicit entry (`native_cases()`, `FAIL_CLOSED`, `REAL_DELEGATED`; an entry is a case or
 the reason it is not run), for example rows that later changes add, get a generic check derived from the
@@ -29,7 +29,7 @@ row's command words, and the run lists them in `note:` lines:
 
 - native, phase A: `xiryu <words> --help` exits 0 natively and prints `usage: xiryu <words> ...`;
 - delegated, phase A: the bare `xiryu <words>` exits 2 with empty stdout and the "runs through xiryu-forge/delegate.py,
-  which needs a xiryu repository checkout" message;
+  which needs Python 3.11+" message;
 - delegated, phase C: `xiryu <words> --help` is delegated and prints exactly what
   `python3 xiryu-forge/delegate.py <words> --help` prints, both with exit 0 and a `usage:` line.
 
@@ -38,15 +38,16 @@ vacuously. An explicit case is still the stronger check, so add one when you add
 (exit 2).
 
 `domain new` (Python DSFL) does not run in phases A and C. It needs two different LLM answers, which a
-canned non-Python LLM cannot give, and in phase C it would also write into the checkout. Phase B checks
+canned non-Python LLM cannot give, and in phase C it would also write into the unpacked `share/xiryu`. Phase B checks
 its delegation.
 
 Since Issue #53, phase A runs `refine` and `structure` on `.xry` files without
 Python. Both commands left `xiryu-forge/delegate.py` in Issue #137 (P2b, P2c), so phase C no longer
 compares them with the Python CLI. Phase A also checks that `structure --domain
-approval_flow` (a Python DSFL) without a checkout exits 2 with `unknown domain`.
+approval_flow` (a Python DSFL) exits 2 without Python because `structure` supports declarative DSFLs only.
 
-Phase C originally found a bug in delegation. When a delegated command ran from an unpacked archive with
+The archive has carried the Python sources since the release after v0.8.1; before that, phase C ran them from a
+clean copy of the checkout. It originally found a bug in delegation. When a delegated command ran from an unpacked archive with
 `XIRYU_HOME` set to a plain checkout, the Python fallback could not find `xiryu-kernel` / `xiryu-tt`, and
 `check --json-out`, `refine` and `structure` exited 2 with `kernel binary not built`. The native binary now
 passes the kernels next to it to the fallback as `XIRYU_KERNEL` / `XIRYU_TT`, as it already did with

@@ -48,7 +48,7 @@ command -v xiryu && xiryu --version
 test -x "$HOME/.local/bin/xiryu" && "$HOME/.local/bin/xiryu" --version
 ```
 
-When `xiryu` is found, invoke `xiryu ...` directly — no `git clone`, no `cargo build`, and no separate CaDiCaL installation are needed. The `install.sh` wrapper already sets `XIRYU_HOME` for delegated commands (`sql_migration`, SQL `guard` packs, `trace refine`, `trace attest`, `conformance`, `distinguish`). On a `mise`-only install without a checkout (`XIRYU_HOME` unset), native commands work out of the box, while delegated commands exit `2` reporting that no checkout was found — in that case set `XIRYU_HOME` or install via `install.sh --install-skill`.
+When `xiryu` is found, invoke `xiryu ...` directly — no `git clone`, no `cargo build`, and no separate CaDiCaL installation are needed. Since the release after v0.8.1, every install (`install.sh`, `mise`, `install.ps1`) also carries the Python sources of the delegated commands (`sql_migration`, SQL `guard` packs, `trace refine`, `trace attest`, `conformance`, `distinguish`, `test`): they need Python 3.11+ but no checkout, and exit `2` naming Python when it is missing. With v0.8.1 and earlier, only `install.sh` sets them up (it clones the repository); elsewhere they exit `2` reporting that no checkout was found, so set `XIRYU_HOME` or reinstall. An install does not include the repository's `examples/`, `research/` or `selftest/`: the example blocks below that use them need a checkout.
 
 ### One-line bootstrap (if `xiryu` is not installed yet)
 
@@ -56,15 +56,15 @@ Only run a network installer if your environment allows network access and the u
 
 - **Linux / macOS (Apple Silicon) — full native + delegated commands (incl. `sql_migration`) + skill:**
   `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --install-skill`
-- **Native commands only (no `git` / Python required; Linux, Apple Silicon macOS, Windows):**
+- **Binaries and Python sources without the skill setup (Linux, Apple Silicon macOS, Windows):**
   `mise use -g github:CAPHTECH/xiryu`
-- **Native Windows:** `install.ps1 -Prebuilt` (and `gh skill install CAPHTECH/xiryu xiryu` for the skill)
+- **Native Windows:** `install.ps1 -Prebuilt -InstallSkill` (v0.8.1 and earlier: without `-InstallSkill`, then `gh skill install CAPHTECH/xiryu xiryu`)
 
 On macOS, xiryu supports only Apple Silicon; run `install.sh` in a native arm64 shell to select the `darwin-aarch64` archive.
 
 ### Contributor / local checkout fallback
 
-If working from a repository checkout (or when no prebuilt binary is installed), use `XIRYU_HOME` (the directory containing `xiryu-forge/delegate.py`). The native `xiryu` binary uses `$XIRYU_HOME` as the checkout when it contains `xiryu-forge/delegate.py` (otherwise the nearest directory above the binary that does) for `domains/`, the declarative templates and the commands it delegates to `xiryu-forge/delegate.py`. Ask the user for the path if it is not set and `xiryu` is not on `PATH`.
+If working from a repository checkout (or when no prebuilt binary is installed), use `XIRYU_HOME` (the directory containing `xiryu-forge/delegate.py`). The native `xiryu` binary uses `$XIRYU_HOME` as the checkout when it contains `xiryu-forge/delegate.py` (otherwise `share/xiryu` next to the binary, then the nearest directory above the binary that does) for `domains/`, the declarative templates and the commands it delegates to `xiryu-forge/delegate.py`. Ask the user for the path if it is not set and `xiryu` is not on `PATH`.
 
 ```bash
 # expect-exit: 0
@@ -101,7 +101,7 @@ Use [candidate evaluation](references/test-plans.md#reviewing-adequacy) for a ca
 For [unit call gaps](references/test-plans.md#unit-call-gaps), add `--unit-gaps` with a trusted Python reporter to `test source`. Read `--focus unit-gaps` and `driver_check`. Ask the user's AI to propose legal inputs and independent observations. Unseen calls are hints. Confirm exception and side effect contracts before adoption.
 For past OSS fixes, use the [historical replay guide](references/test-plans.md#historical-oss-comparisons). Separate reproduced defects from change candidates and report empty denominators as unavailable.
 
-Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs run natively too. Python DSFLs, `conformance` (including `--pbt DIR`), `test`, other `trace` subcommands and SQL `guard` packs use `xiryu-forge/delegate.py` and require a checkout (set `XIRYU_HOME`). Without it they exit 2 and print no JSON.
+Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs run natively too. Python DSFLs, `conformance` (including `--pbt DIR`), `test`, other `trace` subcommands and SQL `guard` packs use `xiryu-forge/delegate.py` and require Python 3.11+ (v0.8.1 and earlier: also a checkout in `XIRYU_HOME`). Without it they exit 2 and print no JSON.
 
 | Input | Command |
 | :--- | :--- |

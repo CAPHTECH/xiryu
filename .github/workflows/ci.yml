@@ -860,11 +860,28 @@ jobs:
               powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Prebuilt -Prefix $singlePrefix -ReleaseBaseUrl $singleUri
               if ($LASTEXITCODE -ne 0) { throw "install.ps1 -Prebuilt (single archive) failed" }
               if (-not (Test-Path (Join-Path $singlePrefix "bin\cadical.exe"))) { throw "bundled cadical.exe was not installed" }
+              # share\xiryu: delegated commands without a checkout, added domains kept on update, uninstall
+              $bundle = Join-Path $singlePrefix "bin\share\xiryu"
+              Push-Location $tmpRoot
+              try { $help = & (Join-Path $singlePrefix "bin\xiryu.exe") trace refine --help; $helpExit = $LASTEXITCODE } finally { Pop-Location }
+              if ($helpExit -ne 0 -or -not ($help -match "usage:")) { throw "delegated command from share\xiryu failed: $help" }
+              New-Item -ItemType Directory -Path (Join-Path $bundle "domains\mine") | Out-Null
+              Set-Content -Path (Join-Path $bundle "domains\mine\spec.md") -Value "mine"
+              $env:XIRYU_SKILL_DIR = Join-Path $tmpRoot "skill"
+              powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Prebuilt -InstallSkill -Prefix $singlePrefix -ReleaseBaseUrl $singleUri
+              $updateExit = $LASTEXITCODE
+              $skillInstalled = Test-Path (Join-Path $env:XIRYU_SKILL_DIR "SKILL.md")
+              Remove-Item Env:XIRYU_SKILL_DIR
+              if ($updateExit -ne 0 -or -not $skillInstalled) { throw "install.ps1 update with -InstallSkill failed" }
+              if (-not (Test-Path (Join-Path $bundle "domains\mine\spec.md"))) { throw "update dropped an added domain" }
+              if (-not (Test-Path (Join-Path $bundle "xiryu-forge\delegate.py"))) { throw "share\xiryu missing after update" }
               if (Get-Command cadical.exe -ErrorAction SilentlyContinue) { throw "cadical.exe unexpectedly on PATH; adjacent-solver test would be vacuous" }
               $chk = & (Join-Path $singlePrefix "bin\xiryu.exe") check examples\poc_rbac\policy.xry
               if ($LASTEXITCODE -ne 0 -or -not ($chk -match "VERIFIED")) { throw "xiryu.exe check with bundled cadical.exe failed: $chk" }
               python packaging/package_release.py smoke $sZip --examples examples
               if ($LASTEXITCODE -ne 0) { throw "package_release.py smoke failed" }
+              powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -Prefix $singlePrefix
+              if ($LASTEXITCODE -ne 0 -or (Test-Path $bundle)) { throw "uninstall left share\xiryu" }
             } finally {
               $env:XIRYU_CADICAL = $savedCadical
             }

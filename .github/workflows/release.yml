@@ -147,7 +147,7 @@ jobs:
             --out-dir dist/out
           ls -l dist/out
 
-      - name: Verify archive layout (5 binaries + licenses, flat, regular files)
+      - name: Verify archive layout (5 binaries, licenses and share/xiryu, regular files)
         shell: bash
         run: |
           set -euo pipefail
@@ -163,8 +163,8 @@ jobs:
           set -euo pipefail
           for a in dist/out/xiryu-${{ matrix.platform }}.*; do
             python packaging/package_release.py smoke "$a" --examples examples
-            # Issue #43: archive-only E2E (README demo, native rows, fail-closed delegated rows), then the
-            # delegated rows with this checkout as XIRYU_HOME (docs/e2e-tests.en.md).
+            # Issue #43: archive-only E2E (README demo, native rows, delegated rows fail closed without
+            # Python), then the delegated rows from the archive's share/xiryu (docs/e2e-tests.en.md).
             python tests/archive_e2e.py "$a" --home .
           done
 

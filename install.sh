@@ -13,6 +13,7 @@ BUILD_MODE="auto"
 NO_BUILD=0
 INSTALL_SKILL=0
 UNINSTALL=0
+STAGED_DIR=""
 
 usage() {
   cat <<'EOF'
@@ -24,17 +25,21 @@ Usage:
 Options:
   --prefix DIR         Install the `xiryu` CLI entrypoint into DIR/bin/xiryu
                        (default: ${XIRYU_PREFIX:-$HOME/.local})
-  --install-dir DIR    Clone/update directory for remote installs
+  --install-dir DIR    Directory that holds the installed files in remote mode
                        (default: <prefix>/share/xiryu)
-  --ref GIT_REF        Branch or tag to clone/update in remote mode
+  --ref GIT_REF        Release tag to install (vX.Y.Z); any other value installs the latest
+                       release. With a source build: the branch or tag to clone
                        (default: ${XIRYU_REF:-main})
-  --prebuilt           Download the SHA-256-verified single release archive (xiryu,
-                       kernels and a bundled static CaDiCaL) from GitHub Releases
+  --prebuilt           Download the SHA-256-verified single release archive (xiryu, kernels,
+                       a static CaDiCaL, the Python sources and the agent skill) from GitHub
+                       Releases. No git clone, except for releases up to v0.8.1, whose
+                       archives hold only the binaries
   --build-from-source  Build release kernels locally with `cargo build --release`
+                       (clones the repository in remote mode)
   --debug              Build debug kernels (`cargo build`) instead of release
   --no-build           Skip installing or building the Rust binaries
   --install-skill      Also install the AI agent skill to ${XIRYU_SKILL_DIR:-$HOME/.agents/skills/xiryu}
-  --uninstall          Remove <prefix>/bin/xiryu (and managed clone if created by install.sh)
+  --uninstall          Remove <prefix>/bin/xiryu (and the install directory if created by install.sh)
   -h, --help           Show this help message and exit
 EOF
 }
@@ -166,6 +171,8 @@ safe_extract_binaries() {
   out_dir="$2"
   allowed_primary="$3"
   allowed_alt="${4:-}"
+  # 1: also accept regular files below share/xiryu/ (the Python sources and the agent skill).
+  allow_bundle="${5:-0}"
 
   norm_primary="$(csv_sort_unique "$allowed_primary")"
   norm_alt=""
@@ -202,7 +209,7 @@ safe_extract_binaries() {
   fi
 
   # Validate member paths & record accepted member list BEFORE sorting so awk exit 4 is never masked
-  awk -v vfile="$vlist_file" '
+  awk -v vfile="$vlist_file" -v allow_bundle="$allow_bundle" '
     BEGIN {
       vi = 0
       while ((getline vl < vfile) > 0) {
@@ -219,7 +226,9 @@ safe_extract_binaries() {
       clean = raw
       if (substr(clean, 1, 2) == "./") clean = substr(clean, 3)
       if (clean == "" || clean == ".") next
-      if (index(clean, "/") > 0 || clean == "..") {
+      in_bundle = (allow_bundle == 1 && clean ~ /^share\/xiryu\/[A-Za-z0-9_]/ &&
+        clean !~ /[^A-Za-z0-9._\/-]/ && clean !~ /\/[.\/-]/ && clean !~ /\/$/)
+      if (!in_bundle && (index(clean, "/") > 0 || clean == "..")) {
         printf "[xiryu-install] ERROR: unexpected archive member: %s\n", raw > "/dev/stderr"
         early_exit = 4
         exit 4
@@ -234,7 +243,7 @@ safe_extract_binaries() {
         early_exit = 4
         exit 4
       }
-      members[++n] = clean
+      if (!in_bundle) members[++n] = clean
     }
     END {
       if (early_exit != 0) exit early_exit
@@ -292,6 +301,13 @@ safe_extract_binaries() {
     return 4
   fi
 
+  # Member types were checked above; check again what tar wrote.
+  if [ -n "$(find "$stage_dir" ! -type f ! -type d)" ]; then
+    cleanup_extract
+    printf '[xiryu-install] ERROR: unexpected archive member in %s (non-regular entry)\n' "$archive_path" >&2
+    return 4
+  fi
+
   old_ifs="$IFS"
   IFS=','
   for m in $matched_set; do
@@ -307,14 +323,78 @@ safe_extract_binaries() {
     mv -f "$stage_dir/$m" "$out_dir/$m"
   done
   IFS="$old_ifs"
+  if [ -d "$stage_dir/share" ]; then
+    rm -rf -- "$out_dir/share"
+    mv "$stage_dir/share" "$out_dir/share" || { cleanup_extract; return 4; }
+  fi
 
   cleanup_extract
   return 0
 }
 
+# Refuse to touch an existing directory that install.sh did not create, or a managed clone with
+# edited or added files.
+require_replaceable_install_dir() {
+  [ -e "$INSTALL_DIR" ] || [ -L "$INSTALL_DIR" ] || return 0
+  [ -f "$INSTALL_DIR/.xiryu-managed-install" ] ||
+    die "Install directory $INSTALL_DIR already exists and is not a managed xiryu install; remove it or pass --install-dir"
+  # Domains added under domains/ are carried over by swap_install_dir.
+  if [ -d "$INSTALL_DIR/.git" ] && command -v git >/dev/null 2>&1 &&
+    git -C "$INSTALL_DIR" status --porcelain 2>/dev/null |
+      grep -v -e '^?? \.xiryu-managed-install$' -e '^?? domains/' | grep -q .; then
+    die "$INSTALL_DIR has edited or added files (see \`git -C $INSTALL_DIR status\`); save or revert them first"
+  fi
+}
+
+# Replace the managed install with the prepared directory $1. DSFLs that the user added with
+# `xiryu domain new` live in the install's domains/; copy them to $2 before the old files go.
+swap_install_dir() {
+  new_dir="$1"
+  new_domains="$2"
+  : >"$new_dir/.xiryu-managed-install" || die "Cannot write to $new_dir"
+  for dom in "$INSTALL_DIR"/domains/* "$INSTALL_DIR"/share/xiryu/domains/*; do
+    dom_name="${dom##*/}"
+    if [ -d "$dom" ] && [ "$dom_name" != "__pycache__" ] && [ ! -e "$new_domains/$dom_name" ]; then
+      cp -R "$dom" "$new_domains/$dom_name" || die "Could not keep the added domain $dom"
+      say "Kept added domain: $dom_name"
+    fi
+  done
+  old_dir="$INSTALL_DIR.old.$$"
+  if [ -e "$INSTALL_DIR" ]; then
+    mv "$INSTALL_DIR" "$old_dir" || die "Could not replace $INSTALL_DIR"
+  fi
+  if ! mv "$new_dir" "$INSTALL_DIR"; then
+    if [ -e "$old_dir" ]; then mv "$old_dir" "$INSTALL_DIR"; fi
+    die "Could not write $INSTALL_DIR"
+  fi
+  STAGED_DIR=""
+  rm -rf -- "$old_dir"
+}
+
+# Clone or update the sources in remote mode: needed for source builds and for releases whose
+# archive has no share/xiryu. A local checkout is used as it is.
+ensure_source() {
+  [ "$LOCAL_CHECKOUT" -eq 0 ] || return 0
+  command -v git >/dev/null 2>&1 || die "git is required to fetch the xiryu sources"
+  require_replaceable_install_dir
+  if [ -d "$INSTALL_DIR/.git" ]; then
+    say "Updating managed install in $INSTALL_DIR (ref: $GIT_REF)..."
+    git -C "$INSTALL_DIR" fetch --depth 1 origin "$GIT_REF" || die "Could not fetch $GIT_REF"
+    git -C "$INSTALL_DIR" checkout -q FETCH_HEAD || die "Could not check out $GIT_REF"
+  else
+    say "Cloning xiryu ($GIT_REF) into $INSTALL_DIR..."
+    mkdir -p "$(dirname -- "$INSTALL_DIR")"
+    STAGED_DIR="$INSTALL_DIR.new.$$"
+    git clone --depth 1 --branch "$GIT_REF" "$REPO_URL" "$STAGED_DIR" || die "Could not clone $REPO_URL ($GIT_REF)"
+    swap_install_dir "$STAGED_DIR" "$STAGED_DIR/domains"
+  fi
+}
+
 # Single release archive (Issue #24): xiryu-<platform>.tar.gz with xiryu, xiryu-forge,
-# xiryu-kernel, xiryu-tt, a static `cadical`, THIRD_PARTY_LICENSES and LICENSE (flat).
-# Kernels land in xiryu-kernel/target/release and the CLI in xiryu-forge-rs/target/release
+# xiryu-kernel, xiryu-tt, a static `cadical`, THIRD_PARTY_LICENSES and LICENSE, and since the
+# release after v0.8.1 share/xiryu/ (Python sources and the agent skill).
+# Remote mode installs that tree as it is. In a local checkout, or with an older archive on top of
+# a clone, kernels land in xiryu-kernel/target/release and the CLI in xiryu-forge-rs/target/release
 # (the layout the Python runner and the native CLI already resolve); `cadical` goes next to
 # both, so it is found without PATH or XIRYU_CADICAL.
 install_single_archive() {
@@ -335,10 +415,28 @@ install_single_archive() {
   stage="$tmp_dl/single"
   mkdir -p "$stage"
   if ! safe_extract_binaries "$tmp_dl/$archive_name" "$stage" \
-      "xiryu,xiryu-forge,xiryu-kernel,xiryu-tt,cadical,THIRD_PARTY_LICENSES,LICENSE"; then
+      "xiryu,xiryu-forge,xiryu-kernel,xiryu-tt,cadical,THIRD_PARTY_LICENSES,LICENSE" "" 1; then
     die "Failed to safely extract prebuilt binaries from $archive_name"
   fi
   chmod 644 "$stage/THIRD_PARTY_LICENSES" "$stage/LICENSE"
+
+  if [ -d "$stage/share" ]; then
+    for f in xiryu-forge/delegate.py skills/xiryu/SKILL.md; do
+      [ -f "$stage/share/xiryu/$f" ] || die "incomplete binary archive: $archive_name has no share/xiryu/$f"
+    done
+    if [ "$LOCAL_CHECKOUT" -eq 0 ]; then
+      require_replaceable_install_dir
+      mkdir -p "$(dirname -- "$INSTALL_DIR")"
+      STAGED_DIR="$INSTALL_DIR.new.$$"
+      cp -R "$stage" "$STAGED_DIR" || die "Could not write $STAGED_DIR"
+      swap_install_dir "$STAGED_DIR" "$STAGED_DIR/share/xiryu/domains"
+      say "Verified SHA-256 and installed prebuilt xiryu + bundled CaDiCaL ($platform) to $INSTALL_DIR"
+      return 0
+    fi
+  elif [ "$LOCAL_CHECKOUT" -eq 0 ]; then
+    say "This release has no bundled Python sources; fetching them with git"
+  fi
+  ensure_source
 
   kernel_out="$INSTALL_DIR/xiryu-kernel/target/release"
   forge_out="$INSTALL_DIR/xiryu-forge-rs/target/release"
@@ -369,6 +467,7 @@ install_legacy_split_archives() {
     die "SHA-256 checksum verification failed for $archive_name"
   fi
 
+  ensure_source
   out_dir="$INSTALL_DIR/xiryu-kernel/target/release"
   mkdir -p "$out_dir"
   if ! safe_extract_binaries "$tmp_dl/$archive_name" "$out_dir" "xiryu-kernel,xiryu-tt"; then
@@ -428,12 +527,12 @@ install_prebuilt_kernels() {
 
   tmp_dl="$(mktemp -d "${TMPDIR:-/tmp}/xiryu-dl.XXXXXX")" || return 1
   # Removed on every exit path, including `die` inside the helpers below.
-  trap 'rm -rf -- "$tmp_dl"' EXIT
+  trap 'rm -rf -- "$tmp_dl" ${STAGED_DIR:+"$STAGED_DIR"}' EXIT
 
   if ! curl -fsSL "$base_url/SHA256SUMS.txt" -o "$tmp_dl/SHA256SUMS.txt"; then
     warn "Could not download $base_url/SHA256SUMS.txt"
     rm -rf -- "$tmp_dl"
-    trap - EXIT
+    trap 'rm -rf -- ${STAGED_DIR:+"$STAGED_DIR"}' EXIT
     return 1
   fi
 
@@ -450,7 +549,7 @@ install_prebuilt_kernels() {
     die "SHA-256 manifest validation failed for xiryu-${platform}.tar.gz"
   fi
   rm -rf -- "$tmp_dl"
-  trap - EXIT
+  trap 'rm -rf -- ${STAGED_DIR:+"$STAGED_DIR"}' EXIT
   return "$inst_rc"
 }
 
@@ -579,18 +678,16 @@ fi
 if [ "$LOCAL_CHECKOUT" -eq 1 ]; then
   say "Installing from local checkout: $INSTALL_DIR"
 else
-  command -v git >/dev/null 2>&1 || die "git is required for remote installation"
-  if [ -d "$INSTALL_DIR/.git" ] && [ -f "$INSTALL_DIR/.xiryu-managed-install" ]; then
-    say "Updating managed install in $INSTALL_DIR (ref: $GIT_REF)..."
-    git -C "$INSTALL_DIR" fetch --depth 1 origin "$GIT_REF"
-    git -C "$INSTALL_DIR" checkout -q FETCH_HEAD
-  elif [ -e "$INSTALL_DIR" ]; then
-    die "Install directory $INSTALL_DIR already exists and is not a managed xiryu install; remove it or pass --install-dir"
+  require_replaceable_install_dir
+  if [ "$NO_BUILD" -eq 1 ]; then
+    [ -e "$INSTALL_DIR" ] || die "--no-build needs an existing install in $INSTALL_DIR"
+  elif [ "$BUILD_MODE" = "debug" ] || [ "$BUILD_MODE" = "source" ]; then
+    ensure_source
   else
-    say "Cloning xiryu ($GIT_REF) into $INSTALL_DIR..."
-    mkdir -p "$(dirname -- "$INSTALL_DIR")"
-    git clone --depth 1 --branch "$GIT_REF" "$REPO_URL" "$INSTALL_DIR"
-    : >"$INSTALL_DIR/.xiryu-managed-install"
+    case "$GIT_REF" in
+      main|v*) ;;
+      *) warn "--ref $GIT_REF is not a release tag; installing the latest release (use --build-from-source for a branch)" ;;
+    esac
   fi
 fi
 
@@ -636,6 +733,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
           BIN_SUBDIR="release"
         elif command -v cargo >/dev/null 2>&1; then
           warn "Prebuilt kernels unavailable; falling back to local \`cargo build --release\`..."
+          ensure_source
           (cd "$INSTALL_DIR/xiryu-kernel" && cargo build --release)
           if [ -f "$INSTALL_DIR/xiryu-forge-rs/Cargo.toml" ]; then
             (cd "$INSTALL_DIR/xiryu-forge-rs" && cargo build --release) || die "Building the native xiryu binary (xiryu-forge-rs) failed; there is no pure-Python fallback"
@@ -653,8 +751,18 @@ mkdir -p "$PREFIX/bin"
 PREFIX="$(cd "$PREFIX" && pwd -P)"
 INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd -P)"
 
-NATIVE_XIRYU="$INSTALL_DIR/xiryu-forge-rs/target/$BIN_SUBDIR/xiryu"
-ESCAPED_INSTALL_DIR="$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")"
+if [ -f "$INSTALL_DIR/share/xiryu/xiryu-forge/delegate.py" ]; then
+  # Installed from a release archive.
+  FORGE_BIN_DIR="$INSTALL_DIR"
+  KERNEL_BIN_DIR="$INSTALL_DIR"
+  XIRYU_FILES="$INSTALL_DIR/share/xiryu"
+else
+  FORGE_BIN_DIR="$INSTALL_DIR/xiryu-forge-rs/target/$BIN_SUBDIR"
+  KERNEL_BIN_DIR="$INSTALL_DIR/xiryu-kernel/target/$BIN_SUBDIR"
+  XIRYU_FILES="$INSTALL_DIR"
+fi
+NATIVE_XIRYU="$FORGE_BIN_DIR/xiryu"
+ESCAPED_XIRYU_FILES="$(printf '%s' "$XIRYU_FILES" | sed "s/'/'\\\\''/g")"
 WRAPPER_PATH="$PREFIX/bin/xiryu"
 WRAPPER_TMP="$PREFIX/bin/.xiryu.tmp.$$"
 
@@ -662,7 +770,7 @@ if [ -x "$NATIVE_XIRYU" ]; then
   ESCAPED_NATIVE_XIRYU="$(printf '%s' "$NATIVE_XIRYU" | sed "s/'/'\\\\''/g")"
   cat >"$WRAPPER_TMP" <<EOF
 #!/bin/sh
-export XIRYU_HOME='${ESCAPED_INSTALL_DIR}'
+export XIRYU_HOME='${ESCAPED_XIRYU_FILES}'
 exec '${ESCAPED_NATIVE_XIRYU}' "\$@"
 EOF
 else
@@ -679,7 +787,7 @@ say "Verified CLI: $VER_OUT"
 # Same lookup order as the CLI: XIRYU_CADICAL, then the bundled `cadical` next to the
 # installed binaries (single release archive), then PATH.
 HAS_CADICAL=0
-BUNDLED_CADICAL="$INSTALL_DIR/xiryu-forge-rs/target/$BIN_SUBDIR/cadical"
+BUNDLED_CADICAL="$FORGE_BIN_DIR/cadical"
 if [ -n "${XIRYU_CADICAL:-}" ]; then
   if [ -f "$XIRYU_CADICAL" ] && [ -x "$XIRYU_CADICAL" ]; then
     HAS_CADICAL=1
@@ -702,15 +810,15 @@ if [ "$HAS_CADICAL" -eq 0 ]; then
 fi
 
 if [ "$NO_BUILD" -eq 0 ]; then
-  "$INSTALL_DIR/xiryu-kernel/target/$BIN_SUBDIR/xiryu-kernel" --protocol >/dev/null
-  "$INSTALL_DIR/xiryu-kernel/target/$BIN_SUBDIR/xiryu-tt" --protocol >/dev/null
-  if [ -x "$INSTALL_DIR/xiryu-forge-rs/target/$BIN_SUBDIR/xiryu-forge" ]; then
-    "$INSTALL_DIR/xiryu-forge-rs/target/$BIN_SUBDIR/xiryu-forge" --protocol >/dev/null
+  "$KERNEL_BIN_DIR/xiryu-kernel" --protocol >/dev/null
+  "$KERNEL_BIN_DIR/xiryu-tt" --protocol >/dev/null
+  if [ -x "$FORGE_BIN_DIR/xiryu-forge" ]; then
+    "$FORGE_BIN_DIR/xiryu-forge" --protocol >/dev/null
   fi
   say "Verified Rust kernel protocols ($BIN_SUBDIR)"
-  if [ "$HAS_CADICAL" -eq 1 ] && [ -f "$INSTALL_DIR/examples/poc_rbac/policy.xry" ]; then
-    "$WRAPPER_PATH" check "$INSTALL_DIR/examples/poc_rbac/policy.xry" >/dev/null
-    say "Smoke check PASSED: $INSTALL_DIR/examples/poc_rbac/policy.xry"
+  if [ "$HAS_CADICAL" -eq 1 ] && [ -f "$XIRYU_FILES/examples/poc_rbac/policy.xry" ]; then
+    "$WRAPPER_PATH" check "$XIRYU_FILES/examples/poc_rbac/policy.xry" >/dev/null
+    say "Smoke check PASSED: $XIRYU_FILES/examples/poc_rbac/policy.xry"
   fi
 fi
 
@@ -721,10 +829,10 @@ if [ "$INSTALL_SKILL" -eq 1 ]; then
       die "Refusing unsafe skill directory path: $SKILL_DIR"
       ;;
   esac
-  [ -d "$INSTALL_DIR/skills/xiryu" ] || die "Missing skills/xiryu in $INSTALL_DIR"
+  [ -d "$XIRYU_FILES/skills/xiryu" ] || die "Missing skills/xiryu in $XIRYU_FILES"
   mkdir -p "$(dirname -- "$SKILL_DIR")"
   rm -rf -- "$SKILL_DIR"
-  cp -R "$INSTALL_DIR/skills/xiryu" "$SKILL_DIR"
+  cp -R "$XIRYU_FILES/skills/xiryu" "$SKILL_DIR"
   say "Installed AI agent skill to $SKILL_DIR"
 fi
 
@@ -737,7 +845,7 @@ case ":$PATH:" in
 esac
 
 if [ "$INSTALL_SKILL" -eq 1 ]; then
-  say "Done! Ask your AI agent to check a PR, migration, Terraform plan, or workflow with xiryu (or run: xiryu check \"$INSTALL_DIR/examples/poc_rbac/policy.xry\")."
+  say "Done! Ask your AI agent to check a PR, migration, Terraform plan, or workflow with xiryu (or run: xiryu check \"$XIRYU_FILES/examples/poc_rbac/policy.xry\")."
 else
-  say "Done! Try: xiryu check \"$INSTALL_DIR/examples/poc_rbac/policy.xry\""
+  say "Done! Try: xiryu check \"$XIRYU_FILES/examples/poc_rbac/policy.xry\""
 fi
