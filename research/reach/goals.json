@@ -1,0 +1,24 @@
+{
+  "glob": {
+    "steps": [
+      {"call":"Node","args":{"name":"a","parent":"r"}},
+      {"call":"Node","args":{"name":"a","parent":"r/a"}},
+      {"call":"glob","args":{"pattern":"**/**/a"},"before":{"paths":["r","r/a","r/a/a"]}}
+    ],
+    "expect":{"paths":["r/a","r/a/a"]}
+  },
+  "move": {
+    "steps": [
+      {"call":"create_node","args":{"id":"a","parent":"r"}},
+      {"call":"move_node","args":{"id":"a","parent":"a"},"before":{"parent":"r"}}
+    ],
+    "expect":{"exception":"LoopError","parent":"r","children":["a"],"self_children":[]}
+  },
+  "update": {
+    "steps": [
+      {"call":"create_node","args":{"id":"a","parent":"r"}},
+      {"call":"update_node","args":{"id":"a","changes":[["tag","new"],["identifier",null]]},"before":{"tag":"a","registered":true}}
+    ],
+    "expect":{"exception":"NodePropertyError","registered":true,"tag":"a","identifier":"a","keys":["r","a"]}
+  }
+}

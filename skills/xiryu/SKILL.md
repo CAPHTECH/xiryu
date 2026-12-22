@@ -27,6 +27,7 @@ Users do not need to mention xiryu, SAT, LTL, or CLI flags. When someone asks an
 | Plain-language request | What to run |
 | :--- | :--- |
 | "Review this change for missed cases, incomplete requirements or weak tests" / 「レビューして」「見落としはない？」「テストは十分？」「要求仕様に不足はない？」「不具合の検出力を改善して」 | For software behavior, use the [adequacy review workflow](references/adequacy-review.md). Start with the affected contract. Separate test, observation and requirement gaps from implementation defects. |
+| "Did the driver hit the boundary?" / 「狙った異常入力・操作列に到達したか」 | [Check a proposed execution condition](references/adequacy-review.md#check-a-proposed-execution-condition). Choose inputs and observations, then compare a recorded run in the research checkout. |
 | "Can xiryu suggest observation pairs?" / 「対応表なしで観測の関係を探したい」 | [Infer relations from logs](references/adequacy-review.md#infer-relations-from-logs). Research checkout only. Review the first conflict and confirm its meaning. |
 | "Which relations are missing from the requirements?" / 「観測間の関係を要求に書き忘れていないか」 | [Review relation candidates](references/adequacy-review.md#review-relation-candidates). Inventory fields, map roles and distinguish a model witness from a log conflict. |
 | "Can passing observations still disagree?" / 「キーがあるのに読めない場合や、複数の観測の食い違いを調べたい」 | [Compare observations of the same state](references/adequacy-review.md#compare-observations-of-the-same-state). Check presence, payload, order and effects at the same step. Ask which relation is required. |

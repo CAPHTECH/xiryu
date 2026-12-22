@@ -1,0 +1,4 @@
+{
+  "steps": [{"call":"deliver","args":{"key":"A"},"before":{"now":10,"ledger":[]}}],
+  "expect": {"reply":"expired","ledger":[]}
+}

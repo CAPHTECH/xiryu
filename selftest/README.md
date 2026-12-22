@@ -1,5 +1,8 @@
 # Test xiryu with its own DSFL
 
+Run `python3 -B selftest/reach/check.py` after building to compare eight
+[reach diagnostics](../research/reach/README.md) with the workflow model.
+
 After building, run `python3 -B selftest/relations/check.py` to check five
 diagnostic outcomes against [workflow requirements](relations/requirements.dsl).
 This replays the current mixed Plan and uses a controlled old report by default.

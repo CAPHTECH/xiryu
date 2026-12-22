@@ -78,6 +78,25 @@ delivery probes reach overlapping conditions but miss the duplicate fault.
 The manually supplied triggers and finite fixtures cannot establish general
 completeness or decide a user's policy.
 
+## Check a proposed execution condition
+
+Choose a boundary, invalid argument or ordered combination from the requirement.
+Fix the expected response and side effects first. Record actual calls and
+state independently, starting from a fresh fixture. In a checkout try
+
+```sh
+d=$(mktemp -d)
+python3 -B research/reach/deliver.py 9 > "$d/events.json"
+python3 -B research/reach/feedback.py research/reach/expiry.json "$d/events.json"
+```
+
+Expect exit 0 and DIVERGED at before.now. Retry at 10 for MATCH or 10 --late
+for MISMATCH. Exit 0 means the comparison completed. Follow the
+[status guide](../../../research/reach/README.md) to repair missing observations
+or adjust the first divergent step. Keep expectations fixed during retries.
+A prefix match establishes only the recorded API conditions. Internal paths
+and discovery on unseen faults remain unverified.
+
 ## Infer relations from logs
 
 In a built checkout run `python3 -B selftest/relations/check.py` to exercise
