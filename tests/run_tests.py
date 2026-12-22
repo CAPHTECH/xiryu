@@ -53,6 +53,7 @@ SMOKE_TESTS = (
     "test_relation_signals",
     "test_selftest_relations",
     "test_selftest_reach",
+    "test_reach_blind",
     "test_diff",
     "test_capability",
     "test_ambiguity",

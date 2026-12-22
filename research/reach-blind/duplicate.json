@@ -1,0 +1,8 @@
+{"revision": "576e37e49254234dd1b088cdc100e39de0b5707e", "rows": [
+  {"path": [0, null], "observations": {"left": [[0]], "right": [[0]]}},
+  {"path": [0, 0], "observations": {"left": [[0], [0]], "right": [[0]]}},
+  {"path": [0, 1], "observations": {"left": [[0]], "right": [[0]]}},
+  {"path": [2, null], "observations": {"left": [[0, 2]], "right": [[0, 2]]}},
+  {"path": [2, 0], "observations": {"left": [[0, 2], [0, 2]], "right": [[0, 2]]}},
+  {"path": [2, 1], "observations": {"left": [[0, 2]], "right": [[0, 2]]}}
+], "report": {"agreement": {"fields": ["left", "right"], "question": "同じ時点で両方の値は一致する必要がありますか？", "checked": 6, "missing": 0, "inactive": 0, "conflicts": 2, "first": {"path": [0, 0], "observations": {"left": [[0], [0]], "right": [[0]]}}, "status": "CONFLICT"}}}

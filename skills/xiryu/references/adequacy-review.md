@@ -78,6 +78,20 @@ delivery probes reach overlapping conditions but miss the duplicate fault.
 The manually supplied triggers and finite fixtures cannot establish general
 completeness or decide a user's policy.
 
+## Compare reach and detection
+
+Before a trial, check that the selected API, argument modes and oracle can
+exercise the sampled fault family without showing fixes to searchers.
+Keep the initial budget and oracle identical. Count reached conditions
+separately from reproducible mismatches that disappear in the fixed revision.
+Investigate persistent differences independently.
+
+Run `python3 -B tests/run_tests.py -p test_reach_blind.py` in a checkout
+(exit 0, three tests). This checks scoring and recorded data offline. See the
+[NetworkX pilot](../../../research/reach-blind/README.md) for live replay.
+Both arms reached all targets. The sequential pilot cannot establish the
+incremental benefit of feedback or generalize to unseen faults.
+
 ## Check a proposed execution condition
 
 Choose a boundary, invalid argument or ordered combination from the requirement.

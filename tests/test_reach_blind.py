@@ -42,3 +42,38 @@ class BlindReach(unittest.TestCase):
                        dict(edges=[[0, 1, -1]]), dict(edges=[[0, 6, 1]])):
             with self.assertRaises(ValueError):
                 module["validate"]([case], [dict(case, **change)])
+
+    def test_recorded_trial(self):
+        from hashlib import sha256
+        import json
+
+        def read(name):
+            return json.loads((HERE / (name + ".json")).read_text())
+
+        digest = sha256((HERE / "selected.json").read_text().encode()).hexdigest()
+        self.assertIn(digest, (HERE / "protocol.md").read_text())
+        validate = runpy.run_path(str(HERE / "paths.py"))["validate"]
+        initial = read("initial")
+        self.assertEqual(len(initial), 16)
+        for key in ("initial", "B", "R"):
+            validate(initial, read(key))
+        results = read("results")["results"]
+        self.assertEqual(set(results), {pair["fix"] for pair in read("selected")})
+        for row in results.values():
+            self.assertEqual(row["parent"], [1, 1])
+            self.assertEqual(row["fix"], [0, 0])
+            self.assertEqual(row["initial"]["reached"], [12, 13])
+            for key in ("B", "R"):
+                self.assertEqual(row[key]["reached"], list(range(16)))
+                self.assertEqual(row[key]["candidate"], [])
+                self.assertEqual(row[key]["unknown"], [])
+            self.assertEqual(row["B"]["warning"], [12])
+            self.assertEqual(row["R"]["warning"], [])
+            warning, = row["persistent"]
+            self.assertEqual(warning["index"], 28)
+            self.assertEqual(warning["event"]["after"]["observed"], [[0], [0]])
+        check = read("duplicate")
+        conflicts = [r["path"] for r in check["rows"]
+                     if r["observations"]["left"] != r["observations"]["right"]]
+        self.assertEqual(conflicts, [[0, 0], [2, 0]])
+        self.assertEqual(check["report"]["agreement"]["conflicts"], len(conflicts))
