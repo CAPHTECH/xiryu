@@ -78,6 +78,31 @@ delivery probes reach overlapping conditions but miss the duplicate fault.
 The manually supplied triggers and finite fixtures cannot establish general
 completeness or decide a user's policy.
 
+## Measure incremental detection
+
+For an interaction hypothesis, freeze the input vocabulary, observation rules
+and budgets before seeing patches. Keep the original tests. Compare an equal
+number of extra single-condition cases with overlap cases. In a built checkout
+with CaDiCaL, run these offline examples from the repository root.
+
+```sh
+python3 -B research/blind-interactions/plan.py cache
+python3 -B research/blind-interactions/plan.py retry
+python3 -B research/blind-interactions/compare.py research/blind-interactions/results.json
+```
+
+The first two exit 0 with base, extra and pairs (four histories each) after
+checking complete product exploration. They select inputs only. The last exits
+0 when it summarizes the [recorded runs](../../../research/blind-interactions/README.md).
+It does not run external code. Check U (parent tests) separately from R
+(upstream regression). Review each cleared index for causal agreement. A null
+comparison is unavailable. The fixture has four comparable fixes, no cleared
+indices and one unavailable fix. DiskCache reports the same four pairs on
+both sides. A repeated alarm on both sides needs a separate
+investigation. Check persisted state after reopening even when the marker
+rolled back. Report API gaps, unsupported versions and inconclusive timeouts.
+These samples cannot establish a general gain or determine policy automatically.
+
 ## Recheck and decide
 
 - Change one factor at a time. If both tests and DSFL change, run old and new

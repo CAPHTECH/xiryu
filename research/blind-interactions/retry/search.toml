@@ -1,0 +1,7 @@
+[components]
+call = "call.xry"
+policy = "policy.xry"
+[guards]
+"policy.configure" = {"call.selected" = true}
+[forbid]
+unselected = {"policy.configured" = true, "call.selected" = false}

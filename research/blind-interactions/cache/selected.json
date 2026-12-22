@@ -1,0 +1,14 @@
+[
+  {
+    "fix": "17a5f42facc312dae6e98b7b53345e2ed02be21d",
+    "parent": "4d3068625a3edcd2f5a1f6f104ef621f1f7ea395",
+    "test": "tests/test_deque.py::test_peek",
+    "why": "Newest. Deque.append and Deque.peek directly call public Cache.push and Cache.peek(side=\"back\",retry=True). A first peek destroys file-backed contents while retaining the row. A second peek can loop indefinitely on parent. Use a process timeout. The same Cache API interaction can also be observed by getting the pushed key after peeking."
+  },
+  {
+    "fix": "a6caf688a72cffe9bd9d9e5a0d9016c015968c82",
+    "parent": "c68fbfaa8664d189a6055ed2ab8ab673bcbc329e",
+    "test": "tests/test_core.py::test_pop",
+    "why": "Distinct destructive read. Cache.set then Cache.pop with a 4096-character value above the 1024 threshold removes the file before fetching on parent. Historical upstream test uses nose and mock, not a modern pytest fixture. Run in an isolated working directory (wrapper removes tmp), with compatible dependencies or report direct reproduction separately. The separate expiration change is not the regression asserted."
+  }
+]

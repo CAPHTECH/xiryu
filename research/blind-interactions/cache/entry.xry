@@ -1,0 +1,8 @@
+mode bmc
+steps 4
+var seeded
+var large
+init not seeded and not large
+action seed_small: not seeded => next.seeded
+action seed_large: not seeded => next.seeded and next.large
+forbid false
