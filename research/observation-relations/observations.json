@@ -1,0 +1,126 @@
+{
+  "revision": "17d309381f06554895dada348eda3465370568fd",
+  "hints": {
+    "threshold": 32768,
+    "core.py": {
+      "Disk.store": [
+        [
+          194,
+          "(type_value is str and len(value) < min_file_size)"
+        ],
+        [
+          203,
+          "if len(value) < min_file_size:"
+        ]
+      ],
+      "Cache._transact": [
+        [
+          738,
+          "sql('ROLLBACK')"
+        ],
+        [
+          744,
+          "sql('COMMIT')"
+        ],
+        [
+          747,
+          "_disk_remove(name)"
+        ]
+      ],
+      "Cache.__contains__": [
+        [
+          1272,
+          "return bool(rows)"
+        ]
+      ],
+      "Cache.get": [
+        [
+          1173,
+          "value = self._disk.fetch(mode, filename, db_value, read)"
+        ],
+        [
+          1199,
+          "value = self._disk.fetch(mode, filename, db_value, read)"
+        ]
+      ]
+    }
+  },
+  "rows": [
+    {
+      "length": 32767,
+      "abort": false,
+      "external": false,
+      "events": [
+        "COMMIT"
+      ],
+      "member": false,
+      "marker": 1,
+      "readable": false,
+      "original": false
+    },
+    {
+      "length": 32767,
+      "abort": true,
+      "external": false,
+      "events": [
+        "ROLLBACK"
+      ],
+      "member": true,
+      "marker": null,
+      "readable": true,
+      "original": true
+    },
+    {
+      "length": 32768,
+      "abort": false,
+      "external": true,
+      "events": [
+        "removed",
+        "COMMIT"
+      ],
+      "member": false,
+      "marker": 1,
+      "readable": false,
+      "original": false
+    },
+    {
+      "length": 32768,
+      "abort": true,
+      "external": true,
+      "events": [
+        "removed",
+        "ROLLBACK"
+      ],
+      "member": true,
+      "marker": null,
+      "readable": false,
+      "original": false
+    },
+    {
+      "length": 32769,
+      "abort": false,
+      "external": true,
+      "events": [
+        "removed",
+        "COMMIT"
+      ],
+      "member": false,
+      "marker": 1,
+      "readable": false,
+      "original": false
+    },
+    {
+      "length": 32769,
+      "abort": true,
+      "external": true,
+      "events": [
+        "removed",
+        "ROLLBACK"
+      ],
+      "member": true,
+      "marker": null,
+      "readable": false,
+      "original": false
+    }
+  ]
+}
