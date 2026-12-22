@@ -56,7 +56,7 @@ class SelfConformance(unittest.TestCase):
     def test_payment(self):
         spec = FLOW / "requirements.dsl"
         for args in (["check"], ["capability", "--capability", "run_normal",
-                                "--capability", "run_one_retry"]):
+                                "--capability", "run_one_retry", "--capability", "run_changed_rejection"]):
             p = run_native([*args, "--domain", "workflow", spec])
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         with tempfile.TemporaryDirectory() as directory:
@@ -67,7 +67,7 @@ class SelfConformance(unittest.TestCase):
                             "--timeout", "40", "--json"])
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertEqual(json.loads(p.stdout)["status"], "CONFORMS")
-            for name in ("run_normal", "run_one_retry"):
+            for name in ("run_normal", "run_one_retry", "run_changed_rejection"):
                 report = json.loads((Path(directory) / (name + ".json")).read_bytes())
                 events = (Path(directory) / (name + ".log")).read_text().splitlines()
                 self.check_payment(name, report, events)
@@ -88,8 +88,11 @@ class SelfConformance(unittest.TestCase):
                          [2, 9, 8, 1] if normal else [1, 4, 3, 1])
         if not normal:
             v = report["violation"]
+            changed = name == "run_changed_rejection"
+            self.assertEqual(v["observed"]["state"], "received" if changed else "gateway_retry")
             self.assertEqual((v["reason_code"], v["step"], v["log"][-1]["action"], v["observed"]["auth_retries"]),
-                             ("ENABLED_REJECTED", 4, "retry_gateway_timeout", 1))
+                             ("REJECTED_STATE_CHANGED" if changed else "ENABLED_REJECTED",
+                              4, "retry_gateway_timeout", 0 if changed else 1))
 
 
 if __name__ == "__main__":

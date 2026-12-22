@@ -1,0 +1,7 @@
+mode induction
+steps 0
+var a
+var b
+init not a and not b
+action step: not a => next.a
+forbid a and b

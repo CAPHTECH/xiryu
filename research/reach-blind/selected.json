@@ -1,0 +1,27 @@
+[
+  {
+    "parent": "2ece02c1b664bb6546fbdf152cbd0e301956c88a",
+    "fix": "e517554b89ab99608cfe9576bc40e46d8a0424b6",
+    "test": "networkx/algorithms/shortest_paths/tests/test_generic.py::TestGenericPath::test_all_pairs_shortest_path"
+  },
+  {
+    "parent": "d85f3a49d99fc439a1d01f8cb1b1bfb1062d4874",
+    "fix": "dd6d68e27bd8cc626c17e7e8e3231a972c171460",
+    "test": "networkx/algorithms/shortest_paths/tests/test_unweighted.py::TestUnweightedPath::test_single_target_shortest_path_length"
+  },
+  {
+    "parent": "adf6cff1372a5e578d34fba6bc5c83d6da1fbf65",
+    "fix": "9da9a2706400e46798e28a23af5cf70801d07818",
+    "test": "networkx/algorithms/shortest_paths/tests/test_generic.py::TestGenericPath::test_single_source_all_shortest_paths"
+  },
+  {
+    "parent": "7c91059ec71f2dc649519bc08ee985fce230876d",
+    "fix": "e166edb53d1a9203f9aa0ae3d93f39b76faafd98",
+    "test": "networkx/algorithms/shortest_paths/tests/test_weighted.py::TestJohnsonAlgorithm::test_single_node_graph"
+  },
+  {
+    "parent": "1b3646ad9d0f9506c60b473a8f84915a01ed0f86",
+    "fix": "5668c02f72b9459c2d43395a6e0b36d47021411e",
+    "test": "networkx/algorithms/shortest_paths/tests/test_weighted.py::TestWeightedPath::test_negative_edge_cycle_empty"
+  }
+]

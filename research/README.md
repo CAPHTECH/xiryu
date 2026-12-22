@@ -2,6 +2,10 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
+- [プロジェクト専用アダプターと LSP の接続設計](project-adapter/README.md) では、API 一覧と実際の呼出し記録を既存のテスト結果に対応付け、判定列を DSFL で検査できます。
+- [独立モデルとの毎手照合と普通のテスト](model-oracle/README.md) では、pydash の後の修正202件（機能追加なども含む）を封印し、公開文書だけから書いた pytest と独立モデルを比べました。検出数にも誤警報にも差を確認できませんでした。
+- [条件一覧と未知の不具合の検出](condition-detection/README.md) では、TOML Kit の後の修正76件（機能追加なども含む）を封印し、通常群と条件一覧群の各3担当が同じ予算で見つけた件数を比べました。増加は確認できませんでした。
+- [到達情報の有無を比較する](reach-blind/README.md) では NetworkX の最短経路を使い、目標に届くことと過去の修正を検出することを分けて測りました。
 - [指定した発生条件まで実行できたか](reach/README.md) では操作列、引数、事前状態と結果を照合し、既知3件を追試します。
 - [対応表なしで観測関係を提案する](auto-relations/README.md) では xiryu 自身の判定を照合し、anytree と treelib の過去の修正で追加検出を評価しました。
 - [観測関係の候補を調べる](relations/README.md) では7種類の関係を検査し、モデルの反例と実行ログの不一致を分けて報告します。独立評価には NetworkX を使いました。

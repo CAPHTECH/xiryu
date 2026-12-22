@@ -1,0 +1,246 @@
+{
+ "array-append-after-comment": {
+  "kind": "defect",
+  "cases": [
+   "B1/c02",
+   "B3/c01",
+   "B3/c33",
+   "R1/c08",
+   "R2/c17",
+   "R3/c18"
+  ]
+ },
+ "dotted-key-into-inline-table": {
+  "kind": "defect",
+  "cases": [
+   "B1/c05",
+   "B2/c38",
+   "B3/c36",
+   "R1/c12",
+   "R2/c32",
+   "R3/c27"
+  ]
+ },
+ "table-under-dotted-key-in-table": {
+  "kind": "defect",
+  "cases": [
+   "B1/c09",
+   "B2/c03",
+   "R2/c14"
+  ]
+ },
+ "table-under-dotted-key-captures-sibling": {
+  "kind": "defect",
+  "cases": [
+   "B1/c24",
+   "B2/c02",
+   "B3/c07",
+   "R1/c15",
+   "R3/c12"
+  ]
+ },
+ "aot-append-without-final-newline": {
+  "kind": "defect",
+  "cases": [
+   "B1/c11",
+   "B2/c08",
+   "B3/c09",
+   "R1/c19",
+   "R2/c19",
+   "R3/c15"
+  ]
+ },
+ "empty-aot-header-without-newline": {
+  "kind": "defect",
+  "cases": [
+   "B1/c12",
+   "R1/c28",
+   "R2/c36"
+  ]
+ },
+ "clear-dotted-after-replace": {
+  "kind": "defect",
+  "cases": [
+   "B1/c14"
+  ]
+ },
+ "add-after-shallow-copy": {
+  "kind": "defect",
+  "cases": [
+   "B1/c21",
+   "B2/c35",
+   "B3/c21",
+   "R3/c39"
+  ]
+ },
+ "array-insert-before-leading-comma": {
+  "kind": "defect",
+  "cases": [
+   "B1/c22",
+   "B2/c28",
+   "B3/c34",
+   "R2/c35",
+   "R3/c31"
+  ]
+ },
+ "comment-inside-inline-table": {
+  "kind": "defect",
+  "cases": [
+   "B1/c23",
+   "B2/c26",
+   "B3/c37",
+   "R1/c31",
+   "R2/c09",
+   "R3/c11"
+  ]
+ },
+ "integer-power-of-float": {
+  "kind": "defect",
+  "cases": [
+   "B1/c29",
+   "B2/c20",
+   "B3/c24",
+   "R1/c34",
+   "R2/c39",
+   "R3/c36"
+  ]
+ },
+ "bare-cr-in-array": {
+  "kind": "defect",
+  "cases": [
+   "B1/c33",
+   "B3/c32",
+   "R2/c25",
+   "R3/c23"
+  ]
+ },
+ "reflected-date-addition": {
+  "kind": "defect",
+  "cases": [
+   "B2/c24",
+   "B3/c25",
+   "R3/c40"
+  ]
+ },
+ "clear-out-of-order-table": {
+  "kind": "defect",
+  "cases": [
+   "B2/c29",
+   "R1/c18"
+  ]
+ },
+ "dotted-add-to-existing-table": {
+  "kind": "defect",
+  "cases": [
+   "B2/c37",
+   "B3/c20",
+   "R1/c23",
+   "R2/c13"
+  ]
+ },
+ "table-item-into-array": {
+  "kind": "defect",
+  "cases": [
+   "B3/c35"
+  ]
+ },
+ "table-reopened-later": {
+  "kind": "defect",
+  "cases": [
+   "R1/c04",
+   "R2/c03"
+  ]
+ },
+ "same-name-nested-aot": {
+  "kind": "defect",
+  "cases": [
+   "R2/c29"
+  ]
+ },
+ "add-line-dict-then-nested-set": {
+  "kind": "defect",
+  "cases": [
+   "R3/c33"
+  ]
+ },
+ "duplicate-inline-key-error-type": {
+  "kind": "arguable",
+  "cases": [
+   "B1/c18"
+  ]
+ },
+ "emptied-implicit-table": {
+  "kind": "arguable",
+  "cases": [
+   "B1/c25",
+   "B2/c11",
+   "B3/c08",
+   "R1/c16"
+  ]
+ },
+ "out-of-order-proxy-without-add": {
+  "kind": "arguable",
+  "cases": [
+   "B1/c28",
+   "B3/c26"
+  ]
+ },
+ "aot-header-spelling": {
+  "kind": "layout",
+  "cases": [
+   "B1/c40",
+   "R1/c38",
+   "R2/c28",
+   "R3/c25"
+  ]
+ },
+ "aot-quoted-parent-spelling": {
+  "kind": "layout",
+  "cases": [
+   "B2/c34"
+  ]
+ },
+ "aot-subtable-regrouped": {
+  "kind": "layout",
+  "cases": [
+   "B2/c12",
+   "R1/c01",
+   "R2/c01",
+   "R3/c05"
+  ]
+ },
+ "split-aot-regrouped": {
+  "kind": "layout",
+  "cases": [
+   "B3/c27",
+   "R1/c03",
+   "R3/c07"
+  ]
+ },
+ "indented-sibling-header": {
+  "kind": "layout",
+  "cases": [
+   "B3/c14",
+   "R2/c06",
+   "R3/c26"
+  ]
+ },
+ "sorted-dump-adds-newline": {
+  "kind": "layout",
+  "cases": [
+   "B3/c19"
+  ]
+ },
+ "comment-with-line-break-refused": {
+  "kind": "deliberate",
+  "cases": [
+   "B3/c40"
+  ]
+ },
+ "array-slice-assignment-refused": {
+  "kind": "deliberate",
+  "cases": [
+   "R3/c32"
+  ]
+ }
+}

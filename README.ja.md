@@ -36,6 +36,8 @@ Plan の差し替え前に [`xiryu test plan compare`](skills/xiryu/references/t
 
 [SDKの6言語に対応した静的解析](docs/requirement-diagnosis.ja.md#source-review)で未定義の操作、戻り値、書き込みからDSFLの拡張候補を抽出できます。[観測候補の順位付け](docs/requirement-diagnosis.ja.md#ranking)では、異なる失敗履歴の数に業務上の重要度とコストを反映し、`--holdout` で順位を固定して別の変異を評価できます。
 
+[API 条件の照合](docs/api-audit.ja.md)では、宣言的な仕様、直列 Plan、任意の呼出し記録を比較します。ビルド済みのチェックアウトで使う実験用スクリプトで、API への到達とテストの成否を分けて確認できます。
+
 ## AI エージェントで 60 秒体験（コマンドを覚える必要なし）
 
 1. **初回だけ 1 行で導入（スキル＋ビルド済みネイティブバイナリ＋同梱 CaDiCaL。Linux / Apple Silicon Mac）:**

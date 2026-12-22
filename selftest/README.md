@@ -44,6 +44,11 @@ and projects the actual observations. The inner command always targets the payme
 service. The outer result must be CONFORMS. The [test](../tests/test_selftest.py)
 also compares the full order of operations with a hand-written sequence.
 
+A third outer input uses limit 1 and resets the service on rejection inside
+the payment callback. It expects REJECTED_STATE_CHANGED at step 4 with the
+same operation counts as the ordinary limit 1 case. The outer DSFL checks
+both reasons. See the [before and after experiment](../research/project-adapter/README.md#自己テストへの適用).
+
 The [mixed Plan study](conformance/comparison.md) checks attribution when a probe rejects an enabled action before an undriven step. Run `python3 -B tests/test_selftest.py SelfConformance.test_mixed_probe` for the two controls (exit 0).
 
 ## What each check covers
@@ -57,6 +62,10 @@ The [mixed Plan study](conformance/comparison.md) checks attribution when a prob
   text and applicable JSON with fixed cases and the [workflow](verdict/requirements.dsl).
   A rejected check exits 4, a rejected proof exits 1. An unavailable conformance driver
   exits 2 and emits a diagnostic without a JSON report.
+  [Contradictory initial constraints](verdict/empty.xry) yield VACUOUS and a
+  [failed induction step](verdict/cti.xry) yields INCONCLUSIVE. Both exit 3.
+  The [adapter experiment](../research/project-adapter/verdict_check.py) checks
+  whether a consumer distinguishes them.
 - **Evidence.** For [one bounded check](pipeline/ok.xry), wrappers forward solver and
   kernel calls, log protocol negotiation and pair each proof check with its completion.
   The two acceptances may arrive in either order. Parsing and final status are inferred

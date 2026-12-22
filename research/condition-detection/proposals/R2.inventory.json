@@ -1,0 +1,73 @@
+{"schema": "xiryu-api-inventory/draft-2", "target": "tomlkit-0.15.0",
+ "scope": {"include": ["tomlkit"], "exclude": [], "unresolved": []},
+ "apis": [
+  {"id": "tomlkit.parse", "origin": "docs/quickstart.rst; tomlkit/parser.py", "review": "included", "modes": [
+   {"id": "aot-child-after-gap", "when": {"headers": "aot-child-after-gap"}, "actions": ["parse"]},
+   {"id": "aot-interrupted", "when": {"headers": "aot-interrupted"}, "actions": ["parse"]},
+   {"id": "dotted-aot-interrupted", "when": {"headers": "dotted-aot-interrupted"}, "actions": ["parse"]},
+   {"id": "aot-child-same-name", "when": {"headers": "aot-child-same-name"}, "actions": ["parse"]},
+   {"id": "aot-respelled", "when": {"headers": "aot-respelled"}, "actions": ["parse"]},
+   {"id": "aot-unclosed", "when": {"headers": "aot-unclosed"}, "actions": ["parse"]},
+   {"id": "table-repeated", "when": {"headers": "table-repeated"}, "actions": ["parse"]},
+   {"id": "table-child-after-gap", "when": {"headers": "table-child-after-gap"}, "actions": ["parse"]},
+   {"id": "indented-deep-siblings", "when": {"headers": "indented-deep-siblings"}, "actions": ["parse"]},
+   {"id": "many-headers", "when": {"header_count": "many"}, "actions": ["parse"]},
+   {"id": "repeated-key-in-table", "when": {"repeated_key": "in-table"}, "actions": ["parse"]},
+   {"id": "unclosed-inline-in-array", "when": {"array_item": "inline-table-unclosed"}, "actions": ["parse"]},
+   {"id": "inner-tab-key", "when": {"bare_key": "inner-tab"}, "actions": ["parse"]},
+   {"id": "signed-word-number", "when": {"number": "signed-word"}, "actions": ["parse"]},
+   {"id": "non-ascii-digit", "when": {"number": "non-ascii-digit"}, "actions": ["parse"]},
+   {"id": "short-escape-non-hex", "when": {"escape": "short-non-hex"}, "actions": ["parse"]},
+   {"id": "long-escape-surrogate", "when": {"escape": "long-surrogate"}, "actions": ["parse"]},
+   {"id": "bare-cr", "when": {"newline": "bare-cr"}, "actions": ["parse"]},
+   {"id": "date-space-in-container", "when": {"date_then": "space-in-container"}, "actions": ["parse"]}]},
+  {"id": "tomlkit.set", "origin": "docs/quickstart.rst; tomlkit/container.py", "review": "included", "modes": [
+   {"id": "table-by-number-between-tables", "when": {"container": "root", "target": "table", "position": "middle", "value": "number"}, "actions": ["set"]},
+   {"id": "dotted-by-dict", "when": {"target": "dotted", "value": "dict"}, "actions": ["set"]},
+   {"id": "scalar-by-dict-before-dotted", "when": {"target": "int", "value": "dict", "next": "dotted"}, "actions": ["set"]},
+   {"id": "dict-under-dotted-in-table", "when": {"container": "dotted-in-table", "key_state": "missing", "value": "dict"}, "actions": ["set"]},
+   {"id": "dict-under-root-dotted", "when": {"container": "dotted", "key_state": "missing", "value": "dict"}, "actions": ["set"]},
+   {"id": "root-key-no-final-newline", "when": {"container": "root", "key_state": "missing", "eof": "no-newline"}, "actions": ["set"]},
+   {"id": "existing-in-out-of-order", "when": {"container": "out-of-order", "key_state": "existing"}, "actions": ["set"]},
+   {"id": "new-in-parent-after-child", "when": {"container": "parent-after-child", "key_state": "missing"}, "actions": ["set"]},
+   {"id": "new-inside-inline-dotted", "when": {"container": "inside-inline", "key_state": "missing"}, "actions": ["set"]},
+   {"id": "table-object-in-inline", "when": {"container": "inline", "value": "table"}, "actions": ["set"]},
+   {"id": "multiline-leading-newline", "when": {"value": "multiline-leading-newline"}, "actions": ["set"]},
+   {"id": "multiline-bare-cr", "when": {"value": "multiline-bare-cr"}, "actions": ["set"]},
+   {"id": "aot-slice", "when": {"container": "aot", "key_shape": "slice"}, "actions": ["set"]},
+   {"id": "array-slice", "when": {"container": "array", "key_shape": "slice"}, "actions": ["set"]},
+   {"id": "aot-element-no-final-newline", "when": {"container": "aot-element", "eof": "no-newline"}, "actions": ["set"]}]},
+  {"id": "tomlkit.delete", "origin": "docs/quickstart.rst; tomlkit/items.py", "review": "included", "modes": [
+   {"id": "inline-middle", "when": {"container": "inline", "position": "middle"}, "actions": ["delete"]},
+   {"id": "inline-dotted-only", "when": {"container": "inside-inline", "position": "only"}, "actions": ["delete"]},
+   {"id": "implicit-last-child", "when": {"container": "implicit", "position": "only"}, "actions": ["delete"]},
+   {"id": "aot-last-element", "when": {"container": "aot", "position": "only"}, "actions": ["delete"]},
+   {"id": "array-negative-slice", "when": {"container": "array", "key_shape": "slice-negative"}, "actions": ["delete"]}]},
+  {"id": "tomlkit.add", "origin": "docs/quickstart.rst; tomlkit/api.py key()", "review": "included", "modes": [
+   {"id": "dotted-into-existing-table", "when": {"key_shape": "dotted", "target": "table"}, "actions": ["add"]},
+   {"id": "dotted-into-inline", "when": {"key_shape": "dotted", "container": "inline"}, "actions": ["add"]},
+   {"id": "dotted-in-indented-table", "when": {"key_shape": "dotted", "container": "table-indented"}, "actions": ["add"]},
+   {"id": "one-part-key-list", "when": {"key_shape": "dotted-single"}, "actions": ["add"]}]},
+  {"id": "tomlkit.append", "origin": "tomlkit/items.py Array and AoT", "review": "included", "modes": [
+   {"id": "aot-no-final-newline", "when": {"container": "aot", "eof": "no-newline"}, "actions": ["append"]},
+   {"id": "array-after-comment-line", "when": {"array_style": "comment-line-after-uncommaed-last"}, "actions": ["append"]},
+   {"id": "table-object-in-array", "when": {"container": "array", "value": "table"}, "actions": ["append"]}]},
+  {"id": "tomlkit.insert", "origin": "tomlkit/items.py Array.insert", "review": "included", "modes": [
+   {"id": "comment-before-comma", "when": {"array_style": "comment-before-comma"}, "actions": ["insert"]}]},
+  {"id": "tomlkit.add_line", "origin": "tomlkit/items.py Array.add_line", "review": "included", "modes": [
+   {"id": "comment-on-single-line-array", "when": {"array_style": "single-line", "line_comment": "yes"}, "actions": ["add_line"]}]},
+  {"id": "tomlkit.comment", "origin": "docs/quickstart.rst; tomlkit/items.py Item.comment", "review": "included", "modes": [
+   {"id": "value-inside-inline", "when": {"holder": "inline", "arg": "one-line"}, "actions": ["comment"]},
+   {"id": "multi-line-text", "when": {"arg": "multi-line"}, "actions": ["comment"]},
+   {"id": "boolean", "when": {"container": "bool"}, "actions": ["comment"]}]},
+  {"id": "tomlkit.copy", "origin": "tomlkit/container.py; tomlkit/items.py _getstate", "review": "included", "modes": [
+   {"id": "deepcopy-multi-key-inline", "when": {"how": "deepcopy", "inline_tables": "multi-key"}, "actions": ["copy"]}]},
+  {"id": "tomlkit.sorted_dump", "origin": "tomlkit/api.py dumps", "review": "included", "modes": [
+   {"id": "tight-header", "when": {"header_gap": "tight"}, "actions": ["sorted_dump"]}]},
+  {"id": "tomlkit.arith", "origin": "tomlkit/items.py numeric, date and string operators", "review": "included", "modes": [
+   {"id": "int-power-float", "when": {"target": "int", "operator": "**", "operand": "float"}, "actions": ["arith"]},
+   {"id": "round-float", "when": {"target": "float", "operator": "round"}, "actions": ["arith"]},
+   {"id": "date-plus-int", "when": {"target": "date", "operator": "+", "operand": "int"}, "actions": ["arith"]},
+   {"id": "string-plus-backslash", "when": {"target": "string", "operator": "+", "operand": "string-with-backslash"}, "actions": ["arith"]},
+   {"id": "document-or-dict-tight-header", "when": {"target": "root", "operator": "|", "header_gap": "tight"}, "actions": ["arith"]}]}
+ ]}

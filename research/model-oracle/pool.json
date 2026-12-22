@@ -1,0 +1,21 @@
+{
+ "rule": "Newest non-prerelease tag dated on or before 2026-03-31 is the base. Among projects not used by earlier xiryu studies, take the one with the most latent fixes: commits up to the fetched default branch whose changed tests fail on both the parent and the base and pass after the commit. Skip a project whose own tests do not run offline on Python 3.13.",
+ "projects": {
+  "icalendar": {"url": "https://github.com/collective/icalendar.git", "package": "src/icalendar"},
+  "deepdiff": {"url": "https://github.com/seperman/deepdiff.git", "package": "deepdiff"},
+  "python-box": {"url": "https://github.com/cdgriffith/Box.git", "package": "box"},
+  "pyrsistent": {"url": "https://github.com/tobgu/pyrsistent.git", "package": "pyrsistent"},
+  "portion": {"url": "https://github.com/AlexandreDecan/portion.git", "package": "portion"},
+  "werkzeug": {"url": "https://github.com/pallets/werkzeug.git", "package": "src/werkzeug"},
+  "packaging": {"url": "https://github.com/pypa/packaging.git", "package": "src/packaging"},
+  "sqlparse": {"url": "https://github.com/andialbrecht/sqlparse.git", "package": "sqlparse"},
+  "arrow": {"url": "https://github.com/arrow-py/arrow.git", "package": "arrow"},
+  "cattrs": {"url": "https://github.com/python-attrs/cattrs.git", "package": "src/cattrs"},
+  "natsort": {"url": "https://github.com/SethMMorton/natsort.git", "package": "natsort"},
+  "yarl": {"url": "https://github.com/aio-libs/yarl.git", "package": "yarl"},
+  "jsonschema": {"url": "https://github.com/python-jsonschema/jsonschema.git", "package": "jsonschema"},
+  "marshmallow": {"url": "https://github.com/marshmallow-code/marshmallow.git", "package": "src/marshmallow"},
+  "glom": {"url": "https://github.com/mahmoud/glom.git", "package": "glom"},
+  "pydash": {"url": "https://github.com/dgilland/pydash.git", "package": "src/pydash"}
+ }
+}

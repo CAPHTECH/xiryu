@@ -1,0 +1,835 @@
+{
+  "base": "8694e4d3323df68eb325bf3d5ab7caa66f8c206a",
+  "head": "d2aa305673a01eafd0edda54ef07ebcb8902f4d4",
+  "counts": {
+    "candidate": 76,
+    "not_reproduced": 9,
+    "no_regression_test": 12,
+    "not_latent_in_base": 2
+  },
+  "candidates": [
+    {
+      "fix": "1d499870617c8e55b9322f99a2d64a7670f3b929",
+      "parent": "8694e4d3323df68eb325bf3d5ab7caa66f8c206a",
+      "tests": [
+        "tests/test_items.py::test_appending_to_parsed_inline_table_preserves_separator"
+      ]
+    },
+    {
+      "fix": "568739658e92b2836c4ead6dc029482f76bbfee8",
+      "parent": "207a2e869b05b4849240937a2c8b333b6422887b",
+      "tests": [
+        "tests/test_items.py::test_deleting_inline_table_middle_element_does_not_leave_double_separator"
+      ]
+    },
+    {
+      "fix": "b1399c30804f599ddecceb904dc57bd71bd10b3b",
+      "parent": "231370c1a98739d57a9ca36d710a26f19ac83570",
+      "tests": [
+        "tests/test_parser.py::test_parser_rejects_surrogate_unicode_escapes[a"
+      ]
+    },
+    {
+      "fix": "f8ce14b39c3bfe57f20f75fbc29cb9e5586811e7",
+      "parent": "ce58a1dbf8692c631bd64826e60f09c45fa7fb25",
+      "tests": [
+        "tests/test_items.py::test_appending_to_comma_first_array_does_not_double_separator",
+        "tests/test_items.py::test_inserting_into_comma_first_array_does_not_double_separator"
+      ]
+    },
+    {
+      "fix": "a1c5bd25b5686e4481b461f8eb336d3108376fb3",
+      "parent": "f8ce14b39c3bfe57f20f75fbc29cb9e5586811e7",
+      "tests": [
+        "tests/test_parser.py::test_parser_rejects_tab_in_bare_key[[a\\tb]]",
+        "tests/test_parser.py::test_parser_rejects_tab_in_bare_key[a\\tb",
+        "tests/test_parser.py::test_parser_rejects_tab_in_bare_key[x.y\\tz"
+      ]
+    },
+    {
+      "fix": "8571bcd13f0e68e454df9be8d33975b2f5acd44e",
+      "parent": "a1c5bd25b5686e4481b461f8eb336d3108376fb3",
+      "tests": [
+        "tests/test_parser.py::test_parser_rejects_non_hex_unicode_escapes[a"
+      ]
+    },
+    {
+      "fix": "a076a6afbe035694bd6b1cfdbd8ad7284e93b862",
+      "parent": "eaa897d6d0300f7ffc78188c8957b98aaa5c8c65",
+      "tests": [
+        "tests/test_items.py::test_adding_to_dotted_key_inside_inline_table",
+        "tests/test_items.py::test_adding_to_nested_dotted_key_inside_inline_table"
+      ]
+    },
+    {
+      "fix": "f9b4b227f88ade30c1a95721f40eb19e237fa224",
+      "parent": "fdfbc8a18c5fd5cfdcaaf11bfd59c4151da1f2ca",
+      "tests": [
+        "tests/test_toml_document.py::test_replace_middle_table_with_value"
+      ]
+    },
+    {
+      "fix": "afa41a570bfa26d585f851f2a081e3da80e629c9",
+      "parent": "f9b4b227f88ade30c1a95721f40eb19e237fa224",
+      "tests": [
+        "tests/test_api.py::test_dumps_wrapper_delegating_as_string_preserves_layout"
+      ]
+    },
+    {
+      "fix": "ea9263f9e1dfd5715fabc2951699f0ee144eced9",
+      "parent": "afa41a570bfa26d585f851f2a081e3da80e629c9",
+      "tests": [
+        "tests/test_api.py::test_parse_accepts_nesting_at_the_depth_limit",
+        "tests/test_api.py::test_parse_rejects_deeply_nested_documents[payload0]",
+        "tests/test_api.py::test_parse_rejects_deeply_nested_documents[payload1]",
+        "tests/test_api.py::test_parse_rejects_deeply_nested_documents[payload2]",
+        "tests/test_api.py::test_parse_rejects_deeply_nested_documents[payload3]",
+        "tests/test_api.py::test_parse_rejects_deeply_nested_documents[payload4]",
+        "tests/test_api.py::test_parse_rejects_deeply_nested_documents[payload5]"
+      ]
+    },
+    {
+      "fix": "5b2b1ffbc1a62df387d7114b733a606933bea17a",
+      "parent": "d94175295a128b671858661e318e7040341acb10",
+      "tests": [
+        "tests/test_api.py::test_comment_multiline_is_valid_toml"
+      ]
+    },
+    {
+      "fix": "281ca004386b83bc12d88d79c15b99c714477dc6",
+      "parent": "82bb211e031dc50ebf4e25465ee6144b23acd9bf",
+      "tests": [
+        "tests/test_items.py::test_append_key_after_inline_table_trailing_comment"
+      ]
+    },
+    {
+      "fix": "7c978a512b9b99ac02a5abd689c10418448148b6",
+      "parent": "281ca004386b83bc12d88d79c15b99c714477dc6",
+      "tests": [
+        "tests/test_parser.py::test_parser_rejects_table_redefined_after_parent[[a.b.c]\\n[a]\\n[a.b.c]]",
+        "tests/test_parser.py::test_parser_rejects_table_redefined_after_parent[[a.b]\\n[a.c]\\n[a]\\n[a.b]]",
+        "tests/test_parser.py::test_parser_rejects_table_redefined_after_parent[[a.b]\\n[a]\\n[a.b]]",
+        "tests/test_parser.py::test_parser_rejects_table_redefined_after_parent[[a.b]\\nx"
+      ]
+    },
+    {
+      "fix": "ae1b6790d99b21bc0a339a5825e7d5e40e7e6f6a",
+      "parent": "989c1a79787d63806de37934a6c2b041e1f550d8",
+      "tests": [
+        "tests/test_api.py::test_parse_many_dotted_keys_with_shared_prefix"
+      ]
+    },
+    {
+      "fix": "483f240ea7d45bd9c82fbd16d8e63270a69770c3",
+      "parent": "ae1b6790d99b21bc0a339a5825e7d5e40e7e6f6a",
+      "tests": [
+        "tests/test_api.py::test_key_with_single_element_list_is_a_single_key"
+      ]
+    },
+    {
+      "fix": "25ae63abce3181fd376aed7acdc52418d126df04",
+      "parent": "9ac3f98214dbfbca0157b6c370c7986f497c34e4",
+      "tests": [
+        "tests/test_toml_document.py::test_out_of_order_table_merges_aot_fragments",
+        "tests/test_toml_document.py::test_out_of_order_table_merges_three_aot_fragments"
+      ]
+    },
+    {
+      "fix": "9c126774d3f3481a4da3a433ad44cbe1f8bf1390",
+      "parent": "c468c978b1c77528986c4e5eb9b27c92858ddeec",
+      "tests": [
+        "tests/test_parser.py::test_parser_rejects_aot_header_missing_second_bracket[[[a.b]x]",
+        "tests/test_parser.py::test_parser_rejects_aot_header_missing_second_bracket[[[a]]",
+        "tests/test_parser.py::test_parser_rejects_aot_header_missing_second_bracket[[[a]b]",
+        "tests/test_parser.py::test_parser_rejects_aot_header_missing_second_bracket[[[a]x\\ny"
+      ]
+    },
+    {
+      "fix": "de68fd06eef61aab0d50d69fb589a43f00a046bf",
+      "parent": "c46482be9b036c935a193f553c258e4e6e8e3abe",
+      "tests": [
+        "tests/test_toml_document.py::test_subtable_of_aot_element_after_other_table"
+      ]
+    },
+    {
+      "fix": "ee4eedbacc8eb72872af050996c7396ecce190b9",
+      "parent": "86f45625bf67b5ae875fec8ced6d9032aef886e1",
+      "tests": [
+        "tests/test_toml_document.py::test_replace_dotted_key_with_empty_table_keeps_following_sibling",
+        "tests/test_toml_document.py::test_replace_dotted_key_with_table",
+        "tests/test_toml_document.py::test_replace_dotted_key_with_table_keeps_following_sibling",
+        "tests/test_toml_document.py::test_replace_value_with_table_keeps_following_dotted_sibling"
+      ]
+    },
+    {
+      "fix": "11e22aefccd8069a90ae75d20613b9b1068754a1",
+      "parent": "ee4eedbacc8eb72872af050996c7396ecce190b9",
+      "tests": [
+        "tests/test_items.py::test_append_table_to_inline_table_raises"
+      ]
+    },
+    {
+      "fix": "d548e18b71b28d0e9628127bf0b9dfc5a254dca0",
+      "parent": "11e22aefccd8069a90ae75d20613b9b1068754a1",
+      "tests": [
+        "tests/test_parser.py::test_array_with_malformed_element_raises"
+      ]
+    },
+    {
+      "fix": "d3c76f0bbe90af4b12a3b83bd8e59bc9061dfe85",
+      "parent": "f40ae46323992b1cda523424bdfb30de899eb4f6",
+      "tests": [
+        "tests/test_toml_document.py::test_reject_out_of_order_dotted_key_redefinition_at_parse",
+        "tests/test_toml_document.py::test_unwrap_preserves_raise_on_invalid_out_of_order_fragment"
+      ]
+    },
+    {
+      "fix": "43668ddebc3f082bf385d328aceed18d26976897",
+      "parent": "d3c76f0bbe90af4b12a3b83bd8e59bc9061dfe85",
+      "tests": [
+        "tests/test_toml_document.py::test_add_key_after_dotted_inline_table_without_ending_newline"
+      ]
+    },
+    {
+      "fix": "b2821370ca8a7ead712287d7ec856b36165aaef7",
+      "parent": "53b8850163ac297466c5e9ae10fe81733e15012d",
+      "tests": [
+        "tests/test_toml_document.py::test_replace_super_table_preserves_whitespace"
+      ]
+    },
+    {
+      "fix": "49069361a41d2050086b7ec0f69a38a548802867",
+      "parent": "b2821370ca8a7ead712287d7ec856b36165aaef7",
+      "tests": [
+        "tests/test_toml_document.py::test_replace_table_with_itself_preserves_display_name"
+      ]
+    },
+    {
+      "fix": "cc05afa962244b3d1c781a7fc54f66b7f29ef8b7",
+      "parent": "76bb47aec93e8928b894f59d062be3adf6bdb36e",
+      "tests": [
+        "tests/test_toml_document.py::test_repr_out_of_order_table_proxy"
+      ]
+    },
+    {
+      "fix": "b48c094775fba4cb3c16dea4c302ae5e371ac4e9",
+      "parent": "cc05afa962244b3d1c781a7fc54f66b7f29ef8b7",
+      "tests": [
+        "tests/test_parser.py::test_parser_rejects_overlong_decimal_integer"
+      ]
+    },
+    {
+      "fix": "e23a25438c6cc9b8cc28b6dcf76dc52f9c7a33e3",
+      "parent": "34e51e2d6d09af86970f266a4217cea839fdc347",
+      "tests": [
+        "tests/test_toml_document.py::test_set_value_on_out_of_order_table_with_empty_concrete_part"
+      ]
+    },
+    {
+      "fix": "67d3e86502706df2a9ed67114ab67e25bcdcbbb7",
+      "parent": "e23a25438c6cc9b8cc28b6dcf76dc52f9c7a33e3",
+      "tests": [
+        "tests/test_toml_document.py::test_replace_dotted_key_with_aot_keeps_following_sibling"
+      ]
+    },
+    {
+      "fix": "8cd44f58b499da3c80a29bc877a512665a15e0bb",
+      "parent": "67d3e86502706df2a9ed67114ab67e25bcdcbbb7",
+      "tests": [
+        "tests/test_api.py::test_create_multiline_string_with_leading_newline_round_trips[kwargs0-\\n]",
+        "tests/test_api.py::test_create_multiline_string_with_leading_newline_round_trips[kwargs1-\\nMy\\nString\\n]",
+        "tests/test_api.py::test_create_multiline_string_with_leading_newline_round_trips[kwargs2-\\r\\nMy\\nString]",
+        "tests/test_api.py::test_create_multiline_string_with_leading_newline_round_trips[kwargs3-\\nMy\\nString]",
+        "tests/test_api.py::test_create_multiline_string_with_leading_newline_round_trips[kwargs4-\\r\\nMy\\nString]",
+        "tests/test_api.py::test_create_string[kwargs13-\\nMy\\nString\\n-\"\"\"\\n\\nMy\\nString\\n\"\"\"]"
+      ]
+    },
+    {
+      "fix": "21a4942ed31e773061c9fc047d55b1bb3c637ee3",
+      "parent": "8cd44f58b499da3c80a29bc877a512665a15e0bb",
+      "tests": [
+        "tests/test_items.py::test_array_add_line_multiline_comment_is_rejected",
+        "tests/test_items.py::test_comment_method_multiline_comment_is_rejected"
+      ]
+    },
+    {
+      "fix": "495a42ecc9119eaaeb895def0fd025a71cd1cf60",
+      "parent": "21a4942ed31e773061c9fc047d55b1bb3c637ee3",
+      "tests": [
+        "tests/test_toml_document.py::test_scalar_is_not_captured_by_table_rendered_from_dotted_key"
+      ]
+    },
+    {
+      "fix": "94e62fbef9d16093dec86728888474197f4a5cc7",
+      "parent": "495a42ecc9119eaaeb895def0fd025a71cd1cf60",
+      "tests": [
+        "tests/test_items.py::test_float_is_not_a_sequence"
+      ]
+    },
+    {
+      "fix": "7ab7469addd60e03ca3bfbb1287642e8d771e1c0",
+      "parent": "d8ed1e3cdb024dfc2c6f12b45a0dfd4d4d91f727",
+      "tests": [
+        "tests/test_parser.py::test_parser_accepts_uppercase_exponent_after_leading_zero"
+      ]
+    },
+    {
+      "fix": "4b38becd75405e0f38ef3e47e9839eb407591c8a",
+      "parent": "7ab7469addd60e03ca3bfbb1287642e8d771e1c0",
+      "tests": [
+        "tests/test_items.py::test_array_slice_assignment_does_not_mutate[index0-replacement0]",
+        "tests/test_items.py::test_array_slice_assignment_does_not_mutate[index1-replacement1]",
+        "tests/test_items.py::test_array_slice_assignment_does_not_mutate[index2-replacement2]",
+        "tests/test_items.py::test_array_slice_assignment_does_not_mutate[index3-replacement3]",
+        "tests/test_items.py::test_array_slice_assignment_does_not_mutate[index4-replacement4]",
+        "tests/test_items.py::test_array_slice_assignment_does_not_mutate[index5-replacement5]"
+      ]
+    },
+    {
+      "fix": "49d6efa980fedb321f16371a4b05abd2a449f775",
+      "parent": "8c959b51c7da2734662af759a7c9f95e9a78060a",
+      "tests": [
+        "tests/test_items.py::test_datetimes_behave_like_datetimes_fold",
+        "tests/test_items.py::test_times_behave_like_times_fold"
+      ]
+    },
+    {
+      "fix": "61941deb3c7155e88d5f038148b33a599c04a530",
+      "parent": "79039653cbe5ff2a2e23042717455a2ac4875539",
+      "tests": [
+        "tests/test_items.py::test_string_add_escapes_appended_content"
+      ]
+    },
+    {
+      "fix": "ce8f8ee982411c4afef5cfb90df7313cc5f7d779",
+      "parent": "763bd661bfed068209c03510ae94493eb2db12b5",
+      "tests": [
+        "tests/test_items.py::test_time_with_tzinfo_renders_as_local_time"
+      ]
+    },
+    {
+      "fix": "40dd59cfdc5b724a8d1256f39f89534265ec1f99",
+      "parent": "4bec845b604f899a18da29cd3ea692e1b320354a",
+      "tests": [
+        "tests/test_items.py::test_datetime_subtraction_preserves_input_fold[1]"
+      ]
+    },
+    {
+      "fix": "f466807e253b7479a3dbd9621f8b0782384ade9e",
+      "parent": "0518af253901e57872c03835db6fe9bacab40ee7",
+      "tests": [
+        "tests/test_api.py::test_integer_emission_matches_parse[+1_000]",
+        "tests/test_api.py::test_integer_emission_matches_parse[0o7_7]",
+        "tests/test_api.py::test_integer_emission_matches_parse[0xdead_beef]",
+        "tests/test_api.py::test_integer_emission_matches_parse[1_000]",
+        "tests/test_api.py::test_integer_preserves_grouping_underscores[+1_000]",
+        "tests/test_api.py::test_integer_preserves_grouping_underscores[-1_000]",
+        "tests/test_api.py::test_integer_preserves_grouping_underscores[0b1_0]",
+        "tests/test_api.py::test_integer_preserves_grouping_underscores[0o7_7]",
+        "tests/test_api.py::test_integer_preserves_grouping_underscores[0xDEAD_BEEF]",
+        "tests/test_api.py::test_integer_preserves_grouping_underscores[0xdead_beef]",
+        "tests/test_api.py::test_integer_preserves_grouping_underscores[1_000]",
+        "tests/test_api.py::test_integer_preserves_grouping_underscores[5_349_221]",
+        "tests/test_api.py::test_integer_rejects_invalid_strings[",
+        "tests/test_api.py::test_integer_rejects_invalid_strings[01_2]",
+        "tests/test_api.py::test_integer_rejects_invalid_strings[1"
+      ]
+    },
+    {
+      "fix": "1e7053158092a588d1fa744d7d5620a45895bb13",
+      "parent": "72eef9159b497d0867cc9c0495c96d6b7317bce0",
+      "tests": [
+        "tests/test_items.py::test_appending_to_compact_inline_table_uses_spaced_separator"
+      ]
+    },
+    {
+      "fix": "90365ea1d67cee7aa3bc62e03ba817a6ddb6f67d",
+      "parent": "bdaa257a61d49b7c712e0462a4babef346ea4b55",
+      "tests": [
+        "tests/test_api.py::test_key_value_raises_on_a_second_pair",
+        "tests/test_api.py::test_key_value_raises_on_invalid_example",
+        "tests/test_api.py::test_key_value_raises_on_trailing_chars[foo"
+      ]
+    },
+    {
+      "fix": "01b0f45cd43ca6d250e733b2db3a2ac84426c055",
+      "parent": "90365ea1d67cee7aa3bc62e03ba817a6ddb6f67d",
+      "tests": [
+        "tests/test_write.py::test_write_escape_char_as_unicode_escape"
+      ]
+    },
+    {
+      "fix": "76d4714da0402bb76c73b9dc2f04a0eb48852aee",
+      "parent": "01b0f45cd43ca6d250e733b2db3a2ac84426c055",
+      "tests": [
+        "tests/test_items.py::test_no_extra_plus_sign_on_negative_zero"
+      ]
+    },
+    {
+      "fix": "88aa4b1c1128587b8c8ee92d0db11db7bfbdc0ed",
+      "parent": "76d4714da0402bb76c73b9dc2f04a0eb48852aee",
+      "tests": [
+        "tests/test_items.py::test_array_add_line_single_line_comment_round_trips"
+      ]
+    },
+    {
+      "fix": "8c30fc17d91aee7469c0287e509300e78aa15227",
+      "parent": "88aa4b1c1128587b8c8ee92d0db11db7bfbdc0ed",
+      "tests": [
+        "tests/test_items.py::test_array_slice_deletion_keeps_render_in_sync"
+      ]
+    },
+    {
+      "fix": "c07c0c15c49a893bb8a4c9f63401822d31e08942",
+      "parent": "8c30fc17d91aee7469c0287e509300e78aa15227",
+      "tests": [
+        "tests/test_parser.py::test_parser_reports_the_right_position_for_mixed_line_endings",
+        "tests/test_parser.py::test_parser_reports_the_same_position_regardless_of_line_ending[\\r\\n]"
+      ]
+    },
+    {
+      "fix": "89cdcc7845da111e5d6b7eb0c1823684a274711a",
+      "parent": "c07c0c15c49a893bb8a4c9f63401822d31e08942",
+      "tests": [
+        "tests/test_items.py::test_unwrap_keeps_fold"
+      ]
+    },
+    {
+      "fix": "446d6fab132ef38a2ec052a5b2124e04b427dea6",
+      "parent": "89cdcc7845da111e5d6b7eb0c1823684a274711a",
+      "tests": [
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[INF-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[INF--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[INf-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[INf--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[InF-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[InF--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[Inf-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[Inf--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[NAN-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[NAN--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[NAn-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[NAn--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[NaN-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[NaN--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[Nan-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[Nan--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[iNF-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[iNF--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[iNf-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[iNf--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[inF-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[inF--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[nAN-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[nAN--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[nAn-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[nAn--]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[naN-+]",
+        "tests/test_parser.py::test_parser_rejects_non_lowercase_special_floats[naN--]"
+      ]
+    },
+    {
+      "fix": "a963fe16d67afaa5293a2c21cfaf9bba666d5647",
+      "parent": "446d6fab132ef38a2ec052a5b2124e04b427dea6",
+      "tests": [
+        "tests/test_api.py::test_item_inline_table_preserves_key_order"
+      ]
+    },
+    {
+      "fix": "096148f8947adbfbae7b36bce356a3da7fc1dbf1",
+      "parent": "5fe4329fee7943d2376104e5977f3e3baa6d6abd",
+      "tests": [
+        "tests/test_api.py::test_create_string[kwargs18-My\\rString-\"\"\"My\\\\rString\"\"\"]",
+        "tests/test_api.py::test_create_string_with_invalid_characters[kwargs8-My\\rString]",
+        "tests/test_api.py::test_create_string_with_invalid_characters[kwargs9-My\\r\\nMy\\rString]"
+      ]
+    },
+    {
+      "fix": "229ee8660872df482a56c93c83b14ac98fedf864",
+      "parent": "096148f8947adbfbae7b36bce356a3da7fc1dbf1",
+      "tests": [
+        "tests/test_toml_document.py::test_valid_out_of_order_super_table_extended_by_dotted_key"
+      ]
+    },
+    {
+      "fix": "6b5f079099d4bd77b442f4fae96a10790ba3d55c",
+      "parent": "229ee8660872df482a56c93c83b14ac98fedf864",
+      "tests": [
+        "tests/test_toml_document.py::test_emptied_array_of_tables_is_hoisted_above_table_headers",
+        "tests/test_toml_document.py::test_emptied_array_of_tables_is_relative_to_the_nearest_header",
+        "tests/test_toml_document.py::test_emptied_array_of_tables_keeps_preceding_scalars",
+        "tests/test_toml_document.py::test_emptied_array_of_tables_renders_as_empty_array",
+        "tests/test_toml_document.py::test_emptied_array_of_tables_under_implicit_parent_keeps_its_path",
+        "tests/test_toml_document.py::test_emptied_nested_array_of_tables_round_trips[[[e]]\\nn",
+        "tests/test_toml_document.py::test_emptied_nested_array_of_tables_round_trips[[[t.a]]\\nx",
+        "tests/test_toml_document.py::test_emptied_nested_array_of_tables_round_trips[[[t.u.a]]\\nx",
+        "tests/test_toml_document.py::test_emptied_nested_array_of_tables_round_trips[[t]\\n\\n[[t.a]]\\nx",
+        "tests/test_toml_document.py::test_emptied_nested_array_of_tables_round_trips[[t]\\n\\n[[t.u.a]]\\nx",
+        "tests/test_toml_document.py::test_emptied_nested_array_of_tables_round_trips[[t]\\n\\n[t.b]\\ny",
+        "tests/test_toml_document.py::test_emptied_nested_array_of_tables_round_trips[[t]\\n\\n[t.u]\\n\\n[[t.u.a]]\\nx",
+        "tests/test_toml_document.py::test_emptied_nested_array_of_tables_round_trips[[t]\\nq",
+        "tests/test_toml_document.py::test_emptied_nested_array_of_tables_round_trips[[x]\\nq"
+      ]
+    },
+    {
+      "fix": "18e7f98252f18db5c973435453cd25e1c7bd4c61",
+      "parent": "19edc23b0244e1546abbf3b7890c3d8a0deeaf81",
+      "tests": [
+        "tests/test_items.py::test_booleans_compare_equal_to_each_other"
+      ]
+    },
+    {
+      "fix": "e781ee0418c3713a47807b041887d76f8afcf755",
+      "parent": "eec255e2bdf7719f40a8a01f25085e63b4658893",
+      "tests": [
+        "tests/test_items.py::test_arithmetic_result_does_not_share_trivia[my_date",
+        "tests/test_items.py::test_arithmetic_result_does_not_share_trivia[my_dt",
+        "tests/test_items.py::test_arithmetic_result_does_not_share_trivia[my_float",
+        "tests/test_items.py::test_arithmetic_result_does_not_share_trivia[my_int",
+        "tests/test_items.py::test_arithmetic_result_does_not_share_trivia[my_str",
+        "tests/test_items.py::test_arithmetic_result_does_not_share_trivia[my_time"
+      ]
+    },
+    {
+      "fix": "004fce630d2537542a03fa8d4d6d62dae418b422",
+      "parent": "0092bddb22afc13242fe6963a4529d73ef6eda5c",
+      "tests": [
+        "tests/test_api.py::test_date_rejects_datetime_strings[1979-05-13T12:34:56+02:00]",
+        "tests/test_api.py::test_date_rejects_datetime_strings[1979-05-13T12:34:56Z]",
+        "tests/test_api.py::test_date_rejects_datetime_strings[1979-05-13T12:34:56]"
+      ]
+    },
+    {
+      "fix": "d7def7dbcc59b3b2d11cc73114c31d1f616523a8",
+      "parent": "9e835438140b2f188205e77ece86d59a94ba9532",
+      "tests": [
+        "tests/test_array_appends.py::test_tail_append_avoids_reindexing"
+      ]
+    },
+    {
+      "fix": "e67098d549788d7383064102ec38d82aaddfb09a",
+      "parent": "56bf1586ea64019a6f59089c169fd94e69eee4f1",
+      "tests": [
+        "tests/test_toml_document.py::test_replace_literal_string_preserves_table_style[[table.a]\\nx",
+        "tests/test_toml_document.py::test_replace_literal_string_preserves_table_style[[table]\\nbefore",
+        "tests/test_toml_document.py::test_replace_literal_string_preserves_table_style[before",
+        "tests/test_toml_document.py::test_replace_literal_string_preserves_table_style[table",
+        "tests/test_toml_document.py::test_replace_literal_string_preserves_value[]",
+        "tests/test_toml_document.py::test_replace_literal_string_preserves_value[a\"b]",
+        "tests/test_toml_document.py::test_replace_literal_string_preserves_value[a\\\\b]",
+        "tests/test_toml_document.py::test_replace_literal_string_preserves_value[a\\tb]",
+        "tests/test_toml_document.py::test_replace_literal_string_preserves_value[unicode"
+      ]
+    },
+    {
+      "fix": "85d391e1ba90fcf1fd15f6f14fecc774c1e500eb",
+      "parent": "e67098d549788d7383064102ec38d82aaddfb09a",
+      "tests": [
+        "tests/test_items.py::test_emptying_dotted_key_inside_inline_table[a",
+        "tests/test_items.py::test_emptying_nested_dotted_key_inside_inline_table"
+      ]
+    },
+    {
+      "fix": "398c53e84c08859d9a1f75bb1668e32b251ec8b1",
+      "parent": "85d391e1ba90fcf1fd15f6f14fecc774c1e500eb",
+      "tests": [
+        "tests/test_toml_document.py::test_out_of_order_table_after_indented_header["
+      ]
+    },
+    {
+      "fix": "bb7cdd58acee26a95b647294e1b51e862014eb91",
+      "parent": "398c53e84c08859d9a1f75bb1668e32b251ec8b1",
+      "tests": [
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_remove_new_key[delete-4]",
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_remove_new_key[delete-text]",
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_remove_new_key[delete-value2]",
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_remove_new_key[delete-value3]",
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_remove_new_key[pop-4]",
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_remove_new_key[pop-text]",
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_remove_new_key[pop-value2]",
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_remove_new_key[pop-value3]",
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_replace_new_key[4-replacement3]",
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_replace_new_key[4-replacement5]",
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_replace_new_key[initial2-5]",
+        "tests/test_toml_document.py::test_out_of_order_proxy_can_replace_new_key[initial4-5]"
+      ]
+    },
+    {
+      "fix": "dee4dccd45309ff68f7675edbcfb909c259a5318",
+      "parent": "bb7cdd58acee26a95b647294e1b51e862014eb91",
+      "tests": [
+        "tests/test_items.py::test_float_round_nonfinite_raises[-inf-OverflowError]",
+        "tests/test_items.py::test_float_round_nonfinite_raises[inf-OverflowError]",
+        "tests/test_items.py::test_float_round_nonfinite_raises[nan-ValueError]",
+        "tests/test_items.py::test_float_round_to_integer_preserves_trivia",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[direct--2.5]",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[direct--3.5]",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[direct-2.5]",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[direct-3.5]",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[none--2.5]",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[none--3.5]",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[none-2.5]",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[none-3.5]",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[omitted--2.5]",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[omitted--3.5]",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[omitted-2.5]",
+        "tests/test_items.py::test_float_round_without_digits_returns_integer[omitted-3.5]"
+      ]
+    },
+    {
+      "fix": "2510cccbb44d56e05eb3f6ba1921091b0720b4ac",
+      "parent": "dee4dccd45309ff68f7675edbcfb909c259a5318",
+      "tests": [
+        "tests/test_encoder_dispatch.py::test_bound_method_with_context_subset",
+        "tests/test_encoder_dispatch.py::test_bound_primary_keyword_name_does_not_receive_context_twice",
+        "tests/test_encoder_dispatch.py::test_individual_keyword_context[False-_parent]",
+        "tests/test_encoder_dispatch.py::test_individual_keyword_context[False-_sort_keys]",
+        "tests/test_encoder_dispatch.py::test_individual_keyword_context[True-_parent]",
+        "tests/test_encoder_dispatch.py::test_individual_keyword_context[True-_sort_keys]",
+        "tests/test_encoder_dispatch.py::test_internal_typeerror_propagates_once",
+        "tests/test_encoder_dispatch.py::test_partial_encoder_with_context_subset",
+        "tests/test_encoder_dispatch.py::test_primary_value_name_not_reused_as_context[,",
+        "tests/test_encoder_dispatch.py::test_primary_value_name_not_reused_as_context[-_parent]"
+      ]
+    },
+    {
+      "fix": "4d1c5ab0ffa022b5a9a13d3d670c1c39b340ff24",
+      "parent": "2510cccbb44d56e05eb3f6ba1921091b0720b4ac",
+      "tests": [
+        "tests/test_toml_document.py::test_document_value_preserves_split_arrays_of_tables[2-hooks.Stop]",
+        "tests/test_toml_document.py::test_document_value_preserves_split_arrays_of_tables[2-hooks.events.Stop]",
+        "tests/test_toml_document.py::test_document_value_preserves_split_arrays_of_tables[3-hooks.Stop]",
+        "tests/test_toml_document.py::test_document_value_preserves_split_arrays_of_tables[3-hooks.events.Stop]"
+      ]
+    },
+    {
+      "fix": "6746dc7dc41a54c3998fcd7701ef7ddfe3fb6c02",
+      "parent": "4d1c5ab0ffa022b5a9a13d3d670c1c39b340ff24",
+      "tests": [
+        "tests/test_items.py::test_datetime_astimezone_defaults_to_local_timezone"
+      ]
+    },
+    {
+      "fix": "0666206d5267779966390f4ebfa22a45cdd3745a",
+      "parent": "6746dc7dc41a54c3998fcd7701ef7ddfe3fb6c02",
+      "tests": [
+        "tests/test_items.py::test_datetime_with_sub_minute_offset_keeps_value_fields",
+        "tests/test_items.py::test_datetime_with_sub_minute_offset_renders_valid_toml[offset0]",
+        "tests/test_items.py::test_datetime_with_sub_minute_offset_renders_valid_toml[offset1]",
+        "tests/test_items.py::test_datetime_with_sub_minute_offset_renders_valid_toml[offset2]",
+        "tests/test_items.py::test_datetime_with_sub_minute_offset_renders_valid_toml[offset3]"
+      ]
+    },
+    {
+      "fix": "55d07680cabf023885d511d2bf2000963e4e3dc7",
+      "parent": "3cc03fe34d522becf689bc9a72c1781ce7356115",
+      "tests": [
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[False-False-1]",
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[False-False-replacement0]",
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[False-False-replacement1]",
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[False-True-1]",
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[False-True-replacement0]",
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[False-True-replacement1]",
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[True-False-1]",
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[True-False-replacement0]",
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[True-False-replacement1]",
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[True-True-1]",
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[True-True-replacement0]",
+        "tests/test_toml_document.py::test_update_out_of_order_table_preserves_siblings[True-True-replacement1]"
+      ]
+    },
+    {
+      "fix": "669d4d625168998312f733a34bcb93d870a39d5a",
+      "parent": "55d07680cabf023885d511d2bf2000963e4e3dc7",
+      "tests": [
+        "tests/test_api.py::test_comment_rejects_bare_carriage_return[before\\r\\r\\nafter]",
+        "tests/test_api.py::test_comment_rejects_bare_carriage_return[before\\r]",
+        "tests/test_api.py::test_comment_rejects_bare_carriage_return[before\\rafter]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x00]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x01]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x02]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x03]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x04]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x05]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x06]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x07]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x08]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x0b]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x0c]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x0e]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x0f]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x10]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x11]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x12]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x13]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x14]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x15]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x16]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x17]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x18]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x19]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x1a]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x1b]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x1c]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x1d]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x1e]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x1f]",
+        "tests/test_api.py::test_comments_reject_control_characters[array-\\x7f]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x00]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x01]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x02]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x03]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x04]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x05]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x06]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x07]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x08]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x0b]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x0c]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x0e]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x0f]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x10]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x11]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x12]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x13]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x14]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x15]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x16]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x17]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x18]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x19]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x1a]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x1b]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x1c]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x1d]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x1e]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x1f]",
+        "tests/test_api.py::test_comments_reject_control_characters[item-\\x7f]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x00]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x01]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x02]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x03]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x04]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x05]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x06]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x07]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x08]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x0b]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x0c]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x0e]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x0f]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x10]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x11]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x12]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x13]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x14]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x15]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x16]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x17]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x18]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x19]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x1a]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x1b]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x1c]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x1d]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x1e]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x1f]",
+        "tests/test_api.py::test_comments_reject_control_characters[standalone-\\x7f]"
+      ]
+    },
+    {
+      "fix": "29c31d2d08f6e6070345e07c8e0a0b9bb8a2ed85",
+      "parent": "669d4d625168998312f733a34bcb93d870a39d5a",
+      "tests": [
+        "tests/test_toml_document.py::test_string_output_order_is_preserved_for_out_of_order_tables_separated_by_aot"
+      ]
+    },
+    {
+      "fix": "d41d237103c368c28a760bf57ed5b3d5e6b0c504",
+      "parent": "29c31d2d08f6e6070345e07c8e0a0b9bb8a2ed85",
+      "tests": [
+        "tests/test_items.py::test_aot_delete_after_slice_insertion",
+        "tests/test_items.py::test_aot_integer_assignment_updates_list_storage",
+        "tests/test_items.py::test_aot_slice_assignment_accepts_tables",
+        "tests/test_items.py::test_aot_slice_assignment_empty",
+        "tests/test_items.py::test_aot_slice_assignment_renders_tables[index0-replacement0-expected0]",
+        "tests/test_items.py::test_aot_slice_assignment_renders_tables[index1-replacement1-expected1]",
+        "tests/test_items.py::test_aot_slice_assignment_renders_tables[index2-replacement2-expected2]",
+        "tests/test_items.py::test_aot_slice_assignment_renders_tables[index3-replacement3-expected3]",
+        "tests/test_items.py::test_aot_slice_assignment_renders_tables[index4-replacement4-expected4]",
+        "tests/test_items.py::test_aot_slice_assignment_renders_tables[index5-replacement5-expected5]"
+      ]
+    },
+    {
+      "fix": "7bf7284dbd622557d9909f8fee017a4cb169a139",
+      "parent": "73078ea2b86cd7a89ee27d5be9232ae1b3e85409",
+      "tests": [
+        "tests/test_items.py::test_array_sort_updates_serialized_values[False]",
+        "tests/test_items.py::test_array_sort_updates_serialized_values[True]",
+        "tests/test_items.py::test_array_sort_with_key_preserves_formatting"
+      ]
+    },
+    {
+      "fix": "7133174ab7cc38bcab4d65d81a0e4d7d59edc0bf",
+      "parent": "7bf7284dbd622557d9909f8fee017a4cb169a139",
+      "tests": [
+        "tests/test_container_updates.py::test_existing_key_update_does_not_compare_unrelated_keys"
+      ]
+    },
+    {
+      "fix": "63853a9b7618ec985e9c5511fc6abf1b7353cac0",
+      "parent": "ec7e2427531bbded59ccf46caa93f3bfb7132aa9",
+      "tests": [
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[42--1]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[42-0]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[42-index2]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[42-index3]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[42-index4]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[invalid2--1]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[invalid2-0]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[invalid2-index2]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[invalid2-index3]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[invalid2-index4]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[invalid3--1]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[invalid3-0]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[invalid3-index2]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[invalid3-index3]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[invalid3-index4]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[text--1]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[text-0]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[text-index2]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[text-index3]",
+        "tests/test_items.py::test_aot_assignment_rejects_non_tables_without_mutation[text-index4]"
+      ]
+    },
+    {
+      "fix": "1c551e5d2e7d9adb6918c71ba7533e9faf5c51a3",
+      "parent": "63853a9b7618ec985e9c5511fc6abf1b7353cac0",
+      "tests": [
+        "tests/test_api.py::test_parse_dotted_key_with_subsequent_key_at_nesting_limit"
+      ]
+    },
+    {
+      "fix": "2eacdcbfb8efaf013e8b819ab94083bb2730dc71",
+      "parent": "1c551e5d2e7d9adb6918c71ba7533e9faf5c51a3",
+      "tests": [
+        "tests/test_items.py::test_table_setdefault_existing_key_without_default[\"\"--False]",
+        "tests/test_items.py::test_table_setdefault_existing_key_without_default[\"\"--True]",
+        "tests/test_items.py::test_table_setdefault_existing_key_without_default[0-0-False]",
+        "tests/test_items.py::test_table_setdefault_existing_key_without_default[0-0-True]",
+        "tests/test_items.py::test_table_setdefault_existing_key_without_default[false-False-False]",
+        "tests/test_items.py::test_table_setdefault_existing_key_without_default[false-False-True]",
+        "tests/test_items.py::test_table_setdefault_missing_key_without_default_preserves_document[False]",
+        "tests/test_items.py::test_table_setdefault_missing_key_without_default_preserves_document[True]"
+      ]
+    },
+    {
+      "fix": "543fcef39c6aceb4f5ebca15ec0def00d5568386",
+      "parent": "3ea5ff331c35a382b25bb27b26e588f43db76860",
+      "tests": [
+        "tests/test_api.py::test_dumps_with_sorted_keys_recurses_into_a_parsed_document",
+        "tests/test_api.py::test_dumps_with_sorted_keys_sorts_inline_tables_inside_arrays"
+      ]
+    }
+  ]
+}

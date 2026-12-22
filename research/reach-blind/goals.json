@@ -1,0 +1,18 @@
+[
+  {"steps": [{"call": "all_shortest_paths", "args": {"source": 0, "target": 5, "directed": true}, "before": {"ties": 3}}], "expect": {"correct": true}},
+  {"steps": [{"call": "all_shortest_paths", "args": {"source": 0, "target": 5, "directed": false}, "before": {"ties": 4}}], "expect": {"correct": true}},
+  {"steps": [{"call": "bidirectional_dijkstra", "args": {"source": 0, "target": 5, "directed": true}, "before": {"hops": 4}}], "expect": {"correct": true}},
+  {"steps": [{"call": "bidirectional_dijkstra", "args": {"source": 0, "target": 5, "directed": false}, "before": {"ties": 2}}], "expect": {"correct": true}},
+  {"steps": [{"call": "shortest_path", "args": {"source": 0, "target": 5, "directed": true}, "before": {"cost": 0}}], "expect": {"correct": true}},
+  {"steps": [{"call": "shortest_path_length", "args": {"source": 0, "target": 5, "directed": false}, "before": {"cost": null}}], "expect": {"correct": true}},
+  {"steps": [{"call": "astar_path", "args": {"source": 0, "target": 5, "directed": true}, "before": {"paths": 6}}], "expect": {"correct": true}},
+  {"steps": [{"call": "astar_path", "args": {"source": 0, "target": 5, "directed": false}, "before": {"cost": 3}}], "expect": {"correct": true}},
+  {"steps": [{"call": "dijkstra_path", "args": {"source": 0, "target": 5, "directed": true}, "before": {"ties": 3}}], "expect": {"correct": true}},
+  {"steps": [{"call": "bellman_ford_path", "args": {"source": 0, "target": 5, "directed": true}, "before": {"cost": -2}}], "expect": {"correct": true}},
+  {"steps": [{"call": "single_source_dijkstra_path_length", "args": {"source": 0, "target": 5, "directed": true}, "before": {"cost": 3}}], "expect": {"correct": true}},
+  {"steps": [{"call": "single_source_shortest_path_length", "args": {"source": 0, "target": 5, "directed": false}, "before": {"cost": 4}}], "expect": {"correct": true}},
+  {"steps": [{"call": "all_shortest_paths", "args": {"source": 0, "target": 0, "directed": true}, "before": {"ties": 1}}], "expect": {"correct": true}},
+  {"steps": [{"call": "astar_path", "args": {"source": 0, "target": 0, "directed": false}, "before": {"cost": 0}}], "expect": {"correct": true}},
+  {"steps": [{"call": "bellman_ford_path", "args": {"source": 0, "target": 5, "directed": true}, "before": {"ties": 2}}], "expect": {"correct": true}},
+  {"steps": [{"call": "single_source_dijkstra_path_length", "args": {"source": 0, "target": 5, "directed": false}, "before": {"cost": 4}}], "expect": {"correct": true}}
+]

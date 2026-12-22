@@ -1,0 +1,9 @@
+schema = "xiryu-obs/v1"
+
+[map]
+state = "$.state"
+exit_one = "$.exit_one"
+exit_two = "$.exit_two"
+exit_three = "$.exit_three"
+exit_four = "$.exit_four"
+exit_five = "$.exit_five"

@@ -41,6 +41,49 @@ the changed code ran. Keep implementation edits separate from model weakenings.
 Reserve independent cases before tuning. Never count build errors, timeouts or
 inconclusive results as detections.
 
+## Compare with an existing implementation
+
+Use this when something else already answers the same question: a standard
+library parser, a mature second library, the reference server or the previous
+release. It supplies expected results without restating them per test.
+Skip it when no such source exists. A model written from the same document as
+the tests [showed no established gain over ordinary tests](../../../research/model-oracle/README.md).
+
+1. Name the reference and version. Check that it shares no code with the target.
+   A shared parser, fixture or misreading hides the common defect. For an old
+   release use a separate process or environment.
+2. Decide what must match before running: values, errors, side effects or the
+   output as read by the other tool. Normalize only differences the contract
+   allows, such as unordered keys. Record each one. For an old release list the
+   intended changes first.
+3. Write one driver that sends the same call to both and reports a flag per kind
+   of difference. A DSFL with no transition that sets a flag turns the first
+   disagreement into EFFECT_MISMATCH. Compare after every call, not only at the end.
+4. Run a fixed Plan, then `--pbt` to generate and reduce sequences. Use a
+   separate Plan per suspected cause. The run stops at the first disagreement
+   and reports later cases as NOT_RUN.
+5. Decide which side is wrong from the contract, not by majority. Replay the
+   reduced Plan after the fix. Keep unresolved differences out of defect counts.
+
+In a checkout with Python 3.11 or later, compare a hand-written TOML writer with tomllib:
+
+```sh
+p=examples/conformance/differential
+x=xiryu-forge-rs/target/release/xiryu
+set -- --domain workflow "$p/agree.dsl" "$p/agree.toml"
+"$x" conformance "$@" --cmd "python3 -B $p/driver.py" --plan "$p/plan.json"
+w=$(mktemp -d)
+"$x" conformance "$@" --cmd "python3 -B $p/driver.py" --pbt "$w/pbt" --episodes 5 --depth 8 --seed 7
+"$x" conformance "$@" --cmd "python3 -B $p/driver.py --fixed" --plan "$w/pbt/regression.json"
+```
+
+Expect exits 1, 1 and 0. The unescaped backslash is silent in memory and only
+appears when tomllib reads the text. PBT reduces it to the single call put_path.
+[TOML Kit](../../../research/condition-detection/README.md) shows the same method
+on a real library, where every proposed case exposed a disagreement. That study
+had no arm without the reference, so its added detection is unmeasured.
+Agreement covers only the driven calls and compared outputs.
+
 ## When requirements overlap
 
 Record each rule's source, trigger, lifetime, owner (step, case or run), release
@@ -77,6 +120,126 @@ completed measurements. Inspect detected and review separately. Three
 delivery probes reach overlapping conditions but miss the duplicate fault.
 The manually supplied triggers and finite fixtures cannot establish general
 completeness or decide a user's policy.
+
+## Compare reach and detection
+
+Before a trial, check that the selected API, argument modes and oracle can
+exercise the sampled fault family without showing fixes to searchers.
+Keep the initial budget and oracle identical. Count reached conditions
+separately from reproducible mismatches that disappear in the fixed revision.
+Investigate persistent differences independently.
+
+Run `python3 -B tests/run_tests.py -p test_reach_blind.py` in a checkout
+(exit 0, three tests). This checks scoring and recorded data offline. See the
+[NetworkX pilot](../../../research/reach-blind/README.md) for live replay.
+Both arms reached all targets. The sequential pilot cannot establish the
+incremental benefit of feedback or generalize to unseen faults.
+
+A later comparison on TOML Kit gave six separate proposers the same budget.
+No increase from condition lists with reach feedback was established: 19, 22 and 24
+later-fixed defects without a list, 7, 21 and 22 with one. Source reading
+filled every slot with a disagreement, so spare budget was probably the limit. Use the
+list to track untested conditions. Do not promise more detected defects.
+Put one suspected cause in each Plan. A second probe behind the first hides
+its repair, and cases after a violation are NOT_RUN. Replay `python3 -B tests/run_tests.py -p test_condition_detection.py`
+(exit 0, five tests) for the [stored records](../../../research/condition-detection/README.md).
+The records cover one project and one model with three proposers per arm.
+
+Writing an independent model and comparing after every step showed no
+established gain over ordinary tests on pydash either: 11, 8 and 11 later-fixed
+defects with pytest, 6, 9 and 10 with a model, 58% more output for the model.
+False alarms did not separate the arms. Up to one per pytest proposer and two
+per model proposer depend on how unclear documentation is read.
+Both drew expectations from the same documentation. For mostly pure functions,
+derive boundary cases from the documented contract and assert them directly.
+An existing second implementation, such as a standard parser, may be a stronger
+oracle than a model written from the same text. This was not measured. Stateful targets were not
+compared. Replay `python3 -B tests/run_tests.py -p test_model_oracle.py`
+(exit 0, four tests). See the [records](../../../research/model-oracle/README.md).
+
+## Audit project adapter evidence
+
+Use the [checkout scripts](../../../docs/api-audit.ja.md) when
+a project can supply an API inventory and per-step observations. Start with
+the fixed Plan. Use an unused run directory for each trusted driver execution.
+
+```sh
+p=research/project-adapter
+d=$(mktemp -d)
+run="$d/$(basename "$d")-payment"
+python3 -B scripts/dsfl_record.py --domain workflow "$p/payment.json" \
+  examples/api/payment_v2_design.dsl examples/api/payment_diff_obs.toml \
+  --plan examples/conformance/payment/plan.json --run "$run" \
+  --cmd "python3 -B $p/payment_demo.py --driver"
+python3 -B scripts/dsfl_audit.py --domain workflow "$p/payment.json" \
+  examples/api/payment_v2_design.dsl examples/api/payment_diff_obs.toml \
+  --plan examples/conformance/payment/plan.json --run "$run" --json
+```
+
+Expect record exit 1 for this intentionally failing test and audit exit 0.
+Keep the original exit code for CI. Only record runs the explicitly supplied
+driver. For a new project write the run ID from XIRYU_AUDIT_RUN_ID to
+XIRYU_AUDIT_EVENTS as a JSONL header, then one reset or step record per
+request. Include a calls array on every step, even when empty. On mismatched
+events record exits 2. INVALID_TRACE exits 5 without call attribution.
+Use [the example writer](../../../research/project-adapter/events.py) or emit
+the same records from the project's language. Serial fixed Plans only.
+One of three reviewed conditions is reached at the rejected fourth step.
+Fact names ending in _form accept only supplied or omitted, and names ending
+in _effective only null or value. Name other classifications differently.
+Read hold before trusting attribution. Inspect missing fields and unlisted
+APIs. Without calls.json, a passing Plan cannot establish API reach. Omit
+--run for static review. Use --null-default API PARAM only for a confirmed
+null default. Model replay checks decision sequences given the classifications.
+Driver honesty, internal branches and omitted requirements remain unchecked.
+
+## Compare failure reasons
+
+In a built checkout run `python3 -B research/project-adapter/selfcheck.py "$(mktemp -d)/study"`.
+Expect script exit 0. Compare the third condition in audit.json across baseline,
+model and full. An unresolved action becomes absent from the Plan, then reached.
+For the same one-retry case the changed service produces identical counts and a
+different rejection reason. The old projection passes (exit 0). The new one
+returns EFFECT_MISMATCH (exit 1). Both audits flag a different call.
+Review the inner JSON to confirm the reason. This isolates an outer DSFL gap.
+The Python test already checked the original reason. Reach depends on a
+manually reviewed inventory and cannot establish that all reasons are modeled.
+
+## Review same-exit verdicts
+
+As the project AI, start from the public contract. Pick outcomes sharing an
+exit code and identify concrete inputs for each. Record input facts and proposed
+actions in the [inventory](../../../research/project-adapter/verdict/inventory.json)
+before changing the model. Keep expected verdicts out of the reach conditions.
+Review unresolved action names for typos and existing equivalent actions before
+adding requirements. For absent actions add cases, then inspect the actual verdicts.
+
+Run `python3 -B research/project-adapter/verdict_check.py "$(mktemp -d)/study"`
+in a built checkout. Expect script exit 0. The induction case progresses from
+unresolved to absent to reached. Both full and collapse reach 2/2. Only collapse
+misreads INCONCLUSIVE as VACUOUS and yields EFFECT_MISMATCH (outer exit 1).
+The raw checks both exit 3. The control tests the consumer. Other ways of
+producing these verdicts and completeness of the proposed conditions remain open.
+
+## Review optional adapter contracts
+
+Run `python3 -B research/project-adapter/review.py` in a built checkout.
+Expect exit 0, two VERIFIED models, 26 possible sequences, 17 impossible
+sequences and four expected VIOLATION witnesses on weakened copies.
+A stricter copy stays VERIFIED but fails the must-enable check for credit.
+See the [draft contract](../../../research/project-adapter/contract.md).
+Keep call form separate from effective value. Require one matching call
+and finish checking run identity before awarding credit. The design check uses classified inputs. Use audit.py for actual files.
+
+## Check a serial adapter session
+
+In a built checkout, run `python3 -B research/project-adapter/check.py`.
+The [session experiment](../../../research/project-adapter/README.md)
+compares payment exchanges with a shared workflow and a Plan-specific one.
+Expect exit 0, two VERIFIED models, four SATISFIED replays, five UNSATISFIED
+controls and a VIOLATION after removing the success guard. The inner failure
+is expected. Recheck the projection of requests, replies and case completion
+for each new driver. These traces cannot certify its internal API calls.
 
 ## Check a proposed execution condition
 

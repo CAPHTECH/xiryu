@@ -1,0 +1,13 @@
+schema = "xiryu-obs/v1"
+
+[map]
+state = "$.state"
+outcome_diff = "$.outcome_diff"
+error_type_diff = "$.error_type_diff"
+value_diff = "$.value_diff"
+view_diff = "$.view_diff"
+text_diff = "$.text_diff"
+reparse_diff = "$.reparse_diff"
+layout_diff = "$.layout_diff"
+comment_diff = "$.comment_diff"
+result_diff = "$.result_diff"

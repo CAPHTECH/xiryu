@@ -1,0 +1,8 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "workflow",
+  "cases": [
+    {"id": "missing_key", "purpose": "required_path", "steps": [{"action": "drop_name"}, {"action": "put_name"}, {"action": "drop_name"}]},
+    {"id": "escaping", "purpose": "required_path", "steps": [{"action": "put_name"}, {"action": "put_quote"}, {"action": "put_path"}]}
+  ]
+}

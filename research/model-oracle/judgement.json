@@ -1,0 +1,74 @@
+{
+ "note": "q3, q8 and q11 are controls. q1 and q9 were given with moderate confidence: the documentation example compares parameters as a set.",
+ "items": {
+  "q1": {
+   "call": "url(\"http://a.b/p?x=\", y=\"1\")",
+   "verdict": "LIBRARY_WRONG",
+   "control": false
+  },
+  "q2": {
+   "call": "to_boolean(\"yes\", true_values=(\"y\",))",
+   "verdict": "LIBRARY_WRONG",
+   "control": false
+  },
+  "q4": {
+   "call": "is_match({\"a\": 1}, {\"a\": {}})",
+   "verdict": "UNDETERMINED",
+   "control": false
+  },
+  "q5": {
+   "call": "replace(\"a/b\", \"/\", \"\\\\\")",
+   "verdict": "LIBRARY_WRONG",
+   "control": false
+  },
+  "q6": {
+   "call": "is_nan(nan)",
+   "verdict": "UNDETERMINED",
+   "control": false
+  },
+  "q7": {
+   "call": "to_boolean(\"10\")",
+   "verdict": "LIBRARY_WRONG",
+   "control": false
+  },
+  "q9": {
+   "call": "url(\"/p?x=1\", y=2)",
+   "verdict": "LIBRARY_WRONG",
+   "control": false
+  },
+  "q10": {
+   "call": "to_boolean(\"axb\", true_values=(\"a.b\",))",
+   "verdict": "LIBRARY_WRONG",
+   "control": false
+  },
+  "q3": {
+   "call": "last_index_of([2, 1, 2], 2, from_index=0)",
+   "verdict": "LIBRARY_WRONG",
+   "control": true
+  },
+  "q8": {
+   "call": "range_right(0, 5, 2)",
+   "verdict": "TESTER_WRONG",
+   "control": true
+  },
+  "q11": {
+   "call": "sorted_last_index_of([], 5)",
+   "verdict": "LIBRARY_WRONG",
+   "control": true
+  }
+ },
+ "cases": {
+  "M2/c06": "LIBRARY_WRONG",
+  "M3/c04": "LIBRARY_WRONG",
+  "M2/c01": "UNDETERMINED",
+  "T1/c08": "LIBRARY_WRONG",
+  "T1/c06": "UNDETERMINED",
+  "T3/c03": "UNDETERMINED",
+  "M2/c07": "UNDETERMINED",
+  "M3/c02": "UNDETERMINED",
+  "T1/c09": "LIBRARY_WRONG",
+  "T3/c02": "LIBRARY_WRONG",
+  "M3/c09": "LIBRARY_WRONG",
+  "T2/c04": "LIBRARY_WRONG"
+ }
+}

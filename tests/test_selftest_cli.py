@@ -72,6 +72,7 @@ class Verdict(unittest.TestCase):
         self.compare("unsafe", ["check", PIPE / "unsafe.xry"], "VIOLATION", 1)
         self.compare("bad_input", ["check", PIPE / "bad.xry"], "SPEC ERROR", 2)
         self.compare("empty", ["check", ROOT / "verdict/empty.xry"], "VACUOUS", 3)
+        self.compare("cti", ["check", ROOT / "verdict/cti.xry"], "INCONCLUSIVE", 3)
         self.compare("true_theorem", ["prove", "--equiv", "a", "a"], "VERIFIED", 0)
         self.compare("false_theorem", ["prove", "--equiv", "a", "b"], "REJECTED", 1)
         self.compare("missing", ["prove", ROOT / "verdict/missing.xrytt"], "ERROR", 2)
