@@ -2,6 +2,7 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
+- [指定した発生条件まで実行できたか](reach/README.md) では操作列、引数、事前状態と結果を照合し、既知3件を追試します。
 - [対応表なしで観測関係を提案する](auto-relations/README.md) では xiryu 自身の判定を照合し、anytree と treelib の過去の修正で追加検出を評価しました。
 - [観測関係の候補を調べる](relations/README.md) では7種類の関係を検査し、モデルの反例と実行ログの不一致を分けて報告します。独立評価には NetworkX を使いました。
 - [同じ状態の観測を照合する](observation-relations/README.md) では、キーの存在と値の復元を区別し、別のOSSで逆引きとビューの追加効果を調べます。
