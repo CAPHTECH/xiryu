@@ -41,6 +41,48 @@ the changed code ran. Keep implementation edits separate from model weakenings.
 Reserve independent cases before tuning. Never count build errors, timeouts or
 inconclusive results as detections.
 
+## Compare with an existing implementation
+
+Use this when something else already answers the same question: a standard
+library parser, a mature second library, the reference server or the previous
+release. It supplies expected results without restating them per test.
+Skip it when no such source exists. A model written from the same document as
+the tests [did not beat ordinary tests](../../../research/model-oracle/README.md).
+
+1. Name the reference and version. Check that it shares no code with the target.
+   A shared parser, fixture or misreading hides the common defect. For an old
+   release use a separate process or environment.
+2. Decide what must match before running: values, errors, side effects or the
+   output as read by the other tool. Normalize only differences the contract
+   allows, such as unordered keys. Record each one. For an old release list the
+   intended changes first.
+3. Write one driver that sends the same call to both and reports a flag per kind
+   of difference. A DSFL with no transition that sets a flag turns the first
+   disagreement into EFFECT_MISMATCH. Compare after every call, not only at the end.
+4. Run a fixed Plan, then `--pbt` to generate and reduce sequences. Keep one
+   suspected cause per case, because a case stops at its first disagreement.
+5. Decide which side is wrong from the contract, not by majority. Replay the
+   reduced Plan after the fix. Keep unresolved differences out of defect counts.
+
+In a checkout with Python 3.11 or later, compare a hand-written TOML writer with tomllib:
+
+```sh
+p=examples/conformance/differential
+x=xiryu-forge-rs/target/release/xiryu
+set -- --domain workflow "$p/agree.dsl" "$p/agree.toml"
+"$x" conformance "$@" --cmd "python3 -B $p/driver.py" --plan "$p/plan.json"
+w=$(mktemp -d)
+"$x" conformance "$@" --cmd "python3 -B $p/driver.py" --pbt "$w/pbt" --episodes 5 --depth 8 --seed 7
+"$x" conformance "$@" --cmd "python3 -B $p/driver.py --fixed" --plan "$w/pbt/regression.json"
+```
+
+Expect exits 1, 1 and 0. The unescaped backslash is silent in memory and only
+appears when tomllib reads the text. PBT reduces it to the single call put_path.
+[TOML Kit](../../../research/condition-detection/README.md) shows the same method
+on a real library, where every proposed case exposed a disagreement. That study
+had no arm without the reference, so its added detection is unmeasured.
+Agreement covers only the driven calls and compared outputs.
+
 ## When requirements overlap
 
 Record each rule's source, trigger, lifetime, owner (step, case or run), release

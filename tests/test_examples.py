@@ -115,6 +115,11 @@ CONFORMANCE_EXAMPLE = {
     "conformance/obs.toml",
     "conformance/booking_impl.py",
     # Shared DSFL targets exercised by tests/test_distinguish.py.
+    "conformance/differential/agree.dsl",
+    "conformance/differential/agree.toml",
+    "conformance/differential/driver.py",
+    "conformance/differential/plan.json",
+    "conformance/differential/settings.py",  # exercised by tests/test_differential_example.py
     "conformance/payment/plan.json",
     "conformance/payment/first_retry.txt",  # exercised by tests/test_dsfl_diagnose.py
     "conformance/webhook/adapter.py",

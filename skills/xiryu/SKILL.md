@@ -27,6 +27,7 @@ Users do not need to mention xiryu, SAT, LTL, or CLI flags. When someone asks an
 | Plain-language request | What to run |
 | :--- | :--- |
 | "Review this change for missed cases, incomplete requirements or weak tests" / 「レビューして」「見落としはない？」「テストは十分？」「要求仕様に不足はない？」「不具合の検出力を改善して」 | For software behavior, use the [adequacy review workflow](references/adequacy-review.md). Start with the affected contract. Separate test, observation and requirement gaps from implementation defects. |
+| "Does it behave like the old version / the standard library?" / 「旧版や標準ライブラリと同じ結果になるか」「別実装と突き合わせて」 | [Compare with an existing implementation](references/adequacy-review.md#compare-with-an-existing-implementation). Send each call to both, turn a disagreement into a conformance violation, then reduce it with `--pbt`. |
 | "Did reach feedback help?" / 「到達情報で検出力が上がったか」 | [Compare reach and detection](references/adequacy-review.md#compare-reach-and-detection). Separate target coverage, paired detection and persistent differences. |
 | "Which API conditions did the tests reach?" / 「どの引数条件で実際に API を呼んだか」 | [Audit project adapter evidence](references/adequacy-review.md#audit-project-adapter-evidence). Use `scripts/dsfl_audit.py` with a reviewed inventory. Use `scripts/dsfl_record.py` for optional serial recording in a built checkout. |
 | "Can the DSFL distinguish two failures with identical counts?" / 「同じ集計値の失敗を区別できるか」 | [Compare failure reasons](references/adequacy-review.md#compare-failure-reasons). Replay the checkout self-test with a controlled change to the service. |
