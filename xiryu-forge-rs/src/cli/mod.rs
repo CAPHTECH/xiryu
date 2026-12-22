@@ -1,13 +1,15 @@
 //! Native unified `xiryu` CLI entrypoint (Phase 6C).
 //! Executes core `.xry`, declarative `.toml` DSFL, `prove`, `meta`, `forge`, `domain init/list/extract/sql-extract`
-//! `refine` / `structure` and `trace check` natively, while delegating custom Python DSFLs, `trace refine` /
-//! `attest`, `conformance` and SQL `guard` packs to `xiryu-forge/delegate.py` when present (coverage contract:
+//! `refine` / `structure`, `trace check` and `conformance` natively, while delegating custom Python DSFLs, `trace refine` /
+//! `attest` and SQL `guard` packs to `xiryu-forge/delegate.py` when present (coverage contract:
 //! README.md "Native `xiryu` vs `python3 xiryu-forge/delegate.py`", enforced by tests/test_cli_coverage.py).
 
 mod ambiguity;
 mod capability;
 mod composition;
+mod conformance_cmd;
 mod decl_expr;
+pub(crate) use decl_expr::display_name;
 mod diff;
 mod judgment;
 pub(crate) mod meta_obs;
@@ -95,13 +97,16 @@ fn take_state_i64(
     flag: &str,
 ) -> Result<i64, CliErr> {
     let raw = take_opt_val(args, i, inline, flag)?;
+    parse_int_text(raw).ok_or_else(|| CliErr::msg(format!("argument {flag}: invalid int value: {raw:?}")))
+}
+
+fn parse_int_text(raw: &str) -> Option<i64> {
     let value = raw.trim();
     let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-    let invalid = || CliErr::msg(format!("argument {flag}: invalid int value: {raw:?}"));
     if digits.split('_').any(|part| part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit())) {
-        return Err(invalid());
+        return None;
     }
-    value.replace('_', "").parse().map_err(|_| invalid())
+    value.replace('_', "").parse().ok()
 }
 
 fn take_opt_f64(
@@ -2773,7 +2778,7 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "refine" => refine_cmd::cmd_refine(&raw_args[1..]),
         "structure" => structure_audit::cmd_structure(&raw_args[1..]),
         // `trace check` is native (Issue #137 P4b), also as `trace -- check` (argparse drops that `--` before
-        // the subcommand). `trace refine` / `attest`, `conformance` and every other `trace` line (help,
+        // the subcommand). `trace refine` / `attest` and every other `trace` line (help,
         // a missing or unknown subcommand, options before it: argparse rejects or prints help for those before any
         // command runs) go to the Python checkout with the original argv; xiryu-forge/delegate.py keeps the `trace check` usage
         // for them but no longer runs it.
@@ -2785,7 +2790,8 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
             trace_cmd::cmd_trace_check(&raw_args[3..])
         }
         "guard" => guard::run(raw_args),
-        "trace" | "conformance" | "distinguish" | "test" => {
+        "conformance" => conformance_cmd::cmd_conformance(&raw_args[1..]),
+        "trace" | "distinguish" | "test" => {
             delegate_to_python(raw_args, &format!("`xiryu {first}`"))
         }
         "domain" => {

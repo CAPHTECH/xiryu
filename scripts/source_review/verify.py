@@ -56,7 +56,7 @@ class Languages(unittest.TestCase):
         expected = json.loads((EX/"ranking.json").read_bytes())
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            subprocess.run([sys.executable, "-B", ROOT/"xiryu-forge/delegate.py", "conformance",
+            subprocess.run([ROOT/"xiryu-forge-rs/target/release/xiryu", "conformance",
                             "--domain", "protocol", EX/"model.dsl", EX/"obs.toml", "--cmd", driver,
                             "--pbt", root/"sample", "--pbt-strategy", "coverage", "--episodes", "3",
                             "--depth", "4", "--seed", "7"], capture_output=True, timeout=60, check=True)

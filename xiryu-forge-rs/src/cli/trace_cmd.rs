@@ -415,7 +415,7 @@ fn diag(text: &str) {
 }
 
 /// `[xiryu] PREFIX: message` (exit 2) for a message of plain text.
-fn fail(prefix: &str, m: &str) -> ExitCode {
+pub(super) fn fail(prefix: &str, m: &str) -> ExitCode {
     diag(&format!("[xiryu] {prefix}: {}\n", one_line(m)));
     ExitCode::from(2)
 }
@@ -428,7 +428,7 @@ fn fail_trace(m: &str) -> ExitCode {
 }
 
 /// `trace_check._is_stdin_target`.
-fn is_stdin_target(raw: &str) -> bool {
+pub(super) fn is_stdin_target(raw: &str) -> bool {
     if raw == "-" {
         return true;
     }
@@ -478,7 +478,7 @@ fn read_stdin_trace() -> Result<String, String> {
 }
 
 /// `_write_json_out`: parent directories made, then the file written.
-fn write_json_out(json_out: &str, payload: &str) -> Result<(), String> {
+pub(super) fn write_json_out(json_out: &str, payload: &str) -> Result<(), String> {
     let target = PathBuf::from(py_path_str(Path::new(json_out)));
     let res = match target.parent() {
         Some(p) => fs::create_dir_all(p),
@@ -511,7 +511,7 @@ fn os_error_class(e: &std::io::Error) -> &'static str {
 
 /// The verdict or the report on stdout. A failed write is Python's `aborted (...)` error: exit 2 and no
 /// verdict, never the report's exit code (Codex review of #148: stdout on `/dev/full` exited 0 / 1).
-fn write_stdout(s: &str) -> Result<(), ExitCode> {
+pub(super) fn write_stdout(s: &str) -> Result<(), ExitCode> {
     // A stdout closed at start is /dev/null for a Rust program (the runtime reopens fds 0-2), so a write
     // there succeeds; Python has no `sys.stdout` then and aborts (exit 2). That difference is accepted.
     let mut out = std::io::stdout().lock();

@@ -135,10 +135,6 @@ from runner import XiryuError, print_check_result, run_pipeline
 #   trace attest: ATTESTED 0, REFINEMENT_VIOLATED 1, ERROR 2 (malformed LCOV, unresolvable `#: src:`, stale
 #                coverage, ...), UNATTESTED_SOURCE_EXECUTION 4 (a fired action's `#: src:` location was not
 #                executed per LCOV), INVALID_TRACE 5 (as `trace refine`)
-#   conformance: CONFORMS 0, CONFORMANCE_VIOLATED 1 (driven step/parallel firing not explained, outcome error,
-#                NEVER_APPLIED), ERROR 2 (spec/obs/protocol errors, implementation crash/timeout/unclean exit),
-#                COVERAGE_INSUFFICIENT 3 (--require-action-coverage), INVALID_TRACE 5 (projection failure);
-#                --export-contracts: 0 written, 2 error
 #   guard:       maximum over every (unit, check) result: VERIFIED / WAIVED 0, VIOLATION / expired waiver 1,
 #                SPEC ERROR / ERROR / DOMAIN MISMATCH and pack/waiver/argument errors 2, INCONCLUSIVE / VACUOUS 3,
 #                REJECTED 4 (docs/guard.en.md)
@@ -270,7 +266,7 @@ class _VerdictGate:
 # starts with a `[tag]` and requires it to be exactly one of: a verdict (`_VERDICT_LINE`), a non-verdict
 # (`NON_VERDICT_PREFIXES`), or a line whose text after the tag is computed (`DYNAMIC_LINE_SITES`, counted per file),
 # so a new verdict line cannot be added without being classified here.
-# trace / conformance / guard compose their whole report before printing it, so every line of theirs is part of the
+# trace / distinguish / guard compose their whole report before printing it, so every line of theirs is part of the
 # verdict block (`_REPORT_TAGS`). The native-only commands (meta, prove, refine, structure, the declarative gate;
 # Issue #137 P2b/P2c) print nothing through xiryu-forge/delegate.py.
 _REPORT_TAGS = ("trace", "conformance", "distinguish", "guard")
@@ -717,77 +713,6 @@ def _main() -> None:
         help="Print the `xiryu-trace-attest/v1` report as one compact single-line JSON on stdout (no text report)",
     )
 
-    p_conf = sub.add_parser(
-        "conformance",
-        help=(
-            "Drive an implementation command over the xiryu-stdio/v1 JSON-lines protocol against a `.xry` spec "
-            "through an obs.toml projection, or export the spec's action contracts as JSON "
-            "(Rust spec parser, Python replay; dynamic conformance, not a proof; exits 0 CONFORMS, 1 CONFORMANCE_VIOLATED, 2 ERROR, "
-            "3 COVERAGE_INSUFFICIENT, 5 INVALID_TRACE)"
-        ),
-    )
-    p_conf.add_argument("spec", type=str, metavar="SPEC", help="Path to the abstract `.xry` spec (or declarative `.dsl` with --domain)")
-    p_conf.add_argument("obs", type=str, nargs="?", default=None, metavar="OBS",
-                        help="Path to the observation projection (obs.toml); required with --cmd")
-    p_conf.add_argument(
-        "--domain",
-        dest="domain",
-        type=str,
-        default=None,
-        metavar="DOMAIN_OR_TOML",
-        help=(
-            "SPEC is a declarative `.dsl` of this declarative domain (validates 1-step DRAT TV including "
-            "transitions and maps domain action labels <-> emitted `.xry` names)"
-        ),
-    )
-    conf_mode = p_conf.add_mutually_exclusive_group(required=True)
-    conf_mode.add_argument(
-        "--cmd",
-        dest="impl_cmd",  # not `cmd`: that is the subcommand dest
-        type=str,
-        default=None,
-        metavar="CMD",
-        help="Implementation command line, split like --llm-cmd (POSIX shlex; no shell) and run as an argv list",
-    )
-    conf_mode.add_argument(
-        "--export-contracts",
-        dest="export_contracts",
-        type=str,
-        default=None,
-        metavar="PATH",
-        help="Write every action's pre/post-condition (`xiryu-contracts/v1`) to PATH ('-' = stdout) without running anything",
-    )
-    p_conf.add_argument("--plan", help="Run serial xiryu-test-plan/v1 cases with --domain and --cmd")
-    p_conf.add_argument("--pbt", metavar="DIR",
-                        help="Run serial stateful property tests and save the sampled plan in a new directory")
-    p_conf.add_argument("--pbt-strategy", choices=("random", "coverage", "mutation"),
-                        help="Serial exploration policy for --pbt (default random)")
-    p_conf.add_argument("--mutation-action", metavar="ACTION",
-                        help="Public action affected by the mutant running under --cmd")
-    p_conf.add_argument("--reference-cmd", metavar="CMD",
-                        help="Verify PBT detections against this original implementation (required for mutation)")
-    p_conf.add_argument("--shrink-budget", type=int, metavar="N",
-                        help="Maximum extra target launches during PBT reduction (default 30, 0 disables)")
-    p_conf.add_argument("--check-properties", action="store_true",
-                        help="Check forbid conditions at reset and after each planned request")
-    p_conf.add_argument("--episodes", type=int, help="Number of reset-to-depth episodes (default 20)")
-    p_conf.add_argument("--depth", type=int, help="Maximum requests per episode (default 8)")
-    p_conf.add_argument("--seed", type=int, help="Seed of the deterministic action choice (default 0)")
-    p_conf.add_argument("--timeout", type=float, default=10.0,
-                        help="Seconds to wait for each answer and for the exit after stdin closes (default 10)")
-    p_conf.add_argument("--parallel-rate", dest="parallel_rate", type=float,
-                        help="Probability of a barrier-synchronised parallel pair per request when supported (default 0.25)")
-    p_conf.add_argument("--require-enabled", action="store_true",
-                        help="Run serially and fail if an action enabled in every possible state is rejected")
-    p_conf.add_argument("--no-check-init", action="store_true",
-                        help="Do not require the reset state to satisfy `init` (`assume` is still checked)")
-    p_conf.add_argument("--require-action-coverage", action="store_true",
-                        help="Exit 3 (COVERAGE_INSUFFICIENT) unless every drivable action was applied at least once")
-    p_conf.add_argument("--json-out", dest="json_out", type=str, default=None, metavar="PATH",
-                        help="Write the JSON report (`xiryu-conformance/v1`) to PATH, or '-' for stdout-only JSON")
-    p_conf.add_argument("--json", dest="json_compact", action="store_true",
-                        help="Print the `xiryu-conformance/v1` report as one compact single-line JSON on stdout")
-
     p_dist = sub.add_parser(
         "distinguish",
         help=(
@@ -938,7 +863,7 @@ def _main() -> None:
 # A second SIGINT this soon after the first is taken as the same interrupt delivered twice: Ctrl-C reaches the
 # whole foreground process group, so a delegated `xiryu-forge/delegate.py` gets it from the terminal and again from the native
 # `xiryu` that forwards it. Raising KeyboardInterrupt again would break off the cleanup of the first one
-# (observed: a left-over implementation process of `conformance --cmd`, or an internal error, exit 2).
+# (observed: a left-over implementation process of `distinguish --cmd`, or an internal error, exit 2).
 _SIGINT_DUPLICATE_WINDOW_S = 1.0
 
 
@@ -1360,33 +1285,6 @@ def _dispatch(args: argparse.Namespace) -> None:
         finally:
             sys.argv = original
             sys.path.remove(str(scripts))
-    elif args.cmd == "conformance":
-        import conformance
-
-        sys.exit(
-            conformance.run_conformance_cli(
-                args.spec,
-                args.obs,
-                cmd=args.impl_cmd,
-                export_contracts_to=args.export_contracts,
-                plan_path=args.plan, version=VERSION, check_properties=args.check_properties,
-                pbt_dir=args.pbt, shrink_budget=args.shrink_budget,
-                pbt_strategy=args.pbt_strategy, mutation_action=args.mutation_action,
-                reference_cmd=args.reference_cmd,
-                domain=args.domain,
-                episodes=args.episodes,
-                depth=args.depth,
-                seed=args.seed,
-                timeout=args.timeout,
-                parallel_rate=args.parallel_rate,
-                require_enabled=args.require_enabled,
-                check_init=not bool(args.no_check_init),
-                require_action_coverage=bool(args.require_action_coverage),
-                json_out=args.json_out,
-                json_compact=bool(args.json_compact),
-            )
-        )
-
     elif args.cmd == "distinguish":
         import distinguish
 

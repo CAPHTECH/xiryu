@@ -1,0 +1,78 @@
+//! `xiryu conformance`: drive an implementation over `xiryu-stdio/v1`, project every reported JSON state to the
+//! abstract state (`obs.toml`) and check each answer against the spec.
+//!
+//! `applied`: the guard held and effect, automatic frame and `trans` explain the new state. `rejected`: the
+//! abstract state is unchanged. `error`: always a violation. Two actions fired at once must be
+//! explained by one of their serial orders. An action tried while certainly enabled must be applied at least once.
+//! A pass is dynamic conformance of the driven runs, never a proof; tool, protocol and process errors have no verdict.
+mod child;
+pub mod contracts;
+mod drive;
+mod expr;
+mod model;
+mod names;
+mod obs;
+#[cfg(test)]
+mod obs_tests;
+pub mod pbt;
+mod plan;
+mod random;
+mod report;
+mod search;
+mod value;
+
+pub use child::end_if_caught;
+pub use drive::{drive, Input, Settings};
+pub use model::Model;
+pub use names::Names;
+pub use obs::Obs;
+pub use plan::Plan;
+pub use report::{Context, Domain, Report};
+pub use search::Strategy;
+
+use crate::cli::tools::CliErr;
+
+const MAX_LOG_DETAIL: usize = 300;
+
+/// An error without a verdict (exit 2).
+#[derive(Debug)]
+pub enum ConfErr {
+    Msg(String),
+    Cli(CliErr),
+    Annotation(String),
+}
+
+impl ConfErr {
+    pub fn msg(m: impl Into<String>) -> Self {
+        ConfErr::Msg(m.into())
+    }
+    pub fn fail<T>(m: impl Into<String>) -> Result<T, ConfErr> {
+        Err(ConfErr::Msg(m.into()))
+    }
+}
+
+impl From<String> for ConfErr {
+    fn from(m: String) -> Self {
+        ConfErr::Msg(m)
+    }
+}
+
+impl From<CliErr> for ConfErr {
+    fn from(e: CliErr) -> Self {
+        ConfErr::Cli(e)
+    }
+}
+
+/// One line of at most `MAX_LOG_DETAIL` characters.
+fn short(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= MAX_LOG_DETAIL {
+        return text;
+    }
+    text.chars().take(MAX_LOG_DETAIL - 3).collect::<String>() + "..."
+}
+
+/// The text a string of the JSON reader stands for.
+fn plain(s: &str) -> String {
+    crate::trace_json::code_points(s).into_iter().map(|c| char::from_u32(c).unwrap_or(char::REPLACEMENT_CHARACTER)).collect()
+}

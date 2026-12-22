@@ -133,7 +133,8 @@ pub enum PyVal {
     Null,
     Bool(bool),
     Int(PyInt),
-    Float,
+    /// A number with a fraction or an exponent, as written.
+    Float(String),
     Str(String),
     List(Vec<PyVal>),
     /// Keys in document order (duplicates are rejected).
@@ -169,7 +170,7 @@ impl PyVal {
             PyVal::Null => "NoneType",
             PyVal::Bool(_) => "bool",
             PyVal::Int(_) => "int",
-            PyVal::Float => "float",
+            PyVal::Float(_) => "float",
             PyVal::Str(_) => "str",
             PyVal::List(_) => "list",
             PyVal::Dict(_) => "dict",
@@ -393,7 +394,7 @@ impl Doc {
             }
         }
         if is_float {
-            return Ok((PyVal::Float, idx));
+            return Ok((PyVal::Float(self.chars[start..idx].iter().collect()), idx));
         }
         let text: String = self.chars[start..idx].iter().collect();
         let (neg, digits) = match text.strip_prefix('-') {

@@ -1,0 +1,4835 @@
+[
+{
+"spec": "# Abstract approval workflow that implementation traces must refine (`xiryu trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 3\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n",
+"obs": "# Observation projection: raw implementation JSON snapshot -> abstract state of approval.xry.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.id\", \"$.updated_at\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":false},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:05:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:04:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 5",
+"image": {
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 2
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:06:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":false},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:05:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 6",
+"image": {
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 1
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:07:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:06:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 7",
+"image": {
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 0
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:01:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 1",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:03:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 3",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PAID\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:08:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:07:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 8",
+"image": {
+"st": "paid",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:01:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 2",
+"image": {
+"st": "submitted",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:04:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:03:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 4",
+"image": {
+"st": "submitted",
+"sod_ok": false,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+}
+]
+},
+{
+"spec": "# Abstract approval workflow that implementation traces must refine (`xiryu trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 8\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n",
+"obs": "# Observation projection for an interleaved multi-request E2E log (e2e_partitioned.jsonl) against approval.xry.\n# Each record is a snapshot of one request read in one database transaction; `partition_by` splits the log per request.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.updated_at\", \"$.id\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"id\":\"REQ-1\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 0
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-2\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": "{\"id\":\"REQ-1\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"t\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 1",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 0
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+}
+]
+},
+{
+"spec": "# Abstract approval workflow that implementation traces must refine (`xiryu trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 8\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n",
+"obs": "# Observation projection for an interleaved multi-request E2E log (e2e_partitioned.jsonl) against approval.xry.\n# Each record is a snapshot of one request read in one database transaction; `partition_by` splits the log per request.\nschema = \"xiryu-obs/v1\"\npartition_by = \"$.id\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.updated_at\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"id\":\"REQ-1\",\"status\":\"APPROVED\",\"requester_id\":\"u-1\",\"approved_by\":\"u-2\",\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": "{\"id\":\"REQ-1\",\"status\":\"APPROVED\",\"requester_id\":\"u-1\",\"approved_by\":\"u-2\",\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"old": {
+"was_rejected": false
+},
+"at": "e2e[\"REQ-1\"] step 4",
+"image": {
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1\",\"status\":\"APPROVED\",\"requester_id\":\"u-1\",\"approved_by\":\"u-2\",\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": "{\"id\":\"REQ-1\",\"status\":\"APPROVED\",\"requester_id\":\"u-1\",\"approved_by\":\"u-2\",\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"old": {
+"was_rejected": false
+},
+"at": "e2e[\"REQ-1\"] step 5",
+"image": {
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1\",\"status\":\"APPROVED\",\"requester_id\":\"u-1\",\"approved_by\":\"u-2\",\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": "{\"id\":\"REQ-1\",\"status\":\"PENDING\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"old": {
+"was_rejected": false
+},
+"at": "e2e[\"REQ-1\"] step 3",
+"image": {
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": null,
+"old": null,
+"at": "e2e[\"REQ-1\"] step 0",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 0
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": null,
+"old": null,
+"at": "t0[\"REQ-1\"] step 0",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 0
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": "{\"id\":\"REQ-1\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"t\"}",
+"old": {
+"was_rejected": false
+},
+"at": "e2e[\"REQ-1\"] step 1",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": "{\"id\":\"REQ-1\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"t\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0[\"REQ-1\"] step 1",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1\",\"status\":\"PAID\",\"requester_id\":\"u-1\",\"approved_by\":\"u-2\",\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": "{\"id\":\"REQ-1\",\"status\":\"APPROVED\",\"requester_id\":\"u-1\",\"approved_by\":\"u-2\",\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"old": {
+"was_rejected": false
+},
+"at": "e2e[\"REQ-1\"] step 6",
+"image": {
+"st": "paid",
+"sod_ok": true,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1\",\"status\":\"PENDING\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": "{\"id\":\"REQ-1\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"old": {
+"was_rejected": false
+},
+"at": "e2e[\"REQ-1\"] step 2",
+"image": {
+"st": "submitted",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-2\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": "{\"id\":\"REQ-2\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"t\"}",
+"old": {
+"was_rejected": false
+},
+"at": "e2e[\"REQ-2\"] step 1",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 0
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-2\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": null,
+"old": null,
+"at": "e2e[\"REQ-2\"] step 0",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 0
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-2\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[{\"sku\":\"A\"}],\"jobs\":[],\"updated_at\":\"t\"}",
+"prev": "{\"id\":\"REQ-2\",\"status\":\"DRAFT\",\"requester_id\":\"u-1\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"t\"}",
+"old": {
+"was_rejected": false
+},
+"at": "e2e[\"REQ-2\"] step 2",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+}
+]
+},
+{
+"spec": "# Abstract approval workflow that implementation traces must refine (`xiryu trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 8\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n",
+"obs": "# Observation projection: raw implementation JSON snapshot -> abstract state of approval.xry.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\n\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.id\", \"$.updated_at\"]\n\n[map]\naudited = \"false\"\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":false},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:05:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:04:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 5",
+"image": {
+"audited": false,
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 2
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:06:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":false},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:05:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 6",
+"image": {
+"audited": false,
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 1
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:07:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:06:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 7",
+"image": {
+"audited": false,
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"audited": false,
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 0
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:01:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 1",
+"image": {
+"audited": false,
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:03:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 3",
+"image": {
+"audited": false,
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PAID\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:08:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:07:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 8",
+"image": {
+"audited": false,
+"st": "paid",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:01:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 2",
+"image": {
+"audited": false,
+"st": "submitted",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:04:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:03:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 4",
+"image": {
+"audited": false,
+"st": "submitted",
+"sod_ok": false,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+}
+]
+},
+{
+"spec": "# Abstract approval workflow that implementation traces must refine (`xiryu trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 8\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n",
+"obs": "# Observation projection: raw implementation JSON snapshot -> abstract state of approval.xry.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\n\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.id, $.updated_at"
+]
+}
+]
+},
+{
+"spec": "# Abstract approval workflow that implementation traces must refine (`xiryu trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 8\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n",
+"obs": "# Observation projection: raw implementation JSON snapshot -> abstract state of approval.xry.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.id\", \"$.updated_at\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"false\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 0
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:01:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 1",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:03:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 3",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:01:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 2",
+"image": {
+"st": "submitted",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+}
+]
+},
+{
+"spec": "# Abstract approval workflow that implementation traces must refine (`xiryu trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 8\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n",
+"obs": "# Observation projection: raw implementation JSON snapshot -> abstract state of approval.xry.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.id\", \"$.updated_at\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":false},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:05:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:04:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 5",
+"image": {
+"st": "approved",
+"sod_ok": false,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 2
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:05:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:04:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 5",
+"image": {
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 0
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:01:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 1",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:03:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 3",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"x\"},{\"sku\":\"x\"},{\"sku\":\"x\"},{\"sku\":\"x\"}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:01:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 1",
+"step": [
+"MAP_NOT_TOTAL",
+"map lines: lines: value 4 is outside int 0..3 (use clamp() only if saturation is intended)"
+]
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:03:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 3",
+"error": "t0 step 3: map sod_ok: JSON path $.approved_by is undefined (guard it with exists()/coalesce())"
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PAID\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:08:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:05:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 6",
+"image": {
+"st": "paid",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:01:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 2",
+"image": {
+"st": "submitted",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:04:00Z\",\"debug\":{\"trace_id\":\"abc\"}}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:03:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 4",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.debug.trace_id"
+]
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:04:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:03:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 4",
+"image": {
+"st": "submitted",
+"sod_ok": false,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:04:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 3",
+"image": {
+"st": "submitted",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+}
+]
+},
+{
+"spec": "# Abstract approval workflow that implementation traces must refine (`xiryu trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode bmc\nsteps 8\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n",
+"obs": "# Observation projection: raw implementation JSON snapshot -> abstract state of approval.xry.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.id\", \"$.updated_at\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; ($.status == \"PENDING\" or $.status == \"DRAFT\") -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map st: case branches 1, 2 hold simultaneously (not exclusive)"
+]
+}
+]
+},
+{
+"spec": "# Abstract approval workflow that implementation traces must refine (`xiryu trace refine`).\n# See obs.toml for how raw JSON snapshots of the implementation project onto these variables.\nmode induction\nsteps 1\nenum st = draft | submitted | approved | paid\nvar sod_ok          # approver is not the requester (UUID comparison in the implementation)\nvar ever_rejected   # history flag the implementation does not store (ghost variable in obs.toml)\nint lines 0..3      # number of line items\nvar audited         # not observable in the implementation's JSON (`hidden` in obs.toml)\n\ninit st == draft and not sod_ok and not ever_rejected and lines == 0 and not audited\n\naction add_line: st == draft and lines < 3 => next.lines == lines + 1\naction submit: st == draft and lines > 0 => next.st == submitted\naction reject: st == submitted => next.st == draft and next.ever_rejected\naction approve: st == submitted => next.st == approved and next.sod_ok\naction audit: st == approved and not audited => next.audited\naction pay: st == approved and audited => next.st == paid\n\nforbid st == paid and not sod_ok\n",
+"obs": "# Observation projection: raw implementation JSON snapshot -> abstract state of approval.xry.\nschema = \"xiryu-obs/v1\"\n\n# `audited` is not visible in the snapshot; trace refine tracks every value consistent with the trace.\nhidden = [\"audited\"]\n\n# Internal (stuttering) steps must strictly decrease this ranking (StutterDecreases); it must stay >= 0.\nrank = \"count($.jobs, not @.done)\"\n\n# Fields deliberately not projected (every other JSON value must be read by some expression).\nignore = [\"$.id\", \"$.updated_at\"]\n\n[map]\nst = 'case { $.status == \"DRAFT\" -> draft; $.status == \"PENDING\" -> submitted; $.status == \"APPROVED\" -> approved; $.status == \"PAID\" -> paid }'\nsod_ok = 'not is_null($.approved_by) and $.approved_by != $.requester_id'\never_rejected = \"ghost.was_rejected\"\nlines = \"len($.lines)\"\n\n# History variable: the implementation overwrites `status`, so remember a PENDING -> DRAFT return here.\n[ghost.was_rejected]\ntype = \"bool\"\ninit = \"false\"\nnext = 'ghost.was_rejected or ($prev.status == \"PENDING\" and $.status == \"DRAFT\")'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":false},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:05:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:04:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 5",
+"image": {
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 2
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:06:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":false},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:05:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 6",
+"image": {
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 1
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:07:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":false}],\"updated_at\":\"2026-12-01T09:06:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 7",
+"image": {
+"st": "approved",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 0
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:01:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[],\"jobs\":[],\"updated_at\":\"2026-12-01T09:00:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 1",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:03:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 3",
+"image": {
+"st": "draft",
+"sod_ok": false,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PAID\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:08:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"APPROVED\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":\"b2d4e6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b\",\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[{\"kind\":\"audit\",\"done\":true},{\"kind\":\"notify\",\"done\":true}],\"updated_at\":\"2026-12-01T09:07:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 8",
+"image": {
+"st": "paid",
+"sod_ok": true,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:02:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:01:00Z\"}",
+"old": {
+"was_rejected": false
+},
+"at": "t0 step 2",
+"image": {
+"st": "submitted",
+"sod_ok": false,
+"ever_rejected": false,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": false
+},
+"rank": 0
+},
+{
+"raw": "{\"id\":\"REQ-1001\",\"status\":\"PENDING\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:04:00Z\"}",
+"prev": "{\"id\":\"REQ-1001\",\"status\":\"DRAFT\",\"requester_id\":\"6f1c2a1e-0b7d-4c55-9a43-1f2e3d4c5b6a\",\"approved_by\":null,\"lines\":[{\"sku\":\"A-100\",\"qty\":2,\"unit_price\":12.5}],\"jobs\":[],\"updated_at\":\"2026-12-01T09:03:00Z\"}",
+"old": {
+"was_rejected": true
+},
+"at": "t0 step 4",
+"image": {
+"st": "submitted",
+"sod_ok": false,
+"ever_rejected": true,
+"lines": 1
+},
+"ghosts": {
+"was_rejected": true
+},
+"rank": 0
+}
+]
+},
+{
+"spec": "# Abstract seat booking that an implementation is driven against (`xiryu conformance`).\n# booking_impl.py is the reference implementation (and its deliberately broken variants);\n# obs.toml projects its raw JSON state onto these variables.\nmode bmc\nsteps 6\nint seats 0..3      # free seats\nvar open            # sales are open\n\ninit seats == 3 and open\n\n#: Customer books one seat.\n#: x.conformance.role: input\naction book: open and seats > 0 => next.seats == seats - 1\n#: Customer cancels a booking.\n#: x.conformance.role: input\naction cancel: open and seats < 3 => next.seats == seats + 1\n# Sales close at a deadline: an environment event the driver triggers only if the\n# implementation declares it in the handshake (`env`); otherwise it is reported as UNDRIVEN_ENV.\n#: Sales close.\n#: x.conformance.role: env\naction close: open => not next.open\n\n# Sanity property for `check`; the driver's job is the action contracts above.\ninvariant seats <= 3\n",
+"obs": "# Observation projection: raw JSON state reported by booking_impl.py -> abstract state of booking.xry.\nschema = \"xiryu-obs/v1\"\nignore = [\"$.log\"]\n\n[map]\nseats = \"$.capacity - len($.bookings)\"\nopen = '$.phase == \"OPEN\"'\n",
+"source": "/home/rizumita/workspace/xiryu-conformance-rs/examples/conformance/obs.toml",
+"error": null,
+"steps": [
+{
+"raw": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"prev": null,
+"old": null,
+"at": "episode 0 reset",
+"image": {
+"seats": 3,
+"open": true
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "# Abstract seat booking that an implementation is driven against (`xiryu conformance`).\n# booking_impl.py is the reference implementation (and its deliberately broken variants);\n# obs.toml projects its raw JSON state onto these variables.\nmode bmc\nsteps 6\nint seats 0..3      # free seats\nvar open            # sales are open\n\ninit seats == 3 and open\n\n#: Customer books one seat.\n#: x.conformance.role: input\naction book: open and seats > 0 => next.seats == seats - 1\n#: Customer cancels a booking.\n#: x.conformance.role: input\naction cancel: open and seats < 3 => next.seats == seats + 1\n# Sales close at a deadline: an environment event the driver triggers only if the\n# implementation declares it in the handshake (`env`); otherwise it is reported as UNDRIVEN_ENV.\n#: Sales close.\n#: x.conformance.role: env\naction close: open => not next.open\n\n# Sanity property for `check`; the driver's job is the action contracts above.\ninvariant seats <= 3\n",
+"obs": "# Observation projection: raw JSON state reported by booking_impl.py -> abstract state of booking.xry.\nschema = \"xiryu-obs/v1\"\nignore = [\"$.log\"]\n\n[map]\nseats = \"$.capacity - len($.bookings)\"\nopen = '$.phase == \"OPEN\"'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"phase\":\"CLOSED\",\"capacity\":3,\"bookings\":[\"450721d3-a12c-4bb2-b447-9a307bbbc6eb\"],\"log\":[\"cancel\"]}",
+"prev": "{\"phase\":\"CLOSED\",\"capacity\":3,\"bookings\":[\"450721d3-a12c-4bb2-b447-9a307bbbc6eb\"],\"log\":[\"cancel\"]}",
+"old": {},
+"at": "episode 1 step 5 (`close` rejected)",
+"image": {
+"seats": 2,
+"open": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"phase\":\"CLOSED\",\"capacity\":3,\"bookings\":[\"450721d3-a12c-4bb2-b447-9a307bbbc6eb\"],\"log\":[\"cancel\"]}",
+"prev": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[\"450721d3-a12c-4bb2-b447-9a307bbbc6eb\"],\"log\":[\"cancel\"]}",
+"old": {},
+"at": "episode 1 step 4 (`close` applied)",
+"image": {
+"seats": 2,
+"open": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"phase\":\"CLOSED\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"prev": "{\"phase\":\"CLOSED\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"old": {},
+"at": "episode 0 step 2 (`cancel` rejected)",
+"image": {
+"seats": 3,
+"open": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"phase\":\"CLOSED\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"prev": "{\"phase\":\"CLOSED\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"old": {},
+"at": "episode 2 step 2 (`book` rejected)",
+"image": {
+"seats": 3,
+"open": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"phase\":\"CLOSED\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"prev": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"old": {},
+"at": "episode 0 step 1 (`close` applied)",
+"image": {
+"seats": 3,
+"open": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"phase\":\"CLOSED\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"prev": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"old": {},
+"at": "episode 2 step 1 (`close` applied)",
+"image": {
+"seats": 3,
+"open": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[\"450721d3-a12c-4bb2-b447-9a307bbbc6eb\"],\"log\":[\"cancel\"]}",
+"prev": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[],\"log\":[\"cancel\"]}",
+"old": {},
+"at": "episode 1 step 3 (`book` applied)",
+"image": {
+"seats": 2,
+"open": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[\"bb887aec-f8c1-423d-846a-64a43ebdfafd\"],\"log\":[]}",
+"prev": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"old": {},
+"at": "episode 1 step 1 (`book` applied)",
+"image": {
+"seats": 2,
+"open": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[],\"log\":[\"cancel\"]}",
+"prev": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[\"bb887aec-f8c1-423d-846a-64a43ebdfafd\"],\"log\":[]}",
+"old": {},
+"at": "episode 1 step 2 (`cancel` applied)",
+"image": {
+"seats": 3,
+"open": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"prev": null,
+"old": null,
+"at": "episode 0 reset",
+"image": {
+"seats": 3,
+"open": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"prev": null,
+"old": null,
+"at": "episode 1 reset",
+"image": {
+"seats": 3,
+"open": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"phase\":\"OPEN\",\"capacity\":3,\"bookings\":[],\"log\":[]}",
+"prev": null,
+"old": null,
+"at": "episode 2 reset",
+"image": {
+"seats": 3,
+"open": true
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 1\nint n 0..3\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nn = \"clamp(count($.xs, any($.xs, @ == 1)), 0, 3)\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"xs\":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,240,241,242,243,244,245,246,247,248,249,250,251,252,253,254,255,256,257,258,259,260,261,262,263,264,265,266,267,268,269,270,271,272,273,274,275,276,277,278,279,280,281,282,283,284,285,286,287,288,289,290,291,292,293,294,295,296,297,298,299,300,301,302,303,304,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,320,321,322,323,324,325,326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370,371,372,373,374,375,376,377,378,379,380,381,382,383,384,385,386,387,388,389,390,391,392,393,394,395,396,397,398,399,400,401,402,403,404,405,406,407,408,409,410,411,412,413,414,415,416,417,418,419,420,421,422,423,424,425,426,427,428,429,430,431,432,433,434,435,436,437,438,439,440,441,442,443,444,445,446,447,448,449,450,451,452,453,454,455,456,457,458,459,460,461,462,463,464,465,466,467,468,469,470,471,472,473,474,475,476,477,478,479,480,481,482,483,484,485,486,487,488,489,490,491,492,493,494,495,496,497,498,499]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"n": 3
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 1\nint n 0..3\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nn = \"coalesce(count($.xs, @.ok), 0)\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"xs\":[{\"ok\":true},{\"nope\":1}]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"error": "t0 step 0: map n: JSON path @.ok is undefined (guard it with exists()/coalesce())"
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 1\nmap st : alice | bob -> idle | busy = idle\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\n\"st[alice]\" = '$.a'\n\"st[bob]\" = '$.b'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"a\":\"idle\",\"b\":\"weird\"}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map st[bob]: st[bob]: value 'weird' is outside enum {idle, busy}"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 1\nvar armed\nvar fired\ninit not fired\naction fire: armed and not fired => next.fired\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"armed\"]\n[map]\nfired = \"$.fired\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"fired\":false}",
+"prev": "{\"fired\":false}",
+"old": {},
+"at": "episode 0 step 1 (`fire` rejected)",
+"image": {
+"fired": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"fired\":false}",
+"prev": null,
+"old": null,
+"at": "episode 0 reset",
+"image": {
+"fired": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 1\nvar h0\nvar h1\nvar h2\nvar h3\nvar h4\nvar h5\nvar h6\nvar h7\nvar h8\nvar h9\nvar h10\nvar h11\nvar h12\nvar x\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"h0\", \"h1\", \"h2\", \"h3\", \"h4\", \"h5\", \"h6\", \"h7\", \"h8\", \"h9\", \"h10\", \"h11\", \"h12\"]\n[map]\nx = \"$.x\"\n",
+"source": "obs",
+"error": "obs: hidden variables span more than 4096 abstract valuations",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 1\nvar v0\nvar v1\nvar v2\nvar v3\nvar v4\nvar v5\nvar v6\nvar v7\nvar v8\nvar v9\nvar v10\nvar v11\nvar v12\nvar v13\nvar v14\nvar v15\nvar v16\nvar w\ninit not w and not v0 and not v1 and not v2 and not v3 and not v4 and not v5 and not v6 and not v7 and not v8 and not v9 and not v10 and not v11 and not v12 and not v13 and not v14 and not v15 and not v16\nassume not v0\naction big: true => next.v0 and next.v1 and next.v2 and next.v3 and next.v4 and next.v5 and next.v6 and next.v7 and next.v8 and next.v9 and next.v10 and next.v11 and next.v12 and next.v13 and next.v14 and next.v15 and next.v16\naction on: not w => next.w\nforbid v0\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\nv4 = \"$.v4\"\nv5 = \"$.v5\"\nv6 = \"$.v6\"\nv7 = \"$.v7\"\nv8 = \"$.v8\"\nv9 = \"$.v9\"\nv10 = \"$.v10\"\nv11 = \"$.v11\"\nv12 = \"$.v12\"\nv13 = \"$.v13\"\nv14 = \"$.v14\"\nv15 = \"$.v15\"\nv16 = \"$.v16\"\nw = \"$.w\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"v0\":false,\"v1\":false,\"v2\":false,\"v3\":false,\"v4\":false,\"v5\":false,\"v6\":false,\"v7\":false,\"v8\":false,\"v9\":false,\"v10\":false,\"v11\":false,\"v12\":false,\"v13\":false,\"v14\":false,\"v15\":false,\"v16\":false,\"w\":false}",
+"prev": null,
+"old": null,
+"at": "episode 0 reset",
+"image": {
+"v0": false,
+"v1": false,
+"v2": false,
+"v3": false,
+"v4": false,
+"v5": false,
+"v6": false,
+"v7": false,
+"v8": false,
+"v9": false,
+"v10": false,
+"v11": false,
+"v12": false,
+"v13": false,
+"v14": false,
+"v15": false,
+"v16": false,
+"w": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"v0\":false,\"v1\":false,\"v2\":false,\"v3\":false,\"v4\":false,\"v5\":false,\"v6\":false,\"v7\":false,\"v8\":false,\"v9\":false,\"v10\":false,\"v11\":false,\"v12\":false,\"v13\":false,\"v14\":false,\"v15\":false,\"v16\":false,\"w\":true}",
+"prev": "{\"v0\":false,\"v1\":false,\"v2\":false,\"v3\":false,\"v4\":false,\"v5\":false,\"v6\":false,\"v7\":false,\"v8\":false,\"v9\":false,\"v10\":false,\"v11\":false,\"v12\":false,\"v13\":false,\"v14\":false,\"v15\":false,\"v16\":false,\"w\":false}",
+"old": {},
+"at": "episode 0 step 1 (`on` applied)",
+"image": {
+"v0": false,
+"v1": false,
+"v2": false,
+"v3": false,
+"v4": false,
+"v5": false,
+"v6": false,
+"v7": false,
+"v8": false,
+"v9": false,
+"v10": false,
+"v11": false,
+"v12": false,
+"v13": false,
+"v14": false,
+"v15": false,
+"v16": false,
+"w": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"v0\":false,\"v1\":false,\"v2\":false,\"v3\":false,\"v4\":false,\"v5\":false,\"v6\":false,\"v7\":false,\"v8\":false,\"v9\":false,\"v10\":false,\"v11\":false,\"v12\":false,\"v13\":false,\"v14\":false,\"v15\":false,\"v16\":false,\"w\":true}",
+"prev": "{\"v0\":false,\"v1\":false,\"v2\":false,\"v3\":false,\"v4\":false,\"v5\":false,\"v6\":false,\"v7\":false,\"v8\":false,\"v9\":false,\"v10\":false,\"v11\":false,\"v12\":false,\"v13\":false,\"v14\":false,\"v15\":false,\"v16\":false,\"w\":true}",
+"old": {},
+"at": "episode 0 step 2 (`big` rejected)",
+"image": {
+"v0": false,
+"v1": false,
+"v2": false,
+"v3": false,
+"v4": false,
+"v5": false,
+"v6": false,
+"v7": false,
+"v8": false,
+"v9": false,
+"v10": false,
+"v11": false,
+"v12": false,
+"v13": false,
+"v14": false,
+"v15": false,
+"v16": false,
+"w": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"v0\":false,\"v1\":false,\"v2\":false,\"v3\":false,\"v4\":false,\"v5\":false,\"v6\":false,\"v7\":false,\"v8\":false,\"v9\":false,\"v10\":false,\"v11\":false,\"v12\":false,\"v13\":false,\"v14\":false,\"v15\":false,\"v16\":false,\"w\":true}",
+"prev": "{\"v0\":false,\"v1\":false,\"v2\":false,\"v3\":false,\"v4\":false,\"v5\":false,\"v6\":false,\"v7\":false,\"v8\":false,\"v9\":false,\"v10\":false,\"v11\":false,\"v12\":false,\"v13\":false,\"v14\":false,\"v15\":false,\"v16\":false,\"w\":true}",
+"old": {},
+"at": "episode 0 step 3 (`big` rejected)",
+"image": {
+"v0": false,
+"v1": false,
+"v2": false,
+"v3": false,
+"v4": false,
+"v5": false,
+"v6": false,
+"v7": false,
+"v8": false,
+"v9": false,
+"v10": false,
+"v11": false,
+"v12": false,
+"v13": false,
+"v14": false,
+"v15": false,
+"v16": false,
+"w": true
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 1\nvar v0\nvar v1\nvar v2\nvar v3\nvar v4\nvar v5\nvar v6\nvar v7\nvar v8\nvar v9\nvar v10\nvar v11\nvar v12\nvar v13\nvar v14\nvar v15\nvar w\ninit not w and not v0 and not v1 and not v2 and not v3 and not v4 and not v5 and not v6 and not v7 and not v8 and not v9 and not v10 and not v11 and not v12 and not v13 and not v14 and not v15\nassume not v0\naction big: true => next.v0 and next.v1 and next.v2 and next.v3 and next.v4 and next.v5 and next.v6 and next.v7 and next.v8 and next.v9 and next.v10 and next.v11 and next.v12 and next.v13 and next.v14 and next.v15\naction on: not w => next.w\nforbid v0\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\nv4 = \"$.v4\"\nv5 = \"$.v5\"\nv6 = \"$.v6\"\nv7 = \"$.v7\"\nv8 = \"$.v8\"\nv9 = \"$.v9\"\nv10 = \"$.v10\"\nv11 = \"$.v11\"\nv12 = \"$.v12\"\nv13 = \"$.v13\"\nv14 = \"$.v14\"\nv15 = \"$.v15\"\nw = \"$.w\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"v0\":false,\"v1\":false,\"v2\":false,\"v3\":false,\"v4\":false,\"v5\":false,\"v6\":false,\"v7\":false,\"v8\":false,\"v9\":false,\"v10\":false,\"v11\":false,\"v12\":false,\"v13\":false,\"v14\":false,\"v15\":false,\"w\":false}",
+"prev": null,
+"old": null,
+"at": "episode 0 reset",
+"image": {
+"v0": false,
+"v1": false,
+"v2": false,
+"v3": false,
+"v4": false,
+"v5": false,
+"v6": false,
+"v7": false,
+"v8": false,
+"v9": false,
+"v10": false,
+"v11": false,
+"v12": false,
+"v13": false,
+"v14": false,
+"v15": false,
+"w": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"v0\":false,\"v1\":false,\"v2\":false,\"v3\":false,\"v4\":false,\"v5\":false,\"v6\":false,\"v7\":false,\"v8\":false,\"v9\":false,\"v10\":false,\"v11\":false,\"v12\":false,\"v13\":false,\"v14\":false,\"v15\":false,\"w\":true}",
+"prev": "{\"v0\":false,\"v1\":false,\"v2\":false,\"v3\":false,\"v4\":false,\"v5\":false,\"v6\":false,\"v7\":false,\"v8\":false,\"v9\":false,\"v10\":false,\"v11\":false,\"v12\":false,\"v13\":false,\"v14\":false,\"v15\":false,\"w\":false}",
+"old": {},
+"at": "episode 0 step 1 (`on` applied)",
+"image": {
+"v0": false,
+"v1": false,
+"v2": false,
+"v3": false,
+"v4": false,
+"v5": false,
+"v6": false,
+"v7": false,
+"v8": false,
+"v9": false,
+"v10": false,
+"v11": false,
+"v12": false,
+"v13": false,
+"v14": false,
+"v15": false,
+"w": true
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nx = \"not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not $.x\"\n",
+"source": "obs",
+"error": "obs [map] x: expression nested deeper than 64",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nx = \"not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not $.x\"\n",
+"source": "obs",
+"error": "obs [map] x: expression nested too deeply",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nx = '$.x == \"\\q\"'\n",
+"source": "obs",
+"error": "obs [map] x: invalid string literal \"\\q\" at offset 7 (Invalid \\escape: line 1 column 2 (char 1))",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nx = '$.x or exists($[\"*\"])'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"x\":false,\"*\":0,\"secret\":1}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.secret"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nx = '$.x'\n[ghost.g]\ntype = \"bool\"\ninit = \"false\"\nnext = \"$prev.f\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"x\":false,\"f\":true}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.f"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nx = '0 - $.v == -$.v'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"v\":0.12345678901234567890123456789012345}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"x": true
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = ['$[\"*\"]']\n[map]\nx = '$.x'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"x\":false,\"*\":0,\"secret\":1}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.secret"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nrank = '$.r'\n[map]\nx = '$.x'\n",
+"source": "obs",
+"error": null,
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 1\nvar x\ntrans true\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nx = \"$.x\"\n",
+"source": "obs",
+"error": null,
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"v0\"\n[map]\nst='$.s'\nflag='$.f'\nn='$.n'\n",
+"source": "obs",
+"error": "obs: `schema = \"xiryu-obs/v1\"` is required",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '$.a ='\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] flag: unexpected character '=' at offset 4",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '$.a == $.b == $.c'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] flag: chained comparison is not allowed; use `and` (at '==', offset 11)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '$.f and $.n'\nn = '$.n'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":true,\"n\":1}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"error": "t0 step 0: map flag: type error: operand of `and` must be a boolean, got number"
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":\"yes\",\"n\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"error": "t0 step 0: map flag: type error: flag: expected bool, got string"
+},
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"meta\":{\"a\":1},\"rows\":[{\"id\":1,\"ts\":\"x\"},{\"id\":2,\"ts\":\"y\"}]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.meta.a, $.rows[0].id, $.rows[0].ts, $.rows[1].id, $.rows[1].ts"
+]
+},
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"tags\":[]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.tags"
+]
+},
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":2.0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "idle",
+"flag": false,
+"n": 2
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":2.5}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map n: n: non-integral number 2.5 is outside int 0..3"
+]
+},
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":7}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map n: n: value 7 is outside int 0..3 (use clamp() only if saturation is intended)"
+]
+},
+{
+"raw": "{\"s\":\"other\",\"f\":false,\"n\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map st: st: value 'other' is outside enum {idle, busy}"
+]
+},
+{
+"raw": "{\"s\":\"sleeping\",\"f\":false,\"n\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map st: st: value 'sleeping' is outside enum {idle, busy}"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n[ghost.g]\ntype = \"bool\"\ninit = 'false'\n",
+"source": "obs",
+"error": "obs [ghost.g]: `next` expression (string) is required",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n[ghost.g]\ntype = \"bool\"\ninit = 'false'\nnext = 'true'\nextra = 1\n",
+"source": "obs",
+"error": "obs [ghost.g]: unknown key(s) extra",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n[ghost.g]\ntype = \"bool\"\ninit = 'ghost.g'\nnext = 'false'\n",
+"source": "obs",
+"error": "obs [ghost.g] init: ghost variables are not allowed here (at 'ghost', offset 0)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n[ghost.g]\ntype = \"int\"\ninit = '0'\nnext = '0'\n",
+"source": "obs",
+"error": "obs [ghost.g]: type \"int\" needs `range = [lo, hi]` with integers lo <= hi",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\nzz = 'true'\n",
+"source": "obs",
+"error": "obs [map] zz: undeclared abstract variable 'zz'",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '$.f'\nn = 'clamp($.n, 0, 3)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":7}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "idle",
+"flag": false,
+"n": 3
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '$prev.f'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] flag: `$prev` is only allowed in ghost `next` expressions (at '$prev', offset 0)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = '@.x'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] flag: `@` is only allowed inside the predicate of count/any/all or the value expression of object() (at '@', offset 0)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = 'case { else -> true; $.x -> false }'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] flag: `else` must be the last case branch (at '$', offset 21)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = 'case { true -> yes }'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] flag: bare identifier 'yes' is only allowed as a case result of an enum",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = 'exists($.a, $.b)'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] flag: exists() takes 1 argument(s), got 2",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = 'exists(len($.a))'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] flag: exists() takes a JSON path (`$...` or `@...`)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = 'foo'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] flag: unknown identifier 'foo' (JSON paths start with `$`; string literals use double quotes) (at 'foo', offset 0)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = '$.s'\nflag = 'ghost.nope'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] flag: unknown ghost variable 'nope' (at 'nope', offset 6)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nst = 'case { true -> sleeping }'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] st: 'sleeping' is not a value of enum {idle, busy}",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nst = '$.s'\nflag = '$.f'\n",
+"source": "obs",
+"error": "obs: abstract variable(s) neither mapped nor `hidden`: n",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nbogus = 1\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs: unknown top-level key(s) bogus",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"n\"]\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs [map] n: variable is both mapped and listed in `hidden`",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"zz\"]\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs: `hidden` names undeclared abstract variable 'zz'",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$\"]\n[map]\nst = '$.s'\nflag = 'is_null($.job.owner)'\nn = '$.n'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"error": "t0 step 0: map flag: JSON path $.job.owner is undefined (guard it with exists()/coalesce())"
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$.f\", \"$.n\"]\n[map]\nst = '$.s'\nflag = '$.a + $.b == 0.3'\nn = '$.price * 100 - 1229'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"a\":0.1,\"b\":0.2,\"price\":12.31}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "idle",
+"flag": true,
+"n": 2
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$.meta\", \"$.rows[*].ts\", \"$.rows[*].id\"]\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"meta\":{\"a\":1},\"rows\":[{\"id\":1,\"ts\":\"x\"},{\"id\":2,\"ts\":\"y\"}]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "idle",
+"flag": false,
+"n": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$.meta\", \"$.rows[*].ts\"]\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"meta\":{\"a\":1},\"rows\":[{\"id\":1,\"ts\":\"x\"},{\"id\":2,\"ts\":\"y\"}]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.rows[0].id, $.rows[1].id"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$.s\", \"$.f\", \"$.n\"]\n[map]\nst = 'case { any($.items, @.ok == false) -> busy; else -> idle }'\nflag = 'all($.items, exists(@.k)) and contains($.tags, \"x\") and not contains($.tags, \"y\")'\nn = 'count($.items, @.k == \"a\") + len($.tags) - 2'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"items\":[{\"k\":\"a\",\"ok\":true},{\"k\":\"b\",\"ok\":false},{\"k\":\"a\",\"ok\":true}],\"tags\":[\"x\",\"z\"]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "busy",
+"flag": true,
+"n": 2
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$.s\", \"$.f\", \"$.n\"]\n[map]\nst = 'case { exists($.job.owner) -> busy; else -> idle }'\nflag = 'is_null($.job.owner) == false and coalesce($.missing, $.job[\"pri ority\"], 9) == 1'\nn = 'coalesce($.opt.n, 0)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"job\":{\"owner\":\"u1\",\"pri ority\":1}}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "busy",
+"flag": true,
+"n": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"len($.a)\"]\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs: ignore entry 'len($.a)' must be a `$...` path",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nrank = 'case { true -> idle }'\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs rank: bare identifier 'idle' is only allowed as a case result of an enum",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nunmapped_fields = \"allow\"\n[map]\nst = '$.s'\nflag = '$.approver != $.requester'\nn = '$.n'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"approver\":[\"0b9f7c4e-1111-4a2b-9c3d-000000000001\"],\"requester\":[\"0b9f7c4e-1111-4a2b-9c3d-000000000001\"]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"error": "t0 step 0: map flag: type error: cannot compare array with array (only scalars are comparable)"
+},
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"approver\":\"0b9f7c4e-1111-4a2b-9c3d-000000000001\",\"requester\":7}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"error": "t0 step 0: map flag: type error: cannot compare string with number"
+},
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"approver\":\"0b9f7c4e-1111-4a2b-9c3d-000000000001\",\"requester\":\"0b9f7c4e-1111-4a2b-9c3d-000000000001\"}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "idle",
+"flag": false,
+"n": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"approver\":\"0b9f7c4e-1111-4a2b-9c3d-000000000001\",\"requester\":\"0b9f7c4e-1111-4a2b-9c3d-000000000002\"}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "idle",
+"flag": true,
+"n": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"approver\":true,\"requester\":1}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"error": "t0 step 0: map flag: type error: cannot compare bool with number"
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nunmapped_fields = \"allow\"\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"meta\":{\"a\":1},\"rows\":[{\"id\":1,\"ts\":\"x\"},{\"id\":2,\"ts\":\"y\"}]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "idle",
+"flag": false,
+"n": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nunmapped_fields = \"allow\"\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.xs[2]'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"xs\":[1,2]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"error": "t0 step 0: map n: JSON path $.xs[2] is undefined (guard it with exists()/coalesce())"
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nunmapped_fields = \"allow\"\n[map]\nst = '$.s'\nflag = '$.f'\nn = 'count($.items, true)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0,\"items\":{}}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"error": "t0 step 0: map n: type error: count() needs an array, got object"
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nunmapped_fields = \"allow\"\n[map]\nst = 'case { $.n == 0 -> idle }'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":2}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map st: no case branch holds and there is no `else` branch (not exhaustive)"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nunmapped_fields = \"allow\"\n[map]\nst = 'case { $.n >= 0 -> idle; $.n >= 1 -> busy }'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"st": "idle",
+"flag": false,
+"n": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"s\":\"idle\",\"f\":false,\"n\":1}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map st: case branches 1, 2 hold simultaneously (not exclusive)"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nunmapped_fields = \"maybe\"\n[map]\nst = '$.s'\nflag = '$.f'\nn = '$.n'\n",
+"source": "obs",
+"error": "obs: `unmapped_fields` must be \"reject\" or \"allow\"",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nenum st = idle | busy\nvar flag\nint n 0..3\ninit st == idle\naction go: st == idle => next.st == busy\nforbid false\n",
+"obs": "schema = 'xiryu-obs/v1'\n[map\n",
+"source": "obs",
+"error": "obs: invalid TOML (Expected ']' at the end of a table declaration (at line 2, column 5))",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nint c 0..3\ninit c == 0\naction up: c < 1 => next.c == c + 1\naction up2: c >= 2 and c < 3 => next.c == c + 1\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nc = \"$.c\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"c\":2}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"c": 2
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"c\":3}",
+"prev": "{\"c\":2}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"c": 3
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nint c 0..3\ninit c == 0\ntrans next.c == c + 1\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nc = \"$.c\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"c\":0}",
+"prev": "{\"c\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"c": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"c\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"c": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"c\":1}",
+"prev": "{\"c\":0}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"c": 1
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"c\":2}",
+"prev": "{\"c\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"c": 2
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"c\":2}",
+"prev": "{\"c\":1}",
+"old": {},
+"at": "t0 step 3",
+"image": {
+"c": 2
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nmap m : 007 | 7 -> bool = false\naction flip(k in m): not m[k] => next.m[k]\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nm = 'object($.m, @)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"m\":{\"007\":false,\"7\":false}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"@0.0": false,
+"@0.1": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"m\":{\"007\":true,\"7\":false}}",
+"prev": "{\"m\":{\"007\":false,\"7\":false}}",
+"old": {},
+"at": "t.json step 1",
+"image": {
+"@0.0": true,
+"@0.1": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nmap m : alice | bob -> bool = false\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nm = 'object($, @)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"alice\":false,\"bob\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"@0.0": false,
+"@0.1": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"alice\":{\"nested\":1},\"bob\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.alice.nested"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nmap ok : alice | bob -> bool = false\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nok = 'object($.users, any(@.jobs, @.done))'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"users\":{\"alice\":{\"jobs\":[{\"done\":false,\"secret\":1}]},\"bob\":{\"jobs\":[]}}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.users.alice.jobs[0].secret"
+]
+},
+{
+"raw": "{\"users\":{\"alice\":{\"jobs\":[{\"done\":false}]},\"bob\":{\"jobs\":[]}}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"@0.0": false,
+"@0.1": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nrel perm : alice | bob, d1 | d2 = false\nvar x\ninit not x\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nperm = 'object($.perm, @)'\nx = '$.x'\n",
+"source": "obs",
+"error": "obs [map] perm: 'perm' is a multi-argument `map` / `rel`; `object(...)` supports 1-arg maps only — name its cells one by one (`perm[k1,k2]`)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 2\nset m : a | b\naction put(k in m): not m[k] => next.m[k]\nforbid m[a] and m[b]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\n\"m[a]\" = '$.a'\n\"m[b]\" = '$.b'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"a\":false,\"b\":false}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"@0.0": false,
+"@0.1": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"a\":true,\"b\":false}",
+"prev": "{\"a\":false,\"b\":false}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"@0.0": true,
+"@0.1": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"a\":true,\"b\":true}",
+"prev": "{\"a\":true,\"b\":false}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"@0.0": true,
+"@0.1": true
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 2\nvar x\nvar y\nvar z\ninit not x\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"y\", \"z\"]\n[map]\nx = \"$.x\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"x\":false}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"x": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nint seen 0..2\nvar on\ninit seen == 0 and not on\naction toggle_on: not on and seen < 2 => next.on and next.seen == seen + 1\naction toggle_off: on => not next.on\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\non = \"$.on\"\nseen = \"ghost.ons\"\n[ghost.ons]\ntype = \"int\"\nrange = [0, 2]\ninit = \"0\"\nnext = 'case { $.on and not $prev.on -> ghost.ons + 1; else -> ghost.ons }'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"on\":false}",
+"prev": "{\"on\":true}",
+"old": {
+"ons": 1
+},
+"at": "t0 step 2",
+"image": {
+"on": false,
+"seen": 1
+},
+"ghosts": {
+"ons": 1
+},
+"rank": null
+},
+{
+"raw": "{\"on\":false}",
+"prev": "{\"on\":true}",
+"old": {
+"ons": 2
+},
+"at": "t0 step 4",
+"image": {
+"on": false,
+"seen": 2
+},
+"ghosts": {
+"ons": 2
+},
+"rank": null
+},
+{
+"raw": "{\"on\":false}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"on": false,
+"seen": 0
+},
+"ghosts": {
+"ons": 0
+},
+"rank": null
+},
+{
+"raw": "{\"on\":true}",
+"prev": "{\"on\":false}",
+"old": {
+"ons": 0
+},
+"at": "t0 step 1",
+"image": {
+"on": true,
+"seen": 1
+},
+"ghosts": {
+"ons": 1
+},
+"rank": null
+},
+{
+"raw": "{\"on\":true}",
+"prev": "{\"on\":false}",
+"old": {
+"ons": 1
+},
+"at": "t0 step 3",
+"image": {
+"on": true,
+"seen": 2
+},
+"ghosts": {
+"ons": 2
+},
+"rank": null
+},
+{
+"raw": "{\"on\":true}",
+"prev": "{\"on\":false}",
+"old": {
+"ons": 2
+},
+"at": "t0 step 5",
+"step": [
+"MAP_NOT_TOTAL",
+"ghost.ons next: ghost.ons: value 3 is outside int 0..2 (use clamp() only if saturation is intended)"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nmap slot : -1..2 -> idle | held = idle\naction claim(k in slot): slot[k] == idle => next.slot[k] == held\naction release(k in slot): slot[k] == held => next.slot[k] == idle\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[ghost.def_slot]\ntype = \"enum\"\nvalues = [\"idle\", \"held\"]\ninit = \"$.fb\"\nnext = \"$.fb\"\n\n[map]\nslot = 'object($.slots, @, default = ghost.def_slot)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"slots\":{\"-1\":\"idle\"},\"fb\":\"idle\"}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"@0.0": "idle",
+"@0.1": "idle",
+"@0.2": "idle",
+"@0.3": "idle"
+},
+"ghosts": {
+"def_slot": "idle"
+},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nmap slot : -1..2 -> idle | held = idle\naction claim(k in slot): slot[k] == idle => next.slot[k] == held\naction release(k in slot): slot[k] == held => next.slot[k] == idle\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nslot = 'object($.slots, @, default = $.fallback)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"slots\":{\"-1\":\"idle\"},\"fallback\":\"idle\"}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"@0.0": "idle",
+"@0.1": "idle",
+"@0.2": "idle",
+"@0.3": "idle"
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nmap slot : -1..2 -> idle | held = idle\naction claim(k in slot): slot[k] == idle => next.slot[k] == held\naction release(k in slot): slot[k] == held => next.slot[k] == idle\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nslot = 'object($.slots, @)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"slots\":{\"-1\":\"held\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\"}}",
+"prev": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\"}}",
+"old": {},
+"at": "t.json step 1",
+"image": {
+"@0.0": "held",
+"@0.1": "idle",
+"@0.2": "idle",
+"@0.3": "idle"
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\",\"+1\":\"idle\"}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map slot: unexpected key(s) in $.slots outside declared domain: '+1'"
+]
+},
+{
+"raw": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\",\"-0\":\"idle\"}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map slot: unexpected key(s) in $.slots outside declared domain: '-0'"
+]
+},
+{
+"raw": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\",\"007\":\"idle\"}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map slot: unexpected key(s) in $.slots outside declared domain: '007'"
+]
+},
+{
+"raw": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\",\"01\":\"idle\"}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map slot: unexpected key(s) in $.slots outside declared domain: '01'"
+]
+},
+{
+"raw": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\"}}",
+"prev": "{\"slots\":{\"-1\":\"held\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\"}}",
+"old": {},
+"at": "t.json step 2",
+"image": {
+"@0.0": "idle",
+"@0.1": "idle",
+"@0.2": "idle",
+"@0.3": "idle"
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\"}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"@0.0": "idle",
+"@0.1": "idle",
+"@0.2": "idle",
+"@0.3": "idle"
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nmap slot : -1..2 -> idle | held = idle\naction claim(k in slot): slot[k] == idle => next.slot[k] == held\naction release(k in slot): slot[k] == held => next.slot[k] == idle\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nslot = 'object($.slots, @, default = \"idle\")'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"01\":\"idle\",\"2\":\"idle\"}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map slot: unexpected key(s) in $.slots outside declared domain: '01'"
+]
+},
+{
+"raw": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\",\"+1\":\"idle\"}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map slot: unexpected key(s) in $.slots outside declared domain: '+1'"
+]
+},
+{
+"raw": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\",\"-0\":\"idle\"}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map slot: unexpected key(s) in $.slots outside declared domain: '-0'"
+]
+},
+{
+"raw": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\",\"007\":\"idle\"}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map slot: unexpected key(s) in $.slots outside declared domain: '007'"
+]
+},
+{
+"raw": "{\"slots\":{\"-1\":\"idle\",\"0\":\"idle\",\"1\":\"idle\",\"2\":\"idle\",\"01\":\"idle\"}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map slot: unexpected key(s) in $.slots outside declared domain: '01'"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nmap status : alice | bob -> idle | busy | done = idle\nmap counts : alice | bob -> 0..3 = 0\naction start(u in status): status[u] == idle and counts[u] < 3 => next.status[u] == busy and next.counts[u] == counts[u] + 1\naction finish(u in status): status[u] == busy => next.status[u] == done\nforbid false\n",
+"obs": "ignore = [\"$.users[*].secret\"]\nschema = \"xiryu-obs/v1\"\n\n[map]\nstatus = 'object($.users, @.status)'\ncounts = 'object($.users, @.n)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"users\":{\"alice\":{\"status\":\"idle\",\"n\":0,\"secret\":\"leak\"},\"bob\":{\"status\":\"idle\",\"n\":0}}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"@0.0": "idle",
+"@0.1": "idle",
+"@1.0": 0,
+"@1.1": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nmap status : alice | bob -> idle | busy | done = idle\nmap counts : alice | bob -> 0..3 = 0\naction start(u in status): status[u] == idle and counts[u] < 3 => next.status[u] == busy and next.counts[u] == counts[u] + 1\naction finish(u in status): status[u] == busy => next.status[u] == done\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nstatus = 'object($.users, @.status)'\ncounts = 'object($.users, @.n)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"users\":{\"alice\":{\"status\":\"idle\",\"n\":0,\"secret\":\"leak\"},\"bob\":{\"status\":\"idle\",\"n\":0}}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.users.alice.secret"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nmap status : alice | bob -> idle | busy | done = idle\nmap counts : alice | bob -> 0..3 = 0\naction start(u in status): status[u] == idle and counts[u] < 3 => next.status[u] == busy and next.counts[u] == counts[u] + 1\naction finish(u in status): status[u] == busy => next.status[u] == done\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nstatus = 'object($.users, @.status, default = idle)'\ncounts = 'object($.users, @.n, default = 0)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"users\":{\"alice\":{\"status\":\"busy\",\"n\":1}}}",
+"prev": "{\"users\":{}}",
+"old": {},
+"at": "t.json step 1",
+"image": {
+"@0.0": "busy",
+"@0.1": "idle",
+"@1.0": 1,
+"@1.1": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"users\":{}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"@0.0": "idle",
+"@0.1": "idle",
+"@1.0": 0,
+"@1.1": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nmap status : alice | bob -> idle | busy | done = idle\nmap counts : alice | bob -> 0..3 = 0\naction start(u in status): status[u] == idle and counts[u] < 3 => next.status[u] == busy and next.counts[u] == counts[u] + 1\naction finish(u in status): status[u] == busy => next.status[u] == done\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nstatus = 'object($.users, case { @.state == \"IDLE\" -> idle; @.state == \"BUSY\" -> busy; else -> done })'\ncounts = 'object($.users, @.n)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"users\":{\"alice\":{\"state\":\"BUSY\",\"n\":1},\"bob\":{\"state\":\"IDLE\",\"n\":0}}}",
+"prev": "{\"users\":{\"alice\":{\"state\":\"IDLE\",\"n\":0},\"bob\":{\"state\":\"IDLE\",\"n\":0}}}",
+"old": {},
+"at": "t.json step 1",
+"image": {
+"@0.0": "busy",
+"@0.1": "idle",
+"@1.0": 1,
+"@1.1": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"users\":{\"alice\":{\"state\":\"DONE\",\"n\":1},\"bob\":{\"state\":\"IDLE\",\"n\":0}}}",
+"prev": "{\"users\":{\"alice\":{\"state\":\"BUSY\",\"n\":1},\"bob\":{\"state\":\"IDLE\",\"n\":0}}}",
+"old": {},
+"at": "t.json step 2",
+"image": {
+"@0.0": "done",
+"@0.1": "idle",
+"@1.0": 1,
+"@1.1": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"users\":{\"alice\":{\"state\":\"IDLE\",\"n\":0},\"bob\":{\"state\":\"IDLE\",\"n\":0}}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"@0.0": "idle",
+"@0.1": "idle",
+"@1.0": 0,
+"@1.1": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nmap status : alice | bob -> idle | busy | done = idle\nmap counts : alice | bob -> 0..3 = 0\naction start(u in status): status[u] == idle and counts[u] < 3 => next.status[u] == busy and next.counts[u] == counts[u] + 1\naction finish(u in status): status[u] == busy => next.status[u] == done\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nstatus = 'object($.s, @)'\ncounts = 'object($.c, @)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"s\":{\"alice\":123,\"bob\":\"idle\"},\"c\":{\"alice\":0,\"bob\":0}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map status[alice]: status[alice]: expected an enum value (string), got number"
+]
+},
+{
+"raw": "{\"s\":{\"alice\":\"idle\",\"bob\":\"idle\"},\"c\":{\"alice\":1.5,\"bob\":0}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map counts[alice]: counts[alice]: non-integral number 1.5 is outside int 0..3"
+]
+},
+{
+"raw": "{\"s\":{\"alice\":\"idle\",\"bob\":\"idle\"},\"c\":{\"alice\":99,\"bob\":0}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map counts[alice]: counts[alice]: value 99 is outside int 0..3 (use clamp() only if saturation is intended)"
+]
+},
+{
+"raw": "{\"s\":{\"alice\":\"idle\",\"bob\":\"idle\"},\"c\":{\"alice\":\"zero\",\"bob\":0}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map counts[alice]: counts[alice]: expected an integer, got string"
+]
+},
+{
+"raw": "{\"s\":{\"alice\":\"weird\",\"bob\":\"idle\"},\"c\":{\"alice\":0,\"bob\":0}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map status[alice]: status[alice]: value 'weird' is outside enum {idle, busy, done}"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nmap status : alice | bob -> idle | busy | done = idle\nmap counts : alice | bob -> 0..3 = 0\naction start(u in status): status[u] == idle and counts[u] < 3 => next.status[u] == busy and next.counts[u] == counts[u] + 1\naction finish(u in status): status[u] == busy => next.status[u] == done\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nstatus = 'object($.s, @)'\ncounts = 'object($.c, @, default = $.x == $.y)'\n",
+"source": "obs",
+"error": "obs [map] counts default: default expression produces bool, expected int 0..3",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 3\nmap status : alice | bob -> idle | busy | done = idle\nmap counts : alice | bob -> 0..3 = 0\naction start(u in status): status[u] == idle and counts[u] < 3 => next.status[u] == busy and next.counts[u] == counts[u] + 1\naction finish(u in status): status[u] == busy => next.status[u] == done\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nstatus = 'object($.s, @)'\ncounts = 'object($.c, @, default = -1)'\n",
+"source": "obs",
+"error": "obs [map] counts default: invalid default value: obs [map] counts default: value -1 is outside int 0..3 (use clamp() only if saturation is intended)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 3\nmap status : alice | bob -> idle | busy | done = idle\nmap counts : alice | bob -> 0..3 = 0\naction start(u in status): status[u] == idle and counts[u] < 3 => next.status[u] == busy and next.counts[u] == counts[u] + 1\naction finish(u in status): status[u] == busy => next.status[u] == done\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nstatus = 'object($.s, @)'\ncounts = 'object($.c, @, default = 99)'\n",
+"source": "obs",
+"error": "obs [map] counts default: invalid default value: obs [map] counts default: value 99 is outside int 0..3 (use clamp() only if saturation is intended)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 3\nmap status : alice | bob -> idle | busy | done = idle\nmap counts : alice | bob -> 0..3 = 0\naction start(u in status): status[u] == idle and counts[u] < 3 => next.status[u] == busy and next.counts[u] == counts[u] + 1\naction finish(u in status): status[u] == busy => next.status[u] == done\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nstatus = 'object($.s, @, default = \"bogus\")'\ncounts = 'object($.c, @)'\n",
+"source": "obs",
+"error": "obs [map] status default: invalid default value: obs [map] status default: value 'bogus' is outside enum {idle, busy, done}",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 3\nmap status : alice | bob -> idle | busy | done = idle\nmap counts : alice | bob -> 0..3 = 0\naction start(u in status): status[u] == idle and counts[u] < 3 => next.status[u] == busy and next.counts[u] == counts[u] + 1\naction finish(u in status): status[u] == busy => next.status[u] == done\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nstatus = 'object($.s, @, default = bogus)'\ncounts = 'object($.c, @)'\n",
+"source": "obs",
+"error": "obs [map] status default: 'bogus' is not a value of enum {idle, busy, done}",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 3\nset members : alice | bob | carol = {alice}\naction join(k in members): not members[k] => next.members[k]\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nmembers = 'object($.roles, @ == \"member\")'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"roles\":{\"alice\":\"member\",\"bob\":\"guest\",\"carol\":\"guest\"}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"@0.0": true,
+"@0.1": false,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"roles\":{\"alice\":\"member\",\"bob\":\"member\",\"carol\":\"guest\"}}",
+"prev": "{\"roles\":{\"alice\":\"member\",\"bob\":\"guest\",\"carol\":\"guest\"}}",
+"old": {},
+"at": "t.json step 1",
+"image": {
+"@0.0": true,
+"@0.1": true,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nvar armed\nvar fired\ninit not armed and not fired\naction arm: not armed => next.armed\naction fire: armed and not fired => next.fired\nforbid armed\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"armed\"]\n[map]\nfired = \"$.fired\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"fired\":false}",
+"prev": "{\"fired\":false}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"fired": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"fired\":false}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"fired": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nvar armed\nvar fired\ninit not armed and not fired\naction arm: not armed => next.armed\naction fire: armed and not fired => next.fired\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"armed\"]\n[map]\nfired = \"$.fired\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"fired\":false}",
+"prev": "{\"fired\":false}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"fired": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"fired\":false}",
+"prev": "{\"fired\":false}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"fired": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"fired\":false}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"fired": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"fired\":true}",
+"prev": "{\"fired\":false}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"fired": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"fired\":true}",
+"prev": "{\"fired\":false}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"fired": true
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nvar armed\nvar fired\ninit not armed and not fired\naction arm: not armed => next.armed\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"armed\"]\n[map]\nfired = \"$.fired\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"fired\":false}",
+"prev": "{\"fired\":false}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"fired": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"fired\":false}",
+"prev": "{\"fired\":false}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"fired": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"fired\":false}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"fired": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nvar h\nint x 0..2\ninit x == 0\naction inc: x < 2 => next.x == x + 1\nforbid (x == 1 and h) or (x == 2 and not h)\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"h\"]\n[map]\nx = \"$.x\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"x\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"x": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"x\":1}",
+"prev": "{\"x\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"x": 1
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"x\":2}",
+"prev": "{\"x\":1}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"x": 2
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nvar h\nint x 0..2\ninit x == 0\naction inc: x < 2 => next.x == x + 1\nforbid x == 1 and h\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"h\"]\n[map]\nx = \"$.x\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"x\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"x": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"x\":1}",
+"prev": "{\"x\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"x": 1
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"x\":2}",
+"prev": "{\"x\":1}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"x": 2
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 3\nvar h\nint x 0..2\ninit x == 0\naction inc: x < 2 => next.x == x + 1\nforbid x == 1 and h\nforbid x == 1 and not h\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"h\"]\n[map]\nx = \"$.x\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"x\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"x": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"x\":1}",
+"prev": "{\"x\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"x": 1
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"x\":2}",
+"prev": "{\"x\":1}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"x": 2
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\"@rank\" = \"$.work\"\nignore = [\"$.work\"]\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"work\":3}",
+"prev": "{\"ph\":\"a\",\"k\":0,\"work\":3}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 3
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"work\":3}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 3
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\"@rank\" = \"$.work\"\nignore = [\"$.work\"]\nrank = \"0\"\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": "obs: give either `rank` or `\"@rank\"`, not both",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": "{\"ph\":\"b\",\"k\":0}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t1 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t2 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":1}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "a",
+"k": 1
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":1}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 1
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":1}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t1 step 1",
+"image": {
+"ph": "b",
+"k": 1
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"c\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "c",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"c\",\"k\":2}",
+"prev": "{\"ph\":\"b\",\"k\":0}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"ph": "c",
+"k": 2
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nph = \"$.ph\"\nk = \"ghost.b\"\n[ghost.a]\ntype = \"int\"\nrange = [0, 2]\ninit = \"$.k\"\nnext = \"$.k\"\n[ghost.b]\ntype = \"int\"\nrange = [0, 2]\ninit = \"0\"\nnext = \"ghost.a\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {
+"a": 0,
+"b": 0
+},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {
+"a": 0,
+"b": 0
+},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {
+"a": 0,
+"b": 0
+},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"k\"]\nignore = [\"$.k\"]\n[map]\nph = \"$.ph\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a"
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b"
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$\"]\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$.k\"]\n[map]\nph = \"$.ph\"\nk = \"0\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$.k\"]\n[map]\nph = \"$.ph\"\nk = \"ghost.g\"\n[ghost.g]\ntype = \"int\"\nrange = [0, 2]\ninit = \"0\"\nnext = \"ghost.g\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {
+"g": 0
+},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {
+"g": 0
+},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {
+"g": 0
+},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$.meta\"]\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"meta\":{\"x\":1,\"y\":2,\"z\":[3]}}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"meta\":{\"x\":1}}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$.obj\"]\n[map]\nph = \"$.obj.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"obj\":{\"ph\":\"a\",\"meta\":0},\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"obj\":{\"ph\":\"b\",\"meta\":0},\"k\":0}",
+"prev": "{\"obj\":{\"ph\":\"a\",\"meta\":0},\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$[*]\"]\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\npartition_by = \"$\"\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": "obs: `partition_by` must be a `$.field...` path (not `$` itself)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\npartition_by = \"$.a[*]\"\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": "obs partition_by: expected a non-negative integer index or a string key in `[...]` (at '*', offset 4)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\npartition_by = \"$.e\"\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"e\":1,\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0[1] step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"e\":1,\"ph\":\"b\",\"k\":0}",
+"prev": "{\"e\":1,\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0[1] step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"e\":2,\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0[2] step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\npartition_by = \"len($.a)\"\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": "obs: `partition_by` must be a `$.field...` path (not `$` itself)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\npartition_by = 3\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": "obs: `partition_by` must be a JSON path string",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nrank = \"$.work\"\nignore = [\"$.work\"]\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"work\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0,\"work\":2}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 0
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"work\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 0
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"work\":1}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 1
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"work\":2}",
+"prev": "{\"ph\":\"a\",\"k\":0,\"work\":3}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 2
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"work\":3}",
+"prev": "{\"ph\":\"a\",\"k\":0,\"work\":3}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 3
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"work\":3}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 3
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0,\"work\":-1}",
+"prev": "{\"ph\":\"a\",\"k\":0,\"work\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": -1
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0,\"work\":1}",
+"prev": "{\"ph\":\"a\",\"k\":0,\"work\":1}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": 1
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0,\"work\":1}",
+"prev": "{\"ph\":\"b\",\"k\":0,\"work\":1}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": 1
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0,\"work\":1}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": 1
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0,\"work\":5}",
+"prev": "{\"ph\":\"a\",\"k\":0,\"work\":0}",
+"old": {},
+"at": "t0 step 3",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": 5
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0,\"work\":5}",
+"prev": "{\"ph\":\"b\",\"k\":0,\"work\":1}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": 5
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nrank = \"1\"\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 1
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": 1
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\n",
+"obs": "schema = \"xiryu-obs/v1\"\nunmapped_fields = \"allow\"\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\naction jump: ph == a => next.ph == c\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"c\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "c",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid false\naction noop: true => next.ph == ph\n",
+"obs": "schema = \"xiryu-obs/v1\"\nrank = \"$.work\"\nignore = [\"$.work\"]\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"work\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0,\"work\":1}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 0
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"work\":1}",
+"prev": "{\"ph\":\"a\",\"k\":0,\"work\":1}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 1
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0,\"work\":1}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": 1
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nenum ph = a | b | c\nint k 0..2\ninit ph == a and k == 0\nassume not (ph == c and k == 2)\naction ab: ph == a => next.ph == b\naction bc: ph == b => next.ph == c\naction inc: k < 2 => next.k == k + 1\ntrans next.ph == c -> ph != a\nforbid ph == c and k == 1\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nph = \"$.ph\"\nk = \"$.k\"\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"a\",\"k\":0}",
+"prev": null,
+"old": null,
+"at": "t1 step 0",
+"image": {
+"ph": "a",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"ph": "b",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"b\",\"k\":1}",
+"prev": "{\"ph\":\"b\",\"k\":0}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"ph": "b",
+"k": 1
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"c\",\"k\":0}",
+"prev": "{\"ph\":\"a\",\"k\":0}",
+"old": {},
+"at": "t1 step 1",
+"image": {
+"ph": "c",
+"k": 0
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"ph\":\"c\",\"k\":1}",
+"prev": "{\"ph\":\"b\",\"k\":1}",
+"old": {},
+"at": "t0 step 3",
+"image": {
+"ph": "c",
+"k": 1
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nbusy = 'count($.big, @ > 0) >= 0'\nlocked = 'object($.locks, @)'\n",
+"source": "obs",
+"error": null,
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nlocked = 'object($.locks, @)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map locked: object path $.locks is missing"
+]
+},
+{
+"raw": "{\"locks\":42,\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map locked: object path $.locks must be a JSON object, got number"
+]
+},
+{
+"raw": "{\"locks\":[false,false,false],\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map locked: object path $.locks must be a JSON object, got array"
+]
+},
+{
+"raw": "{\"locks\":\"none\",\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map locked: object path $.locks must be a JSON object, got string"
+]
+},
+{
+"raw": "{\"locks\":null,\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map locked: object path $.locks must be a JSON object, got null"
+]
+},
+{
+"raw": "{\"locks\":{\"alice\":false,\"bob\":false,\"carol\":false,\"dave\":false},\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map locked: unexpected key(s) in $.locks outside declared domain: 'dave'"
+]
+},
+{
+"raw": "{\"locks\":{\"alice\":false,\"bob\":false,\"carol\":false},\"busy\":false}",
+"prev": "{\"locks\":{\"alice\":true,\"bob\":false,\"carol\":false},\"busy\":true}",
+"old": {},
+"at": "t.json step 2",
+"image": {
+"busy": false,
+"@0.0": false,
+"@0.1": false,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"locks\":{\"alice\":false,\"bob\":false,\"carol\":false},\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"busy": false,
+"@0.0": false,
+"@0.1": false,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"locks\":{\"alice\":false,\"bob\":false},\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map locked: missing key(s) in $.locks (no `default` specified): 'carol'"
+]
+},
+{
+"raw": "{\"locks\":{\"alice\":false,\"bob\":true,\"carol\":false},\"busy\":true}",
+"prev": "{\"locks\":{\"alice\":false,\"bob\":false,\"carol\":false},\"busy\":false}",
+"old": {},
+"at": "t.json step 1",
+"image": {
+"busy": true,
+"@0.0": false,
+"@0.1": true,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"locks\":{\"alice\":false,\"bob\":true,\"carol\":false},\"busy\":true}",
+"prev": "{\"locks\":{\"alice\":false,\"bob\":false,\"carol\":false},\"busy\":false}",
+"old": {},
+"at": "t.json step 3",
+"image": {
+"busy": true,
+"@0.0": false,
+"@0.1": true,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"locks\":{\"alice\":true,\"bob\":false,\"carol\":false},\"busy\":true}",
+"prev": "{\"locks\":{\"alice\":false,\"bob\":false,\"carol\":false},\"busy\":false}",
+"old": {},
+"at": "t.json step 1",
+"image": {
+"busy": true,
+"@0.0": true,
+"@0.1": false,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nlocked = 'object($.locks, @, default = false)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"locks\":{\"alice\":false,\"dave\":false},\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map locked: unexpected key(s) in $.locks outside declared domain: 'dave'"
+]
+},
+{
+"raw": "{\"locks\":{\"alice\":true},\"busy\":true}",
+"prev": "{\"locks\":{},\"busy\":false}",
+"old": {},
+"at": "t.json step 1",
+"image": {
+"busy": true,
+"@0.0": true,
+"@0.1": false,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"locks\":{},\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"busy": false,
+"@0.0": false,
+"@0.1": false,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n\n[map]\nlocked = 'object($.locks, not is_null(@))'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"locks\":{\"alice\":{\"nested\":1},\"bob\":null,\"carol\":null},\"busy\":true}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"UNMAPPED_FIELD",
+"JSON value(s) read by no mapping and not in `ignore`: $.locks.alice.nested"
+]
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\n\"locked[alice]\" = '$.a'\nlocked = 'object($.locks, @)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: cannot mix whole-map `object(...)` with per-cell mapping for 'locked[alice]'",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\n\"locked[alice]\" = 'contains($.held, \"alice\")'\n\"locked[bob]\" = 'contains($.held, \"bob\")'\n\"locked[carol]\" = 'contains($.held, \"carol\")'\nbusy = 'len($.held) > 0'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"held\":[\"alice\"]}",
+"prev": "{\"held\":[\"alice\"]}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"@0.0": true,
+"@0.1": false,
+"@0.2": false,
+"busy": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"held\":[\"alice\"]}",
+"prev": "{\"held\":[]}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"@0.0": true,
+"@0.1": false,
+"@0.2": false,
+"busy": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"held\":[\"bob\"]}",
+"prev": "{\"held\":[]}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"@0.0": false,
+"@0.1": true,
+"@0.2": false,
+"busy": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"held\":[\"bob\"]}",
+"prev": "{\"held\":[]}",
+"old": {},
+"at": "t0 step 4",
+"image": {
+"@0.0": false,
+"@0.1": true,
+"@0.2": false,
+"busy": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"held\":[]}",
+"prev": "{\"held\":[\"alice\"]}",
+"old": {},
+"at": "t0 step 3",
+"image": {
+"@0.0": false,
+"@0.1": false,
+"@0.2": false,
+"busy": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"held\":[]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"@0.0": false,
+"@0.1": false,
+"@0.2": false,
+"busy": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\n\"locked[alice]\" = 'contains($.held, \"alice\")'\n\"locked[bob]\" = 'contains($.held, \"bob\")'\n\"locked[carol]\" = 'contains($.held, \"carol\")'\nbusy = 'len($.held) > 0'\nlocked = '$.held'\n",
+"source": "obs",
+"error": "obs [map] locked: 'locked' is a whole `map` / `set`; project it with `object($..., ...)` (Issue #119 Phase 3) or name its cells one by one (`locked[key]`)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\n\"locked[alice]\" = 'contains($.held, \"alice\")'\n\"locked[bob]\" = 'contains($.held, \"bob\")'\n\"locked[dave]\" = 'contains($.held, \"dave\")'\nbusy = 'len($.held) > 0'\n",
+"source": "obs",
+"error": "obs [map] locked[dave]: undeclared abstract variable 'locked[dave]'",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\n\"locked[alice]\" = 'contains($.held, \"alice\")'\n\"locked[bob]\" = 'contains($.held, \"bob\")'\nbusy = 'len($.held) > 0'\n",
+"source": "obs",
+"error": "obs: abstract variable(s) neither mapped nor `hidden`: locked[carol]",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\n\"locked[alice]\" = 'contains($.held, \"alice\")'\n\"locked[bob]\" = 'contains($.held, \"bob\")'\nbusy = 'len($.held) > 0'\n\"@0.2\" = 'true'\n",
+"source": "obs",
+"error": "obs [map] @0.2: undeclared abstract variable '@0.2'",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = '$.locks'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: 'locked' is a whole `map` / `set`; project it with `object($..., ...)` (Issue #119 Phase 3) or name its cells one by one (`locked[key]`)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'not object($.locks, @)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: 'locked' is a whole `map` / `set`; project it with `object($..., ...)` (Issue #119 Phase 3) or name its cells one by one (`locked[key]`)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object(\"$.locks\", @)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: first argument of object() must be a `$...` JSON path",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object($.locks)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: object() requires a value expression as its second argument (at ')', offset 14)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object($.locks, @)'\n\"locked[alice]\" = '$.a'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked[alice]: cannot mix per-cell mapping 'locked[alice]' with whole-map `object(...)` for 'locked'",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object($.locks, @)'\nbusy = 'object($.b, @)'\n",
+"source": "obs",
+"error": "obs [map] busy: `object(...)` is only allowed for a 1-arg `map` / `set` (or 1-arg record-map field), not 'busy'",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object($.locks, @, default = \"yes\")'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked default: invalid default value: obs [map] locked default: expected bool, got string",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object($.locks, @, default = 0)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked default: invalid default value: obs [map] locked default: expected bool, got number",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object($.locks, @, default = @)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: `@` is only allowed inside the predicate of count/any/all or the value expression of object() (at '@', offset 29)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object($.locks, @, default = bogus)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked default: bare identifier 'bogus' is only allowed as a case result of an enum",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object($.locks, @, default = false, default = true)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: expected ')' (at ',', offset 34)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object($.locks, @, false)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: expected `default = <expr>` as the optional third argument of object() (at 'false', offset 19)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object($.locks, @, foo = false)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: expected `default = <expr>` as the optional third argument of object() (at 'foo', offset 19)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object($.locks, object($.a, @))'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: `object(...)` is only allowed as the top-level `[map]` expression for a 1-arg map/set (at 'object', offset 16)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object(123, @)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: first argument of object() must be a `$...` JSON path",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nlocked = 'object(@, @)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: `@` is only allowed inside the predicate of count/any/all or the value expression of object() (at '@', offset 7)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\n[map]\nunknown = 'object($.locks, @)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] unknown: undeclared abstract variable 'unknown'",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"busy\"]\n\n[map]\nlocked = 'object($[\"lock table\"].cur, @)'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"lock table\":{\"cur\":{\"alice\":false,\"bob\":false,\"carol\":false}}}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"@0.0": false,
+"@0.1": false,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"lock table\":{\"cur\":{\"alice\":false,\"bob\":true,\"carol\":false}}}",
+"prev": "{\"lock table\":{\"cur\":{\"alice\":false,\"bob\":false,\"carol\":false}}}",
+"old": {},
+"at": "t.json step 1",
+"image": {
+"@0.0": false,
+"@0.1": true,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"locked\"]\n[map]\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs: 'locked' is a whole `map` / `set`; `hidden` must name its cells one by one (`locked[key]`) (whole-map `hidden` is not supported; Issue #119 Phase 3 covers `[map]` `object(...)` only)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"locked\"]\n[map]\nbusy = 'len($.held) > 0'\n",
+"source": "obs",
+"error": "obs: 'locked' is a whole `map` / `set`; `hidden` must name its cells one by one (`locked[key]`) (whole-map `hidden` is not supported; Issue #119 Phase 3 covers `[map]` `object(...)` only)",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"locked[alice]\"]\n[map]\nlocked = 'object($.locks, @)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": "obs [map] locked: cannot mix whole-map `object(...)` with `hidden` cell 'locked[alice]'",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"locked[carol]\"]\n[map]\n\"locked[alice]\" = 'contains($.held, \"alice\")'\n\"locked[bob]\" = 'contains($.held, \"bob\")'\nbusy = 'len($.held) > 0'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"held\":[\"alice\"]}",
+"prev": "{\"held\":[\"alice\"]}",
+"old": {},
+"at": "t0 step 2",
+"image": {
+"@0.0": true,
+"@0.1": false,
+"busy": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"held\":[\"alice\"]}",
+"prev": "{\"held\":[]}",
+"old": {},
+"at": "t0 step 1",
+"image": {
+"@0.0": true,
+"@0.1": false,
+"busy": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"held\":[\"bob\"]}",
+"prev": "{\"held\":[]}",
+"old": {},
+"at": "t0 step 4",
+"image": {
+"@0.0": false,
+"@0.1": true,
+"busy": true
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"held\":[]}",
+"prev": "{\"held\":[\"alice\"]}",
+"old": {},
+"at": "t0 step 3",
+"image": {
+"@0.0": false,
+"@0.1": false,
+"busy": false
+},
+"ghosts": {},
+"rank": null
+},
+{
+"raw": "{\"held\":[]}",
+"prev": null,
+"old": null,
+"at": "t0 step 0",
+"image": {
+"@0.0": false,
+"@0.1": false,
+"busy": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\nhidden = [\"locked[dave]\"]\n[map]\n\"locked[alice]\" = 'contains($.held, \"alice\")'\n\"locked[bob]\" = 'contains($.held, \"bob\")'\nbusy = 'len($.held) > 0'\n",
+"source": "obs",
+"error": "obs: `hidden` names undeclared abstract variable 'locked[dave]'",
+"steps": []
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\nignore = [\"$.present[*]\"]\n\n[map]\nlocked = 'object($.present, true, default = false)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"present\":{},\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"busy": false,
+"@0.0": false,
+"@0.1": false,
+"@0.2": false
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "schema = \"xiryu-obs/v1\"\nunmapped_fields = \"allow\"\n\n[map]\nlocked = 'object($.locks, true)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"locks\":{\"alice\":1,\"bob\":1,\"carol\":1},\"busy\":false}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"image": {
+"busy": false,
+"@0.0": true,
+"@0.1": true,
+"@0.2": true
+},
+"ghosts": {},
+"rank": null
+}
+]
+},
+{
+"spec": "mode bmc\nsteps 4\nmap locked : alice | bob | carol -> bool = false\nvar busy\ninit not busy\naction lock(k in locked): not locked[k] and not busy => next.locked[k] and next.busy\naction unlock(k in locked): locked[k] => not next.locked[k] and not next.busy\nforbid locked[alice] and locked[bob]\n",
+"obs": "unmapped_fields = \"allow\"\nschema = \"xiryu-obs/v1\"\n\n[map]\nlocked = 'object($.locks, @)'\nbusy = '$.busy'\n",
+"source": "obs",
+"error": null,
+"steps": [
+{
+"raw": "{\"locks\":{\"alice\":{\"nested\":1},\"bob\":null,\"carol\":null},\"busy\":true}",
+"prev": null,
+"old": null,
+"at": "t.json step 0",
+"step": [
+"MAP_NOT_TOTAL",
+"map locked[alice]: locked[alice]: expected bool, got object"
+]
+}
+]
+}
+]

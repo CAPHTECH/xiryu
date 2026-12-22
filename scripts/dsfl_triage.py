@@ -41,7 +41,7 @@ def campaign(args):
         # Keep the normal CLI's input validation, process lifecycle and replay budget.
         with redirect_stdout(io.StringIO()):
             code = conformance.run_conformance_cli(
-                args.spec, args.obs, domain=args.domain, cmd=args.cmd, export_contracts_to=None,
+                args.spec, args.obs, domain=args.domain, cmd=args.cmd,
                 pbt_dir=str(directory), pbt_strategy=args.pbt_strategy, seed=seed,
                 episodes=args.episodes, depth=args.depth, shrink_budget=args.shrink_budget,
                 timeout=args.timeout, unit_guidance=unit)

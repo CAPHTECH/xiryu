@@ -25,7 +25,7 @@ class Ranking(unittest.TestCase):
 
     def generate(self, model="model.dsl", obs="obs.toml"):
         folder = self.root/"sample"
-        p = subprocess.run([sys.executable, "-B", REPO/"xiryu-forge/delegate.py", "conformance",
+        p = subprocess.run([native_xiryu(), "conformance",
                             "--domain", "protocol", EX/model, EX/obs, "--cmd", DRIVER,
                             "--pbt", folder, "--pbt-strategy", "coverage",
                             "--episodes", "3", "--depth", "4", "--seed", "7"],

@@ -2,7 +2,7 @@
 
 Use a fixed plan to reach a specific boundary repeatedly across languages. Use random
 `conformance` separately to explore other sequences. Run from a built checkout with
-Python 3.11+, CaDiCaL, kernel and Forge. The delegated driver needs this checkout.
+Python 3.11+, CaDiCaL, kernel and Forge. The plan tools need this checkout and Python; `conformance` does not.
 Use an isolated disposable target. Each case resets the fixture and can perform writes.
 
 From the checkout, replace `python3 -B scripts/dsfl_plan.py` with `xiryu test plan` for

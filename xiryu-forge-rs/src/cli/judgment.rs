@@ -72,7 +72,7 @@ fn write_pretty_json(j: &Json, indent: usize, out: &mut String) {
     }
 }
 
-fn to_pretty_json(j: &Json) -> String {
+pub(super) fn to_pretty_json(j: &Json) -> String {
     let mut out = String::with_capacity(512);
     write_pretty_json(j, 0, &mut out);
     out.push('\n');

@@ -1,6 +1,7 @@
-"""Active stdio conformance driver (`xiryu-forge/delegate.py conformance`) and static contract export.
+"""Active stdio conformance driver for `distinguish` and `xiryu test`. `xiryu conformance` itself is native
+(`xiryu-forge-rs/src/conformance/`); tests/test_conformance.py checks that both give the same reports.
 
-Phase 4 of issue #29.  `conformance SPEC OBS --cmd CMD` starts the implementation command named by
+Phase 4 of issue #29.  It starts the implementation command named by
 the user (and nothing else), drives it over a minimal JSON-lines protocol on stdin/stdout
 (`handshake` / `reset` / `step` / barrier-synchronised `parallel`), projects every reported raw
 JSON state onto the abstract `.xry` state with the same fail-closed `obs.toml` projection as
@@ -16,9 +17,6 @@ JSON state onto the abstract `.xry` state with the same fail-closed `obs.toml` p
 * Existential enabledness -- an action that was tried while its spec guard held in every belief
   state must be `applied` at least once over the run (`NEVER_APPLIED`), so an implementation that
   rejects everything does not conform trivially.
-
-`conformance SPEC --export-contracts PATH` writes every action's pre/post-condition (source text
-and a language-independent JSON AST) without running anything.
 
 Every pass is `CONFORMS` (dynamic conformance of the driven runs, never a proof).  Driver or
 protocol errors, timeouts and crashes of the implementation exit 2 and never yield `CONFORMS`.
@@ -54,7 +52,6 @@ import pbt_search
 import trace_refine as tr
 
 SCHEMA_VERSION = "xiryu-conformance/v1"
-CONTRACTS_SCHEMA = "xiryu-contracts/v1"
 PROTOCOL = "xiryu-stdio/v1"
 ROLE_KEY = "x.conformance.role"
 ROLES = ("input", "internal", "env")
@@ -596,16 +593,6 @@ def load_declarative_conformance_spec(
 def _parse_spec(spec_text: str, base_dir: Path | None, source_name: str | None) -> bc.Spec:
     """Parse the `.xry` spec (maps and indexed actions included, Issue #119)."""
     return rust_bridge.parse_spec_rust(spec_text, base_dir, source_name)
-
-
-def _load(spec_arg: str) -> tuple[str, bc.Spec, Path | None, str | None]:
-    if trace_check._is_stdin_target(spec_arg):
-        raise runner.XiryuError("SPEC must be a file")
-    spec_path = Path(spec_arg)
-    spec_text = runner._read_input(spec_path)
-    base_dir, source_name = runner.include_base(spec_path)
-    spec = _parse_spec(spec_text, base_dir, source_name)
-    return spec_text, spec, base_dir, source_name
 
 
 def _check_keys(obj: dict[str, Any], allowed: set[str], required: set[str], what: str) -> None:
@@ -1222,156 +1209,6 @@ def drive(
 
 
 # ------------------------------------------------------------------ static contract export
-def _ast_json(node: Any, pub: Any = lambda n: n) -> Any:
-    """The JSON AST of `node`; `pub` gives the public name of a variable or action (identity without maps)."""
-    if isinstance(node, bc.BoolConst):
-        return {"const": node.value}
-    if isinstance(node, bc.LitNode):
-        name, val = node.atom
-        lit: dict[str, Any] = {"var": pub(name), "next": node.is_next}
-        if val is not None:
-            lit["eq"] = val
-        return lit if node.positive else {"not": lit}
-    if isinstance(node, bc.ActionTaken):
-        lit = {"action_taken": pub(node.name)}
-        return lit if node.positive else {"not": lit}
-    if isinstance(node, bc.NotNode):
-        return {"not": _ast_json(node.sub, pub)}
-    if isinstance(node, bc.AndNode):
-        return {"and": [_ast_json(x, pub) for x in node.items]}
-    if isinstance(node, bc.OrNode):
-        return {"or": [_ast_json(x, pub) for x in node.items]}
-    if isinstance(node, bc.ImpNode):
-        return {"implies": [_ast_json(node.lhs, pub), _ast_json(node.rhs, pub)]}
-    if isinstance(node, bc.IffNode):
-        j = {"iff": [_ast_json(node.lhs, pub), _ast_json(node.rhs, pub)]}
-        return {"not": j} if node.negated else j
-    raise runner.XiryuError(f"cannot export expression node {type(node).__name__}")
-
-
-def _source_texts(spec_text: str, base_dir: Path | None, source_name: str | None) -> dict[str, Any]:
-    """Directive texts in parse order (the order of the `init` lines / rules / transitions / forbids);
-    action texts and every line by location `(file, line)`, which `Spec.actions`, `Spec.maps` and the
-    origin tables (`action_origins`, `init_origins`) refer to. Names, parameters and keys are never read
-    from the text: they come from the compiler's tables."""
-    out: dict[str, Any] = {"init": [], "assume": [], "trans": [], "forbid": [], "action": {}, "line": {}}
-    for sl in bc.resolve_includes(spec_text, base_dir=base_dir, source_name=source_name):
-        line = bc.strip_inline_comment(sl.text).strip()
-        loc = {"file": sl.file, "line": sl.line_no}
-        out["line"][(sl.file, sl.line_no)] = (line, loc)
-        if line.startswith("action "):
-            # The same split as the compiler (`_parse_resolved`): pre/post source text only.
-            _header, rest = line[7:].split(":", 1)
-            guard, effect = rest.split("=>", 1)
-            out["action"][(sl.file, sl.line_no)] = (guard.strip(), effect.strip(), loc)
-        elif line.startswith(("rule ", "assume ")):
-            out["assume"].append((line.split(" ", 1)[1].strip(), loc))
-        elif line.startswith(("forbid ", "invariant ")):
-            kw, expr = line.split(" ", 1)
-            out["forbid"].append((expr.strip(), kw, loc))
-        elif line.startswith("init "):
-            out["init"].append((line[5:].strip(), loc))
-        elif line.startswith("trans "):
-            out["trans"].append((line[6:].strip(), loc))
-    return out
-
-
-def _misaligned() -> runner.XiryuError:
-    return runner.XiryuError("internal error: directive texts do not line up with the parsed spec (no export)")
-
-
-def export_contracts(spec_text: str, *, base_dir: Path | None = None, source_name: str | None = None,
-                     spec_label: str = "spec") -> dict[str, Any]:
-    spec = _parse_spec(spec_text, base_dir, source_name)
-    roles = _read_roles(spec, spec_text, base_dir, source_name)
-    texts = _source_texts(spec_text, base_dir, source_name)
-    user_rules = spec.rules[bc.domain_expr_count(spec):]
-    # Issue #119: `init` items are matched through `init_origins` (an `init` line, or the default of a
-    # `map` / `set` line), never by count alone; an instance through `action_origins` (its template line).
-    init_origins = list(spec.init_origins) if spec.init_origins else [None] * len(spec.inits)
-    if not (len(init_origins) == len(spec.inits)
-            and len(texts["init"]) == sum(o is None for o in init_origins) and len(texts["assume"]) == len(user_rules)
-            and len(texts["trans"]) == len(spec.transitions) and len(texts["forbid"]) == len(spec.forbids)):
-        raise _misaligned()
-    model = _Model(spec, None, roles)
-    pub = model.pub  # internal -> public, once, for every name written out
-    variables = []
-    for d in spec.decls:
-        v: dict[str, Any] = {"name": pub(d.name), "type": d.kind}
-        if d.kind == "enum":
-            v["values"] = list(d.values)
-        elif d.kind == "int":
-            v["range"] = [d.values[0], d.values[-1]]
-        variables.append(v)
-
-    def item(text: str, loc: dict, ast: Any, **extra: Any) -> dict[str, Any]:
-        return {"text": text, **extra, **loc, "ast": _ast_json(ast, pub)}
-
-    maps_at = {(m.file, m.line_no): m.name for m in spec.maps}
-    inits = []
-    init_lines = iter(texts["init"])
-    for ast, origin in zip(spec.inits, init_origins):
-        if origin is None:
-            t, loc = next(init_lines)
-            inits.append(item(t, loc, ast))
-            continue
-        _kind, map_name, ln, fn = origin
-        decl = texts["line"].get((fn, ln))
-        if decl is None or maps_at.get((fn, ln)) != map_name:
-            raise _misaligned()
-        inits.append(item(decl[0], decl[1], ast, default_of=map_name))
-
-    actions = []
-    for a in spec.actions:
-        origin = spec.action_origins.get(a.name)
-        where = (a.file, a.line_no) if origin is None else (origin[3], origin[2])
-        src = texts["action"].get(where)
-        if src is None or where != (a.file, a.line_no):
-            raise _misaligned()
-        g_text, e_text, loc = src
-        extra: dict[str, Any] = {}
-        if origin is not None:
-            template, key, _ln, _fn, param = origin
-            # The pre/post texts are the template's; `binding` says what its parameter(s) stand for.
-            binding = dict(zip(param, key)) if isinstance(param, tuple) else {param: key}
-            extra = {"template": template, "binding": binding}
-        actions.append({
-            "name": pub(a.name),
-            "role": roles[a.name],
-            **extra,
-            **loc,
-            "pre": {"text": g_text, "ast": _ast_json(a.guard, pub)},
-            "post": {"text": e_text, "ast": _ast_json(a.effect, pub)},
-            "writes": [pub(n) for n in model.writes[a.name]],
-            "reads": [pub(n) for n in model.names if n in model.reads[a.name]],
-            "frame": [pub(n) for n in a.frame_vars],
-        })
-    return {
-        "schema": CONTRACTS_SCHEMA,
-        "spec": spec_label,
-        "assurance": (
-            "the spec's own action relations, exported without verification; run `xiryu check` (DRAT) on the spec "
-            "and `xiryu refine` against the requirements first -- an external verifier proving these contracts "
-            "for code inherits only what was proved about the spec"
-        ),
-        "semantics": (
-            "post relates the pre-state (next=false) and post-state (next=true) and already includes the frame "
-            "(every `frame` variable unchanged); every `trans` must also hold on each step and every `assume` in "
-            "every state; each `forbid` ast is the bad-state predicate (an `invariant` text is negated); int "
-            "comparisons are lowered to value literals ({var, eq})"
-        ),
-        "mode": spec.mode,
-        "steps": spec.steps,
-        "variables": variables,
-        "init": inits,
-        "assume": [item(t, loc, ast) for (t, loc), ast in zip(texts["assume"], user_rules)],
-        "trans": [item(t, loc, ast) for (t, loc), ast in zip(texts["trans"], spec.transitions)],
-        "forbid": [item(t, loc, ast, kind=kw) for (t, kw, loc), ast in zip(texts["forbid"], spec.forbids)],
-        "actions": actions,
-    }
-
-
-# ------------------------------------------------------------------ text / CLI
 def format_text_report(report: dict[str, Any]) -> str:
     s = report["stats"]
     selection = "fixed plan" if report["settings"]["seed"] is None else f"seed {report['settings']['seed']}"
@@ -1432,7 +1269,7 @@ def _emit(report: dict[str, Any], json_out: str | None, json_compact: bool, text
 
 
 def run_conformance_cli(*args: Any, **kwargs: Any) -> int:
-    """CLI handler for `xiryu-forge/delegate.py conformance`; returns the exit code (0 | 1 | 3 | 5; errors raise -> 2).
+    """One run with its files and report, as `scripts/dsfl_triage.py` needs it; returns the exit code (0 | 1 | 3 | 5; errors raise -> 2).
 
     Fail-closed: an unexpected exception inside the driver or checker is never a verdict. It becomes an
     ERROR (exit 2) instead of a traceback (whose exit 1 would read as CONFORMANCE_VIOLATED).
@@ -1452,7 +1289,6 @@ def _run_conformance_cli(
     obs_arg: str | None,
     *,
     cmd: str | None,
-    export_contracts_to: str | None,
     domain: str | None = None,
     episodes: int | None = None,
     depth: int | None = None,
@@ -1483,10 +1319,10 @@ def _run_conformance_cli(
         raise runner.XiryuError("--mutation-action requires --pbt-strategy mutation")
     if reference_cmd is not None and (not pbt_dir or not reference_cmd.strip()):
         raise runner.XiryuError("--reference-cmd requires --pbt and a nonempty command")
-    if plan_path is not None and any(v is not None for v in (episodes, depth, seed, export_contracts_to)):
-        raise runner.XiryuError("--plan conflicts with --episodes, --depth, --seed and --export-contracts")
+    if plan_path is not None and any(v is not None for v in (episodes, depth, seed)):
+        raise runner.XiryuError("--plan conflicts with --episodes, --depth and --seed")
     if pbt_dir is not None:
-        if export_contracts_to is not None or not domain or plan_path is not None or not check_init or parallel_rate not in (None, 0):
+        if not domain or plan_path is not None or not check_init or parallel_rate not in (None, 0):
             raise runner.XiryuError("--pbt requires --cmd, --domain, reset checks, serial execution and no --plan")
         if shrink_budget is not None and shrink_budget != 0 and shrink_budget < 2:
             raise runner.XiryuError("--shrink-budget must be 0 or at least 2")
@@ -1497,35 +1333,6 @@ def _run_conformance_cli(
     episodes = DEFAULT_EPISODES if episodes is None else episodes
     depth = DEFAULT_DEPTH if depth is None else depth
     seed = 0 if seed is None else seed
-    if export_contracts_to is not None:
-        if require_enabled:
-            raise runner.XiryuError("--require-enabled requires --cmd")
-        if domain is not None:
-            raise runner.XiryuError(
-                "conformance --export-contracts does not support --domain "
-                "(emit the validated `.xry` via `xiryu check --domain D --emit-xry out.xry SPEC` first)"
-            )
-        spec_text, _spec, base_dir, source_name = _load(spec_arg)
-        if obs_arg is not None:
-            raise runner.XiryuError("--export-contracts takes only SPEC (no OBS)")
-        if json_out is not None or json_compact:
-            raise runner.XiryuError("--json / --json-out do not apply to --export-contracts (it writes JSON itself)")
-        doc = export_contracts(spec_text, base_dir=base_dir, source_name=source_name, spec_label=spec_arg)
-        payload = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
-        if export_contracts_to == "-":
-            sys.stdout.write(payload)
-        else:
-            trace_check._write_json_out(export_contracts_to, payload)
-            sys.stdout.write(
-                f"[conformance] Result: EXPORTED ({len(doc['actions'])} action contract(s), {CONTRACTS_SCHEMA}) -> "
-                f"{domain_tv.printable(export_contracts_to)}\n"
-                + agent_output.scope_line(
-                    "the spec's action pre/post-conditions as written, not verified by this command, not a proof",
-                    "whether the spec itself holds (run `xiryu check`), whether any code meets the contracts",
-                )
-                + "\n"
-            )
-        return 0
     if trace_check._is_stdin_target(spec_arg):
         raise runner.XiryuError("SPEC must be a file")
     spec_path = Path(spec_arg)

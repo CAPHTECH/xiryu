@@ -130,10 +130,10 @@ pub enum SolveOutcome {
     Rejected(String),
 }
 
-struct TempDirGuard(PathBuf);
+pub(crate) struct TempDirGuard(PathBuf);
 
 impl TempDirGuard {
-    fn new() -> Result<Self, SolveError> {
+    pub(crate) fn new() -> Result<Self, SolveError> {
         if is_interrupted() {
             return Err(SolveError::Tool("verification cancelled".to_string()));
         }
@@ -160,7 +160,7 @@ impl TempDirGuard {
         Ok(Self(dir))
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }

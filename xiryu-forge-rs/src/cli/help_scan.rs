@@ -119,6 +119,7 @@ pub(crate) const TOP: Cmd = Cmd {
         ("ambiguity", &AMBIGUITY),
         ("judgment", &JUDGMENT),
         ("structure", &STRUCTURE),
+        ("conformance", &CONFORMANCE),
         ("domain", &DOMAIN),
     ],
 };
@@ -260,6 +261,57 @@ Exit 0 all satisfied, 1 unsatisfied, 2 error or unsupported, 3 unreachable or in
         int(&["--max-states"]),
         flag(&["--json"]),
         flag(&["--test-paths"]),
+    ],
+);
+
+pub(crate) const CONFORMANCE: Cmd = cmd(
+    r#"usage: xiryu conformance [-h] [--domain DOMAIN_OR_TOML] (--cmd CMD | --export-contracts PATH) [--plan PLAN | --pbt DIR] [options] SPEC [OBS]
+
+Drive an implementation over the xiryu-stdio/v1 JSON-lines protocol and check every answer against SPEC through the
+OBS projection (obs.toml). Dynamic conformance of the driven runs, not a proof.
+  --domain DOMAIN_OR_TOML    SPEC is a declarative .dsl of this domain (1-step DRAT translation validation)
+  --cmd CMD                  Implementation command line, split into arguments and run without a shell
+  --export-contracts PATH    Write the actions' pre/post-conditions instead ('-' = stdout)
+  --plan PLAN                Run the serial cases of a xiryu-test-plan/v1 file (requires --domain)
+  --pbt DIR                  Run serial stateful property tests, artifacts in a new directory (requires --domain)
+  --pbt-strategy STRATEGY    random (default), coverage or mutation
+  --mutation-action ACTION   Action affected by the mutant under --cmd
+  --reference-cmd CMD        Original implementation that must pass (required for mutation)
+  --shrink-budget N          Maximum extra launches while reducing a failure (default 30, 0 disables)
+  --check-properties         Check forbid conditions at reset and after each planned request
+  --episodes N               Runs from reset (default 20)
+  --depth N                  Maximum requests per episode (default 8)
+  --seed N                   Seed of the deterministic choice of requests (default 0)
+  --timeout SECONDS          Limit for each answer and for the exit (default 10)
+  --parallel-rate P          Probability of firing a pair at once (default 0.25)
+  --require-enabled          Serial; fail if an action enabled in every possible state is rejected
+  --no-check-init            Do not require the reset state to satisfy init
+  --require-action-coverage  Exit 3 unless every drivable action was applied
+  --json-out PATH            Write the xiryu-conformance/v1 report to PATH ('-' = stdout)
+  --json                     Print the report as one line of JSON
+  -h, --help                 Show this help
+Exit 0 conforms, 1 violated, 2 error (no verdict), 3 incomplete or coverage insufficient, 5 invalid trace."#,
+    &[
+        val(&["--domain"]),
+        Opt { group: 1, ..val(&["--cmd"]) },
+        Opt { group: 1, ..val(&["--export-contracts"]) },
+        val(&["--plan"]),
+        val(&["--pbt"]),
+        opt(&["--pbt-strategy"], Nargs::One, Ty::Choice(&["random", "coverage", "mutation"])),
+        val(&["--mutation-action"]),
+        val(&["--reference-cmd"]),
+        int(&["--shrink-budget"]),
+        flag(&["--check-properties"]),
+        int(&["--episodes"]),
+        int(&["--depth"]),
+        int(&["--seed"]),
+        opt(&["--timeout"], Nargs::One, Ty::Float),
+        opt(&["--parallel-rate"], Nargs::One, Ty::Float),
+        flag(&["--require-enabled"]),
+        flag(&["--no-check-init"]),
+        flag(&["--require-action-coverage"]),
+        val(&["--json-out"]),
+        flag(&["--json"]),
     ],
 );
 

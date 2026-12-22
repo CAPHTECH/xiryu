@@ -373,6 +373,10 @@ serve(lambda: s.update(state="start"), step, s.copy)
                                                       gateway_authed=False, risk_passed=False))
         result = self.drive(3, write(self.plan, doc))
         self.assertEqual(result["violation"]["reason_code"], "PATH_NOT_REACHED")
+        self.assertEqual(result["violation"]["detail"], "retry_gateway_timeout was not applied")
+        case["before"]["auth_retries"] = 1
+        result = self.drive(3, write(self.plan, doc))
+        self.assertEqual(result["violation"]["detail"], "target pre-state was not reached")
         case["before"]["risk_passed"] = 0
         self.assertIn("before", self.drive(2, write(self.plan, doc)))
 

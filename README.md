@@ -169,7 +169,7 @@ exit codes.
 ### Requirements
 * OS: Linux (`x86_64` / `aarch64`), macOS on Apple Silicon (`arm64`), or native Windows (`x86_64-pc-windows-msvc` — core `.xry`, declarative `.toml` DSFLs, `tt_bridge`, and bounded live Python DSFLs supported; on Windows, **WSL2 (Ubuntu/Debian)** remains recommended if you need `apt install cadical`, `install.sh`, `fork`-parallel Python DSFL gates, or HMAC gate caching)
 * On Windows, the four Rust executables in the v0.3.3 to v0.3.5 x86_64 archives require `VCRUNTIME140.dll` (Microsoft Visual C++ runtime).
-* Python 3.11+ (standard library only; no `pip` dependencies): only for `python3 xiryu-forge/delegate.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python. `python3 xiryu-forge/delegate.py` hosts only the delegated commands (Issue #137). Those that verify (`check` incl. `--json` and `--domain`, `domain check` / `verify`, `guard`) also need the Rust `xiryu-forge` binary (built in `xiryu-forge-rs/`, or the one in the release archive): there is no pure-Python fallback. `trace refine`, `trace attest` and `conformance` use the forge to parse `.xry` specs. `domain list` and `--help` run without it (`trace check` is native).
+* Python 3.11+ (standard library only; no `pip` dependencies): only for `python3 xiryu-forge/delegate.py`, for the commands the native binary delegates to it, and for the test suite. The native binary from the release archive needs no Python. `python3 xiryu-forge/delegate.py` hosts only the delegated commands (Issue #137). Those that verify (`check` incl. `--json` and `--domain`, `domain check` / `verify`, `guard`) also need the Rust `xiryu-forge` binary (built in `xiryu-forge-rs/`, or the one in the release archive): there is no pure-Python fallback. `trace refine` and `trace attest` use the forge to parse `.xry` specs. `domain list` and `--help` run without it (`trace check` is native).
 * CaDiCaL SAT solver — **bundled** in the single release archive (`mise`, `install.sh --prebuilt`, `install.ps1`): `cadical` (pinned revision, MIT, see `THIRD_PARTY_LICENSES`) ships next to `xiryu`, so nothing else to install. Otherwise: `brew install cadical` on macOS, `sudo apt install cadical` on Debian/Ubuntu, or `cadical.exe` on Windows
   * xiryu looks for the solver in the `XIRYU_CADICAL` environment variable first, then for `cadical` (`cadical.exe`) in the same directory as the running native `xiryu` / `xiryu-forge` binary (the Python runner: next to the resolved `xiryu-kernel`), then for `cadical` on `PATH`
     (e.g. `export XIRYU_CADICAL=/opt/cadical/bin/cadical`). If it is not found, xiryu prints a one-line error and exits with code 2.
@@ -260,8 +260,8 @@ Only the native binary runs `meta`, `forge`, `prove`, `refine`, `diff`, `capabil
 `sql-extract` / `new` and the declarative gate (`domain check <declarative DSFL>`). The Python CLI’s
 verification core is the Rust `xiryu-forge` worker, which the verifying commands require.
 Python clients also use the worker to load declarative schemas (including local `domain.toml` files in `domain list`) and compile `.dsl` specs.
-For `trace refine`, `trace attest` and `conformance`, the worker resolves includes and parses the spec.
-Python consumes the resulting `xiryu-spec-ir/v1` data for replay, attestation and contract export.
+For `trace refine` and `trace attest`, the worker resolves includes and parses the spec.
+Python consumes the resulting `xiryu-spec-ir/v1` data for replay and attestation.
 The native `xiryu` binary (Rust) runs the **native** rows itself and re-runs the **delegated** rows as `python3 xiryu-forge/delegate.py <same arguments>`, passing
 stdout, stderr and the exit code through unchanged (on Unix, a child killed by signal N gives `128 + N`). It finds the Python sources
 through `XIRYU_HOME` (set by the `install.sh` wrapper), then `share/xiryu` next to the binary (the release archive), then a directory above the binary that contains `xiryu-forge/delegate.py`, and
@@ -292,7 +292,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `trace check` | native | trace conformance (Issue #13), native since Issue #137 P4b, including its `--help` and usage errors (`trace check --bogus`); every other `trace` line, i.e. one that does not start `trace check` or `trace -- check` (`xiryu trace --help`, a missing or unknown subcommand, an option before it), still goes through `xiryu-forge/delegate.py` |
 | `trace refine` | delegated | Python (Rust spec parser) trace refinement |
 | `trace attest` | delegated | Python (Rust spec parser) `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
-| `conformance` | delegated | Python (Rust spec parser + 1-step DRAT TV for `--domain`) stdio conformance driver and action-contract export (Issue #29 Phase 4, Issue #163) |
+| `conformance` | native | stdio conformance driver, serial and parallel, and action-contract export (Issue #29 Phase 4, Issue #163; 1-step DRAT TV for `--domain`) |
 | `distinguish` | delegated | Shortest observationally distinguishing input sequence for two deterministic models or `#4` `meta` mutations under `obs.toml`, plus `#29` stdio replay (Issue #163). The search checks all driven actions at the current depth before returning a witness, even when the visited-state budget fills. |
 | `guard` | native | Built-in and custom `config_policy` packs (Compose, Kubernetes, Terraform), including JSON, SARIF and waivers. See [guard](docs/guard.en.md). |
 | `guard <SQL pack>` | delegated | `postgres`, `mysql` and custom `sql_migration` packs use the Python DSFL and its acceptance gate. |
@@ -310,7 +310,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `test` | delegated | Plan generation and reduction, PBT triage, source review, diagnosis, observation ranking and implementation mutations (Python 3.11+) |
 <!-- cli-coverage:end -->
 
-The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `conformance`, `test` and
+The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `test` and
 SQL `guard` packs to `xiryu-forge/delegate.py`. Both `trace check` and configuration `guard` run natively (#137). Python DSFL gates, cache validation and determinism probes also
 stay in Python (#54). The separate `refine` and `structure` commands run natively on .xry and declarative inputs (#53).
 

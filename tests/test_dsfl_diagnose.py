@@ -48,7 +48,7 @@ class Diagnosis(unittest.TestCase):
 
     def pbt(self, name, obs=OBS, depth=12, episodes=12):
         path = self.tmp / name
-        proc = subprocess.run([sys.executable, "-B", REPO/"xiryu-forge/delegate.py", "conformance",
+        proc = subprocess.run([native_xiryu(), "conformance",
                                "--domain", "workflow", SPEC, obs, "--cmd", CMD, "--pbt", path,
                                "--depth", str(depth), "--episodes", str(episodes), "--seed", "7",
                                "--pbt-strategy", "mutation", "--mutation-action", ACTION, "--reference-cmd", CMD],

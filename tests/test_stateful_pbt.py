@@ -184,6 +184,32 @@ serve(lambda: s.update(state="start"), step, s.copy)
         self.assertEqual(result["status"], "COVERAGE_INSUFFICIENT")
         self.assertFalse((self.tmp / "partial/failure.json").exists())
 
+    def test_reduction_keeps_the_same_failure(self):
+        # The last request of a history cut too short fails for another reason: that is not the failure found.
+        shutil.copy(PAY / "payment.py", self.tmp)
+        shutil.copy(PAY / "stdio_driver.py", self.tmp)
+        driver = self.tmp / "two_faults.py"
+        driver.write_text("""from payment import payment
+from stdio_driver import serve
+reset, step, snapshot = payment()
+count = [0]
+def start():
+    count[0] = 0
+    reset()
+def request(action):
+    count[0] += 1
+    if action == "retry_gateway_timeout" and snapshot()["state"] == "gateway_retry":
+        return ("rejected" if count[0] > 4 else "error"), None
+    return step(action)
+serve(start, request, snapshot)
+""")
+        target = [sys.executable, "-B", str(driver)]
+        doc = self.sample(1, "two", "--seed", "5", target=target)
+        self.assertEqual(doc["violation"]["reason_code"], "ENABLED_REJECTED")
+        self.assertEqual((doc["pbt"]["shrink"]["status"], doc["pbt"]["shrink"]["steps"]), ("reproduced", 5))
+        again = self.drive(1, "--plan", self.tmp / "two/regression.json", target=target)
+        self.assertEqual(again["violation"]["reason_code"], "ENABLED_REJECTED")
+
     def test_unstable_failure(self):
         shutil.copy(PAY / "payment.py", self.tmp)
         shutil.copy(PAY / "stdio_driver.py", self.tmp)
@@ -240,7 +266,7 @@ serve(*payment(1))
                                        wraps=cf.domain_tv.validate_translation) as validation, \
                         mock.patch.object(cf, "_emit"):
                     code = cf.run_conformance_cli(str(spec), str(OBS), domain=schema,
-                                                  cmd=shlex.join([*DRIVER, "1"]), export_contracts_to=None,
+                                                  cmd=shlex.join([*DRIVER, "1"]),
                                                   pbt_dir=str(out), seed=7, depth=12, shrink_budget=2)
                 self.assertEqual(code, 1)
                 self.assertEqual(validation.call_count, calls)

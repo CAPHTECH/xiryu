@@ -38,6 +38,8 @@ if _TESTS_DIR not in sys.path:
 from helpers import (EXAMPLES, KERNEL_BIN, REPO, TT_BIN, cadical_path, requires_cadical, requires_kernel, run_cli,
                      run_xiryu)
 
+CONFORMANCE = EXAMPLES / "conformance"
+
 FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
     sys.path.insert(0, str(FORGE_DIR))
@@ -298,7 +300,10 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
             ["trace", "attest", spec, str(work / "obs.toml"), str(work / "t.json"), "--lcov", str(work / "c.lcov")]
         ),
         "`test`": Probe(["test", "source", "--source", spec, dsl, "obs.toml"]),
-        "`conformance`": Probe(["conformance", spec, str(work / "obs.toml"), "--cmd", "impl"]),
+        "`conformance`": Probe(
+            ["conformance", str(CONFORMANCE / "booking.xry"), str(CONFORMANCE / "obs.toml"),
+             "--cmd", " ".join([sys.executable, str(CONFORMANCE / "booking_impl.py"), "correct"])]
+        ),
         "`distinguish`": Probe(["distinguish", spec, "--list-mutants"]),
         "`guard`": Probe(["guard", "compose", "--from-stdin"], stdin="services:\n  web:\n    image: nginx\n"),
         "`guard <SQL pack>`": Probe(["guard", "postgres", str(work)]),
@@ -459,7 +464,6 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
                 (["test", "triage", "--help"], "`xiryu test`"),
                 (["test", "rank", "--help"], "`xiryu test`"),
-                (["conformance", "a", "b", "--cmd", "c"], "`xiryu conformance`"),
                 (["distinguish", "a", "--list-mutants"], "`xiryu distinguish`"),
                 (["guard", "postgres", "."], "`xiryu guard` with a SQL pack"),
             ):
