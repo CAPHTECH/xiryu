@@ -85,7 +85,7 @@ import re
 from pathlib import Path
 from typing import NoReturn
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 
 _forge = Path(__file__).resolve().parent
 sys.path.insert(0, str(_forge))

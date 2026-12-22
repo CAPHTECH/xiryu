@@ -14,7 +14,7 @@ default-members = [
 
 [package]
 name = "xiryu-forge-rs"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
 description = "High-performance zero-dependency Rust acceleration engine for xiryu-forge (CNF compiler, parallel 1-step DRAT TV, explicit BFS/LTL explorer, and declarative DSFL engine)"
 license = "Apache-2.0"

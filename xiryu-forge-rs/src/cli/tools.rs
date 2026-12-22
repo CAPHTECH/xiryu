@@ -13,7 +13,7 @@ use crate::json::Json;
 use crate::meta_common::printable;
 use crate::verify::VerifyOutput;
 
-pub const VERSION: &str = "0.8.0";
+pub const VERSION: &str = "0.8.1";
 
 pub const MIN_GATE_COUNT: i64 = 50;
 pub const MIN_FRESH_COUNT: i64 = 25;
