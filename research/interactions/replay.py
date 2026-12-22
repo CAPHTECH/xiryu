@@ -12,7 +12,7 @@ import os
 from search import ROOT, HERE, search, interpretations
 
 
-def trial(root, path, policy, cases):
+def trial(root, path, policy, cases, *, raw=False):
     api = root/"examples/api"
     # Keep the runner and its delegated implementation on the same revision.
     environment = dict(os.environ, XIRYU_HOME=str(root), PYTHONDONTWRITEBYTECODE="1")
@@ -42,6 +42,8 @@ def trial(root, path, policy, cases):
         rows = report["plan"]["results"]
         ids = [case["id"] for case in plan["cases"]]
         assert [r["id"] for r in rows] == ids
+        if raw:
+            return report
         normalize = runpy.run_path(str(root/"sdk/bridge.py"))["normalize"]
         try:
             sdk = normalize(ids, proc.returncode, report, [])

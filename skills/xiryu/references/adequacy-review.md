@@ -78,6 +78,21 @@ delivery probes reach overlapping conditions but miss the duplicate fault.
 The manually supplied triggers and finite fixtures cannot establish general
 completeness or decide a user's policy.
 
+## Infer relations from logs
+
+In a built checkout run `python3 -B selftest/relations/check.py` to exercise
+the diagnostic on xiryu itself. Expect exit 0, a controlled conflict in
+`old_report` and a model witness with agreeing logs in `current_report`.
+For a saved Plan or PBT report run
+`python3 -B research/auto-relations/prototype.py test relations plan.json --model research/interactions/alternatives.dsl`
+with the matching model, or omit the model. Exit 0 means analysis completed.
+Read actual conflicts first, then model witnesses, then missing measurements.
+Use `--json` for all candidates and evidence. Check the operation prefix,
+order, scope and values with the user before proposing a requirement.
+Passing samples cannot establish necessity. No candidates can mean missing
+observations. The [tree evaluation and input formats](../../../research/auto-relations/README.md)
+explain why this remains a research script.
+
 ## Review relation candidates
 
 Use this checkout experiment when the same entity can be read in several
