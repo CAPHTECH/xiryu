@@ -47,6 +47,7 @@ SMOKE_TESTS = (
     "test_recovery",
     "test_interactions",
     "test_blind_interactions",
+    "test_observation_relations",
     "test_diff",
     "test_capability",
     "test_ambiguity",

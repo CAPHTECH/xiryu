@@ -78,6 +78,37 @@ delivery probes reach overlapping conditions but miss the duplicate fault.
 The manually supplied triggers and finite fixtures cannot establish general
 completeness or decide a user's policy.
 
+## Compare observations of the same state
+
+1. Follow public reads and writes to their backing stores. Record the source,
+   branch predicate and units. Try just below, at and above a threshold. Pair
+   success with an interruption after a real write. Preserve a marker, the old
+   value and the order of cleanup and commit or rollback. Reopen before reading.
+2. Keep the old oracle. Compare membership with readable content and exact
+   identity with the expected value. Distinguish absence from a valid null.
+   For multiple views, compare key/value pairs position by position *within*
+   a state when the contract requires correspondence. Independent set equality
+   can miss a permutation. Do not assume a stable order across mutations.
+3. Give the user's AI the source lines, inputs, observed effects, first mismatch
+   and a question about the desired relation. Check ambiguous outcomes on the
+   same inputs. Test both normal and exceptional paths for reachability after
+   proposing a rule. Keep unresolved policies for review.
+
+From a built checkout with CaDiCaL run
+`python3 -B research/observation-relations/check.py`. Exit 0 confirms the
+[recorded example](../../../research/observation-relations/README.md) reproduced
+the expected verdicts. The weak model has NO_DIVERGENCE on membership and
+DIVERGENT on original content (depth 3). The restoration candidate reports
+VIOLATION on the two recorded file-backed aborts. This check reads six saved
+observations. It neither runs upstream code nor proves the user's requirement.
+Keep relations proposed after opening a patch out of blind detection counts.
+
+Run `python3 -B research/observation-relations/review.py parent` and repeat
+with `fix`. Both exit 0. On the saved bidict logs the positional question
+identifies six conflicting histories before the change and zero afterwards.
+The relation was added after unblinding. The frozen inverse and set checks
+detected none of the three historical faults.
+
 ## Measure incremental detection
 
 For an interaction hypothesis, freeze the input vocabulary, observation rules

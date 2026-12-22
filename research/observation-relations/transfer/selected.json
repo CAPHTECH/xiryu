@@ -1,0 +1,20 @@
+[
+  {
+    "fix": "74a46702ba0584c1cbb1329fd630c8afdff3eba0",
+    "parent": "c9d4f851522adfb714d2b07dcd89b8596bb8153b",
+    "test": "tests/test_bidict.py::test_update_with_bad_last_item_fails_clean",
+    "reason": "A failed bulk write can leave a prefix applied under a duplicate policy without RAISE. Public deterministic forward and inverse rollback checks."
+  },
+  {
+    "fix": "74294f14ea9391fce1018d325620b69878f800ce",
+    "parent": "43eec62f08f8af2943c101fa63b176133f274409",
+    "test": "tests/test_bidict.py::BidictStateMachineTest::runTest",
+    "reason": "A normal overwrite can misalign values and keys. The state machine invariant checks both directions after mutations."
+  },
+  {
+    "fix": "86033c98746dd0ff45e29aa6f45f944d7cfc7627",
+    "parent": "17e2c05c9481fa0f3511cbba984796663f901bbc",
+    "test": "tests/test_bidict.py::test_putall_own_inverse",
+    "reason": "An update from the live inverse can mutate its own input. Deterministic regression compares outcome and ordered state on both sides to snapshot semantics."
+  }
+]

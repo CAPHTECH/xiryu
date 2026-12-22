@@ -1,0 +1,98 @@
+{
+  "mode": "upstream",
+  "pairs": {
+    "74a46702ba0584c1cbb1329fd630c8afdff3eba0": {
+      "parent": {
+        "base": [],
+        "combined": [],
+        "posthoc_first_step": {
+          "0": 1,
+          "1": 1,
+          "2": 1,
+          "3": 1,
+          "4": 2,
+          "5": 2
+        },
+        "regression_exit": [
+          1,
+          1
+        ],
+        "probes_seconds": 0.116,
+        "regression_seconds": 1.848
+      },
+      "fix": {
+        "base": [],
+        "combined": [],
+        "posthoc_first_step": {
+          "0": 1,
+          "1": 1,
+          "2": 1,
+          "3": 1,
+          "4": 2,
+          "5": 2
+        },
+        "regression_exit": [
+          0,
+          0
+        ],
+        "probes_seconds": 0.116,
+        "regression_seconds": 1.464
+      }
+    },
+    "74294f14ea9391fce1018d325620b69878f800ce": {
+      "parent": {
+        "base": [],
+        "combined": [],
+        "posthoc_first_step": {
+          "0": 1,
+          "1": 1,
+          "2": 1,
+          "3": 1,
+          "4": 2,
+          "5": 2
+        },
+        "regression_exit": [
+          1,
+          1
+        ],
+        "probes_seconds": 0.12,
+        "regression_seconds": 22.294
+      },
+      "fix": {
+        "base": [],
+        "combined": [],
+        "posthoc_first_step": {},
+        "regression_exit": [
+          0,
+          0
+        ],
+        "probes_seconds": 0.127,
+        "regression_seconds": 5.892
+      }
+    },
+    "86033c98746dd0ff45e29aa6f45f944d7cfc7627": {
+      "parent": {
+        "base": [],
+        "combined": [],
+        "posthoc_first_step": {},
+        "regression_exit": [
+          1,
+          1
+        ],
+        "probes_seconds": 0.119,
+        "regression_seconds": 4.203
+      },
+      "fix": {
+        "base": [],
+        "combined": [],
+        "posthoc_first_step": {},
+        "regression_exit": [
+          0,
+          0
+        ],
+        "probes_seconds": 0.13,
+        "regression_seconds": 1.641
+      }
+    }
+  }
+}
