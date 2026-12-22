@@ -2,6 +2,7 @@
 from copy import deepcopy
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +10,10 @@ import tempfile
 import unittest
 
 from helpers import REPO, requires_cadical, requires_kernel
+
+sys.path.insert(0, str(REPO / "scripts"))
+from api_audit.evidence import decide
+from dsfl_audit import verify
 
 HERE = REPO / "research/project-adapter"
 PAYMENT = REPO / "examples/conformance/payment"
@@ -74,6 +79,52 @@ class AdapterAudit(unittest.TestCase):
                          [("second_retry", 3, "applied"), ("second_retry", 4, "rejected")])
         self.file.unlink()
         self.assertEqual(self.audit()["results"][0]["status"], "unknown")
+
+    def test_replay_rejects_wrong_decisions(self):
+        prefix = ("include_mode", "bind_action", "plan_action", "observe_step")
+        full = (*prefix, "full_call", "close_records", "credit")
+        self.assertEqual(verify("evidence.dsl", {full: "reached"}), 1)
+        for events, state in ((full, "unknown"),
+                              ((*prefix, "first_key_only", "second_key_only", "close_records", "credit"), "reached")):
+            with self.subTest(state=state), self.assertRaises(ValueError):
+                verify("evidence.dsl", {events: state})
+
+    def test_repeated_calls_fit_one_replay(self):
+        doc = self.record()
+        write(self.file, dict(doc, calls=doc["calls"] + [doc["calls"][-1]] * 9000))
+        report = self.audit()
+        self.assertEqual(report["results"][0]["status"], "reached")
+        self.assertGreater(len(report["results"][0]["evidence"]), 9000)
+
+    def test_planned_case_that_never_ran_is_skipped(self):
+        api = dict(id="a", origin="o", review="included")
+        site = ("later", 1, "act")
+        row = decide(api, dict(id="m", when={}, actions=["act"]), {"act"}, [site], {("first", 1, "act"): "applied"}, {}, None)
+        self.assertEqual((row["status"], row["runtime"]), ("skipped", "skipped"))
+        self.assertEqual(verify("evidence.dsl", {tuple(row["trace"]): "skipped"}), 1)
+
+    def test_invalid_inventories(self):
+        good = json.loads(self.inventory.read_bytes())
+        excluded = next(i for i, a in enumerate(good["apis"]) if a["review"] == "excluded")
+        for name, edit in (("duplicate", lambda a: a.append(a[0])), ("no modes", lambda a: a[0].update(modes=[])),
+                           ("excluded modes", lambda a: a[excluded].update(modes=a[0]["modes"])),
+                           ("no reason", lambda a: a[excluded].update(reason=" "))):
+            doc = deepcopy(good)
+            edit(doc["apis"])
+            write(self.inventory, doc)
+            with self.subTest(name=name):
+                self.audit(plan=False, run=False, error=True)
+
+    def test_output_is_utf8_for_any_console_encoding(self):
+        doc = json.loads(self.inventory.read_bytes())
+        doc["apis"][0]["id"] = "支払い"
+        write(self.inventory, doc)
+        for flag in ([], ["--json"]):
+            p = subprocess.run([sys.executable, "-B", REPO / "scripts/dsfl_audit.py", self.inventory, "--domain", "workflow",
+                                API / "payment_v2_design.dsl", API / "payment_diff_obs.toml", *flag],
+                               capture_output=True, timeout=60, env=dict(os.environ, PYTHONIOENCODING="cp1252"))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("支払い", p.stdout.decode("utf8"))
 
     def test_trial_and_step_conflicts(self):
         original = self.record()

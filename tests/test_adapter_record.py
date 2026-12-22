@@ -79,9 +79,9 @@ forbid_state done when not sent
                                "workflow", "post.dsl", "obs.toml", "--plan", "plan.json", "--run", mode, *args],
                               cwd=self.root, capture_output=True, text=True, timeout=45)
 
-    def record(self, mode):
+    def record(self, mode, *args):
         cmd = shlex.join([sys.executable, "-B", "service.py", mode])
-        return self.invoke("dsfl_record.py", mode, "--cmd", cmd)
+        return self.invoke("dsfl_record.py", mode, "--cmd", cmd, *args)
 
     def test_calls_across_reset(self):
         proc = self.record("trial")
@@ -96,6 +96,14 @@ forbid_state done when not sent
         result = json.loads(proc.stdout)
         self.assertEqual([r["status"] for r in result["results"]], ["unknown", "reached"])
         self.assertEqual(result["totals"]["reached"], 1)
+
+    def test_options_reach_conformance(self):
+        for name, args, expected in (("plain", (), (10.0, False)),
+                                     ("options", ("--timeout", "7.5", "--check-properties"), (7.5, True))):
+            proc = self.record(name, *args)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            settings = json.loads((self.root / name / "report.json").read_bytes())["settings"]
+            self.assertEqual((settings["timeout_s"], bool(settings.get("check_properties"))), expected)
 
     def test_invalid_trace_keeps_exit(self):
         p = self.record("invalid")

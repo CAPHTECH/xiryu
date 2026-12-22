@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 from api_audit.evidence import decide, inventory, require, validate_calls
 
@@ -170,7 +171,7 @@ def audit(args):
             for api in doc["apis"] for mode in api["modes"] or [None]]
     paths = {}
     for row in rows:
-        path = tuple(row["trace"])
+        path = tuple(dict.fromkeys(row["trace"]))  # Repeated classifications are idempotent in evidence.dsl.
         require(paths.setdefault(path, row["status"]) == row["status"], "inconsistent decision")
     arg_paths = dict.fromkeys(argument_paths(calls, args.null_default))
     totals = dict(conditions=sum(r["mode"] is not None for r in rows),
@@ -184,6 +185,7 @@ def audit(args):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inventory", type=Path)
     parser.add_argument("--domain", required=True)

@@ -41,6 +41,17 @@ class ConditionDetection(unittest.TestCase):
         grid["cases"]["B2/c02"] = row(bad, ["f4"])
         self.assertEqual(summarize(grid)["verdict"], "no difference established")
 
+    def test_only_full_separation_counts_as_a_difference(self):
+        bad = [1, ["text"]]
+        fixes = ["f1", "f2", "f3"]
+
+        def verdict(**counts):
+            return summarize(dict(candidates=fixes, cases={f"{who}/c{i:02d}": row(bad, [fixes[i]] if i < n else [])
+                                                           for who, n in counts.items() for i in range(3)}))["verdict"]
+        self.assertEqual(verdict(B1=1, B2=2, R1=2, R2=3), "no difference established")
+        self.assertEqual(verdict(B1=1, B2=1, R1=2, R2=3), "increase observed")
+        self.assertEqual(verdict(B1=2, B2=3, R1=1, R2=1), "decrease observed")
+
     def test_stored_result_matches_grid_and_frozen_proposals(self):
         grid, results = load("grid.json"), load("results.json")
         self.assertEqual(summarize(grid), results["summary"])

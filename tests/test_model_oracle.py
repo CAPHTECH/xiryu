@@ -40,6 +40,17 @@ class ModelOracle(unittest.TestCase):
                 digest, name = line.split()
                 self.assertEqual(sha256((HERE / name).read_bytes()).hexdigest(), digest, name)
 
+    def test_disputed_judgements_do_not_change_the_reading(self):
+        code = ("import json,sys; from summarize import summarize; g,j,x=[json.loads(a) for a in sys.argv[1:]]; "
+                "j['cases'].update(dict.fromkeys(x,'TESTER_WRONG')); s=summarize(g,j); "
+                "print(json.dumps([s['false_alarms'],s['false_alarm_reading']]))")
+        boolean, url = ["T1/c09", "T2/c04", "T3/c02", "M3/c04"], ["M2/c06", "M3/c09"]
+        for cases, t, m in ((["T2/c04"], [0, 1, 0], [0, 0, 0]), (boolean, [1, 1, 1], [0, 0, 1]),
+                            (boolean + url, [1, 1, 1], [0, 1, 2])):
+            out = json.loads(python("-c", code, json.dumps(load("grid.json")), json.dumps(load("judgement.json")),
+                                    json.dumps(cases)))
+            self.assertEqual(out, [{"T": t, "M": m}, "no difference established"])
+
     def test_lockstep_reports_result_error_and_state_through_conformance(self):
         with TemporaryDirectory() as temp:
             library, project = Path(temp, "lib"), Path(temp, "project")

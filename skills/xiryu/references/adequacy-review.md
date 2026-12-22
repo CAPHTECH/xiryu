@@ -47,7 +47,7 @@ Use this when something else already answers the same question: a standard
 library parser, a mature second library, the reference server or the previous
 release. It supplies expected results without restating them per test.
 Skip it when no such source exists. A model written from the same document as
-the tests [did not beat ordinary tests](../../../research/model-oracle/README.md).
+the tests [showed no established gain over ordinary tests](../../../research/model-oracle/README.md).
 
 1. Name the reference and version. Check that it shares no code with the target.
    A shared parser, fixture or misreading hides the common defect. For an old
@@ -59,8 +59,9 @@ the tests [did not beat ordinary tests](../../../research/model-oracle/README.md
 3. Write one driver that sends the same call to both and reports a flag per kind
    of difference. A DSFL with no transition that sets a flag turns the first
    disagreement into EFFECT_MISMATCH. Compare after every call, not only at the end.
-4. Run a fixed Plan, then `--pbt` to generate and reduce sequences. Keep one
-   suspected cause per case, because a case stops at its first disagreement.
+4. Run a fixed Plan, then `--pbt` to generate and reduce sequences. Use a
+   separate Plan per suspected cause. The run stops at the first disagreement
+   and reports later cases as NOT_RUN.
 5. Decide which side is wrong from the contract, not by majority. Replay the
    reduced Plan after the fix. Keep unresolved differences out of defect counts.
 
@@ -135,24 +136,26 @@ Both arms reached all targets. The sequential pilot cannot establish the
 incremental benefit of feedback or generalize to unseen faults.
 
 A later comparison on TOML Kit gave six separate proposers the same budget.
-Condition lists with reach feedback did not increase detection: 19, 22 and 24
+No increase from condition lists with reach feedback was established: 19, 22 and 24
 later-fixed defects without a list, 7, 21 and 22 with one. Source reading
-filled every slot with a disagreement, so spare budget was the limit. Use the
+filled every slot with a disagreement, so spare budget was probably the limit. Use the
 list to track untested conditions. Do not promise more detected defects.
-Put one suspected cause in each case. A second probe behind the first hides
-its repair. Replay `python3 -B tests/run_tests.py -p test_condition_detection.py`
-(exit 0, four tests) for the [stored records](../../../research/condition-detection/README.md).
+Put one suspected cause in each Plan. A second probe behind the first hides
+its repair, and cases after a violation are NOT_RUN. Replay `python3 -B tests/run_tests.py -p test_condition_detection.py`
+(exit 0, five tests) for the [stored records](../../../research/condition-detection/README.md).
 The records cover one project and one model with three proposers per arm.
 
-Writing an independent model and comparing after every step did not beat
-ordinary tests on pydash either: 11, 8 and 11 defects with pytest, 6, 9 and 10
-with a model, no false alarms in either arm, 58% more output for the model.
+Writing an independent model and comparing after every step showed no
+established gain over ordinary tests on pydash either: 11, 8 and 11 later-fixed
+defects with pytest, 6, 9 and 10 with a model, 58% more output for the model.
+False alarms did not separate the arms. Up to one per pytest proposer and two
+per model proposer depend on how unclear documentation is read.
 Both drew expectations from the same documentation. For mostly pure functions,
 derive boundary cases from the documented contract and assert them directly.
-An existing second implementation, such as a standard parser, is a stronger
-oracle than a model written from the same text. Stateful targets were not
+An existing second implementation, such as a standard parser, may be a stronger
+oracle than a model written from the same text. This was not measured. Stateful targets were not
 compared. Replay `python3 -B tests/run_tests.py -p test_model_oracle.py`
-(exit 0, three tests). See the [records](../../../research/model-oracle/README.md).
+(exit 0, four tests). See the [records](../../../research/model-oracle/README.md).
 
 ## Audit project adapter evidence
 
