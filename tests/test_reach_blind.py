@@ -48,10 +48,10 @@ class BlindReach(unittest.TestCase):
         import json
 
         def read(name):
-            return json.loads((HERE / (name + ".json")).read_text())
+            return json.loads((HERE / (name + ".json")).read_text(encoding="utf8"))
 
-        digest = sha256((HERE / "selected.json").read_text().encode()).hexdigest()
-        self.assertIn(digest, (HERE / "protocol.md").read_text())
+        digest = sha256((HERE / "selected.json").read_text(encoding="utf8").encode()).hexdigest()
+        self.assertIn(digest, (HERE / "protocol.md").read_text(encoding="utf8"))
         validate = runpy.run_path(str(HERE / "paths.py"))["validate"]
         initial = read("initial")
         self.assertEqual(len(initial), 16)
