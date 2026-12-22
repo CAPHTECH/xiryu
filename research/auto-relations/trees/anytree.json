@@ -1,0 +1,9 @@
+[
+  {
+    "fix": "d18be95a0b49b9e0c0a1eca0c3f4517e95b0be26",
+    "parent": "49560828aa0ef6a102d82539e55bd37df0b59ef2",
+    "test": "tests/test_resolver.py::test_glob",
+    "package": "anytree",
+    "reason": "Regression checks ordered unique node enumeration through overlapping recursive path matches."
+  }
+]

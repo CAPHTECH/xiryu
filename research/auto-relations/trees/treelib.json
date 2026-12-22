@@ -1,0 +1,16 @@
+[
+  {
+    "fix": "10de3a5a5e399f262c8e0d83cc6edec4bdb0d879",
+    "parent": "83b3b87eaa7c56c9c7b86d19b2eede5252a1b482",
+    "test": "tests/test_tree.py::TreeCase::test_self_moves_preserve_tree",
+    "package": "treelib",
+    "reason": "Regression checks rejection of self moves and preservation of root, parent links and traversal order."
+  },
+  {
+    "fix": "b27659ae028c9641f57a4c1d1f88fa59084bf716",
+    "parent": "3ccef9c428523ed7a23c2533e5efd7c1b05db493",
+    "test": "tests/test_tree.py::TreeCase::test_update_node_rejects_none_identifier_before_changes",
+    "package": "treelib",
+    "reason": "Regression checks atomic rejection of invalid identifier changes across root, branch and leaf, preserving node identity, metadata and topology."
+  }
+]

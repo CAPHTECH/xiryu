@@ -12,12 +12,20 @@ def words(name):
     return set(re.findall("[a-z0-9]+", re.sub("([a-z])([A-Z])", r"\1_\2", name).lower()))
 
 
+def stem(word):
+    if word.endswith("ies"):
+        return word[:-3] + "y"
+    if word.endswith("s") and not word.endswith(("ss", "us")):
+        return word[:-1]
+    return word
+
+
 def infer(rows, inventory=()):
     samples = {}
     for row in rows:
         for name, value in row["observations"].items():
             samples.setdefault(name, []).append(value)
-    names = sorted(set(inventory) | samples)
+    names = sorted(set(inventory) | set(samples))
     tags = {name: words(name) for name in names}
     hypotheses = {}
 
@@ -70,7 +78,7 @@ def infer(rows, inventory=()):
 
     for a, b in combinations(sorted(samples), 2):
         x, y = samples[a], samples[b]
-        if type(x[0]) == type(y[0]) and supported("agreement", a, b):
+        if supported("agreement", a, b):
             add("agreement", a, b, reason="repeated equality")
         if any(pairs(v) and v for v in x) and any(pairs(v) and v for v in y):
             if supported("inverse", a, b):
@@ -79,8 +87,8 @@ def infer(rows, inventory=()):
             if (any(type(v) is int for v in samples[count]) and
                     any(isinstance(v, list) for v in samples[items])):
                 # Name evidence can surface a persistent disagreement as well.
-                stems = {s.rstrip("s") for s in tags[count] - {"count", "number", "size", "num", "len", "of"}}
-                related = {s for s in stems if len(s) > 1} & {s.rstrip("s") for s in tags[items]}
+                stems = {stem(s) for s in tags[count] - {"count", "number", "size", "num", "len", "of"}}
+                related = {s for s in stems if len(s) > 1} & {stem(s) for s in tags[items]}
                 if related and tags[count] & {"count", "number", "size", "num", "len"}:
                     add("aggregate", count, items, reason="count and collection")
                 elif supported("aggregate", count, items):

@@ -1,5 +1,10 @@
 # Test xiryu with its own DSFL
 
+After building, run `python3 -B selftest/relations/check.py` to check five
+diagnostic outcomes against [workflow requirements](relations/requirements.dsl).
+This replays the current mixed Plan and uses a controlled old report by default.
+See [historical replay and limits](../research/auto-relations/README.md).
+
 Start at the repository root with Python 3.11+, Rust and CaDiCaL on PATH.
 Use a checkout with its own binaries. The test drivers operate on disposable fixtures.
 
