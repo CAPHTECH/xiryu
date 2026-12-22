@@ -24,7 +24,7 @@ fn sorted(mut fields: Vec<(String, Json)>) -> String {
 
 fn message(e: ConfErr) -> String {
     match e {
-        ConfErr::Msg(m) => comparable(m),
+        ConfErr::Msg(m) | ConfErr::Limit(_, m) => comparable(m),
         other => format!("{other:?}"),
     }
 }

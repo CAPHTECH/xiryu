@@ -464,7 +464,6 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
                 (["test", "triage", "--help"], "`xiryu test`"),
                 (["test", "rank", "--help"], "`xiryu test`"),
-                (["distinguish", "a", "--list-mutants"], "`xiryu distinguish`"),
                 (["guard", "postgres", "."], "`xiryu guard` with a SQL pack"),
             ):
                 with self.subTest(argv=argv):
@@ -596,7 +595,7 @@ class CliCoverageContractTest(unittest.TestCase):
                            str(EXAMPLES / "conformance" / "booking.xry"),
                            str(EXAMPLES / "conformance" / "obs.toml")]),
             ):
-                proc = run_cli("distinguish", *args)
+                proc = run_xiryu("distinguish", *args)
                 if status != "ERROR":
                     self.assertIn(f"[distinguish] Result: {status}", proc.stdout)
                 observed["distinguish"][status] = proc.returncode

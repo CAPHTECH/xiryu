@@ -1,4 +1,4 @@
-"""Active stdio conformance driver for `distinguish` and `xiryu test`. `xiryu conformance` itself is native
+"""Active stdio conformance driver for `xiryu test`. `xiryu conformance` itself is native
 (`xiryu-forge-rs/src/conformance/`); tests/test_conformance.py checks that both give the same reports.
 
 Phase 4 of issue #29.  It starts the implementation command named by

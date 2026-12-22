@@ -59,6 +59,21 @@ impl F {
     }
 }
 
+impl F {
+    /// Drop the values that a literal this formula needs rules out. `values[k]` belongs to `vars[k]`.
+    fn narrow(&self, next: bool, vars: &[usize], values: &mut [Vec<u32>]) {
+        match self {
+            F::And(fs) => fs.iter().for_each(|f| f.narrow(next, vars, values)),
+            F::Is { next: n, var, value, positive } if *n == next => {
+                if let Some(k) = vars.iter().position(|v| v == var) {
+                    values[k].retain(|x| (x == value) == *positive);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// How each solver atom reads a state.
 pub(super) struct Atoms<'a> {
     pub spec: &'a Spec,
@@ -160,11 +175,32 @@ pub enum Stop {
 
 impl From<Stop> for ConfErr {
     fn from(s: Stop) -> Self {
-        ConfErr::Msg(match s {
-            Stop::Budget(n) => format!("conformance checking exceeded {n} state checks (no verdict)"),
-            Stop::Wide(m) => m,
-        })
+        match s {
+            Stop::Budget(n) => {
+                ConfErr::Limit("state_check_limit", format!("conformance checking exceeded {n} state checks (no verdict)"))
+            }
+            Stop::Wide(m) => ConfErr::Limit("enumeration_limit", m),
+        }
     }
+}
+
+/// Visit every choice of values for `vars`, the last one fastest, until `f` returns false. Variable `k` has
+/// `sizes[k]` values, numbered by `value`.
+fn each(vars: &[usize], sizes: &[u32], value: impl Fn(usize, u32) -> u32, s: &State, mut f: impl FnMut(&State) -> Result<bool, Stop>)
+    -> Result<(), Stop> {
+    if sizes.contains(&0) {
+        return Ok(());
+    }
+    let mut at = vec![0; vars.len()];
+    let mut c = s.clone();
+    vars.iter().enumerate().for_each(|(k, &v)| c[v] = value(k, 0));
+    while f(&c)? {
+        let Some(k) = (0..vars.len()).rev().find(|&k| at[k] + 1 < sizes[k]) else { break };
+        at[k] += 1;
+        at[k + 1..].fill(0);
+        (k..vars.len()).for_each(|k| c[vars[k]] = value(k, at[k]));
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -187,7 +223,7 @@ pub struct Model {
     pub order: Vec<usize>,
     pub hidden: Vec<usize>,
     budget: u64,
-    limit: u64,
+    pub(super) limit: u64,
     fire_cache: HashMap<(usize, State), (bool, u64)>,
 }
 
@@ -241,7 +277,7 @@ impl Model {
 
     /// Start a run: the whole budget and no remembered answers.
     pub fn renew(&mut self) {
-        self.budget = MAX_CHECKS;
+        self.budget = self.limit;
         self.fire_cache.clear();
     }
     pub fn len(&self) -> usize {
@@ -272,19 +308,78 @@ impl Model {
         Ok(self.actions[act].effect.holds(s, c, None) && self.transitions.iter().all(|t| t.holds(s, c, Some(act))))
     }
 
-    /// Visit every assignment of the action's written variables, the last one fastest, until `f` returns false.
-    fn assignments(&self, vars: &[usize], s: &State, mut f: impl FnMut(&State) -> Result<bool, Stop>) -> Result<(), Stop> {
+    /// Visit every assignment of `vars` from `s`.
+    fn assignments(&self, vars: &[usize], s: &State, f: impl FnMut(&State) -> Result<bool, Stop>) -> Result<(), Stop> {
         let sizes: Vec<u32> = vars.iter().map(|&v| self.names.targets[v].size() as u32).collect();
-        let mut c = s.clone();
-        vars.iter().for_each(|&v| c[v] = 0);
-        loop {
-            if !f(&c)? {
-                return Ok(());
+        each(vars, &sizes, |_, i| i, s, f)
+    }
+
+    /// The first two assignments of `vars` that `ok` accepts, among the values the literals in `needed` allow.
+    /// Err: the number of candidates, if there are too many to try.
+    fn first_two(&self, vars: &[usize], s: &State, next: bool, needed: &[&F], mut ok: impl FnMut(&State) -> Result<bool, Stop>)
+        -> Result<Result<Vec<State>, usize>, Stop> {
+        let mut values: Vec<Vec<u32>> = vars.iter().map(|&v| (0..self.names.targets[v].size() as u32).collect()).collect();
+        needed.iter().for_each(|f| f.narrow(next, vars, &mut values));
+        let mut total = 1usize;
+        for v in &values {
+            total = total.saturating_mul(v.len());
+            if total > MAX_SUCCESSOR_ENUM {
+                return Ok(Err(total));
             }
-            let Some(k) = (0..vars.len()).rev().find(|&k| c[vars[k]] + 1 < sizes[k]) else { return Ok(()) };
-            c[vars[k]] += 1;
-            vars[k + 1..].iter().for_each(|&v| c[v] = 0);
         }
+        let sizes: Vec<u32> = values.iter().map(|v| v.len() as u32).collect();
+        let mut found = vec![];
+        each(vars, &sizes, |k, i| values[k][i as usize], s, |c| {
+            if ok(c)? {
+                found.push(c.clone());
+            }
+            Ok(found.len() < 2)
+        })?;
+        Ok(Ok(found))
+    }
+
+    /// The only legal initial state.
+    pub fn only_start(&self, label: &str) -> Result<State, ConfErr> {
+        let vars: Vec<usize> = (0..self.names.vars.len()).collect();
+        let needed: Vec<&F> = self.inits.iter().chain(&self.rules).collect();
+        let found = self.first_two(&vars, &vec![0; vars.len()], false, &needed, |s| Ok(self.init_holds(s) && self.rules_hold(s)))?;
+        let mut found = found.map_err(|_| ConfErr::Limit("enumeration_limit", format!(
+            "{label}: initial-state search space exceeds {MAX_SUCCESSOR_ENUM} candidates \
+             (distinguish requires finite deterministic models with enumerable initial states)"
+        )))?;
+        match (found.pop(), found.is_empty()) {
+            (Some(s), true) => Ok(s),
+            (None, _) => Err(ConfErr::Unsupported(format!("{label}: empty legal initial set (init + assume unsatisfiable)"))),
+            _ => Err(ConfErr::Unsupported(format!(
+                "{label}: unsupported nondeterministic initial state (more than one legal initial state; distinguish \
+                 currently supports deterministic models with a unique legal initial state)"
+            ))),
+        }
+    }
+
+    /// The only successor of `s` by `act`; none if the guard is false or no successor is legal.
+    pub fn only_step(&mut self, act: usize, s: &State, label: &str) -> Result<Option<State>, ConfErr> {
+        if !self.guard(act, s) {
+            return Ok(None);
+        }
+        let (mut budget, limit) = (self.budget, self.limit);
+        let a = &self.actions[act];
+        let needed: Vec<&F> = std::iter::once(&a.effect).chain(&self.transitions).collect();
+        let found = self.first_two(&a.writes, s, true, &needed, |c| {
+            budget = budget.checked_sub(1).ok_or(Stop::Budget(limit))?;
+            Ok(a.effect.holds(s, c, None) && self.transitions.iter().all(|t| t.holds(s, c, Some(act))) && self.rules_hold(c))
+        })?;
+        let name = &self.names.actions[act];
+        let mut found = found.map_err(|total| ConfErr::Limit("enumeration_limit", format!(
+            "{label}: action `{name}` successor space ({total}) exceeds {MAX_SUCCESSOR_ENUM} (no verdict)"
+        )))?;
+        if found.len() > 1 {
+            return Err(ConfErr::Unsupported(format!(
+                "{label}: unsupported nondeterministic action `{name}` (multiple legal successors from one state)"
+            )));
+        }
+        self.budget = budget;
+        Ok(found.pop())
     }
 
     fn legal(&mut self, act: usize, s: &State, stop_at_first: bool) -> Result<Vec<State>, Stop> {

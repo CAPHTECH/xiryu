@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use crate::cnf::{eval_ast, BoolAst, DeclKind, Mode, Spec, Val};
+use crate::json::Json;
 use crate::solver::{SolveError, SolverConfig};
 use crate::verify::verify_spec;
 
@@ -1030,5 +1031,75 @@ mod tests {
         assert!(!wcfg.is_cancelled());
         worker.store(true, std::sync::atomic::Ordering::Release);
         assert!(wcfg.is_cancelled());
+    }
+}
+
+/// One `meta` mutation of a spec.
+pub struct Mutant {
+    /// `M1`, `L1` or `P1`.
+    pub id: String,
+    pub category: &'static str,
+    pub kind: String,
+    pub allow_redundant: bool,
+    pub property: Option<String>,
+    pub file: Option<String>,
+    pub line: usize,
+    pub original_line: String,
+    pub label: String,
+    /// The whole mutated spec.
+    pub text: String,
+}
+
+/// The mutations of a spec whose `include` lines are resolved.
+pub struct Mutants {
+    pub format: &'static str,
+    pub original: String,
+    pub each: Vec<Mutant>,
+}
+
+impl Mutant {
+    /// What the mutation can change.
+    pub fn scope(&self) -> &'static str {
+        if self.category == "property_strengthening" {
+            "property_only"
+        } else if self.kind.ends_with("fair") {
+            "fairness_only"
+        } else {
+            "transitions"
+        }
+    }
+    pub fn unchanged(&self) -> bool {
+        self.scope() != "transitions"
+    }
+    pub fn class(&self) -> String {
+        format!("{} / {} / {}", self.category, self.kind, self.scope())
+    }
+    pub fn place(&self) -> String {
+        self.file.as_ref().map_or_else(|| format!("line {}", self.line), |f| format!("{f}:{}", self.line))
+    }
+    /// As reports show it; the listing also says whether a redundant one was allowed.
+    pub fn fields(&self, listing: bool) -> Vec<(String, Json)> {
+        let text = |s: &str| Json::Str(s.to_owned());
+        let mut out = vec![
+            ("id", text(&self.id)),
+            ("category", text(self.category)),
+            ("kind", text(&self.kind)),
+            ("mutation_scope", text(self.scope())),
+            ("leaves_transitions_unchanged", Json::Bool(self.unchanged())),
+        ];
+        if listing {
+            out.push(("allow_redundant", Json::Bool(self.allow_redundant)));
+        }
+        if let Some(p) = &self.property {
+            out.push(("property_id", text(p)));
+        }
+        let location = vec![
+            ("file".to_owned(), self.file.clone().map_or(Json::Null, Json::Str)),
+            ("line".to_owned(), Json::Int(self.line as i64)),
+            ("original_line".to_owned(), text(&self.original_line)),
+        ];
+        out.push(("location", Json::Object(location)));
+        out.push(("label", text(&self.label)));
+        out.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
     }
 }

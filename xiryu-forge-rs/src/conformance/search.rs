@@ -17,7 +17,7 @@ pub enum Strategy {
 /// A random request: usually enabled in some explanation, actions never applied first, sometimes a negative probe.
 /// None in an abstract deadlock, after one probe of it.
 pub fn random_action(rng: &mut Random, m: &Model, drivable: &[usize], ep: &mut Episode, applied: impl Fn(usize) -> bool) -> Option<usize> {
-    let (enabled, disabled): (Vec<usize>, Vec<usize>) = drivable.iter().partition(|&&a| ep.belief.iter().any(|s| m.guard(a, s)));
+    let (enabled, disabled): (Vec<usize>, Vec<usize>) = drivable.iter().partition(|&&a| ep.belief.states.iter().any(|s| m.guard(a, s)));
     if enabled.is_empty() && std::mem::replace(&mut ep.deadlock_probed, true) {
         return None;
     }
@@ -34,7 +34,7 @@ pub fn random_pair(rng: &mut Random, m: &Model, ep: &Episode, pairs: &mut [Pair]
     if pairs.is_empty() || rate <= 0.0 || rng.unit() >= rate {
         return None;
     }
-    let ready = |p: &Pair| ep.belief.iter().all(|s| p.actions.iter().all(|&a| m.guard(a, s)));
+    let ready = |p: &Pair| ep.belief.states.iter().all(|s| p.actions.iter().all(|&a| m.guard(a, s)));
     let ok: Vec<usize> = (0..pairs.len()).filter(|&i| ready(&pairs[i])).collect();
     let fresh: Vec<usize> = ok.iter().copied().filter(|&i| pairs[i].fired == 0).collect();
     if ok.is_empty() {
@@ -64,7 +64,7 @@ fn least_tried(pool: &[usize], counts: &HashMap<usize, usize>, rng: &mut Random)
 
 impl Guidance {
     fn choose(&mut self, m: &Model, ep: &mut Episode, rng: &mut Random) -> Option<usize> {
-        let state = &ep.belief[0];
+        let state = &ep.belief.states[0];
         let counts = self.visits.entry(state.clone()).or_default();
         let (enabled, disabled): (Vec<usize>, Vec<usize>) = self.actions.iter().partition(|&&a| m.guard(a, state));
         if enabled.is_empty() && std::mem::replace(&mut ep.deadlock_probed, true) {
@@ -127,7 +127,7 @@ impl Search {
     pub fn next(&mut self, m: &Model, ep: &mut Episode, rng: &mut Random, applied: impl Fn(usize) -> bool) -> Option<usize> {
         match &mut self.guidance {
             // With several explanations of the state, keep the belief-aware generator.
-            Some(g) if ep.belief.len() == 1 => g.choose(m, ep, rng),
+            Some(g) if ep.belief.states.len() == 1 => g.choose(m, ep, rng),
             _ => random_action(rng, m, &self.drivable, ep, applied),
         }
     }

@@ -8,6 +8,9 @@ mod ambiguity;
 mod capability;
 mod composition;
 mod conformance_cmd;
+mod distinguish_cmd;
+mod fired_spec;
+mod options;
 mod decl_expr;
 pub(crate) use decl_expr::display_name;
 mod diff;
@@ -2791,7 +2794,8 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         }
         "guard" => guard::run(raw_args),
         "conformance" => conformance_cmd::cmd_conformance(&raw_args[1..]),
-        "trace" | "distinguish" | "test" => {
+        "distinguish" => distinguish_cmd::cmd_distinguish(&raw_args[1..]),
+        "trace" | "test" => {
             delegate_to_python(raw_args, &format!("`xiryu {first}`"))
         }
         "domain" => {

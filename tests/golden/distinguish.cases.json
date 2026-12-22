@@ -1,0 +1,1615 @@
+{
+ "cases": [
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "M3",
+    "--depth",
+    "5"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B | C\nenum v2 = A | B\nvar v3\ninit v0 == 0 and v1 == B and v2 == B and v3\naction a0: (v1 == A or v1 == B) and (not v3 or v3) => not next.v3\naction a1: (v2 == A or v2 == B) => next.v1 == B and next.v2 == A\naction a2: (v1 == A or v1 == B) and (v2 == A or v2 == B) => next.v1 == A and next.v0 == 2\naction a3: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) => next.v3\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    }
+   },
+   "id": "distinguish#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "all",
+    "--depth",
+    "0",
+    "--no-check-init"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nvar v1\nvar v2\nenum v3 = A | B | C\ninit v0 == 0 and not v1 and v2 and v3 == A\naction a0: true => next.v0 == 2 and not next.v1\n#: x.conformance.role: internal\naction a1: (v0 == 0) and (not v1) => next.v3 == A and next.v2\naction a2: (v3 == A or v3 == B or v3 == C) => next.v2 and next.v3 == C\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nvar v1\nvar v2\nenum v3 = A | B | C\ninit v0 == 0 and not v1 and v2 and v3 == A\naction a0: true => next.v0 == 2 and not next.v1\n#: x.conformance.role: internal\naction a1: (v0 == 1) and (not v1 or v1) => next.v3 == A and next.v2\naction a2: (v3 == A or v3 == B or v3 == C) => next.v2 and next.v3 == C\nforbid v0 == 3 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "a0",
+    "--depth",
+    "2"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nint v1 0..4\ninit v0 == 1 and v1 == 1\naction a0: true => next.v1 == 4 and next.v0 == 0\naction a1: (v1 == 0 or v1 == 1 or v1 == 2 or v1 == 4) and (v0 == 1 or v0 == 4) => next.v0 == v0 + 1\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$.extra\"]\nrank = \"5 - $.v0\"\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v1 0..4\nint v0 0..4\ninit v0 == 0 and v1 == 1\naction a0: true => next.v1 == 4 and next.v0 == 0\naction a1: (v1 == 0 or v1 == 1 or v1 == 2 or v1 == 4) and (v0 == 1 or v0 == 4) => next.v0 == v0 + 1\nforbid v1 == 4 and v1 == 0\n"
+    }
+   },
+   "id": "distinguish#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "a0,a1"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..2\nint v2 0..3\ninit v0 == 0 and v1 == 0 and v2 == 0\nassume v0 != 3 or v0 == 0\naction a0: true => next.v0 == v0 + 1\naction a1: (v1 == 0 or v1 == 1 or v1 == 2) and (v2 == 0 or v2 == 2 or v2 == 3) => next.v0 == v0 + 1\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n[ghost.n]\ntype = \"int\"\nrange = [0, 9]\ninit = \"0\"\nnext = \"ghost.n + 1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v2 0..3\nint v1 0..2\nint v0 0..3\ninit v0 == 0 and v1 == 0 and v2 == 0\nassume v0 != 3 or v0 == 0\naction a0: true => next.v0 == v0 + 1\naction a1: (v0 == 0 or v0 == 2 or v0 == 3) => next.v0 == v0 + 1\nforbid v2 == 3 and v2 == 0\n"
+    }
+   },
+   "id": "distinguish#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "all"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nvar v1\ninit v0 == 0 and v1\naction a0: (v0 == 0 or v0 == 1) and (not v1 or v1) => next.v0 == v0 + 1 and not next.v1\naction a1: true => not next.v1\naction a2: (not v1 or v1) and (v0 == 0 or v0 == 1 or v0 == 2) => next.v0 == 0 and next.v1\naction a3: true => next.v0 == 1 and next.v1\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nvar v1\ninit v0 == 0 and v1\naction a0: (v0 == 0 or v0 == 1) and (not v1 or v1) => next.v0 == v0 + 1 and not next.v1\naction a1: true => not next.v1\naction a2: (not v1 or v1) and (v0 == 0 or v0 == 1 or v0 == 2) => next.v0 == 2 and next.v1\naction a3: true => next.v0 == 1 and next.v1\nforbid v0 == 2 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B\nenum v2 = A | B | C\nvar v3\ninit v0 == 0 and v1 == A and v2 == B and v3\nassume v0 != 3 or v0 == 0\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: (v2 == A or v2 == B or v2 == C) => next.v0 == 3 and next.v3\n#: x.conformance.role: internal\naction a1: (v2 == B) => next.v2 == B\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B\nenum v2 = A | B | C\nvar v3\ninit v0 == 0 and v1 == A and v2 == B and v3\nassume v0 != 3 or v0 == 0\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: (v2 == A or v2 == B or v2 == C) => next.v0 == 1\n#: x.conformance.role: internal\naction a1: (v2 == B) => next.v2 == B\nforbid v0 == 3 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "2",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B\nenum v2 = A | B\nvar v3\ninit v0 == 0 and v1 == B and v2 == B and not v3\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: (not v3 or v3) and (v0 == 0 or v0 == 1 or v0 == 2) => next.v3 and next.v2 == A\n#: x.conformance.role: internal\naction a1: (not v3 or v3) and (v2 == A or v2 == B) => next.v3\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$.extra\"]\nrank = \"5 - $.v0\"\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B\nenum v2 = A | B\nvar v3\ninit v0 == 0 and v1 == B and v2 == B and not v3\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: true => next.v3 and next.v2 == A\n#: x.conformance.role: internal\naction a1: (not v3 or v3) and (v2 == A or v2 == B) => next.v3\nforbid v0 == 2 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "4"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\ninit v0 == 1 and v1 == 1\naction a0: true => next.v1 == 2 and next.v0 == v0 + 1\naction a1: true => next.v1 == v1 + 1 and next.v0 == 2\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\n[ghost.n]\ntype = \"int\"\nrange = [0, 9]\ninit = \"0\"\nnext = \"ghost.n + 1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\ninit v0 == 1 and v1 == 1\naction a0: true => next.v1 == 2 and next.v0 == v0 + 1\naction b: true => next.v1 == v1 + 1 and next.v0 == 2\nforbid v0 == 2 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "4"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B | C\nint v2 0..4\nvar v3\ninit v0 == 1 and v1 == A and v2 == 1 and not v3\n#: x.conformance.role: internal\naction a0: (v1 == A or v1 == C) and (not v3 or v3) => next.v1 == B and next.v3\naction a1: (v1 == C) => next.v1 == B and next.v0 == v0 + 1\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nvar v3\nint v2 0..4\nenum v1 = A | B | C\nint v0 0..2\ninit v0 == 1 and v1 == A and v2 == 1 and not v3\n#: x.conformance.role: internal\naction a0: (v1 == A or v1 == C) and (not v3 or v3) => next.v1 == B and next.v3\naction a1: (v1 == C) => next.v0 == 0 and next.v2 == 0\nforbid v3 and not v3\n"
+    }
+   },
+   "id": "distinguish#8",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "zz"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nvar v1\nvar v2\nint v3 0..3\ninit v0 == 0 and not v1 and v2 and v3 == 0\naction a0: (v3 == 2) and (v0 == 0 or v0 == 2) => next.v0 == v0 + 1\n#: x.conformance.role: env\naction a1: (v0 == 1 or v0 == 2 or v0 == 3) and (v3 == 2 or v3 == 3) => next.v1 and next.v3 == v3 + 1\naction a2: (v0 == 0 or v0 == 1) => not next.v1 and next.v2\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nvar v1\nvar v2\nint v3 0..3\ninit v0 == 0 and v1 and v2 and v3 == 0\naction a0: (v3 == 2) and (v0 == 0 or v0 == 2) => next.v0 == v0 + 1\n#: x.conformance.role: env\naction a1: (v0 == 1 or v0 == 2 or v0 == 3) and (v3 == 2 or v3 == 3) => next.v1 and next.v3 == v3 + 1\naction a2: true => not next.v1 and next.v2\nforbid v0 == 3 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#9",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "M3",
+    "--env",
+    "zz"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nint v1 0..4\nenum v2 = A | B | C\nint v3 0..4\ninit v0 == 1 and v1 == 1 and v2 == A and v3 == 1\naction a0: (v0 == 0 or v0 == 2 or v0 == 3 or v0 == 4) => next.v3 == 4\naction a1: (v3 == 0 or v3 == 1 or v3 == 2 or v3 == 3 or v3 == 4) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v1 == 0 and next.v0 == v0 + 1\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\", \"v2\"]\nrank = \"$.v0 - 1\"\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    }
+   },
+   "id": "distinguish#10",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "1",
+    "--max-states",
+    "3"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B | C\nint v2 0..3\nenum v3 = A | B\ninit v0 == 0 and v1 == A and v2 == 1 and v3 == A\n#: x.conformance.role: env\naction a0: (v1 == A or v1 == C) => next.v3 == B and next.v2 == 2\naction a1: (v3 == A or v3 == B) => next.v1 == C\naction a2: (v2 == 0 or v2 == 1 or v2 == 2 or v2 == 3) => next.v2 == v2 + 1 and next.v3 == B\n#: x.conformance.role: env\naction a3: (v0 == 0 or v0 == 1 or v0 == 2) and (v1 == A or v1 == B or v1 == C) => next.v2 == 3\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\nignore = [\"$.extra\"]\nrank = \"5 - $.v0\"\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nenum v3 = A | B\nint v2 0..3\nenum v1 = A | B | C\nint v0 0..2\ninit v0 == 0 and v1 == A and v2 == 1 and v3 == A\n#: x.conformance.role: env\naction a0: true => next.v3 == B and next.v2 == 2\naction a1: (v1 == A) => next.v1 == C\naction a2: (v2 == 0 or v2 == 1 or v2 == 2 or v2 == 3) => next.v2 == v2 + 1 and next.v3 == B\n#: x.conformance.role: env\naction a3: (v0 == 0 or v0 == 1 or v0 == 2) and (v1 == A or v1 == B or v1 == C) => next.v2 == 3\nforbid v3 == B and v3 == A\n"
+    }
+   },
+   "id": "distinguish#11",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--no-check-init",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..1\nint v2 0..1\ninit v0 == 0 and v1 == 1 and v2 == 0\nassume v0 != 2 or v0 == 0\naction a0: (v1 == 1) and (v0 == 0 or v0 == 1 or v0 == 2) => next.v2 == v2 + 1 and next.v1 == v1 + 1\naction a1: true => next.v1 == v1 + 1\naction a2: (v1 == 0) => next.v1 == v1 + 1 and next.v2 == 1\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$.extra\"]\nrank = \"5 - $.v0\"\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..1\nint v2 0..1\ninit v0 == 0 and v1 == 1 and v2 == 0\nassume v0 != 2 or v0 == 0\naction a0: (v1 == 1) and (v0 == 0 or v0 == 1 or v0 == 2) => next.v2 == v2 + 1 and next.v1 == v1 + 1\naction a1: true => next.v1 == v1 + 1\naction a2: (v1 == 0) => next.v2 == 1\nforbid v0 == 2 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#12",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B | C\nenum v2 = A | B\nint v3 0..1\ninit v0 == 0 and v1 == B and v2 == A and v3 == 0\ntrans next.v0 >= v0 or next.v0 == 0\n#: x.conformance.role: env\naction a0: (v3 == 0) => next.v1 == B\naction a1: (v0 == 0 or v0 == 2 or v0 == 3) and (v3 == 0 or v3 == 1) => next.v3 == v3 + 1 and next.v2 == A\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nenum v1 = A | B | C\nenum v2 = A | B\nint v3 0..1\ninit v0 == 0 and v1 == B and v2 == A and v3 == 0\ntrans next.v0 >= v0 or next.v0 == 0\n#: x.conformance.role: env\naction a0: (v3 == 0) => next.v1 == C\naction a1: (v0 == 0 or v0 == 2 or v0 == 3) and (v3 == 0 or v3 == 1) => next.v3 == v3 + 1 and next.v2 == A\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#13",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "M3",
+    "--depth",
+    "1",
+    "--no-check-init",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..2\nenum v2 = A | B | C\nenum v3 = A | B | C\ninit v0 == 0 and v1 == 0 and v2 == A and v3 == B\naction a0: (v0 == 0) and (v3 == A) => next.v3 == B and next.v0 == 2\naction a1: (v1 == 1) and (v0 == 0 or v0 == 1) => next.v3 == C and next.v1 == 1\n#: x.conformance.role: internal\naction a2: (v2 == A) => next.v1 == 2\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\nrank = \"$.v0 - 1\"\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv3 = \"$.v3\"\n"
+    }
+   },
+   "id": "distinguish#14",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "3",
+    "--no-check-init",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nenum v1 = A | B\nvar v2\ninit v0 == 1 and v1 == A and v2\nassume v0 != 4 or v0 == 1\naction a0: (not v2 or v2) => next.v1 == A and not next.v2\n#: x.conformance.role: env\naction a1: true => not next.v2 and next.v0 == v0 + 1\naction a2: true => not next.v2 and next.v1 == B\naction a3: true => next.v2\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nenum v1 = A | B\nvar v2\ninit v0 == 1 and v1 == A and v2\nassume v0 != 4 or v0 == 1\naction a0: (not v2 or v2) => next.v1 == B and next.v2\n#: x.conformance.role: env\naction a1: true => not next.v2 and next.v0 == v0 + 1\naction a2: true => not next.v2 and next.v1 == B\naction a3: true => next.v1 == B and next.v0 == v0 + 1\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#15",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "P1",
+    "--env",
+    "all"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nenum v1 = A | B | C\nint v2 0..1\ninit v0 == 1 and v1 == A and v2 == 1\naction a0: (v2 == 1) and (v1 == B or v1 == C) => next.v2 == v2 + 1\n#: x.conformance.role: env\naction a1: true => next.v2 == v2 + 1 and next.v0 == 1\nforbid v0 == 1 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$.extra\"]\nrank = \"5 - $.v0\"\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    }
+   },
+   "id": "distinguish#16",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "5",
+    "--max-states",
+    "3"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\ninit v0 == 0 and v1 == 1\naction a0: (v0 == 0 or v0 == 1 or v0 == 3) => next.v0 == v0 + 1 and next.v1 == v1 + 1\naction a1: true => next.v1 == v1 + 1 and next.v0 == v0 + 1\naction a2: (v1 == 2 or v1 == 3) => next.v1 == 2 and next.v0 == v0 + 1\naction a3: (v1 == 0 or v1 == 1 or v1 == 2) => next.v1 == v1 + 1 and next.v0 == v0 + 1\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$\"]\nrank = \"$.v0 - 1\"\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\ninit v0 == 0 and v1 == 1\naction a0: (v0 == 0 or v0 == 1 or v0 == 3) => next.v0 == v0 + 1 and next.v1 == v1 + 1\naction a1: true => next.v1 == v1 + 1 and next.v0 == v0 + 1\naction a2: (v1 == 2 or v1 == 3) => next.v1 == 2 and next.v0 == v0 + 1\naction a3: (v1 == 0 or v1 == 1 or v1 == 2) => next.v1 == v1 + 1\nforbid v0 == 3 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#17",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B\nvar v2\ninit v0 == 1 and v1 == B and v2\n#: x.conformance.role: env\naction a0: true => next.v2 and next.v0 == v0 + 1\n#: x.conformance.role: internal\naction a1: (v0 == 0 or v0 == 2) and (v2) => next.v2 and next.v0 == 0\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\", \"v1\"]\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B\nvar v2\ninit v0 == 1 and v1 == B and v2\n#: x.conformance.role: env\naction a0: (v2) and (v0 == 0 or v0 == 1 or v0 == 2) => next.v2 and next.v0 == v0 + 1\n#: x.conformance.role: internal\naction a1: true => next.v2 and next.v0 == 0\nforbid v0 == 2 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#18",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "a0,a1"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nvar v1\nvar v2\ninit v0 == 0 and v1\naction a0: true => next.v0 == v0 + 1\naction a1: true => next.v0 == 3 and next.v2\n#: x.conformance.role: env\naction a2: true => next.v1\naction a3: (not v1 or v1) => next.v0 == 1 and not next.v2\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nvar v1\nvar v2\ninit v0 == 0 and v1 and v2\naction a0: true => next.v0 == v0 + 1\naction a1: true => next.v0 == 3 and next.v2\n#: x.conformance.role: env\naction a2: true => next.v1\naction a3: true => next.v0 == 1 and not next.v2\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#19",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\nint v2 0..1\ninit v0 == 1 and v1 == 0 and v2 == 1\nassume v0 != 3 or v0 == 1\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) => next.v2 == v2 + 1 and next.v0 == v0 + 1\n#: x.conformance.role: env\naction a1: true => next.v2 == 1\naction a2: (v0 == 1) => next.v0 == v0 + 1\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\nint v2 0..1\ninit v0 == 1 and v1 == 0 and v2 == 1\nassume v0 != 3 or v0 == 1\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) => next.v2 == 0 and next.v1 == 1\n#: x.conformance.role: env\naction a1: true => next.v2 == 1\naction a2: (v0 == 1) => next.v0 == v0 + 1\nforbid v0 == 3 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#20",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "M2"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B | C\ninit v0 == 1 and v1 == B\naction a0: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) and (v1 == B) => next.v0 == 1 and next.v1 == C\naction a1: (v0 == 2 or v0 == 3) and (v1 == A) => next.v0 == v0 + 1 and next.v1 == A\naction a2: (v0 == 3) => next.v1 == A and next.v0 == v0 + 1\naction a3: (v1 == B or v1 == C) => next.v1 == A and next.v0 == v0 + 1\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nunmapped_fields = \"allow\"\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    }
+   },
+   "id": "distinguish#21",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "P1",
+    "--depth",
+    "4",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B\nvar v2\nint v3 0..1\ninit v0 == 1 and v1 == A and v2 and v3 == 1\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: true => next.v3 == v3 + 1\naction a1: (v3 == 0 or v3 == 1) and (v1 == A) => next.v3 == v3 + 1\naction a2: (v3 == 0) => next.v0 == 0 and next.v3 == v3 + 1\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\"]\nunmapped_fields = \"allow\"\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    }
+   },
+   "id": "distinguish#22",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B | C\nvar v2\nint v3 0..2\ninit v0 == 0 and v1 == B and not v2 and v3 == 0\ntrans next.v0 >= v0 or next.v0 == 0\n#: x.conformance.role: env\naction a0: (v0 == 0 or v0 == 1 or v0 == 2) and (v1 == C) => next.v0 == 0\n#: x.conformance.role: env\naction a1: true => next.v2 and next.v1 == A\n#: x.conformance.role: env\naction a2: true => next.v3 == 0\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v3 0..2\nvar v2\nenum v1 = A | B | C\nint v0 0..2\ninit v0 == 0 and v1 == B and not v2 and v3 == 0\ntrans next.v0 >= v0 or next.v0 == 0\n#: x.conformance.role: env\naction a0: (v0 == 0 or v0 == 1 or v0 == 2) and (v1 == C) => next.v0 == 0\n#: x.conformance.role: env\naction a1: true => not next.v2 and next.v3 == v3 + 1\n#: x.conformance.role: env\naction a2: true => next.v3 == 0\nforbid v3 == 2 and v3 == 0\n"
+    }
+   },
+   "id": "distinguish#23",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nint v1 0..1\nvar v2\ninit v0 == 1 and v1 == 0 and v2\naction a0: (v1 == 0 or v1 == 1) and (v0 == 1 or v0 == 3 or v0 == 4) => not next.v2\naction a1: true => not next.v2 and next.v1 == 0\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\", \"v1\"]\nignore = [\"$.extra\"]\nrank = \"5 - $.v0\"\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nint v1 0..1\nvar v2\ninit v0 == 1 and v1 == 0 and v2\naction a0: (v1 == 0 or v1 == 1) and (v0 == 1 or v0 == 3 or v0 == 4) => next.v1 == v1 + 1\naction a1: true => next.v1 == v1 + 1\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#24",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "all"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nint v1 0..4\nvar v2\nint v3 0..2\ninit v0 == 1 and v1 == 0 and not v2 and v3 == 1\nassume v0 != 4 or v0 == 1\naction a0: true => next.v0 == 1 and next.v1 == v1 + 1\naction a1: (v1 == 0 or v1 == 4) => next.v0 == 2\naction a2: true => next.v0 == 2 and next.v2\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nint v1 0..4\nvar v2\nint v3 0..2\ninit v0 == 1 and v1 == 0 and not v2 and v3 == 1\nassume v0 != 4 or v0 == 1\naction a0: true => next.v0 == 1 and next.v1 == v1 + 1\naction a1: (v1 == 0 or v1 == 4) => next.v0 == 2\naction a2: (v1 == 4) and (not v2 or v2) => next.v0 == 2 and next.v2\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#25",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "M1",
+    "--depth",
+    "3"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..2\nint v2 0..3\nint v3 0..2\ninit v0 == 0 and v1 == 0 and v2 == 1 and v3 == 0\naction a0: true => next.v3 == v3 + 1\naction a1: (v1 == 0 or v1 == 1 or v1 == 2) and (v0 == 0 or v0 == 1 or v0 == 2) => next.v0 == v0 + 1\naction a2: (v1 == 0 or v1 == 2) and (v2 == 1) => next.v0 == 2\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    }
+   },
+   "id": "distinguish#26",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--max-states",
+    "2"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nint v1 0..4\nint v2 0..4\nenum v3 = A | B\ninit v0 == 1 and v1 == 0 and v2 == 1 and v3 == A\naction a0: (v3 == A or v3 == B) => next.v2 == 0\naction a1: true => next.v3 == B\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\", \"v1\"]\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nenum v3 = A | B\nint v2 0..4\nint v1 0..4\nint v0 0..4\ninit v0 == 1 and v1 == 0 and v2 == 1 and v3 == A\n#: x.conformance.role: env\naction a0: (v3 == A or v3 == B) => next.v0 == 2 and next.v2 == v2 + 1\naction a1: true => next.v3 == B\nforbid v3 == B and v3 == A\n"
+    }
+   },
+   "id": "distinguish#27",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "P1",
+    "--no-check-init"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\nint v2 0..3\nenum v3 = A | B\ninit v0 == 1 and v1 == 1 and v2 == 0 and v3 == B\ntrans next.v0 >= v0 or next.v0 == 0\n#: x.conformance.role: env\naction a0: true => next.v2 == 1\n#: x.conformance.role: internal\naction a1: (v3 == B) and (v2 == 1 or v2 == 2) => next.v3 == A and next.v0 == 1\naction a2: (v2 == 1 or v2 == 3) and (v1 == 0 or v1 == 1 or v1 == 2) => next.v1 == 0\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    }
+   },
+   "id": "distinguish#28",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "all",
+    "--max-states",
+    "2",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nenum v1 = A | B | C\ninit v0 == 1 and v1 == B\nassume v0 != 1 or v0 == 1\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: (v0 == 1) and (v1 == A or v1 == B or v1 == C) => next.v1 == A\n#: x.conformance.role: env\naction a1: (v1 == C) and (v0 == 1) => next.v1 == A\naction a2: (v0 == 0) => next.v1 == C\nforbid v0 == 1 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nenum v1 = A | B | C\ninit v0 == 1 and v1 == B\nassume v0 != 1 or v0 == 1\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: true => next.v1 == A\n#: x.conformance.role: env\naction a1: (v1 == C) and (v0 == 1) => next.v1 == A\naction a2: true => next.v1 == C\nforbid v0 == 1 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#29",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "all",
+    "--depth",
+    "1",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nvar v1\ninit v0 == 1 and not v1\naction a0: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 4) and (v1) => next.v0 == v0 + 1 and not next.v1\naction a1: (not v1) and (v0 == 2 or v0 == 3) => not next.v1 and next.v0 == v0 + 1\naction a2: true => next.v0 == v0 + 1\naction a3: true => next.v1\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nvar v1\ninit v0 == 1 and not v1\naction a0: (v0 == 3) => next.v0 == v0 + 1 and not next.v1\naction a1: (not v1) and (v0 == 2 or v0 == 3) => not next.v1 and next.v0 == v0 + 1\naction a2: true => next.v0 == v0 + 1\naction a3: (v1) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v1\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#30",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "0",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nint v1 0..1\nenum v2 = A | B | C\ninit v0 == 0 and v1 == 0 and v2 == B\n#: x.conformance.role: internal\naction a0: (v0 == 0 or v0 == 1 or v0 == 4) and (v1 == 1) => next.v1 == 0\n#: x.conformance.role: env\naction a1: (v1 == 0 or v1 == 1) => next.v0 == 4\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$.extra\"]\nrank = \"5 - $.v0\"\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nint v1 0..1\nenum v2 = A | B | C\ninit v0 == 0 and v1 == 0 and v2 == B\n#: x.conformance.role: internal\naction a0: true => next.v1 == 0\n#: x.conformance.role: env\naction a1: (v1 == 0 or v1 == 1) => next.v0 == 4\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#31",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "all",
+    "--depth",
+    "3",
+    "--max-states",
+    "5"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nvar v1\nint v2 0..3\nint v3 0..1\ninit v0 == 1 and not v1 and v2 == 0 and v3 == 0\n#: x.conformance.role: env\naction a0: (v2 == 0 or v2 == 1 or v2 == 2 or v2 == 3) => next.v0 == v0 + 1 and next.v1\naction a1: true => next.v3 == v3 + 1 and next.v2 == v2 + 1\naction a2: (v3 == 1) and (v2 == 1 or v2 == 2) => next.v0 == v0 + 1\n#: x.conformance.role: env\naction a3: (v0 == 2) and (v3 == 1) => next.v2 == 3\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v3 0..1\nint v2 0..3\nvar v1\nint v0 0..2\ninit v0 == 1 and not v1 and v2 == 1 and v3 == 0\n#: x.conformance.role: env\naction a0: (v2 == 0 or v2 == 1 or v2 == 2 or v2 == 3) => next.v0 == v0 + 1 and next.v1\naction a1: true => next.v3 == v3 + 1 and next.v2 == v2 + 1\naction a2: (v3 == 1) and (v2 == 1 or v2 == 2) => next.v0 == v0 + 1\n#: x.conformance.role: env\naction a3: (v0 == 2) and (v3 == 1) => next.v2 == 3\nforbid v3 == 1 and v3 == 0\n"
+    }
+   },
+   "id": "distinguish#32",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "P1",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\nvar v2\ninit v0 == 0 and v1 == 1 and not v2\n#: x.conformance.role: env\naction a0: (v1 == 3) => next.v0 == 0\naction a1: (not v2) and (v0 == 0) => next.v0 == 2\naction a2: true => next.v0 == 2 and next.v1 == v1 + 1\naction a3: true => not next.v2 and next.v1 == v1 + 1\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    }
+   },
+   "id": "distinguish#33",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--no-check-init"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B | C\nvar v2\ninit v0 == 0 and v1 == A and v2\naction a0: (v0 == 0 or v0 == 1 or v0 == 2) and (v1 == A) => next.v1 == C\naction a1: (v0 == 0 or v0 == 1 or v0 == 2) => next.v2 and next.v1 == A\naction a2: (v0 == 0 or v0 == 1) and (v1 == C) => next.v0 == 2\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B | C\nvar v2\ninit v0 == 0 and v1 == A and v2\naction a0: (v1 == A or v1 == B or v1 == C) and (v0 == 0 or v0 == 1) => next.v1 == C\naction a1: (v0 == 0 or v0 == 1 or v0 == 2) => next.v2 and next.v1 == A\naction a2: (v0 == 0 or v0 == 1) and (v1 == C) => next.v0 == 2\nforbid v0 == 2 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#34",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "all",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nenum v1 = A | B | C\nenum v2 = A | B\nint v3 0..2\ninit v0 == 0 and v1 == A and v2 == B and v3 == 1\naction a0: (v3 == 0 or v3 == 1 or v3 == 2) => next.v1 == A\naction a1: true => next.v3 == v3 + 1 and next.v2 == A\naction a2: (v1 == A or v1 == B or v1 == C) and (v3 == 0 or v3 == 1 or v3 == 2) => next.v0 == v0 + 1 and next.v1 == B\naction a3: true => next.v2 == B and next.v1 == C\nforbid v0 == 1 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\", \"v1\"]\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nenum v1 = A | B | C\nenum v2 = A | B\nint v3 0..2\ninit v0 == 0 and v1 == A and v2 == B and v3 == 1\naction a0: (v3 == 0 or v3 == 1) and (v1 == A or v1 == C) => next.v1 == A\naction a1: true => next.v3 == v3 + 1 and next.v2 == A\naction a2: (v1 == A or v1 == B or v1 == C) and (v3 == 0 or v3 == 1 or v3 == 2) => next.v0 == v0 + 1 and next.v1 == B\naction a3: true => next.v2 == B and next.v1 == C\nforbid v0 == 1 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#35",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B\ninit v0 == 0 and v1 == B\ntrans next.v0 >= v0 or next.v0 == 0\n#: x.conformance.role: env\naction a0: (v1 == A or v1 == B) => next.v0 == 3 and next.v1 == B\naction a1: (v1 == A or v1 == B) => next.v1 == A\naction a2: true => next.v0 == v0 + 1 and next.v1 == B\n#: x.conformance.role: internal\naction a3: (v0 == 1 or v0 == 3) => next.v1 == B\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$.extra\"]\nrank = \"$.v0 - 1\"\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B\ninit v0 == 0 and v1 == B\ntrans next.v0 >= v0 or next.v0 == 0\n#: x.conformance.role: env\naction a0: (v1 == A or v1 == B) => next.v0 == 3 and next.v1 == B\naction a1: (v1 == A or v1 == B) => next.v1 == A\naction a2: true => next.v1 == A\n#: x.conformance.role: internal\naction a3: (v0 == 1 or v0 == 3) => next.v1 == B\nforbid v0 == 3 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#36",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nvar v1\ninit v0 == 0 and v1\naction a0: (not v1 or v1) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v0 == v0 + 1\naction a1: true => next.v1 and next.v0 == 2\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$.extra\"]\nrank = \"5 - $.v0\"\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nvar v1\ninit v0 == 0 and not v1\naction a0: (not v1 or v1) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v0 == v0 + 1\naction a1: true => next.v1 and next.v0 == 2\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#37",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nenum v1 = A | B\nint v2 0..1\nenum v3 = A | B | C\ninit v0 == 1 and v1 == B and v2 == 1 and v3 == B\nassume v0 != 1 or v0 == 1\naction a0: (v1 == A) => next.v0 == v0 + 1\n#: x.conformance.role: env\naction a1: true => next.v2 == 1 and next.v0 == 0\naction a2: true => next.v2 == v2 + 1\naction a3: (v3 == A or v3 == C) and (v2 == 0) => next.v3 == C and next.v2 == 0\nforbid v0 == 1 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nenum v1 = A | B\nint v2 0..1\nenum v3 = A | B | C\ninit v0 == 1 and v1 == B and v2 == 1 and v3 == B\nassume v0 != 1 or v0 == 1\naction a0: (v3 == A or v3 == B or v3 == C) and (v2 == 0 or v2 == 1) => next.v0 == v0 + 1\n#: x.conformance.role: env\naction a1: true => next.v2 == 1 and next.v0 == 0\naction a2: true => next.v2 == v2 + 1\naction a3: (v3 == A or v3 == C) and (v2 == 0) => next.v3 == C and next.v2 == 0\nforbid v0 == 1 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#38",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B | C\ninit v0 == 1 and v1 == A\naction a0: true => next.v1 == C and next.v0 == v0 + 1\n#: x.conformance.role: env\naction a1: (v1 == A or v1 == B or v1 == C) => next.v1 == A\naction a2: (v1 == A or v1 == B or v1 == C) => next.v0 == v0 + 1 and next.v1 == B\naction a3: (v1 == B or v1 == C) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) => next.v1 == C\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B | C\ninit v0 == 1 and v1 == A\naction a0: true => next.v0 == v0 + 1 and next.v1 == B\n#: x.conformance.role: env\naction a1: (v1 == A or v1 == B or v1 == C) => next.v1 == A\naction a2: (v1 == A or v1 == B or v1 == C) => next.v1 == C and next.v0 == 0\naction a3: (v1 == B or v1 == C) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) => next.v1 == C\nforbid v0 == 3 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#39",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "M3",
+    "--max-states",
+    "3"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nenum v1 = A | B\ninit v0 == 1 and v1 == A\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v1 == A\naction a1: (v1 == A or v1 == B) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v0 == 0\naction a2: true => next.v0 == 2 and next.v1 == B\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    }
+   },
+   "id": "distinguish#40",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "3"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nenum v1 = A | B\nint v2 0..2\ninit v0 == 1 and v1 == A and v2 == 0\nassume v0 != 4 or v0 == 1\naction a0: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) => next.v1 == A and next.v0 == 1\naction a1: true => next.v1 == B\naction a2: (v1 == A) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v0 == v0 + 1\n#: x.conformance.role: env\naction a3: (v1 == A or v1 == B) => next.v2 == 0\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nenum v1 = A | B\nint v2 0..2\ninit v0 == 1 and v1 == A and v2 == 0\nassume v0 != 4 or v0 == 1\naction a0: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) => next.v1 == A and next.v0 == 1\naction a1: true => next.v1 == B\naction a2: (v1 == A) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v0 == v0 + 1\n#: x.conformance.role: env\naction a3: (v1 == A or v1 == B) and (v2 == 1) => next.v2 == 0\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#41",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "all"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nenum v1 = A | B\ninit v0 == 0 and v1 == B\naction a0: (v1 == B) => next.v0 == 3 and next.v1 == A\n#: x.conformance.role: env\naction a1: true => next.v1 == A\n#: x.conformance.role: internal\naction a2: true => next.v1 == A\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nenum v1 = A | B\ninit v0 == 2 and v1 == B\naction a0: (v1 == B) => next.v0 == 3 and next.v1 == A\n#: x.conformance.role: env\naction a1: true => next.v1 == A\n#: x.conformance.role: internal\naction a2: true => next.v1 == A and next.v0 == v0 + 1\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#42",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "3",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B | C\nenum v2 = A | B\ninit v0 == 1 and v1 == B and v2 == B\n#: x.conformance.role: env\naction a0: (v1 == A or v1 == B) and (v0 == 0 or v0 == 2) => next.v1 == B\n#: x.conformance.role: env\naction a1: true => next.v2 == B\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B | C\nenum v2 = A | B\ninit v0 == 1 and v1 == B and v2 == B\n#: x.conformance.role: env\naction a0: (v1 == A or v1 == B) and (v0 == 0 or v0 == 2) => next.v1 == B\n#: x.conformance.role: env\naction a1: (v1 == A or v1 == C) and (v2 == B) => next.v1 == C\nforbid v0 == 2 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#43",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "M2",
+    "--max-states",
+    "2",
+    "--no-check-init"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nvar v1\nint v2 0..4\nenum v3 = A | B | C\ninit v0 == 0 and not v1 and v2 == 0 and v3 == B\n#: x.conformance.role: env\naction a0: (v2 == 0 or v2 == 2 or v2 == 4) => next.v0 == 1\n#: x.conformance.role: env\naction a1: (v3 == A or v3 == C) and (v0 == 0) => next.v3 == C and next.v2 == 0\naction a2: true => next.v1\n#: x.conformance.role: env\naction a3: (v0 == 0 or v0 == 1) => next.v3 == A\nforbid v0 == 1 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    }
+   },
+   "id": "distinguish#44",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "4",
+    "--no-check-init",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B | C\nvar v2\nint v3 0..3\ninit v0 == 1 and v1 == A and not v2 and v3 == 1\naction a0: true => next.v3 == 0 and not next.v2\naction a1: (v0 == 0 or v0 == 1 or v0 == 2) => next.v3 == v3 + 1 and not next.v2\n#: x.conformance.role: env\naction a2: true => next.v1 == C\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$.extra\"]\nunmapped_fields = \"allow\"\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B | C\nvar v2\nint v3 0..3\ninit v0 == 1 and v1 == A and not v2 and v3 == 1\naction a0: true => next.v3 == 0 and not next.v2\naction a1: (v0 == 0 or v0 == 1 or v0 == 2) => next.v3 == v3 + 1 and not next.v2\n#: x.conformance.role: env\naction a2: true => next.v0 == 2 and not next.v2\nforbid v0 == 2 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#45",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nvar v1\ninit v0 == 0 and v1\naction a0: true => not next.v1\naction a1: (not v1) => not next.v1\n#: x.conformance.role: internal\naction a2: true => next.v0 == 0 and next.v1\naction a3: (not v1 or v1) and (v0 == 0) => next.v0 == 1 and next.v1\nforbid v0 == 1 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n[ghost.n]\ntype = \"int\"\nrange = [0, 9]\ninit = \"0\"\nnext = \"ghost.n + 1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nvar v1\ninit v0 == 1 and v1\naction a0: true => not next.v1\naction a1: (not v1) => not next.v1\n#: x.conformance.role: internal\naction a2: true => next.v0 == 0 and next.v1\naction a3: (not v1 or v1) and (v0 == 0) => next.v0 == 1 and next.v1\nforbid v0 == 1 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#46",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nvar v1\nvar v2\nvar v3\ninit v0 == 0 and v1 and not v2 and not v3\nassume v0 != 4 or v0 == 0\naction a0: true => not next.v1 and next.v3\naction a1: (not v2 or v2) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v0 == 1\n#: x.conformance.role: internal\naction a2: (not v1 or v1) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v0 == v0 + 1 and next.v3\n#: x.conformance.role: env\naction a3: (v0 == 2 or v0 == 3 or v0 == 4) and (not v3 or v3) => not next.v2\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\", \"v3\"]\nrank = \"5 - $.v0\"\nunmapped_fields = \"allow\"\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nvar v3\nvar v2\nvar v1\nint v0 0..4\ninit v0 == 4 and v1 and not v2 and not v3\nassume v0 != 4 or v0 == 0\naction a0: true => not next.v1 and next.v3\naction a1: (not v2 or v2) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v0 == 1\n#: x.conformance.role: internal\naction a2: (not v1 or v1) and (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3 or v0 == 4) => next.v3\n#: x.conformance.role: env\naction a3: (v0 == 2 or v0 == 3 or v0 == 4) and (not v3 or v3) => not next.v2\nforbid v3 and not v3\n"
+    }
+   },
+   "id": "distinguish#47",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "a0",
+    "--no-check-init"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nvar v1\ninit v0 == 0 and v1\nassume v0 != 2 or v0 == 0\n#: x.conformance.role: env\naction a0: true => next.v0 == 0\n#: x.conformance.role: internal\naction a1: (v1) => next.v1\naction a2: (v0 == 0 or v0 == 1 or v0 == 2) => not next.v1 and next.v0 == v0 + 1\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nunmapped_fields = \"allow\"\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nvar v1\ninit v0 == 0 and v1\nassume v0 != 2 or v0 == 0\n#: x.conformance.role: env\naction a0: true => next.v0 == 0\n#: x.conformance.role: internal\naction a1: (v1) => next.v1\naction a2: (v1) and (v0 == 0 or v0 == 2) => not next.v1 and next.v0 == v0 + 1\nforbid v0 == 2 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#48",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nvar v1\nvar v2\ninit v0 == 1 and not v1 and v2\ntrans next.v0 >= v0 or next.v0 == 0\n#: x.conformance.role: env\naction a0: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) => not next.v1\naction a1: true => next.v2\naction a2: true => next.v2\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\", \"v2\"]\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nvar v1\nvar v2\ninit v0 == 1 and not v1 and v2\ntrans next.v0 >= v0 or next.v0 == 0\n#: x.conformance.role: env\naction a0: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) => not next.v1\naction a1: true => not next.v1 and next.v2\naction a2: true => not next.v2\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#49",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "a0,a1",
+    "--depth",
+    "4",
+    "--no-check-init",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B\nint v2 0..1\ninit v0 == 1 and v1 == A and v2 == 0\nassume v0 != 3 or v0 == 1\n#: x.conformance.role: env\naction a0: (v1 == A or v1 == B) => next.v2 == v2 + 1\n#: x.conformance.role: env\naction a1: true => next.v1 == B and next.v2 == v2 + 1\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$.extra\"]\nrank = \"$.v0 - 1\"\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B\nint v2 0..1\ninit v0 == 1 and v1 == A and v2 == 0\nassume v0 != 3 or v0 == 1\n#: x.conformance.role: env\naction a0: (v1 == A or v1 == B) => next.v2 == v2 + 1\n#: x.conformance.role: env\naction a1: true => next.v2 == v2 + 1\nforbid v0 == 3 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#50",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--max-states",
+    "6"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..1\nvar v2\ninit v0 == 1 and v1 == 1 and not v2\naction a0: true => next.v1 == v1 + 1\naction a1: (v0 == 0 or v0 == 1) and (v2) => next.v0 == v0 + 1\naction a2: (v1 == 0 or v1 == 1) => next.v1 == 1\naction a3: true => next.v1 == 0 and next.v0 == v0 + 1\nforbid v0 == 1 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\", \"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..1\nvar v2\ninit v0 == 1 and v1 == 1 and v2\naction a0: true => next.v1 == v1 + 1\naction a1: true => next.v0 == v0 + 1\naction a2: (v1 == 0 or v1 == 1) => next.v1 == 1\naction a3: true => next.v1 == 0 and next.v0 == v0 + 1\nforbid v0 == 1 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#51",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--max-states",
+    "4",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nint v1 0..1\nenum v2 = A | B\nenum v3 = A | B\ninit v0 == 0 and v1 == 1 and v2 == B and v3 == B\naction a0: (v2 == B) => next.v1 == 0\naction a1: (v1 == 1) => next.v1 == v1 + 1 and next.v0 == v0 + 1\naction a2: (v3 == B) and (v0 == 0 or v0 == 1 or v0 == 3 or v0 == 4) => next.v3 == B and next.v1 == 1\naction a3: true => next.v2 == B\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nrank = \"5 - $.v0\"\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nint v1 0..1\nenum v2 = A | B\nenum v3 = A | B\ninit v0 == 0 and v1 == 1 and v2 == B and v3 == B\naction a0: (v2 == B) => next.v2 == B and next.v3 == B\naction a1: true => next.v1 == v1 + 1 and next.v0 == v0 + 1\naction a2: (v3 == B) and (v0 == 0 or v0 == 1 or v0 == 3 or v0 == 4) => next.v3 == B and next.v1 == 1\naction a3: true => next.v2 == B\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#52",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--no-check-init"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nenum v1 = A | B | C\nint v2 0..2\nvar v3\ninit v0 == 1 and v1 == B and v2 == 0 and v3\n#: x.conformance.role: env\naction a0: true => next.v2 == v2 + 1 and next.v0 == v0 + 1\naction a1: (v2 == 0 or v2 == 1 or v2 == 2) and (not v3 or v3) => next.v3\nforbid v0 == 1 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$.extra\"]\nrank = \"$.v0 - 1\"\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nenum v1 = A | B | C\nint v2 0..2\nvar v3\ninit v0 == 1 and v1 == C and v2 == 0 and v3\n#: x.conformance.role: env\naction a0: true => next.v2 == v2 + 1 and next.v0 == v0 + 1\naction a1: (v2 == 0 or v2 == 1 or v2 == 2) and (not v3 or v3) => next.v3\nforbid v0 == 1 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#53",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "all",
+    "--max-states",
+    "1",
+    "--no-check-init",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nenum v1 = A | B\ninit v0 == 0 and v1 == A\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: (v1 == A) => next.v0 == 1 and next.v1 == B\n#: x.conformance.role: env\naction a1: (v0 == 1 or v0 == 2) and (v1 == A or v1 == B) => next.v0 == 0\nforbid v0 == 4 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nignore = [\"$\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..4\nenum v1 = A | B\ninit v0 == 0 and v1 == A\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: (v1 == A) => next.v0 == 1 and next.v1 == B\n#: x.conformance.role: env\naction a1: (v0 == 1 or v0 == 2) and (v1 == A or v1 == B) => next.v0 == 0\nforbid v0 == 4 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#54",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "1",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B | C\nvar v2\ninit v0 == 0 and v1 == A and v2\naction a0: true => not next.v2 and next.v1 == B\naction a1: (v0 == 1) and (v1 == A) => next.v0 == v0 + 1\naction a2: true => next.v2 and next.v0 == v0 + 1\nforbid v0 == 2 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nenum v1 = A | B | C\nvar v2\ninit v0 == 0 and v1 == A and v2\naction a0: true => next.v1 == B and next.v0 == 0\naction a1: (v0 == 1) and (v1 == A) => next.v0 == v0 + 1\naction a2: true => next.v2 and next.v0 == v0 + 1\nforbid v0 == 2 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#55",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--env",
+    "all",
+    "--max-states",
+    "3"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nenum v1 = A | B\nint v2 0..4\nint v3 0..3\ninit v0 == 0 and v1 == B and v2 == 0 and v3 == 0\naction a0: true => next.v0 == 0 and next.v2 == v2 + 1\n#: x.conformance.role: env\naction a1: true => next.v2 == 0\nforbid v0 == 1 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nignore = [\"$\"]\n[map]\nv0 = \"$.v0\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nenum v1 = A | B\nint v2 0..4\nint v3 0..3\ninit v0 == 0 and v1 == B and v2 == 0 and v3 == 0\naction a0: true => next.v0 == 0 and next.v2 == v2 + 1\n#: x.conformance.role: env\naction a1: (v3 == 0 or v3 == 1 or v3 == 2 or v3 == 3) => next.v2 == 0\nforbid v0 == 1 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#56",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--mutant",
+    "M1",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nenum v1 = A | B | C\ninit v0 == 0 and v1 == A\nassume v0 != 3 or v0 == 0\ntrans next.v0 >= v0 or next.v0 == 0\n#: x.conformance.role: env\naction a0: (v1 == C) and (v0 == 0 or v0 == 1 or v0 == 2) => next.v1 == C and next.v0 == v0 + 1\naction a1: true => next.v0 == v0 + 1\naction a2: (v1 == A or v1 == B or v1 == C) => next.v1 == A\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\nunmapped_fields = \"allow\"\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n[ghost.n]\ntype = \"int\"\nrange = [0, 9]\ninit = \"0\"\nnext = \"ghost.n + 1\"\n"
+    }
+   },
+   "id": "distinguish#57",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry",
+    "--depth",
+    "3",
+    "--max-states",
+    "2",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..4\nenum v2 = A | B | C\nvar v3\ninit v0 == 1 and v1 == 0 and v2 == A and v3\naction a0: true => next.v1 == v1 + 1 and next.v0 == 1\n#: x.conformance.role: env\naction a1: (v0 == 1) => next.v0 == v0 + 1\n#: x.conformance.role: env\naction a2: (v3) => not next.v3\naction a3: true => next.v1 == 4 and not next.v3\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\", \"v3\"]\nignore = [\"$.extra\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..4\nenum v2 = A | B | C\nvar v3\ninit v0 == 1 and v1 == 0 and v2 == A and v3\naction a0: (not v3 or v3) and (v1 == 0 or v1 == 1 or v1 == 2) => next.v1 == v1 + 1 and next.v0 == 1\n#: x.conformance.role: env\naction a1: (v0 == 1) => next.v0 == v0 + 1\n#: x.conformance.role: env\naction a2: (v3) => not next.v3\naction a3: true => next.v1 == 4 and not next.v3\nforbid v0 == 3 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#58",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{TMP}/l.xry",
+    "{TMP}/o.toml",
+    "--compare",
+    "{TMP}/r.xry"
+   ],
+   "cwd": "{REPO}",
+   "files": {
+    "l.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\ninit v0 == 1 and v1 == 0\nassume v0 != 3 or v0 == 1\n#: x.conformance.role: env\naction a0: true => next.v1 == 0\naction a1: true => next.v1 == v1 + 1\nforbid v0 == 3 and v0 == 0\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\nrank = \"$.v0 - 1\"\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "r.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\ninit v0 == 1 and v1 == 0\nassume v0 != 3 or v0 == 1\n#: x.conformance.role: env\naction a0: true => next.v1 == 0\naction a1: true => next.v0 == 1\nforbid v0 == 3 and v0 == 0\n"
+    }
+   },
+   "id": "distinguish#59",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{REPO}/examples/conformance/booking.xry",
+    "--list-mutants"
+   ],
+   "cwd": "{REPO}",
+   "files": {},
+   "id": "distinguish#60",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{REPO}/examples/conformance/booking.xry",
+    "--list-mutants",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {},
+   "id": "distinguish#61",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{REPO}/examples/conformance/booking.xry",
+    "{REPO}/examples/conformance/obs.toml",
+    "--mutant",
+    "M1",
+    "--env",
+    "close",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {},
+   "id": "distinguish#62",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{REPO}/examples/conformance/booking.xry",
+    "{REPO}/examples/conformance/obs.toml",
+    "--mutant",
+    "M1"
+   ],
+   "cwd": "{REPO}",
+   "files": {},
+   "id": "distinguish#63",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{REPO}/examples/meta_obs/mark.dsl",
+    "--domain",
+    "{REPO}/examples/meta_obs/flags.toml",
+    "--list-mutants",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {},
+   "id": "distinguish#64",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{REPO}/examples/meta_obs/mark.dsl",
+    "{REPO}/examples/meta_obs/visible.toml",
+    "--domain",
+    "{REPO}/examples/meta_obs/flags.toml",
+    "--mutant",
+    "M1",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {},
+   "id": "distinguish#65",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{REPO}/examples/meta_obs/mark.dsl",
+    "{REPO}/examples/meta_obs/hidden.toml",
+    "--domain",
+    "{REPO}/examples/meta_obs/flags.toml",
+    "--mutant",
+    "M1",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {},
+   "id": "distinguish#66",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{REPO}/examples/api/payment_v2_design.dsl",
+    "{REPO}/examples/api/payment_diff_obs.toml",
+    "--domain",
+    "workflow",
+    "--mutant",
+    "M1",
+    "--json"
+   ],
+   "cwd": "{REPO}",
+   "files": {},
+   "id": "distinguish#67",
+   "stdin": null
+  },
+  {
+   "args": [
+    "distinguish",
+    "{REPO}/examples/api/payment_v2_design.dsl",
+    "--domain",
+    "workflow",
+    "--list-mutants"
+   ],
+   "cwd": "{REPO}",
+   "files": {},
+   "id": "distinguish#68",
+   "stdin": null
+  }
+ ],
+ "corpus": "distinguish",
+ "excluded": {},
+ "source": "random pairs of small specs plus shipped examples; the Python `distinguish` (removed when the command became native) gave the same report for every case that has one, except for the wording of errors"
+}

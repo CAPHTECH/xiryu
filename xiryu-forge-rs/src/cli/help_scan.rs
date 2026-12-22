@@ -120,6 +120,7 @@ pub(crate) const TOP: Cmd = Cmd {
         ("judgment", &JUDGMENT),
         ("structure", &STRUCTURE),
         ("conformance", &CONFORMANCE),
+        ("distinguish", &DISTINGUISH),
         ("domain", &DOMAIN),
     ],
 };
@@ -310,6 +311,43 @@ Exit 0 conforms, 1 violated, 2 error (no verdict), 3 incomplete or coverage insu
         flag(&["--require-enabled"]),
         flag(&["--no-check-init"]),
         flag(&["--require-action-coverage"]),
+        val(&["--json-out"]),
+        flag(&["--json"]),
+    ],
+);
+
+pub(crate) const DISTINGUISH: Cmd = cmd(
+    r#"usage: xiryu distinguish [-h] [--domain DOMAIN_OR_TOML] (--compare OTHER | --mutant ID | --list-mutants) [options] SPEC [OBS]
+
+Find a shortest input sequence after which an observer (OBS, obs.toml) can tell two finite deterministic models apart, and
+optionally replay it on an implementation over xiryu-stdio/v1. Not a proof of equivalence when nothing is found.
+  --domain DOMAIN_OR_TOML  SPEC and OTHER are declarative .dsl of this domain (1-step DRAT translation validation)
+  --compare OTHER          Compare SPEC (left) with OTHER (right)
+  --mutant ID              Compare SPEC with one of its meta mutations (M1, L1, P1)
+  --list-mutants           List those mutations; takes only SPEC
+  --depth N                Longest input sequence to try, 0..1000 (default 8)
+  --max-states N           Most pairs of states to visit, 1..1000000 (default 50000)
+  --env ACTIONS            Env actions to drive without --cmd, comma-separated, or 'all'
+  --cmd CMD                Replay the sequence on this command, split into arguments and run without a shell
+  --timeout SECONDS        Limit for each answer and for the exit (default 10)
+  --no-check-init          Do not require the reset state to satisfy init under conformance semantics
+  --trace-out PATH         With --cmd, write the replay for trace refine --jsonl
+  --json-out PATH          Write the xiryu-distinguish/v1 report to PATH ('-' = stdout)
+  --json                   Print the report as one line of JSON
+  -h, --help               Show this help
+Exit 0 distinguished or listed, 1 the implementation fits neither model, 2 error (no verdict), 3 no difference or incomplete, 5 invalid trace."#,
+    &[
+        val(&["--domain"]),
+        Opt { group: 1, ..val(&["--compare"]) },
+        Opt { group: 1, ..val(&["--mutant"]) },
+        Opt { group: 1, ..flag(&["--list-mutants"]) },
+        int(&["--depth"]),
+        int(&["--max-states"]),
+        val(&["--env"]),
+        val(&["--cmd"]),
+        opt(&["--timeout"], Nargs::One, Ty::Float),
+        flag(&["--no-check-init"]),
+        val(&["--trace-out"]),
         val(&["--json-out"]),
         flag(&["--json"]),
     ],

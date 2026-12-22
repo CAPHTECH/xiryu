@@ -3,8 +3,8 @@ re-running it as `python3 xiryu-forge/delegate.py <argv>` (the delegated rows of
 tests/test_cli_coverage.py checks that xiryu-forge/delegate.py hosts exactly those commands). So every `xiryu-forge/*.py` must be
 in the import closure of xiryu-forge/delegate.py: a module nothing imports any more is dead and fails this test.
 
-The closure is static: every `import` / `from ... import` in xiryu-forge/delegate.py and in the modules it reaches, including the
-lazy imports inside functions. It is over-approximate (an import in a dead branch still counts); the command-level
+The closure is static: every `import` / `from ... import` in xiryu-forge/delegate.py, in the tools of `xiryu test`
+(scripts/dsfl_*.py) and in the modules they reach, including the lazy imports inside functions. It is over-approximate (an import in a dead branch still counts); the command-level
 check is test_cli_coverage's. The other direction is checked too: every name the closure imports is a module of
 xiryu-forge/ or of the standard library, so deleting a module that a lazy import still needs fails here, not only on
 the code path that runs that import."""
@@ -21,6 +21,9 @@ from helpers import REPO
 
 FORGE = REPO / "xiryu-forge"
 ENTRY = REPO / "xiryu-forge/delegate.py"
+SCRIPTS = REPO / "scripts"  # `xiryu test <tool>` runs scripts/dsfl_<tool>.py with runpy
+# What those tools take from elsewhere: sdk/bridge.py and an optional third-party parser.
+ELSEWHERE = {"bridge", "tree_sitter_language_pack"}
 
 
 def _all_imports(path: Path) -> set[str]:
@@ -33,33 +36,43 @@ def _all_imports(path: Path) -> set[str]:
     return out
 
 
-def _imports(path: Path, modules: set[str]) -> set[str]:
-    return _all_imports(path) & modules
+def _scripts(scripts: Path) -> dict[str, list[Path]]:
+    """The modules and packages of scripts/, each with its files."""
+    out = {p.stem: [p] for p in [*scripts.glob("*/*.py"), *scripts.glob("*.py")]}
+    out.update({p.parent.name: sorted(p.parent.glob("*.py")) for p in scripts.glob("*/*.py")})
+    return out
 
 
-def closure(forge: Path, entry: Path) -> tuple[set[str], set[str]]:
-    """(modules reached from `entry`, all modules of `forge`)."""
+def _walk(forge: Path, entry: Path, scripts: Path) -> tuple[set[str], set[str], set[str]]:
+    """(modules of `forge` reached from `entry` or from a test tool, all modules of `forge`, every name imported)."""
     modules = {p.stem for p in forge.glob("*.py") if p != entry}
+    local = _scripts(scripts)
     seen: set[str] = set()
-    todo = [entry]
+    names: set[str] = set()
+    todo = [entry, *scripts.glob("dsfl_*.py")]
     while todo:
-        for m in _imports(todo.pop(), modules) - seen:
+        new = _all_imports(todo.pop())
+        names |= new
+        for m in new & (modules | set(local)) - seen:
             seen.add(m)
-            todo.append(forge / f"{m}.py")
+            todo += [forge / f"{m}.py"] if m in modules else local[m]
+    return seen & modules, modules, names - set(local)
+
+
+def closure(forge: Path, entry: Path, scripts: Path = SCRIPTS) -> tuple[set[str], set[str]]:
+    seen, modules, _ = _walk(forge, entry, scripts)
     return seen, modules
 
 
-def unresolved(forge: Path, entry: Path) -> list[str]:
-    """Names imported by xiryu-forge/delegate.py or a module it reaches that are neither a forge module nor in the stdlib."""
-    seen, modules = closure(forge, entry)
-    names: set[str] = set()
-    for path in [entry, *(forge / f"{m}.py" for m in seen)]:
-        names |= _all_imports(path)
-    return sorted(names - modules - set(sys.stdlib_module_names) - {"__future__"})
+def unresolved(forge: Path, entry: Path, scripts: Path = SCRIPTS) -> list[str]:
+    """Names imported by xiryu-forge/delegate.py or a module it reaches that are neither a module of the checkout nor in
+    the stdlib. This covers what the test tools import too."""
+    _, modules, names = _walk(forge, entry, scripts)
+    return sorted(names - modules - set(sys.stdlib_module_names) - {"__future__"} - ELSEWHERE)
 
 
-def unreached(forge: Path, entry: Path) -> list[str]:
-    seen, modules = closure(forge, entry)
+def unreached(forge: Path, entry: Path, scripts: Path = SCRIPTS) -> list[str]:
+    seen, modules = closure(forge, entry, scripts)
     return sorted(modules - seen)
 
 
@@ -88,6 +101,14 @@ class ImportClosureTest(unittest.TestCase):
             # A deleted module that a reached module (`trace_check`) still imports.
             (forge / "annotation_reader.py").unlink()
             self.assertIn("annotation_reader", unresolved(forge, entry))
+            # A deleted module that only a test tool still imports.
+            (forge / "conformance.py").unlink()
+            self.assertIn("conformance", unresolved(forge, entry))
+            shutil.copy2(FORGE / "conformance.py", forge)
+            # Without the tools of `xiryu test`, nothing imports the modules only they use.
+            empty = Path(td) / "scripts"
+            empty.mkdir()
+            self.assertIn("conformance", set(unreached(forge, entry, empty)))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 //! The `xiryu-conformance/v1` report and its text form.
 use std::collections::HashSet;
 
-use super::drive::{Event, LogItem, Settings, Stats, Violation};
+use super::drive::{Event, LogItem, Settings, Violation};
+use super::judge::Stats;
 use super::model::{Model, Pair, State};
 use super::plan::{CaseResult, Plan, Purpose, Row, SCHEMA};
 use super::plain;
@@ -57,15 +58,15 @@ pub fn int(n: usize) -> Json {
 pub fn text(s: impl Into<String>) -> Json {
     Json::Str(s.into())
 }
-fn strings<S: Into<String>>(xs: impl IntoIterator<Item = S>) -> Json {
+pub fn strings<S: Into<String>>(xs: impl IntoIterator<Item = S>) -> Json {
     Json::Array(xs.into_iter().map(text).collect())
 }
-fn maybe<T>(v: Option<T>, f: impl Fn(T) -> Json) -> Json {
+pub fn maybe<T>(v: Option<T>, f: impl Fn(T) -> Json) -> Json {
     v.map_or(Json::Null, f)
 }
 
 /// JSON as received. A number outside i64, or with a fraction or an exponent, is written as a string.
-fn received(v: &PyVal) -> Json {
+pub fn received(v: &PyVal) -> Json {
     match v {
         PyVal::Null => Json::Null,
         PyVal::Bool(b) => Json::Bool(*b),
@@ -74,6 +75,33 @@ fn received(v: &PyVal) -> Json {
         PyVal::Str(s) => text(plain(s)),
         PyVal::List(xs) => Json::Array(xs.iter().map(received).collect()),
         PyVal::Dict(ps) => Json::Object(ps.iter().map(|(k, v)| (plain(k), received(v))).collect()),
+    }
+}
+
+/// The JSON text as received: every number keeps its digits.
+pub fn raw_json(v: &PyVal) -> String {
+    match v {
+        PyVal::Int(i) => int_str(i),
+        PyVal::Float(t) => t.clone(),
+        PyVal::List(xs) => format!("[{}]", xs.iter().map(raw_json).collect::<Vec<_>>().join(",")),
+        PyVal::Dict(ps) => {
+            let each = ps.iter().map(|(k, v)| format!("{}:{}", text(plain(k)).to_json_string(), raw_json(v)));
+            format!("{{{}}}", each.collect::<Vec<_>>().join(","))
+        }
+        _ => received(v).to_json_string(),
+    }
+}
+
+/// One line for a text report: keys in order, a space after each separator.
+pub fn inline(v: &Json) -> String {
+    match v {
+        Json::Array(xs) => format!("[{}]", xs.iter().map(inline).collect::<Vec<_>>().join(", ")),
+        Json::Object(ps) => {
+            let mut each: Vec<String> = ps.iter().map(|(k, v)| format!("{}: {}", inline(&text(k.clone())), inline(v))).collect();
+            each.sort();
+            format!("{{{}}}", each.join(", "))
+        }
+        _ => printable(&v.to_json_string()),
     }
 }
 

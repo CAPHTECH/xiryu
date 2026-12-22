@@ -9,24 +9,30 @@ mod child;
 pub mod contracts;
 mod drive;
 mod expr;
+mod judge;
 mod model;
 mod names;
+mod contrast;
 mod obs;
 #[cfg(test)]
 mod obs_tests;
 pub mod pbt;
 mod plan;
+mod product;
 mod random;
+mod replay;
 mod report;
 mod search;
 mod value;
 
 pub use child::end_if_caught;
+pub use contrast::{contrast, listing, Compared, Contrast};
 pub use drive::{drive, Input, Settings};
 pub use model::Model;
 pub use names::Names;
 pub use obs::Obs;
 pub use plan::Plan;
+pub use product::{Limits, Pairing, Side};
 pub use report::{Context, Domain, Report};
 pub use search::Strategy;
 
@@ -35,11 +41,28 @@ use crate::cli::tools::CliErr;
 const MAX_LOG_DETAIL: usize = 300;
 
 /// An error without a verdict (exit 2).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum ConfErr {
     Msg(String),
+    /// A search limit, by the name reports give it.
+    Limit(&'static str, String),
+    /// A model outside the supported fragment.
+    Unsupported(String),
     Cli(CliErr),
     Annotation(String),
+}
+
+/// A failed check, or an error without a verdict.
+enum Halt {
+    Violation(Box<drive::Violation>),
+    Error(ConfErr),
+}
+type R<T> = Result<T, Halt>;
+
+impl<E: Into<ConfErr>> From<E> for Halt {
+    fn from(e: E) -> Self {
+        Halt::Error(e.into())
+    }
 }
 
 impl ConfErr {

@@ -48,6 +48,8 @@ pub struct Obs {
     ghosts: Vec<Ghost>,
     pub rank: Option<Expr>,
     reject_unmapped: bool,
+    /// `ignore` entries that match every value at their depth.
+    broad: Vec<String>,
     cover: Coverage,
 }
 
@@ -393,7 +395,8 @@ impl Obs {
             n.checked_mul(names.targets[i].size()).filter(|n| *n <= MAX_HIDDEN_ASSIGNMENTS)
         });
         if combinations.is_none() {
-            return bad(format!("{source}: hidden variables span more than {MAX_HIDDEN_ASSIGNMENTS} abstract valuations"));
+            let m = format!("{source}: hidden variables span more than {MAX_HIDDEN_ASSIGNMENTS} abstract valuations");
+            return Err(ConfErr::Limit("hidden_assignment_limit", m));
         }
 
         let rank = match (doc.get("rank"), doc.get("@rank")) {
@@ -424,20 +427,74 @@ impl Obs {
                 _ => return bad(format!("{source}: `partition_by` must be a `$.field...` path (not `$` itself)")),
             }
         }
+        let mut broad = vec![];
         for p in list("ignore", "JSON path strings")? {
             let shown = crate::py_text::py_repr(p);
             match expr::parse(p, &format!("{source} ignore {shown}"), Allow { wild: true, ..Default::default() })? {
-                Expr::Path(p) if p.root == Root::Cur => cover.subtree.push(p.segs),
+                Expr::Path(p) if p.root == Root::Cur => {
+                    if p.segs.iter().all(|s| *s == Seg::Wild) {
+                        broad.push(shown);
+                    }
+                    cover.subtree.push(p.segs);
+                }
                 _ => return bad(format!("{source}: ignore entry {shown} must be a `$...` path")),
             }
         }
-        Ok(Obs { scalars, objects, hidden: hidden.into_iter().collect(), ghosts, rank, reject_unmapped, cover })
+        Ok(Obs { scalars, objects, hidden: hidden.into_iter().collect(), ghosts, rank, reject_unmapped, broad, cover })
     }
 
     /// Every variable in the order states are reported: as mapped, then the hidden ones.
     pub fn order(&self) -> Vec<usize> {
         let cells = self.objects.iter().flat_map(|o| o.cells.iter().map(|c| c.1));
         self.scalars.iter().map(|s| s.0).chain(cells).chain(self.hidden.iter().copied()).collect()
+    }
+
+    pub fn ghost_names(&self) -> Vec<&str> {
+        self.ghosts.iter().map(|g| g.name.as_str()).collect()
+    }
+
+    /// What can weaken a pass of this projection, by its text alone: code, severity and detail.
+    pub fn audit(&self, names: &Names) -> Vec<(&'static str, &'static str, String)> {
+        // A ghost depends on the implementation if it reads a snapshot, directly or through another such ghost.
+        let mut live: BTreeSet<&str> = BTreeSet::new();
+        let reads = |x: &Expr, live: &BTreeSet<&str>, element: bool| x.walk().iter().any(|n| match n {
+            Expr::Path(p) => element || p.root != Root::Elem,
+            Expr::Ghost(g) => live.contains(g.as_str()),
+            _ => false,
+        });
+        for _ in &self.ghosts {
+            for g in &self.ghosts {
+                if reads(&g.init, &live, false) || reads(&g.next, &live, false) {
+                    live.insert(&g.name);
+                }
+            }
+        }
+        let mut out = vec![];
+        let constant = |what: &str| ("CONSTANT_PROJECTION", "warning", format!(
+            "[map] {what} reads no JSON value (directly or through a ghost): its value never depends on the implementation"
+        ));
+        out.extend(self.scalars.iter().filter(|s| !reads(&s.1, &live, false)).map(|s| constant(&names.vars[s.0])));
+        out.extend(self.objects.iter().filter(|o| o.default.is_none() && !reads(&o.value, &live, true)).map(|o| constant(&o.name)));
+        if self.rank.as_ref().is_some_and(|r| !reads(r, &live, false)) {
+            let detail = "`rank` reads no JSON value: StutterDecreases is decided by a constant";
+            out.push(("CONSTANT_PROJECTION", "warning", detail.into()));
+        }
+        if !self.hidden.is_empty() {
+            let shown: Vec<&str> = self.hidden.iter().map(|&h| names.vars[h].as_str()).collect();
+            out.push(("HIDDEN_VARIABLES", "info", format!("not observed (belief tracking): {}", shown.join(", "))));
+            let (n, all) = (shown.len(), names.vars.len());
+            if 2 * n > all {
+                let detail = format!("{n} of {all} abstract variables are `hidden` (more than half are not observed)");
+                out.push(("EXCESSIVE_HIDDEN", "warning", detail));
+            }
+        }
+        if !self.reject_unmapped {
+            out.push(("UNMAPPED_ALLOW", "warning", "unmapped_fields = \"allow\": JSON values no mapping reads are not reported".into()));
+        }
+        out.extend(self.broad.iter().map(|p| {
+            ("BROAD_IGNORE", "warning", format!("ignore {p} matches every value at its depth (the whole snapshot below it is unchecked)"))
+        }));
+        out
     }
 
     /// The abstract image of one snapshot. `prev`: the snapshot and ghosts before it, none after a reset.

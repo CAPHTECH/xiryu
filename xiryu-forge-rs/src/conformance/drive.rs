@@ -2,18 +2,18 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::child::Child;
+use super::judge::{projected, remark, violated, violation, Belief, Judge, MAX_SAMPLE};
 use super::model::{Model, State};
-use super::obs::{Ghosts, Miss, Obs};
+use super::obs::{Ghosts, Image, Obs};
 use super::plan::{observe, Case, CaseResult, Plan, Purpose, MAX_DEPTH, MAX_EPISODES};
 use super::random::Random;
 use super::report::Report;
 use super::search::{random_action, random_pair, Search, Strategy};
-use super::{plain, short, ConfErr};
+use super::{plain, ConfErr, Halt, R};
 use crate::json::Json;
 use crate::trace_json::{jrepr, PyVal};
 
-const PROTOCOL: &str = "xiryu-stdio/v1";
-const MAX_SAMPLE: usize = 8;
+pub const PROTOCOL: &str = "xiryu-stdio/v1";
 
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -58,7 +58,7 @@ impl Violation {
 }
 
 /// The outcome an implementation reports for an action, and its remark.
-type Answer = (&'static str, Option<String>);
+pub type Answer = (&'static str, Option<String>);
 
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -87,54 +87,14 @@ impl LogItem {
 
 #[derive(Default)]
 pub struct Episode {
-    pub belief: Vec<State>,
+    pub belief: Belief,
     raw: Option<PyVal>,
     ghosts: Ghosts,
-    rank: Option<i64>,
     pub log: Vec<LogItem>,
     pub deadlock_probed: bool,
 }
 
-#[derive(Clone, Default)]
-pub struct Stats {
-    pub attempted: usize,
-    pub attempted_enabled: usize,
-    pub applied: usize,
-    pub rejected: usize,
-}
-
-/// A failed check, or an error without a verdict.
-enum Halt {
-    Violation(Box<Violation>),
-    Error(ConfErr),
-}
-type R<T> = Result<T, Halt>;
-
-impl<E: Into<ConfErr>> From<E> for Halt {
-    fn from(e: E) -> Self {
-        Halt::Error(e.into())
-    }
-}
-
-fn violation<T>(status: &'static str, reason: &'static str, detail: String, observed: Option<&State>, belief: Option<&[State]>) -> R<T> {
-    Err(Halt::Violation(Box::new(Violation {
-        status,
-        reason,
-        detail,
-        episode: None,
-        step: None,
-        observed: observed.cloned(),
-        belief: belief.map(<[State]>::to_vec),
-        log: vec![],
-    })))
-}
-
-/// A verdict against the implementation.
-fn violated<T>(reason: &'static str, detail: String, observed: Option<&State>, belief: Option<&[State]>) -> R<T> {
-    violation("CONFORMANCE_VIOLATED", reason, detail, observed, belief)
-}
-
-fn check_keys(v: &PyVal, allowed: &[&str], required: &[&str], what: &str) -> Result<(), ConfErr> {
+pub fn check_keys(v: &PyVal, allowed: &[&str], required: &[&str], what: &str) -> Result<(), ConfErr> {
     let PyVal::Dict(ps) = v else {
         return ConfErr::fail(format!("implementation answer to {what}: each result must be an object"));
     };
@@ -150,7 +110,7 @@ fn check_keys(v: &PyVal, allowed: &[&str], required: &[&str], what: &str) -> Res
     Ok(())
 }
 
-fn outcome(v: &PyVal, what: &str) -> Result<Answer, ConfErr> {
+pub fn outcome(v: &PyVal, what: &str) -> Result<Answer, ConfErr> {
     let given = match v.get("outcome") {
         Some(PyVal::Str(s)) => ["applied", "rejected", "error"].into_iter().find(|o| o == s),
         _ => None,
@@ -165,98 +125,107 @@ fn outcome(v: &PyVal, what: &str) -> Result<Answer, ConfErr> {
     }
 }
 
-fn state_of(v: PyVal) -> Option<PyVal> {
+pub fn state_of(v: PyVal) -> Option<PyVal> {
     v.get("state").cloned()
 }
 
+fn message(op: &str, rest: Vec<(String, Json)>) -> Json {
+    Json::Object([vec![("op".to_owned(), Json::Str(op.to_owned()))], rest].concat())
+}
+
+fn shown(m: &Model, act: usize) -> Json {
+    Json::Str(m.names.actions[act].clone())
+}
+
+/// Tell the implementation the actions; the env actions it can drive, and whether it can fire two actions at once.
+pub fn handshake(child: &mut Child, m: &Model) -> Result<(Vec<usize>, bool), ConfErr> {
+    let actions = (0..m.len()).map(|a| {
+        Json::Object(vec![("name".into(), shown(m, a)), ("role".into(), Json::Str(m.roles[a].clone()))])
+    });
+    let msg = message("handshake", vec![
+        ("protocol".into(), Json::Str(PROTOCOL.into())),
+        ("actions".into(), Json::Array(actions.collect())),
+    ]);
+    let r = child.request(&msg, "handshake")?;
+    check_keys(&r, &["protocol", "env", "parallel"], &["protocol"], "handshake")?;
+    match r.get("protocol") {
+        Some(PyVal::Str(p)) if p == PROTOCOL => {}
+        Some(PyVal::Str(p)) => return ConfErr::fail(format!("implementation speaks protocol {}, expected '{PROTOCOL}'", jrepr(p))),
+        _ => return ConfErr::fail(format!("implementation speaks an unnamed protocol, expected '{PROTOCOL}'")),
+    }
+    let names: Option<Vec<&str>> = match r.get("env") {
+        None => Some(vec![]),
+        Some(PyVal::List(xs)) => xs.iter().map(|x| if let PyVal::Str(s) = x { Some(s.as_str()) } else { None }).collect(),
+        Some(_) => None,
+    };
+    let Some(names) = names else {
+        return ConfErr::fail("implementation answer to handshake: `env` must be a list of action names");
+    };
+    let resolve = |n: &str| (0..m.len()).find(|&a| m.names.actions[a] == n && m.roles[a] == "env");
+    let bad: Vec<&str> = names.iter().copied().filter(|n| resolve(n).is_none()).collect();
+    if !bad.is_empty() {
+        return ConfErr::fail(format!(
+            "implementation answer to handshake: `env` names {}, which are not env-role spec actions", bad.join(", ")
+        ));
+    }
+    let mut env: Vec<usize> = names.into_iter().filter_map(resolve).collect();
+    env.sort_unstable();
+    env.dedup();
+    match r.get("parallel") {
+        None => Ok((env, false)),
+        Some(PyVal::Bool(b)) => Ok((env, *b)),
+        Some(_) => ConfErr::fail("implementation answer to handshake: `parallel` must be a boolean"),
+    }
+}
+
+/// Reset the implementation; the state it reports.
+pub fn request_reset(child: &mut Child, what: &str) -> Result<PyVal, ConfErr> {
+    let r = child.request(&message("reset", vec![]), what)?;
+    check_keys(&r, &["state"], &["state"], "reset")?;
+    Ok(state_of(r).unwrap_or(PyVal::Null))
+}
+
+/// Request one action: its outcome, the remark and the state reported with it.
+pub fn request_step(child: &mut Child, m: &Model, act: usize, what: &str) -> Result<(Answer, Option<PyVal>), ConfErr> {
+    let r = child.request(&message("step", vec![("action".into(), shown(m, act))]), what)?;
+    let answer = outcome(&r, what)?;
+    let required: &[&str] = if answer.0 == "error" { &[] } else { &["state"] };
+    check_keys(&r, &["outcome", "state", "detail"], required, what)?;
+    Ok((answer, state_of(r)))
+}
+
+/// Without a violation the verdict would be positive, so an unclean end must not be ignored.
+pub fn clean_exit(child: &mut Child, code: Option<i32>, timeout: f64) -> Result<(), ConfErr> {
+    let Some(code) = code else {
+        return ConfErr::fail(format!("implementation did not exit within {timeout}s after stdin was closed (killed; no verdict)"));
+    };
+    if let Some(t) = &child.trailing {
+        return ConfErr::fail(format!("implementation wrote {t} to stdout after its last answer (no verdict)"));
+    }
+    if code != 0 {
+        let tail = child.stderr_tail();
+        return ConfErr::fail(format!("implementation exited with code {code} (no verdict){tail}"));
+    }
+    Ok(())
+}
+
 struct Driver<'a> {
-    m: &'a mut Model,
-    obs: &'a Obs,
+    judge: Judge<'a>,
     child: Child,
-    check_init: bool,
     keep_states: bool,
     steps: usize,
     firings: usize,
-    stats: Vec<Stats>,
-}
-
-/// One observation: the abstract image, the states it may stand for and what the next one needs.
-struct Seen {
-    image: State,
-    ghosts: Ghosts,
-    rank: Option<i64>,
-    candidates: Vec<State>,
 }
 
 impl Driver<'_> {
-    fn message(&self, op: &str, rest: Vec<(String, Json)>) -> Json {
-        Json::Object([vec![("op".to_owned(), Json::Str(op.to_owned()))], rest].concat())
-    }
-    fn shown(&self, act: usize) -> Json {
-        Json::Str(self.m.names.actions[act].clone())
-    }
-
-    fn handshake(&mut self) -> Result<(Vec<usize>, bool), ConfErr> {
-        let actions = (0..self.m.len()).map(|a| {
-            Json::Object(vec![("name".into(), self.shown(a)), ("role".into(), Json::Str(self.m.roles[a].clone()))])
-        });
-        let msg = self.message("handshake", vec![
-            ("protocol".into(), Json::Str(PROTOCOL.into())),
-            ("actions".into(), Json::Array(actions.collect())),
-        ]);
-        let r = self.child.request(&msg, "handshake")?;
-        check_keys(&r, &["protocol", "env", "parallel"], &["protocol"], "handshake")?;
-        match r.get("protocol") {
-            Some(PyVal::Str(p)) if p == PROTOCOL => {}
-            Some(PyVal::Str(p)) => return ConfErr::fail(format!("implementation speaks protocol {}, expected '{PROTOCOL}'", jrepr(p))),
-            _ => return ConfErr::fail(format!("implementation speaks an unnamed protocol, expected '{PROTOCOL}'")),
-        }
-        let names: Option<Vec<&str>> = match r.get("env") {
-            None => Some(vec![]),
-            Some(PyVal::List(xs)) => xs.iter().map(|x| if let PyVal::Str(s) = x { Some(s.as_str()) } else { None }).collect(),
-            Some(_) => None,
-        };
-        let Some(names) = names else {
-            return ConfErr::fail("implementation answer to handshake: `env` must be a list of action names");
-        };
-        let resolve = |n: &str| (0..self.m.len()).find(|&a| self.m.names.actions[a] == n && self.m.roles[a] == "env");
-        let bad: Vec<&str> = names.iter().copied().filter(|n| resolve(n).is_none()).collect();
-        if !bad.is_empty() {
-            return ConfErr::fail(format!(
-                "implementation answer to handshake: `env` names {}, which are not env-role spec actions", bad.join(", ")
-            ));
-        }
-        let mut env: Vec<usize> = names.into_iter().filter_map(resolve).collect();
-        env.sort_unstable();
-        env.dedup();
-        match r.get("parallel") {
-            None => Ok((env, false)),
-            Some(PyVal::Bool(b)) => Ok((env, *b)),
-            Some(_) => ConfErr::fail("implementation answer to handshake: `parallel` must be a boolean"),
-        }
-    }
-
-    fn observe(&mut self, ep: &Episode, raw: &PyVal, at: &str) -> R<Seen> {
+    fn observe(&self, ep: &Episode, raw: &PyVal, at: &str) -> R<Image> {
         let prev = ep.raw.as_ref().map(|r| (r, &ep.ghosts));
-        let seen = match self.obs.project(raw, prev, &self.m.names, at) {
-            Ok(i) => i,
-            Err(Miss::Step(reason, detail)) => return violation("INVALID_TRACE", reason, format!("{at}: {detail}"), None, None),
-            Err(Miss::Error(m)) => return Err(ConfErr::Msg(m).into()),
-        };
-        if let Some(r) = seen.rank.filter(|r| *r < 0) {
-            return violated("RANK_NEGATIVE", format!("{at}: rank = {r} < 0 (RankNonNeg)"), Some(&seen.state), None);
-        }
-        let candidates = self.m.candidates(&seen.state);
-        if candidates.is_empty() {
-            let belief = (!ep.belief.is_empty()).then_some(&ep.belief[..]);
-            let detail = format!("{at}: no abstract state consistent with the observation satisfies `assume`/`rule`");
-            return violated("ASSUME_VIOLATED", detail, Some(&seen.state), belief);
-        }
-        Ok(Seen { image: seen.state, ghosts: seen.ghosts, rank: seen.rank, candidates })
+        projected(self.judge.obs.project(raw, prev, &self.judge.m.names, at), at)
     }
 
-    fn advance(ep: &mut Episode, raw: PyVal, seen: Seen, belief: Vec<State>) {
-        (ep.raw, ep.ghosts, ep.rank, ep.belief) = (Some(raw), seen.ghosts, seen.rank, belief);
+    /// The next answer is read against this one.
+    fn keep(ep: &mut Episode, raw: PyVal, image: Image) {
+        (ep.raw, ep.ghosts) = (Some(raw), image.ghosts);
     }
 
     fn record(&self, ep: &mut Episode, event: Event, state: Option<&PyVal>) {
@@ -264,118 +233,53 @@ impl Driver<'_> {
     }
 
     fn reset(&mut self, ep: &mut Episode, e: usize) -> R<()> {
-        let r = self.child.request(&self.message("reset", vec![]), &format!("reset (episode {e})"))?;
-        check_keys(&r, &["state"], &["state"], "reset")?;
-        let Some(raw) = state_of(r) else { return Ok(()) };
+        let raw = request_reset(&mut self.child, &format!("reset (episode {e})"))?;
         let at = format!("episode {e} reset");
         self.record(ep, Event::Reset, Some(&raw));
-        let mut seen = self.observe(ep, &raw, &at)?;
-        let mut start = std::mem::take(&mut seen.candidates);
-        if self.check_init {
-            start.retain(|c| self.m.init_holds(c));
-        }
-        if start.is_empty() {
-            let detail = format!("{at}: no abstract state consistent with the reset state satisfies `init`");
-            return violated("INIT_VIOLATED", detail, Some(&seen.image), None);
-        }
-        Self::advance(ep, raw, seen, start);
+        let image = self.observe(ep, &raw, &at)?;
+        self.judge.reset(&mut ep.belief, &image, &at)?;
+        Self::keep(ep, raw, image);
         Ok(())
     }
 
     /// Request one action; true if the spec could fire it in every state it may have been in.
     fn step(&mut self, ep: &mut Episode, e: usize, t: usize, act: usize, require_enabled: bool) -> R<bool> {
-        let name = self.m.names.actions[act].clone();
-        let what = format!("step `{name}` (episode {e}, step {t})");
-        // Existential enabledness counts only tries where the spec could really fire the action.
-        let mut certain = true;
-        for s in &ep.belief {
-            certain = certain && self.m.can_fire(act, s)?;
-        }
-        self.stats[act].attempted += 1;
-        self.stats[act].attempted_enabled += usize::from(certain);
-        let r = self.child.request(&self.message("step", vec![("action".into(), self.shown(act))]), &what)?;
-        let (out, detail) = outcome(&r, &what)?;
-        let required: &[&str] = if out == "error" { &[] } else { &["state"] };
-        check_keys(&r, &["outcome", "state", "detail"], required, &what)?;
+        let name = self.judge.m.names.actions[act].clone();
+        let certain = self.judge.request(&ep.belief, act)?;
+        let ((out, detail), raw) =
+            request_step(&mut self.child, self.judge.m, act, &format!("step `{name}` (episode {e}, step {t})"))?;
         self.steps += 1;
-        let raw = state_of(r);
-        let note = detail.as_deref().filter(|d| !d.is_empty()).map_or(String::new(), |d| format!(": {}", short(d)));
-        self.record(ep, Event::Step { action: act, outcome: out, detail }, raw.as_ref());
+        self.record(ep, Event::Step { action: act, outcome: out, detail: detail.clone() }, raw.as_ref());
         let at = format!("episode {e} step {t} (`{name}` {out})");
         let (Some(raw), false) = (raw, out == "error") else {
-            return violated("IMPLEMENTATION_ERROR", format!("{at}: the implementation reported an error{note}"), None, Some(&ep.belief));
+            return Judge::error(&ep.belief, detail.as_deref(), &at);
         };
-        let mut seen = self.observe(ep, &raw, &at)?;
-        let candidates = std::mem::take(&mut seen.candidates);
-        let fail = |reason, detail: String| violated(reason, format!("{at}: {detail}"), Some(&seen.image), Some(&ep.belief));
-        let next: Vec<State>;
-        if out == "rejected" {
-            self.stats[act].rejected += 1;
-            next = candidates.into_iter().filter(|c| ep.belief.contains(c)).collect();
-            if next.is_empty() {
-                return fail("REJECTED_STATE_CHANGED", "a rejected request changed the abstract state".into());
-            }
-            if require_enabled && certain {
-                return fail("ENABLED_REJECTED", "the action could fire in every possible pre-state".into());
-            }
-        } else {
-            self.stats[act].applied += 1;
-            let enabled: Vec<&State> = ep.belief.iter().filter(|s| self.m.guard(act, s)).collect();
-            if enabled.is_empty() {
-                return fail("GUARD_FALSE", format!("applied, but the spec guard of `{name}` is false in every belief state"));
-            }
-            // An abstract self-loop must decrease `rank`, if there is one.
-            let loop_ok = self.obs.rank.is_none() || matches!((seen.rank, ep.rank), (Some(n), Some(p)) if n < p);
-            let mut blocked = false;
-            let mut found = vec![];
-            for c in candidates {
-                for s in &enabled {
-                    if self.m.step_ok(act, s, &c)? {
-                        if **s == c && !loop_ok {
-                            blocked = true;
-                            continue;
-                        }
-                        found.push(c);
-                        break;
-                    }
-                }
-            }
-            next = found;
-            if next.is_empty() {
-                let rank = |r: Option<i64>| r.map_or("None".to_owned(), |r| r.to_string());
-                return if blocked {
-                    fail("STUTTER_NOT_DECREASING", format!(
-                        "abstract state unchanged but rank does not decrease ({} -> {})", rank(ep.rank), rank(seen.rank)
-                    ))
-                } else {
-                    fail("EFFECT_MISMATCH", format!("the new state does not match `{name}` effect, auto-frame or `trans`"))
-                };
-            }
-        }
-        Self::advance(ep, raw, seen, next);
+        let image = self.observe(ep, &raw, &at)?;
+        self.judge.answer(&mut ep.belief, act, out == "applied", require_enabled && certain, &image, &at)?;
+        Self::keep(ep, raw, image);
         Ok(certain)
     }
 
     /// Fire two actions at once: one of their serial orders must explain the outcomes and the final state.
     fn pair(&mut self, ep: &mut Episode, e: usize, t: usize, acts: [usize; 2]) -> R<()> {
-        let names = acts.map(|a| self.m.names.actions[a].clone());
+        let names = acts.map(|a| self.judge.m.names.actions[a].clone());
         let what = format!("parallel {} (episode {e}, step {t})", names.join(" || "));
         for (a, other) in [(acts[0], acts[1]), (acts[1], acts[0])] {
-            self.stats[a].attempted += 1;
+            self.judge.stats[a].attempted += 1;
             // A try counts as enabled only if the spec could still fire the action after the other one:
             // losing a race the spec allows is no refusal.
-            let mut states = ep.belief.clone();
-            for s in &ep.belief {
-                states.extend(self.m.successors(other, s)?);
+            let mut states = ep.belief.states.clone();
+            for s in &ep.belief.states {
+                states.extend(self.judge.m.successors(other, s)?);
             }
             let mut certain = true;
             for s in &states {
-                certain = certain && self.m.can_fire(a, s)?;
+                certain = certain && self.judge.m.can_fire(a, s)?;
             }
-            self.stats[a].attempted_enabled += usize::from(certain);
+            self.judge.stats[a].attempted_enabled += usize::from(certain);
         }
-        let shown = Json::Array(acts.iter().map(|&a| self.shown(a)).collect());
-        let r = self.child.request(&self.message("parallel", vec![("actions".into(), shown)]), &what)?;
+        let shown = Json::Array(acts.iter().map(|&a| shown(self.judge.m, a)).collect());
+        let r = self.child.request(&message("parallel", vec![("actions".into(), shown)]), &what)?;
         let results = match r.get("results") {
             Some(PyVal::List(xs)) if xs.len() == acts.len() => xs,
             _ => {
@@ -397,20 +301,20 @@ impl Driver<'_> {
         let each: Vec<String> = names.iter().zip(&answers).map(|(n, a)| format!("`{n}` {}", a.0)).collect();
         let at = format!("episode {e} step {t} ({})", each.join(" || "));
         if let Some(i) = failed {
-            let note = answers[i].1.as_deref().filter(|d| !d.is_empty()).map_or(String::new(), |d| format!(": {}", short(d)));
+            let note = remark(answers[i].1.as_deref());
             let detail = format!("{at}: the implementation reported an error for `{}`{note}", names[i]);
-            return violated("IMPLEMENTATION_ERROR", detail, None, Some(&ep.belief));
+            return violated("IMPLEMENTATION_ERROR", detail, None, Some(&ep.belief.states));
         }
         let Some(raw) = raw else { return Ok(()) };
-        let mut seen = self.observe(ep, &raw, &at)?;
-        let candidates: HashSet<State> = std::mem::take(&mut seen.candidates).into_iter().collect();
+        let image = self.observe(ep, &raw, &at)?;
+        let candidates: HashSet<State> = self.judge.candidates(&ep.belief, &image, &at)?.into_iter().collect();
         let (mut reached, mut known, mut order) = (vec![], HashSet::new(), None);
         for turns in [[0, 1], [1, 0]] {
-            let mut states = ep.belief.clone();
+            let mut states = ep.belief.states.clone();
             for i in turns.into_iter().filter(|&i| answers[i].0 == "applied") {
                 let (mut next, mut have) = (vec![], HashSet::new());
                 for s in &states {
-                    next.extend(self.m.successors(acts[i], s)?.into_iter().filter(|c| have.insert(c.clone())));
+                    next.extend(self.judge.m.successors(acts[i], s)?.into_iter().filter(|c| have.insert(c.clone())));
                 }
                 states = next;
             }
@@ -421,14 +325,15 @@ impl Driver<'_> {
             reached.extend(states.into_iter().filter(|s| known.insert(s.clone())));
         }
         for (&a, answer) in acts.iter().zip(&answers) {
-            let s = &mut self.stats[a];
+            let s = &mut self.judge.stats[a];
             *(if answer.0 == "applied" { &mut s.applied } else { &mut s.rejected }) += 1;
         }
         if reached.is_empty() {
             let detail = format!("{at}: no serial order of the fired actions explains the outcomes and the final state");
-            return violated("NON_LINEARIZABLE", detail, Some(&seen.image), Some(&ep.belief));
+            return violated("NON_LINEARIZABLE", detail, Some(&image.state), Some(&ep.belief.states));
         }
-        Self::advance(ep, raw, seen, reached);
+        ep.belief = Belief { states: reached, rank: image.rank };
+        Self::keep(ep, raw, image);
         if let Some(LogItem { event: Event::Pair { order: o, .. }, .. }) = ep.log.last_mut() {
             *o = order;
         }
@@ -466,7 +371,7 @@ impl Cases {
                 Requests::Fixed => self.cases[e].steps.get(pos).copied(),
                 Requests::Generated { depth, .. } if pos == *depth => None,
                 Requests::Generated { search, rng, .. } => {
-                    let next = search.next(d.m, ep, rng, |a| d.stats[a].applied > 0);
+                    let next = search.next(d.judge.m, ep, rng, |a| d.judge.stats[a].applied > 0);
                     self.cases[e].steps.extend(next);
                     self.results[e].planned += usize::from(next.is_some());
                     next
@@ -474,16 +379,16 @@ impl Cases {
             };
             let Some(act) = act else { break };
             pos += 1;
-            let name = &d.m.names.actions[act];
+            let name = &d.judge.m.names.actions[act];
             if self.undriven.contains(&act) {
                 return violation("INCOMPLETE", "UNDRIVEN_ENV", format!("cannot drive {name}"), None, None);
             }
             let target = purpose.targeted() && pos == planned;
             if let (true, Some(before)) = (target, &before) {
-                if !ep.belief.contains(before) {
+                if !ep.belief.states.contains(before) {
                     return violation("INCOMPLETE", "PATH_NOT_REACHED", "target pre-state was not reached".into(), None, None);
                 }
-                if ep.belief.len() != 1 {
+                if ep.belief.states.len() != 1 {
                     return violation("INCOMPLETE", "CONDITION_UNCERTAIN", "target pre-state is not fully observed".into(), None, None);
                 }
             }
@@ -501,7 +406,7 @@ impl Cases {
                 r.certainly_enabled = Some(certain);
             }
             if !probe && !ep.log.last().is_some_and(LogItem::applied) {
-                let detail = format!("{} was not applied", d.m.names.actions[act]);
+                let detail = format!("{} was not applied", d.judge.m.names.actions[act]);
                 return violation("INCOMPLETE", "PATH_NOT_REACHED", detail, None, None);
             }
         }
@@ -511,12 +416,12 @@ impl Cases {
 
     fn note(&mut self, d: &Driver<'_>, ep: &Episode, e: usize, id: &str) -> R<()> {
         let last = ep.log.last().and_then(|l| Some((l.action()?, l.applied())));
-        let Some(reason) = observe(d.m, &ep.belief, last, &mut self.results[e], self.check_properties) else { return Ok(()) };
+        let Some(reason) = observe(d.judge.m, &ep.belief.states, last, &mut self.results[e], self.check_properties) else { return Ok(()) };
         let status = if reason == "PROPERTY_UNCERTAIN" { "INCOMPLETE" } else { "CONFORMANCE_VIOLATED" };
         let forbids = self.results[e].rows.last().map_or(String::new(), |r| {
             r.forbids.iter().map(|f| crate::py_text::py_repr(f)).collect::<Vec<_>>().join(", ")
         });
-        violation(status, reason, format!("case {id}: [{forbids}]"), None, Some(&ep.belief))
+        violation(status, reason, format!("case {id}: [{forbids}]"), None, Some(&ep.belief.states))
     }
 }
 
@@ -556,11 +461,10 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
     m.renew();
     let mut rng = Random::new(seed);
     let child = Child::start(input.argv, set.timeout)?;
-    let stats = vec![Stats::default(); m.len()];
-    let mut d = Driver { m, obs: input.obs, child, check_init: set.check_init, keep_states: planned.is_none(), steps: 0, firings: 0, stats };
-    let (env, parallel) = d.handshake()?;
-    let undriven: Vec<usize> = (0..d.m.len()).filter(|a| d.m.roles[*a] == "env" && !env.contains(a)).collect();
-    let drivable: Vec<usize> = (0..d.m.len()).filter(|a| !undriven.contains(a)).collect();
+    let mut d = Driver { judge: Judge::new(m, input.obs, set.check_init), child, keep_states: planned.is_none(), steps: 0, firings: 0 };
+    let (env, parallel) = handshake(&mut d.child, d.judge.m)?;
+    let undriven: Vec<usize> = (0..d.judge.m.len()).filter(|a| d.judge.m.roles[*a] == "env" && !env.contains(a)).collect();
+    let drivable: Vec<usize> = (0..d.judge.m.len()).filter(|a| !undriven.contains(a)).collect();
     if drivable.is_empty() && plan.is_none() {
         return ConfErr::fail("nothing to drive: every spec action is an env action the implementation did not declare (no verdict)");
     }
@@ -570,7 +474,7 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
         }
     }
     let mut search = set.pbt.map(|s| Search::new(&drivable, s));
-    let mut pairs = if parallel && planned.is_none() { d.m.pairs(&drivable)? } else { vec![] };
+    let mut pairs = if parallel && planned.is_none() { d.judge.m.pairs(&drivable)? } else { vec![] };
     if let Some(c) = &mut planned {
         c.undriven.clone_from(&undriven);
     }
@@ -596,12 +500,12 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
             None => (|| {
                 d.reset(&mut ep, e)?;
                 for i in 1..=set.depth {
-                    if let Some(acts) = random_pair(&mut rng, d.m, &ep, &mut pairs, set.parallel_rate) {
+                    if let Some(acts) = random_pair(&mut rng, d.judge.m, &ep, &mut pairs, set.parallel_rate) {
                         t = i;
                         d.pair(&mut ep, e, i, acts)?;
                         continue;
                     }
-                    let next = random_action(&mut rng, d.m, &drivable, &mut ep, |a| d.stats[a].applied > 0);
+                    let next = random_action(&mut rng, d.judge.m, &drivable, &mut ep, |a| d.judge.stats[a].applied > 0);
                     let Some(act) = next else { break };
                     t = i;
                     d.step(&mut ep, e, i, act, set.require_enabled)?;
@@ -628,27 +532,17 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
         }
     }
     let exit_code = d.child.close();
-    // Without a violation the verdict would be CONFORMS, so an unclean shutdown must not be ignored.
     if planned.is_some() || found.is_none() {
-        let Some(code) = exit_code else {
-            return ConfErr::fail(format!("implementation did not exit within {}s after stdin was closed (killed; no verdict)", set.timeout));
-        };
-        if let Some(t) = &d.child.trailing {
-            return ConfErr::fail(format!("implementation wrote {t} to stdout after its last answer (no verdict)"));
-        }
-        if code != 0 {
-            let tail = d.child.stderr_tail();
-            return ConfErr::fail(format!("implementation exited with code {code} (no verdict){tail}"));
-        }
+        clean_exit(&mut d.child, exit_code, set.timeout)?;
     }
     if found.as_ref().is_none_or(|v| v.status == "INCOMPLETE") {
         // An unreached witness creates no obligation; a probe that was never applied must still be reported.
-        let never: Vec<usize> = (0..d.m.len()).filter(|&a| d.stats[a].applied == 0 && match &planned {
-            None => d.stats[a].attempted_enabled > 0,
-            Some(c) => c.probes.contains_key(&a),
-        }).collect();
+        let never: Vec<usize> = match &planned {
+            None => d.judge.never_applied(),
+            Some(c) => c.probes.keys().copied().filter(|&a| d.judge.stats[a].applied == 0).collect(),
+        };
         if !never.is_empty() {
-            let names: Vec<&str> = never.iter().map(|&a| d.m.names.actions[a].as_str()).collect();
+            let names: Vec<&str> = never.iter().map(|&a| d.judge.m.names.actions[a].as_str()).collect();
             if let Some(c) = &mut planned {
                 for e in never.iter().flat_map(|a| &c.probes[a]) {
                     c.results[*e].status = "CONFORMANCE_VIOLATED";
@@ -671,7 +565,7 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
             });
         }
     }
-    let unapplied: Vec<usize> = drivable.iter().copied().filter(|&a| d.stats[a].applied == 0).collect();
+    let unapplied: Vec<usize> = drivable.iter().copied().filter(|&a| d.judge.stats[a].applied == 0).collect();
     let status = match &found {
         Some(v) => v.status,
         None if set.require_action_coverage && !unapplied.is_empty() => "COVERAGE_INSUFFICIENT",
@@ -693,7 +587,7 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
         episodes,
         steps: d.steps,
         firings: d.firings,
-        stats: d.stats,
+        stats: d.judge.stats,
         unapplied,
         pairs,
         violation: found,

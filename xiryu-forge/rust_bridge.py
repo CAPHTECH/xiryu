@@ -1150,30 +1150,6 @@ def decl_compile_rust(
     return _invoke_forge("decl-compile", payload, forge_bin_path=forge_bin_path)
 
 
-def meta_generate_rust(
-    spec_text: str,
-    *,
-    schema_source: str | Path | None = None,
-    base_dir: Path | None = None,
-    source_name: str | None = None,
-    templates_dir: Path | None = None,
-    forge_bin_path: Path | None = None,
-) -> dict[str, Any]:
-    """Generate existing `#4` `meta` mutations directly via `xiryu-forge` (without solving or parsing labels)."""
-    payload: dict[str, Any] = {
-        "spec_text": spec_text,
-        "base_dir": str(base_dir.absolute()) if base_dir is not None else None,
-        "source_name": source_name,
-    }
-    if schema_source is not None:
-        import declarative_schema
-
-        tdir = templates_dir if templates_dir is not None else declarative_schema.TEMPLATES_DIR
-        payload["schema_source"] = str(schema_source.absolute() if isinstance(schema_source, Path) else schema_source)
-        payload["templates_dir"] = str(tdir)
-    return _invoke_forge("meta-generate", payload, forge_bin_path=forge_bin_path)
-
-
 def decl_check_rust(
     schema_source: str | Path,
     spec_text: str,

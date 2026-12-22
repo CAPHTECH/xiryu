@@ -122,6 +122,9 @@ def native_cases(llm) -> dict[str, list[Case]]:
             Case(["conformance", "s.xry", "--export-contracts", "c.json"], 0, ("[conformance] Result: EXPORTED",),
                  creates="c.json"),
         ],
+        "`distinguish`": [
+            Case(["distinguish", "s.xry", "--list-mutants"], 0, ("[distinguish] Result: MUTANTS_LISTED",)),
+        ],
         "`structure`": [
             Case(["structure", "s.xry"], 0, ("[structure] Result: PASS",)),
             # A Python DSFL is rejected natively, without Python too (Issue #137 P2c).

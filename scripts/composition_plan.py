@@ -6,8 +6,9 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
+import bmc_compiler as bc
 import conformance as cf
-import distinguish
+import domain_tv
 import test_plan as tp
 
 
@@ -78,18 +79,32 @@ def protocol(fields, actions, start, edges, domains):
     return "\n".join(lines) + "\n", "\n".join(obs) + "\n"
 
 
+def only_start(model):
+    """The initial state of a generated protocol, whose init fixes every field."""
+    state, todo = {}, list(model.spec.inits)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, bc.AndNode):
+            todo.extend(node.items)
+        elif isinstance(node, bc.LitNode) and not node.is_next and (node.positive or node.atom[1] is None):
+            name, value = node.atom
+            state.setdefault(name, node.positive if value is None else value)
+        else:
+            raise ValueError("the generated init does not fix every field")
+    legal = set(state) == set(model.names) and model.rules_hold(state)
+    if not legal or not all(domain_tv._eval_a(x, state, None) for x in model.spec.inits):
+        raise ValueError("the generated init has no unique state")
+    return state
+
+
 def checked_cases(model, fields, actions, start, edges):
     # Check the parsed protocol independently, including disabled state/action pairs.
     def key(state):
         public = model.pub_state(state)
         return tuple(public[k] for k in fields.values())
 
-    # The generated init fixes every field. Narrow by these literals before
-    # checking uniqueness, without enumerating the entire product.
-    deterministic = distinguish._DetModel("compose", model.spec, model.obs, model.roles,
-                                          naming=model.naming)
-    initial = deterministic.initial_state
-    replay = deterministic.model
+    initial = only_start(model)
+    replay = cf._Model(model.spec, model.obs, model.roles, naming=model.naming)
     if key(initial) != start:
         raise ValueError("generated protocol reset mismatch")
     queue = [(initial, [], 0)]

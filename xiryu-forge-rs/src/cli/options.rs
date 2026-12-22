@@ -1,0 +1,104 @@
+//! Command lines, output and exit codes of the commands that drive an implementation.
+use std::process::ExitCode;
+
+use super::tools::split_llm_cmd;
+use super::{help_scan, parse_int_text, trace_cmd};
+use crate::conformance::ConfErr;
+use crate::json::Json;
+use crate::py_text::py_repr;
+
+/// The options of a command, by whether they take a value.
+pub(super) struct Kinds {
+    pub flags: &'static [&'static str],
+    pub valued: &'static [&'static str],
+}
+
+/// The value looks like an option, not like a negative number or a text with spaces.
+fn optionlike(v: &str) -> bool {
+    v.len() > 1 && v.starts_with('-') && !v.contains(' ') && !help_scan::is_negative_number(v)
+}
+
+/// File names, and the options in the order given. A flag has an empty value.
+pub(super) fn split(argv: &[String], kinds: &Kinds) -> Result<(Vec<String>, Vec<(&'static str, String)>), ConfErr> {
+    let (mut files, mut options) = (vec![], vec![]);
+    let mut it = argv.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--" {
+            files.extend(it.cloned());
+            break;
+        }
+        if !optionlike(arg) {
+            files.push(arg.clone());
+            continue;
+        }
+        let (name, inline) = arg.split_once('=').map_or((arg.as_str(), None), |(n, v)| (n, Some(v.to_owned())));
+        let known = |names: &'static [&'static str]| names.iter().copied().find(|n| *n == name);
+        if let Some(name) = known(kinds.flags) {
+            if let Some(v) = inline {
+                return ConfErr::fail(format!("argument {name}: ignored explicit argument {}", py_repr(&v)));
+            }
+            options.push((name, String::new()));
+        } else if let Some(name) = known(kinds.valued) {
+            let Some(value) = inline.or_else(|| it.next().filter(|v| !optionlike(v)).cloned()) else {
+                return ConfErr::fail(format!("argument {name}: expected one argument"));
+            };
+            options.push((name, value));
+        } else {
+            return ConfErr::fail(format!("unrecognized arguments: {arg}"));
+        }
+    }
+    Ok((files, options))
+}
+
+/// A number as Python reads it.
+pub(super) trait Number: Sized {
+    const KIND: &'static str;
+    fn read(text: &str) -> Option<Self>;
+}
+impl Number for i64 {
+    const KIND: &'static str = "int";
+    fn read(text: &str) -> Option<Self> {
+        parse_int_text(text)
+    }
+}
+impl Number for f64 {
+    const KIND: &'static str = "float";
+    fn read(text: &str) -> Option<Self> {
+        help_scan::py_float(text)
+    }
+}
+
+pub(super) fn number<N: Number>(name: &str, text: &str) -> Result<N, ConfErr> {
+    N::read(text).ok_or_else(|| ConfErr::msg(format!("argument {name}: invalid {} value: {}", N::KIND, py_repr(text))))
+}
+
+/// A command line, split into arguments without a shell.
+pub(super) fn command(raw: &str, flag: &str) -> Result<Vec<String>, ConfErr> {
+    split_llm_cmd(raw).map_err(|e| ConfErr::msg(format!("{flag} cannot be split into a command line ({e}): {}", py_repr(raw))))
+}
+
+/// Write the report file; what to print, on one line for `--json`.
+pub(super) fn emit(json: &Json, text: String, json_out: Option<&str>, compact: bool) -> Result<String, ConfErr> {
+    let pretty = || super::judgment::to_pretty_json(json);
+    if let Some(path) = json_out.filter(|p| *p != "-") {
+        trace_cmd::write_json_out(path, &pretty())?;
+    }
+    Ok(if compact {
+        json.to_json_string() + "\n"
+    } else if json_out == Some("-") {
+        pretty()
+    } else {
+        text
+    })
+}
+
+/// Print the output and exit with its code, or report why there is no verdict.
+pub(super) fn finish(result: Result<(u8, String), ConfErr>) -> ExitCode {
+    crate::conformance::end_if_caught();
+    match result {
+        Ok((code, text)) => trace_cmd::write_stdout(&text).map_or_else(|e| e, |()| ExitCode::from(code)),
+        Err(ConfErr::Msg(m) | ConfErr::Limit(_, m) | ConfErr::Unsupported(m)) => trace_cmd::fail("ERROR", &m),
+        Err(ConfErr::Annotation(m)) => trace_cmd::fail("ANNOTATION ERROR", &m),
+        Err(ConfErr::Cli(e)) => e.print_and_exit(),
+    }
+}

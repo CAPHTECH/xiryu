@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -61,7 +62,7 @@ def _without_ids(report: dict) -> dict:
 
 
 def _both(test: unittest.TestCase, folder: Path, argv: list[str], spec: str = SPEC, obs: str = OBS, **kw) -> dict:
-    """Drive with the Python driver, which `distinguish` and `xiryu test` still use, and with the native command:
+    """Drive with the Python driver, which `xiryu test` still uses, and with the native command:
     same verdict, report, text and exit code, or an error from both."""
     kw.setdefault("timeout", 20.0)
     flags = {"check_init": "--no-check-init", "require_enabled": "--require-enabled",
@@ -375,6 +376,15 @@ class ProtocolChecksTest(unittest.TestCase):
     def drive(self, argv: list[str], spec: str = SPEC, obs: str = OBS, **kw) -> dict:
         return _both(self, self.tmp, argv, spec, obs, **kw)
 
+    def test_an_unchanged_state_needs_a_smaller_rank(self):
+        spec = "mode bmc\nsteps 1\nvar x\ninit not x\naction poll: true => true\ninvariant true\n"
+        obs = 'schema = "xiryu-obs/v1"\nrank = "$.left"\n[map]\nx = "$.x"\n'
+        for left, reason in ((2, None), (3, "STUTTER_NOT_DECREASING")):
+            plan = {"handshake": [{"protocol": "xiryu-stdio/v1"}], "reset": [{"state": {"x": False, "left": 3}}],
+                    "step": [{"outcome": "applied", "state": {"x": False, "left": left}}]}
+            rep = self.drive(self.sc.argv(plan), spec, obs, episodes=1, depth=1)
+            self.assertEqual((rep["violation"] or {}).get("reason_code"), reason, rep)
+
     def assertDriverError(self, argv, needle, **kw):
         kw.setdefault("episodes", 1)
         kw.setdefault("depth", 1)
@@ -605,9 +615,9 @@ class ProcessHygieneTest(unittest.TestCase):
 @unittest.skipIf(os.name == "nt", "POSIX signals and process groups")
 class InterruptTest(unittest.TestCase):
     """Issue #75: Ctrl-C (SIGINT) of a long `conformance --cmd` ends with one `[xiryu] ERROR:` line (as SIGTERM
-    does), not a Python traceback, still by SIGINT (shell status 130), with the implementation process gone. Both
-    xiryu-forge/delegate.py and the native binary (which forwards SIGINT, so with the whole process group signalled the delegated
-    xiryu-forge/delegate.py receives it twice)."""
+    does), not a Python traceback, still by SIGINT (shell status 130), with the implementation process gone. So does
+    `test triage`, which the native binary delegates: it forwards SIGINT, so with the whole process group signalled
+    xiryu-forge/delegate.py receives it twice."""
 
     def _native(self) -> Path | None:
         for sub in ("release", "debug"):
@@ -688,11 +698,8 @@ class InterruptTest(unittest.TestCase):
         native = self._native()
         if native is None:
             self.fail("native xiryu binary not built")
-        # The Python driver still runs the replay of `distinguish`.
-        replay = ["distinguish", str(SPEC_PATH), str(OBS_PATH), "--mutant", "M1"]
-        exes = [("xiryu-forge/delegate.py", [sys.executable, str(CLI), *replay]),
-                ("native, delegating", [str(native), *replay]),
-                ("native", [str(native), "conformance", str(SPEC_PATH), str(OBS_PATH)])]
+        exes = [("native", [str(native), "conformance", str(SPEC_PATH), str(OBS_PATH)]),
+                ("replay", [str(native), "distinguish", str(SPEC_PATH), str(OBS_PATH), "--mutant", "M1"])]
 
         def default_dispositions():
             # Do not inherit the test runner's ignored SIGINT (background job, CI wrappers).
@@ -701,6 +708,12 @@ class InterruptTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
+            # `test triage` still runs the Python driver.
+            api = REPO / "examples" / "api"
+            triage = ["test", "triage", "--domain", "workflow", "--runs", "1", "--out", str(t / "out"),
+                      str(api / "payment_v2_design.dsl"), str(api / "payment_diff_obs.toml")]
+            exes += [("xiryu-forge/delegate.py", [sys.executable, str(CLI), *triage]),
+                     ("native, delegating", [str(native), *triage])]
             pidf, tmpf = t / "impl.pid", t / "tmpdir"
             impl = t / "impl.py"
             impl.write_text(f"import os, time\nopen({str(tmpf)!r}, 'w').write(os.environ['TMPDIR'])\n"
@@ -710,6 +723,7 @@ class InterruptTest(unittest.TestCase):
                 for sig, group in ((signal.SIGINT, True), (signal.SIGINT, False), (signal.SIGTERM, True)):
                     with self.subTest(exe=name, sig=sig.name, group=group):
                         pidf.unlink(missing_ok=True)
+                        shutil.rmtree(t / "out", ignore_errors=True)
                         p = subprocess.Popen(
                             [*exe, "--cmd", _cmd(sys.executable, impl), "--timeout", "100"],
                             cwd=str(REPO), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -895,7 +909,7 @@ class CliArgumentTest(unittest.TestCase):
             obs.write_text('schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n', encoding="utf-8")
             p = _cli(str(spec), str(obs), "--cmd", "x")
             self.assertEqual(p.returncode, 2)
-            self.assertIn("needs a spec with `action`", p.stderr)
+            self.assertIn("needs a spec with named `action` declarations", p.stderr)
 
 
 def _eval_json(node, s, s2):
