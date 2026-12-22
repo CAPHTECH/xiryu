@@ -5,9 +5,12 @@
 //! abstract state is unchanged. `error`: always a violation. Two actions fired at once must be
 //! explained by one of their serial orders. An action tried while certainly enabled must be applied at least once.
 //! A pass is dynamic conformance of the driven runs, never a proof; tool, protocol and process errors have no verdict.
+pub mod adequacy;
+pub mod bindings;
 mod child;
 pub mod contracts;
 mod drive;
+pub mod evidence;
 mod expr;
 mod judge;
 mod model;
@@ -23,18 +26,20 @@ mod random;
 mod replay;
 mod report;
 mod search;
+pub mod select;
 mod value;
 
 pub use child::end_if_caught;
 pub use contrast::{contrast, listing, Compared, Contrast};
 pub use drive::{drive, Input, Settings};
+pub use model::{Stop, MAX_CHECKS};
 pub use model::Model;
 pub use names::Names;
 pub use obs::Obs;
-pub use plan::Plan;
+pub use plan::{failure_key, reduce_steps, Case, FailureKey, Plan, Purpose, MAX_DEPTH, MAX_EPISODES, SCHEMA};
 pub use product::{Limits, Pairing, Side};
-pub use report::{Context, Domain, Report};
-pub use search::Strategy;
+pub use report::{document, int, maybe, obj, strings, text, Context, Domain, Report};
+pub use search::{Strategy, Unit};
 
 use crate::cli::tools::CliErr;
 

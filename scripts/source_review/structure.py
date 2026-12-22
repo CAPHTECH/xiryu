@@ -5,12 +5,12 @@ from pathlib import Path
 import re
 import subprocess
 
-import dsfl_plan as plans
+import native
 from .python import body_nodes, functions
 
 
 def audit(args):
-    proc = subprocess.run([plans.CLI, "structure", "--domain", args.domain, "--strict", args.spec],
+    proc = subprocess.run([native.CLI, "structure", "--domain", args.domain, "--strict", args.spec],
                           text=True, capture_output=True)
     expected = {0: "PASS", 1: "FAIL"}.get(proc.returncode)
     if not expected or f"[structure] Result: {expected}" not in proc.stdout.splitlines():
@@ -65,7 +65,7 @@ def boundary_coverage(site, events):
 
 
 def python_inputs(args, operations):
-    tree = ast.parse(plans.runner._read_input(args.source))
+    tree = ast.parse(native.read(args.source))
     symbols = {}
     definitions = dict(functions(tree))
     for symbol, fn in definitions.items():
@@ -85,21 +85,19 @@ def python_inputs(args, operations):
 
 def paths_for(model, audit):
     """One reachable prefix per enabled action and per jointly executable law."""
-    cf = plans.cf
-    names = model.to_internal
+    names = model.roles
     if len(names) > 16 or any(role != "input" for role in model.roles.values()):
         raise ValueError("probes require at most 16 input actions and no environment actions")
-    states = model.all_states(1024)
-    if states is None:
+    if not model.explore():
         raise ValueError("probe model exceeds 1024 state assignments")
-    queue = [(s, ()) for s in states if all(cf.domain_tv._eval_a(i, s, None) for i in model.spec.inits)]
+    queue = [(s, ()) for s in model.initial]
     if len(queue) != 1:
         raise ValueError("probes require one initial state")
-    seen = {cf._key(queue[0][0], model.names)}
+    seen = set(model.initial)
     paths, laws = {}, {}
 
     def add(path):
-        if len(path) > cf.MAX_DEPTH or len(paths) >= cf.MAX_EPISODES:
+        if len(path) > native.MAX_DEPTH or len(paths) >= native.MAX_CASES:
             raise ValueError("probe paths exceed plan limits")
         return paths.setdefault(path, len(paths))
 
@@ -109,25 +107,23 @@ def paths_for(model, audit):
     first = set()
     for state, prefix in queue:
         enabled = {}
-        for label, act in names.items():
-            successors = model.successors(act, state)
+        for label, successors in model.next[state].items():
             if len(successors) > 1:
                 raise ValueError("probes require deterministic actions")
             if not successors:
                 continue
             nxt = enabled[label] = successors[0]
-            key = cf._key(nxt, model.names)
             path = prefix + (label,)
             if label not in first:
                 add(path)
                 first.add(label)
-            if key not in seen:
-                seen.add(key)
+            if nxt not in seen:
+                seen.add(nxt)
                 queue.append((nxt, path))
         for a, b in targets:
             if (a, b) in laws or a not in enabled or b not in enabled:
                 continue
-            if not (model.successors(names[b], enabled[a]) and model.successors(names[a], enabled[b])):
+            if not (model.next[enabled[a]][b] and model.next[enabled[b]][a]):
                 continue
             left = prefix + ((a,) if a == b else (a, b))
             right = prefix + ((a, a) if a == b else (b, a))
@@ -158,7 +154,7 @@ def collect(args, symbols, paths, paired=False, sites=None, extended=False, exce
     return traces
 
 
-def run(args, model, audit, symbols, operations, inputs):
+def run(args, model, audit, symbols, operations):
     paths, laws, skipped = paths_for(model, audit)
     sites = {}
     for op in operations:
@@ -210,7 +206,7 @@ def run(args, model, audit, symbols, operations, inputs):
                 op["input_gaps"] = missing
     cases = [dict(id=f"structure/{i}", purpose="strict_probe", steps=[dict(action=a) for a in path])
              for i, path in enumerate(paths)]
-    plan = dict(schema=plans.tp.SCHEMA, domain=args.domain, inputs=inputs, cases=cases, check_properties=True)
+    plan = dict(schema=native.SCHEMA, domain=args.domain, inputs=model.inputs, cases=cases, check_properties=True)
     return dict(plan=plan, traces=traces, rejected=rejected, differences=gaps,
                 compared=len(laws)-sum(i in rejected or j in rejected for i, j in laws.values()),
                 no_path=skipped, calls={a: sorted(s) for a, s in calls.items()})

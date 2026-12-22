@@ -4,10 +4,12 @@ use std::path::Path;
 use xiryu_decl_ir::expr::resolve_includes;
 use xiryu_decl_ir::{DeclarativeSchema, DeclarativeSpec, SourceLine};
 
+use super::read_utf8_file;
 use super::tools::{domains_dir_if_present, find_cadical, find_kernel, resolve_schema_source_arg, templates_dir_if_present, CliErr};
 use crate::annotations::{read_dsl_annotations, read_xry_annotations, DslAnnotationError, SpecAnnotations, TargetAnnotation};
 use crate::cnf::Spec;
-use crate::conformance::{ConfErr, Model, Names, Obs};
+use crate::conformance::{ConfErr, Domain, Model, Names, Obs};
+use crate::sha256::sha256_hex;
 use crate::solver::SolverConfig;
 use crate::xry_parser::{parse_with_metadata, ActionMetadata, XryLine, MAX_CLAUSES_PER_TRANSITION};
 
@@ -177,6 +179,43 @@ pub(super) fn load(what: &str, source: Source<'_>, schema: Option<&DeclarativeSc
     Ok(Loaded { model, obs, translated })
 }
 
+/// The text of the domain file, or of the template built into this binary.
+pub(super) fn schema_text(schema: &DeclarativeSchema) -> Result<String, ConfErr> {
+    let path = schema.path.to_string_lossy();
+    let builtin = path.strip_prefix("<builtin:").and_then(|p| p.strip_suffix(".toml>"));
+    match builtin.and_then(xiryu_decl_ir::templates::builtin_template) {
+        Some(t) => Ok(t.to_owned()),
+        None => Ok(read_utf8_file(&schema.path)?),
+    }
+}
+
+/// The digests that tie a plan to its inputs.
+pub(super) fn identity(domain: &str, spec: &str, obs: &str, xry: &str) -> Vec<(&'static str, String)> {
+    let texts = [("domain", domain), ("spec", spec), ("obs", obs), ("model", xry)];
+    texts.map(|(k, v)| (k, sha256_hex(v.as_bytes()))).to_vec()
+}
+
+/// The domain part of a report.
+pub(super) fn describe(name: &str, schema: &DeclarativeSchema, spec: &str, obs: &str, t: Translated) -> Result<Domain, ConfErr> {
+    let identity = identity(&schema_text(schema)?, spec, obs, &t.xry);
+    Ok(Domain { name: name.to_owned(), identity, obligations: t.obligations, mapping: t.mapping })
+}
+
+/// A declarative spec ready for plans.
+pub(super) struct Planned {
+    pub model: Model,
+    pub obs: Obs,
+    pub domain: Domain,
+}
+
+/// Load the texts of a declarative spec and its observation contract.
+pub(super) fn planned(domain: &str, source: Source<'_>, obs: (&str, &str)) -> Result<Planned, ConfErr> {
+    let schema = schema("test plan", domain)?;
+    let Loaded { model, obs: contract, translated } = load("test plan", source, Some(&schema), obs)?;
+    let Some(t) = translated else { return ConfErr::fail("internal error: a declarative spec without a translation") };
+    Ok(Planned { model, obs: contract, domain: describe(domain, &schema, source.text, obs.0, t)? })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +225,25 @@ mod tests {
         for (label, want) in [("step__0", Some("step")), ("a__k0_1", Some("a")), ("a__0__1", Some("a")), ("a__b", None), ("a", None), ("a__0_1", None)] {
             assert_eq!(stem(label), want, "{label}");
         }
+    }
+
+    #[test]
+    fn repeated_enabledness_costs_the_same_again() -> Result<(), String> {
+        let text = "mode bmc\nsteps 1\nvar x\nvar y\ninit not x and not y\nassume not y\n\
+                    action copy: true => next.y == x\naction clear: true => not next.y\nforbid y\n";
+        let obs = "schema = \"xiryu-obs/v1\"\n[map]\nx = \"$.x\"\ny = \"$.y\"\n";
+        let loaded = load("test", Source { text, base: None, name: None }, None, (obs, "obs"));
+        let mut m = loaded.map_err(|_| "the spec does not load")?.model;
+        for (x, action, expected) in [(0, 0, true), (1, 0, false), (1, 1, true)] {
+            let start = m.left();
+            let ask = |m: &mut Model| m.can_fire(action, &vec![x, 0]).map_err(|_| "no answer");
+            assert_eq!(ask(&mut m)?, expected);
+            let cost = start - m.left();
+            assert!(cost > 0);
+            assert_eq!((ask(&mut m)?, start - m.left()), (expected, 2 * cost));
+        }
+        // Running out is no answer, also for a question asked before.
+        assert!(m.aside(&mut 0, |m| m.can_fire(0, &vec![1, 0])).is_err());
+        Ok(())
     }
 }

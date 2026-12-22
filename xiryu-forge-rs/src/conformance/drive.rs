@@ -8,7 +8,7 @@ use super::obs::{Ghosts, Image, Obs};
 use super::plan::{observe, Case, CaseResult, Plan, Purpose, MAX_DEPTH, MAX_EPISODES};
 use super::random::Random;
 use super::report::Report;
-use super::search::{random_action, random_pair, Search, Strategy};
+use super::search::{random_action, random_pair, Search, Strategy, Unit};
 use super::{plain, ConfErr, Halt, R};
 use crate::json::Json;
 use crate::trace_json::{jrepr, PyVal};
@@ -30,6 +30,27 @@ pub struct Settings {
     pub check_properties: bool,
     /// Generate the plan while driving.
     pub pbt: Option<Strategy>,
+    /// Gaps of unit tests to prefer in a guided run.
+    pub unit: Option<Unit>,
+}
+
+impl Settings {
+    /// The settings of a plain `--plan` run.
+    pub fn planned(timeout: f64, check_properties: bool) -> Settings {
+        Settings {
+            episodes: 1,
+            depth: 1,
+            seed: None,
+            timeout,
+            check_init: true,
+            require_action_coverage: false,
+            require_enabled: false,
+            parallel_rate: 0.0,
+            check_properties,
+            pbt: None,
+            unit: None,
+        }
+    }
 }
 
 /// The checked inputs of a run. A fresh `Model` is built per run from `model`.
@@ -473,7 +494,7 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
             return ConfErr::fail("--mutation-action must be a drivable public action");
         }
     }
-    let mut search = set.pbt.map(|s| Search::new(&drivable, s));
+    let mut search = set.pbt.map(|s| Search::new(d.judge.m, &drivable, s, set.unit.as_ref())).transpose()?;
     let mut pairs = if parallel && planned.is_none() { d.judge.m.pairs(&drivable)? } else { vec![] };
     if let Some(c) = &mut planned {
         c.undriven.clone_from(&undriven);
@@ -572,6 +593,7 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
         None => "CONFORMS",
     };
     let (cases, results) = planned.map_or((None, vec![]), |c| (Some(c.cases), c.results));
+    let guidance = search.and_then(|s| s.guidance.map(|g| g.summary(d.judge.m)));
     let plan = cases.map(|cases| match plan {
         Some(p) => p.clone(),
         None => Plan { document: None, sha256: None, check_properties: true, cases },
@@ -593,6 +615,6 @@ pub fn drive(m: &mut Model, input: &Input<'_>, plan: Option<&Plan>, mut set: Set
         violation: found,
         plan,
         results,
-        guidance: search.and_then(|s| s.guidance.map(|g| g.summary())),
+        guidance,
     })
 }

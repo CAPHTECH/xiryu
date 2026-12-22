@@ -64,6 +64,12 @@ Add the case to `<corpus>.cases.json` (ids must be unique; `posix_only: true` fo
 run on Windows; `nt_os_error` for a case whose OS error class differs there, see above) and run `--update` for that corpus with the reason. Inputs over 4 KB are stored
 compressed (`z64`); see `encode_file` in `regen.py`.
 
+A case whose implementation is a Python program writes `{PYTHON}` for the interpreter in its argv. In the golden it is
+`<PYTHON>`, `elapsed_ms` is 0 and the release in the plan section of a conformance report is `<RELEASE>`.
+
+The `conformance` and `test_plan` goldens (2026-12) were compared with the Python driver and plan tools before those were
+removed. They replace that comparison.
+
 ## `help_detection.json` (not a corpus)
 
 The help-detection outcomes of every command that the native binary parses itself (`{"argv", "exit",

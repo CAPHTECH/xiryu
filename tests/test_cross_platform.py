@@ -193,18 +193,6 @@ class CrossPlatformUnitTest(unittest.TestCase):
                         )
                     )
 
-    def test_llm_cmd_splitting_posix_unchanged_and_windows_preserves_backslashes(self) -> None:
-        with mock.patch.object(runner.sys, "platform", "linux"):
-            self.assertEqual(runner.split_llm_cmd("claude -p '\"hello\"'"), ["claude", "-p", '"hello"'])
-            self.assertEqual(runner.split_llm_cmd("--sep \"''\""), ["--sep", "''"])
-
-        with mock.patch.object(runner.sys, "platform", "win32"):
-            raw = r'"C:\Users\alice\mock llm.cmd" --flag "say \"hi\""'
-            self.assertEqual(
-                runner.split_llm_cmd(raw),
-                [r"C:\Users\alice\mock llm.cmd", "--flag", 'say "hi"'],
-            )
-
     @requires_tt
     def test_prove_leaves_no_readonly_tempdir_leak(self) -> None:
         # `prove` is native only (Issue #137 P2b; was `runner.run_tt_proof`): its temporary files go too.

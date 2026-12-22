@@ -2,16 +2,14 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use xiryu_decl_ir::DeclarativeSchema;
-
-use super::fired_spec::{load, parse_spec, schema, translate, Loaded, Source};
+use super::fired_spec::{describe, identity, load, parse_spec, schema, schema_text, translate, Loaded, Source};
 use super::options::{command, emit, finish, number, split, Kinds};
 use super::tools::VERSION;
 use super::{help_scan, include_base_for_path, py_path_str, read_utf8_file, trace_cmd};
-use crate::conformance::{contracts, drive, pbt, ConfErr, Context, Domain, Input, Model, Plan, Settings, Strategy};
+use crate::conformance::{contracts, drive, pbt, ConfErr, Context, Input, Model, Plan, Settings, Strategy, Unit};
+use crate::json::Json;
 use crate::meta_common::printable;
 use crate::py_text::py_repr;
-use crate::sha256::sha256_hex;
 
 const KINDS: Kinds = Kinds {
     flags: &["--check-properties", "--require-enabled", "--no-check-init", "--require-action-coverage", "--json"],
@@ -21,29 +19,32 @@ const KINDS: Kinds = Kinds {
     ],
 };
 
+/// A command line. `test triage` fills one in for each run.
 #[derive(Default)]
-struct Args {
-    files: Vec<String>,
-    domain: Option<String>,
-    cmd: Option<String>,
-    export: Option<String>,
-    plan: Option<String>,
-    pbt: Option<String>,
-    strategy: Option<String>,
-    mutation_action: Option<String>,
-    reference: Option<String>,
-    shrink_budget: Option<i64>,
-    episodes: Option<i64>,
-    depth: Option<i64>,
-    seed: Option<i64>,
-    timeout: Option<f64>,
-    parallel_rate: Option<f64>,
-    check_properties: bool,
-    require_enabled: bool,
-    no_check_init: bool,
-    coverage: bool,
-    json_out: Option<String>,
-    json: bool,
+pub(super) struct Args {
+    pub files: Vec<String>,
+    pub domain: Option<String>,
+    pub cmd: Option<String>,
+    pub export: Option<String>,
+    pub plan: Option<String>,
+    pub pbt: Option<String>,
+    pub strategy: Option<String>,
+    pub mutation_action: Option<String>,
+    pub reference: Option<String>,
+    pub shrink_budget: Option<i64>,
+    pub episodes: Option<i64>,
+    pub depth: Option<i64>,
+    pub seed: Option<i64>,
+    pub timeout: Option<f64>,
+    pub parallel_rate: Option<f64>,
+    pub check_properties: bool,
+    pub require_enabled: bool,
+    pub no_check_init: bool,
+    pub coverage: bool,
+    pub json_out: Option<String>,
+    pub json: bool,
+    /// Gaps of unit tests to prefer; set by `test triage` only.
+    pub unit: Option<Unit>,
 }
 
 fn parse(argv: &[String]) -> Result<Args, ConfErr> {
@@ -128,21 +129,6 @@ fn check(a: &Args) -> Result<(), ConfErr> {
     Ok(())
 }
 
-/// The text of the domain file, or of the template built into this binary.
-fn schema_text(schema: &DeclarativeSchema) -> Result<String, ConfErr> {
-    let path = schema.path.to_string_lossy();
-    let builtin = path.strip_prefix("<builtin:").and_then(|p| p.strip_suffix(".toml>"));
-    match builtin.and_then(xiryu_decl_ir::templates::builtin_template) {
-        Some(t) => Ok(t.to_owned()),
-        None => Ok(read_utf8_file(&schema.path)?),
-    }
-}
-
-fn identity(domain: &str, spec: &str, obs: &str, xry: &str) -> Vec<(&'static str, String)> {
-    let texts = [("domain", domain), ("spec", spec), ("obs", obs), ("model", xry)];
-    texts.map(|(k, v)| (k, sha256_hex(v.as_bytes()))).to_vec()
-}
-
 /// The digests of the inputs as they are on disk now, files named by `include` and `extends` included.
 fn identity_now(domain: &str, spec: &Path, obs: &Path) -> Result<Vec<(&'static str, String)>, ConfErr> {
     let (base, name) = include_base_for_path(spec);
@@ -200,7 +186,7 @@ fn export(a: &Args, target: &str) -> Result<String, ConfErr> {
     ))
 }
 
-fn run(a: &Args) -> Result<(u8, String), ConfErr> {
+pub(super) fn run(a: &Args) -> Result<(u8, String), ConfErr> {
     check(a)?;
     if let Some(target) = &a.export {
         return Ok((0, export(a, target)?));
@@ -228,14 +214,16 @@ fn run(a: &Args) -> Result<(u8, String), ConfErr> {
     let source = Source { text: &spec_text, base: base.as_deref(), name: name.as_deref() };
     let Loaded { mut model, obs, translated } = load("conformance", source, schema.as_ref(), (&obs_text, obs_arg))?;
     let domain = match (&a.domain, &schema, translated) {
-        (Some(name), Some(schema), Some(t)) => Some(Domain {
-            name: name.clone(),
-            identity: identity(&schema_text(schema)?, &spec_text, &obs_text, &t.xry),
-            obligations: t.obligations,
-            mapping: t.mapping,
-        }),
+        (Some(name), Some(schema), Some(t)) => Some(describe(name, schema, &spec_text, &obs_text, t)?),
         _ => None,
     };
+    if let (Some(hints), Some(d)) = (&a.unit, &domain) {
+        let same = matches!(&hints.inputs, Json::Object(given) if given.len() == d.identity.len())
+            && d.identity.iter().all(|(k, v)| hints.inputs.get(k).and_then(Json::as_str) == Some(v));
+        if !same {
+            return ConfErr::fail("unit review does not match PBT domain, model, spec or observations");
+        }
+    }
     let plan = match (&a.plan, &domain) {
         (Some(p), Some(d)) => Some(Plan::read(&read_utf8_file(Path::new(p))?, p, &d.name, &d.identity, &model)?),
         _ => None,
@@ -262,6 +250,7 @@ fn run(a: &Args) -> Result<(u8, String), ConfErr> {
         parallel_rate: a.parallel_rate.unwrap_or(if a.require_enabled || a.pbt.is_some() || a.plan.is_some() { 0.0 } else { 0.25 }),
         check_properties: a.check_properties || a.pbt.is_some() || plan.as_ref().is_some_and(|p| p.check_properties),
         pbt: a.pbt.as_ref().map(|_| strategy),
+        unit: a.unit.clone(),
     };
     let input = Input { obs: &obs, argv: &argv };
     let report = drive(&mut model, &input, plan.as_ref(), set)?;

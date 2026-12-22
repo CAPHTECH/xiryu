@@ -12,7 +12,7 @@ In a [serial Plan](skills/xiryu/references/test-plans.md#plan-contract), a run-l
 
 [Stateful property testing](skills/xiryu/references/test-plans.md#stateful-property-testing) generates DSFL action sequences, checks responses and forbidden states, and saves reproducible cases for SDK regression tests.
 
-In a built checkout, use `xiryu test plan generate` for fixed cases and `xiryu test source`, `xiryu test diagnose` and `xiryu test rank` for review. Run `xiryu test diagnose --help` for options. Use [`test source --structure`](skills/xiryu/references/test-plans.md#structural-review) to review model laws and optionally trace Python dispatch. Use [`--propose DIR`](skills/xiryu/references/test-plans.md#proposal-feedback) for a short Markdown review and `--candidate DIR` to replay another abstraction. Use [review history](skills/xiryu/references/test-plans.md#review-history) to check for regressions with `--previous DIR` or retrieve a bounded excerpt with `--read-review DIR`. [Check changed drivers](skills/xiryu/references/test-plans.md#driver-review) with `--candidate-driver FILE` and compare detections with `--unit FILE`. Use [`--explain-survivors`](skills/xiryu/references/test-plans.md#surviving-edits) for opt-in Python expression traces after scoring.
+Use `xiryu test plan generate` for fixed cases, and in a built checkout with Python 3.11+ `xiryu test source`, `xiryu test diagnose` and `xiryu test rank` for review. Run `xiryu test diagnose --help` for options. Use [`test source --structure`](skills/xiryu/references/test-plans.md#structural-review) to review model laws and optionally trace Python dispatch. Use [`--propose DIR`](skills/xiryu/references/test-plans.md#proposal-feedback) for a short Markdown review and `--candidate DIR` to replay another abstraction. Use [review history](skills/xiryu/references/test-plans.md#review-history) to check for regressions with `--previous DIR` or retrieve a bounded excerpt with `--read-review DIR`. [Check changed drivers](skills/xiryu/references/test-plans.md#driver-review) with `--candidate-driver FILE` and compare detections with `--unit FILE`. Use [`--explain-survivors`](skills/xiryu/references/test-plans.md#surviving-edits) for opt-in Python expression traces after scoring.
 
 Use [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-test-cases) before replacing a plan. Exit 3 holds a proposal that drops cases or property checks. Replay a new `--retain FILE` plan. Read `test source --read-review DIR --focus retention` for lost checks across rounds.
 
@@ -307,10 +307,11 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `domain init` | native | |
 | `domain extract` | native | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | native | writes `.sqlm`; checking it (`check --domain sql_migration`) is delegated |
-| `test` | delegated | Plan generation and reduction, PBT triage, source review, diagnosis, observation ranking and implementation mutations (Python 3.11+) |
+| `test <plan, triage>` | native | Plan generation, comparison, guidance and reduction, and collecting PBT failures. Comparing `--cmd` with `--variant` runs the drivers without Python too. |
+| `test` | delegated | `source`, `diagnose`, `rank` and `mutate`: source review, diagnosis, observation ranking and implementation mutations (Python 3.11+). They call the native binary for models, plans and replays. |
 <!-- cli-coverage:end -->
 
-The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `test` and
+The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `test source` / `diagnose` / `rank` / `mutate` and
 SQL `guard` packs to `xiryu-forge/delegate.py`. Both `trace check` and configuration `guard` run natively (#137). Python DSFL gates, cache validation and determinism probes also
 stay in Python (#54). The separate `refine` and `structure` commands run natively on .xry and declarative inputs (#53).
 

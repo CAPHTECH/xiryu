@@ -125,6 +125,9 @@ def native_cases(llm) -> dict[str, list[Case]]:
         "`distinguish`": [
             Case(["distinguish", "s.xry", "--list-mutants"], 0, ("[distinguish] Result: MUTANTS_LISTED",)),
         ],
+        "`test <plan, triage>`": [
+            Case(["test", "plan", "inspect", "--domain", "workflow", "w.dsl", "w_obs.toml"], 0, ('"schema":"xiryu-model/v1"',)),
+        ],
         "`structure`": [
             Case(["structure", "s.xry"], 0, ("[structure] Result: PASS",)),
             # A Python DSFL is rejected natively, without Python too (Issue #137 P2c).
@@ -159,6 +162,7 @@ FAIL_CLOSED: dict[str, Case | str] = {
     "`check --domain <Python DSFL>`": _no_python("check", "--domain", "sql_migration", "x.sqlm"),
     "`guard <SQL pack>`": _no_python("guard", "postgres", "."),
     "`trace refine`": _no_python("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
+    "`test`": _no_python("test", "source"),
     "`domain list` (checkout has Python DSFLs)": Case(["domain", "list"], 0, ("workflow: READY",)),
     "`domain check <Python DSFL>`": _no_python("domain", "check", "sql_migration"),
     "`domain verify <Python DSFL>`": _no_python("domain", "verify", "sql_migration", "x.sqlm"),
@@ -192,7 +196,7 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
     ],
     # Every tool's imports resolve inside share/xiryu (`diagnose` also needs sdk/bridge.py).
     "`test`": [Case(["test", t, "--help"], 0, ("usage:",), compare=True)
-               for t in ("plan", "source", "diagnose", "rank", "triage", "mutate")],
+               for t in ("source", "diagnose", "rank", "mutate")],
     "`domain new` (Python DSFL)": "writes domains/<name>/ and needs two LLM answers; phase B checks that the "
     "acceptance gate is delegated with its exit code",
 }
@@ -309,7 +313,7 @@ def _write_work(work: Path) -> None:
     work.mkdir(parents=True, exist_ok=True)
     for name, text in (("s.xry", SPEC_OK), ("map.txt", "x := x\n"), ("v.xry", SPEC_BAD), ("w.dsl", cov._DSL), ("t_ok.json", TRACE_OK),
                        ("t_bad.json", TRACE_BAD), ("req.md", "# Requirements\nA door opens and closes.\n"),
-                       ("llm_xry.txt", LLM_XRY)):
+                       ("llm_xry.txt", LLM_XRY), ("w_obs.toml", 'schema = "xiryu-obs/v1"\n[map]\nstate = "$.state"\n')):
         (work / name).write_text(text, encoding="utf-8")
     shutil.copyfile(REPO / "xiryu-forge" / "declarative_templates" / "workflow.toml", work / "llm_toml.txt")
 

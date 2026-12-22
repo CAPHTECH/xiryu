@@ -1255,7 +1255,15 @@ enum CliReqArg<'a> {
     MustEnable(&'a str),
 }
 
-fn run(args: &[String]) -> Result<u8, CliErr> {
+macro_rules! outln {
+    ($out:expr, $($part:tt)*) => {{
+        use std::fmt::Write;
+        let _ = writeln!($out, $($part)*);
+    }};
+}
+
+/// The exit code, with what to print in `out`.
+pub(super) fn run(args: &[String], out: &mut String) -> Result<u8, CliErr> {
     let mut files: Vec<&String> = Vec::new();
     let mut domain: Option<&str> = None;
     let mut cli_reqs: Vec<CliReqArg<'_>> = Vec::new();
@@ -1380,7 +1388,8 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         Err(LoadErr::Rejected(msg)) => {
             let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
             if json {
-                println!(
+                outln!(
+                    out,
                     "{}",
                     Json::Object(vec![
                         ("schema".into(), Json::Str("xiryu-capability/v1".into())),
@@ -1395,10 +1404,10 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                     .to_json_string()
                 );
             } else {
-                println!("[xiryu] Result: REJECTED");
-                println!("[xiryu] Detail: {msg}");
-                println!("[xiryu] Scope: {SCOPE}");
-                println!("[xiryu] Evidence: {evidence}");
+                outln!(out, "[xiryu] Result: REJECTED");
+                outln!(out, "[xiryu] Detail: {msg}");
+                outln!(out, "[xiryu] Scope: {SCOPE}");
+                outln!(out, "[xiryu] Evidence: {evidence}");
             }
             return Ok(4);
         }
@@ -1514,7 +1523,8 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 tools::one_line(&detail)
             );
             if json {
-                println!(
+                outln!(
+                    out,
                     "{}",
                     Json::Object(vec![
                         ("schema".into(), Json::Str("xiryu-capability/v1".into())),
@@ -1529,9 +1539,9 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                     .to_json_string()
                 );
             } else {
-                println!("[xiryu] Result: REJECTED");
-                println!("[xiryu] Detail: {msg}");
-                println!("[xiryu] Scope: {SCOPE}");
+                outln!(out, "[xiryu] Result: REJECTED");
+                outln!(out, "[xiryu] Detail: {msg}");
+                outln!(out, "[xiryu] Scope: {SCOPE}");
             }
             return Ok(4);
         }
@@ -1597,33 +1607,34 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         if let Some(paths) = test_paths {
             fields.push(("test_paths".into(), Json::Array(paths)));
         }
-        println!("{}", Json::Object(fields).to_json_string());
+        outln!(out, "{}", Json::Object(fields).to_json_string());
     } else {
-        println!("[xiryu] Result: {status}");
-        println!("[xiryu] Detail: {detail}");
-        println!("[xiryu] Scope: {SCOPE}");
-        println!("[xiryu] Evidence: {evidence}");
+        outln!(out, "[xiryu] Result: {status}");
+        outln!(out, "[xiryu] Detail: {detail}");
+        outln!(out, "[xiryu] Scope: {SCOPE}");
+        outln!(out, "[xiryu] Evidence: {evidence}");
         for r in &ordered_reports {
-            println!(
+            outln!(
+                    out,
                 "[{}] {} ({}): {} — {}",
                 r.kind, r.name, r.spec_text, r.status, r.detail
             );
             if let Json::Array(steps) = &r.witness {
                 for (si, st) in steps.iter().enumerate() {
-                    println!("  witness step {si}: {}", st.to_json_string());
+                    outln!(out, "  witness step {si}: {}", st.to_json_string());
                 }
             }
             if let Json::Array(steps) = &r.counterexample {
                 for (si, st) in steps.iter().enumerate() {
-                    println!("  counterexample step {si}: {}", st.to_json_string());
+                    outln!(out, "  counterexample step {si}: {}", st.to_json_string());
                 }
             }
             if let Some(summary) = r.ground.get("summary").and_then(Json::as_str) {
-                println!("  ground: {summary}");
+                outln!(out, "  ground: {summary}");
             }
             if let Some(Json::Array(steps)) = r.ground.get("prefix_witness") {
                 for (si, st) in steps.iter().enumerate() {
-                    println!("  realizable prefix step {si}: {}", st.to_json_string());
+                    outln!(out, "  realizable prefix step {si}: {}", st.to_json_string());
                 }
             }
         }
@@ -1636,8 +1647,9 @@ pub(super) fn cmd_capability(args: &[String]) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::CAPABILITY) {
         return code;
     }
-    match run(args) {
-        Ok(code) => ExitCode::from(code),
+    let mut out = String::new();
+    match run(args, &mut out) {
+        Ok(code) => super::trace_cmd::write_stdout(&out).map_or_else(|e| e, |()| ExitCode::from(code)),
         Err(e) => e.print_and_exit(),
     }
 }

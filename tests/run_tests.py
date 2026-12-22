@@ -66,6 +66,7 @@ SMOKE_TESTS = (
     "test_judgment",
     "test_distinguish",
     "test_dsfl_plan",
+    "test_plan_evidence",
     "test_verification_adequacy",
     "test_stateful_pbt",
     "test_dsfl_diagnose",

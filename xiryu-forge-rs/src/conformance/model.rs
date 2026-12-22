@@ -224,6 +224,8 @@ pub struct Model {
     pub hidden: Vec<usize>,
     budget: u64,
     pub(super) limit: u64,
+    /// Verification mode and depth of the spec.
+    pub horizon: (&'static str, usize),
     fire_cache: HashMap<(usize, State), (bool, u64)>,
 }
 
@@ -258,6 +260,7 @@ impl Model {
             hidden,
             budget: MAX_CHECKS,
             limit: MAX_CHECKS,
+            horizon: (spec.mode.as_str(), spec.steps),
             fire_cache: HashMap::new(),
         })
     }
@@ -452,6 +455,47 @@ impl Model {
         out
     }
 
+    /// Every state that satisfies `assume` / `rule`; none if the variables have more than `limit` assignments.
+    pub fn all_states(&self, limit: usize) -> Option<Vec<State>> {
+        let every: Vec<usize> = (0..self.names.vars.len()).collect();
+        let total = every.iter().fold(1usize, |n, &v| n.saturating_mul(self.names.targets[v].size()));
+        if total > limit {
+            return None;
+        }
+        let mut states = vec![];
+        let all = self.assignments(&every, &vec![0; every.len()], |c| {
+            if self.rules_hold(c) {
+                states.push(c.clone());
+            }
+            Ok(true)
+        });
+        debug_assert!(all.is_ok());
+        Some(states)
+    }
+    /// How many `assume` / `rule` lines there are.
+    pub fn assumptions(&self) -> usize {
+        self.rules.len()
+    }
+    /// The checks a run may still spend.
+    pub fn left(&self) -> u64 {
+        self.budget
+    }
+    /// Charge `n` checks made before.
+    pub fn charge(&mut self, n: u64) -> Result<(), Stop> {
+        self.tick(n)
+    }
+    /// Answer `query` on the budget `other` instead of the one of the run.
+    pub fn aside<T>(&mut self, other: &mut u64, query: impl FnOnce(&mut Self) -> T) -> T {
+        std::mem::swap(&mut self.budget, other);
+        let answer = query(self);
+        std::mem::swap(&mut self.budget, other);
+        answer
+    }
+
+    /// The value index of a reported value.
+    pub fn index_of(&self, var: usize, given: &Json) -> Option<u32> {
+        (0..self.names.targets[var].size() as u32).find(|&i| self.value(var, i) == *given)
+    }
     pub fn value(&self, var: usize, v: u32) -> Json {
         match &self.names.targets[var] {
             Target::Bool => Json::Bool(v == 1),
@@ -479,17 +523,7 @@ impl Model {
                 }
             }
         }
-        let every: Vec<usize> = (0..self.names.vars.len()).collect();
-        let total = every.iter().fold(1usize, |n, &v| n.saturating_mul(self.names.targets[v].size()));
-        if total <= MAX_PAIR_STATES {
-            let mut states = vec![];
-            let all = self.assignments(&every, &vec![0; every.len()], |c| {
-                if self.rules_hold(c) {
-                    states.push(c.clone());
-                }
-                Ok(true)
-            });
-            debug_assert!(all.is_ok());
+        if let Some(states) = self.all_states(MAX_PAIR_STATES) {
             let saved = (self.budget, self.limit);
             (self.budget, self.limit) = (MAX_PAIR_CHECKS, MAX_PAIR_CHECKS);
             // Pairs left unclassified by the separate budget stay INTERFERING.

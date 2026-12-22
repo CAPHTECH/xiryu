@@ -316,6 +316,100 @@ Exit 0 conforms, 1 violated, 2 error (no verdict), 3 incomplete or coverage insu
     ],
 );
 
+pub(crate) const TEST_USAGE: &str = "usage: xiryu test [-h] {plan,triage,source,diagnose,rank,mutate} ...
+
+  plan      Write, compare, extend and shorten serial test plans
+  triage    Collect failures of several property runs
+With Python 3.11+:
+  source    Review an implementation against the model
+  diagnose  Find requirements that miss a broken variant
+  rank      Order candidate observations by the failures they add
+  mutate    Edit an implementation and compare the tests that notice
+`xiryu test TOOL --help` shows the options.";
+
+pub(crate) const TEST_PLAN: Cmd = cmd(
+    r#"usage: xiryu test plan [-h] {generate,compare,guide,reduce,extract,minimize,inspect} ...
+
+Serial test plans (xiryu-test-plan/v1) of a declarative spec. SPEC is a .dsl of DOMAIN, OBS its obs.toml. JSON on stdout.
+  generate --domain DOMAIN --req FILE [--boundaries ACTION] SPEC OBS
+      Write a case for each requirement the model meets, and with --boundaries one request of ACTION in each reachable state
+  generate --compose MODEL --out DIR [--depth N] [--max-tuples N]
+      Write a protocol spec and a plan for a SAFE product (see xiryu compose)
+  compare --domain DOMAIN [--retain FILE] ORIGINAL CANDIDATE SPEC OBS
+      Name cases and property checks CANDIDATE drops; --retain writes CANDIDATE with them
+  guide --domain DOMAIN --max-steps N [--report FILE] [--analysis-out DIR [--bindings FILE]] [--probes FILE --out FILE]
+        [--strategy actions|adequacy] [--require-case ID]... [--cmd CMD --variant NAME CMD...] [--timeout SECONDS] ORIGINAL SPEC OBS
+      Name inputs never applied, and fit whole extra probes into a total step budget. --report: a passing conformance --json
+      of ORIGINAL. --analysis-out: coverage of the reachable states and driver aliases
+  reduce --domain DOMAIN --exploratory ID... --cmd CMD --variant NAME CMD... --out FILE [--budget N] [--timeout SECONDS] ORIGINAL SPEC OBS
+      Drop named strict probes that no variant's detection needs
+  extract REPORT
+      The failing case of a conformance --json report as a plan
+  minimize --cmd CMD [--budget N] REPORT SPEC OBS
+      Shorten that case while the same failure reproduces twice
+  inspect --domain DOMAIN [--plan FILE] [--graph] SPEC OBS
+      The input digests, actions, roles and written variables (xiryu-model/v1); --graph adds the transitions of at most
+      1024 states, --plan a checked plan
+Exit 0 done, 2 error, 3 hold for review; generate passes on the exit code of an unmet requirement."#,
+    &[
+        val(&["--domain"]),
+        val(&["--req"]),
+        val(&["--boundaries"]),
+        val(&["--compose"]),
+        val(&["--out"]),
+        val(&["--depth"]),
+        val(&["--max-tuples"]),
+        val(&["--retain"]),
+        val(&["--max-steps"]),
+        val(&["--report"]),
+        val(&["--analysis-out"]),
+        val(&["--bindings"]),
+        val(&["--probes"]),
+        val(&["--strategy"]),
+        val(&["--require-case"]),
+        val(&["--cmd"]),
+        opt(&["--variant"], Nargs::Two, Ty::Str),
+        val(&["--timeout"]),
+        val(&["--exploratory"]),
+        val(&["--budget"]),
+        val(&["--plan"]),
+        flag(&["--graph"]),
+    ],
+);
+pub(crate) const TEST_TRIAGE: Cmd = cmd(
+    r#"usage: xiryu test triage [-h] --domain DOMAIN --cmd CMD --out DIR --runs N [options] SPEC OBS
+
+Collect failures of N property runs with consecutive seeds, each on a fresh process of CMD (xiryu-stdio/v1), and write
+DIR/findings.json with one entry per reproduced signature. The verdicts are those of conformance --pbt.
+  --domain DOMAIN          SPEC is a declarative .dsl of this domain
+  --cmd CMD                The implementation, split into arguments and run without a shell
+  --out DIR                New directory; each run is kept in DIR/seed-N
+  --runs N                 Number of seeds
+  --seed N                 First seed (default 0)
+  --episodes N             Cases per run (default 1)
+  --depth N                Requests per case (default 8)
+  --timeout SECONDS        Limit for each answer and for the exit (default 10)
+  --pbt-strategy S         random or coverage (default)
+  --unit-review DIR        Prefer the action gaps of a test source --unit-gaps review
+  --arm ARM                Its arm: baseline (default) or alternative
+  --shrink-budget N        Most replays to shorten a failure per run (default 30, 0 = off)
+  -h, --help               Show this help
+Exit 0 every run conforms, 1 a violation, 2 error, 3 incomplete, 5 invalid trace."#,
+    &[
+        val(&["--domain"]),
+        val(&["--cmd"]),
+        val(&["--out"]),
+        int(&["--runs"]),
+        int(&["--seed"]),
+        int(&["--episodes"]),
+        int(&["--depth"]),
+        val(&["--timeout"]),
+        val(&["--pbt-strategy"]),
+        val(&["--unit-review"]),
+        val(&["--arm"]),
+        int(&["--shrink-budget"]),
+    ],
+);
 pub(crate) const DISTINGUISH: Cmd = cmd(
     r#"usage: xiryu distinguish [-h] [--domain DOMAIN_OR_TOML] (--compare OTHER | --mutant ID | --list-mutants) [options] SPEC [OBS]
 

@@ -409,7 +409,7 @@ fn one_line(m: &str) -> String {
 
 /// A diagnostic on stderr, best effort: a failed write is ignored, never a panic (`eprintln!` panics), and
 /// the caller still exits 2 (Codex review of #148: stderr on `/dev/full` exited 101).
-fn diag(text: &str) {
+pub(super) fn diag(text: &str) {
     let mut err = std::io::stderr().lock();
     let _ = err.write_all(text.as_bytes()).and_then(|()| err.flush());
 }

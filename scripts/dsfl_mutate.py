@@ -10,8 +10,8 @@ import time
 import tomllib
 
 import dsfl_diagnose as diagnosis
-import dsfl_plan as plans
 import implementation_mutations as mutations
+import native
 from observation_priority import history
 
 
@@ -64,7 +64,7 @@ def probe_result(args, cmd, path):
     if (doc["status"] != "CONFORMANCE_VIOLATED" or violation.get("episode") is None
             or violation["reason_code"] == "IMPLEMENTATION_ERROR"):
         return dict(outcome="unresolved", **diagnosis.evidence(doc))
-    key = json.dumps(plans.failure(doc), sort_keys=True).encode()
+    key = json.dumps(native.failure(doc), sort_keys=True).encode()
     return dict(outcome="killed", history=history(doc), failure=mutations.sha(key),
                 **diagnosis.evidence(doc))
 
@@ -78,7 +78,7 @@ def measure(call):
             row = dict(outcome="unconfirmed")
     except subprocess.TimeoutExpired:
         row = dict(outcome="timeout")
-    except (ValueError, OSError, plans.runner.XiryuError) as exc:
+    except (ValueError, OSError) as exc:
         row = dict(outcome="error", detail=str(exc))
     return dict(row, elapsed_ms=elapsed(start))
 
@@ -105,7 +105,7 @@ def score(rows, methods):
 
 def generate_sample(args):
     dest = args.out/"sample"
-    proc = subprocess.run([plans.CLI, "conformance", "--domain", args.domain, args.spec, args.obs,
+    proc = subprocess.run([native.CLI, "conformance", "--domain", args.domain, args.spec, args.obs,
                            "--cmd", args.cmd, "--pbt", dest, "--pbt-strategy", "coverage",
                            "--episodes", str(args.episodes), "--depth", str(args.depth),
                            "--seed", str(args.seed), "--timeout", str(args.timeout), "--json"],
@@ -116,7 +116,7 @@ def generate_sample(args):
 
 
 def checked_plan(args):
-    plan = plans.generate(args)
+    plan = native.generate(args)
     plan["check_properties"] = True
     path = diagnosis.write(args.out/"plan.json", plan)
     if diagnosis.drive(args, args.cmd, path, args.obs)["status"] != "CONFORMS":
@@ -159,7 +159,7 @@ def reevaluate(args, commands, sample, scores):
         folder = args.out/f"round-{i}"
         folder.mkdir()
         context = options(current, variant=survivors, out=folder/"diagnosis", extend=[], audit_obs=None)
-        plan = plans.generate(context)
+        plan = native.generate(context)
         # Replay identical actions with the current trial projection.
         rebound = dict(sample, inputs=dict(sample["inputs"], obs=plan["inputs"]["obs"]))
         context.pbt_plan = diagnosis.write(folder/"probes.json", rebound)
@@ -189,7 +189,7 @@ def reevaluate(args, commands, sample, scores):
                 row["candidates"].append(entry)
                 try:
                     path = checked_plan(candidate)
-                except (SystemExit, ValueError, plans.runner.XiryuError):
+                except (SystemExit, ValueError):
                     entry["status"] = "invalid"
                     continue
                 results = {n: measure(lambda: probe(candidate, commands[n], path)) for n in valid}
@@ -198,7 +198,7 @@ def reevaluate(args, commands, sample, scores):
                     after = known.union(entry["added"])
                     known, current = after, candidate
                     break
-        except (ValueError, plans.runner.XiryuError) as exc:
+        except ValueError as exc:
             row["error"] = str(exc)
         row.update(after=sorted(known), elapsed_ms=elapsed(start))
         if row["after"] == row["before"]:
@@ -375,8 +375,8 @@ def main():
         p.error("a separate unit adapter cannot establish the identity of a Cargo binary")
     if args.bin and (Path(args.bin).name != args.bin or args.bin in (".", "..")):
         p.error("--bin must be a Cargo binary name")
-    if not (1 <= args.limit <= 100 and 0 <= args.rounds <= 10 and 1 <= args.episodes <= plans.cf.MAX_EPISODES
-            and 1 <= args.depth <= plans.cf.MAX_DEPTH and 1 <= args.timeout <= 3600
+    if not (1 <= args.limit <= 100 and 0 <= args.rounds <= 10 and 1 <= args.episodes <= native.MAX_CASES
+            and 1 <= args.depth <= native.MAX_DEPTH and 1 <= args.timeout <= 3600
             and 1 <= args.build_timeout <= 3600):
         p.error("invalid mutation, round, generation or time budget")
     try:
@@ -387,7 +387,7 @@ def main():
         diagnosis.write(args.out/"report.json", report)
         print(json.dumps(report, indent=2))
         return report["exit_code"]
-    except (ValueError, OSError, SyntaxError, subprocess.SubprocessError, plans.runner.XiryuError) as e:
+    except (ValueError, OSError, SyntaxError, subprocess.SubprocessError) as e:
         print(f"dsfl_mutate: {e}", file=sys.stderr)
         return 2
 

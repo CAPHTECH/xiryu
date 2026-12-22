@@ -7,8 +7,8 @@ import time
 import tomllib
 
 import dsfl_diagnose as diagnosis
-import dsfl_plan as plans
 import dsfl_source as source
+import native
 from observation_priority import history, prioritize
 
 
@@ -57,7 +57,7 @@ def evaluate(args, obs, inputs, variants, folder):
             v = doc.get("violation") or {}
             if (doc["status"] == "CONFORMANCE_VIOLATED" and v.get("episode") is not None
                     and v["reason_code"] != "IMPLEMENTATION_ERROR"):
-                witness = diagnosis.verified_case(local, index, cmd, obs, plans.extract(doc), doc, history_key=history)
+                witness = diagnosis.verified_case(local, index, cmd, obs, native.extract(doc), doc, history_key=history)
                 if witness:
                     row.update(outcome="detected", stage=stage, witness=witness, history=history(doc))
             break
@@ -87,7 +87,7 @@ def cohort(args, review, sites, deferred, inputs, training=None):
             field, = diagnosis.check_projection(args.obs, obs)
             if field not in sites:
                 continue
-            digest = plans.tp.digest(plans.runner._read_input(obs))
+            digest = native.digest(native.read(obs))
             rebound = {stage: dict(doc, inputs=dict(doc["inputs"], obs=digest))
                        for stage, doc in inputs.items()}
             run, code = evaluate(args, obs, rebound, survivors, args.out/obs.stem)
@@ -119,7 +119,7 @@ def rank(args):
     sites, deferred = select(review, args.obs)
     args.importance = weights(args.importance, sites)
     args.cost = weights(args.cost, sites)
-    plan = plans.generate(args)
+    plan = native.generate(args)
     plan["check_properties"] = True
     inputs = dict(requirements=plan, pbt=diagnosis.load_pbt(args.pbt_plan, plan))
     report, code = cohort(args, review, sites, deferred.copy(), inputs)
@@ -154,16 +154,15 @@ def main():
         p.error("use unique variant names and a timeout in 1..3600 seconds")
     try:
         if args.holdout:
-            used = {tuple(plans.runner.split_llm_cmd(cmd)) for _, cmd in args.variant}
-            if any(tuple(plans.runner.split_llm_cmd(cmd)) in used for _, cmd in args.holdout):
+            used = {tuple(native.words(cmd)) for _, cmd in args.variant}
+            if any(tuple(native.words(cmd)) in used for _, cmd in args.holdout):
                 raise ValueError("holdout commands must differ from development commands")
         report, code = rank(args)
         report["exit_code"] = code
         diagnosis.write(args.out/"report.json", report)
         print(json.dumps(report, indent=2))
         return code
-    except (ValueError, OSError, SyntaxError, KeyError, TypeError, IndexError, AttributeError,
-            plans.runner.XiryuError) as exc:
+    except (ValueError, OSError, SyntaxError, KeyError, TypeError, IndexError, AttributeError) as exc:
         print(f"dsfl_rank: {exc}", file=sys.stderr)
         return 2
 

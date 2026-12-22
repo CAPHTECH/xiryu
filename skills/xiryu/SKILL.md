@@ -60,7 +60,7 @@ command -v xiryu && xiryu --version
 test -x "$HOME/.local/bin/xiryu" && "$HOME/.local/bin/xiryu" --version
 ```
 
-When `xiryu` is found, invoke `xiryu ...` directly — no `git clone`, no `cargo build`, and no separate CaDiCaL installation are needed. Since the release after v0.8.1, every install (`install.sh`, `mise`, `install.ps1`) also carries the Python sources of the delegated commands (`sql_migration`, SQL `guard` packs, `trace refine`, `trace attest`, `test`): they need Python 3.11+ but no checkout, and exit `2` naming Python when it is missing. With v0.8.1 and earlier, only `install.sh` sets them up (it clones the repository); elsewhere they exit `2` reporting that no checkout was found, so set `XIRYU_HOME` or reinstall. An install does not include the repository's `examples/`, `research/` or `selftest/`: the example blocks below that use them need a checkout.
+When `xiryu` is found, invoke `xiryu ...` directly — no `git clone`, no `cargo build`, and no separate CaDiCaL installation are needed. Since the release after v0.8.1, every install (`install.sh`, `mise`, `install.ps1`) also carries the Python sources of the delegated commands (`sql_migration`, SQL `guard` packs, `trace refine`, `trace attest`, `test source` / `diagnose` / `rank` / `mutate`): they need Python 3.11+ but no checkout, and exit `2` naming Python when it is missing. With v0.8.1 and earlier, only `install.sh` sets them up (it clones the repository); elsewhere they exit `2` reporting that no checkout was found, so set `XIRYU_HOME` or reinstall. An install does not include the repository's `examples/`, `research/` or `selftest/`: the example blocks below that use them need a checkout.
 
 ### One-line bootstrap (if `xiryu` is not installed yet)
 
@@ -113,7 +113,7 @@ Use [candidate evaluation](references/test-plans.md#reviewing-adequacy) for a ca
 For [unit call gaps](references/test-plans.md#unit-call-gaps), add `--unit-gaps` with a trusted Python reporter to `test source`. Read `--focus unit-gaps` and `driver_check`. Ask the user's AI to propose legal inputs and independent observations. Unseen calls are hints. Confirm exception and side effect contracts before adoption.
 For past OSS fixes, use the [historical replay guide](references/test-plans.md#historical-oss-comparisons). Separate reproduced defects from change candidates and report empty denominators as unavailable.
 
-Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs, `conformance` and `distinguish` run natively too. Python DSFLs, `test`, other `trace` subcommands and SQL `guard` packs use `xiryu-forge/delegate.py` and require Python 3.11+ (v0.8.1 and earlier: also a checkout in `XIRYU_HOME`). Without it they exit 2 and print no JSON.
+Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs, `conformance`, `distinguish`, `test plan` and `test triage` run natively too. Python DSFLs, the other `test` tools, other `trace` subcommands and SQL `guard` packs use `xiryu-forge/delegate.py` and require Python 3.11+ (v0.8.1 and earlier: also a checkout in `XIRYU_HOME`). Without it they exit 2 and print no JSON.
 
 | Input | Command |
 | :--- | :--- |

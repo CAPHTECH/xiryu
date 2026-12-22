@@ -388,8 +388,8 @@ def _main() -> None:
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_test = sub.add_parser("test", help="Generate or reduce plans, triage PBT failures, inspect source, diagnose gaps, rank observations or mutate an implementation")
-    p_test.add_argument("tool", choices=("plan", "source", "diagnose", "rank", "mutate", "triage"))
+    p_test = sub.add_parser("test", help="Inspect source, diagnose gaps, rank observations or mutate an implementation")
+    p_test.add_argument("tool", choices=("source", "diagnose", "rank", "mutate"))
     p_test.add_argument("tool_args", nargs=argparse.REMAINDER)
 
     p_check = sub.add_parser("check", help="Verify one or more .xry specs (BMC / k-Induction / LTL)")

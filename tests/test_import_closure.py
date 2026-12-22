@@ -101,14 +101,16 @@ class ImportClosureTest(unittest.TestCase):
             # A deleted module that a reached module (`trace_check`) still imports.
             (forge / "annotation_reader.py").unlink()
             self.assertIn("annotation_reader", unresolved(forge, entry))
-            # A deleted module that only a test tool still imports.
-            (forge / "conformance.py").unlink()
-            self.assertIn("conformance", unresolved(forge, entry))
-            shutil.copy2(FORGE / "conformance.py", forge)
-            # Without the tools of `xiryu test`, nothing imports the modules only they use.
-            empty = Path(td) / "scripts"
-            empty.mkdir()
-            self.assertIn("conformance", set(unreached(forge, entry, empty)))
+            # A module that only a test tool imports, then without that tool.
+            (forge / "only_a_tool.py").write_text("", encoding="utf-8")
+            scripts = Path(td) / "scripts"
+            scripts.mkdir()
+            tool = scripts / "dsfl_tool.py"
+            tool.write_text("import only_a_tool\nimport gone\n", encoding="utf-8")
+            self.assertNotIn("only_a_tool", unreached(forge, entry, scripts))
+            self.assertIn("gone", unresolved(forge, entry, scripts))
+            tool.unlink()
+            self.assertIn("only_a_tool", unreached(forge, entry, scripts))
 
 
 if __name__ == "__main__":

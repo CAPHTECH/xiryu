@@ -114,7 +114,7 @@ fn value_index(m: &Model, var: usize, v: &PyVal) -> Option<u32> {
         PyVal::Int(i) => Json::Int(i.to_i64()?),
         _ => return None,
     };
-    (0..m.names.targets[var].size() as u32).find(|&i| m.value(var, i) == given)
+    m.index_of(var, &given)
 }
 
 impl Plan {
@@ -292,4 +292,42 @@ pub fn reduce_steps(
     }
     let stop = if i + 1 < steps.len() { "budget" } else { "single deletion pass" };
     Ok((Some(steps), stop))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reduced history, the reason to stop and every replay.
+    fn reduce(steps: &[usize], budget: usize, needed: impl Fn(&[usize]) -> bool) -> (Option<Vec<usize>>, &'static str, Vec<Vec<usize>>) {
+        let mut calls = vec![];
+        let (found, stop) = reduce_steps(steps, budget, |s| {
+            calls.push(s.to_vec());
+            Ok(needed(s))
+        }).unwrap_or((None, "error"));
+        (found, stop, calls)
+    }
+
+    #[test]
+    fn reduction_is_bounded_and_keeps_the_trigger() {
+        // 0 starts, 1 is noise, 2 prepares and 3 triggers.
+        let history = [&[0][..], &[1; 32], &[2, 3]].concat();
+        let (found, _, calls) = reduce(&history, 30, |s| s[0] == 0 && s.ends_with(&[2, 3]));
+        assert_eq!(found, Some(vec![0, 2, 3]));
+        assert!(calls.len() <= 30 && calls.iter().all(|c| c.last() == Some(&3)));
+        // Every accepted deletion is confirmed.
+        assert!(calls.iter().filter(|c| c[..] == [0, 2, 3]).count() >= 2);
+    }
+
+    #[test]
+    fn a_failure_must_reproduce_twice_within_the_budget() {
+        for budget in [0, 1] {
+            let (found, stop, calls) = reduce(&[3], budget, |_| true);
+            assert_eq!((found, stop, calls.len()), (None, "unconfirmed", 0));
+        }
+        assert_eq!(reduce(&[3], 2, |_| true).2.len(), 2);
+        assert_eq!(reduce(&[1, 3], 2, |_| true).1, "budget");
+        assert_eq!(reduce(&[1, 3], 4, |_| true).0, Some(vec![3]));
+        assert_eq!(reduce(&[1, 3], 9, |_| false).2.len(), 1);
+    }
 }

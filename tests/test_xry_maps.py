@@ -430,12 +430,12 @@ class AnnotationInheritanceTest(unittest.TestCase):
 
     def test_conformance_role_is_inherited_not_defaulted(self):
         """Without inheritance every instance would silently get the default role `input`."""
-        import conformance
-
-        spec = parse(self.SPEC)
-        roles = conformance._read_roles(spec, self.SPEC, None, None)
-        shown = {spec.public_names.get(a, a): r for a, r in roles.items()}
-        self.assertEqual(shown, {
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "spec.xry"
+            path.write_text(self.SPEC)
+            proc = run_xiryu("conformance", str(path), "--export-contracts", "-")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual({a["name"]: a["role"] for a in json.loads(proc.stdout)["actions"]}, {
             "lock(alice)": "env", "lock(bob)": "env", "lock(carol)": "env",
             "unlock(alice)": "input", "unlock(bob)": "input", "unlock(carol)": "input",
             "mark(1)": "input", "mark(2)": "input", "tick": "input",

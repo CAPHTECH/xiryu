@@ -12,7 +12,7 @@
 
 [状態を持つプロパティベーステスト（PBT）](docs/stateful-pbt.ja.md)では、DSFLから操作列を生成し、実装の応答と禁止条件を検査します。再現できた反例はSDKで回帰テストに使えます。
 
-ビルド済みのチェックアウトで、固定ケースは `xiryu test plan generate`、要求の見直しは `xiryu test source`、`xiryu test diagnose`、`xiryu test rank` を使います。オプションは `xiryu test diagnose --help` で確認できます。 [`test source --structure`](docs/structure-source.ja.md) ではモデルの構造と、明示指定時に Python の実際の呼び出しを照合できます。[`--propose DIR`](docs/structure-source.ja.md#改善案の再検証) で短い診断を表示し、`--candidate DIR` で別の抽象化を再検証できます。[反復評価](docs/structure-source.ja.md#反復評価)では `--previous DIR` で退行を確認し、`--read-review DIR` で根拠を絞り込めます。[`--candidate-driver FILE`](docs/structure-source.ja.md#ドライバーの変更を検査する) で変更前後を照合し、`--unit FILE` で通常テストへの追加検出を測れます。[`--explain-survivors`](docs/structure-source.ja.md#生存変異の調査) で採点後に Python の変異箇所と観測の差を調べられます。
+固定ケースは `xiryu test plan generate`、要求の見直しは（ビルド済みのチェックアウトと Python 3.11 以上で）`xiryu test source`、`xiryu test diagnose`、`xiryu test rank` を使います。オプションは `xiryu test diagnose --help` で確認できます。 [`test source --structure`](docs/structure-source.ja.md) ではモデルの構造と、明示指定時に Python の実際の呼び出しを照合できます。[`--propose DIR`](docs/structure-source.ja.md#改善案の再検証) で短い診断を表示し、`--candidate DIR` で別の抽象化を再検証できます。[反復評価](docs/structure-source.ja.md#反復評価)では `--previous DIR` で退行を確認し、`--read-review DIR` で根拠を絞り込めます。[`--candidate-driver FILE`](docs/structure-source.ja.md#ドライバーの変更を検査する) で変更前後を照合し、`--unit FILE` で通常テストへの追加検出を測れます。[`--explain-survivors`](docs/structure-source.ja.md#生存変異の調査) で採点後に Python の変異箇所と観測の差を調べられます。
 
 Plan の差し替え前に [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-test-cases) で消えたケースとプロパティ検査を確認します。保留は終了3です。`--retain FILE` で保存した新しい Plan を再実行します。要求の反復評価では `test source --read-review DIR --focus retention` で退行を確認できます。
 
@@ -246,10 +246,11 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `domain init` | ネイティブ | |
 | `domain extract` | ネイティブ | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | ネイティブ | `.sqlm` を出力。その検査（`check --domain sql_migration`）は委譲 |
-| `test` | 委譲 | 計画の生成と縮小、PBT の反例収集、実装解析、要求診断、観測の順位付け、実装の変異テスト（Python 3.11 以上が必要） |
+| `test <plan, triage>` | ネイティブ | 計画の生成・比較・補充・縮小と、PBT の反例収集。`--cmd` と `--variant` の比較も Python なしで動く |
+| `test` | 委譲 | `source`・`diagnose`・`rank`・`mutate`（実装解析、要求診断、観測の順位付け、実装の変異テスト。Python 3.11 以上が必要）。モデル・計画・再生はネイティブのバイナリを呼ぶ |
 <!-- cli-coverage:end -->
 
-ネイティブ CLI は `trace refine`（`--concurrent` を含む）、`trace attest`、`test`、SQL 用の `guard` を `xiryu-forge/delegate.py` に委譲します。`trace check` と設定ファイル用の `guard` はネイティブで動きます（#137）。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。
+ネイティブ CLI は `trace refine`（`--concurrent` を含む）、`trace attest`、`test source`・`diagnose`・`rank`・`mutate`、SQL 用の `guard` を `xiryu-forge/delegate.py` に委譲します。`trace check` と設定ファイル用の `guard` はネイティブで動きます（#137）。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。
 
 `sql_migration` Python DSFL（`.sqlm`）は Python DSFL（`domains/sql_migration/`: `translator.py`・`reference.py`・1-step DRAT 翻訳検証）のまま維持し、宣言的 `.toml` へは落としません。Python なしで動かすには、別途の完全なコンパイラ移植が必要です。`tests/test_cli_coverage.py` がこの表を両 CLI と照合します: ネイティブ `--help`（と `xiryu-forge/delegate.py trace --help`）のサブコマンド、各行についてネイティブバイナリが本当に自分で実行するか `xiryu-forge/delegate.py` に渡すか（引数と終了コードを記録するスタブ `xiryu-forge/delegate.py` を使用）、`xiryu-forge/delegate.py --help` のサブコマンドが委譲の行から渡されるものとちょうど一致すること、チェックアウトがないときの終了コード 2 のメッセージ。
 

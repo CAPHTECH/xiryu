@@ -1,13 +1,16 @@
 # Serial implementation test plans
 
 Use a fixed plan to reach a specific boundary repeatedly across languages. Use random
-`conformance` separately to explore other sequences. Run from a built checkout with
-Python 3.11+, CaDiCaL, kernel and Forge. The plan tools need this checkout and Python; `conformance` does not.
+`conformance` separately to explore other sequences. `conformance`, `test plan` and `test triage`
+need CaDiCaL, the kernels and Forge, but no Python and no checkout. `test source`, `diagnose`, `rank` and
+`mutate` also need Python 3.11+. The examples below use fixtures and Python drivers of a checkout.
 Use an isolated disposable target. Each case resets the fixture and can perform writes.
 
-From the checkout, replace `python3 -B scripts/dsfl_plan.py` with `xiryu test plan` for
-`generate`, `extract` or `minimize`. The same arguments work with `xiryu test source`,
-`xiryu test diagnose` and `xiryu test rank` in place of the corresponding scripts.
+`xiryu test source`, `test diagnose` and `test rank` take the arguments of `scripts/dsfl_source.py`,
+`dsfl_diagnose.py` and `dsfl_rank.py`. Spell options of `test plan` and `test triage` out in full.
+For your own tooling, `xiryu test plan inspect --domain DOMAIN [--graph] SPEC OBS` prints the input digests, actions, roles
+and written variables as JSON. `--graph` adds the reachable transitions of a model with at most 1024 states.
+Exit 0 describes the model and says nothing about its requirements or an implementation.
 When replaying from another directory, pass an absolute custom domain TOML path.
 A violation before the target action was attempted still fails conformance (exit 1)
 but earns no mutation credit (`not_attempted`).
@@ -51,15 +54,15 @@ Continue with the variables above.
 
 ```sh
 work=$(mktemp -d)
-python3 -B scripts/dsfl_plan.py generate --domain workflow \
+"$x" test plan generate --domain workflow \
   --req examples/api/payment_v2_capabilities.txt --boundaries retry_gateway_timeout \
   "$s" "$o" > "$work/plan.json" || exit $?
 "$x" conformance --domain workflow "$s" "$o" --plan "$work/plan.json" \
   --cmd "python3 -B $p/payment.py" --check-properties
 "$x" conformance --domain workflow "$s" "$o" --plan "$work/plan.json" \
   --cmd "python3 -B $p/payment.py 1" --check-properties --json-out "$work/failure.json" || test "$?" = 1
-python3 -B scripts/dsfl_plan.py extract "$work/failure.json" > "$work/replay.json"
-python3 -B scripts/dsfl_plan.py minimize "$work/failure.json" "$s" "$o" \
+"$x" test plan extract "$work/failure.json" > "$work/replay.json"
+"$x" test plan minimize "$work/failure.json" "$s" "$o" \
   --cmd "python3 -B $p/payment.py 1" --budget 30 > "$work/short.json"
 "$x" conformance --domain workflow "$s" "$o" --plan "$work/short.json" --cmd "python3 -B $p/payment.py"
 ```
@@ -729,7 +732,7 @@ equivalence nor generalization to new defects.
 ### Serial plan adequacy
 
 When the question is which reachable states and operation orders a successful run
-actually checked, use the checkout's `test plan guide --analysis-out DIR`.
+actually checked, use `test plan guide --analysis-out DIR`.
 Run on a trusted fixed-plan report with initial checking enabled. Use a separate
 call for selecting probes. No driver runs during analysis or reading.
 
@@ -1064,7 +1067,7 @@ Expect exit 3 for the review and 0 for each lookup. The reporter exercises posit
 
 ### Triage independent PBT runs
 
-Use this checkout command when a single early failure may hide other violations.
+Use this native command when a single early failure may hide other violations.
 Run trusted drivers in a disposable environment. Each seed starts a new process.
 External state still needs explicit cleanup by the driver.
 

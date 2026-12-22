@@ -109,7 +109,7 @@ SOURCE_ATTEST_EXAMPLE = {
     "source_attest/harness_mock.py",
     "source_attest/app/orders.py",
 }
-# Stdio conformance driver example exercised by tests/test_conformance.py (`xiryu-forge/delegate.py conformance`).
+# Stdio conformance driver example exercised by tests/test_conformance.py (`xiryu conformance`).
 CONFORMANCE_EXAMPLE = {
     "conformance/booking.xry",
     "conformance/obs.toml",

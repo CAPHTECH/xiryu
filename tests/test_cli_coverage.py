@@ -299,6 +299,8 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`trace attest`": Probe(
             ["trace", "attest", spec, str(work / "obs.toml"), str(work / "t.json"), "--lcov", str(work / "c.lcov")]
         ),
+        "`test <plan, triage>`": Probe(["test", "plan", "inspect", "--domain", "workflow",
+                                          str(EXAMPLES / "api/payment_v2_design.dsl"), str(EXAMPLES / "api/payment_diff_obs.toml")]),
         "`test`": Probe(["test", "source", "--source", spec, dsl, "obs.toml"]),
         "`conformance`": Probe(
             ["conformance", str(CONFORMANCE / "booking.xry"), str(CONFORMANCE / "obs.toml"),
@@ -450,6 +452,17 @@ class CliCoverageContractTest(unittest.TestCase):
                 "out.xry SPEC`, then `xiryu structure out.xry`\n",
             )
 
+    def test_help_of_the_test_group_names_every_tool(self):
+        tools = coverage(self.en)
+        self.assertEqual((tools["`test <plan, triage>`"], tools["`test`"]), ("native", "delegated"))
+        delegated = _choices(run_cli("test", "--help").stdout)
+        for argv, code in ((["test", "--help"], 0), (["test"], 2), (["test", "bogus"], 2)):
+            p = subprocess.run([str(self.native), *argv], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            shown = p.stderr if code else p.stdout
+            self.assertEqual((p.returncode, p.stdout if code else p.stderr), (code, ""))
+            self.assertEqual(_choices(shown), ["plan", "triage", *delegated])
+            self.assertEqual("invalid choice 'bogus'" in shown, argv[-1] == "bogus")
+
     def test_delegated_commands_fail_closed_without_checkout_or_python(self):
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
@@ -462,7 +475,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "--help"], "`xiryu trace`"),
                 (["trace", "--jsonl", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
-                (["test", "triage", "--help"], "`xiryu test`"),
+                (["test", "source", "--help"], "`xiryu test`"),
                 (["test", "rank", "--help"], "`xiryu test`"),
                 (["guard", "postgres", "."], "`xiryu guard` with a SQL pack"),
             ):

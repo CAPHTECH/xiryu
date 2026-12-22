@@ -9,9 +9,9 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-import dsfl_plan as plans
+import native
 
-sys.path.insert(0, str(plans.ROOT / "sdk"))
+sys.path.insert(0, str(native.ROOT / "sdk"))
 import bridge
 
 
@@ -82,7 +82,7 @@ def extensions(plan, actions, depth, budget):
                 path = prefix + suffix
                 if path in seen:
                     continue
-                if len(cases) == budget or len(path) > plans.cf.MAX_DEPTH:
+                if len(cases) == budget or len(path) > native.MAX_DEPTH:
                     return cases, True
                 seen.add(path)
                 case = dict(id=f"explore/{len(cases)}", purpose="probe",
@@ -94,7 +94,7 @@ def extensions(plan, actions, depth, budget):
 
 
 def drive(args, cmd, path, obs):
-    proc = subprocess.run([plans.CLI, "conformance", "--domain", args.domain, args.spec,
+    proc = subprocess.run([native.CLI, "conformance", "--domain", args.domain, args.spec,
                            obs, "--plan", path, "--cmd", cmd, "--check-properties",
                            "--timeout", str(args.timeout), "--json"],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -150,9 +150,9 @@ def verified_case(args, idx, cmd, obs, case_plan, expected, *, history_key=None)
     if expected is None:
         if v["reason_code"] != "ENABLED_REJECTED" or v["step"] != len(case_plan["cases"][0]["steps"]):
             return None
-    elif v["step"] != expected["violation"]["step"] or plans.failure(first) != plans.failure(expected):
+    elif v["step"] != expected["violation"]["step"] or native.failure(first) != native.failure(expected):
         return None
-    if evidence(first) != evidence(again) or plans.failure(first) != plans.failure(again):
+    if evidence(first) != evidence(again) or native.failure(first) != native.failure(again):
         return None
     if history_key is not None and not (history_key(expected) == history_key(first) == history_key(again)):
         return None
@@ -186,14 +186,11 @@ def propose_enable(args, idx, cmd, obs, ref, diff):
     with tempfile.TemporaryDirectory() as tmp:
         req = Path(tmp) / f"review-{idx}.txt"
         req.write_text(content, encoding="utf-8")
-        command = [sys.executable, "-B", plans.__file__, "generate", "--domain", args.domain,
-                   "--req", req, args.spec, obs]
-        if args.boundaries:
-            command.extend(["--boundaries", args.boundaries])
-        result = subprocess.run(command, capture_output=True)
-        if result.returncode:
+        more = ["--boundaries", args.boundaries] if args.boundaries else []
+        try:
+            plan = native.plan_tool("generate", "--domain", args.domain, "--req", req, *more, args.spec, obs)
+        except ValueError:
             return None
-        plan = json.loads(result.stdout)
         plan["check_properties"] = True
         path = write(req.with_suffix(".json"), plan)
         if drive(args, args.cmd, path, obs)["status"] != "CONFORMS":
@@ -204,7 +201,7 @@ def propose_enable(args, idx, cmd, obs, ref, diff):
                 or outcome["status"] != "CONFORMANCE_VIOLATED"):
             return None
         again = drive(args, cmd, path, obs)
-        if evidence(again) != outcome or plans.failure(again) != plans.failure(first):
+        if evidence(again) != outcome or native.failure(again) != native.failure(first):
             return None
         (args.out / req.name).write_text(content, encoding="utf-8")
         write(args.out / path.name, plan)
@@ -217,7 +214,7 @@ def review(args, idx, cmd, ref, variant, obs, stage, stage_path):
     if variant["status"] == "CONFORMANCE_VIOLATED":
         if v.get("episode") is None or v["reason_code"] == "IMPLEMENTATION_ERROR":
             return dict(item, finding="UNRESOLVED")
-        candidate = plans.extract(variant)
+        candidate = native.extract(variant)
         finding = {"requirements": "DETECTED", "explore": "MISSING_PATH", "pbt": "MISSING_PATH",
                    "observation": "OBSERVATION_GAP", "pbt_observation": "OBSERVATION_GAP"}[stage]
         if stage == "pbt" and v["reason_code"] == "ENABLED_REJECTED":
@@ -255,7 +252,7 @@ def review(args, idx, cmd, ref, variant, obs, stage, stage_path):
             # sampled plan and avoid inferring a rule from an isolated reset.
             path = stage_path
             again = drive(args, cmd, path, obs)
-            if evidence(again) == evidence(variant) and plans.failure(again) == plans.failure(variant):
+            if evidence(again) == evidence(variant) and native.failure(again) == native.failure(variant):
                 return dict(item, finding="FULL_PLAN_ONLY", replay=path.name)
         return dict(item, finding="UNCONFIRMED")
     if finding == "ACCEPTANCE_GAP":
@@ -270,9 +267,9 @@ def review(args, idx, cmd, ref, variant, obs, stage, stage_path):
 
 def load_pbt(path, plan):
     """Only import requests. Never trust a prior verdict or carry over its command."""
-    text = plans.runner._read_input(path)
-    doc = plans.cf.tr._loads_raw(text, str(path))
-    if (not isinstance(doc, dict) or doc.get("schema") != plans.tp.SCHEMA
+    text = native.read(path)
+    doc = native.loads(text, str(path))
+    if (not isinstance(doc, dict) or doc.get("schema") != native.SCHEMA
             or doc.get("domain") != plan["domain"] or doc.get("inputs") != plan["inputs"]
             or doc.get("check_properties") is not True or not isinstance(doc.get("cases"), list)
             or not doc["cases"] or any(not isinstance(c, dict) or c.get("purpose") != "strict_probe"
@@ -326,7 +323,7 @@ def diagnose(args, plan):
                 suffix = f"-{index}"
                 report.setdefault("observation_candidates", {})[obs.name] = fields
             # Replay exactly the same requests. Only the projection digest changes.
-            digest = plans.tp.digest(plans.runner._read_input(obs))
+            digest = native.digest(native.read(obs))
             for stage, source in (("observation", plan), ("pbt_observation", sampled)):
                 if source:
                     audit = dict(source, inputs=dict(source["inputs"], obs=digest))
@@ -375,7 +372,7 @@ def main():
     p.add_argument("spec", type=Path)
     p.add_argument("obs", type=Path)
     args = p.parse_args()
-    if not 1 <= args.depth <= plans.cf.MAX_DEPTH or not 1 <= args.budget <= plans.cf.MAX_EPISODES:
+    if not 1 <= args.depth <= native.MAX_DEPTH or not 1 <= args.budget <= native.MAX_CASES:
         p.error("depth or budget outside plan limits")
     if not 1 <= args.timeout <= 3600:
         p.error("timeout outside 1..3600 seconds")
@@ -383,7 +380,7 @@ def main():
         p.error("duplicate extension action")
     if len({n for n, _ in args.variant}) != len(args.variant):
         p.error("duplicate variant name")
-    report, code = diagnose(args, plans.generate(args))
+    report, code = diagnose(args, native.generate(args))
     report["exit_code"] = code
     write(args.out/"report.json", report)
     print(json.dumps(report, indent=2))
@@ -393,6 +390,6 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, OSError, KeyError, TypeError, IndexError, AttributeError, plans.runner.XiryuError) as e:
+    except (ValueError, OSError, KeyError, TypeError, IndexError, AttributeError) as e:
         print(f"dsfl_diagnose: {e}", file=sys.stderr)
         sys.exit(2)

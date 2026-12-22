@@ -9,7 +9,7 @@ only through a deliberate, reviewed `--update` (see tests/golden/README.md).
 Files (all under tests/golden/):
 - `<corpus>.cases.json`: the inputs. Each case is an argv for the native binary, the files it
   reads (written to a fresh temporary directory), its stdin and its working directory. Paths in an
-  argv are written `{TMP}` (that directory) or `{REPO}` (the checkout).
+  argv are written `{TMP}` (that directory) or `{REPO}` (the checkout), and `{PYTHON}` is the interpreter in a `--cmd`.
 - `<corpus>.golden.json`: what the native binary printed, per case.
 
 What a golden holds depends on how stable the output is. At `--update` each case is run natively
@@ -64,6 +64,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -89,10 +90,15 @@ CORPORA = {
     "declarative": False,
     "trace": True,
     "distinguish": True,
+    "conformance": True,
+    "test_plan": True,
 }
 LEVELS = ("exact", "tagged", "rc")
 TIMEOUT = 300
 _TIMING = re.compile(r"\b\d+\.\d+s\b")
+_ELAPSED = re.compile(r'("elapsed_ms": ?)\d+')
+# The release in the plan section of a conformance report. Other reports keep theirs in the golden.
+_PLAN_RELEASE = re.compile(r'("version": ?)"\d+\.\d+\.\d+"')
 _INPUT_MTIME = 1_000_000_000  # inputs are dated 2001; any file with another mtime was written by the command
 
 
@@ -197,7 +203,7 @@ def normalize(text: str, tmp: Path | str | None, nt: bool | None = None, paths: 
     nt = os.name == "nt" if nt is None else nt
     if nt:
         text = text.replace("\r\n", "\n")
-    for root, token in ((tmp, "<TMP>"), (REPO, "<REPO>")):
+    for root, token in ((tmp, "<TMP>"), (REPO, "<REPO>"), (sys.executable, "<PYTHON>")):
         if root is None:
             continue
         for s in _spellings(root, nt):
@@ -212,6 +218,9 @@ def normalize(text: str, tmp: Path | str | None, nt: bool | None = None, paths: 
                 text = _nt_path_pattern(rel).sub(rel.replace("\\", "\\\\"), text)
     text = _OS_ERROR.sub(lambda m: _os_error_class(m, nt), text)
     text = _OS_ERROR_CODE.sub(lambda m: _os_error_class(m, nt), text)
+    text = _ELAPSED.sub(r"\g<1>0", text)
+    if '"xiryu-conformance/v1"' in text:
+        text = _PLAN_RELEASE.sub(r'\g<1>"<RELEASE>"', text)
     return _TIMING.sub("<T>s", text)
 
 
@@ -322,7 +331,8 @@ def sha256(text: str) -> str:
 
 
 def _subst(s: str, tmp: Path) -> str:
-    return s.replace("{TMP}", str(tmp)).replace("{REPO}", str(REPO))
+    quoted = f'"{sys.executable}"' if os.name == "nt" else shlex.quote(sys.executable)
+    return s.replace("{TMP}", str(tmp)).replace("{REPO}", str(REPO)).replace("{PYTHON}", quoted)
 
 
 def encode_file(data: bytes) -> dict:

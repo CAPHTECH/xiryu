@@ -521,7 +521,7 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
     check_exit_code(status)
 }
 
-/// Split `--llm-cmd` matching `runner.split_llm_cmd` across POSIX and Windows.
+/// Split a command line such as `--cmd` or `--llm-cmd` as the platform does.
 pub fn split_llm_cmd(raw: &str) -> Result<Vec<String>, String> {
     if cfg!(not(windows)) {
         split_shlex_posix(raw)

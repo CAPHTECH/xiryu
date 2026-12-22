@@ -3,7 +3,6 @@ import json
 import os
 import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -51,15 +50,8 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(result["exit_code"], code)
         return result
 
-    def test_native_plan_matches_script(self):
-        args = ["generate", "--domain", "workflow", "--req", REQ, SPEC, OBS]
-        proc = run_native(["test", "plan", *args])
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(json.loads(proc.stdout), self.tool(*args))
-
     def tool(self, *args, code=0):
-        p = subprocess.run([*PYTHON, REPO / "scripts/dsfl_plan.py", *args],
-                           cwd=REPO, text=True, capture_output=True, timeout=60)
+        p = run_native(["test", "plan", *args])
         self.assertEqual(p.returncode, code, p.stderr)
         if code:
             self.assertFalse(p.stdout)

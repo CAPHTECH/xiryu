@@ -11,15 +11,15 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-PBT = "xiryu-forge/stateful_pbt.py"
+PBT = "xiryu-forge-rs/src/conformance/pbt.rs"
 SCORE = "scripts/observation_priority.py"
 RUST = "xiryu-forge-rs/src/cli/tools.rs"
 MODULES = ("test_stateful_pbt", "test_dsfl_diagnose", "test_dsfl_rank", "test_selftest_feedback")
 EDITS = {
-    "once": ("xiryu-forge/test_plan.py", "for _ in range(2):", "for _ in range(1):"),
-    "wrong_plan": (PBT, 'if reference(path)["status"]', 'if reference(directory / "plan.json")["status"]'),
-    "skip_recheck": (PBT, "if reference is not None:\n                    _write(path, regression)",
-                     "if False:\n                    _write(path, regression)"),
+    "once": ("xiryu-forge-rs/src/conformance/plan.rs", "for _ in 0..2 {", "for _ in 0..1 {"),
+    "wrong_plan": (PBT, "self.replay(&regression, report, true)?", "self.replay(plan, report, true)?"),
+    "skip_recheck": (PBT, "if self.reference.is_some() && self.replay(&regression",
+                     "if false && self.replay(&regression"),
     "early_credit": ("scripts/dsfl_diagnose.py", 'sum(v["finding"] == "DETECTED"',
                      'sum(v["finding"] in ("DETECTED", "OBSERVATION_GAP")'),
     "overlap": (SCORE, "additional_rate=len(additional)/n", "additional_rate=len(by_name)/n"),
@@ -117,15 +117,16 @@ def main():
             if before.count(old.encode()) != 1:
                 raise ValueError(name)
             source.write_bytes(before.replace(old.encode(), new.encode()))
-            binary = build(root) if file == RUST else original
-            if file == RUST and binary == original:
+            rust = file.endswith(".rs")
+            binary = build(root) if rust else original
+            if rust and binary == original:
                 raise RuntimeError("unchanged Rust binary")
             failures = compare(root, cases, name, binary)
             compare(root, cases, name, binary, failures)
             source.write_bytes(before)
             if source.read_bytes() != (ROOT/file).read_bytes():
                 raise RuntimeError("restore failed")
-            if file == RUST:
+            if rust:
                 build(root)
         compare(root, cases, "restored", digest(root/"xiryu-forge-rs/target/release/xiryu"), clean)
 

@@ -7,7 +7,7 @@ import shlex
 import subprocess
 import tomllib
 
-import dsfl_plan as plans
+import native
 from . import structure
 
 
@@ -120,7 +120,7 @@ def projection(obs, flags, field):
 
 def replay(args, plan, cmd):
     try:
-        proc = subprocess.run([plans.CLI, "conformance", "--domain", args.domain, args.spec, args.obs,
+        proc = subprocess.run([native.CLI, "conformance", "--domain", args.domain, args.spec, args.obs,
                                "--plan", plan, "--cmd", cmd, "--check-properties", "--json"],
                               capture_output=True, timeout=60)
     except subprocess.TimeoutExpired as exc:
@@ -139,7 +139,7 @@ def replay(args, plan, cmd):
 
 def generate(trial):
     try:
-        plan = plans.generate(trial)
+        plan = native.generate(trial)
     except SystemExit as exc:
         raise ValueError("could not establish the supplied or generated requirements") from exc
     plan["check_properties"] = True
@@ -153,7 +153,7 @@ def command(args, witness):
 
 def check_model(args, folder):
     try:
-        proc = subprocess.run([plans.CLI, "check", "--domain", args.domain, args.spec, "--json"],
+        proc = subprocess.run([native.CLI, "check", "--domain", args.domain, args.spec, "--json"],
                               capture_output=True, timeout=60)
     except subprocess.TimeoutExpired as exc:
         raise ValueError("model check timeout") from exc
@@ -224,7 +224,7 @@ def drafts(operations):
 
 
 def proposals(args, report, model, text, obs):
-    requirements = plans.runner._read_input(args.req) if args.req else ""
+    requirements = native.read(args.req) if args.req else ""
     if requirements:
         requirements = requirements.rstrip() + "\n"
     reserved = r"\breview_(?:odd_length|started|prefix_\d+|length_ge_\d+|(?:sequence|snapshot)_matches|path_\d+)\b"
@@ -243,7 +243,7 @@ def proposals(args, report, model, text, obs):
     if args.req:
         trial = argparse.Namespace(**vars(args), boundaries=None)
         baseline["requirements"] = replay(args, write(out/"plan.json", generate(trial)), cmd)
-    effects = parity_effects(probe, model.to_internal)
+    effects = parity_effects(probe, model.roles)
     rules = []
     for gap in probe["differences"][:8]:
         rule = rule_for(probe, gap, args.watch_sequence, effects)
@@ -261,8 +261,8 @@ def proposals(args, report, model, text, obs):
         folder = out / f"candidate-{i}"
         folder.mkdir()
         try:
-            rows.append(candidate(args, folder, report, rule, model.to_internal, text, obs, requirements))
-        except (ValueError, plans.runner.XiryuError) as exc:
+            rows.append(candidate(args, folder, report, rule, model.roles, text, obs, requirements))
+        except ValueError as exc:
             rows.append(dict(directory=folder.name, field=rule["field"], kind=rule["kind"],
                              status="unconfirmed", reason=str(exc), evidence=rule["evidence"]))
     result = dict(baseline=baseline, candidates=rows, drafts=drafts(report["operations"]),

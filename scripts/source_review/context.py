@@ -3,6 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
+import native
+
 
 def excerpt(folder, focus):
     if focus == "summary":
@@ -132,7 +134,6 @@ def triage_excerpt(folder, directory, focus):
     item = next(f for f in index["findings"] if f["id"] == focus.split("/", 1)[1])
     seed = next(s for s in item["seeds"] if type(s) is int and item["plan"] == f"seed-{s}/regression.json")
     run = next(r for r in index["runs"] if r["seed"] == seed)
-    import test_plan
     saved = directory/f"seed-{seed}"
     report = json.loads((saved/"report.json").read_bytes())
     plan = json.loads((saved/"regression.json").read_bytes())
@@ -140,7 +141,7 @@ def triage_excerpt(folder, directory, focus):
     actions = [step["action"] for step in case["steps"]]
     if (run.get("finding") != item["id"] or run["shrink"] != "reproduced"
             or report["pbt"]["shrink"]["status"] != "reproduced"
-            or report["settings"]["seed"] != seed or list(test_plan.failure_key(report)) != item["key"]
+            or report["settings"]["seed"] != seed or list(native.failure(report)) != item["key"]
             or report["plan"]["document"]["inputs"] != index["inputs"]
             or plan["inputs"] != index["inputs"] or len(actions) != item["steps"]
             or (actions[-1] if actions else None) != item["key"][1]):

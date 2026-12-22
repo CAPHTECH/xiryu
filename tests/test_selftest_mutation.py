@@ -224,8 +224,17 @@ if decision.exists() != (Path.cwd().name in ("m1", "m4", "m5", "m6")):
         results = iter([dict(outcome="killed", test="a"), dict(outcome="killed", test="b")])
         self.assertEqual(loop.measure(lambda: next(results))["outcome"], "unconfirmed")
 
-    def test_xiryu_reducer_budget(self):
-        path = REPO/"xiryu-forge/test_plan.py"
+    def test_reducer_budget(self):
+        path = self.root/"reducer.py"
+        path.write_text("""def reduce_steps(steps, budget, reproduces):
+    calls = 0
+    if budget < 2:
+        return steps, calls
+    for _ in range(2):
+        calls += 1
+        reproduces(steps)
+    return steps, calls
+""")
         original = path.read_bytes()
         edits, _ = mutations.manifest(path, "reduce_steps", 100)
         edit, = [row for row in edits if row["before"] == "<" and row["after"] == "<="
