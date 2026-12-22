@@ -55,6 +55,7 @@ SMOKE_TESTS = (
     "test_selftest_reach",
     "test_reach_blind",
     "test_condition_detection",
+    "test_model_oracle",
     "test_adapter_session",
     "test_adapter_audit",
     "test_adapter_record",

@@ -1,0 +1,2639 @@
+{
+ "package": "src/pydash",
+ "base": "3585eb29018ea1535e7df4e10b33df68bbffcf9e",
+ "head": "1d9fc7e480803cd7e57a130f1b591ebc3d6e45b9",
+ "counts": {
+  "not_reproduced": 22,
+  "candidate": 202,
+  "no_regression_test": 6,
+  "not_latent_in_base": 2
+ },
+ "candidates": [
+  {
+   "fix": "bc60f4cf2260c3c937b6aecb5c728583c6aaaa78",
+   "parent": "92f18d4f30550031735a993597d1a51bd4664003",
+   "tests": [
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj4-__class__]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj5-__name__]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj6-subobj.__dict__]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj7-__len__]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case11]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case2]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case5]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case8]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted"
+   ]
+  },
+  {
+   "fix": "bdafc86cf179a50ae66dd868213ea94dfe432d04",
+   "parent": "bc60f4cf2260c3c937b6aecb5c728583c6aaaa78",
+   "tests": [
+    "tests/test_arrays.py::test_flatten[case1-expected1]",
+    "tests/test_arrays.py::test_flatten_deep[case1-expected1]",
+    "tests/test_arrays.py::test_flatten_depth[case4-expected4]",
+    "tests/test_arrays.py::test_flatten_depth[case5-expected5]"
+   ]
+  },
+  {
+   "fix": "3d36c2d5355abf872679c8c304b102bef6416802",
+   "parent": "bdafc86cf179a50ae66dd868213ea94dfe432d04",
+   "tests": [
+    "tests/test_arrays.py::test_intersperse[case0-expected0]"
+   ]
+  },
+  {
+   "fix": "5af19c8defb4b99232857a414aa2a57512e3884c",
+   "parent": "3d36c2d5355abf872679c8c304b102bef6416802",
+   "tests": [
+    "tests/test_objects.py::test_to_list[case0-expected0]"
+   ]
+  },
+  {
+   "fix": "338c90e0984d2d60fae66d762ffdc64a0e0e30ee",
+   "parent": "5af19c8defb4b99232857a414aa2a57512e3884c",
+   "tests": [
+    "tests/test_predicates.py::test_in_range[case11-True]",
+    "tests/test_predicates.py::test_in_range[case12-True]",
+    "tests/test_predicates.py::test_in_range[case9-True]"
+   ]
+  },
+  {
+   "fix": "68d3047a0af1f461dda86bdf584caeb0c08fab99",
+   "parent": "338c90e0984d2d60fae66d762ffdc64a0e0e30ee",
+   "tests": [
+    "tests/test_collections.py::test_count_by[case4-expected4]",
+    "tests/test_collections.py::test_count_by[case5-expected5]",
+    "tests/test_collections.py::test_count_by[case6-expected6]"
+   ]
+  },
+  {
+   "fix": "db27fab41b4f889939edf7ff9a6d5e3a09d7702c",
+   "parent": "68d3047a0af1f461dda86bdf584caeb0c08fab99",
+   "tests": [
+    "tests/test_arrays.py::test_drop_while[case1-expected1]",
+    "tests/test_arrays.py::test_take_while[case1-expected1]"
+   ]
+  },
+  {
+   "fix": "e3e12e4909f7627c17939c1a4496114c5d8669ae",
+   "parent": "db27fab41b4f889939edf7ff9a6d5e3a09d7702c",
+   "tests": [
+    "tests/test_arrays.py::test_chunk[case6-expected6]",
+    "tests/test_arrays.py::test_chunk[case8-expected8]"
+   ]
+  },
+  {
+   "fix": "39e0464597527c3009bab4f3c7369457ccfdb276",
+   "parent": "e3e12e4909f7627c17939c1a4496114c5d8669ae",
+   "tests": [
+    "tests/test_arrays.py::test_pull_at[case3-expected3]",
+    "tests/test_arrays.py::test_pull_at[case4-expected4]",
+    "tests/test_arrays.py::test_pull_at[case5-expected5]"
+   ]
+  },
+  {
+   "fix": "307b82b8e42fb0f5ce9af38d3b880dc6daf7d5f6",
+   "parent": "39e0464597527c3009bab4f3c7369457ccfdb276",
+   "tests": [
+    "tests/test_numerical.py::test_median_empty"
+   ]
+  },
+  {
+   "fix": "7a627f478e55f933d67ac1a12d1ae3f7bf4c0445",
+   "parent": "307b82b8e42fb0f5ce9af38d3b880dc6daf7d5f6",
+   "tests": [
+    "tests/test_numerical.py::test_mean_by_empty",
+    "tests/test_numerical.py::test_mean_empty"
+   ]
+  },
+  {
+   "fix": "fbab9f96fec7d4a22b54222d1e82605d082f7e51",
+   "parent": "4d150cc10f039b1fe47ef3a08df6053cfa284e8b",
+   "tests": [
+    "tests/test_arrays.py::test_last_index_of[case17-1-None-0]",
+    "tests/test_arrays.py::test_last_index_of[case18-1-0-0]",
+    "tests/test_arrays.py::test_last_index_of[case19-5-None-0]"
+   ]
+  },
+  {
+   "fix": "2617072465443eb7b442fa59c79edf3d7cd46941",
+   "parent": "fbab9f96fec7d4a22b54222d1e82605d082f7e51",
+   "tests": [
+    "tests/test_objects.py::test_get[case41-1]",
+    "tests/test_objects.py::test_set_[case13-expected13]",
+    "tests/test_utilities.py::test_to_path[a..b-expected5]"
+   ]
+  },
+  {
+   "fix": "e7f93d7ffb1310d0c6d85b8d0cce01092b1225c1",
+   "parent": "d18b5d4f0ee4253af90beb210a9b1479747efbad",
+   "tests": [
+    "tests/test_functions.py::test_debounce",
+    "tests/test_functions.py::test_debounce_max_wait"
+   ]
+  },
+  {
+   "fix": "531825d188c430ce2fdaddcaa49d8fd9e95925b0",
+   "parent": "f46de3669742c075e5379c1e193c86c1c2c70dc2",
+   "tests": [
+    "tests/test_arrays.py::test_fill[case10-expected10]",
+    "tests/test_arrays.py::test_fill[case6-expected6]",
+    "tests/test_arrays.py::test_fill[case7-expected7]"
+   ]
+  },
+  {
+   "fix": "08dec5c0300f6310efe4826881d1d2fa28498b70",
+   "parent": "531825d188c430ce2fdaddcaa49d8fd9e95925b0",
+   "tests": [
+    "tests/test_numerical.py::test_median_empty_iterator",
+    "tests/test_numerical.py::test_median_iterator[values0-2]",
+    "tests/test_numerical.py::test_median_iterator[values1-2.5]",
+    "tests/test_numerical.py::test_median_iterator_with_iteratee"
+   ]
+  },
+  {
+   "fix": "a3fe0eebb58f8d089b35c232a05ae3a9efeb16e6",
+   "parent": "08dec5c0300f6310efe4826881d1d2fa28498b70",
+   "tests": [
+    "tests/test_functions.py::test_throttle_keeps_fixed_trailing_deadline",
+    "tests/test_functions.py::test_throttle_late_timer_does_not_duplicate_new_call",
+    "tests/test_functions.py::test_throttle_trailing_call"
+   ]
+  },
+  {
+   "fix": "867951703ec4aa694480298441bf0862313a3c24",
+   "parent": "a3fe0eebb58f8d089b35c232a05ae3a9efeb16e6",
+   "tests": [
+    "tests/test_numerical.py::test_mean[<genexpr>-0.5]",
+    "tests/test_numerical.py::test_mean[case2-3]",
+    "tests/test_numerical.py::test_mean_by[case2-5]",
+    "tests/test_numerical.py::test_mean_empty_iterators",
+    "tests/test_numerical.py::test_std_deviation[<genexpr>-0.816496580927726]",
+    "tests/test_numerical.py::test_variance[<genexpr>-0.6666666666666666]",
+    "tests/test_numerical.py::test_variance[case1-0.6666666666666666]",
+    "tests/test_numerical.py::test_variance_empty_iterators"
+   ]
+  },
+  {
+   "fix": "938a9a1af8e0e7cd4c262de15f8dae98a38dee13",
+   "parent": "867951703ec4aa694480298441bf0862313a3c24",
+   "tests": [
+    "tests/test_arrays.py::test_sorted_last_index_of[array0-1--1]",
+    "tests/test_arrays.py::test_sorted_last_index_of[array1-1--1]",
+    "tests/test_arrays.py::test_sorted_last_index_of[array2-1--1]"
+   ]
+  },
+  {
+   "fix": "2dfcc0130d28ce8da795bdef8e90fc66ff98b179",
+   "parent": "938a9a1af8e0e7cd4c262de15f8dae98a38dee13",
+   "tests": [
+    "tests/test_strings.py::test_truncate_limit_no_longer_than_omission[",
+    "tests/test_strings.py::test_truncate_limit_no_longer_than_omission[None--1]",
+    "tests/test_strings.py::test_truncate_limit_no_longer_than_omission[None-0]",
+    "tests/test_strings.py::test_truncate_limit_no_longer_than_omission[None-1]",
+    "tests/test_strings.py::test_truncate_limit_no_longer_than_omission[None-2]"
+   ]
+  },
+  {
+   "fix": "8b755dc607765759cfa1fb3c472d0a21faa5dd43",
+   "parent": "2dfcc0130d28ce8da795bdef8e90fc66ff98b179",
+   "tests": [
+    "tests/test_arrays.py::test_intersection_by_iterators[<lambda>]",
+    "tests/test_arrays.py::test_intersection_by_iterators[iter]",
+    "tests/test_arrays.py::test_intersection_iterators[<lambda>]",
+    "tests/test_arrays.py::test_intersection_iterators[iter]",
+    "tests/test_arrays.py::test_intersection_with_iterators[<lambda>]",
+    "tests/test_arrays.py::test_intersection_with_iterators[iter]"
+   ]
+  },
+  {
+   "fix": "a9adbab1d10385c72155be5d0c068c07f5c37d96",
+   "parent": "8b755dc607765759cfa1fb3c472d0a21faa5dd43",
+   "tests": [
+    "tests/test_arrays.py::test_xor_by_multiple_arrays[arrays0-expected0]",
+    "tests/test_arrays.py::test_xor_by_multiple_arrays[arrays1-expected1]",
+    "tests/test_arrays.py::test_xor_with_multiple_arrays[arrays0-expected0]",
+    "tests/test_arrays.py::test_xor_with_multiple_arrays[arrays1-expected1]"
+   ]
+  },
+  {
+   "fix": "4e11bc1dc9c7c0d524ca6227ffa37de1b8588502",
+   "parent": "a9adbab1d10385c72155be5d0c068c07f5c37d96",
+   "tests": [
+    "tests/test_numerical.py::test_scale_iterable[values0-1-expected0-<lambda>]",
+    "tests/test_numerical.py::test_scale_iterable[values0-1-expected0-iter]",
+    "tests/test_numerical.py::test_scale_iterable[values1-10-expected1-<lambda>]",
+    "tests/test_numerical.py::test_scale_iterable[values1-10-expected1-iter]",
+    "tests/test_numerical.py::test_scale_iterable[values2-2-expected2-<lambda>]",
+    "tests/test_numerical.py::test_scale_iterable[values2-2-expected2-iter]",
+    "tests/test_numerical.py::test_scale_iterable[values3-1-expected3-<lambda>]",
+    "tests/test_numerical.py::test_scale_iterable[values3-1-expected3-iter]",
+    "tests/test_numerical.py::test_scale_iterable[values4-maximum4-expected4-<lambda>]",
+    "tests/test_numerical.py::test_scale_iterable[values4-maximum4-expected4-iter]"
+   ]
+  },
+  {
+   "fix": "cc2a79253ec12acc43c8d49fe53dcfa74d9c6a03",
+   "parent": "4e11bc1dc9c7c0d524ca6227ffa37de1b8588502",
+   "tests": [
+    "tests/test_arrays.py::test_uniq_equal_values_with_different_hashability[set-frozenset]"
+   ]
+  },
+  {
+   "fix": "3d743bee8b09f7646859fb91cca13a9862f85ced",
+   "parent": "cc2a79253ec12acc43c8d49fe53dcfa74d9c6a03",
+   "tests": [
+    "tests/test_difference_iterables.py::test_difference_accepts_iterable_sources[difference-iter]",
+    "tests/test_difference_iterables.py::test_difference_accepts_iterable_sources[difference-tuple]",
+    "tests/test_difference_iterables.py::test_difference_accepts_iterable_sources[difference_by-iter]",
+    "tests/test_difference_iterables.py::test_difference_accepts_iterable_sources[difference_by-tuple]",
+    "tests/test_difference_iterables.py::test_difference_accepts_iterable_sources[difference_with-iter]",
+    "tests/test_difference_iterables.py::test_difference_accepts_iterable_sources[difference_with-tuple]",
+    "tests/test_difference_iterables.py::test_exclusion_iterator_is_reused_for_every_value[difference]",
+    "tests/test_difference_iterables.py::test_exclusion_iterator_is_reused_for_every_value[difference_by]",
+    "tests/test_difference_iterables.py::test_exclusion_iterator_is_reused_for_every_value[difference_with]",
+    "tests/test_difference_iterables.py::test_iterable_difference_respects_callbacks_and_keeps_references"
+   ]
+  },
+  {
+   "fix": "85f7ba08197195990664aa55af9df2b455f24a0e",
+   "parent": "ab73db3be576d0114050cd78697c2c89d95842e0",
+   "tests": [
+    "tests/test_arrays.py::test_intersection_with_non_sized_iterables"
+   ]
+  },
+  {
+   "fix": "5bd1f783292b2c18768d233abc55eb31c7d7fdd8",
+   "parent": "85f7ba08197195990664aa55af9df2b455f24a0e",
+   "tests": [
+    "tests/test_objects.py::test_to_boolean[case20-True]",
+    "tests/test_objects.py::test_to_boolean[case21-True]",
+    "tests/test_objects.py::test_to_boolean[case22-False]",
+    "tests/test_objects.py::test_to_boolean[case23-False]",
+    "tests/test_objects.py::test_to_boolean[case24-True]"
+   ]
+  },
+  {
+   "fix": "7f6d582e27768d18dcc475e1a773acdfe1098eb6",
+   "parent": "5bd1f783292b2c18768d233abc55eb31c7d7fdd8",
+   "tests": [
+    "tests/test_arrays.py::test_pull_at_duplicate_indexes[indexes0-expected0]",
+    "tests/test_arrays.py::test_pull_at_duplicate_indexes[indexes1-expected1]",
+    "tests/test_arrays.py::test_pull_at_duplicate_indexes[indexes3-expected3]",
+    "tests/test_arrays.py::test_pull_at_duplicate_indexes[indexes4-expected4]",
+    "tests/test_arrays.py::test_pull_at_duplicate_indexes[indexes5-expected5]",
+    "tests/test_arrays.py::test_pull_at_duplicate_indexes[indexes6-expected6]"
+   ]
+  },
+  {
+   "fix": "e55b40ef9b8e2781dd1e0f28ff0ff1b3c397a823",
+   "parent": "7f6d582e27768d18dcc475e1a773acdfe1098eb6",
+   "tests": [
+    "tests/test_strings.py::test_truncate_missing_string_separator[\\u4f60\\u597d\\u4e16\\u754c\\u6b22\\u8fce-5-...-",
+    "tests/test_strings.py::test_truncate_missing_string_separator[abcdefgh-4-...-",
+    "tests/test_strings.py::test_truncate_missing_string_separator[abcdefgh-5--",
+    "tests/test_strings.py::test_truncate_missing_string_separator[abcdefgh-6-~-::-abcde~]",
+    "tests/test_strings.py::test_truncate_missing_string_separator[hello",
+    "tests/test_strings.py::test_truncate_missing_string_separator[hello--world-8-...----hello...]",
+    "tests/test_strings.py::test_truncate_missing_string_separator[helloworld-8-...-"
+   ]
+  },
+  {
+   "fix": "747cd01dda14e8971a6700800c0c15513d78c1e3",
+   "parent": "e55b40ef9b8e2781dd1e0f28ff0ff1b3c397a823",
+   "tests": [
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[None-<lambda>-max_by]",
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[None-<lambda>-min_by]",
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[None-dict-max_by]",
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[None-dict-min_by]",
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[None-list-max_by]",
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[None-list-min_by]",
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[default1-<lambda>-max_by]",
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[default1-<lambda>-min_by]",
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[default1-dict-max_by]",
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[default1-dict-min_by]",
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[default1-list-max_by]",
+    "tests/test_numerical.py::test_extrema_by_empty_default_skips_iteratee[default1-list-min_by]"
+   ]
+  },
+  {
+   "fix": "10e86c45860256d185ae87585dbab3332b98009b",
+   "parent": "e376573735c056433c5579b1fbe60553f7c2688d",
+   "tests": [
+    "tests/test_arrays.py::test_nth_with_non_sequence_iterables[<lambda>--1-33]",
+    "tests/test_arrays.py::test_nth_with_non_sequence_iterables[<lambda>-0-11]",
+    "tests/test_arrays.py::test_nth_with_non_sequence_iterables[<lambda>-1-22]",
+    "tests/test_arrays.py::test_nth_with_non_sequence_iterables[<lambda>-1-expected5]",
+    "tests/test_arrays.py::test_nth_with_non_sequence_iterables[<lambda>-2-33]",
+    "tests/test_arrays.py::test_nth_with_non_sequence_iterables[keys-1-22]"
+   ]
+  },
+  {
+   "fix": "6e3d9538d776bcac359858004e2d2f172d2d9460",
+   "parent": "10e86c45860256d185ae87585dbab3332b98009b",
+   "tests": [
+    "tests/test_arrays.py::test_splice[case10-expected10-after10]",
+    "tests/test_arrays.py::test_splice[case12-expected12-after12]",
+    "tests/test_arrays.py::test_splice[case13-expected13-after13]",
+    "tests/test_arrays.py::test_splice[case14-expected14-after14]",
+    "tests/test_arrays.py::test_splice[case16-expected16-after16]",
+    "tests/test_arrays.py::test_splice[case5-expected5-after5]",
+    "tests/test_arrays.py::test_splice[case6-expected6-after6]",
+    "tests/test_arrays.py::test_splice[case7-expected7-after7]",
+    "tests/test_arrays.py::test_splice[case8-expected8-after8]",
+    "tests/test_arrays.py::test_splice_string[case1-123a]",
+    "tests/test_arrays.py::test_splice_string[case2-12a4]",
+    "tests/test_arrays.py::test_splice_string[case3-12ab]",
+    "tests/test_arrays.py::test_splice_string[case4-123ab4]",
+    "tests/test_arrays.py::test_splice_string[case5-a234]",
+    "tests/test_arrays.py::test_splice_string[case6-1234ab]",
+    "tests/test_arrays.py::test_splice_string[case8-ab]"
+   ]
+  },
+  {
+   "fix": "5e6e680797ebe685ee7bdd138f0bb5bdecf0c100",
+   "parent": "6e3d9538d776bcac359858004e2d2f172d2d9460",
+   "tests": [
+    "tests/test_arrays.py::test_xor_accepts_iterable_inputs_without_mutating_lists",
+    "tests/test_arrays.py::test_xor_by_consumes_each_iterable_once",
+    "tests/test_arrays.py::test_xor_by_with_only_iteratee",
+    "tests/test_arrays.py::test_xor_with_accepts_tuple_and_secondary_iterator",
+    "tests/test_arrays.py::test_xor_with_with_only_comparator"
+   ]
+  },
+  {
+   "fix": "d0a00fb86062f1b80f0f256fef3b9ff46f6d9bd6",
+   "parent": "5e6e680797ebe685ee7bdd138f0bb5bdecf0c100",
+   "tests": [
+    "tests/test_collections.py::test_sample_size[case3-0]",
+    "tests/test_collections.py::test_sample_size[case4-0]"
+   ]
+  },
+  {
+   "fix": "8ab88fe7fc0e6c3c779bae8b4de910de3a571ad2",
+   "parent": "d0a00fb86062f1b80f0f256fef3b9ff46f6d9bd6",
+   "tests": [
+    "tests/test_arrays.py::test_duplicates_applies_empty_matcher_iteratee",
+    "tests/test_arrays.py::test_duplicates_applies_falsey_callable_iteratee",
+    "tests/test_arrays.py::test_duplicates_applies_falsey_iteratee_shorthands",
+    "tests/test_arrays.py::test_duplicates_applies_numeric_zero_iteratee_as_property_path"
+   ]
+  },
+  {
+   "fix": "c9785ccca9ac3708a45217dc6a5640db72c5bbd1",
+   "parent": "8ab88fe7fc0e6c3c779bae8b4de910de3a571ad2",
+   "tests": [
+    "tests/test_arrays.py::test_pull_at_normalizes_original_indexes[indexes0-expected0]",
+    "tests/test_arrays.py::test_pull_at_normalizes_original_indexes[indexes1-expected1]",
+    "tests/test_arrays.py::test_pull_at_normalizes_original_indexes[indexes2-expected2]",
+    "tests/test_arrays.py::test_pull_at_normalizes_original_indexes[indexes3-expected3]",
+    "tests/test_arrays.py::test_pull_at_normalizes_original_indexes[indexes5-expected5]"
+   ]
+  },
+  {
+   "fix": "0e2c001adcd09a02e8f230a23800ac1786e83935",
+   "parent": "c9785ccca9ac3708a45217dc6a5640db72c5bbd1",
+   "tests": [
+    "tests/test_strings.py::test_truncate_at_separator_boundary[hello",
+    "tests/test_strings.py::test_truncate_at_separator_boundary[one--two--three-11-...----one--two...]",
+    "tests/test_strings.py::test_truncate_at_separator_boundary[one--two--three-9-~----one--two~]",
+    "tests/test_strings.py::test_truncate_regex_boundary_preserves_lookbehind_context"
+   ]
+  },
+  {
+   "fix": "5d001e5b85eb30621e654231cae43d25b3b3bf15",
+   "parent": "0e2c001adcd09a02e8f230a23800ac1786e83935",
+   "tests": [
+    "tests/test_arrays.py::test_union_by_honors_an_iteratee_with_a_single_array",
+    "tests/test_arrays.py::test_union_deduplicates_a_single_array[values0]",
+    "tests/test_arrays.py::test_union_deduplicates_a_single_array[values1]",
+    "tests/test_arrays.py::test_union_with_honors_a_comparator_with_a_single_array"
+   ]
+  },
+  {
+   "fix": "24ae1aad60dec4d9d5a0e88b8d8d692ee85f232e",
+   "parent": "5d001e5b85eb30621e654231cae43d25b3b3bf15",
+   "tests": [
+    "tests/test_arrays.py::test_splice[case1-expected1-after1]",
+    "tests/test_arrays.py::test_splice[case2-expected2-after2]",
+    "tests/test_arrays.py::test_splice_string[case1-1234]",
+    "tests/test_arrays.py::test_splice_string[case2-1x234]"
+   ]
+  },
+  {
+   "fix": "c0fb099f6079fa3761322be2bfbf8ba13cb226ff",
+   "parent": "af82efe570e96be9de26d3c226d761c993be6c40",
+   "tests": [
+    "tests/test_utilities.py::test_memoize_falsey_resolver[EmptyResolver]",
+    "tests/test_utilities.py::test_memoize_falsey_resolver[FalseyResolver]"
+   ]
+  },
+  {
+   "fix": "93459eac061414e1f8ea03942cc0ce12d24b439b",
+   "parent": "c0fb099f6079fa3761322be2bfbf8ba13cb226ff",
+   "tests": [
+    "tests/test_arrays.py::test_intersection_with_deduplicates_using_comparator[False]",
+    "tests/test_arrays.py::test_intersection_with_deduplicates_using_comparator[True]",
+    "tests/test_arrays.py::test_intersection_with_deduplication_comparator_argument_order[array0-expected0]",
+    "tests/test_arrays.py::test_intersection_with_deduplication_preserves_first_references"
+   ]
+  },
+  {
+   "fix": "9cbe36f5fc801f3576c8980b07c00f5a7956f81f",
+   "parent": "93459eac061414e1f8ea03942cc0ce12d24b439b",
+   "tests": [
+    "tests/test_strings.py::test_number_format[case10--123,456,789.12]",
+    "tests/test_strings.py::test_number_format[case11--999,50]",
+    "tests/test_strings.py::test_number_format[case7--999]",
+    "tests/test_strings.py::test_number_format[case9--123,456]"
+   ]
+  },
+  {
+   "fix": "faef6b19143dcee3661f11e0f6ba953ffb88ec33",
+   "parent": "9cbe36f5fc801f3576c8980b07c00f5a7956f81f",
+   "tests": [
+    "tests/test_utilities.py::test_retry_invalid_args_message[max_delay]",
+    "tests/test_utilities.py::test_retry_jitter_does_not_accumulate[case0-delay_times0]",
+    "tests/test_utilities.py::test_retry_jitter_does_not_accumulate[case1-delay_times1]",
+    "tests/test_utilities.py::test_retry_jitter_does_not_accumulate[case2-delay_times2]",
+    "tests/test_utilities.py::test_retry_jitter_does_not_accumulate[case3-delay_times3]"
+   ]
+  },
+  {
+   "fix": "43989d9edb0a5c842246b4f23785a47f73b33bcb",
+   "parent": "faef6b19143dcee3661f11e0f6ba953ffb88ec33",
+   "tests": [
+    "tests/test_numerical.py::test_ceil[case4-1.1]",
+    "tests/test_numerical.py::test_ceil[case5-0.07]",
+    "tests/test_numerical.py::test_ceil[case6-0.55]",
+    "tests/test_numerical.py::test_ceil[case7--0.29]",
+    "tests/test_numerical.py::test_floor[case4-0.29]",
+    "tests/test_numerical.py::test_floor[case5-0.57]",
+    "tests/test_numerical.py::test_floor[case6-1.13]",
+    "tests/test_numerical.py::test_floor[case7--1.1]",
+    "tests/test_numerical.py::test_floor[case8-expected8]"
+   ]
+  },
+  {
+   "fix": "a9243365fdcefc21b5b2dfa228d563296245581e",
+   "parent": "43989d9edb0a5c842246b4f23785a47f73b33bcb",
+   "tests": [
+    "tests/test_collections.py::test_reduce_empty_mapping_without_accumulator[dict]",
+    "tests/test_collections.py::test_reduce_empty_mapping_without_accumulator[mappingproxy]",
+    "tests/test_collections.py::test_reduce_mapping_without_accumulator[values0-1-dict]",
+    "tests/test_collections.py::test_reduce_mapping_without_accumulator[values0-1-mappingproxy]",
+    "tests/test_collections.py::test_reduce_mapping_without_accumulator[values1-6-dict]",
+    "tests/test_collections.py::test_reduce_mapping_without_accumulator[values1-6-mappingproxy]"
+   ]
+  },
+  {
+   "fix": "046097d42ea7645b12cf94537756c9612de13880",
+   "parent": "a9243365fdcefc21b5b2dfa228d563296245581e",
+   "tests": [
+    "tests/test_arrays.py::test_sorted_index_by_falsey_callable[sorted_index_by-1]",
+    "tests/test_arrays.py::test_sorted_index_by_falsey_callable[sorted_last_index_by-3]",
+    "tests/test_arrays.py::test_sorted_index_by_falsey_property[sorted_index_by-1-0]",
+    "tests/test_arrays.py::test_sorted_index_by_falsey_property[sorted_index_by-1-]",
+    "tests/test_arrays.py::test_sorted_index_by_falsey_property[sorted_last_index_by-3-0]",
+    "tests/test_arrays.py::test_sorted_index_by_falsey_property[sorted_last_index_by-3-]"
+   ]
+  },
+  {
+   "fix": "885a9cad90367b4fd2db9a536a280498bdbaa594",
+   "parent": "046097d42ea7645b12cf94537756c9612de13880",
+   "tests": [
+    "tests/test_utilities.py::test_range_large_integer_step[case0-range_]",
+    "tests/test_utilities.py::test_range_large_integer_step[case0-range_right]",
+    "tests/test_utilities.py::test_range_large_integer_step[case1-range_]",
+    "tests/test_utilities.py::test_range_large_integer_step[case1-range_right]",
+    "tests/test_utilities.py::test_range_large_integer_stop_is_lazy[negative-overflow-range_]",
+    "tests/test_utilities.py::test_range_large_integer_stop_is_lazy[negative-overflow-range_right]",
+    "tests/test_utilities.py::test_range_large_integer_stop_is_lazy[negative-rounded-range_right]",
+    "tests/test_utilities.py::test_range_large_integer_stop_is_lazy[overflow-range_]",
+    "tests/test_utilities.py::test_range_large_integer_stop_is_lazy[overflow-range_right]",
+    "tests/test_utilities.py::test_range_large_integer_stop_is_lazy[rounded-down-range_right]",
+    "tests/test_utilities.py::test_range_large_integer_stop_is_lazy[rounded-up-range_right]"
+   ]
+  },
+  {
+   "fix": "c3019e0524d78eebaaa7c9e6963e77fc223974a3",
+   "parent": "885a9cad90367b4fd2db9a536a280498bdbaa594",
+   "tests": [
+    "tests/test_utilities.py::test_over_consumes_functions_once_on_first_call",
+    "tests/test_utilities.py::test_over_every_reuses_iterator_functions[<lambda>]",
+    "tests/test_utilities.py::test_over_every_reuses_iterator_functions[iter]",
+    "tests/test_utilities.py::test_over_predicates_reuse_iterators_without_consuming_short_circuited_tail[over_every-0-False]",
+    "tests/test_utilities.py::test_over_predicates_reuse_iterators_without_consuming_short_circuited_tail[over_some-1-True]",
+    "tests/test_utilities.py::test_over_reuses_iterator_functions[<lambda>]",
+    "tests/test_utilities.py::test_over_reuses_iterator_functions[iter]",
+    "tests/test_utilities.py::test_over_some_reuses_iterator_functions[<lambda>]",
+    "tests/test_utilities.py::test_over_some_reuses_iterator_functions[iter]"
+   ]
+  },
+  {
+   "fix": "030c3112d52caceed54dc9303caaff20457ced5c",
+   "parent": "c3019e0524d78eebaaa7c9e6963e77fc223974a3",
+   "tests": [
+    "tests/test_objects.py::test_to_integer[-9007199254740993--9007199254740993_0]",
+    "tests/test_objects.py::test_to_integer[-9007199254740993--9007199254740993_1]",
+    "tests/test_objects.py::test_to_integer[-inf-0_0]",
+    "tests/test_objects.py::test_to_integer[-inf-0_1]",
+    "tests/test_objects.py::test_to_integer[10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]",
+    "tests/test_objects.py::test_to_integer[9007199254740993-9007199254740993_0]",
+    "tests/test_objects.py::test_to_integer[9007199254740993-9007199254740993_1]",
+    "tests/test_objects.py::test_to_integer[case9-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]",
+    "tests/test_objects.py::test_to_integer[inf-0_0]",
+    "tests/test_objects.py::test_to_integer[inf-0_1]"
+   ]
+  },
+  {
+   "fix": "dc13d500ef02b92d2712e19b917a7adbde7a6081",
+   "parent": "030c3112d52caceed54dc9303caaff20457ced5c",
+   "tests": [
+    "tests/test_arrays.py::test_xor_by_deduplicates_unhashable_criteria",
+    "tests/test_arrays.py::test_xor_by_deduplicates_using_iteratee[False-arrays0-expected0]",
+    "tests/test_arrays.py::test_xor_by_deduplicates_using_iteratee[False-arrays1-expected1]",
+    "tests/test_arrays.py::test_xor_by_deduplicates_using_iteratee[False-arrays2-expected2]",
+    "tests/test_arrays.py::test_xor_by_deduplicates_using_iteratee[False-arrays3-expected3]",
+    "tests/test_arrays.py::test_xor_by_deduplicates_using_iteratee[True-arrays0-expected0]",
+    "tests/test_arrays.py::test_xor_by_deduplicates_using_iteratee[True-arrays1-expected1]",
+    "tests/test_arrays.py::test_xor_by_deduplicates_using_iteratee[True-arrays2-expected2]",
+    "tests/test_arrays.py::test_xor_by_deduplicates_using_iteratee[True-arrays3-expected3]",
+    "tests/test_arrays.py::test_xor_single_array_is_unique[array0]",
+    "tests/test_arrays.py::test_xor_single_array_is_unique[array1]",
+    "tests/test_arrays.py::test_xor_single_array_is_unique[array2]"
+   ]
+  },
+  {
+   "fix": "591769708a9ae4ad4f2dc1a0d86ecdc0ec330a8d",
+   "parent": "dc13d500ef02b92d2712e19b917a7adbde7a6081",
+   "tests": [
+    "tests/test_arrays.py::test_difference_by_respects_transformed_values_when_inputs_compare_equal[array0-other0-expected0]",
+    "tests/test_arrays.py::test_difference_by_respects_transformed_values_when_inputs_compare_equal[array1-other1-expected1]",
+    "tests/test_arrays.py::test_difference_by_respects_transformed_values_when_inputs_compare_equal[array2-other2-expected2]",
+    "tests/test_arrays.py::test_difference_by_respects_transformed_values_when_inputs_compare_equal[array3-other3-expected3]",
+    "tests/test_arrays.py::test_difference_with_respects_custom_comparison_for_equal_values[array0-other0-expected0]",
+    "tests/test_arrays.py::test_difference_with_respects_custom_comparison_for_equal_values[array1-other1-expected1]",
+    "tests/test_arrays.py::test_difference_with_respects_custom_comparison_for_equal_values[array2-other2-expected2]",
+    "tests/test_arrays.py::test_difference_with_respects_custom_comparison_for_equal_values[array3-other3-expected3]"
+   ]
+  },
+  {
+   "fix": "ddfbe9f820a2379c440810820aab413900f0bf4b",
+   "parent": "591769708a9ae4ad4f2dc1a0d86ecdc0ec330a8d",
+   "tests": [
+    "tests/test_utilities.py::test_cond_argument_named_argcount",
+    "tests/test_utilities.py::test_cond_keyword_only_arguments",
+    "tests/test_utilities.py::test_cond_mixed_arguments"
+   ]
+  },
+  {
+   "fix": "dab2f7c06f31bb312a70083763088be5862a5628",
+   "parent": "ddfbe9f820a2379c440810820aab413900f0bf4b",
+   "tests": [
+    "tests/test_objects.py::test_invoke_dictionary_callables",
+    "tests/test_objects.py::test_invoke_indexed_callables"
+   ]
+  },
+  {
+   "fix": "4a64309bbe6371c6a46500196aa0cd08104e6746",
+   "parent": "dc221cc0d9912e557d92d517c767b2874e81545f",
+   "tests": [
+    "tests/test_utilities.py::test_matches_property[case10-arg10-False]",
+    "tests/test_utilities.py::test_matches_property[case12-arg12-False]",
+    "tests/test_utilities.py::test_matches_property[case4-arg4-False]",
+    "tests/test_utilities.py::test_matches_property[case5-arg5-False]",
+    "tests/test_utilities.py::test_matches_property[case6-arg6-False]",
+    "tests/test_utilities.py::test_matches_property[case8-arg8-False]",
+    "tests/test_utilities.py::test_matches_property_iteratee_does_not_match_absent_paths"
+   ]
+  },
+  {
+   "fix": "f769bbb7e76833e74448d75f2e4f7e42af72bbf6",
+   "parent": "4a64309bbe6371c6a46500196aa0cd08104e6746",
+   "tests": [
+    "tests/test_collections.py::test_shuffle_returns_mapping_values[UserDict]",
+    "tests/test_collections.py::test_shuffle_returns_mapping_values[mappingproxy]"
+   ]
+  },
+  {
+   "fix": "c6d252c0ddeaad7077a52eead88669f03cadfd88",
+   "parent": "f769bbb7e76833e74448d75f2e4f7e42af72bbf6",
+   "tests": [
+    "tests/test_strings.py::test_replace_anchored_inline_flags[compile]",
+    "tests/test_strings.py::test_replace_anchored_inline_flags[str]",
+    "tests/test_strings.py::test_replace_both_ends_alternatives",
+    "tests/test_strings.py::test_replace_end_alternatives[foox-foox]",
+    "tests/test_strings.py::test_replace_start_alternatives[xbar-xbar]"
+   ]
+  },
+  {
+   "fix": "ef4abc2b1dddebdd4a761c12c177f5db5f8b4878",
+   "parent": "c6d252c0ddeaad7077a52eead88669f03cadfd88",
+   "tests": [
+    "tests/test_collections.py::test_reduce_right_mapping_order[dict]",
+    "tests/test_collections.py::test_reduce_right_mapping_order[mappingproxy]"
+   ]
+  },
+  {
+   "fix": "9e34b92a7f034f6fe7f4f0831008bf6009a8d889",
+   "parent": "ef4abc2b1dddebdd4a761c12c177f5db5f8b4878",
+   "tests": [
+    "tests/test_objects.py::test_pick_by_literal_key_does_not_read_nested_value",
+    "tests/test_objects.py::test_pick_by_literal_keys[[0]]",
+    "tests/test_objects.py::test_pick_by_literal_keys[a.b]",
+    "tests/test_objects.py::test_pick_by_literal_keys[a[0]]"
+   ]
+  },
+  {
+   "fix": "fb80e0f8a84f059dad7d88c3f909cdb957d9478f",
+   "parent": "9e34b92a7f034f6fe7f4f0831008bf6009a8d889",
+   "tests": [
+    "tests/test_utilities.py::test_conforms_literal_keys[[0]]",
+    "tests/test_utilities.py::test_conforms_literal_keys[a.b]",
+    "tests/test_utilities.py::test_conforms_literal_keys[a[0]]",
+    "tests/test_utilities.py::test_conforms_missing_literal_key"
+   ]
+  },
+  {
+   "fix": "9c30ab6f29e810876686d796028e0fcd2f54c5fb",
+   "parent": "fb80e0f8a84f059dad7d88c3f909cdb957d9478f",
+   "tests": [
+    "tests/test_arrays.py::test_sort_falsey_comparator[False-expected0]",
+    "tests/test_arrays.py::test_sort_falsey_comparator[True-expected1]",
+    "tests/test_arrays.py::test_sort_falsey_comparator_key_exception[False-True]",
+    "tests/test_arrays.py::test_sort_falsey_comparator_key_exception[True-False]",
+    "tests/test_arrays.py::test_sort_falsey_comparator_key_exception[True-True]"
+   ]
+  },
+  {
+   "fix": "c091e8d8d187e5de23bc9eb4640dfccce650562b",
+   "parent": "9c30ab6f29e810876686d796028e0fcd2f54c5fb",
+   "tests": [
+    "tests/test_strings.py::test_url_blank_query_values[case0-https://example.com/path?a=&b=1]",
+    "tests/test_strings.py::test_url_blank_query_values[case1-/foo?flag=]",
+    "tests/test_strings.py::test_url_blank_query_values[case2-/foo?tag=first&tag=&tag=last]",
+    "tests/test_strings.py::test_url_blank_query_values[case3-/foo?=value&empty=]",
+    "tests/test_strings.py::test_url_blank_query_values[case4-/foo/bar?z=&x=&y=]"
+   ]
+  },
+  {
+   "fix": "04b837cae59c4e731ad19c63fe2484a4b423445c",
+   "parent": "51a784e233632c3c22e6bd6320c180aebbc944f6",
+   "tests": [
+    "tests/test_strings.py::test_replace_end_before_final_newline",
+    "tests/test_strings.py::test_replace_multiline_string_boundaries[compile]",
+    "tests/test_strings.py::test_replace_multiline_string_boundaries[str]"
+   ]
+  },
+  {
+   "fix": "cf53b838f0f3b095dd75d7945e6c2df6f797f717",
+   "parent": "04b837cae59c4e731ad19c63fe2484a4b423445c",
+   "tests": [
+    "tests/test_strings.py::test_substr_preserves_empty_matches[substr_left_end-prefix-pre-]",
+    "tests/test_strings.py::test_substr_preserves_empty_matches[substr_left_end-same-same-]",
+    "tests/test_strings.py::test_substr_preserves_empty_matches[substr_right-same-same-]",
+    "tests/test_strings.py::test_substr_preserves_empty_matches[substr_right-suffix-fix-]"
+   ]
+  },
+  {
+   "fix": "09c6be6364d89ddd125b9313c30c09b7810db0c6",
+   "parent": "cf53b838f0f3b095dd75d7945e6c2df6f797f717",
+   "tests": [
+    "tests/test_collections.py::test_order_by_mapping_values[None-UserDict]",
+    "tests/test_collections.py::test_order_by_mapping_values[None-mappingproxy]",
+    "tests/test_collections.py::test_order_by_mapping_values[orders1-UserDict]",
+    "tests/test_collections.py::test_order_by_mapping_values[orders1-mappingproxy]"
+   ]
+  },
+  {
+   "fix": "3b537edfa723505456541e6324494fc68b4f8233",
+   "parent": "09c6be6364d89ddd125b9313c30c09b7810db0c6",
+   "tests": [
+    "tests/pytest_mypy_testing/test_collections.py::test_mypy_quantifier_callback_arguments",
+    "tests/test_collections.py::test_quantifier_empty_matching_predicate[every]",
+    "tests/test_collections.py::test_quantifier_empty_matching_predicate[some]",
+    "tests/test_collections.py::test_quantifier_falsey_callable[every]",
+    "tests/test_collections.py::test_quantifier_falsey_callable[some]",
+    "tests/test_collections.py::test_quantifier_falsey_property[-every]",
+    "tests/test_collections.py::test_quantifier_falsey_property[-some]",
+    "tests/test_collections.py::test_quantifier_falsey_property[0-every]",
+    "tests/test_collections.py::test_quantifier_falsey_property[0-some]",
+    "tests/test_collections.py::test_quantifier_mapping_callback[UserDict-every-True]",
+    "tests/test_collections.py::test_quantifier_mapping_callback[UserDict-some-False]",
+    "tests/test_collections.py::test_quantifier_mapping_callback[dict-every-True]",
+    "tests/test_collections.py::test_quantifier_mapping_callback[dict-some-False]",
+    "tests/test_collections.py::test_quantifier_mapping_callback[mappingproxy-every-True]",
+    "tests/test_collections.py::test_quantifier_mapping_callback[mappingproxy-some-False]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection0-False-UserDict-every]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection0-False-UserDict-some]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection0-False-dict-every]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection0-False-dict-some]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection0-False-mappingproxy-every]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection0-False-mappingproxy-some]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection1-True-UserDict-every]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection1-True-UserDict-some]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection1-True-dict-every]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection1-True-dict-some]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection1-True-mappingproxy-every]",
+    "tests/test_collections.py::test_quantifier_mapping_values[collection1-True-mappingproxy-some]",
+    "tests/test_collections.py::test_quantifier_predicate_arguments[<lambda>0-every-False]",
+    "tests/test_collections.py::test_quantifier_predicate_arguments[<lambda>0-some-True]",
+    "tests/test_collections.py::test_quantifier_predicate_arguments[<lambda>1-every-False]",
+    "tests/test_collections.py::test_quantifier_predicate_arguments[<lambda>1-some-True]",
+    "tests/test_collections.py::test_quantifier_short_circuits_generator[every-False]",
+    "tests/test_collections.py::test_quantifier_short_circuits_generator[some-True]"
+   ]
+  },
+  {
+   "fix": "9637faab0d583b5aeb859dae3ecac2f4eb2e6db9",
+   "parent": "3b537edfa723505456541e6324494fc68b4f8233",
+   "tests": [
+    "tests/test_over_args_tail.py::test_over_args_keeps_tail_references",
+    "tests/test_over_args_tail.py::test_over_args_preserves_arguments_without_transforms[transforms0-arguments0-expected0]",
+    "tests/test_over_args_tail.py::test_over_args_preserves_arguments_without_transforms[transforms1-arguments1-expected1]",
+    "tests/test_over_args_tail.py::test_over_args_preserves_arguments_without_transforms[transforms2-arguments2-expected2]",
+    "tests/test_over_args_tail.py::test_over_args_preserves_arguments_without_transforms[transforms3-arguments3-expected3]"
+   ]
+  },
+  {
+   "fix": "deed72d4964675fee282f368addc5acd6d724d17",
+   "parent": "9637faab0d583b5aeb859dae3ecac2f4eb2e6db9",
+   "tests": [
+    "tests/test_arrays.py::test_duplicates_passes_index_and_collection_to_iteratee[2]",
+    "tests/test_arrays.py::test_duplicates_passes_index_and_collection_to_iteratee[3]"
+   ]
+  },
+  {
+   "fix": "542fefaae96a03ae27f498dd0ee5c33cc14aabe0",
+   "parent": "deed72d4964675fee282f368addc5acd6d724d17",
+   "tests": [
+    "tests/test_predicates.py::test_is_match_with[case3-True]",
+    "tests/test_predicates.py::test_is_match_with[case4-False]"
+   ]
+  },
+  {
+   "fix": "aa1ea9e2910f10b1cb7aa7ac8d025ddbf9d39836",
+   "parent": "542fefaae96a03ae27f498dd0ee5c33cc14aabe0",
+   "tests": [
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[0--inf]",
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[0-inf]",
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[0-value2]",
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[0-value3]",
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[10--inf]",
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[10-inf]",
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[10-value2]",
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[10-value3]",
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[None--inf]",
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[None-inf]",
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[None-value2]",
+    "tests/test_objects.py::test_parse_int_returns_none_for_infinite_numbers[None-value3]"
+   ]
+  },
+  {
+   "fix": "e565bfad01aedc372a14427dde0dcdd592ca42d7",
+   "parent": "aa1ea9e2910f10b1cb7aa7ac8d025ddbf9d39836",
+   "tests": [
+    "tests/test_functions.py::test_callback_can_start_another_burst[max_wait]",
+    "tests/test_functions.py::test_callback_can_start_another_burst[timer]"
+   ]
+  },
+  {
+   "fix": "1e068c32707914b31dce7858435993bd6749ac1f",
+   "parent": "e565bfad01aedc372a14427dde0dcdd592ca42d7",
+   "tests": [
+    "tests/test_strings.py::test_unquote_removes_one_delimiter_pair",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[**nested**-**]",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[**nested**--8]",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[**nested**-<<<]",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[**nested**-\\U0001f642\\U0001f642]",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[-**]",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[--8]",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[-<<<]",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[-\\U0001f642\\U0001f642]",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[hello-**]",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[hello--8]",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[hello-<<<]",
+    "tests/test_strings.py::test_unquote_round_trips_quote_with_complete_delimiter[hello-\\U0001f642\\U0001f642]"
+   ]
+  },
+  {
+   "fix": "8ad2e85593bdd44174f53296cef7b51ee0e2b37d",
+   "parent": "1e068c32707914b31dce7858435993bd6749ac1f",
+   "tests": [
+    "tests/test_objects.py::test_assignment_accepts_no_sources[False-False-assign]",
+    "tests/test_objects.py::test_assignment_accepts_no_sources[False-False-assign_with]",
+    "tests/test_objects.py::test_assignment_accepts_no_sources[False-True-assign]",
+    "tests/test_objects.py::test_assignment_accepts_no_sources[False-True-assign_with]",
+    "tests/test_objects.py::test_assignment_accepts_no_sources[True-False-assign]",
+    "tests/test_objects.py::test_assignment_accepts_no_sources[True-False-assign_with]",
+    "tests/test_objects.py::test_assignment_accepts_no_sources[True-True-assign]",
+    "tests/test_objects.py::test_assignment_accepts_no_sources[True-True-assign_with]",
+    "tests/test_objects.py::test_explicit_none_customizer_accepts_no_sources"
+   ]
+  },
+  {
+   "fix": "408d008b68d49fe1b7ecd6c0485fcdae184bf493",
+   "parent": "8ad2e85593bdd44174f53296cef7b51ee0e2b37d",
+   "tests": [
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[False-False-EmptyCustomizer]",
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[False-False-FalseBoolCustomizer]",
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[False-False-NoTruthCustomizer]",
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[False-True-EmptyCustomizer]",
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[False-True-FalseBoolCustomizer]",
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[False-True-NoTruthCustomizer]",
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[True-False-EmptyCustomizer]",
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[True-False-FalseBoolCustomizer]",
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[True-False-NoTruthCustomizer]",
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[True-True-EmptyCustomizer]",
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[True-True-FalseBoolCustomizer]",
+    "tests/test_objects.py::test_assign_with_calls_supplied_customizer[True-True-NoTruthCustomizer]",
+    "tests/test_objects.py::test_path_helpers_call_supplied_customizer[set_with-EmptyCustomizer]",
+    "tests/test_objects.py::test_path_helpers_call_supplied_customizer[set_with-FalseBoolCustomizer]",
+    "tests/test_objects.py::test_path_helpers_call_supplied_customizer[set_with-NoTruthCustomizer]",
+    "tests/test_objects.py::test_path_helpers_call_supplied_customizer[update_with-EmptyCustomizer]",
+    "tests/test_objects.py::test_path_helpers_call_supplied_customizer[update_with-FalseBoolCustomizer]",
+    "tests/test_objects.py::test_path_helpers_call_supplied_customizer[update_with-NoTruthCustomizer]"
+   ]
+  },
+  {
+   "fix": "40a95a96c709b22a1e5dc7343430c35964fd3a87",
+   "parent": "408d008b68d49fe1b7ecd6c0485fcdae184bf493",
+   "tests": [
+    "tests/test_objects.py::test_customizer_failure_does_not_partially_modify_the_source",
+    "tests/test_objects.py::test_customizer_observes_original_values",
+    "tests/test_objects.py::test_deep_customization_does_not_mutate_source[source0-expected0]",
+    "tests/test_objects.py::test_deep_customization_does_not_mutate_source[source1-expected1]",
+    "tests/test_objects.py::test_deep_customization_does_not_mutate_source[source2-expected2]",
+    "tests/test_objects.py::test_deepcopied_dictionary_keys_remain_cloned",
+    "tests/test_objects.py::test_default_customizer_preserves_isolation",
+    "tests/test_objects.py::test_mutual_references_stay_inside_the_clone",
+    "tests/test_objects.py::test_self_references_stay_inside_the_clone[dict]",
+    "tests/test_objects.py::test_self_references_stay_inside_the_clone[list]",
+    "tests/test_objects.py::test_shared_children_stay_shared_in_the_clone"
+   ]
+  },
+  {
+   "fix": "fe71c959ab9e97c756cd68b051b464222a968b31",
+   "parent": "40a95a96c709b22a1e5dc7343430c35964fd3a87",
+   "tests": [
+    "tests/test_collections.py::test_sort_by_generic_mapping_values[False-UserDict]",
+    "tests/test_collections.py::test_sort_by_generic_mapping_values[False-mappingproxy]",
+    "tests/test_collections.py::test_sort_by_generic_mapping_values[True-UserDict]",
+    "tests/test_collections.py::test_sort_by_generic_mapping_values[True-mappingproxy]",
+    "tests/test_numerical.py::test_extrema_by_generic_mapping_values[max_by-expected0-UserDict]",
+    "tests/test_numerical.py::test_extrema_by_generic_mapping_values[max_by-expected0-mappingproxy]",
+    "tests/test_numerical.py::test_extrema_by_generic_mapping_values[min_by-expected1-UserDict]",
+    "tests/test_numerical.py::test_extrema_by_generic_mapping_values[min_by-expected1-mappingproxy]"
+   ]
+  },
+  {
+   "fix": "7d1c44a0b00eae61c4ce9e356f477bca6eabbbf5",
+   "parent": "fe71c959ab9e97c756cd68b051b464222a968b31",
+   "tests": [
+    "tests/test_collections.py::test_includes_dictionary_offset[1--1-False]",
+    "tests/test_collections.py::test_includes_dictionary_offset[1-1-False]",
+    "tests/test_collections.py::test_includes_dictionary_offset[1-10-False]",
+    "tests/test_collections.py::test_includes_dictionary_offset[3-3-False]"
+   ]
+  },
+  {
+   "fix": "dfbb6c28764c0a77e29757ec0a7fb274029faf15",
+   "parent": "7d1c44a0b00eae61c4ce9e356f477bca6eabbbf5",
+   "tests": [
+    "tests/test_arrays.py::test_xor_with[case0-expected0]",
+    "tests/test_arrays.py::test_xor_with_deduplicates_using_comparator[False-extra_arrays0]",
+    "tests/test_arrays.py::test_xor_with_deduplicates_using_comparator[False-extra_arrays1]",
+    "tests/test_arrays.py::test_xor_with_deduplicates_using_comparator[False-extra_arrays2]",
+    "tests/test_arrays.py::test_xor_with_deduplicates_using_comparator[True-extra_arrays0]",
+    "tests/test_arrays.py::test_xor_with_deduplicates_using_comparator[True-extra_arrays1]",
+    "tests/test_arrays.py::test_xor_with_deduplicates_using_comparator[True-extra_arrays2]"
+   ]
+  },
+  {
+   "fix": "ca2af721f3927de03dca3875d51ba09b1b7d3f00",
+   "parent": "dfbb6c28764c0a77e29757ec0a7fb274029faf15",
+   "tests": [
+    "tests/test_predicates.py::test_is_equal_with_empty_containers[value0]",
+    "tests/test_predicates.py::test_is_equal_with_empty_containers[value1]",
+    "tests/test_predicates.py::test_is_equal_with_empty_containers[value2]",
+    "tests/test_predicates.py::test_is_equal_with_empty_containers[value3]",
+    "tests/test_predicates.py::test_is_equal_with_empty_containers[value4]",
+    "tests/test_predicates.py::test_is_equal_with_empty_containers[value5]"
+   ]
+  },
+  {
+   "fix": "fb0546301eaab4a9010dd92012133fcaf1442935",
+   "parent": "ca2af721f3927de03dca3875d51ba09b1b7d3f00",
+   "tests": [
+    "tests/test_predicates.py::test_is_match_with_propagates_customizer_errors[value0-KeyError]",
+    "tests/test_predicates.py::test_is_match_with_propagates_customizer_errors[value0-RuntimeError]",
+    "tests/test_predicates.py::test_is_match_with_propagates_customizer_errors[value0-ValueError]",
+    "tests/test_predicates.py::test_is_match_with_propagates_customizer_errors[value1-KeyError]",
+    "tests/test_predicates.py::test_is_match_with_propagates_customizer_errors[value1-RuntimeError]",
+    "tests/test_predicates.py::test_is_match_with_propagates_customizer_errors[value1-ValueError]",
+    "tests/test_predicates.py::test_is_match_with_propagates_customizer_errors[value2-KeyError]",
+    "tests/test_predicates.py::test_is_match_with_propagates_customizer_errors[value2-RuntimeError]",
+    "tests/test_predicates.py::test_is_match_with_propagates_customizer_errors[value2-ValueError]"
+   ]
+  },
+  {
+   "fix": "644d0b289d075d9a6af469aada2f49ca55fec412",
+   "parent": "fb0546301eaab4a9010dd92012133fcaf1442935",
+   "tests": [
+    "tests/test_arrays.py::test_chunk_does_not_round_large_sequence_length",
+    "tests/test_arrays.py::test_chunk_large_integer_size[10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]"
+   ]
+  },
+  {
+   "fix": "21b2e415361d99cfaf3eb9a6ab897ab7990c96fd",
+   "parent": "644d0b289d075d9a6af469aada2f49ca55fec412",
+   "tests": [
+    "tests/test_arrays.py::test_zip_with_without_iteratee_keeps_all_arrays[iter]",
+    "tests/test_arrays.py::test_zip_with_without_iteratee_keeps_all_arrays[list]",
+    "tests/test_arrays.py::test_zip_with_without_iteratee_keeps_all_arrays[tuple]"
+   ]
+  },
+  {
+   "fix": "d101681ca36bcedcaa343ca0f30b1d12606da6ed",
+   "parent": "21b2e415361d99cfaf3eb9a6ab897ab7990c96fd",
+   "tests": [
+    "tests/test_collections.py::test_invoke_map[case2-expected2]",
+    "tests/test_collections.py::test_invoke_map[case3-expected3]",
+    "tests/test_collections.py::test_invoke_map[case4-expected4]"
+   ]
+  },
+  {
+   "fix": "d81e4dfcdf80c650997cec7c9d713717a2a6104f",
+   "parent": "d101681ca36bcedcaa343ca0f30b1d12606da6ed",
+   "tests": [
+    "tests/test_strings.py::test_prune[case10-...]",
+    "tests/test_strings.py::test_prune[case6-v1...]",
+    "tests/test_strings.py::test_prune[case7-123...]",
+    "tests/test_strings.py::test_prune[case8-item2...]",
+    "tests/test_strings.py::test_prune[case9-\\u4e2d\\u6587...]"
+   ]
+  },
+  {
+   "fix": "ef6a6427e488e29e827e0e0819f2630ad3ff4cdc",
+   "parent": "d81e4dfcdf80c650997cec7c9d713717a2a6104f",
+   "tests": [
+    "tests/test_arrays.py::test_intersection_by_single_array_uses_iteratee[False]",
+    "tests/test_arrays.py::test_intersection_by_single_array_uses_iteratee[True]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values0-expected0-list-intersection]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values0-expected0-list-intersection_by]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values0-expected0-list-intersection_with]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values0-expected0-tuple-intersection]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values0-expected0-tuple-intersection_by]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values0-expected0-tuple-intersection_with]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values1-expected1-tuple-intersection]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values1-expected1-tuple-intersection_by]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values1-expected1-tuple-intersection_with]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values2-expected2-tuple-intersection]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values2-expected2-tuple-intersection_by]",
+    "tests/test_arrays.py::test_intersection_single_array_is_unique[values2-expected2-tuple-intersection_with]",
+    "tests/test_arrays.py::test_intersection_single_array_preserves_first_unhashable_values",
+    "tests/test_arrays.py::test_intersection_single_array_with_explicit_none[intersection_by]",
+    "tests/test_arrays.py::test_intersection_single_array_with_explicit_none[intersection_with]",
+    "tests/test_arrays.py::test_intersection_with_single_array_comparator_argument_order[True-array0-expected0]",
+    "tests/test_arrays.py::test_intersection_with_single_array_uses_comparator[True]"
+   ]
+  },
+  {
+   "fix": "36ffd777e30391d8f0ba08cdea18166120955be0",
+   "parent": "ef6a6427e488e29e827e0e0819f2630ad3ff4cdc",
+   "tests": [
+    "tests/test_utilities.py::test_retry_falsey_on_exception"
+   ]
+  },
+  {
+   "fix": "7f9152bf9d14d6d058c123aec2334edbfad4a47c",
+   "parent": "36ffd777e30391d8f0ba08cdea18166120955be0",
+   "tests": [
+    "tests/test_utilities.py::test_random_preserves_explicit_bounds_and_defaults",
+    "tests/test_utilities.py::test_random_single_float_bound",
+    "tests/test_utilities.py::test_random_single_integer_bound[-5-expected1]",
+    "tests/test_utilities.py::test_random_single_integer_bound[0-expected2]",
+    "tests/test_utilities.py::test_random_single_integer_bound[5-expected0]"
+   ]
+  },
+  {
+   "fix": "2350606e5feb74bd4849ae84e5550c25f959ae82",
+   "parent": "7f9152bf9d14d6d058c123aec2334edbfad4a47c",
+   "tests": [
+    "tests/test_strings.py::test_global_js_regex_returns_complete_matches[ab"
+   ]
+  },
+  {
+   "fix": "6fdfb952a1f71272262f8019aba5203fd8814c33",
+   "parent": "2350606e5feb74bd4849ae84e5550c25f959ae82",
+   "tests": [
+    "tests/test_arrays.py::test_pull_custom_criteria_preserve_equal_distinct_values[iter-pull_all_by]",
+    "tests/test_arrays.py::test_pull_custom_criteria_preserve_equal_distinct_values[iter-pull_all_with]",
+    "tests/test_arrays.py::test_pull_custom_criteria_preserve_equal_distinct_values[list-pull_all_by]",
+    "tests/test_arrays.py::test_pull_custom_criteria_preserve_equal_distinct_values[list-pull_all_with]"
+   ]
+  },
+  {
+   "fix": "258443fba9f0970f05096450e3aa0b98e22ff5e0",
+   "parent": "f2f7ca489f7a44fd586a58b7ef6bded4fe6e29b8",
+   "tests": [
+    "tests/test_strings.py::test_js_regex_line_flags[a\\nb",
+    "tests/test_strings.py::test_js_regex_line_flags[a\\nb-/a.b/s-expected3]",
+    "tests/test_strings.py::test_js_regex_line_flags[one\\nTWO-/^two/im-expected2]",
+    "tests/test_strings.py::test_js_regex_line_flags[one\\ntwo-/^\\\\w+/gm-expected1]",
+    "tests/test_strings.py::test_js_regex_line_flags[one\\ntwo-/^two/m-expected0]",
+    "tests/test_strings.py::test_js_regex_line_flags_in_replacement"
+   ]
+  },
+  {
+   "fix": "bf45d0e78d4b9250de6327caed7cb2f4730315b2",
+   "parent": "258443fba9f0970f05096450e3aa0b98e22ff5e0",
+   "tests": [
+    "tests/test_arrays.py::test_xor_with_single_array_deduplicates_by_equality",
+    "tests/test_arrays.py::test_xor_with_single_array_deduplicates_using_comparator[False-False]",
+    "tests/test_arrays.py::test_xor_with_single_array_deduplicates_using_comparator[False-True]",
+    "tests/test_arrays.py::test_xor_with_single_array_deduplicates_using_comparator[True-False]",
+    "tests/test_arrays.py::test_xor_with_single_array_deduplicates_using_comparator[True-True]"
+   ]
+  },
+  {
+   "fix": "8ee28be26d88e4382582de263b9ada59b734935a",
+   "parent": "539f3173015dbb4960a9f72e05bb1dbc487a4bc2",
+   "tests": [
+    "tests/test_functions.py::test_partial_keyword_only_arguments_as_iteratee[partial]",
+    "tests/test_functions.py::test_partial_keyword_only_arguments_as_iteratee[partial_right]",
+    "tests/test_functions.py::test_partial_variable_keyword_arguments_as_iteratee[partial]",
+    "tests/test_functions.py::test_partial_variable_keyword_arguments_as_iteratee[partial_right]"
+   ]
+  },
+  {
+   "fix": "40b17bb631a36ca6832b17640a2d6346353a9c8c",
+   "parent": "8ee28be26d88e4382582de263b9ada59b734935a",
+   "tests": [
+    "tests/test_objects.py::test_map_values_deep_default_iteratee[obj0-False]",
+    "tests/test_objects.py::test_map_values_deep_default_iteratee[obj0-True]",
+    "tests/test_objects.py::test_map_values_deep_default_iteratee[obj1-False]",
+    "tests/test_objects.py::test_map_values_deep_default_iteratee[obj1-True]",
+    "tests/test_objects.py::test_map_values_deep_default_iteratee_chained"
+   ]
+  },
+  {
+   "fix": "8d09fc1cae4049b7a2406cf914e6293bfd36840c",
+   "parent": "40b17bb631a36ca6832b17640a2d6346353a9c8c",
+   "tests": [
+    "tests/test_objects.py::test_clone_with_customized_object_attributes[False]",
+    "tests/test_objects.py::test_clone_with_customized_object_attributes[True]",
+    "tests/test_objects.py::test_deep_clone_customized_attributes_preserve_aliases_and_cycles"
+   ]
+  },
+  {
+   "fix": "f1fec38dc07880069b804006a58a4b4d4d4ba67a",
+   "parent": "f1b02320c66fb6212e5d7faa896765cc58a4477f",
+   "tests": [
+    "tests/test_collections.py::test_order_by_accepts_iterable_orders"
+   ]
+  },
+  {
+   "fix": "e8bcb6222999a6ad87afbe0bdeb5b4e7e7c59fd1",
+   "parent": "f1fec38dc07880069b804006a58a4b4d4d4ba67a",
+   "tests": [
+    "tests/test_objects.py::test_set_helpers_replace_primitive_path_intermediates[1-set_]",
+    "tests/test_objects.py::test_set_helpers_replace_primitive_path_intermediates[1-update]",
+    "tests/test_objects.py::test_set_helpers_replace_primitive_path_intermediates[None-set_]",
+    "tests/test_objects.py::test_set_helpers_replace_primitive_path_intermediates[None-update]",
+    "tests/test_objects.py::test_set_preserves_tuple_path_intermediate_with_mutable_child",
+    "tests/test_objects.py::test_update_with_customizer_replaces_primitive_intermediate[set_with]",
+    "tests/test_objects.py::test_update_with_customizer_replaces_primitive_intermediate[update_with]"
+   ]
+  },
+  {
+   "fix": "9c234c95cc9f5295a666045a3ac8b519ee7d44eb",
+   "parent": "ebcc37205f80b8b73d0e0753366a960123080e25",
+   "tests": [
+    "tests/test_functions.py::test_rearg_repeated_indexes[indexes0]",
+    "tests/test_functions.py::test_rearg_repeated_indexes[indexes1]",
+    "tests/test_functions.py::test_rearg_repeated_indexes_preserve_identity",
+    "tests/test_functions.py::test_rearg_repeated_indexes_skip_missing_arguments"
+   ]
+  },
+  {
+   "fix": "ea48375db4945838da250b1788ee9b01f46a023c",
+   "parent": "9c234c95cc9f5295a666045a3ac8b519ee7d44eb",
+   "tests": [
+    "tests/test_collections.py::test_right_reductions_keep_indexes_without_an_initial_accumulator[iter]",
+    "tests/test_collections.py::test_right_reductions_keep_indexes_without_an_initial_accumulator[list]",
+    "tests/test_collections.py::test_right_reductions_keep_indexes_without_an_initial_accumulator[tuple]",
+    "tests/test_collections.py::test_right_reductions_keep_original_sequence_indexes[iter]",
+    "tests/test_collections.py::test_right_reductions_keep_original_sequence_indexes[list]",
+    "tests/test_collections.py::test_right_reductions_keep_original_sequence_indexes[tuple]"
+   ]
+  },
+  {
+   "fix": "d3cf971c6c96dbd5802ba2c83d8072afce7fe16c",
+   "parent": "ea48375db4945838da250b1788ee9b01f46a023c",
+   "tests": [
+    "tests/test_arrays.py::test_xor_by_many_iterators[False]",
+    "tests/test_arrays.py::test_xor_by_many_iterators[True]",
+    "tests/test_arrays.py::test_xor_many_arrays[xor]",
+    "tests/test_arrays.py::test_xor_many_arrays[xor_by]",
+    "tests/test_arrays.py::test_xor_many_arrays[xor_with]",
+    "tests/test_arrays.py::test_xor_with_many_iterators[False]",
+    "tests/test_arrays.py::test_xor_with_many_iterators[True]"
+   ]
+  },
+  {
+   "fix": "f9affa115180870bf79e358739a1eac9229b8c9a",
+   "parent": "d3cf971c6c96dbd5802ba2c83d8072afce7fe16c",
+   "tests": [
+    "tests/test_curry_methods.py::test_bound_method_curry[class_method-base0-curry]",
+    "tests/test_curry_methods.py::test_bound_method_curry[class_method-base0-curry_right]",
+    "tests/test_curry_methods.py::test_bound_method_curry[class_method-base1-curry]",
+    "tests/test_curry_methods.py::test_bound_method_curry[class_method-base1-curry_right]",
+    "tests/test_curry_methods.py::test_bound_method_curry[class_method-derived-curry]",
+    "tests/test_curry_methods.py::test_bound_method_curry[class_method-derived-curry_right]",
+    "tests/test_curry_methods.py::test_bound_method_curry[instance-base-curry]",
+    "tests/test_curry_methods.py::test_bound_method_curry[instance-base-curry_right]",
+    "tests/test_curry_methods.py::test_bound_method_curry[instance-derived-curry]",
+    "tests/test_curry_methods.py::test_bound_method_curry[instance-derived-curry_right]",
+    "tests/test_curry_methods.py::test_bound_method_curry_as_iteratee[False-curry]",
+    "tests/test_curry_methods.py::test_bound_method_curry_as_iteratee[False-curry_right]",
+    "tests/test_curry_methods.py::test_bound_method_curry_as_iteratee[True-curry]",
+    "tests/test_curry_methods.py::test_bound_method_curry_as_iteratee[True-curry_right]",
+    "tests/test_curry_methods.py::test_bound_method_curry_zero_and_defaults[curry]",
+    "tests/test_curry_methods.py::test_bound_method_curry_zero_and_defaults[curry_right]"
+   ]
+  },
+  {
+   "fix": "2b851532dea82df13623d2731d2eacf68708c398",
+   "parent": "e2ef20d99f4387d4c76a5d056555f3c6745e8d24",
+   "tests": [
+    "tests/test_predicates.py::test_is_equal_with_literal_dictionary_keys[value0-other0-True]",
+    "tests/test_predicates.py::test_is_equal_with_literal_dictionary_keys[value1-other1-True]",
+    "tests/test_predicates.py::test_is_equal_with_literal_dictionary_keys[value3-other3-True]",
+    "tests/test_predicates.py::test_is_equal_with_literal_dictionary_keys[value4-other4-False]",
+    "tests/test_predicates.py::test_is_equal_with_literal_dictionary_keys[value5-other5-False]",
+    "tests/test_predicates.py::test_is_equal_with_literal_dictionary_keys[value6-other6-False]"
+   ]
+  },
+  {
+   "fix": "8983c3c529337df8568e64b66efbcca133d1f155",
+   "parent": "2b851532dea82df13623d2731d2eacf68708c398",
+   "tests": [
+    "tests/test_predicates.py::test_is_match_does_not_truth_test_iterable_sources",
+    "tests/test_predicates.py::test_is_match_empty_iterator_source[None]",
+    "tests/test_predicates.py::test_is_match_empty_iterator_source[obj0]",
+    "tests/test_predicates.py::test_is_match_empty_iterator_source[obj1]",
+    "tests/test_predicates.py::test_is_match_empty_iterator_source[obj2]"
+   ]
+  },
+  {
+   "fix": "5d8f66381399aa9a5252b31e5a5a791e83ed7d3b",
+   "parent": "f11ca024d851acf404cacad0bb18aaf61799c8ea",
+   "tests": [
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected0-FalseList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected0-NoTruthList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected1-FalseList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected1-NoTruthList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected2-FalseList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected2-NoTruthList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected3-FalseList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected3-NoTruthList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected4-FalseList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected4-NoTruthList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected5-FalseList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected5-NoTruthList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected6-FalseList]",
+    "tests/test_array_iterables.py::test_array_operations_do_not_test_input_truth[<lambda>-expected6-NoTruthList]",
+    "tests/test_array_iterables.py::test_empty_arrays_without_truth_values[NoTruthList]",
+    "tests/test_array_iterables.py::test_empty_intersection_does_not_evaluate_iteratee[NoTruthList]"
+   ]
+  },
+  {
+   "fix": "fe3c89888d5f4c4b1ea3f777400902bff569c2d5",
+   "parent": "0659f5afe623b5ed6b4ea0cc33b834af454b44f3",
+   "tests": [
+    "tests/test_arrays.py::test_slice_single_item_before_start[-5-abc]",
+    "tests/test_arrays.py::test_slice_single_item_before_start[-5-array0]",
+    "tests/test_arrays.py::test_slice_single_item_before_start[-5-array1]",
+    "tests/test_arrays.py::test_slice_single_item_before_start[-6-abc]",
+    "tests/test_arrays.py::test_slice_single_item_before_start[-6-array0]",
+    "tests/test_arrays.py::test_slice_single_item_before_start[-6-array1]"
+   ]
+  },
+  {
+   "fix": "6fae88784b38e747f3411984e7ac80a2bb016fa8",
+   "parent": "812eb13283d23b0a73d60a950190edc3c9de14ab",
+   "tests": [
+    "tests/test_arrays.py::test_unzip_with[case4-expected4]",
+    "tests/test_arrays.py::test_zip_with[case2-expected2]",
+    "tests/test_collections.py::test_reduce_[case3-24]",
+    "tests/test_collections.py::test_reduce_[case4-16]",
+    "tests/test_collections.py::test_reduce_[case5-9]",
+    "tests/test_collections.py::test_reduce_[case6-6]",
+    "tests/test_collections.py::test_reduce_right[case4-cba]",
+    "tests/test_collections.py::test_reductions[case3-expected3]",
+    "tests/test_collections.py::test_reductions_right[case3-expected3]"
+   ]
+  },
+  {
+   "fix": "4c116b92534c013ba4e8430e6d7e59898e5ed91f",
+   "parent": "6fae88784b38e747f3411984e7ac80a2bb016fa8",
+   "tests": [
+    "tests/test_arrays.py::test_sorted_index_by_large_sequence_search[sorted_index_by-12345]",
+    "tests/test_arrays.py::test_sorted_index_by_large_sequence_search[sorted_last_index_by-12346]"
+   ]
+  },
+  {
+   "fix": "ef6927486b31a761692b31211b41830aa841d378",
+   "parent": "4c116b92534c013ba4e8430e6d7e59898e5ed91f",
+   "tests": [
+    "tests/test_arrays.py::test_intersection_with_distinguishes_equal_object_references[False]",
+    "tests/test_arrays.py::test_intersection_with_distinguishes_equal_object_references[True]",
+    "tests/test_arrays.py::test_intersection_with_distinguishes_equal_values[array0-other0-True-False]",
+    "tests/test_arrays.py::test_intersection_with_distinguishes_equal_values[array0-other0-True-True]",
+    "tests/test_arrays.py::test_intersection_with_distinguishes_equal_values[array1-other1-True-False]",
+    "tests/test_arrays.py::test_intersection_with_distinguishes_equal_values[array1-other1-True-True]",
+    "tests/test_arrays.py::test_intersection_with_distinguishes_equal_values[array2-other2-1-False]",
+    "tests/test_arrays.py::test_intersection_with_distinguishes_equal_values[array2-other2-1-True]",
+    "tests/test_arrays.py::test_intersection_with_distinguishes_equal_values[array3-other3-1-False]",
+    "tests/test_arrays.py::test_intersection_with_distinguishes_equal_values[array3-other3-1-True]",
+    "tests/test_arrays.py::test_intersection_with_distinguishes_equal_values_across_arrays"
+   ]
+  },
+  {
+   "fix": "8dfd314d4eeba07b6a38d6280850c3d27a47ffb6",
+   "parent": "ef6927486b31a761692b31211b41830aa841d378",
+   "tests": [
+    "tests/test_number_format_separator_order.py::test_number_format_decimal_and_chain_controls",
+    "tests/test_number_format_separator_order.py::test_number_format_keeps_separator_character_order[<>--1234567--]",
+    "tests/test_number_format_separator_order.py::test_number_format_keeps_separator_character_order[<>-1234567-]",
+    "tests/test_number_format_separator_order.py::test_number_format_keeps_separator_character_order[\\u202f\\u2009--1234567--]",
+    "tests/test_number_format_separator_order.py::test_number_format_keeps_separator_character_order[\\u202f\\u2009-1234567-]",
+    "tests/test_number_format_separator_order.py::test_number_format_keeps_separator_character_order[ab--1234567--]",
+    "tests/test_number_format_separator_order.py::test_number_format_keeps_separator_character_order[ab-1234567-]"
+   ]
+  },
+  {
+   "fix": "ddeca155ea77b51a7bdc3e817a18e185f8b22f24",
+   "parent": "6d33598799c1d73a8bc1f526845713945b76e591",
+   "tests": [
+    "tests/pytest_mypy_testing/test_collections.py::test_mypy_order_by_numeric_keys",
+    "tests/test_collections.py::test_order_by_numeric_keys_explicit_and_reverse_directions",
+    "tests/test_collections.py::test_order_by_numeric_keys_mapping_and_chain",
+    "tests/test_collections.py::test_order_by_numeric_keys_with_default_directions[False]",
+    "tests/test_collections.py::test_order_by_numeric_keys_with_default_directions[None]",
+    "tests/test_collections.py::test_order_by_numeric_keys_with_default_directions[orders1]"
+   ]
+  },
+  {
+   "fix": "2c54cb26e6f93fd64b53fb5a358eac864b8ddcb2",
+   "parent": "ddeca155ea77b51a7bdc3e817a18e185f8b22f24",
+   "tests": [
+    "tests/test_numerical.py::test_variance_sized_iterators[values0-std_deviation]",
+    "tests/test_numerical.py::test_variance_sized_iterators[values0-variance]",
+    "tests/test_numerical.py::test_variance_sized_iterators[values1-std_deviation]",
+    "tests/test_numerical.py::test_variance_sized_iterators[values1-variance]",
+    "tests/test_numerical.py::test_variance_sized_iterators[values2-std_deviation]",
+    "tests/test_numerical.py::test_variance_sized_iterators[values2-variance]"
+   ]
+  },
+  {
+   "fix": "3a64d03ce8062dfa057cb4d5c6366fa1078d4894",
+   "parent": "2c54cb26e6f93fd64b53fb5a358eac864b8ddcb2",
+   "tests": [
+    "tests/test_objects.py::test_set_mutable_mapping_integer_keys[ChainMap]",
+    "tests/test_objects.py::test_set_mutable_mapping_integer_keys[UserDict]",
+    "tests/test_objects.py::test_set_mutable_mapping_keys[set_-ChainMap]",
+    "tests/test_objects.py::test_set_mutable_mapping_keys[set_-UserDict]",
+    "tests/test_objects.py::test_set_mutable_mapping_keys[set_with-ChainMap]",
+    "tests/test_objects.py::test_set_mutable_mapping_keys[set_with-UserDict]",
+    "tests/test_objects.py::test_update_mutable_mapping_keys[update-ChainMap]",
+    "tests/test_objects.py::test_update_mutable_mapping_keys[update-UserDict]",
+    "tests/test_objects.py::test_update_mutable_mapping_keys[update_with-ChainMap]",
+    "tests/test_objects.py::test_update_mutable_mapping_keys[update_with-UserDict]"
+   ]
+  },
+  {
+   "fix": "f0a616b9e6b73678612e3e94bea0b2ea23e982b8",
+   "parent": "aed48cfbca11c10272e85f315b0d173e8482618b",
+   "tests": [
+    "tests/test_functions.py::test_once_overlapping_threads"
+   ]
+  },
+  {
+   "fix": "00ca00a0d59aa2b1da1e1b21625f7784a96c2a51",
+   "parent": "f0a616b9e6b73678612e3e94bea0b2ea23e982b8",
+   "tests": [
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000-enum]",
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000-int]",
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000-str]",
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[-9007199254740993-enum]",
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[-9007199254740993-int]",
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[-9007199254740993-str]",
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000-enum]",
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000-int]",
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000-str]",
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[9007199254740993-enum]",
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[9007199254740993-int]",
+    "tests/test_objects.py::test_to_integer_preserves_subclass_precision[9007199254740993-str]"
+   ]
+  },
+  {
+   "fix": "785e82b13709dd1bcd0cf32a8adb09d7704c825c",
+   "parent": "00ca00a0d59aa2b1da1e1b21625f7784a96c2a51",
+   "tests": [
+    "tests/test_strings.py::test_replace_compiled_pattern_ignore_case[replace]",
+    "tests/test_strings.py::test_replace_compiled_pattern_ignore_case[replace_end]",
+    "tests/test_strings.py::test_replace_compiled_pattern_ignore_case[replace_start]"
+   ]
+  },
+  {
+   "fix": "69296aeef2489ee2c11c227b71b2eff27e022860",
+   "parent": "785e82b13709dd1bcd0cf32a8adb09d7704c825c",
+   "tests": [
+    "tests/test_collections.py::test_filter_[case2-expected2]",
+    "tests/test_collections.py::test_map_[case4-expected4-False]",
+    "tests/test_collections.py::test_map_[case5-expected5-False]",
+    "tests/test_collections.py::test_map_[case6-expected6-False]",
+    "tests/test_objects.py::test_map_values[case2-expected2]"
+   ]
+  },
+  {
+   "fix": "5ae4792c84b018d6879aa7bc8313bfa40fb481da",
+   "parent": "69296aeef2489ee2c11c227b71b2eff27e022860",
+   "tests": [
+    "tests/test_to_list_iterator_errors.py::test_to_list_propagates_errors_after_obtaining_iterator[False-BrokenSequence]",
+    "tests/test_to_list_iterator_errors.py::test_to_list_propagates_errors_after_obtaining_iterator[False-broken_generator]",
+    "tests/test_to_list_iterator_errors.py::test_to_list_propagates_errors_after_obtaining_iterator[True-BrokenSequence]",
+    "tests/test_to_list_iterator_errors.py::test_to_list_propagates_errors_after_obtaining_iterator[True-broken_generator]"
+   ]
+  },
+  {
+   "fix": "30fed1f1950d7364304d38b550bc46436bec5cc5",
+   "parent": "12c640573f326ee7a1f6da49e71eeff2c8a6463b",
+   "tests": [
+    "tests/test_matches_iterator_reuse.py::test_filter_reuses_iterator_based_predicate[matches]",
+    "tests/test_matches_iterator_reuse.py::test_filter_reuses_iterator_based_predicate[matches_property]",
+    "tests/test_matches_iterator_reuse.py::test_iterator_criteria_are_reused_for_changing_candidates[generator_source-matches]",
+    "tests/test_matches_iterator_reuse.py::test_iterator_criteria_are_reused_for_changing_candidates[generator_source-matches_property]",
+    "tests/test_matches_iterator_reuse.py::test_iterator_criteria_are_reused_for_changing_candidates[iter-matches]",
+    "tests/test_matches_iterator_reuse.py::test_iterator_criteria_are_reused_for_changing_candidates[iter-matches_property]",
+    "tests/test_matches_iterator_reuse.py::test_iterator_criteria_remain_lazy_and_short_circuit[matches]",
+    "tests/test_matches_iterator_reuse.py::test_iterator_criteria_remain_lazy_and_short_circuit[matches_property]"
+   ]
+  },
+  {
+   "fix": "1b76ec59428c3a86dd0991190d0beb3c349d8bc2",
+   "parent": "30fed1f1950d7364304d38b550bc46436bec5cc5",
+   "tests": [
+    "tests/test_numerical.py::test_variance_preserves_precision_for_large_integer_values[case0]",
+    "tests/test_numerical.py::test_variance_preserves_precision_for_large_integer_values[case1]",
+    "tests/test_numerical.py::test_variance_preserves_precision_for_large_integer_values[case2]"
+   ]
+  },
+  {
+   "fix": "d69250179842b8246c411ad9f0a4aaf89080b23f",
+   "parent": "1b76ec59428c3a86dd0991190d0beb3c349d8bc2",
+   "tests": [
+    "tests/test_functions.py::test_empty_flow_as_iteratee[flow]",
+    "tests/test_functions.py::test_empty_flow_as_iteratee[flow_right]"
+   ]
+  },
+  {
+   "fix": "bc8260590e3dc403e047523975097f6f9ddca19a",
+   "parent": "9e214eeeeaea453e215d8507d7a4fd0c65cc4e9d",
+   "tests": [
+    "tests/test_functions.py::test_debounce_max_wait_ignores_wall_clock_changes[-3600000]",
+    "tests/test_functions.py::test_debounce_max_wait_ignores_wall_clock_changes[3600000]",
+    "tests/test_functions.py::test_throttle_ignores_wall_clock_changes[-3600000]",
+    "tests/test_functions.py::test_throttle_ignores_wall_clock_changes[3600000]"
+   ]
+  },
+  {
+   "fix": "3997f39b8c6d9672a0ede4a554734b3a55f9892e",
+   "parent": "bc8260590e3dc403e047523975097f6f9ddca19a",
+   "tests": [
+    "tests/test_objects.py::test_find_last_key_calls_predicate_in_reverse_until_match[<lambda>-keys2]",
+    "tests/test_objects.py::test_find_last_key_calls_predicate_in_reverse_until_match[iter-keys1]",
+    "tests/test_objects.py::test_find_last_key_calls_predicate_in_reverse_until_match[list-keys0]",
+    "tests/test_objects.py::test_find_last_key_checks_all_items_in_reverse_when_no_match"
+   ]
+  },
+  {
+   "fix": "8d535c53825f8c42bcb457fd39c5f3b89e130122",
+   "parent": "3997f39b8c6d9672a0ede4a554734b3a55f9892e",
+   "tests": [
+    "tests/test_strings.py::test_number_format_exact_integer_separators_and_chain",
+    "tests/test_strings.py::test_number_format_integer_ignores_decimal_context",
+    "tests/test_strings.py::test_number_format_preserves_integer_digits[0--10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]",
+    "tests/test_strings.py::test_number_format_preserves_integer_digits[0--9007199254740993]",
+    "tests/test_strings.py::test_number_format_preserves_integer_digits[0-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]",
+    "tests/test_strings.py::test_number_format_preserves_integer_digits[0-1234567890123456789]",
+    "tests/test_strings.py::test_number_format_preserves_integer_digits[0-9007199254740993]",
+    "tests/test_strings.py::test_number_format_preserves_integer_digits[2--10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]",
+    "tests/test_strings.py::test_number_format_preserves_integer_digits[2--9007199254740993]",
+    "tests/test_strings.py::test_number_format_preserves_integer_digits[2-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]",
+    "tests/test_strings.py::test_number_format_preserves_integer_digits[2-1234567890123456789]",
+    "tests/test_strings.py::test_number_format_preserves_integer_digits[2-9007199254740993]"
+   ]
+  },
+  {
+   "fix": "1c49396f087c41dc6c8fe45954dac193d4b49bfa",
+   "parent": "1bbd5589412d5648b58fb882e0bc8175ca839911",
+   "tests": [
+    "tests/test_objects.py::test_set_empty_path_leaves_root_unchanged[set_]",
+    "tests/test_objects.py::test_set_empty_path_leaves_root_unchanged[set_with]",
+    "tests/test_objects.py::test_unset_empty_path_leaves_root_unchanged",
+    "tests/test_objects.py::test_update_empty_path_leaves_root_unchanged[update]",
+    "tests/test_objects.py::test_update_empty_path_leaves_root_unchanged[update_with]"
+   ]
+  },
+  {
+   "fix": "820ab17d91653dcbcf8bd24c4997b2ae00887a0c",
+   "parent": "1c49396f087c41dc6c8fe45954dac193d4b49bfa",
+   "tests": [
+    "tests/test_numerical.py::test_zscore_centers_integer_iteratee_results",
+    "tests/test_numerical.py::test_zscore_preserves_integer_translation_invariance[iter--10000000000000000]",
+    "tests/test_numerical.py::test_zscore_preserves_integer_translation_invariance[iter-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]",
+    "tests/test_numerical.py::test_zscore_preserves_integer_translation_invariance[iter-10000000000000000]",
+    "tests/test_numerical.py::test_zscore_preserves_integer_translation_invariance[list--10000000000000000]",
+    "tests/test_numerical.py::test_zscore_preserves_integer_translation_invariance[list-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]",
+    "tests/test_numerical.py::test_zscore_preserves_integer_translation_invariance[list-10000000000000000]",
+    "tests/test_numerical.py::test_zscore_preserves_integer_translation_invariance[tuple--10000000000000000]",
+    "tests/test_numerical.py::test_zscore_preserves_integer_translation_invariance[tuple-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]",
+    "tests/test_numerical.py::test_zscore_preserves_integer_translation_invariance[tuple-10000000000000000]"
+   ]
+  },
+  {
+   "fix": "00acdd45aa07953ee73836bee550a03f348fb570",
+   "parent": "820ab17d91653dcbcf8bd24c4997b2ae00887a0c",
+   "tests": [
+    "tests/test_numerical.py::test_round_large_finite_float_does_not_overflow[-1e+200]",
+    "tests/test_numerical.py::test_round_large_finite_float_does_not_overflow[-1e+308]",
+    "tests/test_numerical.py::test_round_large_finite_float_does_not_overflow[1e+200]",
+    "tests/test_numerical.py::test_round_large_finite_float_does_not_overflow[1e+308]",
+    "tests/test_numerical.py::test_round_large_finite_floats_in_a_collection"
+   ]
+  },
+  {
+   "fix": "56e69c434099db391d3b43f378da23cee866617d",
+   "parent": "00acdd45aa07953ee73836bee550a03f348fb570",
+   "tests": [
+    "tests/test_numerical.py::test_scale_preserves_finite_results_for_extreme_values[values0-1-expected0]",
+    "tests/test_numerical.py::test_scale_preserves_finite_results_for_extreme_values[values1-1e-308-expected1]",
+    "tests/test_numerical.py::test_scale_preserves_finite_results_for_extreme_values[values2-1e+308-expected2]",
+    "tests/test_numerical.py::test_scale_preserves_finite_results_for_extreme_values[values3-1-expected3]"
+   ]
+  },
+  {
+   "fix": "2086231cf4cd0cf369cd4c9fe1aed2af2cd2810a",
+   "parent": "56e69c434099db391d3b43f378da23cee866617d",
+   "tests": [
+    "tests/test_numerical.py::test_median_does_not_overflow_finite_middle_values[values0]",
+    "tests/test_numerical.py::test_median_does_not_overflow_finite_middle_values[values1]",
+    "tests/test_numerical.py::test_median_does_not_overflow_finite_middle_values[values2]"
+   ]
+  },
+  {
+   "fix": "9451cc72c2c08c17f3d913df793c386e7bb11cff",
+   "parent": "2086231cf4cd0cf369cd4c9fe1aed2af2cd2810a",
+   "tests": [
+    "tests/test_objects.py::test_merge_distinguishes_numeric_strings_from_integer_keys[defaults_deep]",
+    "tests/test_objects.py::test_merge_distinguishes_numeric_strings_from_integer_keys[merge]",
+    "tests/test_objects.py::test_merge_distinguishes_numeric_strings_from_integer_keys[merge_with]",
+    "tests/test_objects.py::test_merge_with_customizer_reads_literal_mapping_key"
+   ]
+  },
+  {
+   "fix": "973f113dc7314fa4002faf4c98e2e2e296528674",
+   "parent": "dc6209c838eab89d1e0aa9214bda359eb522fd96",
+   "tests": [
+    "tests/test_arrays.py::test_drop_while_preserves_mapping_values_and_keys",
+    "tests/test_arrays.py::test_drop_while_stops_calling_predicate_at_first_false[iter]"
+   ]
+  },
+  {
+   "fix": "82779934cc32834b0d8d0fefcff8dae3a635cad8",
+   "parent": "973f113dc7314fa4002faf4c98e2e2e296528674",
+   "tests": [
+    "tests/test_functions.py::test_ary_negative_limit_under_optimization"
+   ]
+  },
+  {
+   "fix": "7f406e77eaf4d9ced80dfad74a5c01ff66d89d6b",
+   "parent": "82779934cc32834b0d8d0fefcff8dae3a635cad8",
+   "tests": [
+    "tests/test_collections.py::test_nest_with_no_grouping_properties_returns_original[properties1-iter]",
+    "tests/test_collections.py::test_nest_with_no_grouping_properties_returns_original[properties1-list]",
+    "tests/test_collections.py::test_nest_with_no_grouping_properties_returns_original[properties2-iter]",
+    "tests/test_collections.py::test_nest_with_no_grouping_properties_returns_original[properties2-list]"
+   ]
+  },
+  {
+   "fix": "8fc153d661fb55f2472f6a979f971a0c01c25256",
+   "parent": "7f406e77eaf4d9ced80dfad74a5c01ff66d89d6b",
+   "tests": [
+    "tests/test_arrays.py::test_flatten_deep_beyond_recursion_limit[iter]",
+    "tests/test_arrays.py::test_flatten_deep_beyond_recursion_limit[list]",
+    "tests/test_arrays.py::test_flatten_deep_beyond_recursion_limit[tuple]",
+    "tests/test_arrays.py::test_flatten_depth_beyond_recursion_limit_preserves_boundary[iter]",
+    "tests/test_arrays.py::test_flatten_depth_beyond_recursion_limit_preserves_boundary[list]",
+    "tests/test_arrays.py::test_flatten_depth_beyond_recursion_limit_preserves_boundary[tuple]"
+   ]
+  },
+  {
+   "fix": "4a1a9b740747909eee58014f7313ec5e54c6ef08",
+   "parent": "8fc153d661fb55f2472f6a979f971a0c01c25256",
+   "tests": [
+    "tests/test_objects.py::test_map_values_deep_parses_prefix_once[property_path2-expected_path2]",
+    "tests/test_objects.py::test_map_values_deep_preserves_literal_keys_in_callback_paths[obj0-expected0]",
+    "tests/test_objects.py::test_map_values_deep_preserves_literal_keys_in_callback_paths[obj1-expected1]",
+    "tests/test_objects.py::test_map_values_deep_preserves_literal_keys_in_callback_paths[obj2-expected2]",
+    "tests/test_objects.py::test_map_values_deep_preserves_literal_keys_in_callback_paths[obj3-expected3]",
+    "tests/test_objects.py::test_map_values_deep_preserves_literal_keys_in_callback_paths[obj4-expected4]",
+    "tests/test_objects.py::test_map_values_deep_preserves_literal_keys_in_callback_paths[obj5-expected5]"
+   ]
+  },
+  {
+   "fix": "1e8fdbe0795a35d3acd93351db8c10ea5ffb638b",
+   "parent": "4a1a9b740747909eee58014f7313ec5e54c6ef08",
+   "tests": [
+    "tests/test_objects.py::test_deep_customizer_preserves_frozen_parent_attributes[<lambda>-expected0]",
+    "tests/test_objects.py::test_deep_customizer_preserves_frozen_parent_attributes[multiply_numbers-expected1]",
+    "tests/test_objects.py::test_deep_customizer_updates_mutable_children_inside_tuples[False]",
+    "tests/test_objects.py::test_deep_customizer_updates_mutable_children_inside_tuples[True]",
+    "tests/test_objects.py::test_default_deep_customizer_accepts_immutable_sequences[source0]",
+    "tests/test_objects.py::test_default_deep_customizer_accepts_immutable_sequences[source1]",
+    "tests/test_objects.py::test_default_deep_customizer_accepts_immutable_sequences[source2]",
+    "tests/test_objects.py::test_default_deep_customizer_preserves_tuple_list_cycles"
+   ]
+  },
+  {
+   "fix": "e47abfcaa3a760e1c5f07bbe578a20159f9311f7",
+   "parent": "1e8fdbe0795a35d3acd93351db8c10ea5ffb638b",
+   "tests": [
+    "tests/test_objects.py::test_clone_with_mapping_data_attributes[False-items]",
+    "tests/test_objects.py::test_clone_with_mapping_data_attributes[False-iteritems]",
+    "tests/test_objects.py::test_clone_with_mapping_data_attributes[True-items]",
+    "tests/test_objects.py::test_clone_with_mapping_data_attributes[True-iteritems]",
+    "tests/test_objects.py::test_iterable_with_noncallable_items",
+    "tests/test_objects.py::test_iterator_callable_mapping_methods_with_data_attributes[ItemsObject-iteritems]",
+    "tests/test_objects.py::test_object_transforms_with_mapping_data_attributes[map_values-expected2]",
+    "tests/test_objects.py::test_object_transforms_with_mapping_data_attributes[to_pairs-expected0]",
+    "tests/test_objects.py::test_object_transforms_with_mapping_data_attributes[values-expected1]"
+   ]
+  },
+  {
+   "fix": "6b41d2f968bcaa2810d40c60d263a159f3fa9880",
+   "parent": "e47abfcaa3a760e1c5f07bbe578a20159f9311f7",
+   "tests": [
+    "tests/test_numerical.py::test_moving_mean_rejects_nonpositive_windows[-1-array0]",
+    "tests/test_numerical.py::test_moving_mean_rejects_nonpositive_windows[-1-array1]",
+    "tests/test_numerical.py::test_moving_mean_rejects_nonpositive_windows[0_0-array0]",
+    "tests/test_numerical.py::test_moving_mean_rejects_nonpositive_windows[0_0-array1]",
+    "tests/test_numerical.py::test_moving_mean_rejects_nonpositive_windows[0_1-array0]",
+    "tests/test_numerical.py::test_moving_mean_rejects_nonpositive_windows[0_1-array1]"
+   ]
+  },
+  {
+   "fix": "f2d98afac2f5701dad6f6464428e6dce4f5f0a90",
+   "parent": "6b41d2f968bcaa2810d40c60d263a159f3fa9880",
+   "tests": [
+    "tests/test_strings.py::test_deburr_latin_extended_a[\\u011f\\xfc\\u015f\\u0131\\xf6\\xe7-gusioc]",
+    "tests/test_strings.py::test_deburr_latin_extended_a[\\u0130stanbul-Istanbul]",
+    "tests/test_strings.py::test_deburr_latin_extended_a[\\u0132",
+    "tests/test_strings.py::test_deburr_latin_extended_a[\\u0141ukasz",
+    "tests/test_strings.py::test_deburr_latin_extended_a[\\u0142\\xf3\\u0142\\u0107-lolc]",
+    "tests/test_strings.py::test_deburr_latin_extended_a[\\u0152uvre-Oeuvre]",
+    "tests/test_strings.py::test_deburr_latin_extended_a[a\\u0327-a]",
+    "tests/test_strings.py::test_deburr_latin_extended_a[e\\u0301\\u0302x-ex]",
+    "tests/test_strings.py::test_deburr_latin_extended_a[s\\u0153ur-soeur]"
+   ]
+  },
+  {
+   "fix": "1cf4661768b671a3f08a2c18b0307961cdb17c66",
+   "parent": "f2d98afac2f5701dad6f6464428e6dce4f5f0a90",
+   "tests": [
+    "tests/test_utilities.py::test_random_float[case7-True--1e+308-1e+308]",
+    "tests/test_utilities.py::test_random_preserves_explicit_bounds_and_defaults",
+    "tests/test_utilities.py::test_random_single_float_bound",
+    "tests/test_utilities.py::test_random_single_integer_bound[-5-expected1]",
+    "tests/test_utilities.py::test_random_single_integer_bound[0-expected2]",
+    "tests/test_utilities.py::test_random_single_integer_bound[5-expected0]"
+   ]
+  },
+  {
+   "fix": "378783577e33be74d88b980af4050fbfafa0666c",
+   "parent": "1cf4661768b671a3f08a2c18b0307961cdb17c66",
+   "tests": [
+    "tests/pytest_mypy_testing/test_functions.py::test_mypy_over_args_preserves_remaining_parameters",
+    "tests/test_functions.py::test_over_args_forwards_keyword_only_arguments",
+    "tests/test_functions.py::test_over_args_forwards_self_keyword_without_transforming_it"
+   ]
+  },
+  {
+   "fix": "b6bd031de47134b8e3c3977fbe65bf13cc51a205",
+   "parent": "378783577e33be74d88b980af4050fbfafa0666c",
+   "tests": [
+    "tests/test_functions.py::test_partial_bound_positional_and_keyword_slot_as_iteratee",
+    "tests/test_functions.py::test_partial_keyword_bound_argument_argcount[partial]",
+    "tests/test_functions.py::test_partial_keyword_bound_argument_argcount[partial_right]",
+    "tests/test_functions.py::test_partial_keyword_bound_argument_argcount_with_bound_positional[partial]",
+    "tests/test_functions.py::test_partial_keyword_bound_argument_argcount_with_bound_positional[partial_right]",
+    "tests/test_functions.py::test_partial_keyword_bound_argument_argcount_with_implicit_first_parameter[partial]",
+    "tests/test_functions.py::test_partial_keyword_bound_argument_argcount_with_implicit_first_parameter[partial_right]",
+    "tests/test_functions.py::test_partial_keyword_bound_method_as_iteratee",
+    "tests/test_functions.py::test_partial_keyword_bound_middle_argument_as_iteratee[partial]",
+    "tests/test_functions.py::test_partial_keyword_bound_middle_argument_as_iteratee[partial_right]"
+   ]
+  },
+  {
+   "fix": "0dd09c63bdff98ea0c715d824f8b4584a4e553f6",
+   "parent": "b6bd031de47134b8e3c3977fbe65bf13cc51a205",
+   "tests": [
+    "tests/test_collections.py::test_order_by_does_not_truth_test_order_iterable"
+   ]
+  },
+  {
+   "fix": "195d3dbcd0a274dc14c1dc22a18069723c07f5b6",
+   "parent": "0dd09c63bdff98ea0c715d824f8b4584a4e553f6",
+   "tests": [
+    "tests/test_objects.py::test_merge_nested_chainmap_retains_parent_layers",
+    "tests/test_objects.py::test_merge_nested_mapping_types[ChainMap-ChainMap-defaults_deep]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[ChainMap-ChainMap-merge]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[ChainMap-ChainMap-merge_with]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[ChainMap-UserDict-defaults_deep]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[ChainMap-UserDict-merge]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[ChainMap-UserDict-merge_with]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[ChainMap-dict-defaults_deep]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[ChainMap-dict-merge]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[ChainMap-dict-merge_with]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[UserDict-ChainMap-defaults_deep]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[UserDict-ChainMap-merge]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[UserDict-ChainMap-merge_with]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[UserDict-UserDict-defaults_deep]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[UserDict-UserDict-merge]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[UserDict-UserDict-merge_with]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[UserDict-dict-defaults_deep]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[UserDict-dict-merge]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[UserDict-dict-merge_with]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[dict-ChainMap-defaults_deep]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[dict-ChainMap-merge]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[dict-ChainMap-merge_with]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[dict-UserDict-defaults_deep]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[dict-UserDict-merge]",
+    "tests/test_objects.py::test_merge_nested_mapping_types[dict-UserDict-merge_with]",
+    "tests/test_objects.py::test_merge_nested_mappings_in_lists[ChainMap]",
+    "tests/test_objects.py::test_merge_nested_mappings_in_lists[UserDict]",
+    "tests/test_objects.py::test_merge_with_customizes_nested_mapping_values[ChainMap]",
+    "tests/test_objects.py::test_merge_with_customizes_nested_mapping_values[UserDict]"
+   ]
+  },
+  {
+   "fix": "8493b506d7bd8bc44f49104b0acc62574f669d90",
+   "parent": "195d3dbcd0a274dc14c1dc22a18069723c07f5b6",
+   "tests": [
+    "tests/test_arrays.py::test_index_of_range[sequence0-14-0-2]",
+    "tests/test_arrays.py::test_index_of_range[sequence1-14-3--1]",
+    "tests/test_arrays.py::test_index_of_range[sequence10-999999999999999999999999999999--2-999999999999999999999999999999]",
+    "tests/test_arrays.py::test_index_of_range[sequence2-14--3-2]",
+    "tests/test_arrays.py::test_index_of_range[sequence3-14--2--1]",
+    "tests/test_arrays.py::test_index_of_range[sequence4-14--100-2]",
+    "tests/test_arrays.py::test_index_of_range[sequence5-14-2-3]",
+    "tests/test_arrays.py::test_index_of_range[sequence6-14-100--1]",
+    "tests/test_arrays.py::test_index_of_range[sequence7-15-0--1]",
+    "tests/test_arrays.py::test_index_of_range[sequence8-14.0-0-2]",
+    "tests/test_arrays.py::test_index_of_range[sequence9-0-0--1]"
+   ]
+  },
+  {
+   "fix": "00bd926170e4e7f7cd91eec38f3af796202418f1",
+   "parent": "8493b506d7bd8bc44f49104b0acc62574f669d90",
+   "tests": [
+    "tests/test_collections.py::test_includes_mapping_offset[1--1-False-UserDict]",
+    "tests/test_collections.py::test_includes_mapping_offset[1--1-False-mappingproxy]",
+    "tests/test_collections.py::test_includes_mapping_offset[1--10-True-UserDict]",
+    "tests/test_collections.py::test_includes_mapping_offset[1--10-True-mappingproxy]",
+    "tests/test_collections.py::test_includes_mapping_offset[1-1-False-UserDict]",
+    "tests/test_collections.py::test_includes_mapping_offset[1-1-False-mappingproxy]",
+    "tests/test_collections.py::test_includes_mapping_offset[1-10-False-UserDict]",
+    "tests/test_collections.py::test_includes_mapping_offset[1-10-False-mappingproxy]",
+    "tests/test_collections.py::test_includes_mapping_offset[2-1-True-UserDict]",
+    "tests/test_collections.py::test_includes_mapping_offset[2-1-True-mappingproxy]",
+    "tests/test_collections.py::test_includes_mapping_offset[3--1-True-UserDict]",
+    "tests/test_collections.py::test_includes_mapping_offset[3--1-True-mappingproxy]",
+    "tests/test_collections.py::test_includes_mapping_offset[3-3-False-UserDict]",
+    "tests/test_collections.py::test_includes_mapping_offset[3-3-False-mappingproxy]",
+    "tests/test_collections.py::test_includes_mapping_offset[a-0-False-UserDict]",
+    "tests/test_collections.py::test_includes_mapping_offset[a-0-False-mappingproxy]"
+   ]
+  },
+  {
+   "fix": "05548fb5f5d1bf09e6aa9c07db6c947b477a923b",
+   "parent": "00bd926170e4e7f7cd91eec38f3af796202418f1",
+   "tests": [
+    "tests/test_strings.py::test_slugify[\\xc6r\\xf8sk\\xf8bing"
+   ]
+  },
+  {
+   "fix": "690c8723c94496aed22770320784d1d89fd53a22",
+   "parent": "05548fb5f5d1bf09e6aa9c07db6c947b477a923b",
+   "tests": [
+    "tests/test_arrays.py::test_nth_leaves_remaining_items_in_the_iterator",
+    "tests/test_arrays.py::test_nth_only_consumes_through_the_requested_position[0]",
+    "tests/test_arrays.py::test_nth_only_consumes_through_the_requested_position[2]"
+   ]
+  },
+  {
+   "fix": "e8ea6b6bfb99ee99f77f7f7de6406c18b09e973f",
+   "parent": "690c8723c94496aed22770320784d1d89fd53a22",
+   "tests": [
+    "tests/test_functions.py::test_curry_callable_instance[curry]",
+    "tests/test_functions.py::test_curry_callable_instance[curry_right]",
+    "tests/test_functions.py::test_curry_callable_instance_zero_and_defaults[curry]",
+    "tests/test_functions.py::test_curry_callable_instance_zero_and_defaults[curry_right]",
+    "tests/test_functions.py::test_curry_class_constructor[curry]",
+    "tests/test_functions.py::test_curry_class_constructor[curry_right]",
+    "tests/test_functions.py::test_curry_other_callable_controls[curry]",
+    "tests/test_functions.py::test_curry_other_callable_controls[curry_right]"
+   ]
+  },
+  {
+   "fix": "77da266730b6891c02550f7eae694e13bd62b991",
+   "parent": "286778d9367abbb38400aecb7e268ce72f3e53aa",
+   "tests": [
+    "tests/test_numerical.py::test_slope_avoids_intermediate_float_overflow[point10-point20]",
+    "tests/test_numerical.py::test_slope_avoids_intermediate_float_overflow[point11-point21]",
+    "tests/test_numerical.py::test_slope_avoids_intermediate_float_overflow[point12-point22]",
+    "tests/test_numerical.py::test_slope_avoids_intermediate_float_overflow[point13-point23]",
+    "tests/test_numerical.py::test_slope_avoids_intermediate_float_overflow[point14-point24]",
+    "tests/test_numerical.py::test_slope_avoids_intermediate_float_overflow[point15-point25]"
+   ]
+  },
+  {
+   "fix": "69ba27fdc9a80714333e8690873ee5db229761b0",
+   "parent": "77da266730b6891c02550f7eae694e13bd62b991",
+   "tests": [
+    "tests/test_strings.py::test_padding_characters_are_unused_when_text_is_wide_enough[2-pad_end]",
+    "tests/test_strings.py::test_padding_characters_are_unused_when_text_is_wide_enough[2-pad_start]",
+    "tests/test_strings.py::test_padding_characters_are_unused_when_text_is_wide_enough[3-pad_end]",
+    "tests/test_strings.py::test_padding_characters_are_unused_when_text_is_wide_enough[3-pad_start]"
+   ]
+  },
+  {
+   "fix": "69e30282fdd482d5254b7878690f2303e31c6383",
+   "parent": "69ba27fdc9a80714333e8690873ee5db229761b0",
+   "tests": [
+    "tests/test_predicates.py::test_is_match_does_not_create_missing_defaultdict_entries",
+    "tests/test_predicates.py::test_is_match_requires_literal_keys_in_nested_mappings[False-ChainMap]",
+    "tests/test_predicates.py::test_is_match_requires_literal_keys_in_nested_mappings[False-UserDict]",
+    "tests/test_predicates.py::test_is_match_requires_literal_keys_in_nested_mappings[False-dict]",
+    "tests/test_predicates.py::test_is_match_requires_literal_keys_in_nested_mappings[True-ChainMap]",
+    "tests/test_predicates.py::test_is_match_requires_literal_keys_in_nested_mappings[True-UserDict]",
+    "tests/test_predicates.py::test_is_match_requires_literal_keys_in_nested_mappings[True-dict]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[+1-ChainMap]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[+1-UserDict]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[+1-dict]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[-1-ChainMap]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[-1-UserDict]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[-1-dict]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[01-ChainMap]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[01-UserDict]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[01-dict]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[1-ChainMap]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[1-UserDict]",
+    "tests/test_predicates.py::test_is_match_requires_literal_mapping_keys[1-dict]",
+    "tests/test_predicates.py::test_mapping_match_predicates_filter_records_by_literal_keys[ChainMap]",
+    "tests/test_predicates.py::test_mapping_match_predicates_filter_records_by_literal_keys[UserDict]",
+    "tests/test_predicates.py::test_mapping_match_predicates_filter_records_by_literal_keys[dict]"
+   ]
+  },
+  {
+   "fix": "47f214ef2b5ca8d7489e44f1fe03b731956271ed",
+   "parent": "69e30282fdd482d5254b7878690f2303e31c6383",
+   "tests": [
+    "tests/test_objects.py::test_get[case29-value]",
+    "tests/test_objects.py::test_set_[case16-expected16]",
+    "tests/test_utilities.py::test_to_path[a.b\\\\\\\\.c-expected8]",
+    "tests/test_utilities.py::test_to_path[a\\\\\\\\.b.c-expected7]"
+   ]
+  },
+  {
+   "fix": "8ee6cb7652b4a0c0d85d0ff9340b63be53cbbd01",
+   "parent": "47f214ef2b5ca8d7489e44f1fe03b731956271ed",
+   "tests": [
+    "tests/test_objects.py::test_to_boolean_regex_patterns_are_independent[patterns0-YeS-True-False]",
+    "tests/test_objects.py::test_to_boolean_regex_patterns_are_independent[patterns0-YeS-True-True]",
+    "tests/test_objects.py::test_to_boolean_regex_patterns_are_independent[patterns1-never-None-False]",
+    "tests/test_objects.py::test_to_boolean_regex_patterns_are_independent[patterns1-never-None-True]",
+    "tests/test_objects.py::test_to_boolean_regex_patterns_are_independent[patterns2-yy-True-False]",
+    "tests/test_objects.py::test_to_boolean_regex_patterns_are_independent[patterns2-yy-True-True]",
+    "tests/test_objects.py::test_to_boolean_regex_patterns_are_independent[patterns5-yes-True-False]",
+    "tests/test_objects.py::test_to_boolean_regex_patterns_are_independent[patterns5-yes-True-True]",
+    "tests/test_objects.py::test_to_boolean_regex_patterns_are_independent[patterns6-never-None-False]",
+    "tests/test_objects.py::test_to_boolean_regex_patterns_are_independent[patterns6-never-None-True]"
+   ]
+  },
+  {
+   "fix": "f427737c2edbf513df6cada6079ff3f8a721f0c9",
+   "parent": "8ee6cb7652b4a0c0d85d0ff9340b63be53cbbd01",
+   "tests": [
+    "tests/test_objects.py::test_to_number_finite_overflow[1--1e+308]",
+    "tests/test_objects.py::test_to_number_finite_overflow[1--1e308]",
+    "tests/test_objects.py::test_to_number_finite_overflow[1-1e+308]",
+    "tests/test_objects.py::test_to_number_finite_overflow[1-1e308]",
+    "tests/test_objects.py::test_to_number_finite_overflow[100--1e+308]",
+    "tests/test_objects.py::test_to_number_finite_overflow[100--1e308]",
+    "tests/test_objects.py::test_to_number_finite_overflow[100-1e+308]",
+    "tests/test_objects.py::test_to_number_finite_overflow[100-1e308]",
+    "tests/test_objects.py::test_to_number_finite_overflow[308--1e+308]",
+    "tests/test_objects.py::test_to_number_finite_overflow[308--1e308]",
+    "tests/test_objects.py::test_to_number_finite_overflow[308-1e+308]",
+    "tests/test_objects.py::test_to_number_finite_overflow[308-1e308]"
+   ]
+  },
+  {
+   "fix": "0d1ede3715eb41b42a831f77eaab1c153da03952",
+   "parent": "8470b6d3683c67406eb696f4bfe7a2a754487d9d",
+   "tests": [
+    "tests/test_arrays.py::test_last_index_of_large_ranges[array0-0-None-0]",
+    "tests/test_arrays.py::test_last_index_of_large_ranges[array1-999999999999999999999999999999-None-999999999999999999999999999999]",
+    "tests/test_arrays.py::test_last_index_of_large_ranges[array2-999999999999999999999999999999-999999999999999999999999999998--1]",
+    "tests/test_arrays.py::test_last_index_of_large_ranges[array3-999999999999999999999999999999--1-999999999999999999999999999999]",
+    "tests/test_arrays.py::test_last_index_of_large_ranges[array4-999999999999999999999999999999--2--1]",
+    "tests/test_arrays.py::test_last_index_of_large_ranges[array5-0--1000000000000000000000000000001-0]",
+    "tests/test_arrays.py::test_last_index_of_large_ranges[array6-1-None-999999999999999999999999999999]",
+    "tests/test_arrays.py::test_last_index_of_large_ranges[array7-3-None--1]",
+    "tests/test_arrays.py::test_last_index_of_large_ranges[array8-4--1-2]"
+   ]
+  },
+  {
+   "fix": "1f72e602660c05e77be39e54cdd49c561533ca20",
+   "parent": "0d1ede3715eb41b42a831f77eaab1c153da03952",
+   "tests": [
+    "tests/pytest_mypy_testing/test_functions.py::test_mypy_wrappers_forward_self_keyword",
+    "tests/test_functions.py::test_composing_wrappers_forward_self_keyword",
+    "tests/test_functions.py::test_curried_wrappers_forward_self_keyword[curry]",
+    "tests/test_functions.py::test_curried_wrappers_forward_self_keyword[curry_right]",
+    "tests/test_functions.py::test_debounce_forwards_self_keyword",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[after]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[ary]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[before]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[curry]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[curry_right]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[flip]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[flow]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[flow_right]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[once]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[partial]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[partial_right]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[rearg]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[throttle]",
+    "tests/test_functions.py::test_wrappers_forward_self_keyword[unary]"
+   ]
+  },
+  {
+   "fix": "5179317f9a3a2d865e1228b756ebf950bb7a2ebe",
+   "parent": "1f72e602660c05e77be39e54cdd49c561533ca20",
+   "tests": [
+    "tests/test_objects.py::test_assign_mapping_source_snapshot[False]",
+    "tests/test_objects.py::test_assign_mapping_source_snapshot[True]",
+    "tests/test_objects.py::test_assign_mapping_sources[False-False-assign-MappingSource]",
+    "tests/test_objects.py::test_assign_mapping_sources[False-False-assign-NonCallableCopyMapping]",
+    "tests/test_objects.py::test_assign_mapping_sources[False-False-assign_with-MappingSource]",
+    "tests/test_objects.py::test_assign_mapping_sources[False-False-assign_with-NonCallableCopyMapping]",
+    "tests/test_objects.py::test_assign_mapping_sources[False-True-assign-MappingSource]",
+    "tests/test_objects.py::test_assign_mapping_sources[False-True-assign-NonCallableCopyMapping]",
+    "tests/test_objects.py::test_assign_mapping_sources[False-True-assign_with-MappingSource]",
+    "tests/test_objects.py::test_assign_mapping_sources[False-True-assign_with-NonCallableCopyMapping]",
+    "tests/test_objects.py::test_assign_mapping_sources[True-False-assign-MappingSource]",
+    "tests/test_objects.py::test_assign_mapping_sources[True-False-assign-NonCallableCopyMapping]",
+    "tests/test_objects.py::test_assign_mapping_sources[True-False-assign_with-MappingSource]",
+    "tests/test_objects.py::test_assign_mapping_sources[True-False-assign_with-NonCallableCopyMapping]",
+    "tests/test_objects.py::test_assign_mapping_sources[True-True-assign-MappingSource]",
+    "tests/test_objects.py::test_assign_mapping_sources[True-True-assign-NonCallableCopyMapping]",
+    "tests/test_objects.py::test_assign_mapping_sources[True-True-assign_with-MappingSource]",
+    "tests/test_objects.py::test_assign_mapping_sources[True-True-assign_with-NonCallableCopyMapping]"
+   ]
+  },
+  {
+   "fix": "9aa6c2741fd7ccbff70689628066fe029419afe5",
+   "parent": "683471ca9c062bd5e1283fbd958928fc2dffe672",
+   "tests": [
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values0-1e+200-<lambda>]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values0-1e+200-SizedIterator]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values0-1e+200-iter]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values0-1e+200-list]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values0-1e+200-tuple]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values1-1e+200-<lambda>]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values1-1e+200-SizedIterator]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values1-1e+200-iter]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values1-1e+200-list]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values1-1e+200-tuple]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values2-1e+308-<lambda>]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values2-1e+308-SizedIterator]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values2-1e+308-iter]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values2-1e+308-list]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values2-1e+308-tuple]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values3-1e+200-<lambda>]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values3-1e+200-SizedIterator]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values3-1e+200-iter]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values3-1e+200-list]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values3-1e+200-tuple]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values4-5e+199-<lambda>]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values4-5e+199-SizedIterator]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values4-5e+199-iter]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values4-5e+199-list]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values4-5e+199-tuple]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values5-1.7976931348623157e+308-<lambda>]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values5-1.7976931348623157e+308-SizedIterator]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values5-1.7976931348623157e+308-iter]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values5-1.7976931348623157e+308-list]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_overflow[values5-1.7976931348623157e+308-tuple]"
+   ]
+  },
+  {
+   "fix": "50adb5ee48a2d23010b63131c65cf85d11b5e755",
+   "parent": "9aa6c2741fd7ccbff70689628066fe029419afe5",
+   "tests": [
+    "tests/test_numerical.py::test_rounding_decimal_at_negative_precision[ceil-expected0]",
+    "tests/test_numerical.py::test_rounding_decimal_at_negative_precision[floor-expected1]",
+    "tests/test_numerical.py::test_rounding_decimal_at_negative_precision[round_-expected2]",
+    "tests/test_numerical.py::test_rounding_non_finite_decimal_at_negative_precision[value0-OverflowError-ceil]",
+    "tests/test_numerical.py::test_rounding_non_finite_decimal_at_negative_precision[value0-OverflowError-floor]",
+    "tests/test_numerical.py::test_rounding_non_finite_decimal_at_negative_precision[value0-OverflowError-round_]",
+    "tests/test_numerical.py::test_rounding_non_finite_decimal_at_negative_precision[value1-ValueError-ceil]",
+    "tests/test_numerical.py::test_rounding_non_finite_decimal_at_negative_precision[value1-ValueError-floor]",
+    "tests/test_numerical.py::test_rounding_non_finite_decimal_at_negative_precision[value1-ValueError-round_]"
+   ]
+  },
+  {
+   "fix": "99d3b9f50ac7a201c240b02565bdf6b161828fdb",
+   "parent": "50adb5ee48a2d23010b63131c65cf85d11b5e755",
+   "tests": [
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values0-1e+308-mean-<lambda>]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values0-1e+308-mean-SizedIterator]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values0-1e+308-mean-iter]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values0-1e+308-mean-list]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values0-1e+308-mean-tuple]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values0-1e+308-mean_by-<lambda>]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values0-1e+308-mean_by-SizedIterator]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values0-1e+308-mean_by-iter]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values0-1e+308-mean_by-list]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values0-1e+308-mean_by-tuple]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values1--1e+308-mean-<lambda>]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values1--1e+308-mean-SizedIterator]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values1--1e+308-mean-iter]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values1--1e+308-mean-list]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values1--1e+308-mean-tuple]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values1--1e+308-mean_by-<lambda>]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values1--1e+308-mean_by-SizedIterator]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values1--1e+308-mean_by-iter]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values1--1e+308-mean_by-list]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values1--1e+308-mean_by-tuple]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values2-0.0-mean-<lambda>]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values2-0.0-mean-SizedIterator]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values2-0.0-mean-iter]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values2-0.0-mean-list]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values2-0.0-mean-tuple]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values2-0.0-mean_by-<lambda>]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values2-0.0-mean_by-SizedIterator]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values2-0.0-mean_by-iter]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values2-0.0-mean_by-list]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values2-0.0-mean_by-tuple]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values3-5.666666666666667e+307-mean-<lambda>]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values3-5.666666666666667e+307-mean-SizedIterator]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values3-5.666666666666667e+307-mean-iter]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values3-5.666666666666667e+307-mean-list]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values3-5.666666666666667e+307-mean-tuple]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values3-5.666666666666667e+307-mean_by-<lambda>]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values3-5.666666666666667e+307-mean_by-SizedIterator]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values3-5.666666666666667e+307-mean_by-iter]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values3-5.666666666666667e+307-mean_by-list]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values3-5.666666666666667e+307-mean_by-tuple]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values4-1.7976931348623157e+308-mean-<lambda>]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values4-1.7976931348623157e+308-mean-SizedIterator]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values4-1.7976931348623157e+308-mean-iter]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values4-1.7976931348623157e+308-mean-list]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values4-1.7976931348623157e+308-mean-tuple]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values4-1.7976931348623157e+308-mean_by-<lambda>]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values4-1.7976931348623157e+308-mean_by-SizedIterator]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values4-1.7976931348623157e+308-mean_by-iter]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values4-1.7976931348623157e+308-mean_by-list]",
+    "tests/test_numerical.py::test_default_mean_finite_overflow[values4-1.7976931348623157e+308-mean_by-tuple]"
+   ]
+  },
+  {
+   "fix": "5c75fb8972290a857c70d2c067aca3ec60c30423",
+   "parent": "99d3b9f50ac7a201c240b02565bdf6b161828fdb",
+   "tests": [
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values0-1e-200-<lambda>]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values0-1e-200-SizedIterator]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values0-1e-200-iter]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values0-1e-200-list]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values0-1e-200-tuple]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values1-1e-160-<lambda>]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values1-1e-160-SizedIterator]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values1-1e-160-iter]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values1-1e-160-list]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values1-1e-160-tuple]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values2-8.16496580927726e-171-<lambda>]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values2-8.16496580927726e-171-SizedIterator]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values2-8.16496580927726e-171-iter]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values2-8.16496580927726e-171-list]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values2-8.16496580927726e-171-tuple]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values3-5e-301-<lambda>]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values3-5e-301-SizedIterator]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values3-5e-301-iter]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values3-5e-301-list]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values3-5e-301-tuple]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values4-5e-324-<lambda>]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values4-5e-324-SizedIterator]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values4-5e-324-iter]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values4-5e-324-list]",
+    "tests/test_numerical.py::test_std_deviation_intermediate_underflow[values4-5e-324-tuple]",
+    "tests/test_numerical.py::test_zscore_tiny_nonconstant_sample"
+   ]
+  },
+  {
+   "fix": "eb545d06a402cadb036076e92a1a177e4834233d",
+   "parent": "5c75fb8972290a857c70d2c067aca3ec60c30423",
+   "tests": [
+    "tests/test_numerical.py::test_variance_collection_truth_value[values5-std_deviation-AmbiguousTruthValues]",
+    "tests/test_numerical.py::test_variance_collection_truth_value[values5-variance-AmbiguousTruthValues]"
+   ]
+  },
+  {
+   "fix": "3ce7f8887b26a26972593336afdb58b34dd9001d",
+   "parent": "eb545d06a402cadb036076e92a1a177e4834233d",
+   "tests": [
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1.25--1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1.25--324]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1.25--400]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1.25-1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1.25-309]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1.25-400]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1e+308--1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1e+308--324]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1e+308--400]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1e+308-1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1e+308-309]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[-1e+308-400]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[0.0--1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[0.0--324]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[0.0--400]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[0.0-1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[0.0-309]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[0.0-400]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1.25--1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1.25--324]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1.25--400]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1.25-1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1.25-309]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1.25-400]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1e+308--1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1e+308--324]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1e+308--400]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1e+308-1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1e+308-309]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[1e+308-400]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[5e-324--1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[5e-324--324]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[5e-324--400]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[5e-324-1000]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[5e-324-309]",
+    "tests/test_numerical.py::test_round_extreme_float_precision[5e-324-400]"
+   ]
+  },
+  {
+   "fix": "7a69e0f9373bd9c21686a7d75bac4475e171e1c6",
+   "parent": "3ce7f8887b26a26972593336afdb58b34dd9001d",
+   "tests": [
+    "tests/test_strings.py::test_url_preserves_scheme_relative_authorities[paths0-//cdn.example.com/js/app.js]",
+    "tests/test_strings.py::test_url_preserves_scheme_relative_authorities[paths1-//cdn.example.com/assets/main.css]",
+    "tests/test_strings.py::test_url_preserves_scheme_relative_authorities[paths2-//cdn.example.com/app.js]",
+    "tests/test_strings.py::test_url_preserves_scheme_relative_authorities[paths3-//cdn.example.com/assets/theme.css]",
+    "tests/test_strings.py::test_url_preserves_scheme_relative_authorities[paths4-//[2001:db8::1]:8443/image.png]"
+   ]
+  },
+  {
+   "fix": "210f656c9aad5d8b50ecbe6d561fca602c61d846",
+   "parent": "7a69e0f9373bd9c21686a7d75bac4475e171e1c6",
+   "tests": [
+    "tests/test_functions.py::test_curry_infers_keyword_only_parameters[curry]",
+    "tests/test_functions.py::test_curry_infers_keyword_only_parameters[curry_right]",
+    "tests/test_functions.py::test_curry_infers_multiple_keyword_only_parameters_on_methods[curry]",
+    "tests/test_functions.py::test_curry_infers_multiple_keyword_only_parameters_on_methods[curry_right]"
+   ]
+  },
+  {
+   "fix": "43de3b788b631803a387cd04897e9e80b01b7cad",
+   "parent": "6717aa17e90fd393edff95517bee9cb1255ca77e",
+   "tests": [
+    "tests/test_numerical.py::test_zscore_intermediate_subtraction_overflow[-1-iter]",
+    "tests/test_numerical.py::test_zscore_intermediate_subtraction_overflow[-1-list]",
+    "tests/test_numerical.py::test_zscore_intermediate_subtraction_overflow[1-iter]",
+    "tests/test_numerical.py::test_zscore_intermediate_subtraction_overflow[1-list]",
+    "tests/test_numerical.py::test_zscore_mixed_integer_subtraction_overflow[-1]",
+    "tests/test_numerical.py::test_zscore_mixed_integer_subtraction_overflow[1]",
+    "tests/test_numerical.py::test_zscore_subtraction_overflow_with_property_iteratee[False]",
+    "tests/test_numerical.py::test_zscore_subtraction_overflow_with_property_iteratee[True]"
+   ]
+  },
+  {
+   "fix": "c2ef52a1b903a969bba61ed6ee00bfda553f6055",
+   "parent": "4ee9a07c8b41adbf9dd638ebd47af332a38a6aa3",
+   "tests": [
+    "tests/test_numerical.py::test_rounding_decimal_at_nonnegative_precision_ignores_context[ceil-expected0]",
+    "tests/test_numerical.py::test_rounding_decimal_at_nonnegative_precision_ignores_context[floor-expected1]",
+    "tests/test_numerical.py::test_rounding_decimal_at_nonnegative_precision_ignores_context[round_-expected2]"
+   ]
+  },
+  {
+   "fix": "b3db4087b39f2b0f1484e3550de98b131c38dafb",
+   "parent": "c2ef52a1b903a969bba61ed6ee00bfda553f6055",
+   "tests": [
+    "tests/test_numerical.py::test_slope_handles_mixed_integer_conversion_overflow[point10-point20-1.0]",
+    "tests/test_numerical.py::test_slope_handles_mixed_integer_conversion_overflow[point11-point21-1.0]",
+    "tests/test_numerical.py::test_slope_handles_mixed_integer_conversion_overflow[point12-point22--1.0]",
+    "tests/test_numerical.py::test_slope_handles_mixed_integer_conversion_overflow[point13-point23-1.0]",
+    "tests/test_numerical.py::test_slope_handles_mixed_integer_conversion_overflow[point14-point24-1.0]",
+    "tests/test_numerical.py::test_slope_handles_mixed_integer_conversion_overflow[point15-point25-1.0]",
+    "tests/test_numerical.py::test_slope_handles_mixed_integer_conversion_overflow[point16-point26-0.0]",
+    "tests/test_numerical.py::test_slope_handles_mixed_integer_conversion_overflow[point17-point27-inf]"
+   ]
+  },
+  {
+   "fix": "864eb35b904c7d242334c6b80145ef04a9ec3f85",
+   "parent": "b3db4087b39f2b0f1484e3550de98b131c38dafb",
+   "tests": [
+    "tests/test_collections.py::test_includes_deque_respects_offset[values0-2-0-True]",
+    "tests/test_collections.py::test_includes_deque_respects_offset[values1-1-1-False]",
+    "tests/test_collections.py::test_includes_deque_respects_offset[values2-2--2-True]",
+    "tests/test_collections.py::test_includes_deque_respects_offset[values3-1--2-False]",
+    "tests/test_collections.py::test_includes_deque_respects_offset[values4-1--10000000000000000000000000000000000000000-True]",
+    "tests/test_collections.py::test_includes_deque_respects_offset[values5-3-10000000000000000000000000000000000000000-False]",
+    "tests/test_collections.py::test_includes_deque_respects_offset[values6-1-0-False]"
+   ]
+  },
+  {
+   "fix": "7ec55f19e693056ed45203473e9fd9a88d38a373",
+   "parent": "864eb35b904c7d242334c6b80145ef04a9ec3f85",
+   "tests": [
+    "tests/test_numerical.py::test_mean_recovers_conversion_overflow[mean-<lambda>]",
+    "tests/test_numerical.py::test_mean_recovers_conversion_overflow[mean-SizedIterator]",
+    "tests/test_numerical.py::test_mean_recovers_conversion_overflow[mean-iter]",
+    "tests/test_numerical.py::test_mean_recovers_conversion_overflow[mean-list]",
+    "tests/test_numerical.py::test_mean_recovers_conversion_overflow[mean_by-<lambda>]",
+    "tests/test_numerical.py::test_mean_recovers_conversion_overflow[mean_by-SizedIterator]",
+    "tests/test_numerical.py::test_mean_recovers_conversion_overflow[mean_by-iter]",
+    "tests/test_numerical.py::test_mean_recovers_conversion_overflow[mean_by-list]"
+   ]
+  },
+  {
+   "fix": "d882dc91b2c716ef95105d0954b902ce206925fa",
+   "parent": "7ec55f19e693056ed45203473e9fd9a88d38a373",
+   "tests": [
+    "tests/test_chaining.py::test_chaining_saved_method_calls_are_independent[False]",
+    "tests/test_chaining.py::test_chaining_saved_method_calls_are_independent[True]",
+    "tests/test_chaining.py::test_chaining_saved_method_preserves_existing_pipeline",
+    "tests/test_chaining.py::test_chaining_saved_method_with_late_values"
+   ]
+  },
+  {
+   "fix": "1d055c4ee715307f42dbadfe9e311ea661d80b8a",
+   "parent": "d882dc91b2c716ef95105d0954b902ce206925fa",
+   "tests": [
+    "tests/test_objects.py::test_to_list_mapping_values[False-ChainMap]",
+    "tests/test_objects.py::test_to_list_mapping_values[False-UserDict]",
+    "tests/test_objects.py::test_to_list_mapping_values[False-mappingproxy]",
+    "tests/test_objects.py::test_to_list_mapping_values[True-ChainMap]",
+    "tests/test_objects.py::test_to_list_mapping_values[True-UserDict]",
+    "tests/test_objects.py::test_to_list_mapping_values[True-mappingproxy]"
+   ]
+  },
+  {
+   "fix": "2611c73663fbbed9d0fbc25340d286e1d602c454",
+   "parent": "1d055c4ee715307f42dbadfe9e311ea661d80b8a",
+   "tests": [
+    "tests/test_functions.py::test_partial_positional_only_keyword_name_as_iteratee[callable-partial]",
+    "tests/test_functions.py::test_partial_positional_only_keyword_name_as_iteratee[callable-partial_right]",
+    "tests/test_functions.py::test_partial_positional_only_keyword_name_as_iteratee[class_method-partial]",
+    "tests/test_functions.py::test_partial_positional_only_keyword_name_as_iteratee[class_method-partial_right]",
+    "tests/test_functions.py::test_partial_positional_only_keyword_name_as_iteratee[function-partial]",
+    "tests/test_functions.py::test_partial_positional_only_keyword_name_as_iteratee[function-partial_right]",
+    "tests/test_functions.py::test_partial_positional_only_keyword_name_as_iteratee[method-partial]",
+    "tests/test_functions.py::test_partial_positional_only_keyword_name_as_iteratee[method-partial_right]",
+    "tests/test_functions.py::test_partial_positional_only_name_with_keyword_bound_slot[partial]",
+    "tests/test_functions.py::test_partial_positional_only_name_with_keyword_bound_slot[partial_right]"
+   ]
+  },
+  {
+   "fix": "a073c718f9fccf685cfba59996eca02a9eef0499",
+   "parent": "2611c73663fbbed9d0fbc25340d286e1d602c454",
+   "tests": [
+    "tests/test_numerical.py::test_scale_recovers_from_extreme_intermediate_ratios[values0-1e+200-expected0]",
+    "tests/test_numerical.py::test_scale_recovers_from_extreme_intermediate_ratios[values1-1e-200-expected1]",
+    "tests/test_numerical.py::test_scale_recovers_from_extreme_intermediate_ratios[values2-2.0-expected2]"
+   ]
+  },
+  {
+   "fix": "76a07a9ac42ff3d772e72420eb66b0395fcbb4f1",
+   "parent": "a073c718f9fccf685cfba59996eca02a9eef0499",
+   "tests": [
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj10-cr_code]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj11-cr_frame]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj12-gi_code]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj13-gi_frame]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj14-tb_frame]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj15-tb_next]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj16-f_globals]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj17-f_locals]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj18-f_builtins]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj19-f_back]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj20-f_code]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj8-ag_code]",
+    "tests/test_objects.py::test_get__raises_for_objects_when_path_restricted[obj9-ag_frame]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case10]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case11]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case12]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case13]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case14]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case15]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case16]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case17]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case18]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case19]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case20]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case21]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case22]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case23]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case24]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case25]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case26]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case27]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case28]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case29]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case30]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case31]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case38]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case39]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case40]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case41]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case42]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case43]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case44]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case45]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case46]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case47]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case48]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case49]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case50]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case51]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case52]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case53]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case54]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case55]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case56]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case57]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case58]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case59]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case60]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case61]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case62]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case63]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case6]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case7]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case8]",
+    "tests/test_objects.py::test_invoke__raises_for_objects_when_path_restricted[case9]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[ag_code]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[ag_frame]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[cr_code]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[cr_frame]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[f_back]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[f_builtins]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[f_code]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[f_globals]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[f_locals]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[gi_code]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[gi_frame]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[tb_frame]",
+    "tests/test_objects.py::test_set__raises_for_objects_when_path_restricted[tb_next]"
+   ]
+  },
+  {
+   "fix": "93ef0ac9393695741f8f4175f0cb8a14f49209b9",
+   "parent": "76a07a9ac42ff3d772e72420eb66b0395fcbb4f1",
+   "tests": [
+    "tests/test_objects.py::test_parse_int[case11--10]",
+    "tests/test_objects.py::test_parse_int[case12-10]",
+    "tests/test_objects.py::test_parse_int[case13-10]",
+    "tests/test_objects.py::test_parse_int[case8-10]"
+   ]
+  },
+  {
+   "fix": "047dc174463b2cf9cf1a7beae77c103b60e89caa",
+   "parent": "8fc8233b719e7c76ad919a1a4bf9b7a5c75691c9",
+   "tests": [
+    "tests/test_chaining.py::test_long_chain_callback_order_and_reuse[1100]",
+    "tests/test_chaining.py::test_long_chains[commit]",
+    "tests/test_chaining.py::test_long_chains[late]",
+    "tests/test_chaining.py::test_long_chains[override]",
+    "tests/test_chaining.py::test_long_chains[plant]",
+    "tests/test_chaining.py::test_long_chains[value]"
+   ]
+  },
+  {
+   "fix": "5347e568bee084aa652369cf1efd0767a9cce490",
+   "parent": "047dc174463b2cf9cf1a7beae77c103b60e89caa",
+   "tests": [
+    "tests/test_strings.py::test_camel_case[1st",
+    "tests/test_strings.py::test_camel_case[21ST",
+    "tests/test_strings.py::test_camel_case[2ndItem-2ndItem]",
+    "tests/test_strings.py::test_camel_case[the"
+   ]
+  },
+  {
+   "fix": "0e7bc6aecd5a9a5d54df9162f03783a3369d609c",
+   "parent": "5347e568bee084aa652369cf1efd0767a9cce490",
+   "tests": [
+    "tests/test_objects.py::test_to_number_negative_precision_preserves_exact_multiple[100000000000.0]",
+    "tests/test_objects.py::test_to_number_negative_precision_preserves_exact_multiple[100000000000_0]",
+    "tests/test_objects.py::test_to_number_negative_precision_preserves_exact_multiple[100000000000_1]"
+   ]
+  },
+  {
+   "fix": "1c30791c4a99193526e327fcff667fd8ea20e92a",
+   "parent": "0e7bc6aecd5a9a5d54df9162f03783a3369d609c",
+   "tests": [
+    "tests/test_strings.py::test_case_functions_split_an_emoji[kebab_case-foo-\\U0001f600-bar]",
+    "tests/test_strings.py::test_case_functions_split_an_emoji[lower_case-foo",
+    "tests/test_strings.py::test_case_functions_split_an_emoji[snake_case-foo_\\U0001f600_bar]",
+    "tests/test_strings.py::test_case_functions_split_an_emoji[start_case-Foo",
+    "tests/test_strings.py::test_case_functions_split_an_emoji[upper_case-FOO",
+    "tests/test_strings.py::test_words[\\U0001f600\\U0001f600-expected8]",
+    "tests/test_strings.py::test_words[a\\U0001f44d\\U0001f3fdb-expected9]",
+    "tests/test_strings.py::test_words[a\\U0001f468\\u200d\\U0001f469\\u200d\\U0001f467b-expected11]",
+    "tests/test_strings.py::test_words[foo\\U0001f600bar-expected7]",
+    "tests/test_strings.py::test_words[x\\U0001f1ee\\U0001f1f3y-expected10]"
+   ]
+  },
+  {
+   "fix": "5dac491208300fbff4093a25f9a8e13c4150ffe4",
+   "parent": "1c30791c4a99193526e327fcff667fd8ea20e92a",
+   "tests": [
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[-0.99999999999999999-0-False]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[-0.99999999999999999-0-True]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[-1.99999999999999999--1-False]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[-1.99999999999999999--1-True]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[-9007199254740993.9--9007199254740993-False]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[-9007199254740993.9--9007199254740993-True]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[0.99999999999999999-0-False]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[0.99999999999999999-0-True]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[1.99999999999999999-1-False]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[1.99999999999999999-1-True]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[1e30-1000000000000000000000000000000-False]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[1e30-1000000000000000000000000000000-True]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[9.99999999999999999e-1-0-False]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[9.99999999999999999e-1-0-True]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[9007199254740993.9-9007199254740993-False]",
+    "tests/test_objects.py::test_to_integer_preserves_fractional_string_precision[9007199254740993.9-9007199254740993-True]"
+   ]
+  },
+  {
+   "fix": "567af0b4fd27db8c2fd46168e18c56fdfd6e60bb",
+   "parent": "5dac491208300fbff4093a25f9a8e13c4150ffe4",
+   "tests": [
+    "tests/test_functions.py::test_curry_keyword_bound_middle_parameter_as_iteratee[curry]",
+    "tests/test_functions.py::test_curry_keyword_bound_middle_parameter_as_iteratee[curry_right]",
+    "tests/test_functions.py::test_curry_keyword_bound_parameter_after_stored_positional_as_iteratee",
+    "tests/test_functions.py::test_curry_keyword_only_method_as_iteratee[False-curry]",
+    "tests/test_functions.py::test_curry_keyword_only_method_as_iteratee[False-curry_right]",
+    "tests/test_functions.py::test_curry_keyword_only_method_as_iteratee[True-curry]",
+    "tests/test_functions.py::test_curry_keyword_only_method_as_iteratee[True-curry_right]",
+    "tests/test_functions.py::test_curry_keyword_only_parameters_as_iteratee[False-curry]",
+    "tests/test_functions.py::test_curry_keyword_only_parameters_as_iteratee[False-curry_right]",
+    "tests/test_functions.py::test_curry_keyword_only_parameters_as_iteratee[True-curry]",
+    "tests/test_functions.py::test_curry_keyword_only_parameters_as_iteratee[True-curry_right]",
+    "tests/test_functions.py::test_curry_only_keyword_parameters_as_iteratee[curry]",
+    "tests/test_functions.py::test_curry_only_keyword_parameters_as_iteratee[curry_right]"
+   ]
+  },
+  {
+   "fix": "d39af6e34c3d424f39ae68a21fb0ea6a4ebd9400",
+   "parent": "567af0b4fd27db8c2fd46168e18c56fdfd6e60bb",
+   "tests": [
+    "tests/test_numerical.py::test_scale_recovers_from_integer_float_conversion_overflow[values0-1e-100-expected0]",
+    "tests/test_numerical.py::test_scale_recovers_from_integer_float_conversion_overflow[values1-1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000-expected1]"
+   ]
+  },
+  {
+   "fix": "c4e6e42ab94604ebc74e71801992662d1ebba936",
+   "parent": "d39af6e34c3d424f39ae68a21fb0ea6a4ebd9400",
+   "tests": [
+    "tests/test_numerical.py::test_clamp[case6-3]",
+    "tests/test_numerical.py::test_clamp[case7-3]"
+   ]
+  },
+  {
+   "fix": "f5cedd153ad52dd9ff7e3f69a0b8006a9c988d45",
+   "parent": "3788348a47b272cd6ddd53ac3da25188d220ff13",
+   "tests": [
+    "tests/test_strings.py::test_strip_tags[a<!--",
+    "tests/test_strings.py::test_strip_tags[a<!--\\n1"
+   ]
+  },
+  {
+   "fix": "6ef53178e62583564697fa65ced050bdaa973fbd",
+   "parent": "f5cedd153ad52dd9ff7e3f69a0b8006a9c988d45",
+   "tests": [
+    "tests/test_strings.py::test_number_format[case12-0]",
+    "tests/test_strings.py::test_number_format[case13-0.00]",
+    "tests/test_strings.py::test_number_format[case14-0]"
+   ]
+  },
+  {
+   "fix": "87670e0b305dc74754061d091f64083fb72b76d9",
+   "parent": "6ef53178e62583564697fa65ced050bdaa973fbd",
+   "tests": [
+    "tests/test_collections.py::test_includes[case4-False]",
+    "tests/test_collections.py::test_includes[case5-False]",
+    "tests/test_collections.py::test_includes[case6-False]",
+    "tests/test_collections.py::test_includes[case7-False]",
+    "tests/test_collections.py::test_includes[case8-False]",
+    "tests/test_collections.py::test_includes[case9-False]"
+   ]
+  },
+  {
+   "fix": "d59ec1561d8d0dd919f1afe8b90b1d91f142f144",
+   "parent": "9e435f2cd2e967f6bbeeccd8d8505993b0587f45",
+   "tests": [
+    "tests/test_strings.py::test_strip_tags[<a",
+    "tests/test_strings.py::test_strip_tags[<span",
+    "tests/test_strings.py::test_strip_tags[a<img"
+   ]
+  },
+  {
+   "fix": "6c044b34101e104ac62193b29d8fede0b233454a",
+   "parent": "d59ec1561d8d0dd919f1afe8b90b1d91f142f144",
+   "tests": [
+    "tests/test_numerical.py::test_round_keeps_a_float_that_the_scaled_value_cannot_hold[-1e+21-2]",
+    "tests/test_numerical.py::test_round_keeps_a_float_that_the_scaled_value_cannot_hold[-8.777210034412442e+17-2]",
+    "tests/test_numerical.py::test_round_keeps_a_float_that_the_scaled_value_cannot_hold[1e+21-2]",
+    "tests/test_numerical.py::test_round_keeps_a_float_that_the_scaled_value_cannot_hold[2.5e+20-2]",
+    "tests/test_numerical.py::test_round_keeps_a_float_that_the_scaled_value_cannot_hold[5e+20-2]",
+    "tests/test_numerical.py::test_round_keeps_a_float_that_the_scaled_value_cannot_hold[9.971535733651209e+17-1]"
+   ]
+  },
+  {
+   "fix": "71126f5f73a60cfcc20b6725d505657bebab17d2",
+   "parent": "6c044b34101e104ac62193b29d8fede0b233454a",
+   "tests": [
+    "tests/test_objects.py::test_assign_defaults_skip_none_sources[assign]",
+    "tests/test_objects.py::test_assign_defaults_skip_none_sources[defaults]"
+   ]
+  },
+  {
+   "fix": "8a9b5eec5db2c63b838ec1014a4c962e0a0747fe",
+   "parent": "71126f5f73a60cfcc20b6725d505657bebab17d2",
+   "tests": [
+    "tests/test_numerical.py::test_zscore[case2-expected2]",
+    "tests/test_numerical.py::test_zscore[case3-expected3]"
+   ]
+  },
+  {
+   "fix": "bb266b64f65174cc944c81ccc68657b9ea8aa7c5",
+   "parent": "3b060ebe271a5d57fa1b92cfcf18255cbd24c303",
+   "tests": [
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values0--9e+307-<lambda>]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values0--9e+307-SizedIterator]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values0--9e+307-iter]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values0--9e+307-list]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values0--9e+307-tuple]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values1-9e+307-<lambda>]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values1-9e+307-SizedIterator]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values1-9e+307-iter]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values1-9e+307-list]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values1-9e+307-tuple]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values2--3.333333333333333e+307-<lambda>]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values2--3.333333333333333e+307-SizedIterator]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values2--3.333333333333333e+307-iter]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values2--3.333333333333333e+307-list]",
+    "tests/test_numerical.py::test_mean_by_recovers_iteratee_sum_overflow[values2--3.333333333333333e+307-tuple]",
+    "tests/test_numerical.py::test_mean_by_recovers_property_iteratee_sum_overflow[False]",
+    "tests/test_numerical.py::test_mean_by_recovers_property_iteratee_sum_overflow[True]"
+   ]
+  },
+  {
+   "fix": "f8fbb41e4134f460d2d5ac67088596bdfacf7cc8",
+   "parent": "f6a16a50d181026a396daa98bab89036eaf4a839",
+   "tests": [
+    "tests/test_strings.py::test_join_does_not_check_the_truth_value_of_the_iterable"
+   ]
+  },
+  {
+   "fix": "2e00f9b2ff100dd40740a724b6b868efa77ca848",
+   "parent": "f8fbb41e4134f460d2d5ac67088596bdfacf7cc8",
+   "tests": [
+    "tests/test_collections.py::test_order_by_accepts_asc_and_desc[orders0-expected0]",
+    "tests/test_collections.py::test_order_by_accepts_asc_and_desc[orders1-expected1]",
+    "tests/test_collections.py::test_order_by_accepts_asc_and_desc[orders2-expected2]"
+   ]
+  },
+  {
+   "fix": "4bd2bcf620359d88b3ce3ac8ac0560d8cb21f5c8",
+   "parent": "2e00f9b2ff100dd40740a724b6b868efa77ca848",
+   "tests": [
+    "tests/test_collections.py::test_order_by_rejects_invalid_order[0]",
+    "tests/test_collections.py::test_order_by_rejects_invalid_order[1]",
+    "tests/test_collections.py::test_order_by_rejects_invalid_order[ASC]",
+    "tests/test_collections.py::test_order_by_rejects_invalid_order[DESC]",
+    "tests/test_collections.py::test_order_by_rejects_invalid_order[Desc]",
+    "tests/test_collections.py::test_order_by_rejects_invalid_order[None]",
+    "tests/test_collections.py::test_order_by_rejects_invalid_order[]",
+    "tests/test_collections.py::test_order_by_rejects_invalid_order[anything]",
+    "tests/test_collections.py::test_order_by_rejects_invalid_order[ascending]",
+    "tests/test_collections.py::test_order_by_rejects_invalid_order[descending]"
+   ]
+  },
+  {
+   "fix": "7aef7b467a3ee1ff0dd5fa42744c94111d30f490",
+   "parent": "353ed82372c45186151b91dce45fe26615febbeb",
+   "tests": [
+    "tests/test_strings.py::test_strip_tags[1<2",
+    "tests/test_strings.py::test_strip_tags[I",
+    "tests/test_strings.py::test_strip_tags[a",
+    "tests/test_strings.py::test_strip_tags[x"
+   ]
+  },
+  {
+   "fix": "7e23b4aa7704a569f30270c093ebd11090f17f71",
+   "parent": "7aef7b467a3ee1ff0dd5fa42744c94111d30f490",
+   "tests": [
+    "tests/test_objects.py::test_set_[case17-expected17]",
+    "tests/test_objects.py::test_set_[case18-expected18]"
+   ]
+  },
+  {
+   "fix": "d9db978ca9df2b76c01042bc20999b6c13392220",
+   "parent": "a67946a98f75170a00757f3ee191d463caa03eda",
+   "tests": [
+    "tests/test_predicates.py::test_is_equal_decimal_nan",
+    "tests/test_predicates.py::test_is_equal_nan"
+   ]
+  },
+  {
+   "fix": "2814a4891bf76fea5c082dd0119dcaca7b7bcd13",
+   "parent": "d9db978ca9df2b76c01042bc20999b6c13392220",
+   "tests": [
+    "tests/test_arrays.py::test_find_last_index_large_range"
+   ]
+  },
+  {
+   "fix": "3c7cfd84abed66fb95b5803bed1a91776310bfbd",
+   "parent": "168517cd60d4276f1aa067a49d828e7b9cef1163",
+   "tests": [
+    "tests/test_collections.py::test_sample_size[case3-0]",
+    "tests/test_collections.py::test_sample_size[case4-0]",
+    "tests/test_collections.py::test_sample_size[case5-0]"
+   ]
+  },
+  {
+   "fix": "c21750730b36b65d58150bafd295d26c29372a44",
+   "parent": "9d8fcc27a076d1124f61d676f7960f7f85675a72",
+   "tests": [
+    "tests/test_utilities.py::test_unique_id_reentrant_prefix[1-]",
+    "tests/test_utilities.py::test_unique_id_reentrant_prefix[1-id_]",
+    "tests/test_utilities.py::test_unique_id_reentrant_prefix[2-]",
+    "tests/test_utilities.py::test_unique_id_reentrant_prefix[2-id_]"
+   ]
+  },
+  {
+   "fix": "1f6cfb31d7743f54f69a458c2085a93879261926",
+   "parent": "c21750730b36b65d58150bafd295d26c29372a44",
+   "tests": [
+    "tests/test_numerical.py::test_variance_with_overflowing_squared_deviation"
+   ]
+  },
+  {
+   "fix": "9b582249a23aa2adcdbd0c66d11d46741f374737",
+   "parent": "1f6cfb31d7743f54f69a458c2085a93879261926",
+   "tests": [
+    "tests/test_strings.py::test_pad_large_integer_width_with_empty_padding[-\\xe9\\U0001f331]",
+    "tests/test_strings.py::test_pad_large_integer_width_with_empty_padding[-]",
+    "tests/test_strings.py::test_pad_large_integer_width_with_empty_padding[-abc]",
+    "tests/test_strings.py::test_pad_large_integer_width_with_empty_padding[None-\\xe9\\U0001f331]",
+    "tests/test_strings.py::test_pad_large_integer_width_with_empty_padding[None-]",
+    "tests/test_strings.py::test_pad_large_integer_width_with_empty_padding[None-abc]"
+   ]
+  },
+  {
+   "fix": "0f03f2e247a47c7cb78cd318031b060c5b38f76e",
+   "parent": "9b582249a23aa2adcdbd0c66d11d46741f374737",
+   "tests": [
+    "tests/test_objects.py::test_map_values_deep_handles_deeply_nested_objects"
+   ]
+  }
+ ]
+}

@@ -102,6 +102,16 @@ its repair. Replay `python3 -B tests/run_tests.py -p test_condition_detection.py
 (exit 0, four tests) for the [stored records](../../../research/condition-detection/README.md).
 The records cover one project and one model with three proposers per arm.
 
+Writing an independent model and comparing after every step did not beat
+ordinary tests on pydash either: 11, 8 and 11 defects with pytest, 6, 9 and 10
+with a model, no false alarms in either arm, 58% more output for the model.
+Both drew expectations from the same documentation. For mostly pure functions,
+derive boundary cases from the documented contract and assert them directly.
+An existing second implementation, such as a standard parser, is a stronger
+oracle than a model written from the same text. Stateful targets were not
+compared. Replay `python3 -B tests/run_tests.py -p test_model_oracle.py`
+(exit 0, three tests). See the [records](../../../research/model-oracle/README.md).
+
 ## Audit project adapter evidence
 
 Use the [checkout scripts](../../../docs/api-audit.ja.md) when
