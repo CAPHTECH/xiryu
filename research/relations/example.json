@@ -1,0 +1,9 @@
+{
+  "model": "../observation-relations/rollback.dsl",
+  "source": "../observation-relations/capture.py",
+  "bindings": {"left": "member", "right": "original"},
+  "rows": [
+    {"path": ["seed(32768)", "mark_delete", "abort", "reopen"],
+     "observations": {"member": true, "readable": false, "original": false}}
+  ]
+}
