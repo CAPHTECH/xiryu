@@ -2,6 +2,7 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
+- [複数の要求が重なる操作列](interactions/README.md) では、残った義務と後続の停止が重なるケースを探索し、全体と個別の判定のずれを再現します。配送例では組み合わせを優先したときの検出喪失も測りました。
 - [仕様復元と要求不足の発見](recovery/README.md) では、実装から復元した記述と要求案を分け、辞書更新・非同期完了と OSS の過去の修正で追加検出と誤警報を調べました。
 - [要求の十分性を検査する研究](requirement-sufficiency/README.md) は、要求を満たしながら候補の性質を破る実行と、制約を強めて失う必要な実行を比較します。[識別情報と観測の実験](requirement-sufficiency/conclusions.ja.md)では正当な複数発送と二重発送の違いを調べました。
 - [API 間の関係を使った検査](requirement-sufficiency/relations/README.md) では、multidict の型をまたぐ一括追加と逐次追加を比較し、直接検査で同じ操作経路を通す追試も行いました。
