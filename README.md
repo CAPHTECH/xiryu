@@ -44,7 +44,7 @@ Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-m
    curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --install-skill
    ```
 
-   *(Native commands without `git`/Python: `mise use -g github:CAPHTECH/xiryu` + `gh skill install CAPHTECH/xiryu xiryu`. Native Windows: `install.ps1 -Prebuilt` + `gh skill install CAPHTECH/xiryu xiryu`.)*
+   *(No Python is needed for native commands. Also available: `mise use -g github:CAPHTECH/xiryu` + `gh skill install CAPHTECH/xiryu xiryu`. Native Windows: `install.ps1 -Prebuilt` + `gh skill install CAPHTECH/xiryu xiryu`.)*
 
 2. **Ask your AI agent in plain language:**
    - *"Can this 3-node rolling deploy break quorum?"*
@@ -157,8 +157,8 @@ exit codes.
 
 | Channel | Installs | Python |
 | :--- | :--- | :--- |
-| `mise use -g github:CAPHTECH/xiryu` | the single release archive: native `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, bundled `cadical` | not needed for **native** commands; **delegated** commands also need a checkout (`XIRYU_HOME`) |
-| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh` (Linux / macOS on Apple Silicon) | the same archive plus a checkout in `~/.local/share/xiryu`; the `~/.local/bin/xiryu` wrapper sets `XIRYU_HOME` to it | Python 3.11+ for **delegated** commands |
+| `mise use -g github:CAPHTECH/xiryu` | the single release archive: native `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, bundled `cadical`, and since the release after v0.8.1 the Python sources and the agent skill in `share/xiryu` | not needed for **native** commands; Python 3.11+ for **delegated** commands (v0.8.1 and earlier also need a checkout in `XIRYU_HOME`) |
+| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh` (Linux / macOS on Apple Silicon) | the same archive in `~/.local/share/xiryu`, without a clone (v0.8.1 and earlier: plus a checkout, which needs `git`); the `~/.local/bin/xiryu` wrapper sets `XIRYU_HOME` to its Python sources | Python 3.11+ for **delegated** commands |
 | `install.ps1 -Prebuilt` (native Windows) | the same archive (`xiryu-windows-x86_64.zip`, available since v0.3.3) in `%LOCALAPPDATA%\xiryu\bin` | as for mise |
 | `git clone` + `./install.sh` or `cargo build --release` | `install.sh` in a checkout builds with `cargo` when it is installed and otherwise downloads the prebuilt binaries (`--build-from-source` forces a source build) | Python 3.11+ for `xiryu-forge/delegate.py` |
 
@@ -185,14 +185,17 @@ Since [v0.3.3](https://github.com/CAPHTECH/xiryu/releases/tag/v0.3.3), each rele
 `xiryu-<platform>.tar.gz` (`xiryu-windows-x86_64.zip` on Windows), plus `SHA256SUMS.txt` for independent verification.
 In the [v0.3.3 installation checks](docs/release-checklist.md), mise 2026.10.13 used the asset digest
 from the GitHub API to verify the download.
-Each archive is flat and contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, a pinned `cadical`
-(`.exe` on Windows), `THIRD_PARTY_LICENSES` (licenses of CaDiCaL and of the third-party code linked into the binaries) and `LICENSE`. Linux binaries are fully static
+Each archive contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, a pinned `cadical`
+(`.exe` on Windows), `THIRD_PARTY_LICENSES` (licenses of CaDiCaL and of the third-party code linked into the binaries) and `LICENSE`. Since the release after v0.8.1 it also has `share/xiryu`: the Python sources of the delegated
+commands and the agent skill. Linux binaries are fully static
 (musl), so they also run on Alpine and old glibc distributions. The macOS archive
 `xiryu-darwin-aarch64.tar.gz` includes an arm64 build of `cadical` linked only against system libraries. `xiryu` finds `cadical`, `xiryu-kernel` and `xiryu-tt` next to itself, so extracting the
 archive anywhere and putting the directory on `PATH` is equivalent to the mise install. The release workflow
 smoke-tests `xiryu check` on `.xry` specs from the extracted archive alone (no `PATH` / `XIRYU_*` solver); commands
 that the native CLI delegates to `xiryu-forge/delegate.py` (see [Native `xiryu` vs `python3 xiryu-forge/delegate.py`](#native-xiryu-vs-python3-xiryu-forgedelegatepy))
-still need a repository checkout (`XIRYU_HOME`) and Python 3.11+.
+need Python 3.11+ and run from `share/xiryu` next to the binary. With v0.8.1 and earlier they need a repository checkout (`XIRYU_HOME`).
+DSFLs that you add with `xiryu domain new` are written to that `share/xiryu/domains`. `install.sh` and `install.ps1` keep them on an update;
+with mise each version has its own directory, so copy them or set `XIRYU_HOME` to a checkout.
 Use `install.sh` for the split archives in v0.3.2 and earlier. On Linux x86_64, `mise use` for v0.3.2
 installed only `xiryu-forge`, so `mise which xiryu` failed. `mise use xiryu` (short name) needs the registry entry described in
 [Distribution channels](#distribution-channels-mise-registry--aqua--pre-commit).
@@ -205,11 +208,11 @@ macOS releases support Apple Silicon only. Run `install.sh` in a native shell wh
 curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh
 ```
 
-This clones `CAPHTECH/xiryu` under `~/.local/share/xiryu`, downloads and SHA-256-verifies the single release archive `xiryu-<platform>.tar.gz` (`xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt` and the bundled `cadical`; for releases up to v0.3.2 the older split `xiryu-kernels-*` / `xiryu-forge-*` archives without CaDiCaL) from GitHub Releases (falling back to local `cargo build --release` when needed), and installs the `xiryu` CLI wrapper into `~/.local/bin/xiryu` (add `~/.local/bin` to `PATH` if needed; verify with `xiryu --version`). Any unexpected, missing, linked or nested archive member, or a SHA-256 mismatch, aborts the install. On native Windows, `install.ps1 -Prebuilt` does the same with `xiryu-windows-x86_64.zip` into `%LOCALAPPDATA%\xiryu\bin`. Options:
+This downloads and SHA-256-verifies the single release archive `xiryu-<platform>.tar.gz` (`xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt` and the bundled `cadical`, the Python sources and the agent skill; for releases up to v0.3.2 the older split `xiryu-kernels-*` / `xiryu-forge-*` archives without CaDiCaL) from GitHub Releases into `~/.local/share/xiryu`, and installs the `xiryu` CLI wrapper into `~/.local/bin/xiryu` (add `~/.local/bin` to `PATH` if needed; verify with `xiryu --version`). It clones the repository only for a source build (`--build-from-source`, or a platform without a release archive when `cargo` is installed) and for v0.8.1 and earlier, whose archives have no Python sources. Updating a clone from an earlier install replaces it with the archive's files. Domains added under `domains/` are kept, and the update stops if the clone has other edited or added files. Any unexpected, missing or linked archive member, or a SHA-256 mismatch, aborts the install. On native Windows, `install.ps1 -Prebuilt` does the same with `xiryu-windows-x86_64.zip` into `%LOCALAPPDATA%\xiryu\bin`. Options:
 * `--install-skill` also installs the AI agent skill to `~/.agents/skills/xiryu` (or use `gh skill install CAPHTECH/xiryu xiryu`)
 * `--build-from-source` forces local compilation with `cargo build --release` instead of downloading prebuilt binaries
 * `--prefix /custom/prefix` chooses another install prefix
-* `--uninstall` removes the CLI wrapper (and the managed clone if created by `install.sh`)
+* `--uninstall` removes the CLI wrapper and the install directory if `install.sh` created it, including domains you added there
 
 ### macOS Gatekeeper (unsigned binaries)
 
@@ -258,12 +261,12 @@ Python clients also use the worker to load declarative schemas (including local 
 For `trace refine`, `trace attest` and `conformance`, the worker resolves includes and parses the spec.
 Python consumes the resulting `xiryu-spec-ir/v1` data for replay, attestation and contract export.
 The native `xiryu` binary (Rust) runs the **native** rows itself and re-runs the **delegated** rows as `python3 xiryu-forge/delegate.py <same arguments>`, passing
-stdout, stderr and the exit code through unchanged (on Unix, a child killed by signal N gives `128 + N`). It finds the checkout
-through `XIRYU_HOME` (set by the `install.sh` wrapper) or a directory above the binary that contains `xiryu-forge/delegate.py`, and
+stdout, stderr and the exit code through unchanged (on Unix, a child killed by signal N gives `128 + N`). It finds the Python sources
+through `XIRYU_HOME` (set by the `install.sh` wrapper), then `share/xiryu` next to the binary (the release archive), then a directory above the binary that contains `xiryu-forge/delegate.py`, and
 Python through `XIRYU_PYTHON` or `python3` / `python` (3.11+) on `PATH`. Without them a delegated command prints one
 line `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs ...` and
 exits 2, and a Python DSFL name such as `sql_migration` gives `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu
-checkout found: ...)` (exit 2). So the release archive alone (mise, `install.ps1`) runs only the native rows.
+checkout found: ...)` (exit 2). So the release archive runs every row when Python 3.11+ is available, and only the native rows without it (v0.8.1 and earlier: only the native rows).
 For the native rows the native binary is the reference: its exit codes and output are pinned by the goldens in
 `tests/golden/` (checked by `tests/test_golden.py`; see [tests/golden/README.md](tests/golden/README.md)) and by native-only
 tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden corpus when it was recorded (Phase 1a); current parity tests compare selected `check` outputs, including JSON. Delegated rows are `xiryu-forge/delegate.py` itself.
@@ -274,7 +277,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `check` | native | `.xry` (incl. opt-in `--proof-bundle` export and solver-free `--recheck-bundle` for `bmc`), and declarative DSFLs (`--domain` built-in template or `.toml`) |
 | `check --domain <Python DSFL>` | delegated | `domains/<name>/` without `domain.toml`: the shipped `sql_migration` (`.sqlm`) and `approval_flow` (`.aflow`), and DSFLs from `domain new` |
 | `check --json` / `check --json-out` | native | `xiryu-check/v1` for `.xry` and `xiryu-domain-check/v1` for declarative DSFLs (optional `--evidence` adds `xiryu-evidence/v1`). Python DSFLs still delegate ([JSON reports](docs/agent-output.en.md)) |
-| `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2. Use [`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) with Python 3.11+ and a checkout to classify survivors. Only exhaustive search establishes equivalence under the chosen observations. Classification preserves the audit score and exit code. Use separate files for the observation contract and report. |
+| `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2. Use [`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) with Python 3.11+ to classify survivors. Only exhaustive search establishes equivalence under the chosen observations. Classification preserves the audit score and exit code. Use separate files for the observation contract and report. |
 | `forge` | native | |
 | `prove` | native | `--domain` accepts declarative DSFLs only |
 | `compose` | native | Compose declarative DSFLs or Boolean .xry files in TOML or JSON. Inspect regression paths and run `test plan generate --compose MODEL [--depth N] [--max-tuples N] --out DIR` on SAFE products. [Checkout example](skills/xiryu/references/composition.md) |
@@ -302,7 +305,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `domain init` | native | |
 | `domain extract` | native | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | native | writes `.sqlm`; checking it (`check --domain sql_migration`) is delegated |
-| `test` | delegated | Plan generation and reduction, PBT triage, source review, diagnosis, observation ranking and implementation mutations (checkout required) |
+| `test` | delegated | Plan generation and reduction, PBT triage, source review, diagnosis, observation ranking and implementation mutations (Python 3.11+) |
 <!-- cli-coverage:end -->
 
 The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `conformance`, `test` and

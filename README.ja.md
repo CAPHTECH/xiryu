@@ -137,8 +137,8 @@ $ echo $?
 
 | 方法 | 導入されるもの | Python |
 | :--- | :--- | :--- |
-| `mise use -g github:CAPHTECH/xiryu` | 単一リリースアーカイブ: ネイティブ `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・同梱 `cadical` | **ネイティブ** のコマンドには不要。**委譲** のコマンドはさらにチェックアウト（`XIRYU_HOME`）も必要 |
-| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh`（Linux または Apple Silicon 搭載 Mac） | 同じアーカイブと `~/.local/share/xiryu` のチェックアウト。`~/.local/bin/xiryu` のラッパが `XIRYU_HOME` をそこに設定 | **委譲** のコマンドに Python 3.11+ |
+| `mise use -g github:CAPHTECH/xiryu` | 単一リリースアーカイブ: ネイティブ `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・同梱 `cadical`。v0.8.1 の次のリリースからは `share/xiryu` に Python ソースとエージェント用スキルも含む | **ネイティブ** のコマンドには不要。**委譲** のコマンドに Python 3.11+（v0.8.1 以前は `XIRYU_HOME` にチェックアウトも必要） |
+| `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh`（Linux または Apple Silicon 搭載 Mac） | 同じアーカイブを `~/.local/share/xiryu` に配置（クローンなし。v0.8.1 以前はチェックアウトも取得するため `git` が必要）。`~/.local/bin/xiryu` のラッパが `XIRYU_HOME` を Python ソースの場所に設定 | **委譲** のコマンドに Python 3.11+ |
 | `install.ps1 -Prebuilt`（ネイティブ Windows） | 同じアーカイブ（`xiryu-windows-x86_64.zip`。v0.3.3 から公開）を `%LOCALAPPDATA%\xiryu\bin` に | mise と同じ |
 | `git clone` ＋ `./install.sh` または `cargo build --release` | チェックアウト内の `install.sh` は `cargo` があればソースからビルドし、なければビルド済みバイナリを取得（`--build-from-source` でソースビルドを強制） | `xiryu-forge/delegate.py` に Python 3.11+ |
 
@@ -163,7 +163,7 @@ xiryu check path/to/spec.xry
 
 [v0.3.3](https://github.com/CAPHTECH/xiryu/releases/tag/v0.3.3) 以降、GitHub Releases はプラットフォームごとに**1 つのアーカイブ** `xiryu-<platform>.tar.gz`（Windows は `xiryu-windows-x86_64.zip`）と、個別に検証するための `SHA256SUMS.txt` を配布します。[v0.3.3 のインストール検証](docs/release-checklist.md)で、mise 2026.10.13 は GitHub API が返したアセットのダイジェストを使ってダウンロードを検証しました。
 
-アーカイブはサブディレクトリなしで `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・固定リビジョンの `cadical`（Windows は `.exe`）・`THIRD_PARTY_LICENSES`（CaDiCaL とバイナリにリンクされた第三者コードのライセンス）・`LICENSE` を含みます。Linux 版は musl の完全静的リンクなので Alpine や古い glibc のディストリビューションでも動きます。macOS 版の `xiryu-darwin-aarch64.tar.gz` には、システムライブラリのみにリンクした arm64 版の `cadical` が含まれます。`xiryu` は同じディレクトリの `cadical`・`xiryu-kernel`・`xiryu-tt` を使うので、任意の場所に展開してそのディレクトリに `PATH` を通すだけでも同じです。リリースワークフローは、展開したアーカイブだけ（`PATH` や `XIRYU_*` のソルバなし）で `.xry` の `xiryu check` が通ることを確認しています。ネイティブ CLI が `xiryu-forge/delegate.py` に委譲するコマンド（[ネイティブ `xiryu` と `python3 xiryu-forge/delegate.py`](#ネイティブ-xiryu-と-python3-xiryu-forgedelegatepy) 参照）は引き続きリポジトリのチェックアウト（`XIRYU_HOME`）と Python 3.11+ が必要です。
+アーカイブは `xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・固定リビジョンの `cadical`（Windows は `.exe`）・`THIRD_PARTY_LICENSES`（CaDiCaL とバイナリにリンクされた第三者コードのライセンス）・`LICENSE` を含みます。v0.8.1 の次のリリースからは、委譲のコマンドが使う Python ソースとエージェント用スキルも `share/xiryu` に入ります。Linux 版は musl の完全静的リンクなので Alpine や古い glibc のディストリビューションでも動きます。macOS 版の `xiryu-darwin-aarch64.tar.gz` には、システムライブラリのみにリンクした arm64 版の `cadical` が含まれます。`xiryu` は同じディレクトリの `cadical`・`xiryu-kernel`・`xiryu-tt` を使うので、任意の場所に展開してそのディレクトリに `PATH` を通すだけでも同じです。リリースワークフローは、展開したアーカイブだけ（`PATH` や `XIRYU_*` のソルバなし）で `.xry` の `xiryu check` が通ることを確認しています。ネイティブ CLI が `xiryu-forge/delegate.py` に委譲するコマンド（[ネイティブ `xiryu` と `python3 xiryu-forge/delegate.py`](#ネイティブ-xiryu-と-python3-xiryu-forgedelegatepy) 参照）は Python 3.11+ が必要で、バイナリと同じディレクトリの `share/xiryu` から実行されます。v0.8.1 以前ではリポジトリのチェックアウト（`XIRYU_HOME`）が必要です。`xiryu domain new` で追加した DSFL はこの `share/xiryu/domains` に書き込まれます。`install.sh` と `install.ps1` は更新時にこれを引き継ぎます。mise ではバージョンごとにディレクトリが分かれるため、コピーするか `XIRYU_HOME` にチェックアウトを設定してください。
 
 v0.3.2 以前の分割アーカイブには `install.sh` を使ってください。Linux x86_64 で v0.3.2 に `mise use` を実行すると `xiryu-forge` だけが入り、`mise which xiryu` は失敗しました。短縮名 `mise use xiryu` には後述「配布チャネル」の登録が必要です。
 
@@ -179,11 +179,11 @@ macOS 版は Apple Silicon 専用です。ビルド済みのアーカイブを�
 curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh
 ```
 
-`~/.local/share/xiryu` にリポジトリを取得し、GitHub Releases から単一アーカイブ `xiryu-<platform>.tar.gz`（`xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・同梱 `cadical`。v0.3.2 以前のリリースでは CaDiCaL を含まない分割アーカイブ `xiryu-kernels-*` / `xiryu-forge-*`）をダウンロードして SHA-256 検証したうえで `~/.local/bin/xiryu` にラッパを配置します（配布対象外の環境では `cargo build --release` へ自動フォールバック）。想定外・不足・リンク・入れ子のアーカイブ要素や SHA-256 不一致があればインストールを中止します。ネイティブ Windows では `install.ps1 -Prebuilt` が `xiryu-windows-x86_64.zip` を `%LOCALAPPDATA%\xiryu\bin` に同様に展開します。`~/.local/bin` に `PATH` を通せばどこからでも `xiryu --version` 等で実行できます。主なオプション:
+GitHub Releases から単一アーカイブ `xiryu-<platform>.tar.gz`（`xiryu`・`xiryu-forge`・`xiryu-kernel`・`xiryu-tt`・同梱 `cadical`・Python ソース・エージェント用スキル。v0.3.2 以前のリリースでは CaDiCaL を含まない分割アーカイブ `xiryu-kernels-*` / `xiryu-forge-*`）をダウンロードして SHA-256 検証したうえで `~/.local/share/xiryu` に展開し、`~/.local/bin/xiryu` にラッパを配置します。リポジトリをクローンするのは、ソースからビルドする場合（`--build-from-source`、または配布対象外の環境で `cargo` がある場合）と、アーカイブに Python ソースがない v0.8.1 以前を導入する場合だけです。以前の導入で作られたクローンは、更新時にアーカイブの内容へ置き換わります。`domains/` に追加した DSFL は引き継ぎ、それ以外に編集または追加したファイルがあれば更新を中止します。想定外・不足・リンクのアーカイブ要素や SHA-256 不一致があればインストールを中止します。ネイティブ Windows では `install.ps1 -Prebuilt` が `xiryu-windows-x86_64.zip` を `%LOCALAPPDATA%\xiryu\bin` に同様に展開します。`~/.local/bin` に `PATH` を通せばどこからでも `xiryu --version` 等で実行できます。主なオプション:
 * `--install-skill`: AI エージェント用スキルも `~/.agents/skills/xiryu` に配置（`gh skill install CAPHTECH/xiryu xiryu` も利用可能）
 * `--build-from-source`: 配布バイナリを使わずローカルの `cargo build --release` でビルド
 * `--prefix DIR`: インストール先プレフィックスを変更
-* `--uninstall`: ラッパを削除（`install.sh` が管理用に取得したディレクトリも削除）
+* `--uninstall`: ラッパと、`install.sh` が作成したインストール先ディレクトリを削除（そこに追加した DSFL も削除）
 
 ### ソースから（クローンして導入／手動ビルド）
 
@@ -208,7 +208,7 @@ cd xiryu-kernel && cargo build --release && cd ..
 
 すべてのコマンドを `xiryu` から実行します。ルートの `xiryu.py` は #137 P11 で廃止しました。`python3 xiryu-forge/delegate.py`（Python 3.11+、標準ライブラリのみ）は **委譲** の行を実行する内部のホストです。`check` では .xry と宣言的 DSFL も扱え、JSON 出力にも対応しています。`meta`、`forge`、`prove`、`refine`、`diff`、`capability`、`ambiguity`、`judgment`、`structure`、`domain init` / `extract` / `sql-extract` / `new` と宣言的 DSFL の受け入れゲート（`domain check <宣言的 DSFL>`）はネイティブバイナリだけで動きます。その検証の中核は Rust の `xiryu-forge` ワーカーで、検証するコマンドはこれを必須とします。
 Python 側では、宣言的スキーマの読み込み（`domain list` でのローカルの `domain.toml` の確認を含む）と `.dsl` のコンパイルにもワーカーを使います。
-`trace refine`、`trace attest`、`conformance` は、ワーカーが include を展開して仕様を解析し、Python がその結果（`xiryu-spec-ir/v1`）を使ってトレースの検査や契約の書き出しを行います。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu-forge/delegate.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。チェックアウトは `XIRYU_HOME`（`install.sh` のラッパが設定）か、バイナリの上位ディレクトリにある `xiryu-forge/delegate.py` から、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがってリリースアーカイブだけ（mise、`install.ps1`）で動くのはネイティブの行だけです。ネイティブの行ではネイティブバイナリが基準です。その終了コードと出力は `tests/golden/` のゴールデン（`tests/test_golden.py` が検査。[tests/golden/README.md](tests/golden/README.md) を参照）とネイティブ専用のテストで固定しています。`python3 xiryu-forge/delegate.py` はゴールデンを記録した時点（Phase 1a）でそのコーパスについて同じ終了コードを返しましたが、現在も JSON を含む一部の `check` の出力を両 CLI で比較しています。委譲の行は `xiryu-forge/delegate.py` そのものです。
+`trace refine`、`trace attest`、`conformance` は、ワーカーが include を展開して仕様を解析し、Python がその結果（`xiryu-spec-ir/v1`）を使ってトレースの検査や契約の書き出しを行います。ネイティブ `xiryu` バイナリ（Rust）は **ネイティブ** の行を自分で実行し、**委譲** の行は `python3 xiryu-forge/delegate.py <同じ引数>` として実行し直して、標準出力・標準エラー・終了コードをそのまま返します（Unix では、子プロセスがシグナル N で終了した場合は `128 + N`）。Python ソースは `XIRYU_HOME`（`install.sh` のラッパが設定）、バイナリと同じディレクトリの `share/xiryu`（リリースアーカイブ）、`xiryu-forge/delegate.py` を含むバイナリの上位ディレクトリの順に、Python は `XIRYU_PYTHON` か `PATH` 上の `python3` / `python`（3.11+）から探します。見つからない場合、委譲のコマンドは 1 行 `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs ...` を出して終了コード 2 で終わり、`sql_migration` などの Python DSFL 名は `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu checkout found: ...)`（終了コード 2）になります。したがって Python 3.11+ があればリリースアーカイブだけですべての行が動き、なければネイティブの行だけが動きます（v0.8.1 以前はネイティブの行だけ）。ネイティブの行ではネイティブバイナリが基準です。その終了コードと出力は `tests/golden/` のゴールデン（`tests/test_golden.py` が検査。[tests/golden/README.md](tests/golden/README.md) を参照）とネイティブ専用のテストで固定しています。`python3 xiryu-forge/delegate.py` はゴールデンを記録した時点（Phase 1a）でそのコーパスについて同じ終了コードを返しましたが、現在も JSON を含む一部の `check` の出力を両 CLI で比較しています。委譲の行は `xiryu-forge/delegate.py` そのものです。
 
 <!-- cli-coverage:begin -->
 | コマンド | ネイティブ `xiryu` | 補足 |
@@ -216,7 +216,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `check` | ネイティブ | `.xry`（`bmc` の任意 `--proof-bundle` 出力とソルバー不要 `--recheck-bundle` を含む）と宣言的 DSFL（`--domain` に組み込みテンプレートまたは `.toml`） |
 | `check --domain <Python DSFL>` | 委譲 | `domain.toml` のない `domains/<name>/`: 同梱の `sql_migration`（`.sqlm`）・`approval_flow`（`.aflow`）と `domain new` で作った DSFL |
 | `check --json` / `check --json-out` | ネイティブ | `.xry` の `xiryu-check/v1` と宣言的 DSFL の `xiryu-domain-check/v1` を出力（任意の `--evidence` で `xiryu-evidence/v1` を付与）。Python 製 DSFL は引き続き委譲（[JSON レポート](docs/agent-output.en.md)） |
-| `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否。[`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) で生存変異を分類する（要チェックアウトと Python 3.11 以上）。全探索で差がない場合だけ、指定した観測の範囲で等価と判定する。分類によって監査のスコアと終了コードは変わらない。観測定義とレポートには別々のファイルを指定する。 |
+| `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否。[`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) で生存変異を分類する（要 Python 3.11 以上）。全探索で差がない場合だけ、指定した観測の範囲で等価と判定する。分類によって監査のスコアと終了コードは変わらない。観測定義とレポートには別々のファイルを指定する。 |
 | `forge` | ネイティブ | |
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ |
 | `compose` | ネイティブ | 宣言的 DSFL・Boolean .xry を TOML / JSON で合成。退行の分岐点を確認し、SAFE の場合は `test plan generate --compose MODEL [--depth N] [--max-tuples N] --out DIR` でテストを生成。[決済と在庫の例](skills/xiryu/references/composition.md) |
@@ -244,7 +244,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `domain init` | ネイティブ | |
 | `domain extract` | ネイティブ | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | ネイティブ | `.sqlm` を出力。その検査（`check --domain sql_migration`）は委譲 |
-| `test` | 委譲 | 計画の生成と縮小、PBT の反例収集、実装解析、要求診断、観測の順位付け、実装の変異テスト（チェックアウトが必要） |
+| `test` | 委譲 | 計画の生成と縮小、PBT の反例収集、実装解析、要求診断、観測の順位付け、実装の変異テスト（Python 3.11 以上が必要） |
 <!-- cli-coverage:end -->
 
 ネイティブ CLI は `trace refine`（`--concurrent` を含む）、`trace attest`、`conformance`、`test`、SQL 用の `guard` を `xiryu-forge/delegate.py` に委譲します。`trace check` と設定ファイル用の `guard` はネイティブで動きます（#137）。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。

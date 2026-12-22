@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import platform as _platform
 import shutil
@@ -19,6 +20,9 @@ if _TESTS_DIR not in sys.path:
 
 from helpers import CLI, REPO  # noqa: E402
 import runner  # noqa: E402
+
+sys.path.insert(0, str(REPO / "packaging"))
+import package_release as pr  # noqa: E402
 
 INSTALL_SH = REPO / "install.sh"
 
@@ -635,6 +639,149 @@ class InstallScriptTest(unittest.TestCase):
             self.assertIn("incomplete binary archive", bad.stderr)
             self.assertFalse((k_out / "xiryu-kernel").exists())
 
+    @unittest.skipIf(_host_platform() is None or shutil.which("curl") is None or shutil.which("git") is None,
+                     "host platform mapping, curl or git unavailable")
+    def test_remote_install_from_the_archive_without_a_clone(self) -> None:
+        """install.sh outside a checkout: the archive's share/xiryu replaces the clone. A clone from an
+        earlier install is replaced, except that added domains stay and edited files stop the install."""
+        with tempfile.TemporaryDirectory(prefix="xiryu remote ") as td:
+            root = Path(td).resolve()
+            script = root / "dl" / "install.sh"
+            script.parent.mkdir()
+            shutil.copy2(INSTALL_SH, script)
+            single = f"xiryu-{_host_platform()}.tar.gz"
+            rel_dir = root / "rel"
+            rel_dir.mkdir()
+            bodies = {
+                "xiryu-kernel": "echo 'xiryu-kernel protocol 2'\n",
+                "xiryu-tt": "echo 'xiryu-tt protocol 2'\n",
+                "xiryu-forge": "echo 'xiryu-forge protocol 9'\n",
+                "xiryu": "if [ \"${1:-}\" = --version ]; then echo 'xiryu 0.8.1'; else echo \"$XIRYU_HOME\"; fi\n",
+                "cadical": "exit 0\n",
+            }
+            flat = {n: ("#!/bin/sh\n" + b, 0o755) for n, b in bodies.items()}
+            flat.update({"LICENSE": ("l\n", 0o644), "THIRD_PARTY_LICENSES": ("t\n", 0o644)})
+            files = {
+                "xiryu-forge/delegate.py": "# new\n",
+                "domains/sql_migration/translator.py": "# new\n",
+                "skills/xiryu/SKILL.md": "new skill\n",
+                "examples/poc_rbac/policy.xry": "steps 0\n",
+            }
+            bundled = {**flat, **{f"share/xiryu/{n}": (t, 0o644) for n, t in files.items()}}
+
+            def publish(members: dict[str, tuple[str, int]], symlink: str | None = None) -> None:
+                with tarfile.open(rel_dir / single, "w:gz", format=tarfile.USTAR_FORMAT) as tf:
+                    for name, (text, mode) in members.items():
+                        info = tarfile.TarInfo(name)
+                        info.size, info.mode = len(text.encode()), mode
+                        tf.addfile(info, io.BytesIO(text.encode()))
+                    if symlink:
+                        info = tarfile.TarInfo(symlink)
+                        info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+                        tf.addfile(info)
+                digest = hashlib.sha256((rel_dir / single).read_bytes()).hexdigest()
+                (rel_dir / "SHA256SUMS.txt").write_text(f"{digest}  {single}\n", encoding="utf-8")
+
+            # The repository that older releases still need: the files of a clone, on branch main.
+            upstream = root / "upstream"
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+            for name, text in {**files, "xiryu-forge/delegate.py": "# old\n", "skills/xiryu/SKILL.md": "old skill\n",
+                               ".gitignore": "target/\n"}.items():
+                (upstream / name).parent.mkdir(parents=True, exist_ok=True)
+                (upstream / name).write_text(text, encoding="utf-8")
+            for cmd in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "x"]):
+                subprocess.run([*git, *cmd], cwd=upstream, check=True, capture_output=True)
+
+            poison = root / "poison"
+            for tool in ("git", "cargo", "python3", "python"):
+                _fake = _make_exec(poison / tool)
+                _fake.write_text(f"#!/bin/sh\necho 'UNEXPECTED CALL TO {tool}' >&2\nexit 99\n", encoding="utf-8")
+            prefix, skill = root / "prefix", root / "skills" / "xiryu"
+            home = prefix / "share" / "xiryu"
+            base = {k: v for k, v in os.environ.items() if not k.startswith("XIRYU_")}
+            base.update(XIRYU_RELEASE_BASE_URL=rel_dir.as_uri(), XIRYU_REPO_URL=upstream.as_uri(),
+                        XIRYU_SKILL_DIR=str(skill))
+
+            def install(*args: str, no_git: bool = False) -> subprocess.CompletedProcess:
+                env = {**base, "PATH": f"{poison}{os.pathsep}{base['PATH']}"} if no_git else base
+                return subprocess.run(["sh", str(script), "--prefix", str(prefix), *args], cwd=root, env=env,
+                                      capture_output=True, text=True)
+
+            def wrapper_home() -> str:
+                return subprocess.run([str(prefix / "bin/xiryu"), "home"], env=base, capture_output=True,
+                                      text=True, check=True).stdout.strip()
+
+            # 1. A new install needs neither git, cargo nor Python; the skill comes from the archive.
+            publish(bundled)
+            p = install("--install-skill", no_git=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertNotIn("UNEXPECTED CALL", p.stderr)
+            self.assertFalse((home / ".git").exists())
+            self.assertEqual(wrapper_home(), str(home / "share/xiryu"))
+            self.assertEqual((skill / "SKILL.md").read_text(encoding="utf-8"), "new skill\n")
+            self.assertTrue(os.access(home / "xiryu", os.X_OK))
+
+            # 2. An update keeps a domain the user added and drops files the release no longer has.
+            added = home / "share/xiryu/domains/mine/translator.py"
+            added.parent.mkdir()
+            added.write_text("# mine\n", encoding="utf-8")
+            (home / "share/xiryu/scripts").mkdir()
+            p = install(no_git=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(added.read_text(encoding="utf-8"), "# mine\n")
+            self.assertFalse((home / "share/xiryu/scripts").exists())
+
+            # 3. Members outside share/xiryu, hidden or escaping names and links: refused, install unchanged.
+            for bad, link in (("share/xiryu/../../evil", False), ("share/other/evil", False), ("share/xiryu/.hid", False),
+                              ("share/xiryu//evil", False), ("share/xiryu/a/../../../evil", False),
+                              ("share/xiryu/a/.hid", False), ("share/xiryu/a b", False), ("other/evil", False), ("share/xiryu/evil", True)):
+                with self.subTest(member=bad, link=link):
+                    publish(bundled if link else {**bundled, bad: ("evil\n", 0o644)}, symlink=bad if link else None)
+                    p = install(no_git=True)
+                    self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                    self.assertIn("unexpected archive member", p.stderr)
+                    self.assertTrue(added.is_file())
+            publish({k: v for k, v in bundled.items() if not k.endswith("delegate.py")})
+            p = install(no_git=True)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("incomplete binary archive", p.stderr)
+
+            # 4. An archive without share/xiryu (v0.8.1 and earlier) still gets its sources from git.
+            publish(flat)
+            p = install("--install-skill")
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertTrue((home / ".git").is_dir())
+            self.assertEqual(wrapper_home(), str(home))
+            self.assertEqual((skill / "SKILL.md").read_text(encoding="utf-8"), "old skill\n")
+            self.assertTrue((home / "domains/mine/translator.py").is_file())
+
+            # 5. That clone is replaced by the next bundled release, unless it has edited or added files.
+            publish(bundled)
+            for name in ("skills/xiryu/SKILL.md", "notes.txt"):
+                with self.subTest(changed=name):
+                    before = (home / name).read_text(encoding="utf-8") if (home / name).exists() else None
+                    (home / name).write_text("local\n", encoding="utf-8")
+                    p = install()
+                    self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                    self.assertIn("edited or added files", p.stderr)
+                    self.assertEqual((home / name).read_text(encoding="utf-8"), "local\n")
+                    (home / name).unlink() if before is None else (home / name).write_text(before, encoding="utf-8")
+            p = install()
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertFalse((home / ".git").exists())
+            self.assertTrue(added.is_file())
+
+            # 6. No leftovers next to the install; uninstall removes it, and a foreign directory is refused.
+            self.assertEqual([d.name for d in home.parent.iterdir()], ["xiryu"])
+            p = install("--uninstall")
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertFalse(home.exists())
+            (home / "keep").mkdir(parents=True)
+            p = install()
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("is not a managed xiryu install", p.stderr)
+            self.assertTrue((home / "keep").is_dir())
+
     def test_failed_native_build_fails_the_install(self) -> None:
         """A failed `cargo build` of xiryu-forge-rs is fatal: no `python3 xiryu-forge/delegate.py` wrapper (Issue #137 P2b)."""
         with tempfile.TemporaryDirectory() as td:
@@ -679,6 +826,8 @@ class InstallScriptTest(unittest.TestCase):
         self.assertIn("xiryu-forge-windows-x86_64.zip", text)
         self.assertIn("Get-FileHash", text)
         self.assertIn("xiryu.exe", text)
+        for path in pr.BUNDLE_PATHS:  # the source build installs what the archive bundles
+            self.assertIn('"' + path.replace("/", "\\") + '"', text)
 
 
 if __name__ == "__main__":

@@ -22,8 +22,8 @@ cmd_install() {
   case "$(uname -s)" in Linux|Darwin) ;; *) die "this action supports Linux and macOS runners" ;; esac
   local prefix="$tmp/xiryu-guard-$version"
   local installer="$tmp/xiryu-guard-install-$$.sh"
-  # Copy the installer out of the action checkout so it runs in remote mode: it clones the tag
-  # $version and downloads the SHA-256-verified single release archive of the same tag.
+  # Copy the installer out of the action checkout so it runs in remote mode: it downloads the
+  # SHA-256-verified release archive of the tag $version (up to v0.8.1 it also clones that tag).
   cp "$action_dir/install.sh" "$installer"
   sh "$installer" --prebuilt --ref "$version" --prefix "$prefix" --install-dir "$prefix/share/xiryu"
   rm -f "$installer"

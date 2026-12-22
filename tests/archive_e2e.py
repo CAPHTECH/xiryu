@@ -6,7 +6,7 @@ Usage (run from a checkout; it supplies the README, data files and, with --home,
     python3 tests/archive_e2e.py dist/xiryu-<platform>.tar.gz [--home .] [--phases ABC]
 
 The archive is verified (exact member set, `packaging/package_release.py verify`) and extracted into an
-empty temporary directory outside any checkout. Then only the extracted binaries are run:
+empty temporary directory outside any checkout. Then only the extracted files are run:
 
 A. Archive only: no checkout, no Python on PATH, no XIRYU_* variable, no cadical on PATH.
    * The README 60-second demo (`<!-- readme-demo -->`) prints the README's stdout (elapsed times
@@ -14,16 +14,15 @@ A. Archive only: no checkout, no Python on PATH, no XIRYU_* variable, no cadical
      extract terraform`); `-o` targets are deleted from the demo copy first, so they must be written.
    * Every **native** row of the README cli-coverage table runs natively with a pinned exit code and
      output (rows without a case in native_cases(): `<words> --help` must print native usage).
-   * The **delegated** rows fail closed: exit 2, empty stdout, stderr naming the missing checkout
+   * The **delegated** rows fail closed: exit 2, empty stdout, stderr naming the missing Python
      (`domain list` with Python DSFLs falls back to the native listing, as the table says, and
      `domain new` (Python DSFL) is not run: see FAIL_CLOSED). Rows without an entry, e.g. ones a
      later change adds, are checked generically from their command words and listed as notes.
 B. --home: a stub checkout whose xiryu-forge/delegate.py records its argv, plus Python. tests/test_cli_coverage.py's
    probes run against the archive binary: every row is native or delegated exactly as documented, and
    a delegated run's argv, stdout, stderr and exit code pass through unchanged.
-C. --home: a clean copy of the checkout's Python sources (xiryu-forge/delegate.py, xiryu-forge/, domains/; no built
-   binaries, as after `git clone`), plus Python. The delegated rows run for real on the archive's
-   kernels and solver; exit codes 0 / 1 / 3 / 5 pass through, and deterministic runs print the
+C. --home: the archive plus Python, without XIRYU_HOME (--home supplies only input files). The delegated
+   rows run for real from the archive's share/xiryu on its own kernels and solver; exit codes 0 / 1 / 3 / 5 pass through, and deterministic runs print the
    same stdout (elapsed times normalized) and exit code as `python3 xiryu-forge/delegate.py`. A delegated row without
    a real case: `<words> --help` must be delegated and print what `python3 xiryu-forge/delegate.py <words> --help` does.
 
@@ -55,8 +54,7 @@ import package_release as pkg  # noqa: E402
 import test_cli_coverage as cov  # noqa: E402
 
 NOT_NATIVE = "is not implemented in the native binary"
-NO_CHECKOUT = "needs a xiryu repository checkout containing xiryu-forge/delegate.py"
-NO_CHECKOUT_DOMAIN = "no xiryu checkout found"
+NO_PYTHON = "needs Python 3.11+ (python3 on PATH or XIRYU_PYTHON), but none was found"
 CADICAL_NAMES = ("cadical", "cadical.exe")
 PYTHON_NAMES = ("python", "python3", "python.exe", "python3.exe", "py.exe")
 SPEC_OK = "mode bmc\nsteps 1\nvar x\ninit not x\ntrans not next.x\nforbid x\n"
@@ -122,8 +120,9 @@ def native_cases(llm) -> dict[str, list[Case]]:
         ],
         "`structure`": [
             Case(["structure", "s.xry"], 0, ("[structure] Result: PASS",)),
-            # A Python DSFL is rejected natively, without a checkout too (Issue #137 P2c).
-            _unknown_domain("structure", "--domain", "approval_flow", "x.aflow"),
+            # A Python DSFL is rejected natively, without Python too (Issue #137 P2c).
+            Case(["structure", "--domain", "approval_flow", "x.aflow"], 2,
+                 err=("supports declarative .toml DSFLs only",), empty_stdout=True),
         ],
         "`domain list`": [Case(["domain", "list"], 0, ("workflow: READY (built-in declarative template",))],
         "`domain check`": [Case(["domain", "check", "workflow"], 0, (f"{gate}: workflow",))],
@@ -144,22 +143,18 @@ def native_cases(llm) -> dict[str, list[Case]]:
     }
 
 
-def _no_checkout(*argv: str) -> Case:
-    return Case(list(argv), 2, err=(NOT_NATIVE, NO_CHECKOUT), empty_stdout=True)
+def _no_python(*argv: str) -> Case:
+    return Case(list(argv), 2, err=(NOT_NATIVE, NO_PYTHON), empty_stdout=True)
 
 
-def _unknown_domain(*argv: str) -> Case:
-    return Case(list(argv), 2, err=(NO_CHECKOUT_DOMAIN, "XIRYU_HOME"), empty_stdout=True)
-
-
-# Phase A: delegated rows without a checkout. A str value: not runnable archive-only, and why.
+# Phase A: delegated rows without Python. A str value: not runnable archive-only, and why.
 FAIL_CLOSED: dict[str, Case | str] = {
-    "`check --domain <Python DSFL>`": _unknown_domain("check", "--domain", "sql_migration", "x.sqlm"),
-    "`guard <SQL pack>`": _no_checkout("guard", "postgres", "."),
-    "`trace refine`": _no_checkout("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
+    "`check --domain <Python DSFL>`": _no_python("check", "--domain", "sql_migration", "x.sqlm"),
+    "`guard <SQL pack>`": _no_python("guard", "postgres", "."),
+    "`trace refine`": _no_python("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
     "`domain list` (checkout has Python DSFLs)": Case(["domain", "list"], 0, ("workflow: READY",)),
-    "`domain check <Python DSFL>`": _unknown_domain("domain", "check", "sql_migration"),
-    "`domain verify <Python DSFL>`": _unknown_domain("domain", "verify", "sql_migration", "x.sqlm"),
+    "`domain check <Python DSFL>`": _no_python("domain", "check", "sql_migration"),
+    "`domain verify <Python DSFL>`": _no_python("domain", "verify", "sql_migration", "x.sqlm"),
     "`domain new` (Python DSFL)": "needs two different LLM answers (translator bundle, then reference.py), "
     "which a non-Python canned LLM cannot give; its delegation is checked in phase B",
 }
@@ -188,6 +183,9 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
         Case(["domain", "verify", "sql_migration", "soft_delete_fk_unsafe.sqlm"], 1, ("VIOLATION",), compare=True,
              heavy=True),
     ],
+    # Every tool's imports resolve inside share/xiryu (`diagnose` also needs sdk/bridge.py).
+    "`test`": [Case(["test", t, "--help"], 0, ("usage:",), compare=True)
+               for t in ("plan", "source", "diagnose", "rank", "triage", "mutate")],
     "`domain new` (Python DSFL)": "writes domains/<name>/ and needs two LLM answers; phase B checks that the "
     "acceptance gate is delegated with its exit code",
 }
@@ -296,8 +294,8 @@ def generic_native(label: str, words: list[str], proc) -> list[str]:
 
 
 def generic_fail_closed(words: list[str]) -> Case:
-    """A delegated row without a case: the bare command fails closed naming the missing checkout."""
-    return Case(words, 2, err=(NOT_NATIVE, NO_CHECKOUT), empty_stdout=True)
+    """A delegated row without a case: the bare command fails closed naming the missing Python."""
+    return _no_python(*words)
 
 
 def _write_work(work: Path) -> None:
@@ -398,18 +396,14 @@ def phase_b(dist: Path, exe: str, root: Path, readme: str) -> list[str]:
 
 def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: list[str],
             quick: bool = False, log=None) -> list[str]:
-    clean = root / "checkout"
-    clean.mkdir()
-    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "target", ".pytest_cache")
-    for d in ("xiryu-forge", "domains"):
-        shutil.copytree(home / d, clean / d, ignore=ignore)
+    bundle = dist / "share" / "xiryu"
     work = root / "work_c"
     _write_work(work)
     for src, dst in PHASE_C_DATA.items():
         shutil.copyfile(home / src, work / dst)
     probs: list[str] = []
     explicit, generic = plan_rows(cov.coverage(readme), REAL_DELEGATED, "delegated", "phase C", notes)
-    env = _env(python=True, extra={"XIRYU_HOME": str(clean), "XIRYU_PYTHON": sys.executable})
+    env = _env(python=True, extra={"XIRYU_PYTHON": sys.executable})
     # The reference run gets the archive's binaries, as the archive's own delegation hands them over
     # (the forge too: xiryu-forge/delegate.py has no pure-Python forge since Issue #137).
     ref_env = dict(env, XIRYU_KERNEL=str(dist / f"xiryu-kernel{exe}"), XIRYU_TT=str(dist / f"xiryu-tt{exe}"),
@@ -431,7 +425,7 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
                     f"({time.monotonic() - t0:.1f}s)")
             probs += case_problems(f"phase C {label}", case, p, work)
             if case.compare:
-                r = _run([sys.executable, str(clean / "xiryu-forge/delegate.py")], case.argv, ref_env, work, case.stdin)
+                r = _run([sys.executable, str(bundle / "xiryu-forge/delegate.py")], case.argv, ref_env, work, case.stdin)
                 if (p.returncode, cov._norm(p.stdout)) != (r.returncode, cov._norm(r.stdout)):
                     probs.append(f"phase C {label} `{' '.join(case.argv)}`: archive gave exit {p.returncode}, "
                                  f"xiryu-forge/delegate.py exit {r.returncode}\n--- archive\n{p.stdout}--- xiryu-forge/delegate.py\n{r.stdout}")
@@ -444,7 +438,7 @@ def phase_c(dist: Path, exe: str, root: Path, readme: str, home: Path, notes: li
             continue
         argv = [*words, "--help"]
         p = _run(dist / f"xiryu{exe}", argv, env, work)
-        r = _run([sys.executable, str(clean / "xiryu-forge/delegate.py")], argv, ref_env, work)
+        r = _run([sys.executable, str(bundle / "xiryu-forge/delegate.py")], argv, ref_env, work)
         if (p.returncode, r.returncode) != (0, 0) or p.stdout != r.stdout or "usage:" not in p.stdout:
             probs.append(f"phase C {label} `xiryu {' '.join(argv)}` (generic): archive exit {p.returncode}, "
                          f"xiryu-forge/delegate.py exit {r.returncode}, want both 0 with the same usage text\n--- archive\n"
