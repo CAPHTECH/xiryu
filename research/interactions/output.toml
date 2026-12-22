@@ -1,0 +1,5 @@
+schema = "xiryu-obs/v1"
+hidden = ["done", "notified", "owed", "ready", "sent", "stopped"]
+[map]
+global_failure = "$.global_failure"
+case_failure = "$.case_failure"

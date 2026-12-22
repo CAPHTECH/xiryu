@@ -1,0 +1,6 @@
+mode bmc
+steps 6
+var stopped
+init not stopped
+action pass_fraud_check: not stopped => next.stopped
+forbid false

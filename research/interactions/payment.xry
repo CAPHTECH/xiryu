@@ -1,0 +1,12 @@
+mode bmc
+steps 6
+var sent
+var ready
+var owed
+var notified
+init not sent and not ready and not owed and not notified
+action submit_payment: not sent => next.sent
+action dispatch_async_checks: sent and not ready => next.ready
+action retry_gateway_timeout: ready => next.owed
+action receive_auth_webhook: ready and not notified => next.notified
+forbid false

@@ -41,6 +41,43 @@ the changed code ran. Keep implementation edits separate from model weakenings.
 Reserve independent cases before tuning. Never count build errors, timeouts or
 inconclusive results as detections.
 
+## When requirements overlap
+
+Record each rule's source, trigger, lifetime, owner (step, case or run), release
+condition and visible consequences. Keep implementation choices separate. If
+two rules can apply together, try this before adding a priority constraint.
+
+1. Represent pending obligations explicitly. Check reachability with
+   [compose](composition.md). Preserve histories that reach the same state.
+   Minimize a witness only while both conditions still apply. Reverse their
+   order, stop early and discharge an obligation in another case. Report cutoffs
+   and unsupported translations separately from unreachable conditions.
+2. Inspect conflicts and stops with structure and guard sensitivity with meta.
+   Use [ambiguity](ambiguity.md) on a model leaving the contested result open.
+   Compare the same input with global and case observations separately. Check
+   two deterministic readings individually and use [distinguish](distinguish.md).
+   A deterministic copy of existing code can hide a missing decision.
+3. Replay the generated inputs on trusted disposable targets. Check return codes,
+   per-case reasons, later calls and external writes. An observed violation of
+   a confirmed rule is different from an unresolved choice. If both outputs
+   are explicitly allowed, preserve both. If a side effect is missing from
+   the projection, collect it before attributing a defect.
+4. Give the reviewer the source, shortest path, first differing output, both
+   interpretations and a question about priority. After approval, check the new
+   rule, required capabilities, diff and protected replays. Keep existing cases
+   when adding overlap probes. A higher pair count can lose detections.
+
+From a built Linux checkout with CaDiCaL, run
+`python3 -B research/interactions/replay.py` and
+`python3 -B research/interactions/delivery.py`. See the
+[experiment and historical replay](../../../research/interactions/README.md).
+The first exits 0 after checking a four-action witness, a DIVERGENT report
+decision (inner exit 1), and eight current replays. The second exits 0 on
+completed measurements. Inspect detected and review separately. Three
+delivery probes reach overlapping conditions but miss the duplicate fault.
+The manually supplied triggers and finite fixtures cannot establish general
+completeness or decide a user's policy.
+
 ## Recheck and decide
 
 - Change one factor at a time. If both tests and DSFL change, run old and new

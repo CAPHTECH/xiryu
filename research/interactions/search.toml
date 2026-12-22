@@ -1,0 +1,14 @@
+[components]
+payment = "payment.xry"
+env = "environment.xry"
+
+[guards]
+"env.pass_fraud_check" = {"payment.ready" = true}
+"payment.submit_payment" = {"env.stopped" = false}
+"payment.dispatch_async_checks" = {"env.stopped" = false}
+"payment.retry_gateway_timeout" = {"env.stopped" = false}
+"payment.receive_auth_webhook" = {"env.stopped" = false}
+
+[forbid]
+without_submit = {"payment.ready" = true, "payment.sent" = false}
+without_dispatch = {"payment.owed" = true, "payment.ready" = false}
