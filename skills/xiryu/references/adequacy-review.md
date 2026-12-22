@@ -78,6 +78,32 @@ delivery probes reach overlapping conditions but miss the duplicate fault.
 The manually supplied triggers and finite fixtures cannot establish general
 completeness or decide a user's policy.
 
+## Review relation candidates
+
+Use this checkout experiment when the same entity can be read in several
+ways. From the repository root with both release builds and CaDiCaL run
+
+```sh
+python3 -B research/relations/review.py research/relations/example.json --inventory
+python3 -B research/relations/review.py research/relations/example.json
+```
+
+Both exit 0 for a completed review. See the [input and seven relations](../../../research/relations/README.md).
+The inventory lists protocol flags, Python dictionary fields and log names.
+Map roles in bindings only after confirming identity, timing and meaning.
+Use rows with path and observations. Add --json to the second command for
+complete evidence. Source lines are hints and do not show execution.
+
+In this example member and original disagree after rollback. A candidate
+invariant gets VIOLATION even though the original model passed. Its witness
+and the observed CONFLICT are separate evidence. The readable field has
+no model flag (UNMODELED). Only three boolean relations support protocol
+induction. A missing field, inactive condition or partial log gives no
+assurance for the omitted observations. Check a minimal example and both
+sides of a boundary, then ask the user which relation must hold. Do not
+apply a proposal automatically. In the NetworkX trial one of three fixes
+was detected beyond the limited baseline. This is not a general detection rate.
+
 ## Compare observations of the same state
 
 1. Follow public reads and writes to their backing stores. Record the source,

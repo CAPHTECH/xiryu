@@ -86,3 +86,39 @@ class RelationCandidates(unittest.TestCase):
             with model.open("a") as f:
                 f.write("invariant not member\n")
             self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+
+    def test_frozen_evaluation(self):
+        from hashlib import sha256
+        selected = (HERE / "networkx/selected.json").read_bytes()
+        self.assertIn(sha256(selected).hexdigest(), (HERE / "protocol.md").read_text())
+        results = json.loads((HERE / "networkx/results.json").read_text())
+        self.assertEqual(set(results), {pair["fix"] for pair in json.loads(selected)})
+        for key, pair in results.items():
+            self.assertEqual(pair["common"], list(range(12)))
+            self.assertEqual(pair["parent"]["regression_exit"], [1, 1])
+            self.assertEqual(pair["fix"]["regression_exit"], [0, 0])
+            self.assertEqual(pair["parent"]["base"], [])
+            self.assertEqual(pair["fix"]["base"], [])
+            self.assertEqual(len(pair["cleared"]), 17 if key.startswith("b17c43c") else 0)
+
+    @requires_kernel
+    @requires_cadical
+    def test_inventory(self):
+        raw = subprocess.check_output([sys.executable, "-B", HERE / "review.py",
+                                       HERE / "example.json", "--inventory"])
+        fields = json.loads(raw)
+        self.assertTrue(fields["member"]["flag"])
+        self.assertTrue(fields["member"]["logged"])
+        self.assertTrue(fields["member"]["source_lines"])
+        self.assertFalse(fields["readable"]["flag"])
+
+    def test_networkx_question_from_saved_observations(self):
+        cmd = [sys.executable, "-B", HERE / "review.py", HERE / "networkx/example.json"]
+        raw = subprocess.check_output(cmd).decode("utf-8")
+        self.assertIn("件数に含める対象", raw)
+        self.assertNotIn("存在するなら", raw)
+        reports = json.loads(subprocess.check_output(cmd + ["--json"]))
+        first = reports["aggregate"]["logs"]["first"]
+        self.assertEqual(first["path"][-1], "add opposite orientation")
+        self.assertEqual(first["observations"]["count"], 5)
+        self.assertEqual(len(first["observations"]["items"]), 4)

@@ -4,6 +4,7 @@ import ast
 import json
 from pathlib import Path
 import re
+import reprlib
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -68,7 +69,7 @@ def prove(source, kind, fields, tmp):
     return report
 
 
-def review(rows, bindings, model=None, source=None):
+def review(rows, bindings, model=None, source=None, inventory=False):
     known = {role for names, _ in RULES.values() for role in names.split()}
     if set(bindings) - known or not all(isinstance(v, str) and v for v in bindings.values()):
         raise ValueError("unknown role or invalid observation name")
@@ -81,7 +82,11 @@ def review(rows, bindings, model=None, source=None):
             raise ValueError("existing model violation; cannot attribute new counterexamples")
         for declaration in re.findall(r"^\s*flags[ \t]+([^\n#]+)", text, re.M):
             flags.update(re.findall(r"\b[A-Za-z_][A-Za-z_0-9]*\b", declaration))
-    available = flags | set(lines) | {f for r in rows for f in r["observations"]}
+    logged = {f for r in rows for f in r["observations"]}
+    available = flags | set(lines) | logged
+    if inventory:
+        return {f: {"flag": f in flags, "source_lines": lines.get(f, []),
+                    "logged": f in logged} for f in sorted(available)}
     reports = {}
     with TemporaryDirectory() as folder:
         for rule, (roles, _) in RULES.items():
@@ -108,11 +113,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="JSON with rows, optional bindings, model and source")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--inventory", action="store_true", help="list fields before assigning roles")
     args = parser.parse_args()
     data = json.loads(args.input.read_text())
     files = {k: args.input.parent / data[k] for k in ("model", "source") if k in data}
-    reports = review(data["rows"], data.get("bindings", {}), **files)
-    if args.json:
+    reports = review(data["rows"], data.get("bindings", {}), inventory=args.inventory, **files)
+    if args.json or args.inventory:
         print(json.dumps(reports, ensure_ascii=False))
     elif not reports:
         print("NO_CANDIDATES")
@@ -121,10 +127,13 @@ if __name__ == "__main__":
             logs, model = report["logs"], report["model"]
             print(name, report["mapping"], "model", model["status"], "log", logs["status"],
                   f'({logs["conflicts"]}/{logs["checked"]}, missing={logs["missing"]})')
+            if not logs["conflicts"] and model["status"] != "VIOLATION":
+                continue
             if report["source_lines"]:
                 print("  source", files["source"], report["source_lines"])
             if "path" in model:
                 print("  model", model["path"])
             if "first" in logs:
-                print("  log", str(logs["first"])[:300])
+                first = logs["first"]
+                print("  log", first["path"], reprlib.repr(first["observations"]))
             print(" ", logs["question"])

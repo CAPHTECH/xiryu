@@ -27,6 +27,7 @@ Users do not need to mention xiryu, SAT, LTL, or CLI flags. When someone asks an
 | Plain-language request | What to run |
 | :--- | :--- |
 | "Review this change for missed cases, incomplete requirements or weak tests" / 「レビューして」「見落としはない？」「テストは十分？」「要求仕様に不足はない？」「不具合の検出力を改善して」 | For software behavior, use the [adequacy review workflow](references/adequacy-review.md). Start with the affected contract. Separate test, observation and requirement gaps from implementation defects. |
+| "Which relations are missing from the requirements?" / 「観測間の関係を要求に書き忘れていないか」 | [Review relation candidates](references/adequacy-review.md#review-relation-candidates). Inventory fields, map roles and distinguish a model witness from a log conflict. |
 | "Can passing observations still disagree?" / 「キーがあるのに読めない場合や、複数の観測の食い違いを調べたい」 | [Compare observations of the same state](references/adequacy-review.md#compare-observations-of-the-same-state). Check presence, payload, order and effects at the same step. Ask which relation is required. |
 | "Do overlapping cases find more bugs?" / 「組み合わせ検査で検出は増えた？」 | [Compare frozen probes](references/adequacy-review.md#measure-incremental-detection). Keep existing tests, compare equal additions, and separate persistent alerts from detections. |
 | "Which rule wins when a later operation stops?" / 「複数の要求が重なったときの優先順位や判定根拠に抜けはない？」 | [Review interacting requirements](references/adequacy-review.md#when-requirements-overlap). Search for a pending obligation and a second trigger. Replay both orders and a resolving case before proposing a rule. |
