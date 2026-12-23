@@ -191,8 +191,8 @@ set -- --domain workflow examples/api/payment_v2_design.dsl examples/api/payment
 
 |扱い|見つけたもの|理由|
 |---|---|---|
-|**このリポジトリのテストにある**|入力の上書き、残るプログラム、中断、食い違うレポート（[test_selftest_artifacts](../tests/test_selftest_artifacts.py)）。実行ログの検証（[test_trace_check_domain](../tests/test_trace_check_domain.py)）。計画の判定漏れ（[test_selftest_relations](../tests/test_selftest_relations.py)）。自己テストが見逃した3変異（[test_selftest_feedback](../tests/test_selftest_feedback.py)）。決済の2回目の再試行と3回目の拒否（[固定 Plan](../examples/conformance/payment/plan.json)）|直した動作、または確かめた差を守る|
-|**候補として残る**|[決済](../research/payment-mutation/README.md)の、早過ぎる再試行と、受付直後の重複受付|今の固定 Plan はどちらも見逃す。重複受付は、比べた通常テストも見逃した|
+|**このリポジトリのテストにある**|入力の上書き、残るプログラム、中断、食い違うレポート（[test_selftest_artifacts](../tests/test_selftest_artifacts.py)）。実行ログの検証（[test_trace_check_domain](../tests/test_trace_check_domain.py)）。計画の判定漏れ（[test_selftest_relations](../tests/test_selftest_relations.py)）。自己テストが見逃した3変異（[test_selftest_feedback](../tests/test_selftest_feedback.py)）。決済の2回目の再試行と3回目の拒否（[固定 Plan](../examples/conformance/payment/plan.json)）。早過ぎる再試行と、受付直後の重複受付の拒否（[拒否の Plan](../examples/conformance/payment/rejections.json)）|直した動作、または確かめた差を守る|
+|**候補として残る**|なし|[決済の変異](../research/payment-mutation/README.md)で固定 Plan が見逃した2件は、2026-12-24 に拒否の Plan として加えた|
 |**加えない**|NetworkX、multidict、humanize の3原因|それぞれの上流が修正とテストを持つ。このリポジトリのテストにすると、外部の版に依存する|
 |**加えない**|humanize で実装から推定した期待値、anytree と treelib で自動推定した関係|修正版でも失敗する。独立した根拠がない|
 

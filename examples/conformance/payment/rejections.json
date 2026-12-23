@@ -1,0 +1,22 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "workflow",
+  "cases": [
+    {
+      "id": "reject_early_retry",
+      "purpose": "probe",
+      "steps": [
+        {"action": "submit_payment"},
+        {"action": "retry_gateway_timeout"}
+      ]
+    },
+    {
+      "id": "reject_duplicate_submit",
+      "purpose": "probe",
+      "steps": [
+        {"action": "submit_payment"},
+        {"action": "submit_payment"}
+      ]
+    }
+  ]
+}

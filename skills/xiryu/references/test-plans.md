@@ -202,6 +202,8 @@ CONFORMS (0). The six-request failure reduces to four requests.
 `xiryu-test-plan/v1` contains a domain and an ordered nonempty array of cases with unique
 IDs, purpose and nonempty steps (a strict_probe may contain only reset with zero steps). Each step has one public action name. See
 [the hand-written plan](../../../examples/conformance/payment/plan.json).
+It follows the path to the retry limit. The separate [rejections plan](../../../examples/conformance/payment/rejections.json)
+probes a retry before the checks start and a second submission. Replay both plans on a changed payment driver.
 Limits are 10,000 cases and 1,000 steps per case. Only declarative domains and serial
 execution are supported. Do not combine with seed, depth, episode count, nonzero parallel
 rate, --require-enabled, --no-check-init or contract export. The target command belongs
