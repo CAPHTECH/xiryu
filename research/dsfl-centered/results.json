@@ -1,0 +1,194 @@
+{
+ "eligible": {
+  "faults": 48,
+  "mutants": 78,
+  "variants": 6
+ },
+ "compare": {
+  "faults": {
+   "D": [
+    47,
+    48,
+    48
+   ],
+   "U": [
+    48,
+    48,
+    47
+   ],
+   "reading": "no difference established"
+  },
+  "mutants": {
+   "D": [
+    78,
+    78,
+    77
+   ],
+   "U": [
+    78,
+    78,
+    78
+   ],
+   "reading": "no difference established"
+  },
+  "overspecified": {
+   "D": [
+    0,
+    1,
+    1
+   ],
+   "U": [
+    1,
+    1,
+    0
+   ],
+   "reading": "no difference established"
+  }
+ },
+ "people": {
+  "U1": {
+   "faults": 48,
+   "mutants": 78,
+   "overspecified": [
+    "A/v2"
+   ],
+   "by_target": {
+    "A": 24,
+    "B": 24
+   },
+   "by_kind": {
+    "guard": 8,
+    "calculation": 10,
+    "side_effect": 7,
+    "data": 8,
+    "state": 9,
+    "error": 6
+   },
+   "only_dsfl": 0,
+   "only_unit": 48,
+   "invalid_parts": [],
+   "unstable": 0,
+   "missed": []
+  },
+  "U2": {
+   "faults": 48,
+   "mutants": 78,
+   "overspecified": [
+    "A/v2"
+   ],
+   "by_target": {
+    "A": 24,
+    "B": 24
+   },
+   "by_kind": {
+    "guard": 8,
+    "calculation": 10,
+    "side_effect": 7,
+    "data": 8,
+    "state": 9,
+    "error": 6
+   },
+   "only_dsfl": 0,
+   "only_unit": 48,
+   "invalid_parts": [],
+   "unstable": 0,
+   "missed": []
+  },
+  "U3": {
+   "faults": 47,
+   "mutants": 78,
+   "overspecified": [],
+   "by_target": {
+    "A": 24,
+    "B": 23
+   },
+   "by_kind": {
+    "guard": 8,
+    "calculation": 10,
+    "side_effect": 7,
+    "data": 8,
+    "state": 9,
+    "error": 5
+   },
+   "only_dsfl": 0,
+   "only_unit": 47,
+   "invalid_parts": [],
+   "unstable": 0,
+   "missed": [
+    "B/f20"
+   ]
+  },
+  "D1": {
+   "faults": 47,
+   "mutants": 78,
+   "overspecified": [],
+   "by_target": {
+    "A": 24,
+    "B": 23
+   },
+   "by_kind": {
+    "guard": 8,
+    "side_effect": 7,
+    "data": 8,
+    "state": 9,
+    "error": 6,
+    "calculation": 9
+   },
+   "only_dsfl": 13,
+   "only_unit": 10,
+   "invalid_parts": [],
+   "unstable": 0,
+   "missed": [
+    "B/f13"
+   ]
+  },
+  "D2": {
+   "faults": 48,
+   "mutants": 78,
+   "overspecified": [
+    "A/v2"
+   ],
+   "by_target": {
+    "A": 24,
+    "B": 24
+   },
+   "by_kind": {
+    "guard": 8,
+    "side_effect": 7,
+    "data": 8,
+    "state": 9,
+    "error": 6,
+    "calculation": 10
+   },
+   "only_dsfl": 18,
+   "only_unit": 11,
+   "invalid_parts": [],
+   "unstable": 0,
+   "missed": []
+  },
+  "D3": {
+   "faults": 48,
+   "mutants": 77,
+   "overspecified": [
+    "A/v2"
+   ],
+   "by_target": {
+    "A": 24,
+    "B": 24
+   },
+   "by_kind": {
+    "guard": 8,
+    "side_effect": 7,
+    "data": 8,
+    "state": 9,
+    "error": 6,
+    "calculation": 10
+   },
+   "only_dsfl": 19,
+   "only_unit": 12,
+   "invalid_parts": [],
+   "unstable": 0,
+   "missed": []
+  }
+ }
+}

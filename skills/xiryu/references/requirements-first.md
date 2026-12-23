@@ -1,0 +1,58 @@
+# Settle requirements before implementing
+
+Use this before writing code when a change involves state, operation order, permissions, retries or interruption.
+A small DSFL model shows which outcomes the documented promises leave open, so that the user can decide them first.
+
+Skip the model for a plain calculation or conversion, for stateless processing, and where an existing
+implementation can serve as the oracle. Test the documented boundaries directly instead.
+
+## Steps
+
+1. **List the cases first.** No check finds what the model leaves out. Compare the list with `--help` and the source:
+   - operations and commands, including those that do nothing
+   - for each operation, what it reads, what it writes, and when it saves. Separate the cases where both are the same place
+   - how a run can end: normally, interrupted, killed
+2. **Model only what is promised.** Keep every outcome that no document forbids. Do not copy the choice of the
+   current code, because that hides the open question. Aim for about 20 lines per model.
+3. **Check the promises together.** Use `check` for contradictions with the forbidden states, and
+   [`capability`](capability.md) for sequences that must stay possible.
+4. **Find the open outcomes and measure them.** [`ambiguity`](ambiguity.md) shows one input with two allowed results.
+   Run that input against the current implementation on disposable data. An open outcome can be intended freedom.
+5. **Ask the user.** Ask only what neither the documents nor the measurements settle, in three or four questions with
+   options and a recommendation. Put the decisions into the transitions of the model, not only into `forbid`, then
+   repeat steps 3 and 4. [`judgment`](judgment.md) can store decisions.
+6. **Implement and test.** Reuse the decided model with [test plans](test-plans.md) or
+   [`trace check --domain`](trace-check.md). Cover calculations and input boundaries with unit tests. Undo each fix
+   once in a disposable copy and confirm that a test fails. The unmodified copy must pass.
+7. **Get an independent review.** Give another reviewer the decisions and the diff. Ask for situations outside the
+   model, and reproduce each finding before acting on it.
+8. **Feed gaps back.** For behavior that the model lacks, decide whether it is a requirement and return to step 1.
+   Never relax a requirement to match the implementation.
+
+## Example
+
+A payment webhook arrives twice. The documented rules allow one shipment or two. The decided model allows one.
+
+```bash
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
+x="$XIRYU/xiryu-forge-rs/target/release/xiryu"
+old="$XIRYU/examples/api/payment_webhook_ambiguity.dsl"
+new=$(mktemp)
+trap 'rm -f "$new"' EXIT
+ask() { "$x" ambiguity --domain workflow --input-actions recv_payment_ok --internal-actions ship_order,dedup_ignore --observe shipments "$1"; }
+"$x" check --domain workflow "$old"    # VERIFIED, exit 0: the promises do not conflict
+ask "$old"                             # DIVERGENT, exit 1: one shipment or two
+sed 's/when shipments < 2/when not already_shipped/' "$old" > "$new"
+echo 'forbid shipments > 1' >> "$new"
+"$x" check --domain workflow "$new"    # VERIFIED, exit 0
+ask "$new"                             # NO_DIVERGENCE, exit 0
+"$x" capability --domain workflow --capability "recv_payment_ok -> ship_order -> recv_payment_ok -> dedup_ignore" "$new"  # SATISFIED, exit 0
+```
+
+## What this does not establish
+
+- `NO_DIVERGENCE` covers the modeled inputs within the search depth. It says nothing about a case that is not in the list.
+- A verified model says nothing about the implementation until step 6 has run.
+- In [three changes to xiryu](https://github.com/CAPHTECH/xiryu/blob/main/docs/dsfl-adoption.ja.md) this process found
+  open requirements before the implementation, and the later review still found defects. There was no comparison
+  group, so this does not show an advantage over a list and questions without a model.
