@@ -11,6 +11,8 @@ use crate::cnf::Spec;
 use crate::conformance::{ConfErr, Domain, Model, Names, Obs};
 use crate::sha256::sha256_hex;
 use crate::solver::SolverConfig;
+use crate::trace_domain::TracedSpec;
+use crate::tv::{validate_translation_for, TvScope};
 use crate::xry_parser::{parse_with_metadata, ActionMetadata, XryLine, MAX_CLAUSES_PER_TRANSITION};
 
 const ROLE_KEY: &str = "x.conformance.role";
@@ -123,10 +125,9 @@ pub(super) fn translate(schema: &DeclarativeSchema, Source { text, base, name }:
     Ok((decl, xry))
 }
 
-/// Compile a declarative spec and validate its translation, transitions included (1-step DRAT).
-fn compile(schema: &DeclarativeSchema, source: Source<'_>)
+/// Compile a declarative spec and validate its translation (1-step DRAT).
+fn compile(schema: &DeclarativeSchema, source: Source<'_>, scope: TvScope)
     -> Result<(DeclarativeSpec, String, usize), ConfErr> {
-    use crate::tv::{validate_translation_for, TvScope};
     let (decl, xry) = translate(schema, source)?;
     let spec = crate::xry_parser::parse_xry_spec(&xry).map_err(CliErr::spec)?;
     let sem = xiryu_decl_semantics::build_semantics(&decl).map_err(|e| CliErr::spec(e.message))?;
@@ -139,29 +140,41 @@ fn compile(schema: &DeclarativeSchema, source: Source<'_>)
         cancel: None,
         parent_cancel: None,
     };
-    let tv = validate_translation_for(&cfg, &sem, &spec, TvScope::IncludeTransitions).map_err(|e| CliErr::msg(e.message()))?;
+    let tv = validate_translation_for(&cfg, &sem, &spec, scope).map_err(|e| CliErr::msg(e.message()))?;
     let source = source.name.unwrap_or("<spec>");
-    match tv.status {
-        "PASS" => Ok((decl, xry, tv.obligations_checked())),
-        "FAIL" => ConfErr::fail(format!(
-            "DOMAIN MISMATCH: 1-step translation validation failed on {source} (declarative domain '{}'): {}", schema.name, tv.reason
-        )),
-        _ => ConfErr::fail(format!("translation validation did not complete on {source}: {}", tv.reason)),
+    match tv.failure(source, &schema.name) {
+        None => Ok((decl, xry, tv.obligations_checked())),
+        Some(why) => ConfErr::fail(why),
     }
+}
+
+fn dsl_annotations(schema: &DeclarativeSchema, Source { text, base, name }: Source<'_>) -> Result<SpecAnnotations, ConfErr> {
+    read_dsl_annotations(text, schema, base, name).map_err(|e| match e {
+        DslAnnotationError::Spec(e) => CliErr::spec(e.message).into(),
+        DslAnnotationError::Annotation(e) => ConfErr::Annotation(e.to_string()),
+    })
+}
+
+/// A declarative spec for traces of its full states, with its translation validated. Like `check`, this leaves out
+/// the transitions of a spec with `steps 0`. `TracedSpec` refuses a step of such a spec.
+pub(super) fn traced(domain: &str, source: Source<'_>) -> Result<TracedSpec, ConfErr> {
+    let schema = schema("trace check", domain)?;
+    let (decl, xry, obligations) = compile(&schema, source, TvScope::DeclaredHorizon)?;
+    let spec = crate::xry_parser::parse_xry_spec(&xry).map_err(CliErr::spec)?;
+    let names = Names::domain(&decl, &spec)?;
+    let annotations = dsl_annotations(&schema, source)?;
+    TracedSpec::new(domain, obligations, spec, names, annotations, &schema.defaults_forbids)
 }
 
 /// Load a spec, as a declarative one of `schema` if given, with its observation contract. `what`: who needs it.
 pub(super) fn load(what: &str, source: Source<'_>, schema: Option<&DeclarativeSchema>, (obs_text, obs_name): (&str, &str))
     -> Result<Loaded, ConfErr> {
-    let Source { text, base, name } = source;
+    let name = source.name;
     let (parsed, names, roles, translated) = if let Some(schema) = schema {
-        let (decl, xry, obligations) = compile(schema, source)?;
+        let (decl, xry, obligations) = compile(schema, source, TvScope::IncludeTransitions)?;
         let parsed = parse_spec(Source { text: &xry, base: None, name })?;
         let names = Names::domain(&decl, &parsed.spec)?;
-        let anns = read_dsl_annotations(text, schema, base, name).map_err(|e| match e {
-            DslAnnotationError::Spec(e) => CliErr::spec(e.message).into(),
-            DslAnnotationError::Annotation(e) => ConfErr::Annotation(e.to_string()),
-        })?;
+        let anns = dsl_annotations(schema, source)?;
         let labels: Vec<&str> = names.actions.iter().map(|l| without_role_suffix(l)).collect();
         let roles = names.actions.iter().map(|l| role(source_annotation(&anns, l, &labels), l)).collect::<Result<_, _>>()?;
         let mapping = names.actions.iter().cloned().zip(parsed.spec.actions.iter().map(|a| a.name.clone())).collect();

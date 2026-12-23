@@ -22,6 +22,7 @@ pub mod spec_ir;
 pub mod sql_extract;
 pub mod structure;
 pub mod trace_check;
+pub mod trace_domain;
 pub mod trace_input;
 pub mod trace_json;
 pub mod tt_bridge;

@@ -73,6 +73,11 @@ The [mixed Plan study](conformance/comparison.md) checks attribution when a prob
   It also exercises a SAT witness, malformed input, a stale kernel protocol and an empty
   certificate passed to the real kernel. A solver may already have started other work
   when a certificate fails. The failure must prevent VERIFIED.
+- **Logs of a DSFL.** [Requirements](trace_domain/requirements.dsl) say what `trace check --domain` answers for every
+  kind of log, name, option and translation result, also for a spec with `steps 0`.
+  `python3 -B tests/test_trace_check_domain.py Requirements` runs the CLI on such inputs, records the answers and
+  checks each record with `trace check --domain` against these requirements.
+  The checks against a hand-written `.xry` in the same file do not depend on that command being right.
 - **Lowering.** [Retries](compiler/retries.dsl) has 16 assignments (two states,
   two flag values, four counter values) and three actions. Check initial and forbidden
   sets and all 48 source/action pairs including unreachable sources and empty successor

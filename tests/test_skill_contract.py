@@ -447,7 +447,7 @@ class SkillContractTest(unittest.TestCase):
                 lambda b: flag_problems(b, self.help),
             ),
             "nonexistent trace check flag": (
-                self.block.replace("trace check [--json] [--jsonl", "trace check [--json] [--compact] [--jsonl"),
+                self.block.replace("trace check [--domain NAME_OR_TOML] [--json]", "trace check [--domain NAME_OR_TOML] [--compact] [--json]"),
                 lambda b: flag_problems(b, self.help),
             ),
             "nonexistent flag": (
@@ -475,8 +475,8 @@ class SkillContractTest(unittest.TestCase):
                 '| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" forge ', '| `python3 "$XIRYU/xiryu-forge/delegate.py" forge ', 1
             ),
             "trace check row through xiryu-forge/delegate.py": self.text.replace(
-                '\n| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" trace check [--jsonl',
-                '\n| `python3 "$XIRYU/xiryu-forge/delegate.py" trace check [--jsonl', 1
+                '\n| `"$XIRYU/xiryu-forge-rs/target/release/xiryu" trace check [--domain NAME_OR_TOML] [--jsonl',
+                '\n| `python3 "$XIRYU/xiryu-forge/delegate.py" trace check [--domain NAME_OR_TOML] [--jsonl', 1
             ),
         }
         for label, mutated in section1_mutations.items():
