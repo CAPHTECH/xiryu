@@ -2,7 +2,7 @@
 
 日常の使い方は[状態を持つPBT](../docs/stateful-pbt.ja.md)と[要求の診断](../docs/requirement-diagnosis.ja.md)を参照してください。実行入口は `xiryu conformance` と `xiryu test` です。このディレクトリには比較用の実装、実験手順、測定結果を置きます。CLIの実行に研究用のアーカイブや外部の変異生成ツールは不要です。
 
-これまでの結果を CI とエージェントでの使い方にまとめた[導入判断の案](../docs/dsfl-adoption.ja.md)があります。
+これまでの結果を CI とエージェントでの使い方にまとめた[導入判断](../docs/dsfl-adoption.ja.md)があります。
 
 - [プロジェクト専用アダプターと LSP の接続設計](project-adapter/README.md) では、API 一覧と実際の呼出し記録を既存のテスト結果に対応付け、判定列を DSFL で検査できます。
 - [作る前に小さなモデルで要求を固める](requirement-first/README.md) では、xiryu 自身の3領域で、文書が決めていない入力を探して実物と照合しました。実際の開発で工程ごとの発見と手間を記録した[評価計画](requirement-first/protocol.md)もあります。

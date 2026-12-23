@@ -1,6 +1,6 @@
 # 作る前に、小さな DSFL で要求を固める
 
-[#219](https://github.com/CAPHTECH/xiryu/issues/219) の導入判断の案。2026-12-24 までの評価に基づく。
+[#219](https://github.com/CAPHTECH/xiryu/issues/219) の導入判断。2026-12-24 までの評価に基づく。
 
 **状態、操作順、権限、再試行、中断が関わる機能では、実装の前に小さな DSFL を書き、決まっていない要求を探すことを勧める。**
 テストの検出数を増やすために一律に必須化することはしない。過去の実際の修正で比べると、通常の検査への追加はほとんどなかった。
@@ -184,6 +184,17 @@ set -- --domain workflow examples/api/payment_v2_design.dsl examples/api/payment
 ```
 
 順に CONFORMS（0）と CONFORMANCE_VIOLATED（1）。後者は second_retry の4手目が ENABLED_REJECTED になる。
+
+## 回帰テストの候補
+
+評価で見つけたものを、3つに分ける。
+
+|扱い|見つけたもの|理由|
+|---|---|---|
+|**このリポジトリのテストにある**|入力の上書き、残るプログラム、中断、食い違うレポート（[test_selftest_artifacts](../tests/test_selftest_artifacts.py)）。実行ログの検証（[test_trace_check_domain](../tests/test_trace_check_domain.py)）。計画の判定漏れ（[test_selftest_relations](../tests/test_selftest_relations.py)）。自己テストが見逃した3変異（[test_selftest_feedback](../tests/test_selftest_feedback.py)）。決済の2回目の再試行と3回目の拒否（[固定 Plan](../examples/conformance/payment/plan.json)）|直した動作、または確かめた差を守る|
+|**候補として残る**|[決済](../research/payment-mutation/README.md)の、早過ぎる再試行と、受付直後の重複受付|今の固定 Plan はどちらも見逃す。重複受付は、比べた通常テストも見逃した|
+|**加えない**|NetworkX、multidict、humanize の3原因|それぞれの上流が修正とテストを持つ。このリポジトリのテストにすると、外部の版に依存する|
+|**加えない**|humanize で実装から推定した期待値、anytree と treelib で自動推定した関係|修正版でも失敗する。独立した根拠がない|
 
 ## 限界と見直しの条件
 
