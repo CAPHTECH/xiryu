@@ -12,19 +12,20 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 PBT = "xiryu-forge-rs/src/conformance/pbt.rs"
-SCORE = "scripts/observation_priority.py"
-RUST = "xiryu-forge-rs/src/cli/tools.rs"
+DIAGNOSE = "xiryu-forge-rs/src/cli/test_diagnose.rs"
+RANK = "xiryu-forge-rs/src/cli/test_rank.rs"
+OPTIONS = "xiryu-forge-rs/src/cli/options.rs"
 MODULES = ("test_stateful_pbt", "test_dsfl_diagnose", "test_dsfl_rank", "test_selftest_feedback")
 EDITS = {
     "once": ("xiryu-forge-rs/src/conformance/plan.rs", "for _ in 0..2 {", "for _ in 0..1 {"),
     "wrong_plan": (PBT, "self.replay(&regression, report, true)?", "self.replay(plan, report, true)?"),
     "skip_recheck": (PBT, "if self.reference.is_some() && self.replay(&regression",
                      "if false && self.replay(&regression"),
-    "early_credit": ("scripts/dsfl_diagnose.py", 'sum(v["finding"] == "DETECTED"',
-                     'sum(v["finding"] in ("DETECTED", "OBSERVATION_GAP")'),
-    "overlap": (SCORE, "additional_rate=len(additional)/n", "additional_rate=len(by_name)/n"),
-    "refit": (SCORE, 'fixed = iter(training["ranking"]) if training is not None else None', "fixed = None"),
-    "exit": (RUST, "Ok(c) => ExitCode::from(c),", "Ok(3) => ExitCode::SUCCESS, Ok(c) => ExitCode::from(c),"),
+    "early_credit": (DIAGNOSE, 'usize::from(finding == "DETECTED")',
+                     'usize::from(["DETECTED", "OBSERVATION_GAP"].contains(&finding.as_str()))'),
+    "overlap": (RANK, "rate(additional.len())", "rate(found.len())"),
+    "refit": (RANK, "let next = match training {", "let next = match training.filter(|_| false) {"),
+    "exit": (OPTIONS, "|()| ExitCode::from(code)", "|()| ExitCode::from(if code == 3 { 0 } else { code })"),
 }
 
 

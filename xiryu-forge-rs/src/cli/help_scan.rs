@@ -316,14 +316,14 @@ Exit 0 conforms, 1 violated, 2 error (no verdict), 3 incomplete or coverage insu
     ],
 );
 
-pub(crate) const TEST_USAGE: &str = "usage: xiryu test [-h] {plan,triage,source,diagnose,rank,mutate} ...
+pub(crate) const TEST_USAGE: &str = "usage: xiryu test [-h] {plan,triage,diagnose,rank,source,mutate} ...
 
   plan      Write, compare, extend and shorten serial test plans
   triage    Collect failures of several property runs
-With Python 3.11+:
-  source    Review an implementation against the model
   diagnose  Find requirements that miss a broken variant
+With Python 3.11+:
   rank      Order candidate observations by the failures they add
+  source    Review an implementation against the model
   mutate    Edit an implementation and compare the tests that notice
 `xiryu test TOOL --help` shows the options.";
 
@@ -408,6 +408,85 @@ Exit 0 every run conforms, 1 a violation, 2 error, 3 incomplete, 5 invalid trace
         val(&["--unit-review"]),
         val(&["--arm"]),
         int(&["--shrink-budget"]),
+    ],
+);
+pub(crate) const TEST_DIAGNOSE: Cmd = cmd(
+    r#"usage: xiryu test diagnose [-h] --domain DOMAIN --req FILE --cmd CMD --out DIR [options] SPEC OBS
+
+Check requirements on an implementation (xiryu-stdio/v1) and review the variants of it that they do not detect. Writes
+DIR/report.json (xiryu-diagnosis/v1), each plan, and proposals that detect a survivor and pass on the original.
+  --domain DOMAIN          SPEC is a declarative .dsl of this domain
+  --req FILE               Requirements as for xiryu capability; the model must meet them
+  --cmd CMD                The original, split into arguments and run without a shell
+  --variant NAME CMD       An implementation with a defect; repeatable
+  --boundaries ACTION      Also request ACTION in every reachable state in the first plan
+  --extend ACTION          Append ACTION to the paths of the plan for survivors; repeatable
+  --depth N                Longest suffix of --extend (default 1)
+  --budget N               Most cases of --extend (default 100)
+  --pbt-plan FILE          Replay the requests of a saved --pbt plan on survivors
+  --audit-obs FILE         Replay on survivors with this contract, which maps hidden variables too
+  --suggest-obs            Or map one hidden variable NAME with an ignored $.NAME at a time
+  --timeout SECONDS        Limit for each answer and for the exit, 1..3600 (default 30)
+  --out DIR                New directory
+  -h, --help               Show this help
+Exit 0 the first plan detects every variant, 1 or 5 the original fails, 2 error, 3 review; an unmet requirement passes on its
+exit code."#,
+    &[
+        val(&["--domain"]),
+        val(&["--req"]),
+        val(&["--cmd"]),
+        opt(&["--variant"], Nargs::Two, Ty::Str),
+        val(&["--boundaries"]),
+        val(&["--extend"]),
+        int(&["--depth"]),
+        int(&["--budget"]),
+        val(&["--pbt-plan"]),
+        Opt { group: 1, ..flag(&["--suggest-obs"]) },
+        Opt { group: 1, ..val(&["--audit-obs"]) },
+        int(&["--timeout"]),
+        val(&["--out"]),
+    ],
+);
+pub(crate) const TEST_RANK: Cmd = cmd(
+    r#"usage: xiryu test rank [-h] --domain DOMAIN --source FILE --req FILE --cmd CMD --variant NAME CMD --pbt-plan FILE --out DIR [options] SPEC OBS
+
+Observe the hidden variables that a source review points at one by one, and order them by the distinct failures of the
+variants they add. Writes DIR/report.json (xiryu-ranking/v1) and every plan and witness. The review runs test source, which
+needs Python 3.11+.
+  --domain DOMAIN          SPEC is a declarative .dsl of this domain
+  --source FILE            The implementation to review
+  --language NAME          Its language, if the extension does not tell
+  --driver FILE            Separate step and snapshot functions
+  --operation NAME[=ACTION]
+                           A function or Class.method to review; repeatable
+  --req FILE               Requirements as for xiryu capability; the model must meet them
+  --cmd CMD                The original, split into arguments and run without a shell
+  --variant NAME CMD       An implementation with a defect; repeatable
+  --holdout NAME CMD       A variant to check the finished order on; repeatable
+  --pbt-plan FILE          A saved --pbt plan, replayed after the plan of the requirements
+  --importance FIELD N     Weight of a variable, 1..1000000 (default 1)
+  --cost FIELD N           Cost of observing it, 1..1000000 (default 1)
+  --boundaries ACTION      Also request ACTION in every reachable state in the first plan
+  --timeout SECONDS        Limit for each answer and for the exit, 1..3600 (default 30)
+  --out DIR                New directory
+  -h, --help               Show this help
+Exit 0 nothing left to review, 1 or 5 the original fails, 2 error, 3 review; an unmet requirement passes on its exit code."#,
+    &[
+        val(&["--domain"]),
+        val(&["--source"]),
+        val(&["--language"]),
+        val(&["--driver"]),
+        val(&["--operation"]),
+        val(&["--req"]),
+        val(&["--cmd"]),
+        opt(&["--variant"], Nargs::Two, Ty::Str),
+        opt(&["--holdout"], Nargs::Two, Ty::Str),
+        opt(&["--importance"], Nargs::Two, Ty::Str),
+        opt(&["--cost"], Nargs::Two, Ty::Str),
+        val(&["--pbt-plan"]),
+        val(&["--out"]),
+        int(&["--timeout"]),
+        val(&["--boundaries"]),
     ],
 );
 pub(crate) const DISTINGUISH: Cmd = cmd(

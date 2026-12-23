@@ -1221,7 +1221,7 @@ struct DslWalk<'a> {
     extra_forbidden: HashSet<String>,
 }
 
-/// The annotations of a declarative `.dsl` spec (`annotation_reader.read_dsl_annotations`).
+/// The annotations of a declarative `.dsl` spec.
 pub fn read_dsl_annotations(
     text: &str,
     schema: &DeclarativeSchema,

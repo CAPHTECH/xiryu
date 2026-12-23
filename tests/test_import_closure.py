@@ -22,8 +22,8 @@ from helpers import REPO
 FORGE = REPO / "xiryu-forge"
 ENTRY = REPO / "xiryu-forge/delegate.py"
 SCRIPTS = REPO / "scripts"  # `xiryu test <tool>` runs scripts/dsfl_<tool>.py with runpy
-# What those tools take from elsewhere: sdk/bridge.py and an optional third-party parser.
-ELSEWHERE = {"bridge", "tree_sitter_language_pack"}
+# What those tools take from elsewhere: an optional third-party parser.
+ELSEWHERE = {"tree_sitter_language_pack"}
 
 
 def _all_imports(path: Path) -> set[str]:

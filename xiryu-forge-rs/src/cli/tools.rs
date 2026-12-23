@@ -3,6 +3,7 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::io::{Read, Seek};
 use std::process::{Command, ExitCode, Stdio};
 
 use xiryu_decl_ir::templates::BUILTIN_TEMPLATES;
@@ -1084,24 +1085,18 @@ pub(super) fn configure_python_tools(cmd: &mut Command, repo_root: &Path) {
     }
 }
 
-/// Re-run the invocation as `python3 xiryu-forge/delegate.py <raw_args>` (stdout/stderr inherited, exit code passed
-/// through). `what` names the part of the CLI that is only implemented in xiryu-forge/delegate.py (e.g. "`xiryu
-/// trace`" or "custom Python DSFL \"sql_migration\""); it appears in the exit-2 error when the
-/// checkout or Python is missing. The native-vs-xiryu-forge/delegate.py coverage contract is the table in
-/// README.md "Native `xiryu` vs `python3 xiryu-forge/delegate.py`", enforced by tests/test_cli_coverage.py.
-pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
+/// `python3 xiryu-forge/delegate.py <raw_args>` with the tools of this binary; see `delegate_to_python`.
+fn python_command(raw_args: &[String], what: &str) -> Result<Command, String> {
     let Some(repo_root) = find_repo_root() else {
-        eprintln!(
-            "[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs a xiryu repository checkout containing xiryu-forge/delegate.py (set XIRYU_HOME if running from an installed location)"
-        );
-        return ExitCode::from(2);
+        return Err(format!(
+            "{what} is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs a xiryu repository checkout containing xiryu-forge/delegate.py (set XIRYU_HOME if running from an installed location)"
+        ));
     };
     let xiryu_py = repo_root.join("xiryu-forge/delegate.py");
     let Some(py) = find_python_exe() else {
-        eprintln!(
-            "[xiryu] ERROR: {what} is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs Python 3.11+ (python3 on PATH or XIRYU_PYTHON), but none was found"
-        );
-        return ExitCode::from(2);
+        return Err(format!(
+            "{what} is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs Python 3.11+ (python3 on PATH or XIRYU_PYTHON), but none was found"
+        ));
     };
 
     let mut cmd = Command::new(&py);
@@ -1110,13 +1105,7 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
     let first_pos = raw_args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
     if first_pos == Some("test") {
         // Nested capability checks and replays must use the invoking binary, including installed builds.
-        match env::current_exe() {
-            Ok(exe) => { cmd.env("XIRYU_TEST_CLI", exe); }
-            Err(e) => {
-                eprintln!("[xiryu] ERROR: cannot locate the invoking test CLI: {e}");
-                return ExitCode::from(2);
-            }
-        }
+        cmd.env("XIRYU_TEST_CLI", env::current_exe().map_err(|e| format!("cannot locate the invoking test CLI: {e}"))?);
     }
     let needs_hashseed = first_pos == Some("domain")
         || raw_args.iter().any(|a| {
@@ -1126,7 +1115,42 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
     if needs_hashseed && env::var_os("PYTHONHASHSEED").is_none() {
         cmd.env("PYTHONHASHSEED", "0");
     }
+    Ok(cmd)
+}
 
+/// The exit code and standard output of such a run.
+pub(super) fn python_output(raw_args: &[String], what: &str) -> Result<(u8, String), String> {
+    let mut cmd = python_command(raw_args, what)?;
+    let folder = crate::solver::TempDirGuard::new().map_err(|e| e.message().to_owned())?;
+    let failed = |e: std::io::Error| format!("cannot run {what}: {e}");
+    // A file takes any amount without a reader.
+    let path = folder.path().join("output");
+    let mut output = std::fs::File::options().read(true).write(true).create_new(true).open(&path).map_err(failed)?;
+    cmd.stdout(output.try_clone().map_err(failed)?);
+    // A signal ends this process below without cleaning up. The open file needs no name.
+    #[cfg(unix)]
+    drop(folder);
+    // Unlike a delegated command, this process goes on, so Windows must keep its Ctrl-C.
+    #[cfg(unix)]
+    let status = sigfwd::run(&mut cmd);
+    #[cfg(not(unix))]
+    let status = cmd.status();
+    let status = status.map_err(failed)?;
+    let mut shown = String::new();
+    output.rewind().and_then(|()| output.read_to_string(&mut shown)).map_err(failed)?;
+    Ok((status.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(2), shown))
+}
+
+/// Re-run the invocation as `python3 xiryu-forge/delegate.py <raw_args>` (stdout/stderr inherited, exit code passed
+/// through). `what` names the part of the CLI that is only implemented in xiryu-forge/delegate.py (e.g. "`xiryu
+/// trace`" or "custom Python DSFL \"sql_migration\""); it appears in the exit-2 error when the
+/// checkout or Python is missing. The native-vs-xiryu-forge/delegate.py coverage contract is the table in
+/// README.md "Native `xiryu` vs `python3 xiryu-forge/delegate.py`", enforced by tests/test_cli_coverage.py.
+pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
+    let mut cmd = match python_command(raw_args, what) {
+        Ok(cmd) => cmd,
+        Err(e) => return CliErr::msg(e).print_and_exit(),
+    };
     if crate::solver::is_interrupted() {
         return ExitCode::from(130);
     }
@@ -1158,7 +1182,7 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
             }
         }
         Err(e) => {
-            eprintln!("[xiryu] ERROR: cannot launch Python fallback {}: {e}", py.display());
+            eprintln!("[xiryu] ERROR: cannot launch Python fallback {}: {e}", cmd.get_program().to_string_lossy());
             ExitCode::from(2)
         }
     }

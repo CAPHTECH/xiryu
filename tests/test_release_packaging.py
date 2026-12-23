@@ -86,7 +86,7 @@ class ArchiveLayoutTest(unittest.TestCase):
     def test_bundle_holds_tracked_sources_and_skill_only(self) -> None:
         members = set(pr.expected_members("linux-x86_64"))
         for path in ("xiryu-forge/delegate.py", "domains/sql_migration/translator.py", "scripts/dsfl_source.py",
-                     "sdk/bridge.py", "skills/xiryu/SKILL.md", "examples/poc_rbac/policy.xry"):
+                     "skills/xiryu/SKILL.md", "examples/poc_rbac/policy.xry"):
             self.assertIn("share/xiryu/" + path, members)
         self.assertFalse([m for m in members if "__pycache__" in m or "/target/" in m])
         stray = REPO / "domains" / "untracked_probe.tmp"

@@ -19,9 +19,6 @@ FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
     sys.path.insert(0, str(FORGE_DIR))
 
-import annotation_reader as ar
-import declarative_schema as ds
-
 
 BASE_MAPS_SCHEMA = """
 [domain]
@@ -640,7 +637,7 @@ schema = "xiryu-obs/v1"
         self.assertEqual(res_tr.returncode, 0, f"stdout:\n{res_tr.stdout}\nstderr:\n{res_tr.stderr}")
         self.assertIn("CONFORMS", res_tr.stdout)
 
-        # 6. `#:` annotations on map / set / rel / struct / generalized pool (Rust + Python)
+        # 6. `#:` annotations on map / set / rel / struct (what they attach to: annotations.rs dsl_phase2_...)
         ann_spec_text = """
 mode induction
 steps 1
@@ -662,11 +659,6 @@ forbid not cfg.tls and members.empty and not u[alice].active and perm[alice, doc
         res_tc = _run_xiryu(["check", "--domain", str(self.schema_path), str(ann_spec)])
         self.assertEqual(res_tc.returncode, 0, f"stdout:\n{res_tc.stdout}\nstderr:\n{res_tc.stderr}")
         self.assertIn("[xiryu] Result: VERIFIED", res_tc.stdout)
-        schema_obj = ds.load_declarative_schema(self.schema_path)
-        py_ann = ar.read_dsl_annotations(ann_spec_text, schema_obj, base_dir=self.tmp, source_name="ann.dsl")
-        for cname in ("cfg", "members", "u", "perm"):
-            self.assertIn(cname, py_ann.by_var)
-            self.assertEqual(py_ann.by_var[cname].target_kind, "container")
 
     def test_negative_and_fail_closed_errors(self) -> None:
         # 1. `features.maps = false` (cluster template) rejects Phase 2 constructs
@@ -843,7 +835,7 @@ forbid forall(a in m: forall(b in m: forall(c in m: m[a] or m[b] or m[c])))
 
     def test_multiline_map_key_domain_and_record_body_scanners(self) -> None:
         # Regression for #64.3 (P1): multi-line `{ ... } -> { ... }` map must not close on first `}`
-        # in decl_meta.rs, annotations.rs, or annotation_reader.py (including comment braces).
+        # in decl_meta.rs or annotations.rs (including comment braces).
         spec_text = """
 mode bmc
 steps 1
@@ -895,17 +887,7 @@ forbid u[alice].forbid
         va_payload = json.loads(res_va.stdout)["results"][0]
         self.assertEqual(va_payload["status"], "VIOLATION")
 
-        # Python annotation reader must map the real forbid to index 0 and `u` to container.
-        schema_obj = ds.load_declarative_schema(self.schema_path)
-        py_ann = ar.read_dsl_annotations(spec_text, schema_obj, base_dir=self.tmp, source_name="multiline_map.dsl")
-        self.assertIn("u", py_ann.by_var)
-        self.assertEqual(py_ann.by_var["u"].doc_label, "user map")
-        self.assertIn(("forbid", 0), py_ann.by_property)
-        self.assertNotIn(("forbid", 1), py_ann.by_property)
-        self.assertEqual(py_ann.by_property[("forbid", 0)].doc_label, "real forbid")
-
-        # `#:` inside the record body after `} -> {` MUST be rejected in both Rust (`annotations.rs`
-        # via `xiryu judgment`) and Python (`annotation_reader.py`).
+        # `#:` inside the record body after `} -> {` MUST be rejected (`annotations.rs` via `xiryu judgment`).
         bad_ann_text = """
 mode bmc
 steps 1
@@ -948,8 +930,6 @@ forbid u[alice].forbid
         )
         self.assertEqual(res_bad.returncode, 2, res_bad.stdout + res_bad.stderr)
         self.assertIn("not allowed inside", (res_bad.stdout + res_bad.stderr).lower())
-        with self.assertRaises(ar.AnnotationError):
-            ar.read_dsl_annotations(bad_ann_text, schema_obj, base_dir=self.tmp, source_name="bad_multiline_ann.dsl")
 
     def test_next_paren_whole_map_equality(self) -> None:
         # Regression for #64.5 (P2): `next(m1) == m2` and `next(m1) != m2` must parse like `next.m1 == m2`.

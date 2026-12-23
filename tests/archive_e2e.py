@@ -125,7 +125,7 @@ def native_cases(llm) -> dict[str, list[Case]]:
         "`distinguish`": [
             Case(["distinguish", "s.xry", "--list-mutants"], 0, ("[distinguish] Result: MUTANTS_LISTED",)),
         ],
-        "`test <plan, triage>`": [
+        "`test <plan, triage, diagnose>`": [
             Case(["test", "plan", "inspect", "--domain", "workflow", "w.dsl", "w_obs.toml"], 0, ('"schema":"xiryu-model/v1"',)),
         ],
         "`structure`": [
@@ -153,17 +153,21 @@ def native_cases(llm) -> dict[str, list[Case]]:
     }
 
 
-def _no_python(*argv: str) -> Case:
-    return Case(list(argv), 2, err=(NOT_NATIVE, NO_PYTHON), empty_stdout=True)
+def _no_python(*argv: str) -> list[Case]:
+    return [Case(list(argv), 2, err=(NOT_NATIVE, NO_PYTHON), empty_stdout=True)]
 
+
+# `test rank` is native except for its source review.
+RANK = ["test", "rank", "--domain", "workflow", "--source", "a.py", "--req", "go.txt", "--cmd", "x", "--variant", "v", "y",
+        "--pbt-plan", "absent.json", "--out", "ranked", "w.dsl", "w_obs.toml"]
 
 # Phase A: delegated rows without Python. A str value: not runnable archive-only, and why.
-FAIL_CLOSED: dict[str, Case | str] = {
+FAIL_CLOSED: dict[str, list[Case] | str] = {
     "`check --domain <Python DSFL>`": _no_python("check", "--domain", "sql_migration", "x.sqlm"),
     "`guard <SQL pack>`": _no_python("guard", "postgres", "."),
     "`trace refine`": _no_python("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
-    "`test`": _no_python("test", "source"),
-    "`domain list` (checkout has Python DSFLs)": Case(["domain", "list"], 0, ("workflow: READY",)),
+    "`test`": _no_python("test", "source") + _no_python(*RANK),
+    "`domain list` (checkout has Python DSFLs)": [Case(["domain", "list"], 0, ("workflow: READY",))],
     "`domain check <Python DSFL>`": _no_python("domain", "check", "sql_migration"),
     "`domain verify <Python DSFL>`": _no_python("domain", "verify", "sql_migration", "x.sqlm"),
     "`domain new` (Python DSFL)": "needs two different LLM answers (translator bundle, then reference.py), "
@@ -194,9 +198,11 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
         Case(["domain", "verify", "sql_migration", "soft_delete_fk_unsafe.sqlm"], 1, ("VIOLATION",), compare=True,
              heavy=True),
     ],
-    # Every tool's imports resolve inside share/xiryu (`diagnose` also needs sdk/bridge.py).
+    # Every tool's imports resolve inside share/xiryu.
     "`test`": [Case(["test", t, "--help"], 0, ("usage:",), compare=True)
-               for t in ("source", "diagnose", "rank", "mutate")],
+               for t in ("source", "mutate")]
+    # The source review succeeds, so the next input is missed.
+    + [Case(RANK, 2, err=("absent.json",), empty_stdout=True)],
     "`domain new` (Python DSFL)": "writes domains/<name>/ and needs two LLM answers; phase B checks that the "
     "acceptance gate is delegated with its exit code",
 }
@@ -306,14 +312,15 @@ def generic_native(label: str, words: list[str], proc) -> list[str]:
 
 def generic_fail_closed(words: list[str]) -> Case:
     """A delegated row without a case: the bare command fails closed naming the missing Python."""
-    return _no_python(*words)
+    return _no_python(*words)[0]
 
 
 def _write_work(work: Path) -> None:
     work.mkdir(parents=True, exist_ok=True)
     for name, text in (("s.xry", SPEC_OK), ("map.txt", "x := x\n"), ("v.xry", SPEC_BAD), ("w.dsl", cov._DSL), ("t_ok.json", TRACE_OK),
                        ("t_bad.json", TRACE_BAD), ("req.md", "# Requirements\nA door opens and closes.\n"),
-                       ("llm_xry.txt", LLM_XRY), ("w_obs.toml", 'schema = "xiryu-obs/v1"\n[map]\nstate = "$.state"\n')):
+                       ("llm_xry.txt", LLM_XRY), ("a.py", "def go():\n    return 1\n"), ("go.txt", "capability c: go\n"),
+                       ("w_obs.toml", 'schema = "xiryu-obs/v1"\n[map]\nstate = "$.state"\n')):
         (work / name).write_text(text, encoding="utf-8")
     shutil.copyfile(REPO / "xiryu-forge" / "declarative_templates" / "workflow.toml", work / "llm_toml.txt")
 
@@ -366,8 +373,8 @@ def phase_a(dist: Path, exe: str, root: Path, readme: str, notes: list[str]) -> 
         probs += generic_native(f"phase A native {label}", words, _run(xiryu, [*words, "--help"], env, work))
     explicit, generic = plan_rows(rows, FAIL_CLOSED, "delegated", "phase A fail-closed", notes)
     for label in explicit:
-        case = FAIL_CLOSED[label]
-        if isinstance(case, Case):
+        cases_here = FAIL_CLOSED[label]
+        for case in [] if isinstance(cases_here, str) else cases_here:
             probs += case_problems(f"phase A fail-closed {label}", case, _run(xiryu, case.argv, env, work), work)
     for label in generic:
         words = row_words(label)

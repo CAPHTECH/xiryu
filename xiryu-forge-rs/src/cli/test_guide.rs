@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use super::fired_spec::Planned;
 use super::judgment::to_pretty_json;
-use super::options::command;
-use super::test_plan::{create, missing, read_json, set, with, Doc, Line};
+use super::options::{command, Line};
+use super::test_plan::{create, missing, read_json, set, with, Doc};
 use crate::conformance::adequacy::{analyze, review, Graph};
 use crate::conformance::evidence::{list, outcomes, Outcomes, Seen};
 use crate::conformance::select::{choose, cover, predicted, Reason, AXES};
@@ -25,12 +25,13 @@ struct Rig {
 impl Rig {
     fn new(l: &Line) -> Result<Rig, ConfErr> {
         let timeout = l.number::<i64>("--timeout")?.unwrap_or(30);
-        let names: BTreeSet<&str> = l.variants.iter().map(|v| v.0.as_str()).collect();
+        let variants = l.pairs("--variant");
+        let names: BTreeSet<&str> = variants.iter().map(|v| v.0).collect();
         let original = l.get("--cmd").filter(|c| !c.is_empty());
-        if names.len() != l.variants.len() || names.contains("original") || original.is_some() == names.is_empty() || timeout < 1 {
+        if names.len() != variants.len() || names.contains("original") || original.is_some() == names.is_empty() || timeout < 1 {
             return ConfErr::fail("pair --cmd with distinct --variant NAME COMMAND");
         }
-        let all = original.map(|c| ("original", c)).into_iter().chain(l.variants.iter().map(|(n, c)| (n.as_str(), c.as_str())));
+        let all = original.map(|c| ("original", c)).into_iter().chain(variants);
         let commands = all.map(|(n, c)| Ok((n.to_owned(), command(c, &format!("the command of {n}"))?)));
         Ok(Rig { commands: commands.collect::<Result<_, ConfErr>>()?, timeout: timeout as f64 })
     }
@@ -96,7 +97,7 @@ impl Adequacy<'_> {
         let base = &self.base.plan.cases;
         let mut replays = usize::from(rig.is_some());
         let prior = rig.as_ref().map(|r| r.replay(p, base)).transpose()?.unwrap_or_default();
-        let names: Vec<&String> = self.line.variants.iter().map(|v| &v.0).collect();
+        let names: Vec<&str> = self.line.pairs("--variant").into_iter().map(|v| v.0).collect();
         let mut gains = vec![];
         for (i, case) in probes.iter().enumerate() {
             let mut gain = predicted(case, &g, &seen, self.targets);
@@ -106,8 +107,8 @@ impl Adequacy<'_> {
             if let Some(rig) = rig.as_ref().filter(|_| case.steps.len() as i64 <= self.room) {
                 replays += 1;
                 let found = rig.replay(p, std::slice::from_ref(case))?;
-                let new = |n: &&String| found.contains_key(*n) && !prior.contains_key(*n);
-                gain[1].extend((0..names.len()).filter(|&n| new(&names[n])).map(|n| vec![n]));
+                let new = |n: &str| found.contains_key(n) && !prior.contains_key(n);
+                gain[1].extend((0..names.len()).filter(|&n| new(names[n])).map(|n| vec![n]));
             }
             gains.push(gain);
         }
@@ -176,7 +177,7 @@ pub(super) fn guide(l: &Line) -> Result<(u8, String), ConfErr> {
     if adequacy && (report.is_none() || probes.is_none()) {
         return ConfErr::fail("adequacy selection requires --report and --probes");
     }
-    if !adequacy && (l.get("--require-case").is_some() || !l.variants.is_empty() || l.get("--cmd").is_some()) {
+    if !adequacy && (l.get("--require-case").is_some() || !l.pairs("--variant").is_empty() || l.get("--cmd").is_some()) {
         return ConfErr::fail("use --strategy adequacy for selection controls");
     }
     if l.get("--bindings").is_some() && l.get("--analysis-out").is_none() {
@@ -312,7 +313,7 @@ pub(super) fn reduce(l: &Line) -> Result<(u8, String), ConfErr> {
     let optional = |id: &str| doc.plan.cases.iter().zip(doc.cases()).any(|(c, j)| {
         c.id == id && c.purpose == Purpose::StrictProbe && j.get("requirement").is_none()
     });
-    if !named.iter().all(|id| optional(id)) || budget < 1 || l.variants.is_empty() {
+    if !named.iter().all(|id| optional(id)) || budget < 1 || l.pairs("--variant").is_empty() {
         return ConfErr::fail("name exploratory strict probes, variants and a positive trial budget");
     }
     let rig = rig?;

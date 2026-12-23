@@ -3,9 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
-import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CLI = ROOT / "xiryu-forge-rs" / "target" / "release" / ("xiryu.exe" if os.name == "nt" else "xiryu")
@@ -24,10 +22,6 @@ def read(path):
 
 def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def words(command):
-    return shlex.split(command, posix=os.name != "nt")
 
 
 def loads(text, where):
@@ -86,14 +80,6 @@ def generate(args):
     return json.loads(proc.stdout)
 
 
-def extract(report):
-    """The failing case as a plan."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "report.json"
-        path.write_text(json.dumps(report), encoding="utf-8")
-        return plan_tool("extract", path)
-
-
 def failure(report):
     """What makes two failures the same, including the forbidden conditions observed."""
     v = report.get("violation")
@@ -104,3 +90,30 @@ def failure(report):
         row = report["plan"]["results"][v["episode"]]["observations"][-1]
         return (*key, row["forbids"], row["state"])
     return key
+
+
+def write(path, value):
+    path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def drive(args, cmd, path, obs):
+    """The conformance report of a plan."""
+    proc = subprocess.run([CLI, "conformance", "--domain", args.domain, args.spec, obs, "--plan", path, "--cmd", cmd,
+                           "--check-properties", "--timeout", str(args.timeout), "--json"], capture_output=True)
+    if proc.returncode == 2:
+        raise ValueError(f"conformance failed for {path.name}; check driver, timeout and inputs")
+    return json.loads(proc.stdout)
+
+
+def evidence(report):
+    """The verdict and the request it stopped at."""
+    result = {"status": report["status"]}
+    v = report.get("violation")
+    if v:
+        result.update(reason=v["reason_code"], step=v["step"])
+        if v["episode"] is not None:
+            case = report["plan"]["document"]["cases"][v["episode"]]
+            result.update(case=case["id"], requirement=case.get("requirement"),
+                          actions=[s["action"] for s in case["steps"][:v["step"]]])
+    return result

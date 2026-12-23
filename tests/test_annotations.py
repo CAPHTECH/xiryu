@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import copy
 import json
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -16,6 +19,7 @@ if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
 from helpers import EXAMPLES, REPO, requires_cadical, requires_kernel, run_xiryu
+from native_cli import native_xiryu
 
 FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
@@ -291,234 +295,6 @@ strong_fair st == done -> st == done
             self.assertEqual(len(ann.by_id), 4)
 
 
-class DslAnnotationsTest(unittest.TestCase):
-    def test_dsl_keywords_rename_pool_macros_containers_and_defaults_offset(self):
-        schema_toml = """\
-[domain]
-name = "custom_kw_test"
-default_mode = "bmc"
-allowed_modes = ["bmc", "induction"]
-default_steps = 2
-
-[limits]
-max_steps = 8
-max_states = 8
-max_pools = 2
-max_pool_size = 4
-max_pool_fields = 4
-max_queues = 2
-max_queue_cap = 4
-max_bags = 2
-max_bag_cap = 4
-
-[features]
-state_machine = true
-initial_required = true
-roles = true
-users = true
-flags = true
-vars = true
-ints = true
-enums = true
-init = true
-assume = true
-actions = true
-raw_trans = true
-raw_forbid = true
-includes = true
-pools = true
-queues = true
-bags = true
-
-[keywords]
-steps = "step_limit"
-states = "phases"
-initial = "start_phase"
-transition = "step_op"
-assume = "precond"
-forbid = "ban"
-
-[properties.ban_flag_phase]
-kind = "forbid"
-params = [{ name = "p", type = "state" }, { name = "f", type = "flag" }]
-expr = "state == {p} and {f}"
-
-[properties.req_guard]
-kind = "assume"
-params = [{ name = "f", type = "flag" }]
-expr = "{f}"
-
-[properties.boot_flag]
-kind = "init"
-params = [{ name = "f", type = "flag" }]
-expr = "{f}"
-
-[defaults]
-forbids = ["false", "false"]
-"""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            s_path = root / "schema.toml"
-            s_path.write_text(schema_toml, encoding="utf-8")
-            schema = declarative_schema.load_declarative_schema(s_path)
-
-            (root / "inc").mkdir()
-            (root / "inc" / "common.dsl").write_text(
-                "\n".join([
-                    "#: Cluster node pool",
-                    "pool nodes 2 {",
-                    "  ready: bool = false",
-                    "  count: int 0..2 = 0",
-                    "}",
-                    "#: Macro forbid in include",
-                    "#: id: inc_macro_forbid",
-                    "ban_flag_phase active f1",
-                ]) + "\n",
-                encoding="utf-8",
-            )
-
-            main_dsl = "\n".join([
-                "mode bmc",
-                "step_limit 2",
-                "#: Lifecycle phases",
-                "#: values: init_p=starting, active=running, done=finished",
-                "phases init_p, active, done",
-                "start_phase init_p",
-                "roles op, admin",
-                "#: Primary user account",
-                "user alice: admin",
-                "#: Paired flags",
-                "flags f1, f2",
-                "#: Audit slots",
-                "records r1, r2",
-                "#: Extra boolean",
-                "var aux",
-                "#: Retry budget",
-                "counter retries 3",
-                "#: Level gauge",
-                "int lvl 0..2",
-                "#: Submode enum",
-                "#: values: lo=Low, hi=High",
-                "enum sub = lo | hi",
-                "#: Job FIFO",
-                "queue jobs cap 2 of (j1, j2)",
-                "#: Token bag",
-                "bag tokens cap 2 of (t1, t2)",
-                "include inc/common.dsl",
-                "#: Init constraint",
-                "#: id: c_init",
-                "init lvl >= 0",
-                "#: Boot macro",
-                "#: id: m_init",
-                "boot_flag f1",
-                "#: Precondition directive",
-                "#: id: c_pre",
-                "precond retries <= 3",
-                "#: Rule alias",
-                "#: id: c_rule",
-                "rule lvl <= 2",
-                "#: Assume macro",
-                "#: id: m_assume",
-                "req_guard f1",
-                "#: Deny rule",
-                "#: id: d_op",
-                "deny op go_active",
-                "#: Raw trans",
-                "#: id: c_trans",
-                "trans next.lvl == lvl",
-                "#: Raw ban property",
-                "#: id: raw_ban_0",
-                "ban state == done and not aux",
-                "#: Second raw ban",
-                "#: id: raw_ban_1",
-                "ban state == done and retries == 3",
-                "#: Transition over pool",
-                "step_op go_active(n in nodes): init_p -> active by admin when not n.ready set n.ready, f2",
-                "#: Clause action",
-                "action step_sub: when sub == lo set aux",
-                "#: Macro forbid in main",
-                "#: id: main_macro_forbid",
-                "ban_flag_phase done f2",
-            ]) + "\n"
-            (root / "main.dsl").write_text(main_dsl, encoding="utf-8")
-
-            decl_spec = dd.parse_declarative_spec(
-                schema, main_dsl, base_dir=root, source_name="main.dsl"
-            )
-            ann = ar.read_dsl_annotations(main_dsl, schema, base_dir=root, source_name="main.dsl")
-
-            # Verify `by_var` entries including multi-decl flags/records
-            self.assertEqual(ann.by_var["state"].target_name, "state")
-            self.assertEqual(ann.by_var["state"].values, {"init_p": "starting", "active": "running", "done": "finished"})
-            self.assertEqual(ann.by_var["f1"].target_name, "f1")
-            self.assertEqual(ann.by_var["f2"].target_name, "f2")
-            lines_main = main_dsl.splitlines()
-            fl_ln = lines_main.index("flags f1, f2") + 1
-            rec_ln = lines_main.index("records r1, r2") + 1
-            usr_ln = lines_main.index("user alice: admin") + 1
-            self.assertIsNone(ann.by_loc[("main.dsl", fl_ln)].target_name)
-            self.assertEqual(ann.by_var["r1"].target_name, "r1")
-            self.assertEqual(ann.by_var["r2"].target_name, "r2")
-            self.assertIsNone(ann.by_loc[("main.dsl", rec_ln)].target_name)
-            self.assertEqual(ann.by_var["nodes"].target_kind, "container")
-            self.assertEqual(ann.by_var["jobs"].target_kind, "container")
-            self.assertEqual(ann.by_var["tokens"].target_kind, "container")
-            self.assertEqual(ann.by_action["go_active"].directive, "transition")
-            self.assertEqual(ann.by_action["step_sub"].directive, "action")
-            self.assertEqual(ann.by_loc[("main.dsl", usr_ln)].target_kind, "user")
-            self.assertEqual(ann.by_loc[("main.dsl", usr_ln)].target_name, "alice")
-
-            # Verify property indexing matches the native declarative parser layout:
-            # defaults (2) -> raw bans (2: raw_ban_0 @ 2, raw_ban_1 @ 3) -> macro forbids (2: inc @ 4, main @ 5)
-            self.assertEqual(decl_spec.forbid_count, 6)
-            self.assertEqual(ann.by_property[("forbid", 2)].id, "raw_ban_0")
-            self.assertEqual(ann.by_property[("forbid", 3)].id, "raw_ban_1")
-            self.assertEqual(ann.by_property[("forbid", 4)].id, "inc_macro_forbid")
-            self.assertEqual(ann.by_property[("forbid", 4)].directive, "macro:ban_flag_phase")
-            self.assertEqual(ann.by_property[("forbid", 5)].id, "main_macro_forbid")
-            self.assertEqual(ann.by_id["m_init"].target_kind, "init")
-            self.assertIsNone(ann.by_id["m_init"].prop_group)
-            self.assertEqual(ann.by_id["m_assume"].target_kind, "assume")
-            self.assertIsNone(ann.by_id["m_assume"].prop_group)
-            self.assertEqual(ann.by_id["d_op"].target_kind, "deny")
-
-    def test_dsl_ltl_liveness_property_macros_and_fairness(self):
-        proto_schema = declarative_schema.resolve_declarative_schema("protocol")
-        spec_text = """\
-mode ltl_complete
-steps 2
-var req
-var ack
-init req and not ack
-action send_ack: req => next.ack and next.req
-action idle: true => true
-#: Weak fairness on ack
-#: id: wf_ack
-weak_fair send_ack
-#: Raw eventually
-#: id: ev_raw
-eventually ack
-#: Macro inevitable
-#: id: ev_macro
-inevitable ack
-#: Raw always_eventually
-#: id: ae_raw
-always_eventually req -> ack
-#: Macro leads_to
-#: id: ae_macro
-leads_to req -> ack
-"""
-        decl_spec = dd.parse_declarative_spec(proto_schema, spec_text)
-        ann = ar.read_dsl_annotations(spec_text, proto_schema)
-        self.assertEqual(decl_spec.eventually_count, 2)
-        self.assertEqual(decl_spec.always_eventually_count, 2)
-        self.assertEqual(ann.by_property[("eventually", 0)].id, "ev_raw")
-        self.assertEqual(ann.by_property[("eventually", 1)].id, "ev_macro")
-        self.assertEqual(ann.by_property[("always_eventually", 0)].id, "ae_raw")
-        self.assertEqual(ann.by_property[("always_eventually", 1)].id, "ae_macro")
-        self.assertEqual(ann.by_id["wf_ack"].target_kind, "fairness")
-
-
 class SrcNormalizationTest(unittest.TestCase):
     def test_src_normalization_rules_and_dedup(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -678,23 +454,6 @@ class AnnotationErrorMatrixTest(unittest.TestCase):
         )
         self.assertEqual(exc3.file, "main.xry")
 
-    def test_dsl_pool_inner_annotation_error(self):
-        schema = declarative_schema.resolve_declarative_schema("cluster")
-        bad_dsl = """\
-mode induction
-steps 1
-pool nodes 2 {
-  #: field label inside pool is unsupported
-  healthy: bool = true
-}
-forbid not nodes[0].healthy
-"""
-        with self.assertRaises(ar.AnnotationError) as ctx:
-            ar.read_dsl_annotations(bad_dsl, schema, source_name="pool.dsl")
-        self.assertEqual(ctx.exception.file, "pool.dsl")
-        self.assertEqual(ctx.exception.line, 4)
-        self.assertIn("pool", ctx.exception.message)
-
 
 class ZeroImpactAndShippedSchemasTest(unittest.TestCase):
     def test_xry_bmc_compiler_zero_impact_across_all_modes(self):
@@ -726,13 +485,30 @@ class ZeroImpactAndShippedSchemasTest(unittest.TestCase):
         items = _shipped_schemas_and_specs()
         self.assertEqual(len(items), 57)
         use_rust = rust_bridge.active_forge_bin() is not None
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store, spec = Path(tmp.name) / "judgments.json", Path(tmp.name) / "spec.dsl"
+        for included in (EXAMPLES / "declarative").glob("*.dsl"):
+            shutil.copy(included, tmp.name)
+        subprocess.run([native_xiryu(), "judgment", "--store", store, "--decide", "j1", "--create", "--outcome", "forbidden",
+                        "--expr", "x", "--decided-by", "a", "--rationale", "t"], capture_output=True, check=True)
+
+        def annotation_error(spath: Path, text: str) -> bool:
+            """Whether the native reader refuses the annotations. `judgment` reads them before it needs an action or checks the store."""
+            spec.write_text(text, encoding="utf-8")
+            r = subprocess.run([native_xiryu(), "judgment", "--domain", spath, "--store", store, spec],
+                               capture_output=True, text=True, encoding="utf-8")
+            return "ANNOTATION ERROR" in r.stdout + r.stderr
 
         for label, spath, clean_text, bdir in items:
             with self.subTest(example=label):
                 schema = declarative_schema.load_declarative_schema(spath)
                 annotated = _annotate_spec_lines(clean_text, schema)
-                ann = ar.read_dsl_annotations(annotated, schema, base_dir=bdir, source_name=f"{label}.dsl")
-                self.assertGreater(len(ann.by_loc), 0)
+                self.assertIn("#: ", annotated)
+                self.assertFalse(annotation_error(spath, annotated))
+                broken = re.sub(r"(?m)^#: ", "#: bogus_key: 1 ", annotated, count=1)
+                self.assertNotEqual(broken, annotated)
+                self.assertTrue(annotation_error(spath, broken))
 
                 spec1 = dd.parse_declarative_spec(schema, clean_text, base_dir=bdir)
                 spec2 = dd.parse_declarative_spec(schema, annotated, base_dir=bdir)

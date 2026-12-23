@@ -60,7 +60,7 @@ command -v xiryu && xiryu --version
 test -x "$HOME/.local/bin/xiryu" && "$HOME/.local/bin/xiryu" --version
 ```
 
-When `xiryu` is found, invoke `xiryu ...` directly — no `git clone`, no `cargo build`, and no separate CaDiCaL installation are needed. Since the release after v0.8.1, every install (`install.sh`, `mise`, `install.ps1`) also carries the Python sources of the delegated commands (`sql_migration`, SQL `guard` packs, `trace refine`, `trace attest`, `test source` / `diagnose` / `rank` / `mutate`): they need Python 3.11+ but no checkout, and exit `2` naming Python when it is missing. With v0.8.1 and earlier, only `install.sh` sets them up (it clones the repository); elsewhere they exit `2` reporting that no checkout was found, so set `XIRYU_HOME` or reinstall. An install does not include the repository's `examples/`, `research/` or `selftest/`: the example blocks below that use them need a checkout.
+When `xiryu` is found, invoke `xiryu ...` directly — no `git clone`, no `cargo build`, and no separate CaDiCaL installation are needed. Since the release after v0.8.1, every install (`install.sh`, `mise`, `install.ps1`) also carries the Python sources of the delegated commands (`sql_migration`, SQL `guard` packs, `trace refine`, `trace attest`, `test source` / `mutate`, and the source review of `test rank`): they need Python 3.11+ but no checkout, and exit `2` naming Python when it is missing. With v0.8.1 and earlier, only `install.sh` sets them up (it clones the repository); elsewhere they exit `2` reporting that no checkout was found, so set `XIRYU_HOME` or reinstall. An install does not include the repository's `examples/`, `research/` or `selftest/`: the example blocks below that use them need a checkout.
 
 ### One-line bootstrap (if `xiryu` is not installed yet)
 
@@ -113,7 +113,7 @@ Use [candidate evaluation](references/test-plans.md#reviewing-adequacy) for a ca
 For [unit call gaps](references/test-plans.md#unit-call-gaps), add `--unit-gaps` with a trusted Python reporter to `test source`. Read `--focus unit-gaps` and `driver_check`. Ask the user's AI to propose legal inputs and independent observations. Unseen calls are hints. Confirm exception and side effect contracts before adoption.
 For past OSS fixes, use the [historical replay guide](references/test-plans.md#historical-oss-comparisons). Separate reproduced defects from change candidates and report empty denominators as unavailable.
 
-Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs, `conformance`, `distinguish`, `test plan` and `test triage` run natively too. Python DSFLs, the other `test` tools, other `trace` subcommands and SQL `guard` packs use `xiryu-forge/delegate.py` and require Python 3.11+ (v0.8.1 and earlier: also a checkout in `XIRYU_HOME`). Without it they exit 2 and print no JSON.
+Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs, `conformance`, `distinguish`, `test plan`, `test triage` and `test diagnose` run natively too. `test rank` is native but reviews the source with Python. Python DSFLs, `test source`, `test mutate`, other `trace` subcommands and SQL `guard` packs use `xiryu-forge/delegate.py` and require Python 3.11+ (v0.8.1 and earlier: also a checkout in `XIRYU_HOME`). Without it they exit 2 and print no JSON.
 
 | Input | Command |
 | :--- | :--- |
@@ -356,12 +356,12 @@ Exit 0 covers the selected fixtures only.
 
 For [source review](references/test-plans.md#source-review) in Python, TypeScript, Rust, Go, Kotlin or Swift, run `python3 -B scripts/dsfl_source.py --domain DOMAIN --source FILE SPEC OBS` before driving a variant. Install `scripts/source_review/requirements.txt` for non-Python input. Read `xiryu-source-review/v1`. Exit 3 means static hints, 0 means none found, 2 means error. Never infer a requirement or a test verdict from a source hint.
 
-To [rank observation candidates](references/test-plans.md#rank-observation-candidates), run `python3 -B scripts/dsfl_rank.py --domain DOMAIN --source FILE --req REQ --cmd CMD --variant NAME COMMAND --pbt-plan PLAN --out NEW_DIR SPEC OBS`.
+To [rank observation candidates](references/test-plans.md#rank-observation-candidates), run `xiryu test rank --domain DOMAIN --source FILE --req REQ --cmd CMD --variant NAME COMMAND --pbt-plan PLAN --out NEW_DIR SPEC OBS`.
 Read `xiryu-ranking/v1`. Compare `priority` (distinct failing histories, optional `--importance` and `--cost`) alongside raw detections. Use `--holdout NAME COMMAND` to evaluate the fixed order separately. Exit 3 calls for review.
 Check exclusions and deferred hints. Recheck combined mappings separately before adoption.
 
 To [diagnose requirement gaps](references/test-plans.md#diagnose-requirement-gaps) with a disposable
-implementation, use the checkout tool `python3 -B scripts/dsfl_diagnose.py --domain DOMAIN --req FILE --cmd CMD --out NEW_DIR SPEC OBS`.
+implementation, run `xiryu test diagnose --domain DOMAIN --req FILE --cmd CMD --out NEW_DIR SPEC OBS`.
 Add `--variant NAME COMMAND` for each independently prepared implementation, and `--extend ACTION` for bounded probes.
 Use `--pbt-plan DIR/plan.json` to check survivors on generated actions. Additional findings are review evidence and do not increase the independent detection count.
 With `--suggest-obs`, test ignored driver fields matching hidden variables individually. Review OBSERVATION_GAP proposals before adopting the generated TOML. Unreported effects remain unchecked.

@@ -129,9 +129,8 @@ def replay(args, plan, cmd):
         raise ValueError("proposal replay error: " + proc.stderr.decode(errors="replace")[-500:])
     doc = json.loads(proc.stdout)
     if proc.returncode != 0 or doc["status"] != "CONFORMS":
-        from dsfl_diagnose import evidence
         write(plan.with_suffix(".failure.json"), doc)
-        failure = evidence(doc)
+        failure = native.evidence(doc)
         raise ValueError(f"{failure.get('reason', doc['status'])} in {failure.get('case', '?')} "
                          f"step {failure.get('step', '?')}: " + " -> ".join(failure.get("actions", [])))
     return doc["status"]

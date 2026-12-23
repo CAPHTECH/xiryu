@@ -1,13 +1,13 @@
 # Serial implementation test plans
 
 Use a fixed plan to reach a specific boundary repeatedly across languages. Use random
-`conformance` separately to explore other sequences. `conformance`, `test plan` and `test triage`
-need CaDiCaL, the kernels and Forge, but no Python and no checkout. `test source`, `diagnose`, `rank` and
-`mutate` also need Python 3.11+. The examples below use fixtures and Python drivers of a checkout.
+`conformance` separately to explore other sequences. `conformance`, `test plan`, `test triage` and
+`test diagnose` need CaDiCaL, the kernels and Forge, but no Python and no checkout. `test source` and `mutate`
+also need Python 3.11+, and so does `test rank` for its source review. The examples below use fixtures and Python drivers of a checkout.
 Use an isolated disposable target. Each case resets the fixture and can perform writes.
 
-`xiryu test source`, `test diagnose` and `test rank` take the arguments of `scripts/dsfl_source.py`,
-`dsfl_diagnose.py` and `dsfl_rank.py`. Spell options of `test plan` and `test triage` out in full.
+`xiryu test source` takes the arguments of `scripts/dsfl_source.py`. Spell options of the other tools except
+`mutate` out in full.
 For your own tooling, `xiryu test plan inspect --domain DOMAIN [--graph] SPEC OBS` prints the input digests, actions, roles
 and written variables as JSON. `--graph` adds the reachable transitions of a model with at most 1024 states.
 Exit 0 describes the model and says nothing about its requirements or an implementation.
@@ -382,6 +382,7 @@ match cannot establish data flow or coverage. Verify effects on a disposable dri
 
 Use a disposable original and one or more independently prepared implementation variants.
 Supply the source options above and the same model, mapping and strict PBT plan used for the original.
+For non-Python sources set `XIRYU_PYTHON` to the Python of the Tree-sitter environment.
 
 ```sh
 p=research/observation/outbox
@@ -389,7 +390,7 @@ d="python3 -B $p/service.py"
 w=$(mktemp -d)
 xiryu-forge-rs/target/release/xiryu conformance --domain protocol "$p/model.dsl" "$p/obs.toml" \
   --cmd "$d" --pbt "$w/sample" --pbt-strategy coverage --episodes 3 --depth 4 --seed 7
-python3 -B scripts/dsfl_rank.py --domain protocol --source "$p/service.py" \
+xiryu-forge-rs/target/release/xiryu test rank --domain protocol --source "$p/service.py" \
   --req "$p/required.txt" --cmd "$d" --pbt-plan "$w/sample/plan.json" \
   --variant saved "$d unsaved" --variant message "$d missing_message" \
   --variant receipt "$d missing_receipt" --variant both "$d both" \
@@ -430,14 +431,14 @@ does not establish which build the driver ran. See the [worked example](../../..
 
 ### Replay and diagnosis
 
-Add `--pbt-plan DIR/plan.json` or a reduced `regression.json` to the checkout diagnosis script to exercise remaining variants.
+Add `--pbt-plan DIR/plan.json` or a reduced `regression.json` to `test diagnose` to exercise remaining variants.
 Use strict probes with property checks and matching inputs. The original must pass a fresh replay.
 With `--audit-obs` the same actions can also expose an observation gap. These findings do not increment
 `detected`. For `FULL_PLAN_ONLY`, replay the entire saved plan. An isolated case did not confirm the failure.
 Review any proposed rule independently. See the [payment example](../../../docs/requirement-diagnosis.ja.md#pbt).
 
-Use this checkout tool when requirements already drive a serial implementation and you
-want evidence about missed behaviours. Run from the root after building the CLI and kernel.
+Use `test diagnose` when requirements already drive a serial implementation and you
+want evidence about missed behaviours. Run the examples from the root of a checkout after building the CLI and kernel.
 Use disposable fixtures that reset deterministically. The tool runs commands multiple times,
 including requests outside model guards. Do not point it at live payment services.
 
@@ -449,7 +450,7 @@ w=$(mktemp -d)
 p=examples/conformance/payment
 d="python3 -B $p/payment.py"
 diagnose_payment() {
-  python3 -B scripts/dsfl_diagnose.py --domain workflow --cmd "$d" \
+  xiryu-forge-rs/target/release/xiryu test diagnose --domain workflow --cmd "$d" \
     --variant one "$d 1" --variant three "$d 3" \
     examples/api/payment_v2_design.dsl examples/api/payment_diff_obs.toml "$@"
 }

@@ -32,6 +32,7 @@ mod value;
 pub use child::end_if_caught;
 pub use contrast::{contrast, listing, Compared, Contrast};
 pub use drive::{drive, Input, Settings};
+pub use expr::is_ident;
 pub use model::{Stop, MAX_CHECKS};
 pub use model::Model;
 pub use names::Names;

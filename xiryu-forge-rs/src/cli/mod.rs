@@ -19,8 +19,10 @@ pub(crate) mod meta_obs;
 mod refine_cmd;
 mod structure_audit;
 mod test_compose;
+mod test_diagnose;
 mod test_guide;
 mod test_plan;
+mod test_rank;
 mod test_triage;
 mod trace_cmd;
 pub mod agent;
@@ -2802,7 +2804,9 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "test" => match raw_args.get(1).map(String::as_str) {
             Some("plan") => test_plan::cmd_plan(&raw_args[2..]),
             Some("triage") => test_triage::cmd_triage(&raw_args[2..]),
-            Some("source" | "diagnose" | "rank" | "mutate") => delegate_to_python(raw_args, "`xiryu test`"),
+            Some("diagnose") => test_diagnose::cmd_diagnose(&raw_args[2..]),
+            Some("rank") => test_rank::cmd_rank(&raw_args[2..]),
+            Some("source" | "mutate") => delegate_to_python(raw_args, "`xiryu test`"),
             Some("-h" | "--help") => {
                 println!("{}", help_scan::TEST_USAGE);
                 ExitCode::SUCCESS

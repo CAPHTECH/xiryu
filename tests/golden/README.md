@@ -67,8 +67,8 @@ compressed (`z64`); see `encode_file` in `regen.py`.
 A case whose implementation is a Python program writes `{PYTHON}` for the interpreter in its argv. In the golden it is
 `<PYTHON>`, `elapsed_ms` is 0 and the release in the plan section of a conformance report is `<RELEASE>`.
 
-The `conformance` and `test_plan` goldens (2026-12) were compared with the Python driver and plan tools before those were
-removed. They replace that comparison.
+The `conformance`, `test_plan` and `test_review` (`test diagnose`, `test rank`) goldens (2026-12) were compared with the
+Python driver, plan, diagnosis and ranking tools before those were removed. They replace that comparison.
 
 ## `help_detection.json` (not a corpus)
 

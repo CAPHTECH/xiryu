@@ -50,6 +50,55 @@ pub(super) fn split(argv: &[String], kinds: &Kinds) -> Result<(Vec<String>, Vec<
     Ok((files, options))
 }
 
+/// A command line with its options.
+pub(super) struct Line {
+    pub files: Vec<String>,
+    options: Vec<(&'static str, String)>,
+    /// Options with two values, such as `--variant NAME COMMAND`.
+    pairs: Vec<(&'static str, String, String)>,
+}
+
+impl Line {
+    /// `wanted`: the names of the files that must be there.
+    pub fn parse(argv: &[String], kinds: &Kinds, paired: &[&'static str], wanted: &[&str]) -> Result<Line, ConfErr> {
+        let (mut rest, mut pairs) = (vec![], vec![]);
+        let mut it = argv.iter();
+        while let Some(arg) = it.next() {
+            if let Some(name) = paired.iter().find(|p| *p == arg) {
+                match (it.next(), it.next()) {
+                    (Some(a), Some(b)) if !optionlike(a) && !optionlike(b) => pairs.push((*name, a.clone(), b.clone())),
+                    _ => return ConfErr::fail(format!("argument {name}: expected 2 arguments")),
+                }
+                continue;
+            }
+            rest.push(arg.clone());
+            if arg == "--" {
+                rest.extend(it.by_ref().cloned());
+            }
+        }
+        let (files, options) = split(&rest, kinds)?;
+        if files.len() < wanted.len() {
+            return ConfErr::fail(format!("the following arguments are required: {}", wanted[files.len()..].join(", ")));
+        }
+        Ok(Line { files, options, pairs })
+    }
+    pub fn all(&self, name: &str) -> Vec<&str> {
+        self.options.iter().filter(|o| o.0 == name).map(|o| o.1.as_str()).collect()
+    }
+    pub fn pairs(&self, name: &str) -> Vec<(&str, &str)> {
+        self.pairs.iter().filter(|p| p.0 == name).map(|p| (p.1.as_str(), p.2.as_str())).collect()
+    }
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.all(name).pop()
+    }
+    pub fn need(&self, name: &str) -> Result<&str, ConfErr> {
+        self.get(name).ok_or_else(|| ConfErr::msg(format!("the following arguments are required: {name}")))
+    }
+    pub fn number<N: Number>(&self, name: &str) -> Result<Option<N>, ConfErr> {
+        self.get(name).map(|v| number(name, v)).transpose()
+    }
+}
+
 /// A number as Python reads it.
 pub(super) trait Number: Sized {
     const KIND: &'static str;

@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use super::fired_spec::{planned, Planned, Source};
 use super::judgment::to_pretty_json;
-use super::options::{command, finish, number, split, Kinds, Number};
+use super::options::{command, finish, Kinds, Line};
 use super::tools::VERSION;
 use super::{capability, help_scan, include_base_for_path, read_utf8_file, test_compose, test_guide};
 use crate::conformance::evidence::{at, canonical, failure, index, list, string};
@@ -28,59 +28,23 @@ const MODES: [(&str, Kinds, &[&str]); 7] = [
     ("inspect", Kinds { flags: &["--graph"], valued: &["--domain", "--plan"] }, &["spec", "obs"]),
 ];
 
-/// A command line of one mode.
-pub(super) struct Line {
-    pub mode: &'static str,
-    pub files: Vec<String>,
-    options: Vec<(&'static str, String)>,
-    /// `--variant NAME COMMAND`
-    pub variants: Vec<(String, String)>,
+/// The mode with its command line.
+fn parse(argv: &[String]) -> Result<(&'static str, Line), ConfErr> {
+    let known = || MODES.map(|m| m.0).join(", ");
+    let Some(mode) = argv.first() else { return ConfErr::fail(format!("test plan needs one of: {}", known())) };
+    let Some((mode, kinds, wanted)) = MODES.iter().find(|m| m.0 == mode) else {
+        return ConfErr::fail(format!("test plan: invalid choice {} (choose from {})", crate::py_text::py_repr(mode), known()));
+    };
+    let paired: &[&str] = if ["guide", "reduce"].contains(mode) { &["--variant"] } else { &[] };
+    let l = Line::parse(&argv[1..], kinds, paired, wanted)?;
+    let most = if *mode == "generate" { 2 } else { wanted.len() };
+    if l.files.len() > most {
+        return ConfErr::fail(format!("unrecognized arguments: {}", l.files[most..].join(" ")));
+    }
+    Ok((mode, l))
 }
 
 impl Line {
-    fn parse(argv: &[String]) -> Result<Line, ConfErr> {
-        let known = || MODES.map(|m| m.0).join(", ");
-        let Some(mode) = argv.first() else { return ConfErr::fail(format!("test plan needs one of: {}", known())) };
-        let Some((mode, kinds, wanted)) = MODES.iter().find(|m| m.0 == mode) else {
-            return ConfErr::fail(format!("test plan: invalid choice {} (choose from {})", crate::py_text::py_repr(mode), known()));
-        };
-        let (mut rest, mut variants) = (vec![], vec![]);
-        let mut it = argv[1..].iter();
-        while let Some(arg) = it.next() {
-            if arg == "--variant" && ["guide", "reduce"].contains(mode) {
-                match (it.next(), it.next()) {
-                    (Some(name), Some(cmd)) if !name.starts_with('-') && !cmd.starts_with('-') => variants.push((name.clone(), cmd.clone())),
-                    _ => return ConfErr::fail("argument --variant: expected 2 arguments"),
-                }
-                continue;
-            }
-            rest.push(arg.clone());
-            if arg == "--" {
-                rest.extend(it.by_ref().cloned());
-            }
-        }
-        let (files, options) = split(&rest, kinds)?;
-        if files.len() < wanted.len() {
-            return ConfErr::fail(format!("the following arguments are required: {}", wanted[files.len()..].join(", ")));
-        }
-        let most = if *mode == "generate" { 2 } else { wanted.len() };
-        if files.len() > most {
-            return ConfErr::fail(format!("unrecognized arguments: {}", files[most..].join(" ")));
-        }
-        Ok(Line { mode, files, options, variants })
-    }
-    pub fn all(&self, name: &str) -> Vec<&str> {
-        self.options.iter().filter(|o| o.0 == name).map(|o| o.1.as_str()).collect()
-    }
-    pub fn get(&self, name: &str) -> Option<&str> {
-        self.all(name).pop()
-    }
-    pub fn need(&self, name: &str) -> Result<&str, ConfErr> {
-        self.get(name).ok_or_else(|| ConfErr::msg(format!("the following arguments are required: {name}")))
-    }
-    pub fn number<N: Number>(&self, name: &str) -> Result<Option<N>, ConfErr> {
-        self.get(name).map(|v| number(name, v)).transpose()
-    }
     /// The model of the last two files.
     pub fn model(&self, domain: &str) -> Result<Planned, ConfErr> {
         let [.., spec, obs] = &self.files[..] else { return ConfErr::fail("the following arguments are required: spec, obs") };
@@ -215,13 +179,24 @@ fn generate(l: &Line) -> Result<(u8, String), ConfErr> {
     let (Some(domain), Some(req), [spec, obs], None) = (l.get("--domain"), l.get("--req"), &l.files[..], l.get("--out")) else {
         return ConfErr::fail("generate needs --domain, --req, spec and obs or --compose MODEL --out DIR");
     };
+    Ok(match obligations(domain, req, l.get("--boundaries"), spec, obs)? {
+        Ok(plan) => (0, plan),
+        Err((code, shown)) => {
+            super::trace_cmd::diag(&shown);
+            (code, String::new())
+        }
+    })
+}
+
+/// The plan of a requirements file, or the exit code and report of `capability` if the model does not meet it.
+pub(super) fn obligations(domain: &str, req: &str, probed: Option<&str>, spec: &str, obs: &str)
+    -> Result<Result<String, (u8, String)>, ConfErr> {
     // The model must meet the requirements before their paths become obligations of an implementation.
     let args = ["--domain", domain, "--req", req, "--test-paths", "--json", "--", spec].map(str::to_owned);
     let mut out = String::new();
     let code = capability::run(&args, &mut out)?;
     if code != 0 {
-        super::trace_cmd::diag(&out);
-        return Ok((code, String::new()));
+        return Ok(Err((code, out)));
     }
     let found = parse_json(&out).map_err(ConfErr::msg)?;
     if string(&found, &["status"])? != "SATISFIED" {
@@ -254,7 +229,7 @@ fn generate(l: &Line) -> Result<(u8, String), ConfErr> {
             ]));
         }
     }
-    if let Some(action) = l.get("--boundaries") {
+    if let Some(action) = probed {
         cases.extend(boundaries(&mut p, action)?);
     }
     let inputs = Json::Object(p.domain.identity.iter().map(|(k, v)| ((*k).to_owned(), text(v.clone()))).collect());
@@ -266,7 +241,7 @@ fn generate(l: &Line) -> Result<(u8, String), ConfErr> {
         ("requirements_sha256", text(sha256_hex(read_utf8_file(Path::new(req))?.as_bytes()))),
     ]));
     Doc::parse(&p, &plan, "generated plan")?;
-    Ok((0, plan))
+    Ok(Ok(plan))
 }
 
 /// Probe one action from each reachable state of a small model.
@@ -303,7 +278,7 @@ fn boundaries(p: &mut Planned, action: &str) -> Result<Vec<Json>, ConfErr> {
 }
 
 /// The failing case of a report as a plan of its own.
-fn extracted(report: &Json) -> Result<Json, ConfErr> {
+pub(super) fn extracted(report: &Json) -> Result<Json, ConfErr> {
     failure(report)?;
     let doc = at(report, &["plan", "document"])?;
     let step = index(report, &["violation", "step"])?;
@@ -397,8 +372,8 @@ fn inspect(l: &Line) -> Result<(u8, String), ConfErr> {
 }
 
 fn run(argv: &[String]) -> Result<(u8, String), ConfErr> {
-    let l = Line::parse(argv)?;
-    match l.mode {
+    let (mode, l) = parse(argv)?;
+    match mode {
         "generate" => generate(&l),
         "compare" => compare(&l),
         "guide" => test_guide::guide(&l),

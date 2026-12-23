@@ -92,11 +92,12 @@ CORPORA = {
     "distinguish": True,
     "conformance": True,
     "test_plan": True,
+    "test_review": True,
 }
 LEVELS = ("exact", "tagged", "rc")
 TIMEOUT = 300
 _TIMING = re.compile(r"\b\d+\.\d+s\b")
-_ELAPSED = re.compile(r'("elapsed_ms": ?)\d+')
+_ELAPSED = re.compile(r'("elapsed_ms": ?)\d+(?:\.\d+)?')
 # The release in the plan section of a conformance report. Other reports keep theirs in the golden.
 _PLAN_RELEASE = re.compile(r'("version": ?)"\d+\.\d+\.\d+"')
 _INPUT_MTIME = 1_000_000_000  # inputs are dated 2001; any file with another mtime was written by the command
