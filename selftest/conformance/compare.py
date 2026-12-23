@@ -1,4 +1,4 @@
-"""Replay the pre-registered serial verdict edits on a built Linux checkout."""
+"""Replay the pre-registered serial verdict edits, now made in the Rust driver, on a built Linux checkout."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -9,6 +9,9 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT/"selftest/feedback"))
+from mutate import build  # noqa: E402
+
 CASES = [
     *["test_sdk_contract.BridgeContract.test_" + name for name in (
         "collection_and_ids", "conflicting_evidence_never_passes", "plan_wide_acceptance_and_coverage",
@@ -19,15 +22,19 @@ CASES = [
     # Post-study sensitivity only. This case is outside the registered U.
     "test_dsfl_plan.PlanTest.test_properties_and_undriven",
 ]
+DRIVE = "xiryu-forge-rs/src/conformance/drive.rs"
+NEVER = """c.results[*e].status = "CONFORMANCE_VIOLATED";
+                    c.results[*e].reason = Some("NEVER_APPLIED");"""
 EDITS = {
-    "D1a": ("probe_enabled.setdefault(act, set()).add(index)", "pass"),
-    "D1b": ('if pbt or v.status != "INCOMPLETE":', "if True:"),
-    "D1c": ("results[index].update(status=status, reason=REASON_NEVER_APPLIED)",
-            'if results[index]["status"] == "PASS":\n                        results[index].update(status=status, reason=REASON_NEVER_APPLIED)'),
-    "H1": ('st["applied"] == 0 and a in probe_enabled', 'a in probe_enabled'),
-    "H2": ("if probe and certain:", "if certain:"),
-    "H3": ('.get(status, 1)', '.get(status, 3)'),
-    "H4": ('REASON_UNDRIVEN_ENV, f"cannot drive', '"PATH_NOT_REACHED", f"cannot drive'),
+    "D1a": (DRIVE, "if probe && certain {", "if probe && certain && self.cases.is_empty() {"),
+    "D1b": (DRIVE, 'let stop = set.pbt.is_some() || v.status != "INCOMPLETE";', "let stop = true;"),
+    "D1c": (DRIVE, NEVER, 'if c.results[*e].status == "PASS" {' + NEVER + "}"),
+    "H1": (DRIVE, "c.probes.keys().copied().filter(|&a| d.judge.stats[a].applied == 0)", "c.probes.keys().copied()"),
+    "H2": (DRIVE, "if probe && certain {", "if certain {"),
+    "H3": ("xiryu-forge-rs/src/conformance/report.rs", """"INVALID_TRACE" => 5,
+            _ => 1,""", """"INVALID_TRACE" => 5,
+            _ => 3,"""),
+    "H4": (DRIVE, '"UNDRIVEN_ENV", format!("cannot drive', '"PATH_NOT_REACHED", format!("cannot drive'),
 }
 
 
@@ -56,26 +63,29 @@ def main():
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        for folder in ("xiryu-forge", "selftest", "tests", "examples", "scripts", "sdk/contracts", "domains"):
+        for folder in ("xiryu-forge", "xiryu-forge-rs", "selftest", "tests", "examples", "scripts", "sdk/contracts", "domains"):
             shutil.copytree(ROOT/folder, root/folder, ignore=shutil.ignore_patterns(
                 "target", "__pycache__", ".venv", "node_modules"))
-        for file in ("sdk/bridge.py", "xiryu-forge-rs/Cargo.toml", "xiryu-forge-rs/target/release/xiryu",
-                     "xiryu-forge-rs/target/release/xiryu-forge", "xiryu-kernel/target/release/xiryu-kernel",
+        for file in ("sdk/bridge.py", "xiryu-forge-rs/target/release/xiryu-forge", "xiryu-kernel/target/release/xiryu-kernel",
                      "xiryu-kernel/target/release/xiryu-tt"):
             (root/file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT/file, root/file)
-        source = root/"xiryu-forge/conformance.py"
-        original = source.read_text()
+        binary = build(root)
         clean = ["ok"] * len(CASES)
         if measure(root, "original") != clean:
             raise RuntimeError("failed original")
-        for name, (old, new) in EDITS.items():
+        for name, (file, old, new) in EDITS.items():
+            source = root/file
+            original = source.read_text()
             if original.count(old) != 1:
                 raise ValueError(name)
             source.write_text(original.replace(old, new))
+            if build(root) == binary:
+                raise RuntimeError("unchanged Rust binary")
             if measure(root, name) != measure(root, name):
                 raise RuntimeError(f"unstable: {name}")
             source.write_text(original)
+        build(root)
         if measure(root, "restored") != clean:
             raise RuntimeError("failed restoration")
 

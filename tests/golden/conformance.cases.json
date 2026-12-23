@@ -1,0 +1,2017 @@
+{
+ "cases": [
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "0",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.25",
+    "--timeout",
+    "20",
+    "--no-check-init",
+    "--require-action-coverage",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 0, \"bug\": 0.1, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 1, \"v2\": 1}, \"actions\": {\"a0\": [{\"v0\": [0], \"v1\": [0, 1]}, {\"v2\": [2]}], \"a1\": [{\"v0\": [0, 1], \"v1\": [0, 1]}, {\"v2\": [0]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..1\nint v2 0..2\ninit v0 == 1 and v1 == 1 and v2 == 1\naction a0: (v0 == 0) and (v1 == 0 or v1 == 1) => (next.v2 == 2)\naction a1: (v0 == 0 or v0 == 1) and (v1 == 0 or v1 == 1) => (next.v2 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#0",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "1",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.6",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 1, \"bug\": 0, \"hidden\": [\"v1\"], \"start\": {\"v0\": 3, \"v1\": 1}, \"actions\": {\"a0\": [{\"v1\": [1]}, {\"v0\": [0], \"v1\": [0]}], \"a1\": [{}, {\"v0\": [0, 2], \"v1\": [1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..1\ninit v0 == 3 and v1 == 1\ntrans next.v1 >= v1 or next.v1 == 0\naction a0: (v1 == 1) => (next.v0 == 0) and (next.v1 == 0)\naction a1: true => (next.v0 == 0 or next.v0 == 2) and (next.v1 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#1",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "2",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "1",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 2, \"bug\": 0.1, \"hidden\": [\"v1\"], \"start\": {\"v0\": 0, \"v1\": 1}, \"actions\": {\"a0\": [{\"v1\": [0, 1]}, {\"v1\": [1]}], \"a1\": [{\"v0\": [0]}, {\"v0\": [1]}], \"a2\": [{\"v0\": [0, 1]}, {\"v1\": [1], \"v0\": [0, 1]}], \"a3\": [{\"v1\": [0, 1]}, {\"v1\": [0], \"v0\": [0, 1]}]}, \"env\": [\"a1\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..1\ninit v0 == 0 and v1 == 1\nassume v0 != 1 or v0 == 0\naction a0: (v1 == 0 or v1 == 1) => (next.v1 == 1)\n#: x.conformance.role: env\naction a1: (v0 == 0) => (next.v0 == 1)\naction a2: (v0 == 0 or v0 == 1) => (next.v1 == 1) and (next.v0 == 0 or next.v0 == 1)\naction a3: (v1 == 0 or v1 == 1) => (next.v1 == 0) and (next.v0 == 0 or next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#2",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "3",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-enabled",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 3, \"bug\": 0.1, \"hidden\": [\"v1\"], \"start\": {\"v0\": 3, \"v1\": 0}, \"actions\": {\"a0\": [{}, {\"v1\": [1, 3]}], \"a1\": [{}, {\"v0\": [2, 3]}], \"a2\": [{}, {\"v1\": [2]}], \"a3\": [{\"v1\": [0, 1, 2, 3], \"v0\": [1]}, {\"v0\": [2, 3], \"v1\": [3]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\ninit v0 == 3\naction a0: true => (next.v1 == 1 or next.v1 == 3)\n#: x.conformance.role: env\naction a1: true => (next.v0 == 2 or next.v0 == 3)\naction a2: true => (next.v1 == 2)\naction a3: (v1 == 0 or v1 == 1 or v1 == 2 or v1 == 3) and (v0 == 1) => (next.v0 == 2 or next.v0 == 3) and (next.v1 == 3)\nforbid false\n"
+    }
+   },
+   "id": "conformance#3",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "4",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.25",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 4, \"bug\": 0.03, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 0}, \"actions\": {\"a0\": [{}, {\"v1\": [0]}], \"a1\": [{\"v0\": [2]}, {\"v1\": [1], \"v0\": [2]}], \"a2\": [{\"v0\": [0, 1, 2]}, {\"v0\": [1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..1\ninit v0 == 1 and v1 == 0\nassume v0 != 2 or v1 == 0\naction a0: true => (next.v1 == 0)\naction a1: (v0 == 2) => (next.v1 == 1) and (next.v0 == 2)\n#: x.conformance.role: env\naction a2: (v0 == 0 or v0 == 1 or v0 == 2) => (next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#4",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "5",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.6",
+    "--timeout",
+    "20",
+    "--no-check-init",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 5, \"bug\": 0, \"hidden\": [], \"start\": {\"v0\": 2, \"v1\": 0, \"v2\": 1, \"v3\": 1}, \"actions\": {\"a0\": [{\"v3\": [2, 3]}, {\"v1\": [1]}], \"a1\": [{}, {\"v1\": [3], \"v0\": [0]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\nint v2 0..2\nint v3 0..3\ninit v0 == 2 and v1 == 0 and v2 == 1 and v3 == 1\naction a0: (v3 == 2 or v3 == 3) => (next.v1 == 1)\n#: x.conformance.role: env\naction a1: true => (next.v1 == 3) and (next.v0 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#5",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "6",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "1",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 6, \"bug\": 0, \"hidden\": [\"v3\"], \"start\": {\"v0\": 1, \"v1\": 2, \"v2\": 1, \"v3\": 1}, \"actions\": {\"a0\": [{\"v0\": [0, 1], \"v3\": [0, 1]}, {\"v2\": [0, 2], \"v1\": [1, 2]}], \"a1\": [{}, {\"v3\": [0, 1], \"v0\": [1]}], \"a2\": [{\"v0\": [0], \"v3\": [0, 1]}, {\"v3\": [0], \"v0\": [0, 1]}], \"a3\": [{}, {\"v2\": [2], \"v1\": [1]}]}, \"env\": [\"a0\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..2\nint v2 0..2\nint v3 0..1\ninit v0 == 1 and v1 == 2 and v2 == 1\nassume v1 != 2 or v3 == 0\n#: x.conformance.role: env\naction a0: (v0 == 0 or v0 == 1) and (v3 == 0 or v3 == 1) => (next.v2 == 0 or next.v2 == 2) and (next.v1 == 1 or next.v1 == 2)\naction a1: true => (next.v3 == 0 or next.v3 == 1) and (next.v0 == 1)\naction a2: (v0 == 0) and (v3 == 0 or v3 == 1) => (next.v3 == 0) and (next.v0 == 0 or next.v0 == 1)\n#: x.conformance.role: env\naction a3: true => (next.v2 == 2) and (next.v1 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#6",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "7",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-action-coverage",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 7, \"bug\": 0.03, \"hidden\": [\"v2\"], \"start\": {\"v0\": 0, \"v1\": 1, \"v2\": 0}, \"actions\": {\"a0\": [{}, {\"v0\": [0], \"v2\": [0, 3]}], \"a1\": [{}, {\"v1\": [0]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..2\nint v2 0..3\ninit v0 == 0 and v1 == 1\nassume v0 != 1 or v1 == 0\naction a0: true => (next.v0 == 0) and (next.v2 == 0 or next.v2 == 3)\naction a1: true => (next.v1 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#7",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "11",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-enabled"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 11, \"bug\": 0, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 0, \"v2\": 2}, \"actions\": {\"a0\": [{}, {\"v1\": [2], \"v0\": [0, 2]}], \"a1\": [{\"v2\": [0, 1, 2]}, {\"v0\": [1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..2\nint v2 0..2\ninit v0 == 1 and v1 == 0 and v2 == 2\naction a0: true => (next.v1 == 2) and (next.v0 == 0 or next.v0 == 2)\naction a1: (v2 == 0 or v2 == 1 or v2 == 2) => (next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#8",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "12",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.25",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 12, \"bug\": 0.1, \"hidden\": [], \"start\": {\"v0\": 0, \"v1\": 3, \"v2\": 0}, \"actions\": {\"a0\": [{\"v2\": [0, 2]}, {\"v1\": [1]}], \"a1\": [{}, {\"v2\": [0]}], \"a2\": [{\"v2\": [0, 1, 2, 3]}, {\"v1\": [0]}], \"a3\": [{}, {\"v2\": [0, 2], \"v0\": [2]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\nint v2 0..3\ninit v0 == 0 and v1 == 3 and v2 == 0\naction a0: (v2 == 0 or v2 == 2) => (next.v1 == 1)\naction a1: true => (next.v2 == 0)\naction a2: (v2 == 0 or v2 == 1 or v2 == 2 or v2 == 3) => (next.v1 == 0)\naction a3: true => (next.v2 == 0 or next.v2 == 2) and (next.v0 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#9",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "14",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "1",
+    "--timeout",
+    "20",
+    "--require-action-coverage",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 14, \"bug\": 0, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 2}, \"actions\": {\"a0\": [{\"v1\": [0, 1, 2, 3]}, {\"v1\": [2]}], \"a1\": [{\"v0\": [0, 1, 2], \"v1\": [2]}, {\"v0\": [1]}], \"a2\": [{\"v1\": [0, 1, 2, 3]}, {\"v0\": [2, 3]}], \"a3\": [{\"v1\": [1, 3]}, {\"v0\": [2], \"v1\": [0]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\ninit v0 == 1 and v1 == 2\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: (v1 == 0 or v1 == 1 or v1 == 2 or v1 == 3) => (next.v1 == 2)\naction a1: (v0 == 0 or v0 == 1 or v0 == 2) and (v1 == 2) => (next.v0 == 1)\naction a2: (v1 == 0 or v1 == 1 or v1 == 2 or v1 == 3) => (next.v0 == 2 or next.v0 == 3)\n#: x.conformance.role: env\naction a3: (v1 == 1 or v1 == 3) => (next.v0 == 2) and (next.v1 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#10",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "15",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--no-check-init",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 15, \"bug\": 0.03, \"hidden\": [], \"start\": {\"v0\": 0, \"v1\": 1}, \"actions\": {\"a0\": [{\"v1\": [0, 1, 2, 3], \"v0\": [0, 1]}, {\"v1\": [1, 3], \"v0\": [0]}], \"a1\": [{\"v1\": [0, 1, 3]}, {\"v0\": [0], \"v1\": [0, 1]}], \"a2\": [{}, {\"v0\": [0]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..3\ninit v0 == 0 and v1 == 1\nassume v0 != 1 or v1 == 0\ntrans next.v1 >= v1 or next.v1 == 0\naction a0: (v1 == 0 or v1 == 1 or v1 == 2 or v1 == 3) and (v0 == 0 or v0 == 1) => (next.v1 == 1 or next.v1 == 3) and (next.v0 == 0)\naction a1: (v1 == 0 or v1 == 1 or v1 == 3) => (next.v0 == 0) and (next.v1 == 0 or next.v1 == 1)\n#: x.conformance.role: env\naction a2: true => (next.v0 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#11",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "18",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "1",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 18, \"bug\": 0.1, \"hidden\": [\"v1\"], \"start\": {\"v0\": 0, \"v1\": 1}, \"actions\": {\"a0\": [{\"v0\": [0, 1]}, {\"v0\": [0]}], \"a1\": [{\"v0\": [1], \"v1\": [0, 1, 2]}, {\"v1\": [2, 3]}], \"a2\": [{\"v1\": [0, 1, 2]}, {\"v1\": [0, 1]}]}, \"env\": [\"a0\", \"a2\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..3\ninit v0 == 0\ntrans next.v1 >= v1 or next.v1 == 0\n#: x.conformance.role: env\naction a0: (v0 == 0 or v0 == 1) => (next.v0 == 0)\naction a1: (v0 == 1) and (v1 == 0 or v1 == 1 or v1 == 2) => (next.v1 == 2 or next.v1 == 3)\n#: x.conformance.role: env\naction a2: (v1 == 0 or v1 == 1 or v1 == 2) => (next.v1 == 0 or next.v1 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#12",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "19",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-enabled",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 19, \"bug\": 0, \"hidden\": [\"v3\"], \"start\": {\"v0\": 1, \"v1\": 2, \"v2\": 0, \"v3\": 2}, \"actions\": {\"a0\": [{\"v2\": [0]}, {\"v1\": [3]}], \"a1\": [{\"v0\": [0, 1], \"v3\": [0, 1, 2, 3]}, {\"v1\": [0, 3], \"v2\": [0]}]}, \"env\": [\"a1\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..3\nint v2 0..1\nint v3 0..3\ninit v0 == 1 and v1 == 2 and v2 == 0 and v3 == 2\naction a0: (v2 == 0) => (next.v1 == 3)\n#: x.conformance.role: env\naction a1: (v0 == 0 or v0 == 1) and (v3 == 0 or v3 == 1 or v3 == 2 or v3 == 3) => (next.v1 == 0 or next.v1 == 3) and (next.v2 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#13",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "21",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.6",
+    "--timeout",
+    "20",
+    "--require-action-coverage"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 21, \"bug\": 0.1, \"hidden\": [\"v1\"], \"start\": {\"v0\": 1, \"v1\": 3}, \"actions\": {\"a0\": [{}, {\"v0\": [1]}], \"a1\": [{\"v0\": [0]}, {\"v0\": [2]}], \"a2\": [{\"v1\": [2]}, {\"v0\": [0], \"v1\": [0, 3]}], \"a3\": [{}, {\"v0\": [1], \"v1\": [1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\ninit v0 == 1\naction a0: true => (next.v0 == 1)\naction a1: (v0 == 0) => (next.v0 == 2)\naction a2: (v1 == 2) => (next.v0 == 0) and (next.v1 == 0 or next.v1 == 3)\naction a3: true => (next.v0 == 1) and (next.v1 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#14",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "23",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 23, \"bug\": 0.03, \"hidden\": [\"v2\"], \"start\": {\"v0\": 1, \"v1\": 1, \"v2\": 1}, \"actions\": {\"a0\": [{}, {\"v2\": [3]}], \"a1\": [{\"v1\": [0]}, {\"v2\": [1]}]}, \"env\": [\"a0\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..1\nint v2 0..3\ninit v0 == 1 and v1 == 1\nassume v0 != 1 or v0 == 0\n#: x.conformance.role: env\naction a0: true => (next.v2 == 3)\naction a1: (v1 == 0) => (next.v2 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#15",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "27",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-enabled"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 27, \"bug\": 0, \"hidden\": [\"v3\"], \"start\": {\"v0\": 0, \"v1\": 2, \"v2\": 2, \"v3\": 1}, \"actions\": {\"a0\": [{}, {\"v0\": [0, 2], \"v2\": [1, 2]}], \"a1\": [{\"v3\": [2], \"v1\": [0, 1, 2, 3]}, {\"v0\": [1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\nint v2 0..2\nint v3 0..2\ninit v0 == 0 and v1 == 2 and v2 == 2 and v3 == 1\naction a0: true => (next.v0 == 0 or next.v0 == 2) and (next.v2 == 1 or next.v2 == 2)\naction a1: (v3 == 2) and (v1 == 0 or v1 == 1 or v1 == 2 or v1 == 3) => (next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#16",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "28",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.25",
+    "--timeout",
+    "20",
+    "--require-action-coverage",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 28, \"bug\": 0.1, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 0}, \"actions\": {\"a0\": [{}, {\"v0\": [0]}], \"a1\": [{}, {\"v1\": [0]}], \"a2\": [{\"v1\": [0, 1], \"v0\": [2]}, {\"v0\": [0, 2], \"v1\": [0]}]}, \"env\": [\"a2\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..1\ninit v0 == 1 and v1 == 0\nassume v1 != 1 or v1 == 0\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: true => (next.v0 == 0)\n#: x.conformance.role: env\naction a1: true => (next.v1 == 0)\n#: x.conformance.role: env\naction a2: (v1 == 0 or v1 == 1) and (v0 == 2) => (next.v0 == 0 or next.v0 == 2) and (next.v1 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#17",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "30",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "1",
+    "--timeout",
+    "20",
+    "--no-check-init"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 30, \"bug\": 0.03, \"hidden\": [], \"start\": {\"v0\": 0, \"v1\": 2, \"v2\": 0, \"v3\": 3}, \"actions\": {\"a0\": [{}, {\"v0\": [0]}], \"a1\": [{\"v3\": [0, 1, 3], \"v2\": [1]}, {\"v0\": [2], \"v2\": [0, 1]}], \"a2\": [{}, {\"v2\": [0, 1], \"v1\": [2]}]}, \"env\": [\"a2\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\nint v2 0..1\nint v3 0..3\ninit v0 == 0 and v1 == 2 and v2 == 0 and v3 == 3\ntrans next.v0 >= v0 or next.v0 == 0\naction a0: true => (next.v0 == 0)\naction a1: (v3 == 0 or v3 == 1 or v3 == 3) and (v2 == 1) => (next.v0 == 2) and (next.v2 == 0 or next.v2 == 1)\n#: x.conformance.role: env\naction a2: true => (next.v2 == 0 or next.v2 == 1) and (next.v1 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#18",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "32",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.25",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 32, \"bug\": 0, \"hidden\": [\"v1\"], \"start\": {\"v0\": 0, \"v1\": 1}, \"actions\": {\"a0\": [{\"v1\": [0], \"v0\": [1]}, {\"v1\": [1]}], \"a1\": [{\"v0\": [0, 1], \"v1\": [0]}, {\"v0\": [1], \"v1\": [0, 1]}], \"a2\": [{\"v1\": [1], \"v0\": [1]}, {\"v0\": [0, 1], \"v1\": [0]}], \"a3\": [{}, {\"v1\": [0]}]}, \"env\": [\"a0\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..1\ninit v0 == 0 and v1 == 1\nassume v1 != 1 or v1 == 0\n#: x.conformance.role: env\naction a0: (v1 == 0) and (v0 == 1) => (next.v1 == 1)\naction a1: (v0 == 0 or v0 == 1) and (v1 == 0) => (next.v0 == 1) and (next.v1 == 0 or next.v1 == 1)\naction a2: (v1 == 1) and (v0 == 1) => (next.v0 == 0 or next.v0 == 1) and (next.v1 == 0)\naction a3: true => (next.v1 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#19",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "35",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--no-check-init",
+    "--require-enabled",
+    "--require-action-coverage"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 35, \"bug\": 0, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 1, \"v2\": 2, \"v3\": 2}, \"actions\": {\"a0\": [{}, {\"v0\": [0], \"v2\": [1, 3]}], \"a1\": [{\"v3\": [0]}, {\"v2\": [1]}], \"a2\": [{\"v0\": [0, 1], \"v1\": [0]}, {\"v3\": [1]}], \"a3\": [{\"v0\": [1, 2]}, {\"v0\": [1, 2]}]}, \"env\": [\"a3\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..1\nint v2 0..3\nint v3 0..2\ninit v0 == 1 and v1 == 1 and v2 == 2 and v3 == 2\nassume v2 != 3 or v2 == 0\naction a0: true => (next.v0 == 0) and (next.v2 == 1 or next.v2 == 3)\naction a1: (v3 == 0) => (next.v2 == 1)\naction a2: (v0 == 0 or v0 == 1) and (v1 == 0) => (next.v3 == 1)\n#: x.conformance.role: env\naction a3: (v0 == 1 or v0 == 2) => (next.v0 == 1 or next.v0 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#20",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "36",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.25",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 36, \"bug\": 0.03, \"hidden\": [], \"start\": {\"v0\": 0, \"v1\": 0, \"v2\": 0}, \"actions\": {\"a0\": [{\"v0\": [0, 1], \"v1\": [0, 1]}, {\"v0\": [0, 1]}], \"a1\": [{}, {\"v2\": [0, 2], \"v1\": [1]}], \"a2\": [{\"v0\": [1]}, {\"v0\": [0, 1], \"v1\": [1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..1\nint v2 0..2\ninit v0 == 0 and v1 == 0 and v2 == 0\nassume v2 != 2 or v1 == 0\naction a0: (v0 == 0 or v0 == 1) and (v1 == 0 or v1 == 1) => (next.v0 == 0 or next.v0 == 1)\naction a1: true => (next.v2 == 0 or next.v2 == 2) and (next.v1 == 1)\naction a2: (v0 == 1) => (next.v0 == 0 or next.v0 == 1) and (next.v1 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#21",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "39",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 39, \"bug\": 0.1, \"hidden\": [\"v1\"], \"start\": {\"v0\": 0, \"v1\": 1}, \"actions\": {\"a0\": [{\"v0\": [0, 2]}, {\"v1\": [1], \"v0\": [1, 2]}], \"a1\": [{}, {\"v1\": [0, 1], \"v0\": [0, 2]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..2\ninit v0 == 0\nassume v1 != 2 or v1 == 0\naction a0: (v0 == 0 or v0 == 2) => (next.v1 == 1) and (next.v0 == 1 or next.v0 == 2)\naction a1: true => (next.v1 == 0 or next.v1 == 1) and (next.v0 == 0 or next.v0 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#22",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "45",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.6",
+    "--timeout",
+    "20",
+    "--no-check-init",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 45, \"bug\": 0.03, \"hidden\": [\"v2\"], \"start\": {\"v0\": 1, \"v1\": 0, \"v2\": 0}, \"actions\": {\"a0\": [{}, {\"v0\": [2]}], \"a1\": [{\"v1\": [0, 1, 2], \"v0\": [0]}, {\"v1\": [0, 1], \"v2\": [0]}], \"a2\": [{\"v2\": [0, 1, 2]}, {\"v1\": [0], \"v0\": [0, 2]}], \"a3\": [{\"v1\": [1], \"v2\": [0, 1]}, {\"v2\": [0, 1], \"v0\": [0, 2]}]}, \"env\": [\"a1\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..2\nint v2 0..2\ninit v0 == 1 and v1 == 0 and v2 == 0\nassume v0 != 2 or v1 == 0\n#: x.conformance.role: env\naction a0: true => (next.v0 == 2)\n#: x.conformance.role: env\naction a1: (v1 == 0 or v1 == 1 or v1 == 2) and (v0 == 0) => (next.v1 == 0 or next.v1 == 1) and (next.v2 == 0)\naction a2: (v2 == 0 or v2 == 1 or v2 == 2) => (next.v1 == 0) and (next.v0 == 0 or next.v0 == 2)\naction a3: (v1 == 1) and (v2 == 0 or v2 == 1) => (next.v2 == 0 or next.v2 == 1) and (next.v0 == 0 or next.v0 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#23",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "48",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.25",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 48, \"bug\": 0, \"hidden\": [], \"start\": {\"v0\": 2, \"v1\": 0, \"v2\": 3, \"v3\": 1}, \"actions\": {\"a0\": [{\"v1\": [0], \"v3\": [3]}, {\"v1\": [0]}], \"a1\": [{}, {\"v2\": [0], \"v3\": [2]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..1\nint v2 0..3\nint v3 0..3\ninit v0 == 2 and v1 == 0 and v2 == 3 and v3 == 1\nassume v0 != 2 or v3 == 0\naction a0: (v1 == 0) and (v3 == 3) => (next.v1 == 0)\naction a1: true => (next.v2 == 0) and (next.v3 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#24",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "49",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.6",
+    "--timeout",
+    "20",
+    "--require-action-coverage",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 49, \"bug\": 0, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 2}, \"actions\": {\"a0\": [{\"v0\": [0, 2]}, {\"v1\": [1, 2]}], \"a1\": [{}, {\"v1\": [1], \"v0\": [0, 1]}], \"a2\": [{\"v0\": [0, 1, 2], \"v1\": [0, 1]}, {\"v1\": [1, 2], \"v0\": [1]}], \"a3\": [{\"v0\": [0], \"v1\": [1]}, {\"v0\": [1, 2]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..2\ninit v0 == 1 and v1 == 2\ntrans next.v0 >= v0 or next.v0 == 0\n#: x.conformance.role: env\naction a0: (v0 == 0 or v0 == 2) => (next.v1 == 1 or next.v1 == 2)\naction a1: true => (next.v1 == 1) and (next.v0 == 0 or next.v0 == 1)\naction a2: (v0 == 0 or v0 == 1 or v0 == 2) and (v1 == 0 or v1 == 1) => (next.v1 == 1 or next.v1 == 2) and (next.v0 == 1)\naction a3: (v0 == 0) and (v1 == 1) => (next.v0 == 1 or next.v0 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#25",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "51",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-enabled"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 51, \"bug\": 0.1, \"hidden\": [\"v1\"], \"start\": {\"v0\": 1, \"v1\": 2}, \"actions\": {\"a0\": [{\"v1\": [0, 1, 2, 3], \"v0\": [2]}, {\"v1\": [1, 3]}], \"a1\": [{\"v1\": [0, 1]}, {\"v1\": [0]}], \"a2\": [{\"v0\": [0, 1, 2, 3], \"v1\": [0, 2]}, {\"v0\": [3], \"v1\": [3]}], \"a3\": [{\"v0\": [0, 1, 2, 3]}, {\"v1\": [0]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\ninit v0 == 1\naction a0: (v1 == 0 or v1 == 1 or v1 == 2 or v1 == 3) and (v0 == 2) => (next.v1 == 1 or next.v1 == 3)\naction a1: (v1 == 0 or v1 == 1) => (next.v1 == 0)\naction a2: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) and (v1 == 0 or v1 == 2) => (next.v0 == 3) and (next.v1 == 3)\naction a3: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) => (next.v1 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#26",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "57",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.6",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 57, \"bug\": 0.03, \"hidden\": [], \"start\": {\"v0\": 0, \"v1\": 2}, \"actions\": {\"a0\": [{\"v0\": [0, 1, 2]}, {\"v0\": [0, 1], \"v1\": [0, 1]}], \"a1\": [{}, {\"v0\": [2], \"v1\": [0, 1]}], \"a2\": [{\"v1\": [1, 3]}, {\"v1\": [0]}], \"a3\": [{}, {\"v1\": [2, 3], \"v0\": [0, 1]}]}, \"env\": [\"a3\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\ninit v0 == 0 and v1 == 2\ntrans next.v1 >= v1 or next.v1 == 0\naction a0: (v0 == 0 or v0 == 1 or v0 == 2) => (next.v0 == 0 or next.v0 == 1) and (next.v1 == 0 or next.v1 == 1)\naction a1: true => (next.v0 == 2) and (next.v1 == 0 or next.v1 == 1)\naction a2: (v1 == 1 or v1 == 3) => (next.v1 == 0)\n#: x.conformance.role: env\naction a3: true => (next.v1 == 2 or next.v1 == 3) and (next.v0 == 0 or next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#27",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "61",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.6",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 61, \"bug\": 0.03, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 2, \"v2\": 1}, \"actions\": {\"a0\": [{}, {\"v1\": [2], \"v2\": [0, 1]}], \"a1\": [{\"v0\": [0, 1]}, {\"v1\": [1, 2], \"v2\": [1]}], \"a2\": [{\"v2\": [0, 1], \"v0\": [0]}, {\"v0\": [0, 1]}]}, \"env\": [\"a2\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..3\nint v2 0..1\ninit v0 == 1 and v1 == 2 and v2 == 1\ntrans next.v1 >= v1 or next.v1 == 0\naction a0: true => (next.v1 == 2) and (next.v2 == 0 or next.v2 == 1)\naction a1: (v0 == 0 or v0 == 1) => (next.v1 == 1 or next.v1 == 2) and (next.v2 == 1)\n#: x.conformance.role: env\naction a2: (v2 == 0 or v2 == 1) and (v0 == 0) => (next.v0 == 0 or next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#28",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "63",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-action-coverage",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 63, \"bug\": 0.1, \"hidden\": [\"v2\"], \"start\": {\"v0\": 0, \"v1\": 1, \"v2\": 2}, \"actions\": {\"a0\": [{\"v2\": [2], \"v0\": [1]}, {\"v1\": [0, 2]}], \"a1\": [{\"v2\": [2], \"v0\": [0, 1, 2]}, {\"v2\": [0], \"v0\": [1]}], \"a2\": [{}, {\"v2\": [2]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..2\nint v2 0..2\ninit v0 == 0 and v1 == 1 and v2 == 2\ntrans next.v2 >= v2 or next.v2 == 0\naction a0: (v2 == 2) and (v0 == 1) => (next.v1 == 0 or next.v1 == 2)\naction a1: (v2 == 2) and (v0 == 0 or v0 == 1 or v0 == 2) => (next.v2 == 0) and (next.v0 == 1)\n#: x.conformance.role: env\naction a2: true => (next.v2 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#29",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "67",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-enabled"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 67, \"bug\": 0.03, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 1}, \"actions\": {\"a0\": [{\"v0\": [0]}, {\"v0\": [0], \"v1\": [2]}], \"a1\": [{\"v0\": [0, 1]}, {\"v0\": [0, 1], \"v1\": [1]}], \"a2\": [{}, {\"v1\": [0], \"v0\": [0, 1]}], \"a3\": [{\"v1\": [0, 1], \"v0\": [0, 1]}, {\"v1\": [2]}]}, \"env\": [\"a0\", \"a1\", \"a3\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..2\ninit v0 == 1 and v1 == 1\n#: x.conformance.role: env\naction a0: (v0 == 0) => (next.v0 == 0) and (next.v1 == 2)\n#: x.conformance.role: env\naction a1: (v0 == 0 or v0 == 1) => (next.v0 == 0 or next.v0 == 1) and (next.v1 == 1)\naction a2: true => (next.v1 == 0) and (next.v0 == 0 or next.v0 == 1)\n#: x.conformance.role: env\naction a3: (v1 == 0 or v1 == 1) and (v0 == 0 or v0 == 1) => (next.v1 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#30",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "75",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--no-check-init",
+    "--require-enabled",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 75, \"bug\": 0.1, \"hidden\": [\"v2\"], \"start\": {\"v0\": 3, \"v1\": 2, \"v2\": 2}, \"actions\": {\"a0\": [{\"v0\": [1, 2, 3]}, {\"v1\": [1], \"v2\": [1, 2]}], \"a1\": [{}, {\"v0\": [2]}], \"a2\": [{\"v0\": [2], \"v1\": [0, 1, 2]}, {\"v1\": [0]}], \"a3\": [{}, {\"v1\": [1, 2], \"v0\": [1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..2\nint v2 0..2\ninit v0 == 3 and v1 == 2\naction a0: (v0 == 1 or v0 == 2 or v0 == 3) => (next.v1 == 1) and (next.v2 == 1 or next.v2 == 2)\naction a1: true => (next.v0 == 2)\n#: x.conformance.role: env\naction a2: (v0 == 2) and (v1 == 0 or v1 == 1 or v1 == 2) => (next.v1 == 0)\naction a3: true => (next.v1 == 1 or next.v1 == 2) and (next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#31",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "81",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.6",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 81, \"bug\": 0, \"hidden\": [\"v3\"], \"start\": {\"v0\": 0, \"v1\": 0, \"v2\": 1, \"v3\": 3}, \"actions\": {\"a0\": [{\"v2\": [0, 1, 2], \"v0\": [2]}, {\"v1\": [0], \"v2\": [1]}], \"a1\": [{\"v1\": [0, 1, 2]}, {\"v2\": [2, 3], \"v1\": [2]}], \"a2\": [{}, {\"v3\": [1, 2]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..2\nint v2 0..3\nint v3 0..3\ninit v0 == 0 and v1 == 0 and v2 == 1\ntrans next.v2 >= v2 or next.v2 == 0\naction a0: (v2 == 0 or v2 == 1 or v2 == 2) and (v0 == 2) => (next.v1 == 0) and (next.v2 == 1)\naction a1: (v1 == 0 or v1 == 1 or v1 == 2) => (next.v2 == 2 or next.v2 == 3) and (next.v1 == 2)\naction a2: true => (next.v3 == 1 or next.v3 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#32",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "89",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.6",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 89, \"bug\": 0.03, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 2}, \"actions\": {\"a0\": [{}, {\"v1\": [1, 3], \"v0\": [0, 3]}], \"a1\": [{}, {\"v0\": [3], \"v1\": [3]}], \"a2\": [{\"v1\": [0], \"v0\": [1, 2]}, {\"v0\": [0]}]}, \"env\": [\"a0\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\ninit v0 == 1 and v1 == 2\ntrans next.v1 >= v1 or next.v1 == 0\n#: x.conformance.role: env\naction a0: true => (next.v1 == 1 or next.v1 == 3) and (next.v0 == 0 or next.v0 == 3)\naction a1: true => (next.v0 == 3) and (next.v1 == 3)\naction a2: (v1 == 0) and (v0 == 1 or v0 == 2) => (next.v0 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#33",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "96",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.25",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 96, \"bug\": 0, \"hidden\": [], \"start\": {\"v0\": 0, \"v1\": 2, \"v2\": 0}, \"actions\": {\"a0\": [{\"v0\": [1, 2]}, {\"v0\": [1, 2], \"v2\": [1]}], \"a1\": [{\"v2\": [0], \"v1\": [0]}, {\"v2\": [0], \"v0\": [2]}], \"a2\": [{\"v1\": [1, 2, 3], \"v2\": [0, 1, 2]}, {\"v1\": [1, 2], \"v0\": [1]}], \"a3\": [{\"v0\": [2]}, {\"v1\": [0]}]}, \"env\": [\"a2\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\nint v2 0..2\ninit v0 == 0 and v1 == 2 and v2 == 0\ntrans next.v1 >= v1 or next.v1 == 0\n#: x.conformance.role: env\naction a0: (v0 == 1 or v0 == 2) => (next.v0 == 1 or next.v0 == 2) and (next.v2 == 1)\naction a1: (v2 == 0) and (v1 == 0) => (next.v2 == 0) and (next.v0 == 2)\n#: x.conformance.role: env\naction a2: (v1 == 1 or v1 == 2 or v1 == 3) and (v2 == 0 or v2 == 1 or v2 == 2) => (next.v1 == 1 or next.v1 == 2) and (next.v0 == 1)\naction a3: (v0 == 2) => (next.v1 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#34",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "105",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.6",
+    "--timeout",
+    "20",
+    "--no-check-init",
+    "--require-action-coverage",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 105, \"bug\": 0, \"hidden\": [\"v3\"], \"start\": {\"v0\": 2, \"v1\": 2, \"v2\": 1, \"v3\": 0}, \"actions\": {\"a0\": [{}, {\"v3\": [0], \"v1\": [1, 2]}], \"a1\": [{\"v2\": [0, 1], \"v0\": [0, 1, 2]}, {\"v3\": [0], \"v2\": [0, 1]}], \"a2\": [{\"v1\": [3]}, {\"v2\": [0], \"v3\": [0]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\nint v2 0..1\nint v3 0..1\ninit v0 == 2 and v1 == 2 and v2 == 1\nassume v1 != 3 or v0 == 0\naction a0: true => (next.v3 == 0) and (next.v1 == 1 or next.v1 == 2)\naction a1: (v2 == 0 or v2 == 1) and (v0 == 0 or v0 == 1 or v0 == 2) => (next.v3 == 0) and (next.v2 == 0 or next.v2 == 1)\naction a2: (v1 == 3) => (next.v2 == 0) and (next.v3 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#35",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "107",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-enabled"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 107, \"bug\": 0.1, \"hidden\": [], \"start\": {\"v0\": 3, \"v1\": 3}, \"actions\": {\"a0\": [{\"v0\": [0, 1, 2], \"v1\": [0, 1, 2]}, {\"v0\": [2]}], \"a1\": [{}, {\"v0\": [2], \"v1\": [1]}], \"a2\": [{\"v0\": [2]}, {\"v1\": [3], \"v0\": [0, 2]}]}, \"env\": [\"a2\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\ninit v0 == 3 and v1 == 3\n#: x.conformance.role: env\naction a0: (v0 == 0 or v0 == 1 or v0 == 2) and (v1 == 0 or v1 == 1 or v1 == 2) => (next.v0 == 2)\naction a1: true => (next.v0 == 2) and (next.v1 == 1)\n#: x.conformance.role: env\naction a2: (v0 == 2) => (next.v1 == 3) and (next.v0 == 0 or next.v0 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#36",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "111",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 111, \"bug\": 0.1, \"hidden\": [\"v1\"], \"start\": {\"v0\": 1, \"v1\": 2}, \"actions\": {\"a0\": [{}, {\"v1\": [1]}], \"a1\": [{\"v0\": [0, 1, 2]}, {\"v1\": [0, 2]}], \"a2\": [{\"v1\": [1]}, {\"v1\": [1]}], \"a3\": [{}, {\"v0\": [0, 1], \"v1\": [1, 2]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..2\ninit v0 == 1\naction a0: true => (next.v1 == 1)\naction a1: (v0 == 0 or v0 == 1 or v0 == 2) => (next.v1 == 0 or next.v1 == 2)\naction a2: (v1 == 1) => (next.v1 == 1)\naction a3: true => (next.v0 == 0 or next.v0 == 1) and (next.v1 == 1 or next.v1 == 2)\nforbid false\n"
+    }
+   },
+   "id": "conformance#37",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "112",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.25",
+    "--timeout",
+    "20",
+    "--require-action-coverage"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 112, \"bug\": 0.03, \"hidden\": [\"v2\"], \"start\": {\"v0\": 3, \"v1\": 3, \"v2\": 1}, \"actions\": {\"a0\": [{\"v1\": [0, 2, 3], \"v2\": [2, 3]}, {\"v1\": [0], \"v2\": [0]}], \"a1\": [{\"v1\": [0]}, {\"v0\": [3]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\nint v2 0..3\ninit v0 == 3 and v1 == 3 and v2 == 1\ntrans next.v2 >= v2 or next.v2 == 0\naction a0: (v1 == 0 or v1 == 2 or v1 == 3) and (v2 == 2 or v2 == 3) => (next.v1 == 0) and (next.v2 == 0)\naction a1: (v1 == 0) => (next.v0 == 3)\nforbid false\n"
+    }
+   },
+   "id": "conformance#38",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "114",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "1",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 114, \"bug\": 0.1, \"hidden\": [\"v1\"], \"start\": {\"v0\": 1, \"v1\": 0}, \"actions\": {\"a0\": [{\"v0\": [0, 1, 3], \"v1\": [0, 1]}, {\"v1\": [1], \"v0\": [1, 3]}], \"a1\": [{\"v0\": [1, 2], \"v1\": [0]}, {\"v1\": [0, 1], \"v0\": [2]}], \"a2\": [{\"v1\": [0]}, {\"v0\": [0]}]}, \"env\": [\"a1\", \"a2\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..1\ninit v0 == 1 and v1 == 0\naction a0: (v0 == 0 or v0 == 1 or v0 == 3) and (v1 == 0 or v1 == 1) => (next.v1 == 1) and (next.v0 == 1 or next.v0 == 3)\n#: x.conformance.role: env\naction a1: (v0 == 1 or v0 == 2) and (v1 == 0) => (next.v1 == 0 or next.v1 == 1) and (next.v0 == 2)\n#: x.conformance.role: env\naction a2: (v1 == 0) => (next.v0 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#39",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "135",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--no-check-init"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 135, \"bug\": 0.1, \"hidden\": [\"v3\"], \"start\": {\"v0\": 1, \"v1\": 0, \"v2\": 3, \"v3\": 2}, \"actions\": {\"a0\": [{\"v2\": [1, 2, 3]}, {\"v2\": [2], \"v0\": [1]}], \"a1\": [{}, {\"v2\": [2], \"v3\": [1]}], \"a2\": [{}, {\"v1\": [2, 3]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v3\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\nint v2 0..3\nint v3 0..3\ninit v0 == 1 and v1 == 0 and v2 == 3 and v3 == 2\naction a0: (v2 == 1 or v2 == 2 or v2 == 3) => (next.v2 == 2) and (next.v0 == 1)\naction a1: true => (next.v2 == 2) and (next.v3 == 1)\n#: x.conformance.role: env\naction a2: true => (next.v1 == 2 or next.v1 == 3)\nforbid false\n"
+    }
+   },
+   "id": "conformance#40",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "175",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--no-check-init",
+    "--require-action-coverage"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 175, \"bug\": 0.1, \"hidden\": [], \"start\": {\"v0\": 0, \"v1\": 1, \"v2\": 0}, \"actions\": {\"a0\": [{}, {\"v2\": [0, 2], \"v0\": [1]}], \"a1\": [{\"v2\": [1, 3]}, {\"v1\": [0, 1], \"v0\": [0, 1]}], \"a2\": [{\"v2\": [0, 1, 2, 3], \"v1\": [0, 1]}, {\"v0\": [1], \"v2\": [3]}]}, \"env\": [\"a1\", \"a2\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..1\nint v2 0..3\ninit v0 == 0 and v1 == 1 and v2 == 0\naction a0: true => (next.v2 == 0 or next.v2 == 2) and (next.v0 == 1)\n#: x.conformance.role: env\naction a1: (v2 == 1 or v2 == 3) => (next.v1 == 0 or next.v1 == 1) and (next.v0 == 0 or next.v0 == 1)\n#: x.conformance.role: env\naction a2: (v2 == 0 or v2 == 1 or v2 == 2 or v2 == 3) and (v1 == 0 or v1 == 1) => (next.v0 == 1) and (next.v2 == 3)\nforbid false\n"
+    }
+   },
+   "id": "conformance#41",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "198",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "1",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 198, \"bug\": 0.03, \"hidden\": [\"v1\"], \"start\": {\"v0\": 3, \"v1\": 3}, \"actions\": {\"a0\": [{\"v1\": [0, 2, 3], \"v0\": [1]}, {\"v0\": [1], \"v1\": [2]}], \"a1\": [{\"v1\": [0, 1, 3]}, {\"v0\": [3]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..3\ninit v0 == 3 and v1 == 3\nassume v1 != 3 or v0 == 0\naction a0: (v1 == 0 or v1 == 2 or v1 == 3) and (v0 == 1) => (next.v0 == 1) and (next.v1 == 2)\n#: x.conformance.role: env\naction a1: (v1 == 0 or v1 == 1 or v1 == 3) => (next.v0 == 3)\nforbid false\n"
+    }
+   },
+   "id": "conformance#42",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "203",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-enabled",
+    "--require-action-coverage",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 203, \"bug\": 0, \"hidden\": [], \"start\": {\"v0\": 0, \"v1\": 0}, \"actions\": {\"a0\": [{\"v0\": [1], \"v1\": [0, 1, 2]}, {\"v1\": [1, 2]}], \"a1\": [{\"v0\": [0, 1]}, {\"v1\": [0], \"v0\": [0]}], \"a2\": [{\"v0\": [0, 1]}, {\"v1\": [0], \"v0\": [0, 1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..2\ninit v0 == 0 and v1 == 0\naction a0: (v0 == 1) and (v1 == 0 or v1 == 1 or v1 == 2) => (next.v1 == 1 or next.v1 == 2)\naction a1: (v0 == 0 or v0 == 1) => (next.v1 == 0) and (next.v0 == 0)\n#: x.conformance.role: env\naction a2: (v0 == 0 or v0 == 1) => (next.v1 == 0) and (next.v0 == 0 or next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#43",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "231",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-action-coverage",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 231, \"bug\": 0, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 2}, \"actions\": {\"a0\": [{\"v1\": [2], \"v0\": [0]}, {\"v1\": [1]}], \"a1\": [{}, {\"v1\": [0, 2]}], \"a2\": [{}, {\"v0\": [1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..2\ninit v0 == 1 and v1 == 2\nassume v1 != 2 or v1 == 0\naction a0: (v1 == 2) and (v0 == 0) => (next.v1 == 1)\naction a1: true => (next.v1 == 0 or next.v1 == 2)\naction a2: true => (next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#44",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "232",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.25",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 232, \"bug\": 0.1, \"hidden\": [\"v2\"], \"start\": {\"v0\": 1, \"v1\": 1, \"v2\": 0}, \"actions\": {\"a0\": [{\"v2\": [0]}, {\"v1\": [0, 1], \"v2\": [0, 1]}], \"a1\": [{\"v0\": [1]}, {\"v1\": [0, 1], \"v0\": [0]}], \"a2\": [{\"v0\": [1]}, {\"v0\": [0], \"v2\": [1]}]}, \"env\": [\"a1\", \"a2\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v2\"]\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..1\nint v2 0..1\ninit v0 == 1 and v1 == 1 and v2 == 0\ntrans next.v1 >= v1 or next.v1 == 0\naction a0: (v2 == 0) => (next.v1 == 0 or next.v1 == 1) and (next.v2 == 0 or next.v2 == 1)\n#: x.conformance.role: env\naction a1: (v0 == 1) => (next.v1 == 0 or next.v1 == 1) and (next.v0 == 0)\n#: x.conformance.role: env\naction a2: (v0 == 1) => (next.v0 == 0) and (next.v2 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#45",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "243",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-enabled",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 243, \"bug\": 0.03, \"hidden\": [], \"start\": {\"v0\": 0, \"v1\": 1, \"v2\": 0, \"v3\": 0}, \"actions\": {\"a0\": [{\"v0\": [0, 1, 2], \"v3\": [2]}, {\"v0\": [2]}], \"a1\": [{\"v0\": [0, 1, 2]}, {\"v1\": [1, 2]}], \"a2\": [{\"v2\": [1]}, {\"v0\": [0]}], \"a3\": [{}, {\"v0\": [0, 2], \"v3\": [1]}]}, \"env\": [\"a0\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..2\nint v2 0..1\nint v3 0..2\ninit v0 == 0 and v1 == 1 and v2 == 0 and v3 == 0\nassume v2 != 1 or v1 == 0\n#: x.conformance.role: env\naction a0: (v0 == 0 or v0 == 1 or v0 == 2) and (v3 == 2) => (next.v0 == 2)\naction a1: (v0 == 0 or v0 == 1 or v0 == 2) => (next.v1 == 1 or next.v1 == 2)\naction a2: (v2 == 1) => (next.v0 == 0)\naction a3: true => (next.v0 == 0 or next.v0 == 2) and (next.v3 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#46",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "247",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 247, \"bug\": 0.03, \"hidden\": [], \"start\": {\"v0\": 0, \"v1\": 1, \"v2\": 0}, \"actions\": {\"a0\": [{}, {\"v2\": [0], \"v0\": [2]}], \"a1\": [{}, {\"v0\": [0], \"v1\": [1]}], \"a2\": [{}, {\"v1\": [0, 1]}], \"a3\": [{\"v1\": [1], \"v2\": [0, 1, 2]}, {\"v2\": [1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..1\nint v2 0..2\ninit v0 == 0 and v1 == 1 and v2 == 0\ntrans next.v1 >= v1 or next.v1 == 0\naction a0: true => (next.v2 == 0) and (next.v0 == 2)\naction a1: true => (next.v0 == 0) and (next.v1 == 1)\naction a2: true => (next.v1 == 0 or next.v1 == 1)\naction a3: (v1 == 1) and (v2 == 0 or v2 == 1 or v2 == 2) => (next.v2 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#47",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "287",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-action-coverage"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 287, \"bug\": 0, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 2, \"v2\": 2, \"v3\": 0}, \"actions\": {\"a0\": [{}, {\"v2\": [0, 1]}], \"a1\": [{\"v3\": [0, 1], \"v0\": [0]}, {\"v2\": [1, 2]}], \"a2\": [{\"v2\": [0, 1, 2], \"v0\": [0, 1]}, {\"v3\": [0]}], \"a3\": [{}, {\"v0\": [0, 1]}]}, \"env\": [\"a1\", \"a2\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\nv3 = \"$.v3\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..2\nint v2 0..2\nint v3 0..1\ninit v0 == 1 and v1 == 2 and v2 == 2 and v3 == 0\nassume v2 != 2 or v2 == 0\ntrans next.v3 >= v3 or next.v3 == 0\naction a0: true => (next.v2 == 0 or next.v2 == 1)\n#: x.conformance.role: env\naction a1: (v3 == 0 or v3 == 1) and (v0 == 0) => (next.v2 == 1 or next.v2 == 2)\n#: x.conformance.role: env\naction a2: (v2 == 0 or v2 == 1 or v2 == 2) and (v0 == 0 or v0 == 1) => (next.v3 == 0)\naction a3: true => (next.v0 == 0 or next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#48",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "314",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "1",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 314, \"bug\": 0, \"hidden\": [\"v1\"], \"start\": {\"v0\": 2, \"v1\": 1}, \"actions\": {\"a0\": [{}, {\"v0\": [0]}], \"a1\": [{}, {\"v0\": [1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..1\ninit v0 == 2 and v1 == 1\nassume v1 != 1 or v0 == 0\naction a0: true => (next.v0 == 0)\naction a1: true => (next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#49",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "339",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-enabled"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 339, \"bug\": 0, \"hidden\": [\"v1\"], \"start\": {\"v0\": 0, \"v1\": 1}, \"actions\": {\"a0\": [{}, {\"v0\": [1, 2]}], \"a1\": [{\"v0\": [0, 1, 2, 3], \"v1\": [0, 1]}, {\"v0\": [0, 1], \"v1\": [1]}], \"a2\": [{}, {\"v0\": [0, 1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..3\nint v1 0..1\ninit v0 == 0 and v1 == 1\nassume v1 != 1 or v0 == 0\n#: x.conformance.role: env\naction a0: true => (next.v0 == 1 or next.v0 == 2)\naction a1: (v0 == 0 or v0 == 1 or v0 == 2 or v0 == 3) and (v1 == 0 or v1 == 1) => (next.v0 == 0 or next.v0 == 1) and (next.v1 == 1)\naction a2: true => (next.v0 == 0 or next.v0 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#50",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "352",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.25",
+    "--timeout",
+    "20"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 352, \"bug\": 0.03, \"hidden\": [], \"start\": {\"v0\": 1, \"v1\": 1, \"v2\": 0}, \"actions\": {\"a0\": [{\"v0\": [0], \"v2\": [1]}, {\"v2\": [1], \"v0\": [0]}], \"a1\": [{}, {\"v2\": [1], \"v0\": [1]}], \"a2\": [{}, {\"v2\": [0, 1], \"v0\": [0, 1]}], \"a3\": [{\"v1\": [2, 3]}, {\"v1\": [0]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..3\nint v2 0..1\ninit v0 == 1 and v1 == 1 and v2 == 0\ntrans next.v1 >= v1 or next.v1 == 0\naction a0: (v0 == 0) and (v2 == 1) => (next.v2 == 1) and (next.v0 == 0)\naction a1: true => (next.v2 == 1) and (next.v0 == 1)\n#: x.conformance.role: env\naction a2: true => (next.v2 == 0 or next.v2 == 1) and (next.v0 == 0 or next.v0 == 1)\naction a3: (v1 == 2 or v1 == 3) => (next.v1 == 0)\nforbid false\n"
+    }
+   },
+   "id": "conformance#51",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "363",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0",
+    "--timeout",
+    "20",
+    "--require-enabled",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 363, \"bug\": 0, \"hidden\": [\"v1\"], \"start\": {\"v0\": 0, \"v1\": 0}, \"actions\": {\"a0\": [{\"v0\": [0], \"v1\": [1]}, {\"v0\": [0, 1], \"v1\": [2]}], \"a1\": [{}, {\"v0\": [0], \"v1\": [1]}]}, \"env\": []}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = [\"v1\"]\n[map]\nv0 = \"$.v0\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..1\nint v1 0..3\ninit v0 == 0\ntrans next.v1 >= v1 or next.v1 == 0\naction a0: (v0 == 0) and (v1 == 1) => (next.v0 == 0 or next.v0 == 1) and (next.v1 == 2)\naction a1: true => (next.v0 == 0) and (next.v1 == 1)\nforbid false\n"
+    }
+   },
+   "id": "conformance#52",
+   "stdin": null
+  },
+  {
+   "args": [
+    "conformance",
+    "s.xry",
+    "o.toml",
+    "--cmd",
+    "{PYTHON} -B impl.py impl.json",
+    "--seed",
+    "369",
+    "--episodes",
+    "6",
+    "--depth",
+    "6",
+    "--parallel-rate",
+    "0.6",
+    "--timeout",
+    "20",
+    "--json"
+   ],
+   "cwd": "{TMP}",
+   "files": {
+    "impl.json": {
+     "text": "{\"seed\": 369, \"bug\": 0.1, \"hidden\": [], \"start\": {\"v0\": 0, \"v1\": 3, \"v2\": 0}, \"actions\": {\"a0\": [{\"v1\": [0, 1, 3], \"v0\": [2]}, {\"v1\": [2, 3]}], \"a1\": [{\"v0\": [2]}, {\"v1\": [3]}]}, \"env\": [\"a0\"]}"
+    },
+    "impl.py": {
+     "text": "import json, random, sys\nspec = json.load(open(sys.argv[1])); rng = random.Random(spec[\"seed\"]); st = {}\ndef fire(a):\n    guard, writes = spec[\"actions\"][a]\n    ok = all(st[k] in v for k, v in guard.items())\n    if rng.random() < spec[\"bug\"]: ok = not ok\n    if not ok: return \"rejected\"\n    for k, vs in writes.items(): st[k] = rng.choice(vs)\n    return \"error\" if rng.random() < spec[\"bug\"] / 4 else \"applied\"\ndef seen(): return {k: v for k, v in st.items() if k not in spec[\"hidden\"]}\nfor line in sys.stdin:\n    r = json.loads(line)\n    if r[\"op\"] == \"handshake\": out = {\"protocol\": \"xiryu-stdio/v1\", \"parallel\": True, \"env\": spec[\"env\"]}\n    elif r[\"op\"] == \"reset\": st.clear(); st.update(spec[\"start\"]); out = {\"state\": seen()}\n    elif r[\"op\"] == \"step\": o = fire(r[\"action\"]); out = {\"outcome\": o, \"state\": seen()}\n    else:\n        order = [0, 1]; rng.shuffle(order); got = {i: fire(r[\"actions\"][i]) for i in order}\n        out = {\"results\": [{\"outcome\": got[i], \"detail\": rng.choice([None, \"x\"])} for i in (0, 1)], \"state\": seen()}\n    print(json.dumps(out), flush=True)\n"
+    },
+    "o.toml": {
+     "text": "schema = \"xiryu-obs/v1\"\nhidden = []\n[map]\nv0 = \"$.v0\"\nv1 = \"$.v1\"\nv2 = \"$.v2\"\n"
+    },
+    "s.xry": {
+     "text": "mode bmc\nsteps 2\nint v0 0..2\nint v1 0..3\nint v2 0..1\ninit v0 == 0 and v1 == 3 and v2 == 0\n#: x.conformance.role: env\naction a0: (v1 == 0 or v1 == 1 or v1 == 3) and (v0 == 2) => (next.v1 == 2 or next.v1 == 3)\naction a1: (v0 == 2) => (next.v1 == 3)\nforbid false\n"
+    }
+   },
+   "id": "conformance#53",
+   "stdin": null
+  }
+ ],
+ "corpus": "conformance",
+ "excluded": {},
+ "source": "random small specs driven against a seeded implementation that is sometimes wrong; the Python driver (removed when `xiryu test` stopped using it) gave the same report and text for every case"
+}

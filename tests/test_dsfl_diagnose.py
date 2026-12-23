@@ -14,7 +14,6 @@ from helpers import REPO, requires_cadical, requires_kernel
 
 PAY = REPO / "examples/conformance/payment"
 API = REPO / "examples/api"
-SCRIPT = REPO / "scripts/dsfl_diagnose.py"
 SPEC = API / "payment_v2_design.dsl"
 OBS = API / "payment_diff_obs.toml"
 FIRST = PAY / "first_retry.txt"
@@ -48,7 +47,7 @@ class Diagnosis(unittest.TestCase):
 
     def pbt(self, name, obs=OBS, depth=12, episodes=12):
         path = self.tmp / name
-        proc = subprocess.run([sys.executable, "-B", REPO/"xiryu-forge/delegate.py", "conformance",
+        proc = subprocess.run([native_xiryu(), "conformance",
                                "--domain", "workflow", SPEC, obs, "--cmd", CMD, "--pbt", path,
                                "--depth", str(depth), "--episodes", str(episodes), "--seed", "7",
                                "--pbt-strategy", "mutation", "--mutation-action", ACTION, "--reference-cmd", CMD],
@@ -114,7 +113,7 @@ class Diagnosis(unittest.TestCase):
         driver = shlex.join([sys.executable, "-B", str(example/"service.py")])
 
         def run(name, obs, expected, *options):
-            proc = subprocess.run([sys.executable, "-B", SCRIPT, "--domain", "protocol",
+            proc = subprocess.run([native_xiryu(), "test", "diagnose", "--domain", "protocol",
                                    "--req", example/"required.txt", "--cmd", driver,
                                    "--variant", "message", driver+" missing_message",
                                    "--variant", "receipt", driver+" missing_receipt",
@@ -181,7 +180,7 @@ class Diagnosis(unittest.TestCase):
         report = self.diagnose("once", 0)
         self.assertEqual(report["checks"]["requirements"]["status"], "CONFORMS")
         saved = self.tmp/"once"/"report.json"
-        again = subprocess.run([sys.executable, "-B", SCRIPT, "--domain", "workflow",
+        again = subprocess.run([native_xiryu(), "test", "diagnose", "--domain", "workflow",
                                 "--req", FIRST, "--cmd", CMD, "--out", saved.parent, SPEC, OBS],
                                capture_output=True, timeout=30)
         self.assertEqual(again.returncode, 2)

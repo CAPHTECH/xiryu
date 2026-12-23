@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,6 +20,7 @@ use xiryu_decl_ir::DeclErrorKind;
 use xiryu_decl_semantics::build_semantics;
 use xiryu_decl_xry::emit_xry;
 
+use crate::cli::tools::CliErr;
 use crate::cnf::{Mode, Spec};
 use crate::decl::{
     cross_check_explicit, explore_reachability_b, load_schema_from_payload, make_cli_solver_config,
@@ -32,7 +33,7 @@ use crate::meta_common::{
     has_allow_redundant_all, has_allow_redundant_decl, has_allow_stronger,
     identify_violated_properties, make_worker_solver_cfg, printable, split_top_level_and,
     split_top_level_imp, strengthen_int_comparisons, summarize_property_non_triviality,
-    PropertyCheckOutcome, PropertyEntry,
+    Mutant, Mutants, PropertyCheckOutcome, PropertyEntry,
 };
 use crate::solver::{verify_kernel_protocol, SolveError, SolverConfig};
 use crate::tv::validate_translation;
@@ -2642,7 +2643,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         };
         if let (Some(options @ Json::Object(_)), Json::Object(fields)) = (payload.get("observation"), &mut json_report) {
             let cases = weakening_rows.iter().zip(&mutants).map(|(r, m)| (r.status, m.mutated_text.as_str()));
-            let observations = crate::cli::meta_obs::classify(options, snapshot_text, Some(&schema.path), cases);
+            let observations = crate::cli::meta_obs::classify(options, &snapshot_text, Some(&schema), cases);
             fields.push(("survivor_observations".into(), observations));
         }
 
@@ -2925,144 +2926,39 @@ pub fn run_decl_meta_cli(args: &[String]) -> ExitCode {
     ExitCode::from(code)
 }
 
-fn decl_mutant_location_json(resolved_lines: &[SourceLine], line_idx: usize) -> Json {
-    if let Some(sl) = resolved_lines.get(line_idx) {
-        Json::Object(vec![
-            (
-                "file".to_string(),
-                sl.file.clone().map(Json::Str).unwrap_or(Json::Null),
-            ),
-            ("line".to_string(), Json::Int(sl.line_no as i64)),
-            ("original_line".to_string(), Json::Str(sl.text.clone())),
-        ])
-    } else {
-        Json::Object(vec![
-            ("file".to_string(), Json::Null),
-            ("line".to_string(), Json::Int(0)),
-            ("original_line".to_string(), Json::Str(String::new())),
-        ])
+/// The `meta` mutations of a declarative spec, neither solved nor run.
+pub fn mutants(schema: &DeclarativeSchema, text: &str, base_dir: Option<&Path>, source_name: Option<&str>) -> Result<Mutants, CliErr> {
+    let spec_err = |e: xiryu_decl_ir::DeclError| CliErr::spec(e.message);
+    let source_name = Some(source_name.unwrap_or("<spec>"));
+    let lines = resolve_includes(text, &schema.keywords["include"], schema.features.includes, base_dir, source_name).map_err(spec_err)?;
+    let original = format!("{}\n", lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n"));
+    let opts = ParseOptions { base_dir: None, source_name, ..Default::default() };
+    let spec = parse_declarative_spec(schema, &original, &opts).map_err(spec_err)?;
+    let weakening = generate_decl_mutants(schema, &spec, &lines, source_name);
+    let liveness = generate_decl_liveness_support_mutants(schema, &lines);
+    let sources = extract_declarative_properties(schema, &spec, &lines);
+    let strengthening = generate_decl_prop_strengthening_mutants(schema, &spec, &lines, &sources);
+
+    let row = |id: String, category, kind: String, property: Option<String>, m: MutantCase| Mutant {
+        id,
+        category,
+        kind,
+        allow_redundant: m.allow_redundant,
+        property,
+        file: lines[m.line_idx].file.clone(),
+        line: lines[m.line_idx].line_no,
+        original_line: lines[m.line_idx].text.clone(),
+        label: m.label,
+        text: m.mutated_text,
+    };
+    let mut each = vec![];
+    for (letter, category, group) in [("M", "weakening", weakening), ("L", "liveness_support", liveness)] {
+        each.extend(group.into_iter().enumerate().map(|(i, m)| row(format!("{letter}{}", i + 1), category, m.kind.clone(), None, m)));
     }
-}
-
-fn decl_mutant_scope(category: &str, kind: &str) -> (&'static str, bool) {
-    if category == "property_strengthening" {
-        ("property_only", true)
-    } else if matches!(kind, "remove_fair" | "remove_weak_fair" | "remove_strong_fair") {
-        ("fairness_only", true)
-    } else {
-        ("transitions", false)
-    }
-}
-
-/// Generate existing `#4` declarative `meta` mutations as structured records (original spec,
-/// mutation location, kind, category, `leaves_transitions_unchanged`, and mutated spec body)
-/// without solving or parsing display labels (Issue #163).
-pub fn handle_decl_meta_generate(payload: &Json) -> (bool, Json) {
-    let res: Result<Json, DeclRunErr> = (|| {
-        let schema = load_schema_from_payload(payload)?;
-        let spec_text = payload
-            .get("spec_text")
-            .and_then(Json::as_str)
-            .ok_or_else(|| DeclRunErr::Tool("missing 'spec_text'".to_string()))?;
-        let base_dir = payload.get("base_dir").and_then(Json::as_str).map(PathBuf::from);
-        let source_name = payload
-            .get("source_name")
-            .and_then(Json::as_str)
-            .unwrap_or("<spec>");
-
-        let resolved_lines = resolve_includes(
-            spec_text,
-            &schema.keywords["include"],
-            schema.features.includes,
-            base_dir.as_deref(),
-            Some(source_name),
-        )
-        .map_err(DeclRunErr::from_decl)?;
-        let snapshot_text = if resolved_lines.is_empty() {
-            "\n".to_string()
-        } else {
-            format!(
-                "{}\n",
-                resolved_lines
-                    .iter()
-                    .map(|sl| sl.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )
-        };
-        let parse_opts = ParseOptions {
-            base_dir: None,
-            source_name: Some(source_name),
-            ..Default::default()
-        };
-        let decl_spec =
-            parse_declarative_spec(&schema, &snapshot_text, &parse_opts).map_err(DeclRunErr::from_decl)?;
-
-        let weakening = generate_decl_mutants(&schema, &decl_spec, &resolved_lines, Some(source_name));
-        let liveness = generate_decl_liveness_support_mutants(&schema, &resolved_lines);
-        let prop_sources = extract_declarative_properties(&schema, &decl_spec, &resolved_lines);
-        let strengthening =
-            generate_decl_prop_strengthening_mutants(&schema, &decl_spec, &resolved_lines, &prop_sources);
-
-        let mut rows: Vec<Json> = Vec::with_capacity(weakening.len() + liveness.len() + strengthening.len());
-
-        for (i, mc) in weakening.into_iter().enumerate() {
-            let (scope, unchanged) = decl_mutant_scope("weakening", &mc.kind);
-            rows.push(Json::Object(vec![
-                ("id".to_string(), Json::Str(format!("M{}", i + 1))),
-                ("category".to_string(), Json::Str("weakening".to_string())),
-                ("kind".to_string(), Json::Str(mc.kind)),
-                ("mutation_scope".to_string(), Json::Str(scope.to_string())),
-                ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
-                ("allow_redundant".to_string(), Json::Bool(mc.allow_redundant)),
-                ("location".to_string(), decl_mutant_location_json(&resolved_lines, mc.line_idx)),
-                ("label".to_string(), Json::Str(mc.label)),
-                ("mutated_text".to_string(), Json::Str(mc.mutated_text)),
-            ]));
-        }
-        for (i, mc) in liveness.into_iter().enumerate() {
-            let (scope, unchanged) = decl_mutant_scope("liveness_support", &mc.kind);
-            rows.push(Json::Object(vec![
-                ("id".to_string(), Json::Str(format!("L{}", i + 1))),
-                ("category".to_string(), Json::Str("liveness_support".to_string())),
-                ("kind".to_string(), Json::Str(mc.kind)),
-                ("mutation_scope".to_string(), Json::Str(scope.to_string())),
-                ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
-                ("allow_redundant".to_string(), Json::Bool(mc.allow_redundant)),
-                ("location".to_string(), decl_mutant_location_json(&resolved_lines, mc.line_idx)),
-                ("label".to_string(), Json::Str(mc.label)),
-                ("mutated_text".to_string(), Json::Str(mc.mutated_text)),
-            ]));
-        }
-        for (i, (ps, kind, _lbl, mc)) in strengthening.into_iter().enumerate() {
-            let (scope, unchanged) = decl_mutant_scope("property_strengthening", kind);
-            rows.push(Json::Object(vec![
-                ("id".to_string(), Json::Str(format!("P{}", i + 1))),
-                ("category".to_string(), Json::Str("property_strengthening".to_string())),
-                ("kind".to_string(), Json::Str(kind.to_string())),
-                ("mutation_scope".to_string(), Json::Str(scope.to_string())),
-                ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
-                ("allow_redundant".to_string(), Json::Bool(mc.allow_redundant)),
-                ("property_id".to_string(), Json::Str(ps.entry.id)),
-                ("location".to_string(), decl_mutant_location_json(&resolved_lines, mc.line_idx)),
-                ("label".to_string(), Json::Str(mc.label)),
-                ("mutated_text".to_string(), Json::Str(mc.mutated_text)),
-            ]));
-        }
-
-        Ok(Json::Object(vec![
-            ("ok".to_string(), Json::Bool(true)),
-            ("format".to_string(), Json::Str("declarative".to_string())),
-            ("domain".to_string(), Json::Str(schema.name.clone())),
-            ("original_text".to_string(), Json::Str(snapshot_text)),
-            ("mutants".to_string(), Json::Array(rows)),
-        ]))
-    })();
-
-    match res {
-        Ok(obj) => (true, obj),
-        Err(e) => e.to_json_pair(),
-    }
+    each.extend(strengthening.into_iter().enumerate().map(|(i, (source, kind, _, m))| {
+        row(format!("P{}", i + 1), "property_strengthening", kind.to_string(), Some(source.entry.id), m)
+    }));
+    Ok(Mutants { format: "declarative", original, each })
 }
 
 #[cfg(test)]

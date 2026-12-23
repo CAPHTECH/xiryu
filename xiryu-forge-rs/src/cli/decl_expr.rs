@@ -4,7 +4,7 @@ use xiryu_decl_ir::expr::{parse_expr, parse_state_integer, ParseExprEnv};
 use xiryu_decl_ir::{BoolExpr, DeclarativeSchema, DeclarativeSpec, VarDecl};
 use xiryu_decl_xry::{expr_to_xry, int_to_xry};
 
-pub(super) fn display_name(v: &VarDecl) -> String {
+pub(crate) fn display_name(v: &VarDecl) -> String {
     if let Some(ref dn) = v.display_name {
         return dn.clone();
     }

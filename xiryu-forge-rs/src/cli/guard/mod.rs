@@ -365,6 +365,14 @@ pub(super) fn run(raw: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let given = |p: &'_ str| (!p.is_empty()).then(|| p.to_owned());
+    let (out, sarif, audit) = (given(&a.out), given(&a.sarif), given(&a.audit));
+    let outputs = [("--json-out", out.as_deref()), ("--sarif", sarif.as_deref()), ("--audit-log", audit.as_deref())];
+    let inputs: Vec<&str> = a.targets.iter().chain([&a.pack, &a.waivers, &a.changed]).map(String::as_str).collect();
+    // An error report would overwrite it too.
+    if let Err(m) = super::options::keep_inputs(&outputs, &inputs) {
+        return tools::CliErr::msg(m).print_and_exit();
+    }
     // Publish a no-verdict document before loading any input. Only print
     // a human verdict once all requested report files have been written.
     if let Err(e) = write_report(

@@ -6,14 +6,14 @@ import re
 import sys
 import tomllib
 
-import dsfl_plan as plans
+import native
 
 LANGUAGES = {".py": "python", ".ts": "typescript", ".tsx": "tsx", ".rs": "rust",
              ".go": "go", ".kt": "kotlin", ".swift": "swift"}
 
 
 def parse(path, language):
-    text = plans.runner._read_input(path)
+    text = native.read(path)
     if language == "python":
         from source_review.python import parse as parse_python
         return parse_python(text)
@@ -28,16 +28,9 @@ def inspect(args):
         raise ValueError("unknown source extension, specify --language")
     source = parse(args.source, language)
     driver = parse(args.driver, LANGUAGES.get(args.driver.suffix.lower(), language)) if args.driver else source
-    base, source_name = plans.runner.include_base(args.spec)
-    spec_text = plans.runner._read_input(args.spec)
-    spec, decl, naming, roles, _ = plans.cf.load_declarative_conformance_spec(
-        spec_text, args.domain, base_dir=base, source_name=source_name)
-    obs_text = plans.runner._read_input(args.obs)
-    obs = plans.cf.tr.load_obs(obs_text, spec, str(args.obs), naming=naming)
+    spec_text, obs_text = native.read(args.spec), native.read(args.obs)
+    model = native.Model(args)
     mapping = tomllib.loads(obs_text.lstrip("\ufeff")).get("map", {})
-    model = plans.cf._Model(spec, obs, roles, naming)
-    hidden = {model.pub(k) for k in obs.hidden}
-    variables = {model.pub(k) for k in model.names}
     available = source.operations
     def include(symbol):
         method = symbol.split(".")[-1]
@@ -60,12 +53,11 @@ def inspect(args):
             raise ValueError(f"unknown {language.title()} operation {symbol}")
         fn = available[symbol]
         action = alias if sep else fn.name
-        if sep and action not in model.to_internal:
+        if sep and action not in model.roles:
             raise ValueError(f"unknown DSFL action {action}")
-        internal = model.to_internal.get(action)
-        writes = {model.pub(k) for k in model.writes[internal]} if internal else set()
+        writes = model.writes.get(action, set())
         item = dict(symbol=symbol, line=fn.line, action=action, signals=[])
-        if internal is None:
+        if action not in model.roles:
             item["missing_action"] = dict(name=action, review=["driver dispatch", "guard", "effect"])
             if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", action):
                 item["missing_action"]["capability_example"] = f"capability review_{action}: {action}"
@@ -85,18 +77,18 @@ def inspect(args):
                 candidate = dict(field=field, snapshot_key=key)
                 if not key:
                     candidate["review"] = "instrument_driver"
-                elif field not in variables:
+                elif field not in model.variables:
                     candidate["review"] = "declare_state"
-                elif field in hidden:
+                elif field in model.hidden:
                     candidate["review"] = "observe_hidden"
                 elif field not in writes:
                     candidate["review"] = "check_effect"
                 else:
                     candidate["review"] = "check_semantics"
                 if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", field):
-                    if field not in variables:
+                    if field not in model.variables:
                         candidate["boolean_example"] = "flags " + field
-                    if field not in variables or field in hidden:
+                    if field not in model.variables or field in model.hidden:
                         candidate["mapping_example"] = {field: "$." + field}
                 signal["candidates"].append(candidate)
             item["signals"].append(signal)
@@ -112,8 +104,7 @@ def inspect(args):
         if args.probe_python:
             if language != "python" or not args.driver or args.driver.suffix != ".py":
                 raise ValueError("--probe-python requires Python source and --driver FILE.py")
-            inputs = plans.tp.inputs(args.domain, spec_text, obs_text, decl)
-            report["probe"] = structure.run(args, model, report["structure"], symbols, results, inputs)
+            report["probe"] = structure.run(args, model, report["structure"], symbols, results)
             report["scope"] = "Sampled Python calls and state differences only. Review intent and replay the plan."
             if args.propose:
                 from source_review.feedback import review
@@ -187,7 +178,7 @@ def main():
             p.error("invalid previous review")
     try:
         report = inspect(args)
-    except (OSError, ValueError, SyntaxError, plans.runner.XiryuError) as exc:
+    except (OSError, ValueError, SyntaxError) as exc:
         print(f"dsfl_source: {exc}", file=sys.stderr)
         return 2
     if args.propose:

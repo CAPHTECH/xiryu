@@ -12,7 +12,7 @@ D0 is SelfConformance.test_payment. D1 keeps D0 and adds a declarative check
 for per-case attribution in a mixed plan. Compare U, D0, D1 and both unions.
 Do not count newly added direct regression tests in U.
 
-Development edits in xiryu-forge/conformance.py:
+Development edits, made in xiryu-forge/conformance.py at the time:
 - D1a omit recording enabled probes
 - D1b stop on incomplete
 - D1c revert attribution to passing cases only
@@ -29,11 +29,15 @@ timeouts, skips and unstable results, retain unresolved survivors. Report by ID.
 These are prospectively separated hand-selected edits, known to the author.
 No blind estimate of future defects. Record the pre-existing defect separately.
 
+The driver has since moved to Rust, so compare.py makes the counterparts of these edits in
+`xiryu-forge-rs/src/conformance/` and rebuilds the CLI for each. The results below are those of the
+Python driver. The Rust counterparts gave the same table when they replaced them.
+
 ## Observed results
 
 Protocol bed551a, implementation and tests df7b2a9, Linux x86_64, Python 3.13.5.
 From a built checkout run `python3 -B selftest/conformance/compare.py > /tmp/serial.jsonl`.
-The script copies the Python source and release binaries, uses fresh processes,
+The script copies the sources and release binaries, uses fresh processes,
 and writes the case outcomes and failure text. Exit 0 checks controls and repeat
 statuses. Inspect the actual assertions before scoring. H3 includes an SDK
 ValueError on both runs. Exclude that edit from the common primary denominator

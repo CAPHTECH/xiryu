@@ -1,2 +1,6 @@
 /LICENSE text eol=lf
 /packaging/THIRD_PARTY_LICENSES text eol=lf
+# Test plans hash these inputs and the binaries embed the templates, so every checkout needs the same bytes.
+/xiryu-forge/declarative_templates/** text=auto eol=lf
+/examples/** text=auto eol=lf
+/research/observation/outbox/** text=auto eol=lf

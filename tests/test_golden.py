@@ -53,6 +53,18 @@ class GoldenTest(unittest.TestCase):
     def test_trace(self) -> None:
         self.check("trace")
 
+    def test_distinguish(self) -> None:
+        self.check("distinguish")
+
+    def test_conformance(self) -> None:
+        self.check("conformance")
+
+    def test_test_plan(self) -> None:
+        self.check("test_plan")
+
+    def test_test_review(self) -> None:
+        self.check("test_review")
+
     def test_every_corpus_has_a_test(self) -> None:
         helpers = {"every_corpus_has_a_test", "normalization", "update_records_what_changed_and_why",
                    "a_solver_dependent_verdict_is_never_stored", "verdict_lines_by_command_family",
@@ -207,6 +219,13 @@ class GoldenTest(unittest.TestCase):
             # The relative path is one the case's argv names (`case_paths`).
             self.assertEqual(regen.normalize(got, tmp, nt=True, paths=["examples/declarative/order_starvation.dsl"]),
                              want)
+        report = '{"schema": "xiryu-conformance/v1", "pbt": {"directory": "tri\\\\seed-4"}, "text": "a\\\\b"}'
+        self.assertEqual(regen.normalize(report, None, nt=True), report.replace("tri\\\\", "tri/"))
+        self.assertEqual(regen.normalize(report, None, nt=False), report)
+        self.assertEqual(regen.normalize(report.replace("conformance", "other"), None, nt=True), report.replace("conformance", "other"))
+        # What the implementation answered is compared as it is.
+        state = '{"schema": "xiryu-conformance/v1", "state": {"version": "1.2.3", "elapsed_ms": 42}}'
+        self.assertEqual(regen.normalize(state, None), state)
         self.assertEqual(regen.case_paths({"args": ["check", "--json", "examples/declarative/order_starvation.dsl",
                                                     "{TMP}/a.xry", "-o", "out.json"]}),
                          ["examples/declarative/order_starvation.dsl"])

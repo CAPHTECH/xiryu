@@ -9,7 +9,7 @@ import sys
 
 from api_audit.evidence import decide, inventory, require, validate_calls
 
-from dsfl_plan import CLI, ROOT, cf, load_model, observed_outcomes, runner, tp
+from native import CLI, ROOT, Model, loads
 
 
 MODELS = ROOT / "scripts/api_audit"
@@ -23,7 +23,7 @@ def invoke(*args):
 
 def load(path):
     data = path.read_bytes()
-    return cf.tr._loads_raw(data.decode("utf8"), str(path)), sha256(data).hexdigest()
+    return loads(data.decode("utf8"), path), sha256(data).hexdigest()
 
 
 def sites(plan):
@@ -41,7 +41,9 @@ def attempts(report, plan):
     results = report["plan"]["results"]
     violation = report["violation"]
     if status == "CONFORMS":
-        observed_outcomes(report, plan, report["plan"]["sha256"])
+        checked = report["settings"]["check_properties"]
+        require(type(checked) is bool and (checked or not plan.get("check_properties")), "incompatible property settings")
+        require(all(r["status"] == "PASS" for r in results), "report does not match the plan")
     require(bool(violation) == (status in ("CONFORMANCE_VIOLATED", "INCOMPLETE")),
             "contradictory violation")
     episode = violation["episode"] if violation else None
@@ -78,6 +80,7 @@ def attempts(report, plan):
             require(row["op"] == "step" and row["action"] == steps[i-1]["action"]
                     and row["outcome"] in ("applied", "rejected", "error"), "invalid step")
             executed[case["id"], i, row["action"]] = row["outcome"]
+    require(status != "CONFORMS" or "error" not in executed.values(), "error in a passing run")
     require(episodes == report["stats"]["episodes"] and len(executed) == report["stats"]["steps"],
             "unaccounted steps")
     return executed
@@ -157,17 +160,16 @@ def audit(args):
     known = inventory(doc)
     for api, param in args.null_default:
         require(api in known and param.strip(), "unknown --null-default API or empty parameter")
-    model, inputs = load_model(args)
+    model = Model(args, args.plan)
     plan = planned = attempted = original = conflict = None
     calls = {}
     if args.plan:
-        plan, digest = tp.read(args.plan, args.domain, model.to_internal, inputs,
-                               (cf.MAX_EPISODES, cf.MAX_DEPTH))
+        plan, digest = model.plan["document"], model.plan["sha256"]
         planned = sites(plan)
     if args.run:
         require(plan is not None, "--run needs --plan")
         original, attempted, calls, conflict = join(args.run, plan, digest, doc["target"], inventory_hash)
-    rows = [decide(api, mode, model.to_internal.keys(), planned, attempted, calls, conflict)
+    rows = [decide(api, mode, model.roles.keys(), planned, attempted, calls, conflict)
             for api in doc["apis"] for mode in api["modes"] or [None]]
     paths = {}
     for row in rows:
@@ -198,7 +200,7 @@ def main():
     args = parser.parse_args()
     try:
         result = audit(args)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, runner.XiryuError,
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError,
             subprocess.TimeoutExpired) as exc:
         parser.error(str(exc))
     if args.json:

@@ -11,7 +11,7 @@ from native_cli import native_xiryu, REPO
 
 sys.path.insert(0, str(REPO/"scripts"))
 from paired_evidence import compare
-from plan_bindings import Bindings, analyze
+from plan_bindings import Bindings
 from source_review.probe import bucket
 from source_review.survivors import compare as explain
 from implementation_mutations import checked, ENTRY, sha
@@ -53,13 +53,13 @@ class Adequacy(unittest.TestCase):
         recorder.use(4, "A", "secret")
         recorder.reset("two")
         recorder.use(1, "A", "secret")
-        base = dict(cases=[dict(id="one", steps=[{}]*4), dict(id="two", steps=[{}])])
-        result = analyze(recorder.document, base, "hash")
-        self.assertNotIn("secret", json.dumps(recorder.document))
-        self.assertEqual(result["matched"], 1)
-        self.assertEqual([i["reason"] for i in result["issues"]], ["wrong_binding", "unbound"])
+        # conformance/bindings.rs checks this document.
+        self.assertEqual(recorder.document, dict(schema="xiryu-bindings/v1", plan_sha256="hash", cases=[
+            dict(id="one", events=[dict(step=1, create="A"), dict(step=2, create="B"),
+                                   dict(step=3, use="A", actual="B"), dict(step=4, use="A", actual="A")]),
+            dict(id="two", events=[dict(step=1, use="A", actual=None)])]))
         with self.assertRaises(ValueError):
-            analyze(recorder.document, base, "other")
+            recorder.create(1, "A", 1.5)
         site = dict(measure="integer", threshold=2)
         self.assertEqual([bucket(v, site) for v in [1, 2, 3, True, [1, 2]]],
                          ["below", "equal", "above", "unknown", "unknown"])

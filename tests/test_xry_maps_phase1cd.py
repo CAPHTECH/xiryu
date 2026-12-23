@@ -22,7 +22,6 @@ for p in (str(TESTS_DIR), str(REPO / "xiryu-forge"), str(TESTS_DIR / "differenti
 
 import annotation_reader as ar  # noqa: E402
 import bmc_compiler as bc  # noqa: E402
-import conformance  # noqa: E402
 import product_enum  # noqa: E402
 import reference as ref  # noqa: E402
 from helpers import requires_cadical, requires_kernel, result_line, run_cli, run_xiryu  # noqa: E402
@@ -397,7 +396,10 @@ class CliIntegrationPhase1cdTest(unittest.TestCase):
             self.assertEqual(ann.by_action[inst].doc_label, "Grant access")
             self.assertEqual(ann.by_action[inst].ext.get("x.conformance.role"), "env")
 
-        contracts = conformance.export_contracts(spec_txt)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "s.xry"
+            path.write_text(spec_txt, encoding="utf-8")
+            contracts = json.loads(run_xiryu("conformance", str(path), "--export-contracts", "-").stdout)
         by_name = {a["name"]: a for a in contracts["actions"]}
         self.assertEqual(set(by_name), {"grant(alice,d1)", "grant(alice,d2)", "grant(bob,d1)", "grant(bob,d2)"})
         self.assertEqual(by_name["grant(alice,d2)"]["role"], "env")

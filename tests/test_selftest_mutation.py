@@ -5,9 +5,11 @@ import shlex
 from pathlib import Path
 import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from helpers import REPO
 from native_cli import run_native
@@ -46,6 +48,17 @@ class Mutation(unittest.TestCase):
         self.assertEqual(doc, json.loads((out/"report.json").read_bytes()))
         self.assertEqual((doc["schema"], doc["exit_code"]), ("xiryu-mutation/v1", code))
         return doc
+
+    def test_a_review_without_variants_is_an_error(self):
+        args = argparse.Namespace(boundaries=None, domain="workflow", req="r", cmd="c", timeout=1, spec="s", obs="o")
+        for report, error in ((b'{"variants": []}', True), (b'{"variants": [{"name": "m1"}]}', False)):
+            done = subprocess.CompletedProcess([], 3, report, b"")
+            with mock.patch.object(loop.subprocess, "run", return_value=done):
+                if error:
+                    with self.assertRaisesRegex(ValueError, "original failed diagnostic probes"):
+                        loop.diagnose(args, "out", [("m1", "c")], "probes", False)
+                else:
+                    self.assertEqual(loop.diagnose(args, "out", [("m1", "c")], "probes", False), json.loads(report))
 
     def test_payment(self):
         doc = self.run_loop(extra=["--unit", "unit.py"])
@@ -224,8 +237,17 @@ if decision.exists() != (Path.cwd().name in ("m1", "m4", "m5", "m6")):
         results = iter([dict(outcome="killed", test="a"), dict(outcome="killed", test="b")])
         self.assertEqual(loop.measure(lambda: next(results))["outcome"], "unconfirmed")
 
-    def test_xiryu_reducer_budget(self):
-        path = REPO/"xiryu-forge/test_plan.py"
+    def test_reducer_budget(self):
+        path = self.root/"reducer.py"
+        path.write_text("""def reduce_steps(steps, budget, reproduces):
+    calls = 0
+    if budget < 2:
+        return steps, calls
+    for _ in range(2):
+        calls += 1
+        reproduces(steps)
+    return steps, calls
+""")
         original = path.read_bytes()
         edits, _ = mutations.manifest(path, "reduce_steps", 100)
         edit, = [row for row in edits if row["before"] == "<" and row["after"] == "<="

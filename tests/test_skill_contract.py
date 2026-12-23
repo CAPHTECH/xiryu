@@ -187,7 +187,7 @@ NATIVE_ONLY_OPTION_GROUPS = {
 # Commands section 1 must spell with the native binary: the native-only ones above, `structure` (left xiryu.py in
 # P2c) and `trace check` (native in P4b); the native binary prints their full argparse-style `--help`, so their
 # flags are read from that.
-NATIVE_ROWS = (*NATIVE_ONLY_OPTION_GROUPS, "compose", "diff", "capability", "ambiguity", "judgment", "structure", "trace check")
+NATIVE_ROWS = (*NATIVE_ONLY_OPTION_GROUPS, "compose", "diff", "capability", "ambiguity", "judgment", "distinguish", "structure", "trace check")
 _FLAG = re.compile(r"(?<![\w-])(--?[A-Za-z][\w-]*)")
 
 

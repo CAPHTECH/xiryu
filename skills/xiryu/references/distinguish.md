@@ -81,8 +81,7 @@ What each step reports separately:
 ## Reuse of `#4` `meta` mutations
 
 `xiryu distinguish` never parses `meta` display labels and does not implement a second mutation
-generator. It calls `xiryu-forge meta-generate`, which runs the same Rust generators as
-`xiryu meta` (`decl_meta.rs` / `xry_meta.rs`) and returns structured records containing:
+generator. It uses the generators of `xiryu meta` (`decl_meta.rs` / `xry_meta.rs`), which give:
 - the resolved original spec text,
 - exact mutation IDs (`M*` weakening, `L*` liveness-support, `P*` property-strengthening),
 - mutation category, kind, source location (`file`, `line`, `original_line`), and
@@ -99,7 +98,7 @@ unchanged. Selecting one reports `NO_DIFFERENCE` (`PROPERTY_ONLY_MUTATION` or
   the abstract variables listed in `[map]` (`V_obs`). Variables in `hidden` (`V_hid`) are not
   observed. `distinguish` never invents raw JSON from abstract states: on the model side it
   restricts each abstract state `s` to `V_obs`, and on the implementation side it projects raw
-  JSON through `trace_refine._project` into the same `V_obs` domain.
+  JSON into the same `V_obs` domain, as `trace refine` does.
 - **Search order and limits** — Both `distinguish` and `meta --obs` finish checking
   driven actions at the current BFS depth before returning a witness. Encountered
   nondeterminism at that depth invalidates the result, even if an earlier action
@@ -140,8 +139,7 @@ Both `xiryu conformance --domain NAME_OR_TOML` and `xiryu distinguish --domain N
 compile declarative `.dsl` specs through Path A (`.xry`) and Path B (`BSemantics`), run
 **1-step DRAT translation validation covering all transitions unconditionally** (including
 `mode bmc` with `steps 0`, failing closed with exit `2` on `DOMAIN MISMATCH` or incomplete TV),
-read `#: x.conformance.role:` annotations from the `.dsl`, and map names unambiguously via
-`trace_refine._Naming`:
+read `#: x.conformance.role:` annotations from the `.dsl`, and map names unambiguously:
 - Over `xiryu-stdio/v1` (`handshake`, `step`, `parallel`) and in reports, actions use domain
   action labels (e.g. `retry_gateway_timeout`), mapped to emitted `.xry` actions
   (`act_retry_gateway_timeout`) in `action_name_mapping`.
@@ -188,11 +186,13 @@ This checks sampled serial steps only. Run `check` separately for model properti
   implementation equivalence.
 - Replay is dynamic testing of a single generated input sequence through `obs.toml` — not a
   proof about other runs, unobserved state, or unmodeled properties.
+- `--trace-out` writes numbers as the implementation sent them, so `trace refine --jsonl` reads
+  the same values.
 
 ## Classify meta survivors
 
-Use this when a property still passes after weakening a spec. From a checkout with
-Python 3.11+, the built forge and kernel, and CaDiCaL, run the following from the repo root.
+Use this when a property still passes after weakening a spec. From a checkout with the
+built `xiryu` and kernel, and CaDiCaL, run the following from the repo root.
 
 ```sh
 d=examples/meta_obs
@@ -207,9 +207,6 @@ Each audit exits 1 with one SURVIVED weakening. M1 drops the effect that sets
 `input_sequence: ["finish"]`, OBSERVATIONALLY_EQUIVALENT with `reached_closure: true`,
 then INCOMPLETE with `stopped_by: "depth_limit"`. Use the same options without
 `--domain` for a core .xry spec. The IDs match `distinguish --list-mutants`.
-For a custom schema, `meta --obs` uses the file selected by the native audit.
-Use a lowercase `.toml` suffix to run the same schema through standalone
-`distinguish`, whose Python domain lookup requires that suffix for file paths.
 
 Give `--obs` a file path. As with `distinguish`, `-` denotes stdin and cannot
 supply the contract. Use `./-` for a file literally named `-`. An unreadable
@@ -240,11 +237,8 @@ This gives INCOMPLETE (`hidden_assignment_limit`) for every survivor in `meta`.
 Standalone `distinguish` still rejects that contract with exit 2.
 
 Inspect `detail` for UNSUPPORTED (such as nondeterminism or incompatible action
-sets) and ERROR (such as an unreadable contract or a helper failure).
-The native audit checks that an equivalence result reports closure and that a
-distinguishing result includes an input sequence within the depth limit.
-An empty sequence denotes a difference at reset. Inconsistent rows get ERROR.
-These checks do not independently replay the sequence or certify the search.
+sets) and ERROR (such as an unreadable contract). An empty input sequence denotes a
+difference at reset. Nothing independently replays the sequence or certifies the search.
 
 Classification never changes the score or audit exit. Without `--obs` the field
 is absent. An audit that stops before generating a report has no classification.

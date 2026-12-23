@@ -8,7 +8,7 @@ import sys
 
 from api_audit.evidence import fields, inventory, require, validate_calls
 from dsfl_audit import attempts, load
-from dsfl_plan import CLI, cf, load_model, runner, tp
+from native import CLI, Model, loads
 
 
 def bind(events, run_id, report, plan):
@@ -40,9 +40,8 @@ def bind(events, run_id, report, plan):
 def record(args):
     doc, digest = load(args.inventory)
     inventory(doc)
-    model, inputs = load_model(args)
-    plan, plan_hash = tp.read(args.plan, args.domain, model.to_internal, inputs,
-                              (cf.MAX_EPISODES, cf.MAX_DEPTH))
+    checked = Model(args, args.plan).plan
+    plan, plan_hash = checked["document"], checked["sha256"]
     folder = args.run.resolve()
     folder.mkdir()
     events = folder / "events.jsonl"
@@ -63,7 +62,7 @@ def record(args):
         print("INVALID_TRACE, no call attribution", file=sys.stderr)
         return 5
     with events.open(encoding="utf8") as stream:
-        rows = (cf.tr._loads_raw(line, str(events)) for line in stream)
+        rows = (loads(line, events) for line in stream)
         calls = bind(rows, folder.name, report, plan)
     result = dict(schema="xiryu-api-calls/draft-2", target=doc["target"], run_id=folder.name,
                   plan_sha256=plan_hash, inventory_sha256=digest, report_sha256=report_hash, calls=calls)
@@ -88,7 +87,7 @@ def main():
     try:
         return record(args)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError,
-            runner.XiryuError, subprocess.TimeoutExpired) as exc:
+            subprocess.TimeoutExpired) as exc:
         parser.error(str(exc))
 
 

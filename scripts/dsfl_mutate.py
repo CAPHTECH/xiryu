@@ -9,14 +9,43 @@ import tempfile
 import time
 import tomllib
 
-import dsfl_diagnose as diagnosis
-import dsfl_plan as plans
 import implementation_mutations as mutations
-from observation_priority import history
+import native
 
 
 def options(args, **changes):
     return argparse.Namespace(**{**vars(args), **changes})
+
+
+def history(doc):
+    """What a failing case showed: requests, answers, observed values and the reason. Hidden values come from the model."""
+    violation = doc["violation"]
+    hidden = set(doc["plan"]["hidden"])
+    rows = doc["plan"]["results"][violation["episode"]]["observations"]
+    # A refused transition can stop before its observation is added to the rows.
+    events = []
+    for i, request in enumerate(violation["log"]):
+        state = rows[i]["state"] if i < len(rows) else violation["observed"]
+        visible = {k: v for k, v in state.items() if k not in hidden} if state is not None else None
+        events.append((request["op"], request.get("action"), request.get("outcome"), visible))
+    return native.digest(json.dumps([events, violation["reason_code"]], sort_keys=True, separators=(",", ":")))
+
+
+def diagnose(args, out, variants, probes, suggest):
+    """The report of `test diagnose` on the surviving edits."""
+    more = ["--boundaries", args.boundaries] if args.boundaries else []
+    for name, cmd in variants:
+        more.extend(["--variant", name, cmd])
+    proc = subprocess.run([native.CLI, "test", "diagnose", "--domain", args.domain, "--req", args.req, "--cmd", args.cmd,
+                           "--pbt-plan", probes, "--timeout", str(args.timeout), "--out", out, *more,
+                           *(["--suggest-obs"] if suggest else []), args.spec, args.obs], capture_output=True)
+    if proc.returncode not in (0, 3):
+        raise ValueError(proc.stderr.decode(errors="replace").strip() or "original failed diagnostic probes")
+    report = json.loads(proc.stdout)
+    if not report["variants"]:
+        # The original did not finish the probes, so no edit was compared with it.
+        raise ValueError("original failed diagnostic probes")
+    return report
 
 
 def elapsed(start):
@@ -57,16 +86,16 @@ def probe(args, cmd, path):
 
 
 def probe_result(args, cmd, path):
-    doc = diagnosis.drive(args, cmd, path, args.obs)
+    doc = native.drive(args, cmd, path, args.obs)
     if doc["status"] == "CONFORMS":
         return dict(outcome="survived")
     violation = doc.get("violation") or {}
     if (doc["status"] != "CONFORMANCE_VIOLATED" or violation.get("episode") is None
             or violation["reason_code"] == "IMPLEMENTATION_ERROR"):
-        return dict(outcome="unresolved", **diagnosis.evidence(doc))
-    key = json.dumps(plans.failure(doc), sort_keys=True).encode()
+        return dict(outcome="unresolved", **native.evidence(doc))
+    key = json.dumps(native.failure(doc), sort_keys=True).encode()
     return dict(outcome="killed", history=history(doc), failure=mutations.sha(key),
-                **diagnosis.evidence(doc))
+                **native.evidence(doc))
 
 
 def measure(call):
@@ -78,7 +107,7 @@ def measure(call):
             row = dict(outcome="unconfirmed")
     except subprocess.TimeoutExpired:
         row = dict(outcome="timeout")
-    except (ValueError, OSError, plans.runner.XiryuError) as exc:
+    except (ValueError, OSError) as exc:
         row = dict(outcome="error", detail=str(exc))
     return dict(row, elapsed_ms=elapsed(start))
 
@@ -105,7 +134,7 @@ def score(rows, methods):
 
 def generate_sample(args):
     dest = args.out/"sample"
-    proc = subprocess.run([plans.CLI, "conformance", "--domain", args.domain, args.spec, args.obs,
+    proc = subprocess.run([native.CLI, "conformance", "--domain", args.domain, args.spec, args.obs,
                            "--cmd", args.cmd, "--pbt", dest, "--pbt-strategy", "coverage",
                            "--episodes", str(args.episodes), "--depth", str(args.depth),
                            "--seed", str(args.seed), "--timeout", str(args.timeout), "--json"],
@@ -116,22 +145,22 @@ def generate_sample(args):
 
 
 def checked_plan(args):
-    plan = plans.generate(args)
+    plan = native.generate(args)
     plan["check_properties"] = True
-    path = diagnosis.write(args.out/"plan.json", plan)
-    if diagnosis.drive(args, args.cmd, path, args.obs)["status"] != "CONFORMS":
+    path = native.write(args.out/"plan.json", plan)
+    if native.drive(args, args.cmd, path, args.obs)["status"] != "CONFORMS":
         raise ValueError("original failed fixed plan")
     return path
 
 
-def proposals(args, report):
+def proposals(folder, report):
     for variant in report["variants"]:
         attempt = variant["attempts"][-1]
         proposal = attempt.get("proposal", {})
         if "requirements" in proposal:
-            yield variant["name"], dict(req=args.out/proposal["requirements"])
+            yield variant["name"], dict(req=folder/proposal["requirements"])
         elif "observation" in proposal:
-            yield variant["name"], dict(obs=args.out/proposal["observation"])
+            yield variant["name"], dict(obs=folder/proposal["observation"])
         elif variant["finding"] == "MISSING_PATH" and attempt.get("reason") == "GUARD_FALSE":
             yield variant["name"], dict(boundaries=attempt["actions"][-1])
 
@@ -158,24 +187,20 @@ def reevaluate(args, commands, sample, scores):
         start = time.monotonic()
         folder = args.out/f"round-{i}"
         folder.mkdir()
-        context = options(current, variant=survivors, out=folder/"diagnosis", extend=[], audit_obs=None)
-        plan = plans.generate(context)
         # Replay identical actions with the current trial projection.
-        rebound = dict(sample, inputs=dict(sample["inputs"], obs=plan["inputs"]["obs"]))
-        context.pbt_plan = diagnosis.write(folder/"probes.json", rebound)
-        if context.suggest_obs:
-            obs = tomllib.loads(context.obs.read_text(encoding="utf-8-sig"))
-            context.suggest_obs = any("$."+k in obs.get("ignore", []) for k in obs.get("hidden", []))
+        rebound = dict(sample, inputs=dict(sample["inputs"], obs=native.digest(native.read(current.obs))))
+        probes = native.write(folder/"probes.json", rebound)
+        suggest = args.suggest_obs
+        if suggest:
+            obs = tomllib.loads(current.obs.read_text(encoding="utf-8-sig"))
+            suggest = any("$."+k in obs.get("ignore", []) for k in obs.get("hidden", []))
         row = dict(directory=folder.name, candidates=[], before=sorted(known))
         rounds.append(row)
         try:
-            diagnosis_report, code = diagnosis.diagnose(context, plan)
-            diagnosis.write(context.out/"report.json", dict(diagnosis_report, exit_code=code))
-            if code not in (0, 3) or not diagnosis_report["variants"]:
-                raise ValueError("original failed diagnostic probes")
-            row["findings"] = {v["name"]: v["finding"] for v in diagnosis_report["variants"]}
+            report = diagnose(current, folder/"diagnosis", survivors, probes, suggest)
+            row["findings"] = {v["name"]: v["finding"] for v in report["variants"]}
             seen = set()
-            for name, change in proposals(context, diagnosis_report):
+            for name, change in proposals(folder/"diagnosis", report):
                 key, value = next(iter(change.items()))
                 identity = key, value.read_bytes() if isinstance(value, Path) else value
                 if identity in seen:
@@ -189,7 +214,7 @@ def reevaluate(args, commands, sample, scores):
                 row["candidates"].append(entry)
                 try:
                     path = checked_plan(candidate)
-                except (SystemExit, ValueError, plans.runner.XiryuError):
+                except (SystemExit, ValueError):
                     entry["status"] = "invalid"
                     continue
                 results = {n: measure(lambda: probe(candidate, commands[n], path)) for n in valid}
@@ -198,7 +223,7 @@ def reevaluate(args, commands, sample, scores):
                     after = known.union(entry["added"])
                     known, current = after, candidate
                     break
-        except (ValueError, plans.runner.XiryuError) as exc:
+        except ValueError as exc:
             row["error"] = str(exc)
         row.update(after=sorted(known), elapsed_ms=elapsed(start))
         if row["after"] == row["before"]:
@@ -271,7 +296,7 @@ def evaluate_holdout(args, tmp, held, checks, selection):
     plan = args.out/selection["plan"]
     obs = args.out/selection["observation"] if selection["observation"] else args.obs
     context = options(args, obs=obs)
-    if diagnosis.drive(context, args.cmd, plan, obs)["status"] != "CONFORMS":
+    if native.drive(context, args.cmd, plan, obs)["status"] != "CONFORMS":
         raise ValueError("original failed selected plan replay")
     # Persist the decision before preparing any held-out copy. No feedback to reevaluate.
     files = dict(original_plan=checks["fixed"][1], pbt=checks["pbt"][1], selected_plan=plan,
@@ -280,7 +305,7 @@ def evaluate_holdout(args, tmp, held, checks, selection):
     frozen = {key: mutations.sha(path.read_bytes()) for key, path in files.items()}
     decision = dict(selection=selection, sha256=frozen, lines=sorted(set(args.holdout_lines)),
                     edits={r["id"]: r["sha256"] for r in held})
-    diagnosis.write(args.out/"selection.json", decision)
+    native.write(args.out/"selection.json", decision)
     execute(args, tmp, held, dict(checks, selected=(context, plan)))
     if any(mutations.sha(path.read_bytes()) != frozen[key] for key, path in files.items()):
         raise ValueError("evaluation inputs changed during holdout")
@@ -306,8 +331,8 @@ def run(args, tmp):
     except SystemExit as exc:
         raise ValueError("cannot generate the initial requirement plan") from exc
     pbt = generate_sample(args)
-    sample = diagnosis.load_pbt(pbt, json.loads(fixed.read_bytes()))
-    if diagnosis.drive(args, args.cmd, pbt, args.obs)["status"] != "CONFORMS":
+    sample = json.loads(pbt.read_bytes())
+    if native.drive(args, args.cmd, pbt, args.obs)["status"] != "CONFORMS":
         raise ValueError("original failed PBT replay")
     checks = {"fixed": (args, fixed), "pbt": (args, pbt)}
     def control(root, cmd):
@@ -375,8 +400,8 @@ def main():
         p.error("a separate unit adapter cannot establish the identity of a Cargo binary")
     if args.bin and (Path(args.bin).name != args.bin or args.bin in (".", "..")):
         p.error("--bin must be a Cargo binary name")
-    if not (1 <= args.limit <= 100 and 0 <= args.rounds <= 10 and 1 <= args.episodes <= plans.cf.MAX_EPISODES
-            and 1 <= args.depth <= plans.cf.MAX_DEPTH and 1 <= args.timeout <= 3600
+    if not (1 <= args.limit <= 100 and 0 <= args.rounds <= 10 and 1 <= args.episodes <= native.MAX_CASES
+            and 1 <= args.depth <= native.MAX_DEPTH and 1 <= args.timeout <= 3600
             and 1 <= args.build_timeout <= 3600):
         p.error("invalid mutation, round, generation or time budget")
     try:
@@ -384,10 +409,10 @@ def main():
             if Path(td).resolve().is_relative_to(args.project.resolve()):
                 raise ValueError("project must not contain the temporary directory")
             report = run(args, Path(td))
-        diagnosis.write(args.out/"report.json", report)
+        native.write(args.out/"report.json", report)
         print(json.dumps(report, indent=2))
         return report["exit_code"]
-    except (ValueError, OSError, SyntaxError, subprocess.SubprocessError, plans.runner.XiryuError) as e:
+    except (ValueError, OSError, SyntaxError, subprocess.SubprocessError) as e:
         print(f"dsfl_mutate: {e}", file=sys.stderr)
         return 2
 

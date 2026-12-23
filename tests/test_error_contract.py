@@ -827,7 +827,6 @@ class MandatoryForgeTest(ErrorAssertions):
                 ["trace", "refine", trace / "approval.xry", trace / "obs.toml", trace / "good.json"],
                 ["trace", "attest", attest / "order.xry", attest / "obs.toml", attest / "trace.json",
                  "--src-root", attest, "--lcov", attest / "real.lcov"],
-                ["conformance", EXAMPLES / "conformance/booking.xry", "--export-contracts", "-"],
             ):
                 with self.subTest(argv=argv[:2]):
                     p = run(argv, env=env)

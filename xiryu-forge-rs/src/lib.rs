@@ -3,6 +3,7 @@
 pub mod annotations;
 pub mod cli;
 pub mod cnf;
+pub mod conformance;
 pub mod compose;
 pub mod config_extract;
 pub mod decl;
@@ -29,3 +30,5 @@ pub mod xry_meta;
 pub mod xry_parser;
 
 mod sha256;
+#[cfg(windows)]
+mod win_job;

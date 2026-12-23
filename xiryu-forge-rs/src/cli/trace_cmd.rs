@@ -409,13 +409,13 @@ fn one_line(m: &str) -> String {
 
 /// A diagnostic on stderr, best effort: a failed write is ignored, never a panic (`eprintln!` panics), and
 /// the caller still exits 2 (Codex review of #148: stderr on `/dev/full` exited 101).
-fn diag(text: &str) {
+pub(super) fn diag(text: &str) {
     let mut err = std::io::stderr().lock();
     let _ = err.write_all(text.as_bytes()).and_then(|()| err.flush());
 }
 
 /// `[xiryu] PREFIX: message` (exit 2) for a message of plain text.
-fn fail(prefix: &str, m: &str) -> ExitCode {
+pub(super) fn fail(prefix: &str, m: &str) -> ExitCode {
     diag(&format!("[xiryu] {prefix}: {}\n", one_line(m)));
     ExitCode::from(2)
 }
@@ -428,7 +428,7 @@ fn fail_trace(m: &str) -> ExitCode {
 }
 
 /// `trace_check._is_stdin_target`.
-fn is_stdin_target(raw: &str) -> bool {
+pub(super) fn is_stdin_target(raw: &str) -> bool {
     if raw == "-" {
         return true;
     }
@@ -478,7 +478,7 @@ fn read_stdin_trace() -> Result<String, String> {
 }
 
 /// `_write_json_out`: parent directories made, then the file written.
-fn write_json_out(json_out: &str, payload: &str) -> Result<(), String> {
+pub(super) fn write_json_out(json_out: &str, payload: &str) -> Result<(), String> {
     let target = PathBuf::from(py_path_str(Path::new(json_out)));
     let res = match target.parent() {
         Some(p) => fs::create_dir_all(p),
@@ -511,7 +511,7 @@ fn os_error_class(e: &std::io::Error) -> &'static str {
 
 /// The verdict or the report on stdout. A failed write is Python's `aborted (...)` error: exit 2 and no
 /// verdict, never the report's exit code (Codex review of #148: stdout on `/dev/full` exited 0 / 1).
-fn write_stdout(s: &str) -> Result<(), ExitCode> {
+pub(super) fn write_stdout(s: &str) -> Result<(), ExitCode> {
     // A stdout closed at start is /dev/null for a Rust program (the runtime reopens fds 0-2), so a write
     // there succeeds; Python has no `sys.stdout` then and aborts (exit 2). That difference is accepted.
     let mut out = std::io::stdout().lock();
@@ -576,6 +576,10 @@ pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
     };
     let payload = report.dumps_indented() + "\n";
     let json_out = args.json_out.as_deref();
+    let inputs: Vec<&str> = args.spec.iter().chain(&args.trace).map(String::as_str).collect();
+    if let Err(m) = super::options::keep_inputs(&[("--json-out", json_out)], &inputs) {
+        return fail("ERROR", &m);
+    }
     let stdout_text = if args.json {
         if let Some(path) = json_out.filter(|p| *p != "-") {
             if let Err(m) = write_json_out(path, &payload) {

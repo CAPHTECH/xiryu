@@ -6,7 +6,6 @@ import tomllib
 from pathlib import Path
 
 import dsfl_mutate as mutation
-import dsfl_plan as plans
 from . import driver_review, iterations, preservation, structure
 from .proposals import check_model, command, generate, proposals, replay, write
 
@@ -141,7 +140,7 @@ def evaluate(args, result, report, requirements):
         row = result["alternative"] = {"status": "unconfirmed", "preservation": {"status": "unchecked"}}
         try:
             arms["alternative"] = alternative(args, requirements, probe, sample, row)
-        except (OSError, ValueError, plans.runner.XiryuError) as exc:
+        except (OSError, ValueError) as exc:
             row["reason"] = str(exc)[:500]
     if args.function:
         result["mutations"] = compare(args, arms)

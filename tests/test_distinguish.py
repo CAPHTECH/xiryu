@@ -139,18 +139,44 @@ class DistinguishTest(unittest.TestCase):
         self.assertEqual(row["status"], "DISTINGUISHED", row)
         self.assertEqual(row["input_sequence"], ["finish"])
 
-    def test_meta_observation_reply_uses_utf8_regardless_of_console(self):
-        folder = EXAMPLES / "meta_obs"
+    def test_no_python_is_needed(self):
+        env = dict(os.environ, XIRYU_PYTHON="/nonexistent/python", XIRYU_HOME="/nonexistent")
         report = self.root / "audit.json"
-        for encoding in ("utf-16", "utf-8-sig"):
-            with self.subTest(encoding=encoding):
-                proc = run_xiryu("meta", "--domain", str(folder / "flags.toml"), str(folder / "mark.dsl"),
-                                 "--obs", str(folder / "visible.toml"), "--json-out", str(report),
-                                 env=dict(os.environ, PYTHONIOENCODING=encoding))
-                self.assertEqual(proc.returncode, 1, proc.stderr)
-                row, = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]["mutants"]
-                self.assertEqual(row["status"], "DISTINGUISHED", row)
-                self.assertEqual(row["input_sequence"], ["finish"])
+        folder = EXAMPLES / "meta_obs"
+        for args, code in ((["distinguish", str(BOOKING_SPEC), str(BOOKING_OBS), "--mutant", "M1",
+                             "--cmd", _cmd(sys.executable, BOOKING_IMPL, "correct")], 0),
+                           (["distinguish", str(BOOKING_SPEC), "--list-mutants"], 0),
+                           (["meta", "--domain", str(folder / "flags.toml"), str(folder / "mark.dsl"),
+                             "--obs", str(folder / "visible.toml"), "--json-out", str(report)], 1)):
+            proc = run_xiryu(*args, env=env)
+            self.assertEqual((proc.returncode, proc.stderr), (code, ""), proc.stdout)
+        row, = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]["mutants"]
+        self.assertEqual((row["status"], row["input_sequence"]), ("DISTINGUISHED", ["finish"]))
+
+    def test_trace_out_keeps_numbers_as_received(self):
+        impl = self.write("impl.py", """import json, sys
+s = '{"flag": %s, "price": 1.50, "id": 12345678901234567890123}'
+for line in sys.stdin:
+    op = json.loads(line)["op"]
+    if op == "handshake":
+        print('{"protocol": "xiryu-stdio/v1"}', flush=True)
+        continue
+    outcome = '"outcome": "applied", ' if op == "step" else ""
+    print("{" + outcome + '"state": ' + s % str(op == "step").lower() + "}", flush=True)
+""")
+        spec = self.write("s.xry", "mode bmc\nsteps 1\nvar flag\ninit not flag\naction set: true => next.flag\ninvariant true\n")
+        other = self.write("t.xry", "mode bmc\nsteps 1\nvar flag\ninit not flag\naction set: false => next.flag\ninvariant true\n")
+        obs = self.write("o.toml", 'schema = "xiryu-obs/v1"\nignore = ["$.price", "$.id"]\n[map]\nflag = "$.flag"\n')
+        log = self.root / "t.jsonl"
+        proc = run_xiryu("distinguish", str(spec), str(obs), "--compare", str(other),
+                         "--cmd", _cmd(sys.executable, impl), "--trace-out", str(log))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        for line in log.read_text(encoding="utf-8").splitlines():
+            self.assertIn("1.50", line)
+            self.assertIn("12345678901234567890123", line)
+            self.assertNotIn('"1', line)
+        proc = run_xiryu("trace", "refine", "--jsonl", str(spec), str(obs), str(log))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_meta_many_survivors_under_native_memory_cap(self):
         # 8 MiB of mutant bodies. The cap allows the audit and one encoded body at a time.
@@ -224,32 +250,6 @@ class DistinguishTest(unittest.TestCase):
         row, = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]["mutants"]
         self.assertEqual(row["status"], "ERROR")
         self.assertIn("invalid TOML", row["detail"])
-
-    def test_meta_state_check_limit_is_incomplete_and_local_to_pair(self):
-        with mock.patch.object(sys, "path", [str(REPO / "xiryu-forge"), *sys.path]):
-            import distinguish as dist
-
-        original = """mode bmc
-steps 2
-var flag
-init not flag
-action b: not flag or flag => next.flag
-action z: false => next.flag
-action c: flag => not next.flag
-invariant true
-"""
-        obs = self.write("flag.toml", 'schema = "xiryu-obs/v1"\n[map]\nflag = "$.flag"\n')
-        options = {"domain": None, "path": str(obs), "depth": 8, "max_states": 50}
-        mutants = [("M1", original.replace("not flag or flag", "true")),
-                   ("M2", original.replace("z: false", "z: true"))]
-        # The product needs only two states, but checking b twice and c once exceeds the cap.
-        # M2 must check b with a fresh budget before it can distinguish z.
-        with mock.patch.object(dist.cf, "MAX_CHECKS", 2):
-            first, second = dist._classify_survivors(original, options, iter(mutants))
-        self.assertEqual(first["status"], "INCOMPLETE", first)
-        self.assertEqual(first["stopped_by"], "state_check_limit")
-        self.assertEqual(second["status"], "DISTINGUISHED")
-        self.assertEqual(second["input_sequence"], ["z"])
 
     def test_meta_hidden_valuation_limit(self):
         hidden = [f"h{i}" for i in range(13)]
@@ -359,31 +359,6 @@ invariant true
                              [("M1", "OBSERVATIONALLY_EQUIVALENT"), ("M3", "OBSERVATIONALLY_EQUIVALENT"),
                               ("M5", "DISTINGUISHED")])
             self.assertEqual(rows[-1]["input_sequence"], ["finish"])
-
-    def test_meta_rejects_unsubstantiated_observation_rows(self):
-        # Exercise the native aggregation boundary independently of the Python BFS.
-        helper = self.root / "xiryu-forge"
-        helper.mkdir()
-        (helper / "delegate.py").touch()
-        rows = [
-            {"id": "M1", "status": "OBSERVATIONALLY_EQUIVALENT", "stopped_by": "depth_limit",
-             "reached_closure": False},
-            {"id": "M2", "status": "DISTINGUISHED", "stopped_by": "found", "reached_closure": False,
-             "divergence_kind": "outcome"},
-            {"id": "M3", "status": "OBSERVATIONALLY_EQUIVALENT", "stopped_by": "closure",
-             "reached_closure": True, "explored_product_states": 4},
-        ]
-        (helper / "distinguish.py").write_text(
-            f"import sys\nsys.stdin.buffer.read()\nprint({json.dumps(rows)!r})\n", encoding="utf-8")
-        env = dict(os.environ, XIRYU_HOME=str(self.root), XIRYU_PYTHON=sys.executable,
-                   XIRYU_KERNEL=str(KERNEL_BIN), XIRYU_CADICAL=cadical_path())
-        report = self.root / "report.json"
-        proc = run_xiryu("meta", str(BOOKING_SPEC), "--obs", str(BOOKING_OBS), "--json-out", str(report), env=env)
-        self.assertEqual(proc.returncode, 1, proc.stderr)
-        audit = json.loads(report.read_text(encoding="utf-8"))["survivor_observations"]
-        self.assertEqual([r["status"] for r in audit["mutants"]], ["ERROR", "ERROR", "OBSERVATIONALLY_EQUIVALENT"])
-        self.assertEqual(audit["counts"]["ERROR"], 2)
-        self.assertEqual(sum(audit["counts"].values()), 3)
 
     def test_meta_action_order_does_not_hide_a_witness_or_nondeterminism(self):
         obs = self.write("flag.toml", 'schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n')
@@ -998,6 +973,77 @@ invariant not bad
         self.assertEqual((code_it, doc_it["status"]), (5, "INVALID_TRACE"))
         self.assertEqual(doc_it["replay"]["status"], "INVALID_TRACE")
         self.assertEqual(doc_it["replay"]["reason_code"], "UNMAPPED_FIELD")
+
+    def pair(self, body: str, change: tuple[str, str], obs: str) -> list[str]:
+        left = self.write("l.xry", "mode bmc\nsteps 2\n" + body + "invariant true\n")
+        self.assertIn(change[0], body)
+        right = self.write("r.xry", "mode bmc\nsteps 2\n" + body.replace(*change) + "invariant true\n")
+        return ["--compare", str(right), str(left), str(self.write("o.toml", 'schema = "xiryu-obs/v1"\n' + obs))]
+
+    def test_every_action_of_the_layer_is_checked_for_nondeterminism(self):
+        for last, code in (("next.y", 0), ("havoc(y)", 2)):
+            args = self.pair("var x\nvar y\ninit not x and not y\naction a: true => next.x\n"
+                             f"action b: false => next.y\naction c: false => next.y\naction d: true => {last}\n",
+                             ("a: true", "a: false"), '[map]\nx = "$.x"\ny = "$.y"\n')
+            got, _, err = self.run_dist_json(*args)
+            self.assertEqual(got, code, err)
+            self.assertEqual("nondeterministic action `d`" in err, code == 2)
+
+    def test_hints_name_the_shortest_observation_and_exposed_variables(self):
+        # `h` differs after two steps and `k` after one.
+        body = ("int n 0..2\nvar h\nvar k\ninit n == 0 and not h and not k\n"
+                "action one: n == 0 => next.n == 1 and next.k\naction two: n == 1 => next.n == 2 and next.h\n")
+        args = self.pair(body, ("next.k", "not next.k"), 'hidden = ["h", "k"]\n[map]\nn = "$.n"\n')
+        right = self.root / "r.xry"
+        right.write_text(right.read_text(encoding="utf-8").replace("next.h", "not next.h"), encoding="utf-8")
+        code, doc, _ = self.run_dist_json(*args)
+        self.assertEqual(code, 3)
+        self.assertEqual([(h["variable"], h["input_sequence"]) for h in doc["model"]["suggested_observations"]],
+                         [("k", ["one"]), ("h", ["one", "two"])])
+        # A difference that needs an env action and a hidden variable.
+        body = ("var x\nvar h\ninit not x and not h\naction go: true => next.x\n"
+                "#: x.conformance.role: env\naction tick: true => next.h\n")
+        code, doc, _ = self.run_dist_json(*self.pair(body, ("next.h", "not next.h"), 'hidden = ["h"]\n[map]\nx = "$.x"\n'))
+        self.assertEqual(code, 3)
+        hint, = doc["model"]["suggested_env_actions"]
+        self.assertEqual((hint["actions"], hint["input_sequence"]), (["tick"], ["tick"]))
+        self.assertEqual(hint["requires_observations"], ["h"])
+
+    def test_replay_compares_mapped_variables_only(self):
+        # `h` is already true when the models diverge.
+        args = self.pair("int n 0..2\nvar h\ninit n == 0 and not h\naction one: n == 0 => next.n == 1 and next.h\n"
+                         "action two: n == 1 => next.n == 2\n", ("next.n == 2", "next.n == 0"),
+                         'hidden = ["h"]\n[map]\nn = "$.n"\n')
+        plan = {"handshake": [{"protocol": "xiryu-stdio/v1"}], "reset": [{"state": {"n": 0}}],
+                "step": [{"outcome": "applied", "state": {"n": n}} for n in (1, 2)]}
+        code, doc, _ = self.run_dist_json(*args, "--cmd", self.scripted_cmd(plan))
+        self.assertEqual((code, doc["replay"]["status"]), (0, "MATCHES_LEFT"))
+
+    def test_replay_carries_ghosts_from_step_to_step(self):
+        args = self.pair("int n 0..2\ninit n == 0\naction one: n == 0 => next.n == 1\naction two: n == 1 => next.n == 2\n",
+                         ("next.n == 2", "next.n == 0"),
+                         '[map]\nn = "ghost.g"\n[ghost.g]\ntype = "int"\nrange = [0, 2]\ninit = "0"\nnext = "ghost.g + $.d"\n')
+        plan = {"handshake": [{"protocol": "xiryu-stdio/v1"}], "reset": [{"state": {"d": 1}}],
+                "step": [{"outcome": "applied", "state": {"d": 1}}]}
+        code, doc, err = self.run_dist_json(*args, "--cmd", self.scripted_cmd(plan))
+        self.assertEqual((code, doc.get("replay", {}).get("status")), (0, "MATCHES_LEFT"), err or doc)
+
+    def test_replay_names_the_mismatch_and_stops_when_neither_model_is_left(self):
+        body = "int n 0..2\ninit n == 0\naction one: n == 0 => next.n == 1\naction two: n == 1 => next.n == 2\n"
+        args = self.pair(body, ("n == 1 => next.n == 2", "false => next.n == 2"), '[map]\nn = "$.n"\n')
+
+        def replay(*steps):
+            plan = {"handshake": [{"protocol": "xiryu-stdio/v1"}], "reset": [{"state": {"n": 0}}],
+                    "step": [{"outcome": o, "state": {"n": n}} for o, n in steps]}
+            return self.run_dist_json(*args, "--cmd", self.scripted_cmd(plan))
+
+        code, doc, _ = replay(("applied", 1), ("applied", 2))
+        self.assertEqual((code, doc["replay"]["status"]), (0, "MATCHES_LEFT"))
+        self.assertEqual(doc["replay"]["evaluation"]["exact_observation"]["right"]["reason_code"], "GUARD_FALSE")
+        code, doc, _ = replay(("applied", 2), ("applied", 2))
+        self.assertEqual((code, doc["replay"]["status"]), (1, "MISMATCH_BOTH"))
+        self.assertEqual(doc["replay"]["measured"]["stopped_early_at"], 1)
+        self.assertEqual(doc["replay"]["measured"]["completed_steps"], 1)
 
     def test_step0_initial_divergence_and_human_text_separation(self):
         left = self.write("init_f.xry", "mode bmc\nsteps 2\nvar x\ninit not x\naction flip: true => next.x\nforbid false\n")
