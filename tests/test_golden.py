@@ -219,6 +219,10 @@ class GoldenTest(unittest.TestCase):
             # The relative path is one the case's argv names (`case_paths`).
             self.assertEqual(regen.normalize(got, tmp, nt=True, paths=["examples/declarative/order_starvation.dsl"]),
                              want)
+        report = '{"schema": "xiryu-conformance/v1", "pbt": {"directory": "tri\\\\seed-4"}, "text": "a\\\\b"}'
+        self.assertEqual(regen.normalize(report, None, nt=True), report.replace("tri\\\\", "tri/"))
+        self.assertEqual(regen.normalize(report, None, nt=False), report)
+        self.assertEqual(regen.normalize(report.replace("conformance", "other"), None, nt=True), report.replace("conformance", "other"))
         self.assertEqual(regen.case_paths({"args": ["check", "--json", "examples/declarative/order_starvation.dsl",
                                                     "{TMP}/a.xry", "-o", "out.json"]}),
                          ["examples/declarative/order_starvation.dsl"])

@@ -37,7 +37,8 @@ Normalization (also applied in check mode, so it is the same on every OS):
 - the temporary directory and the checkout, in every spelling (`\\\\?\\` prefix, resolved, as given,
   and JSON-escaped on Windows), -> `<TMP>` / `<REPO>`, and backslashes in the rest of such a path -> `/`;
 - on Windows, backslashes in paths only: an absolute path with a drive letter or a UNC prefix, and the
-  relative paths of the case's argv (`examples\\\\a.dsl` in a JSON string) -> `/`; any other backslash is kept;
+  relative paths of the case's argv (`examples\\\\a.dsl` in a JSON string) -> `/`,
+  and so is `pbt.directory` of a conformance report; any other backslash is kept;
 - the text of an OS error (`No such file or directory`, `The system cannot find the file specified.`,
   ...; see `_OS_ERRORS`) -> `<OS-ERROR:CLASS>`, the POSIX errno name (`ENOENT`, `EACCES`, ...);
 - timings `1.23s` -> `<T>s`.
@@ -100,6 +101,8 @@ _TIMING = re.compile(r"\b\d+\.\d+s\b")
 _ELAPSED = re.compile(r'("elapsed_ms": ?)\d+(?:\.\d+)?')
 # The release in the plan section of a conformance report. Other reports keep theirs in the golden.
 _PLAN_RELEASE = re.compile(r'("version": ?)"\d+\.\d+\.\d+"')
+# Where a `--pbt` run of it wrote its files, as a path of this OS in a JSON string.
+_PBT_DIRECTORY = re.compile(r'("directory": ?")((?:[^"\\]|\\.)*)(?=")')
 _INPUT_MTIME = 1_000_000_000  # inputs are dated 2001; any file with another mtime was written by the command
 
 
@@ -222,6 +225,8 @@ def normalize(text: str, tmp: Path | str | None, nt: bool | None = None, paths: 
     text = _ELAPSED.sub(r"\g<1>0", text)
     if '"xiryu-conformance/v1"' in text:
         text = _PLAN_RELEASE.sub(r'\g<1>"<RELEASE>"', text)
+        if nt:
+            text = _PBT_DIRECTORY.sub(lambda m: m[1] + m[2].replace("\\\\", "/"), text)
     return _TIMING.sub("<T>s", text)
 
 
