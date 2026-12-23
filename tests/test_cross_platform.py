@@ -1,8 +1,11 @@
 """Cross-platform (Windows & POSIX) portability unit tests."""
 from __future__ import annotations
 
+import ast
 import os
+import re
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -233,6 +236,26 @@ class CrossPlatformUnitTest(unittest.TestCase):
             for old, new in injector:
                 self.assertEqual(buf.count(old), 1, f"{fname}: {old!r}")
                 buf = buf.replace(old, new, 1)
+
+
+class CheckoutTest(unittest.TestCase):
+    """What only the QA run on Windows would show otherwise."""
+
+    def test_hashed_inputs_have_the_same_bytes_on_every_system(self) -> None:
+        used = {p.relative_to(REPO).as_posix() for p in (REPO / "xiryu-forge/declarative_templates").glob("*.toml")}
+        for cases in ("test_plan", "test_review"):
+            text = (REPO / f"tests/golden/{cases}.cases.json").read_text(encoding="utf-8")
+            used |= {f for f in re.findall(r"\{REPO\}/([^\"\s]+)", text) if (REPO / f).is_file()}
+        self.assertGreater(len(used), 10)
+        shown = subprocess.run(["git", "check-attr", "eol", "--", *sorted(used)], cwd=REPO, capture_output=True, text=True, check=True)
+        self.assertEqual([line for line in shown.stdout.splitlines() if not line.endswith(": eol: lf")], [])
+
+    def test_tests_named_in_workflows_exist(self) -> None:
+        for workflow in sorted((REPO / ".github/workflows").glob("*.yml")):
+            for module, name in re.findall(r"\b(test_\w+)\.([A-Z]\w+)", workflow.read_text(encoding="utf-8")):
+                with self.subTest(workflow=workflow.name, test=f"{module}.{name}"):
+                    tree = ast.parse((REPO / f"tests/{module}.py").read_text(encoding="utf-8"))
+                    self.assertIn(name, {n.name for n in tree.body if isinstance(n, ast.ClassDef)})
 
 
 if __name__ == "__main__":

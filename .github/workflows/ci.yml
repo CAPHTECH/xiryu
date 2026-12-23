@@ -910,7 +910,6 @@ jobs:
             tests/test_trace_check.py \
             tests/test_trace_refine.py \
             test_annotations.XryAnnotationsTest \
-            test_annotations.DslAnnotationsTest \
             test_annotations.SrcNormalizationTest \
             test_annotations.AnnotationErrorMatrixTest \
             test_annotations.ZeroImpactAndShippedSchemasTest \

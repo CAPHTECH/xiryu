@@ -12,6 +12,8 @@ For your own tooling, `xiryu test plan inspect --domain DOMAIN [--graph] SPEC OB
 and written variables as JSON. `--graph` adds the reachable transitions of a model with at most 1024 states.
 Exit 0 describes the model and says nothing about its requirements or an implementation.
 When replaying from another directory, pass an absolute custom domain TOML path.
+A plan holds digests of its input files as bytes. Keep the same line endings on every system, for example with
+`eol=lf` in `.gitattributes`. Otherwise a replay on Windows can report changed inputs (exit 2).
 A violation before the target action was attempted still fails conformance (exit 1)
 but earns no mutation credit (`not_attempted`).
 
