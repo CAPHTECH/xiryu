@@ -1,4 +1,4 @@
-"""Run the real xiryu commands for one of the specifications here: `driver.py reports|interrupt|outputs`.
+"""Run the real xiryu commands for one of the specifications here: `driver.py reports|interrupt|outputs|programs`.
 
 XIRYU_UNDER_TEST names the binary; the default is the release build of this checkout.
 """
@@ -286,12 +286,125 @@ class Outputs:
         return "applied", None
 
 
+# Says who it is and stays. As `sitecustomize` it takes the place of the Python part of xiryu.
+STAYS = """import os, signal, sys, time
+if __name__ == "__main__" or any(a.endswith("delegate.py") for a in sys.orig_argv):
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    with open(os.environ["PID_FILE"] + ".new", "w") as f: f.write(str(os.getpid()))
+    os.replace(os.environ["PID_FILE"] + ".new", os.environ["PID_FILE"])
+    time.sleep(60)
+"""
+WINDOWS = os.name == "nt"
+
+
+class Programs:
+    def __init__(self):
+        self.process, self.count = None, 0
+        names = [f"n{i}" for i in range(7)]
+        (TMP / "large.dsl").write_text("\n".join([
+            "mode bmc", "steps 1", *(f"int {n} 0..9" for n in names), "init " + " and ".join(f"{n} == 0" for n in names),
+            *(f"action a_{n}: {n} < 9 => next.{n} == {n} + 1" for n in names), "forbid false"]), encoding="utf-8")
+        (TMP / "r.md").write_text("# Requirements\n", encoding="utf-8")
+        (TMP / "site").mkdir()
+        self.stays = TMP / "stays.py"
+        for path in (self.stays, TMP / "site/sitecustomize.py"):
+            path.write_text(STAYS, encoding="utf-8")
+        self.solver = TMP / ("solver.cmd" if WINDOWS else "solver")
+        self.solver.write_text(f'@"{sys.executable}" "{self.stays}"\n' if WINDOWS else f"#!/bin/sh\nexec {cmd(self.stays)}\n")
+        self.solver.chmod(0o755)
+
+    def reset(self):
+        if self.process:
+            if self.process.poll() is None:
+                self.process.kill()
+                self.process.wait()
+            if self.alive():
+                os.kill(int(self.pid.read_text()), signal.SIGTERM if WINDOWS else signal.SIGKILL)
+        self.process, self.command, self.end = None, "none", "none"
+        self.count += 1
+        self.folder = TMP / f"run{self.count}"
+        (self.folder / "tmp").mkdir(parents=True)
+        self.pid = self.folder / "pid"
+
+    def snapshot(self):
+        return dict(system="windows" if WINDOWS else "posix", command=self.command, end=self.end, program=self.alive(),
+                    folder=any((self.folder / "tmp").iterdir()))
+
+    def alive(self):
+        if not self.pid.exists():
+            return False
+        pid = int(self.pid.read_text())
+        if WINDOWS:
+            import ctypes
+            kernel = ctypes.WinDLL("kernel32")
+            kernel.OpenProcess.restype = ctypes.c_void_p
+            handle = kernel.OpenProcess(0x100000, False, pid)  # SYNCHRONIZE
+            if not handle:
+                return False
+            running = kernel.WaitForSingleObject(ctypes.c_void_p(handle), 0) == 0x102  # WAIT_TIMEOUT
+            kernel.CloseHandle(ctypes.c_void_p(handle))
+            return running
+        # A dead process whose new parent has not collected it yet does not run.
+        shown = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        return bool(shown) and not shown.startswith("Z")
+
+    def step(self, action):
+        if action.startswith("run_"):
+            if self.command != "none":
+                return "rejected", None
+            self.start(action[4:])
+            return "applied", None
+        if self.command == "none" or self.end != "none":
+            return "rejected", None
+        if action == "force":
+            self.process.kill()
+        else:
+            self.process.send_signal(signal.CTRL_BREAK_EVENT if WINDOWS else
+                                     dict(interrupt=signal.SIGINT, stop=signal.SIGTERM, hang_up=signal.SIGHUP)[action])
+        try:
+            code = self.process.wait(LIMIT / 4)
+        except subprocess.TimeoutExpired:
+            return "error", f"still running after {action}"
+        if code >= 0 and (code == 0 or not WINDOWS):
+            return "error", f"exit {code} after {action}"
+        self.end = "forced" if action == "force" else "by_request"
+        until = time.monotonic() + 1
+        while self.alive() and time.monotonic() < until:
+            time.sleep(.02)
+        return "applied", None
+
+    def start(self, command):
+        model, names = [EX / "booking.xry", EX / "obs.toml"], ",".join(f"a_n{i}" for i in range(7))
+        args = dict(implementation=["conformance", *model, "--cmd", cmd(self.stays), "--timeout", "60"],
+                    python=["trace", "refine", *model, model[0]], solver=["check", model[0]],
+                    llm=["forge", TMP / "r.md", "-o", self.folder / "o.xry", "--llm-cmd", cmd(self.stays)],
+                    search=["ambiguity", "--domain", "protocol", "--input-actions", names, "--observe", "n0", "--depth", "60",
+                            "--max-states", "9000000", TMP / "large.dsl"])[command]
+        temporary = str(self.folder / "tmp")
+        env = {**os.environ, "XIRYU_HOME": str(ROOT), "PID_FILE": str(self.pid), "TMPDIR": temporary, "TEMP": temporary, "TMP": temporary}
+        if command == "solver":
+            env["XIRYU_CADICAL"] = str(self.solver)
+        if command == "python":
+            env["PYTHONPATH"] = str(TMP / "site")
+        # A group of its own, so that Ctrl-Break reaches nothing else. A shell may have ignored Ctrl-C for its background jobs.
+        own = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if WINDOWS else dict(
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        self.process = subprocess.Popen([CLI, *map(str, args)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, **own)
+        until = time.monotonic() + (.5 if command == "search" else LIMIT)
+        while not self.pid.exists() and time.monotonic() < until and self.process.poll() is None:
+            time.sleep(.01)
+        if command != "search" and not self.pid.exists():
+            raise RuntimeError(f"{command}: the program did not start (exit {self.process.poll()})")
+        self.command = command
+
+
 SQL = "CREATE TABLE u (id INT PRIMARY KEY);\n"
 FORGED = "mode bmc\nsteps 1\nvar x\ninit not x\naction a: true => next.x\nforbid false\n"
 LOG = '{"state": {"seats": 3, "open": true}}\n'
 
 if __name__ == "__main__":
-    area = dict(reports=Reports, interrupt=Interrupt, outputs=Outputs)[sys.argv[1]]()
+    area = dict(reports=Reports, interrupt=Interrupt, outputs=Outputs, programs=Programs)[sys.argv[1]]()
     serve(area.reset, area.step, area.snapshot)
-    if sys.argv[1] == "interrupt":
+    if sys.argv[1] in ("interrupt", "programs"):
         area.reset()

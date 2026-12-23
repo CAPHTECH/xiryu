@@ -183,8 +183,9 @@ for application projects. The tests check these contracts on finite fixtures.
 
 ## Saved reports, interrupts and output files
 
-`python3 -B tests/run_tests.py -p test_selftest_artifacts.py` drives the built commands (POSIX)
-through three specifications. Expect exit 0 and five tests.
+`python3 -B tests/run_tests.py -p test_selftest_artifacts.py` drives the built commands
+through four specifications. Expect exit 0 and ten tests. Windows runs only the last
+specification and two of the other tests.
 
 - [reports](artifacts/reports.dsl): which edited reports `test plan guide`, `extract` and
   `minimize` may use as evidence.
@@ -193,11 +194,16 @@ through three specifications. Expect exit 0 and five tests.
 - [outputs](artifacts/outputs.dsl): what is at the output path afterwards, also when that path
   is the specification itself, a link to it, a file it includes, or a file found in a directory.
 
+- [programs](artifacts/programs.dsl): which started programs and temporary folders remain after
+  Ctrl-C, SIGTERM, SIGHUP or a forced end. The solver, Python, LLM command and implementation are
+  stand-ins that never end by themselves.
+
 Set `XIRYU_UNDER_TEST` to drive another binary. The maintainer settled these answers, which no
 document gave: a report of another release is accepted, `extract` and `minimize` accept a report
 whose plan digest differs or whose rows lack `state` or `candidates`, and a run without a verdict
 keeps an old report at `--json-out`. An output never replaces a file that the command reads, even when
-the specification that includes it has errors.
+the specification that includes it has errors. A request to end also ends the solver and the LLM
+command. After a forced end, started programs may stay on Linux and macOS but not on Windows.
 
 ## Isolated implementation mutations
 

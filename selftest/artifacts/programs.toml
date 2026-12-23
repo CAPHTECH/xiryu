@@ -1,0 +1,7 @@
+schema = "xiryu-obs/v1"
+[map]
+system = "$.system"
+command = "$.command"
+end = "$.end"
+program = "$.program"
+folder = "$.folder"

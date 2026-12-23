@@ -10,7 +10,7 @@ use super::test_plan::{create, missing, read_json, set, with, Doc};
 use crate::conformance::adequacy::{analyze, review, Graph};
 use crate::conformance::evidence::{list, outcomes, Outcomes, Seen};
 use crate::conformance::select::{choose, cover, predicted, Reason, AXES};
-use crate::conformance::{bindings, drive, end_if_caught, failure_key, int, maybe, obj, strings, text, Case, ConfErr, FailureKey, Input, Plan, Purpose, Settings, MAX_EPISODES};
+use crate::conformance::{bindings, drive, failure_key, int, maybe, obj, strings, text, Case, ConfErr, FailureKey, Input, Plan, Purpose, Settings, MAX_EPISODES};
 use crate::json::Json;
 
 /// How a variant failed: the case, its step and what makes the failure the same.
@@ -331,7 +331,7 @@ pub(super) fn reduce(l: &Line) -> Result<(u8, String), ConfErr> {
         let mut row = vec![("id", text(*id))];
         match rig.replay(&mut p, &trial) {
             Err(_) => {
-                end_if_caught();
+                crate::ending::exit_if_interrupted();
                 row.push(("kept", text("unconfirmed")));
             }
             Ok(after) => {

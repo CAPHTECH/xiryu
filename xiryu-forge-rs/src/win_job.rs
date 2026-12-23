@@ -3,6 +3,7 @@
 //! JOBOBJECT_EXTENDED_LIMIT_INFORMATION for 64-bit and 32-bit targets.
 use std::os::windows::io::AsRawHandle;
 use std::process::Child;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 type Handle = *mut core::ffi::c_void;
 const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: i32 = 9;
@@ -49,6 +50,8 @@ extern "system" {
     fn CreateJobObjectW(attrs: *mut core::ffi::c_void, name: *const u16) -> Handle;
     fn SetInformationJobObject(job: Handle, class: i32, info: *mut core::ffi::c_void, len: u32) -> i32;
     fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+    fn GetCurrentProcess() -> Handle;
+    fn TerminateJobObject(job: Handle, code: u32) -> i32;
     fn CloseHandle(h: Handle) -> i32;
     fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
 }
@@ -81,7 +84,11 @@ impl Job {
     /// fallback: a forced termination cannot be intercepted to kill the child. Processes that the child starts before
     /// the assignment (right after spawn) are not in the job.
     pub fn of(child: &Child) -> Option<Job> {
-        // SAFETY: plain system calls on a handle made here and the handle of a child that is not yet reaped.
+        Job::with(child.as_raw_handle() as Handle)
+    }
+
+    fn with(process: Handle) -> Option<Job> {
+        // SAFETY: plain system calls on a handle made here and the handle of a process that is not yet reaped.
         unsafe {
             let handle = CreateJobObjectW(core::ptr::null_mut(), core::ptr::null());
             if handle.is_null() {
@@ -96,8 +103,12 @@ impl Job {
                 &mut info as *mut ExtendedLimitInformation as *mut core::ffi::c_void,
                 core::mem::size_of::<ExtendedLimitInformation>() as u32,
             );
-            (ok != 0 && AssignProcessToJobObject(job.0, child.as_raw_handle() as Handle) != 0).then_some(job)
+            (ok != 0 && AssignProcessToJobObject(job.0, process) != 0).then_some(job)
         }
+    }
+
+    pub fn handle(&self) -> usize {
+        self.0 as usize
     }
 }
 
@@ -106,6 +117,44 @@ impl Drop for Job {
         // SAFETY: the handle is owned here and closed once.
         unsafe {
             CloseHandle(self.0);
+        }
+    }
+}
+
+/// End every process of a job. The caller keeps the handle open.
+pub fn terminate(job: usize) {
+    // SAFETY: a plain system call.
+    unsafe {
+        TerminateJobObject(job as Handle, 1);
+    }
+}
+
+/// The job of this process; 0 for none.
+static OWN: AtomicUsize = AtomicUsize::new(0);
+
+/// Put this process in a job of its own. Every program that it starts joins the job from its first moment. The OS
+/// closes the job when this process ends, by force too, and ends what is still in it. Best effort, as `Job::of`.
+pub fn contain() {
+    // SAFETY: the pseudo-handle of this process is always valid.
+    if let Some(job) = Job::with(unsafe { GetCurrentProcess() }) {
+        OWN.store(job.handle(), Ordering::SeqCst);
+        std::mem::forget(job);
+    }
+}
+
+/// At a normal end, a program that outlives its command on purpose (a server that an LLM command started) stays.
+pub fn release() {
+    let job = OWN.load(Ordering::SeqCst);
+    if job != 0 {
+        let mut info = ExtendedLimitInformation::default();
+        // SAFETY: a plain system call on the handle that `contain` keeps open.
+        unsafe {
+            SetInformationJobObject(
+                job as Handle,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                &mut info as *mut ExtendedLimitInformation as *mut core::ffi::c_void,
+                core::mem::size_of::<ExtendedLimitInformation>() as u32,
+            );
         }
     }
 }

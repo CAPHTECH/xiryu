@@ -8,6 +8,7 @@ pub mod compose;
 pub mod config_extract;
 pub mod decl;
 pub mod decl_meta;
+pub mod ending;
 pub mod evidence;
 pub mod explore;
 pub mod json;
@@ -31,4 +32,4 @@ pub mod xry_parser;
 
 mod sha256;
 #[cfg(windows)]
-mod win_job;
+pub mod win_job;

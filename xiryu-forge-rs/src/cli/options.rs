@@ -207,7 +207,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 /// Write the report file, unless the user stopped the run; what to print, on one line for `--json`.
 pub(super) fn emit(json: &Json, text: String, json_out: Option<&str>, compact: bool) -> Result<String, ConfErr> {
-    crate::conformance::end_if_caught();
+    crate::ending::exit_if_interrupted();
     let pretty = || super::judgment::to_pretty_json(json);
     if let Some(path) = json_out.filter(|p| *p != "-") {
         trace_cmd::write_json_out(path, &pretty())?;
@@ -223,7 +223,7 @@ pub(super) fn emit(json: &Json, text: String, json_out: Option<&str>, compact: b
 
 /// Print the output and exit with its code, or report why there is no verdict.
 pub(super) fn finish(result: Result<(u8, String), ConfErr>) -> ExitCode {
-    crate::conformance::end_if_caught();
+    crate::ending::exit_if_interrupted();
     match result {
         Ok((code, text)) => trace_cmd::write_stdout(&text).map_or_else(|e| e, |()| ExitCode::from(code)),
         Err(ConfErr::Msg(m) | ConfErr::Limit(_, m) | ConfErr::Unsupported(m)) => trace_cmd::fail("ERROR", &m),

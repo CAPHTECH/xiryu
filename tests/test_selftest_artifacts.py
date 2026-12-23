@@ -4,12 +4,14 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from helpers import REPO
-from native_cli import run_native
+from native_cli import native_xiryu, run_native
 
 HERE = REPO / "selftest/artifacts"
 EDITS = ["edit_status", "edit_exit", "edit_schema", "edit_plan", "edit_repeat", "edit_state", "edit_candidates", "edit_cut",
@@ -27,11 +29,12 @@ CASES = dict(
         *([to, use] for to, use in product(["to_included", "to_deeper", "to_broken"], READERS)),
         ["to_included", "guard"], ["to_included", "sql_extract"],
         ["failing_run"], ["to_old", "failing_run"]],
+    programs=[[f"run_{command}", end] for command, end in product(
+        ["implementation", "python", "solver", "llm", "search"], ["interrupt", "stop", "hang_up", "force"])],
 )
 
 
-@unittest.skipIf(os.name == "nt", "POSIX signals, pipes and links")
-class Artifacts(unittest.TestCase):
+class Replay(unittest.TestCase):
     def replay(self, area):
         cases = [dict(id="-".join(steps), purpose="strict_probe", steps=[dict(action=a) for a in steps]) for steps in CASES[area]]
         with tempfile.TemporaryDirectory() as folder:
@@ -44,6 +47,14 @@ class Artifacts(unittest.TestCase):
         results = json.loads(p.stdout)["plan"]["results"]
         self.assertEqual([r["status"] for r in results], ["PASS"] * len(cases))
 
+    def test_programs(self):
+        self.replay("programs")
+
+
+@unittest.skipIf(os.name == "nt", "POSIX signals, pipes and links")
+class Artifacts(Replay):
+    test_programs = None
+
     def test_reports(self):
         self.replay("reports")
 
@@ -52,6 +63,56 @@ class Artifacts(unittest.TestCase):
 
     def test_outputs(self):
         self.replay("outputs")
+
+
+@unittest.skipIf(os.name == "nt", "POSIX signals and shell scripts")
+class EarlyEnd(unittest.TestCase):
+    """Cases that the specification of the started programs leaves out."""
+
+    def end(self, tool, args, env={}, signals=1):
+        """Runs `args` until its program `./tool` is ready. The files left, and what xiryu said."""
+        with tempfile.TemporaryDirectory() as folder:
+            at = Path(folder)
+            (at / "tmp").mkdir()
+            (at / "r.md").write_text("# Requirements\n")
+            (at / "tool").write_text(f"#!/bin/sh\n{tool}\n")
+            (at / "tool").chmod(0o755)
+            env = {name: value.replace("./", f"{folder}/") for name, value in env.items()}
+            p = subprocess.Popen([native_xiryu(), *map(str, args)], cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                                 env={**os.environ, "XIRYU_HOME": str(REPO), "TMPDIR": f"{folder}/tmp", **env})
+            until = time.monotonic() + 20
+            while not (at / "ready").exists() and p.poll() is None and time.monotonic() < until:
+                time.sleep(.01)
+            pid = int((at / "ready").read_text())
+            for _ in range(signals):
+                p.terminate()
+            _, err = p.communicate(timeout=10)
+            self.assertEqual((p.returncode, err), (-15, "[xiryu] ERROR: terminated by signal 15\n"))
+            self.assertEqual(list((at / "tmp").iterdir()), [])
+            # A dead process may wait for its new parent.
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            self.assertIn(state[:1], ("", "Z"))
+            return {f.name for f in at.iterdir()}
+
+    def test_an_llm_command_can_end_what_it_started(self):
+        left = self.end("trap 'echo > ended; exit 1' TERM\necho $$ > ready\nwhile :; do sleep .02; done",
+                        ["forge", "r.md", "-o", "o.xry", "--llm-cmd", "./tool"])
+        self.assertIn("ended", left)
+
+    def test_the_check_of_the_python_version_ends_too(self):
+        booking = REPO / "examples/conformance/booking.xry"
+        self.end('echo $$ > "${0%/*}/ready"\nexec sleep 30', ["trace", "refine", booking, booking, booking], {"XIRYU_PYTHON": "./tool"})
+
+    def test_a_repeated_signal_leaves_no_folder(self):
+        model = [REPO / "examples/conformance/booking.xry", REPO / "examples/conformance/obs.toml"]
+        for _ in range(5):
+            self.end("echo $$ > ready\nexec sleep 30", ["conformance", *model, "--cmd", "./tool"], signals=2)
+
+    def test_late_output_of_an_llm_command_counts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "r.md").write_text("# Requirements\n")
+            p = run_native(["forge", "r.md", "-o", "o.xry", "--llm-cmd", "sh -c '(sleep .3; echo late >&2) & exit 7'"], cwd=folder)
+        self.assertIn("LLM command failed (sh exited with code 7): late", p.stderr)
 
 
 SPEC = "mode bmc\nsteps 1\nvar x\ninit x\nforbid not x and x\n"
