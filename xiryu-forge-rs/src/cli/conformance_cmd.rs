@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use super::fired_spec::{describe, identity, load, parse_spec, schema, schema_text, translate, Loaded, Source};
-use super::options::{command, emit, finish, keep_inputs, number, split, Kinds};
+use super::options::{command, domain_file, emit, finish, keep_inputs, number, split, Kinds};
 use super::tools::VERSION;
 use super::{help_scan, include_base_for_path, py_path_str, read_utf8_file, trace_cmd};
 use crate::conformance::{contracts, drive, pbt, ConfErr, Context, Input, Model, Plan, Settings, Strategy, Unit};
@@ -92,7 +92,8 @@ fn parse(argv: &[String]) -> Result<Args, ConfErr> {
 fn check(a: &Args) -> Result<(), ConfErr> {
     let blank = |v: &Option<String>| v.as_ref().is_none_or(|s| s.trim().is_empty());
     let parallel = a.parallel_rate.is_some_and(|r| r != 0.0);
-    let inputs: Vec<&str> = a.files.iter().chain(&a.plan).chain(&a.domain).map(String::as_str).collect();
+    let domain = a.domain.as_deref().map(domain_file);
+    let inputs: Vec<&str> = a.files.iter().chain(&a.plan).chain(&domain).map(String::as_str).collect();
     keep_inputs(&[("--json-out", a.json_out.as_deref()), ("--export-contracts", a.export.as_deref())], &inputs)?;
     if a.strategy.is_some() && a.pbt.is_none() {
         return ConfErr::fail("--pbt-strategy requires --pbt");

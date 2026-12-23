@@ -226,6 +226,48 @@ impl Walk<'_> {
     }
 }
 
+/// The files that the targets select.
+fn find<'a>(a: &'a Args, include: &'a [String], exclude: &[String], format: &str, cwd: &'a Path) -> Result<Walk<'a>, String> {
+    let mut w = Walk {
+        cwd,
+        include: if a.include.is_empty() { include } else { &a.include },
+        exclude: [exclude, &a.exclude].concat(),
+        helm: matches!(format, "k8s" | "auto"),
+        seen: BTreeSet::new(),
+        files: vec![],
+        result: Selection::default(),
+    };
+    if a.targets.is_empty() {
+        w.walk(Path::new("."), false)?
+    }
+    for name in &a.targets {
+        let path = Path::new(name);
+        if path.is_symlink() {
+            w.skip(relative(path, cwd))
+        } else if path.is_file() {
+            w.add(relative(path, cwd))
+        } else if path.is_dir() {
+            w.walk(path, false)?
+        } else {
+            return Err(format!("target not found: {name}"));
+        }
+    }
+    Ok(w)
+}
+
+/// The files that a run reads from its targets, before it writes anything. Problems are left to `discover`.
+pub(super) fn reads(a: &Args) -> Vec<String> {
+    let Some((include, exclude, format, releases)) = pack::selects(&a.pack).filter(|_| !a.stdin) else { return vec![] };
+    let globs = a.include.iter().chain(&a.exclude);
+    let Some(cwd) = std::env::current_dir().ok().filter(|_| globs.clone().all(|g| valid_glob(g).is_ok())) else { return vec![] };
+    let mut files = find(a, &include, &exclude, &format, &cwd).map(|w| w.files).unwrap_or_default();
+    if !releases.is_empty() {
+        let next_to: BTreeSet<_> = files.iter().map(|f| format!("{}/{releases}", parent(f))).collect();
+        files.extend(next_to);
+    }
+    files
+}
+
 pub(super) fn discover(a: &Args, p: &Pack, cwd: &Path) -> Result<Selection, String> {
     for s in a.include.iter().chain(&a.exclude) {
         pack::validate("glob", s, 300)?;
@@ -261,34 +303,7 @@ pub(super) fn discover(a: &Args, p: &Pack, cwd: &Path) -> Result<Selection, Stri
             ..Selection::default()
         });
     }
-    let mut w = Walk {
-        cwd,
-        include: if a.include.is_empty() {
-            &p.include
-        } else {
-            &a.include
-        },
-        exclude: [p.exclude.clone(), a.exclude.clone()].concat(),
-        helm: matches!(p.fmt.as_str(), "k8s" | "auto"),
-        seen: BTreeSet::new(),
-        files: vec![],
-        result: Selection::default(),
-    };
-    if a.targets.is_empty() {
-        w.walk(Path::new("."), false)?
-    }
-    for name in &a.targets {
-        let path = Path::new(name);
-        if path.is_symlink() {
-            w.skip(relative(path, cwd))
-        } else if path.is_file() {
-            w.add(relative(path, cwd))
-        } else if path.is_dir() {
-            w.walk(path, false)?
-        } else {
-            return Err(format!("target not found: {name}"));
-        }
-    }
+    let w = find(a, &p.include, &p.exclude, &p.fmt, cwd)?;
     let mut d = w.result;
     if p.dir {
         let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();

@@ -29,7 +29,9 @@ mod search;
 pub mod select;
 mod value;
 
-pub use child::{end_if_caught, strict_json};
+pub use child::strict_json;
+#[cfg(windows)]
+pub use child::stop_child;
 pub use contrast::{contrast, listing, Compared, Contrast};
 pub use drive::{drive, Input, Settings};
 pub use expr::is_ident;

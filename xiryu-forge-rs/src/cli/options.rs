@@ -1,12 +1,15 @@
 //! Command lines, output and exit codes of the commands that drive an implementation.
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use super::tools::split_llm_cmd;
+use super::tools::{self, split_llm_cmd};
 use super::{help_scan, parse_int_text, trace_cmd};
 use crate::conformance::ConfErr;
 use crate::json::Json;
 use crate::py_text::py_repr;
+use xiryu_decl_ir::toml::parse_toml;
+use xiryu_decl_ir::templates::BUILTIN_TEMPLATES;
 
 /// The options of a command, by whether they take a value.
 pub(super) struct Kinds {
@@ -131,10 +134,57 @@ pub(super) fn command(raw: &str, flag: &str) -> Result<Vec<String>, ConfErr> {
     split_llm_cmd(raw).map_err(|e| ConfErr::msg(format!("{flag} cannot be split into a command line ({e}): {}", py_repr(raw))))
 }
 
-/// Refuse an output that is one of the inputs, under any name, before anything runs.
+/// The file of a `--domain`. A built-in one has none, whatever is in the working directory.
+pub(super) fn domain_file(domain: &str) -> String {
+    Some(tools::resolve_schema_source_arg(domain)).filter(|d| tools::looks_like_schema_path(d)).unwrap_or_default()
+}
+
+/// Refuse an output that is a specification, a file that one names, or another input, before anything is written.
 pub(super) fn keep_inputs(outputs: &[(&str, Option<&str>)], inputs: &[&str]) -> Result<(), String> {
+    if !outputs.iter().any(|(_, p)| p.is_some_and(|p| Path::new(p).is_file())) {
+        return Ok(());
+    }
+    let mut files: Vec<PathBuf> = inputs.iter().map(PathBuf::from).collect();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut next = 0;
+    while let Some(mut file) = files.get(next).cloned() {
+        if file.is_dir() {
+            file.push("domain.toml");
+            files[next] = file.clone();
+        }
+        next += 1;
+        if file.canonicalize().is_ok_and(|p| p.is_file() && seen.insert(p)) {
+            files.extend(named_files(&file));
+        }
+    }
+    let names: Vec<_> = files.iter().map(|p| p.to_string_lossy()).collect();
+    keep_files(outputs, &names.iter().map(|n| &**n).collect::<Vec<_>>())
+}
+
+/// The files in `include PATH` lines and in the `extends` of a domain. Read as text, so that a mistake elsewhere hides none.
+fn named_files(file: &Path) -> Vec<PathBuf> {
+    let Ok(bytes) = std::fs::read(file) else { return vec![] };
+    let folder = file.parent().unwrap_or(Path::new(""));
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.trim_start_matches('\u{feff}');
+    if let Ok(doc) = parse_toml(text) {
+        let parent = doc.get("domain").and_then(|d| d.get("extends")).and_then(|e| e.as_str());
+        return parent.filter(|p| !BUILTIN_TEMPLATES.iter().any(|(name, _)| name == p)).map(|p| folder.join(p)).into_iter().collect();
+    }
+    let named = |line: &str| {
+        let rest = line.trim().strip_prefix("include").filter(|r| r.starts_with(char::is_whitespace))?;
+        // A comment starts at a `#` after a space.
+        let comment = rest.char_indices().find(|&(i, c)| c == '#' && rest[..i].ends_with(char::is_whitespace));
+        Some(rest[..comment.map_or(rest.len(), |(i, _)| i)].trim().to_owned())
+    };
+    text.split(['\n', '\r']).filter_map(named).filter(|n| !n.is_empty()).map(|n| folder.join(n)).collect()
+}
+
+/// Refuse an output that is one of these files, under any name.
+pub(super) fn keep_files(outputs: &[(&str, Option<&str>)], inputs: &[&str]) -> Result<(), String> {
     for (flag, path) in outputs {
-        if let Some(path) = path.filter(|p| *p != "-") {
+        // `-` is a file name for the other options.
+        if let Some(path) = path.filter(|p| *p != "-" || !matches!(*flag, "--json-out" | "--export-contracts")) {
             if inputs.iter().any(|i| same_file(Path::new(path), Path::new(i))) {
                 return Err(format!("{flag} would overwrite the input {}", crate::meta_common::printable(path)));
             }
@@ -157,7 +207,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 /// Write the report file, unless the user stopped the run; what to print, on one line for `--json`.
 pub(super) fn emit(json: &Json, text: String, json_out: Option<&str>, compact: bool) -> Result<String, ConfErr> {
-    crate::conformance::end_if_caught();
+    crate::ending::exit_if_interrupted();
     let pretty = || super::judgment::to_pretty_json(json);
     if let Some(path) = json_out.filter(|p| *p != "-") {
         trace_cmd::write_json_out(path, &pretty())?;
@@ -173,11 +223,44 @@ pub(super) fn emit(json: &Json, text: String, json_out: Option<&str>, compact: b
 
 /// Print the output and exit with its code, or report why there is no verdict.
 pub(super) fn finish(result: Result<(u8, String), ConfErr>) -> ExitCode {
-    crate::conformance::end_if_caught();
+    crate::ending::exit_if_interrupted();
     match result {
         Ok((code, text)) => trace_cmd::write_stdout(&text).map_or_else(|e| e, |()| ExitCode::from(code)),
         Err(ConfErr::Msg(m) | ConfErr::Limit(_, m) | ConfErr::Unsupported(m)) => trace_cmd::fail("ERROR", &m),
         Err(ConfErr::Annotation(m)) => trace_cmd::fail("ANNOTATION ERROR", &m),
         Err(ConfErr::Cli(e)) => e.print_and_exit(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_output_never_replaces_a_named_file() {
+        let folder = std::env::temp_dir().join(format!("xiryu-keep-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        let at = |name: &str| folder.join(name).to_string_lossy().into_owned();
+        for (name, text) in [
+            ("a.xry", "\u{feff}include b.xry\r\n  include\tsub/c.xry # shared\nbroken\nvar z # include note.xry\nincluded note.xry\n"),
+            // A cycle ends.
+            ("b.xry", "include a.xry\ninclude missing.xry\ninclude sub\n"),
+            ("sub/c.xry", "include ../d#1.xry"),
+            ("d#1.xry", "var y\n"),
+            ("d.toml", "[domain]\n\"extends\" = \"sub/base.toml\" # shared\n"),
+            ("sub/base.toml", "[domain]\nextends='../root.toml'\n"),
+            ("root.toml", "[domain]\nextends = \"protocol\"\n"),
+            ("protocol", "not a domain"),
+            ("note.xry", ""),
+        ] {
+            std::fs::write(at(name), text).unwrap();
+        }
+        let refused = |out: &str| keep_inputs(&[("--json-out", Some(&at(out)))], &[&at("a.xry"), &at("d.toml")]).is_err();
+        let kept: Vec<_> = ["a.xry", "b.xry", "sub/c.xry", "d#1.xry", "sub/../b.xry", "d.toml", "sub/base.toml", "root.toml", "protocol", "note.xry", "new.xry", "missing.xry"]
+            .into_iter()
+            .filter(|o| !refused(o))
+            .collect();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(kept, ["protocol", "note.xry", "new.xry", "missing.xry"]);
     }
 }

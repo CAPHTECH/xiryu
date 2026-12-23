@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::io::{Read, Seek};
 use std::process::{Command, ExitCode, Stdio};
+use crate::mem_cap::SpawnTracked as _;
+use crate::solver::wait_child_cancellable_pred;
 #[cfg(windows)]
 use crate::win_job;
 
@@ -634,26 +636,24 @@ pub fn run_llm(llm_cmd: &[String], prompt: &str) -> Result<String, CliErr> {
     let Some((prog, rest)) = llm_cmd.split_first() else {
         return Err(CliErr::msg("--llm-cmd is empty"));
     };
-    let mut child = Command::new(prog)
+    let child = Command::new(prog)
         .args(rest)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_tracked()
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 CliErr::msg(format!("LLM command not found: {prog}"))
             } else {
                 CliErr::msg(format!("cannot run LLM command {prog}: {e}"))
             }
-        })?;
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write as _;
-        let _ = stdin.write_all(prompt.as_bytes());
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| CliErr::msg(format!("cannot run LLM command {prog}: {e}")))?;
+        })?
+        .ended_gently();
+    let (status, stdout, stderr) =
+        wait_child_cancellable_pred(prog, child, Some(prompt.as_bytes()), crate::solver::is_interrupted)
+            .map_err(|e| CliErr::msg(format!("cannot run LLM command {prog}: {}", e.message())))?;
+    let output = std::process::Output { status, stdout, stderr };
     let stdout = String::from_utf8(output.stdout).map_err(|_| {
         CliErr::msg(format!("LLM command wrote non-UTF-8 output: {prog}"))
     })?;
@@ -755,16 +755,8 @@ pub fn declarative_schema_mode(toml_path: &Path) -> Result<String, String> {
 }
 
 fn python_is_ge_311(py: &Path) -> bool {
-    Command::new(py)
-        .args([
-            "-c",
-            "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|st| st.success())
+    let check = "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)";
+    crate::solver::probe_output("python", Command::new(py).args(["-c", check])).is_ok_and(|out| out.status.success())
 }
 
 pub fn find_python_exe() -> Option<PathBuf> {
@@ -799,10 +791,10 @@ pub fn find_python_exe() -> Option<PathBuf> {
 /// * Unix: SIGTERM / SIGINT / SIGHUP received while the child runs are forwarded to it (signals this
 ///   process ignores, e.g. SIGHUP under `nohup`, stay ignored and are inherited by the child as before).
 ///   If the child dies by that signal, this process then dies by it too (the shell shows 128+N).
-/// * Windows: the child is put in a Job Object with KILL_ON_JOB_CLOSE, so it is terminated when this
-///   process exits for any reason (best effort: if the job cannot be set up the child still runs);
+/// * Windows: the child is in the Job Object of this process (`win_job::contain`), so it is terminated when this
+///   process is ended by force (best effort: if the job cannot be set up the child still runs);
 ///   Ctrl-C / Ctrl-Break are left to the child while it runs.
-fn run_forwarding_signals(cmd: &mut Command) -> std::io::Result<std::process::ExitStatus> {
+pub(crate) fn run_forwarding_signals(cmd: &mut Command) -> std::io::Result<std::process::ExitStatus> {
     #[cfg(unix)]
     {
         sigfwd::run(cmd)
@@ -810,8 +802,6 @@ fn run_forwarding_signals(cmd: &mut Command) -> std::io::Result<std::process::Ex
     #[cfg(windows)]
     {
         let mut child = cmd.spawn()?;
-        // Never closed: the OS closes it when this process exits, whatever ends it.
-        std::mem::forget(win_job::Job::of(&child));
         win_job::ignore_console_interrupts();
         child.wait()
     }
@@ -835,7 +825,6 @@ mod sigfwd {
     const FORWARDED: [i32; 3] = [SIGTERM, SIGINT, SIGHUP];
     const SIG_DFL: usize = 0;
     const SIG_IGN: usize = 1;
-    const SIG_ERR: usize = usize::MAX;
 
     extern "C" {
         fn signal(signum: i32, handler: usize) -> usize;
@@ -866,15 +855,12 @@ mod sigfwd {
         // Install before spawning so no signal falls between spawn and install. A caught signal is reset
         // to the default action in the child on exec; an ignored one would stay ignored, so signals that
         // were ignored here are put back to SIG_IGN before spawning (the child inherits that, as before).
-        let mut installed: Vec<i32> = Vec::new();
         for sig in FORWARDED {
             let old = unsafe { signal(sig, forward as extern "C" fn(i32) as usize) };
             if old == SIG_IGN {
                 unsafe {
                     signal(sig, SIG_IGN);
                 }
-            } else if old != SIG_ERR {
-                installed.push(sig);
             }
         }
         let result = cmd.spawn().and_then(|mut child| {
@@ -889,15 +875,12 @@ mod sigfwd {
             CHILD.store(0, Ordering::SeqCst);
             st
         });
-        for sig in installed {
-            unsafe {
-                signal(sig, SIG_DFL);
-            }
-        }
+        crate::ending::listen();
         // A signal that arrived while no child was running (spawn failed) still ends this process.
         let late = PENDING.swap(0, Ordering::SeqCst);
         if late != 0 && result.is_err() {
             unsafe {
+                signal(late, SIG_DFL);
                 kill(std::process::id() as i32, late);
             }
         }
@@ -999,8 +982,10 @@ pub(super) fn python_output(raw_args: &[String], what: &str) -> Result<(u8, Stri
     let status = sigfwd::run(&mut cmd);
     #[cfg(windows)]
     let status = cmd.spawn().and_then(|mut child| {
-        let _job = win_job::Job::of(&child);
-        child.wait()
+        let status = child.wait();
+        // Python had its own Ctrl-C and has cleaned up.
+        crate::ending::exit_if_interrupted();
+        status
     });
     #[cfg(not(any(unix, windows)))]
     let status = cmd.status();

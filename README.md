@@ -383,7 +383,16 @@ caught in the instant between its start and its registration. Its temporary dire
 directory. Raise the cap for a legitimately large spec; see
 [docs/dsl-reference.en.md](docs/dsl-reference.en.md) for the parse-time limits that usually stop such specs first. On Unix, the native binary reports a delegated `xiryu-forge/delegate.py` that was killed by signal N as exit `128 + N`;
 SIGTERM / SIGINT / SIGHUP sent to the native process are forwarded to that child, and the native process then ends
-by the same signal, so `kill -TERM <native PID>` shows 143 in a shell and leaves no `xiryu-forge/delegate.py` behind. On Windows the native binary puts the child in a Job Object (kill on close), so the child ends with the native process; this is best effort: if the job cannot be created or the child cannot be assigned to it (for example, the native process already runs in a job that does not allow it), the child still runs without it and can outlive a native process that is killed, e.g. by `taskkill /F`.
+by the same signal, so `kill -TERM <native PID>` shows 143 in a shell and leaves no `xiryu-forge/delegate.py` behind.
+
+SIGHUP, SIGINT and SIGTERM (Windows: Ctrl-C and Ctrl-Break) end what the native binary started (CaDiCaL, the kernels,
+an LLM command, the implementation under test, Python) and remove its temporary directories. A long search stops
+after about a second. On Unix, an LLM command first gets the signal itself and half a second to end what it started;
+programs started by an LLM command or by a solver wrapper are otherwise not ended. A forced end cannot clean up:
+after `kill -9` the started programs keep running, and temporary directories stay on every system. On Windows
+the native binary runs in a Job Object (kill on close), so what it started also ends after `taskkill /F`; this is
+best effort: if the job cannot be set up (for example, inside a job that does not allow it), those programs can
+outlive it.
 
 ## CI guard: `xiryu guard` and the GitHub Action
 

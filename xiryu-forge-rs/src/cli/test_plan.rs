@@ -320,7 +320,7 @@ fn minimize(l: &Line) -> Result<(u8, String), ConfErr> {
             Ok(r) => r.json(&p.model, &Context { domain: Some(&p.domain), version: VERSION }),
             // No verdict is no reproduction, unless the user stopped it.
             Err(_) => {
-                crate::conformance::end_if_caught();
+                crate::ending::exit_if_interrupted();
                 return Ok(false);
             }
         };
