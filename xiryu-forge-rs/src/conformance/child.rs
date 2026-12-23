@@ -38,8 +38,11 @@ pub struct Child {
     /// What the child wrote after its last answer.
     pub trailing: Option<String>,
     killed: bool,
+    tie: group::Tie,
     /// Its `TMPDIR`, removed after the process group is gone.
     _files: TempDirGuard,
+    /// Dropped last: from then on a signal ends this process as usual, also while it waits to write its output.
+    _armed: group::Armed,
 }
 
 fn read_lines(mut out: impl Read, send: impl Fn(Line) -> bool) {
@@ -78,6 +81,8 @@ impl Child {
     pub fn start(argv: &[String], timeout: f64) -> Result<Child, ConfErr> {
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // Before anything exists that a signal could leave behind.
+        let armed = group::Armed::new();
         let files = TempDirGuard::new().map_err(|e| ConfErr::msg(e.message()))?;
         cmd.env("TMPDIR", files.path());
         if cfg!(windows) {
@@ -87,7 +92,7 @@ impl Child {
         let mut process = cmd.spawn().map_err(|e| {
             ConfErr::msg(format!("cannot start --cmd {}: {}", crate::py_text::py_repr(&argv[0]), crate::py_text::py_strerror(&e)))
         })?;
-        group::watch(process.id());
+        let tie = group::tie(&process);
         let (Some(mut stdin), Some(stdout), Some(mut stderr)) = (process.stdin.take(), process.stdout.take(), process.stderr.take())
         else {
             return ConfErr::fail("internal error: the implementation has no pipes; no verdict");
@@ -130,7 +135,9 @@ impl Child {
             stderr_done,
             trailing: None,
             killed: false,
+            tie,
             _files: files,
+            _armed: armed,
         })
     }
 
@@ -225,9 +232,9 @@ impl Child {
     fn kill(&mut self) {
         if !std::mem::replace(&mut self.killed, true) {
             self.requests = None;
-            group::kill(&mut self.process);
+            group::kill(&mut self.process, &mut self.tie);
             self.wait(Duration::from_secs(5));
-            group::watch(0);
+            group::release();
         }
     }
 }
@@ -320,13 +327,15 @@ mod group {
     /// every wait for an answer; the run then removes its files and `end_if_caught` reports the signal. A second
     /// signal ends this process at once. Only async-signal-safe calls are made here.
     extern "C" fn stop(sig: i32) {
+        // In this order: `tie` sets the group first and then looks for a signal, so one of the two ends the group.
+        let repeated = CAUGHT.swap(sig, Ordering::SeqCst) != 0;
         let pid = ACTIVE.load(Ordering::SeqCst);
         // SAFETY: plain system calls.
         unsafe {
             if pid > 0 {
                 send_signal(-pid, SIGKILL);
             }
-            if CAUGHT.swap(sig, Ordering::SeqCst) != 0 {
+            if repeated {
                 signal(sig, SIG_DFL);
                 send_signal(std::process::id() as i32, sig);
             }
@@ -351,21 +360,53 @@ mod group {
         }
     }
 
-    pub fn watch(pid: u32) {
-        ACTIVE.store(pid as i32, Ordering::SeqCst);
-        if pid > 0 {
-            for sig in [1, 2, 15] {
-                // SAFETY: installs a handler that only makes async-signal-safe calls; an ignored signal stays ignored.
-                unsafe {
-                    if signal(sig, stop as extern "C" fn(i32) as usize) == SIG_IGN {
-                        signal(sig, SIG_IGN);
-                    }
+    fn handle(handler: usize) {
+        for sig in [1, 2, 15] {
+            // SAFETY: the handler only makes async-signal-safe calls; an ignored signal stays ignored.
+            unsafe {
+                if signal(sig, handler) == SIG_IGN {
+                    signal(sig, SIG_IGN);
                 }
             }
         }
     }
 
-    pub fn kill(child: &mut Child) {
+    /// Catches the signals that end this process while a child exists. The child's `exec` resets them.
+    pub struct Armed;
+
+    impl Armed {
+        pub fn new() -> Self {
+            handle(stop as extern "C" fn(i32) as usize);
+            Armed
+        }
+    }
+
+    impl Drop for Armed {
+        fn drop(&mut self) {
+            // A caught signal is still to be reported by `end_if_caught`.
+            if !caught() {
+                handle(SIG_DFL);
+            }
+        }
+    }
+
+    pub type Tie = ();
+
+    /// End the group of `child` with this process, also if a signal came while it started.
+    pub fn tie(child: &Child) -> Tie {
+        ACTIVE.store(child.id() as i32, Ordering::SeqCst);
+        if caught() {
+            // SAFETY: a signal to the group this process created.
+            unsafe {
+                send_signal(-(child.id() as i32), SIGKILL);
+            }
+        }
+    }
+    pub fn release() {
+        ACTIVE.store(0, Ordering::SeqCst);
+    }
+
+    pub fn kill(child: &mut Child, _tie: &mut Tie) {
         // SAFETY: a signal to the group this process created.
         unsafe {
             send_signal(-(child.id() as i32), SIGKILL);
@@ -383,17 +424,36 @@ mod group {
     use std::os::windows::process::CommandExt;
     use std::process::{Child, Command, ExitStatus, Stdio};
 
+    use crate::win_job::Job;
+
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
 
     pub fn separate(cmd: &mut Command) {
         cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
     }
-    pub fn watch(_pid: u32) {}
+    pub struct Armed;
+
+    impl Armed {
+        pub fn new() -> Self {
+            Armed
+        }
+    }
+
+    /// Ends the child and what it started, also if this process is ended by force or the child exits first.
+    pub type Tie = Option<Job>;
+
+    pub fn tie(child: &Child) -> Tie {
+        Job::of(child)
+    }
+    pub fn release() {}
     pub fn caught() -> bool {
         false
     }
     pub fn end_if_caught() {}
-    pub fn kill(child: &mut Child) {
+    pub fn kill(child: &mut Child, tie: &mut Tie) {
+        if tie.take().is_some() {
+            return;
+        }
         let tool = std::env::var_os("SystemRoot")
             .map_or_else(|| "taskkill".into(), |r| std::path::PathBuf::from(r).join("System32").join("taskkill.exe"));
         let _ = Command::new(tool).args(["/F", "/T", "/PID", &child.id().to_string()])

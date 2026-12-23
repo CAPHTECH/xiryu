@@ -10,7 +10,7 @@ use super::options::{command, finish, Kinds, Line};
 use super::tools::VERSION;
 use super::{capability, help_scan, include_base_for_path, read_utf8_file, test_compose, test_guide};
 use crate::conformance::evidence::{at, canonical, failure, index, list, string};
-use crate::conformance::{document, drive, int, obj, reduce_steps, strings, text, ConfErr, Context, Input, Plan, Settings, MAX_DEPTH, MAX_EPISODES, SCHEMA};
+use crate::conformance::{document, drive, int, obj, reduce_steps, strict_json, strings, text, ConfErr, Context, Input, Plan, Settings, MAX_DEPTH, MAX_EPISODES, SCHEMA};
 use crate::json::{parse_json, Json};
 use crate::meta_common::printable;
 use crate::sha256::sha256_hex;
@@ -59,7 +59,10 @@ pub(super) fn open(domain: &str, spec: &str, obs: &str) -> Result<Planned, ConfE
 }
 
 pub(super) fn read_json(path: &str) -> Result<Json, ConfErr> {
-    parse_json(&read_utf8_file(Path::new(path))?).map_err(|e| ConfErr::msg(format!("{path}: invalid JSON: {e}")))
+    let text = read_utf8_file(Path::new(path))?;
+    // A key given twice has no single meaning.
+    strict_json(&text, path)?;
+    parse_json(&text).map_err(|e| ConfErr::msg(format!("{path}: invalid JSON: {e}")))
 }
 
 /// Write a file that must not exist.
@@ -280,6 +283,9 @@ fn boundaries(p: &mut Planned, action: &str) -> Result<Vec<Json>, ConfErr> {
 /// The failing case of a report as a plan of its own.
 pub(super) fn extracted(report: &Json) -> Result<Json, ConfErr> {
     failure(report)?;
+    if string(report, &["schema"])? != "xiryu-conformance/v1" || at(report, &["exit_code"])?.as_i64() != Some(1) {
+        return ConfErr::fail("expected a conformance report of a violation");
+    }
     let doc = at(report, &["plan", "document"])?;
     let step = index(report, &["violation", "step"])?;
     let Some(case) = list(doc, &["cases"])?.get(index(report, &["violation", "episode"])?) else {

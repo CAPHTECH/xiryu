@@ -183,6 +183,12 @@ serve(lambda: s.update(state="start"), step, s.copy)
         self.assertEqual(result["status"], "COVERAGE_INSUFFICIENT")
         self.assertFalse((self.tmp / "partial/failure.json").exists())
 
+    def test_the_report_goes_outside_the_directory(self):
+        for name in ["r.json", "sub/r.json"]:
+            error = self.drive(2, "--pbt", self.tmp / "inside", "--json-out", self.tmp / "inside" / name)
+            self.assertIn("outside the --pbt directory", error)
+            self.assertFalse((self.tmp / "inside").exists())
+
     def test_reduction_keeps_the_same_failure(self):
         # The last request of a history cut too short fails for another reason: that is not the failure found.
         shutil.copy(PAY / "payment.py", self.tmp)

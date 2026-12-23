@@ -76,7 +76,8 @@ Reducing the implementation limit alone fails the obligation at retry count 1.
 Reducing both limits in the design and implementation still fails the independent
 model requirements. Always inspect that verdict before testing the implementation.
 
-Extract and minimize operate on single-episode violations. They preserve the property
+Extract and minimize operate on single-episode violations. A saved report with a repeated key,
+another schema or an exit code that contradicts its status is refused (2). They preserve the property
 setting and input digests. Minimize verifies the original twice and tries deleting
 one prefix action at a time. For 16 or more actions it first tries deleting contiguous blocks with up to half the remaining budget. It accepts only repeated matches of reason, last action,
 observed state and sampled belief. Forbidden states also match the conditions and shared state. It can miss shorter cases, especially with

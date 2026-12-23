@@ -223,6 +223,9 @@ class GoldenTest(unittest.TestCase):
         self.assertEqual(regen.normalize(report, None, nt=True), report.replace("tri\\\\", "tri/"))
         self.assertEqual(regen.normalize(report, None, nt=False), report)
         self.assertEqual(regen.normalize(report.replace("conformance", "other"), None, nt=True), report.replace("conformance", "other"))
+        # What the implementation answered is compared as it is.
+        state = '{"schema": "xiryu-conformance/v1", "state": {"version": "1.2.3", "elapsed_ms": 42}}'
+        self.assertEqual(regen.normalize(state, None), state)
         self.assertEqual(regen.case_paths({"args": ["check", "--json", "examples/declarative/order_starvation.dsl",
                                                     "{TMP}/a.xry", "-o", "out.json"]}),
                          ["examples/declarative/order_starvation.dsl"])

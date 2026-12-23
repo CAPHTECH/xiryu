@@ -913,6 +913,13 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             output,
         );
     }
+    let given: Vec<_> = specs.iter().map(|s| s.to_string_lossy()).collect();
+    let mut inputs: Vec<&str> = given.iter().map(|s| &**s).collect();
+    inputs.extend(domain.as_deref());
+    let emitted = emit_xry.as_ref().map(|p| p.to_string_lossy());
+    if let Err(m) = options::keep_inputs(&[("--json-out", output.file), ("--emit-xry", emitted.as_deref())], &inputs) {
+        return CliErr::msg(m).print_and_exit();
+    }
     if let Some(ref pb_dir) = proof_bundle {
         if specs.len() > 1 {
             return CliErr::msg("--proof-bundle supports only a single spec").print_and_exit();
@@ -1584,6 +1591,12 @@ fn cmd_meta(args: &[String]) -> ExitCode {
         return CliErr::msg("the following arguments are required: spec").print_and_exit();
     };
 
+    let report = json_out.as_ref().map(|p| p.to_string_lossy());
+    let model = spec_path.to_string_lossy();
+    let inputs: Vec<&str> = [Some(&*model), domain.as_deref()].into_iter().flatten().collect();
+    if let Err(m) = options::keep_inputs(&[("--json-out", report.as_deref())], &inputs) {
+        return CliErr::msg(m).print_and_exit();
+    }
     let observation = match obs {
         Some(path) => {
             let Some(report) = json_out.as_deref() else {

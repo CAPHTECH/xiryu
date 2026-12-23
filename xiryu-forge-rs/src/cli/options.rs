@@ -1,4 +1,5 @@
 //! Command lines, output and exit codes of the commands that drive an implementation.
+use std::path::Path;
 use std::process::ExitCode;
 
 use super::tools::split_llm_cmd;
@@ -13,9 +14,13 @@ pub(super) struct Kinds {
     pub valued: &'static [&'static str],
 }
 
-/// The value looks like an option, not like a negative number or a text with spaces.
-fn optionlike(v: &str) -> bool {
-    v.len() > 1 && v.starts_with('-') && !v.contains(' ') && !help_scan::is_negative_number(v)
+impl Kinds {
+    /// The word is an option, or looks like one: not a negative number or a text with spaces.
+    fn optionlike(&self, v: &str) -> bool {
+        let name = v.split_once('=').map_or(v, |(n, _)| n);
+        v.len() > 1 && v.starts_with('-')
+            && (self.flags.contains(&name) || self.valued.contains(&name) || !v.contains(' ') && !help_scan::is_negative_number(v))
+    }
 }
 
 /// File names, and the options in the order given. A flag has an empty value.
@@ -27,7 +32,7 @@ pub(super) fn split(argv: &[String], kinds: &Kinds) -> Result<(Vec<String>, Vec<
             files.extend(it.cloned());
             break;
         }
-        if !optionlike(arg) {
+        if !kinds.optionlike(arg) {
             files.push(arg.clone());
             continue;
         }
@@ -39,7 +44,7 @@ pub(super) fn split(argv: &[String], kinds: &Kinds) -> Result<(Vec<String>, Vec<
             }
             options.push((name, String::new()));
         } else if let Some(name) = known(kinds.valued) {
-            let Some(value) = inline.or_else(|| it.next().filter(|v| !optionlike(v)).cloned()) else {
+            let Some(value) = inline.or_else(|| it.next().filter(|v| !kinds.optionlike(v)).cloned()) else {
                 return ConfErr::fail(format!("argument {name}: expected one argument"));
             };
             options.push((name, value));
@@ -66,7 +71,7 @@ impl Line {
         while let Some(arg) = it.next() {
             if let Some(name) = paired.iter().find(|p| *p == arg) {
                 match (it.next(), it.next()) {
-                    (Some(a), Some(b)) if !optionlike(a) && !optionlike(b) => pairs.push((*name, a.clone(), b.clone())),
+                    (Some(a), Some(b)) if !kinds.optionlike(a) && !kinds.optionlike(b) => pairs.push((*name, a.clone(), b.clone())),
                     _ => return ConfErr::fail(format!("argument {name}: expected 2 arguments")),
                 }
                 continue;
@@ -126,8 +131,33 @@ pub(super) fn command(raw: &str, flag: &str) -> Result<Vec<String>, ConfErr> {
     split_llm_cmd(raw).map_err(|e| ConfErr::msg(format!("{flag} cannot be split into a command line ({e}): {}", py_repr(raw))))
 }
 
-/// Write the report file; what to print, on one line for `--json`.
+/// Refuse an output that is one of the inputs, under any name, before anything runs.
+pub(super) fn keep_inputs(outputs: &[(&str, Option<&str>)], inputs: &[&str]) -> Result<(), String> {
+    for (flag, path) in outputs {
+        if let Some(path) = path.filter(|p| *p != "-") {
+            if inputs.iter().any(|i| same_file(Path::new(path), Path::new(i))) {
+                return Err(format!("{flag} would overwrite the input {}", crate::meta_common::printable(path)));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Both names lead to one existing file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+        id(a).is_some_and(|x| Some(x) == id(b))
+    }
+    #[cfg(not(unix))]
+    a.canonicalize().is_ok_and(|x| b.canonicalize().is_ok_and(|y| x == y))
+}
+
+/// Write the report file, unless the user stopped the run; what to print, on one line for `--json`.
 pub(super) fn emit(json: &Json, text: String, json_out: Option<&str>, compact: bool) -> Result<String, ConfErr> {
+    crate::conformance::end_if_caught();
     let pretty = || super::judgment::to_pretty_json(json);
     if let Some(path) = json_out.filter(|p| *p != "-") {
         trace_cmd::write_json_out(path, &pretty())?;

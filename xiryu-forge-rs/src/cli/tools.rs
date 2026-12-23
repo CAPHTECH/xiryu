@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::io::{Read, Seek};
 use std::process::{Command, ExitCode, Stdio};
+#[cfg(windows)]
+use crate::win_job;
 
 use xiryu_decl_ir::templates::BUILTIN_TEMPLATES;
 
@@ -531,70 +533,33 @@ pub fn split_llm_cmd(raw: &str) -> Result<Vec<String>, String> {
     }
 }
 
+/// Python's `shlex.split`. A backslash in double quotes only escapes `"` and itself.
 fn split_shlex_posix(raw: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    let chars: Vec<char> = raw.chars().collect();
-    let mut i = 0usize;
-    let n = chars.len();
-    while i < n {
-        while i < n && chars[i].is_whitespace() {
-            i += 1;
-        }
-        if i >= n {
-            break;
-        }
-        let mut buf = String::new();
-        while i < n && !chars[i].is_whitespace() {
-            match chars[i] {
-                '\'' => {
-                    i += 1;
-                    while i < n && chars[i] != '\'' {
-                        buf.push(chars[i]);
-                        i += 1;
+    // The word being read. An empty pair of quotes is a word too.
+    let mut word: Option<String> = None;
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' | '\r' | '\n' => out.extend(word.take()),
+            '\'' | '"' => {
+                let buf = word.get_or_insert_default();
+                loop {
+                    match chars.next().ok_or("No closing quotation")? {
+                        q if q == c => break,
+                        '\\' if c == '"' => match chars.next().ok_or("No escaped character")? {
+                            e @ ('"' | '\\') => buf.push(e),
+                            other => buf.extend(['\\', other]),
+                        },
+                        other => buf.push(other),
                     }
-                    if i >= n {
-                        return Err("No closing quotation".to_string());
-                    }
-                    i += 1;
-                }
-                '"' => {
-                    i += 1;
-                    while i < n && chars[i] != '"' {
-                        if chars[i] == '\\' && i + 1 < n {
-                            let next = chars[i + 1];
-                            if matches!(next, '"' | '\\' | '$' | '`' | '\n') {
-                                if next != '\n' {
-                                    buf.push(next);
-                                }
-                                i += 2;
-                                continue;
-                            }
-                        }
-                        buf.push(chars[i]);
-                        i += 1;
-                    }
-                    if i >= n {
-                        return Err("No closing quotation".to_string());
-                    }
-                    i += 1;
-                }
-                '\\' => {
-                    if i + 1 >= n {
-                        return Err("No escaped character".to_string());
-                    }
-                    if chars[i + 1] != '\n' {
-                        buf.push(chars[i + 1]);
-                    }
-                    i += 2;
-                }
-                c => {
-                    buf.push(c);
-                    i += 1;
                 }
             }
+            '\\' => word.get_or_insert_default().push(chars.next().ok_or("No escaped character")?),
+            c => word.get_or_insert_default().push(c),
         }
-        out.push(buf);
     }
+    out.extend(word);
     Ok(out)
 }
 
@@ -845,7 +810,8 @@ fn run_forwarding_signals(cmd: &mut Command) -> std::io::Result<std::process::Ex
     #[cfg(windows)]
     {
         let mut child = cmd.spawn()?;
-        win_job::kill_child_with_parent(&child);
+        // Never closed: the OS closes it when this process exits, whatever ends it.
+        std::mem::forget(win_job::Job::of(&child));
         win_job::ignore_console_interrupts();
         child.wait()
     }
@@ -957,108 +923,6 @@ mod sigfwd {
     }
 }
 
-#[cfg(windows)]
-mod win_job {
-    //! Kernel32 Job Object calls declared directly (kernel32 is linked by `std`), so no crate (e.g.
-    //! `windows-sys`) is added. Layouts follow the Win32 SDK definitions of
-    //! JOBOBJECT_EXTENDED_LIMIT_INFORMATION for 64-bit and 32-bit targets.
-    use std::os::windows::io::AsRawHandle;
-    use std::process::Child;
-
-    type Handle = *mut core::ffi::c_void;
-    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: i32 = 9;
-    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct BasicLimitInformation {
-        per_process_user_time_limit: i64,
-        per_job_user_time_limit: i64,
-        limit_flags: u32,
-        minimum_working_set_size: usize,
-        maximum_working_set_size: usize,
-        active_process_limit: u32,
-        affinity: usize,
-        priority_class: u32,
-        scheduling_class: u32,
-    }
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct IoCounters {
-        read_operation_count: u64,
-        write_operation_count: u64,
-        other_operation_count: u64,
-        read_transfer_count: u64,
-        write_transfer_count: u64,
-        other_transfer_count: u64,
-    }
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct ExtendedLimitInformation {
-        basic_limit_information: BasicLimitInformation,
-        io_info: IoCounters,
-        process_memory_limit: usize,
-        job_memory_limit: usize,
-        peak_process_memory_used: usize,
-        peak_job_memory_used: usize,
-    }
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn CreateJobObjectW(attrs: *mut core::ffi::c_void, name: *const u16) -> Handle;
-        fn SetInformationJobObject(job: Handle, class: i32, info: *mut core::ffi::c_void, len: u32) -> i32;
-        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
-        fn CloseHandle(h: Handle) -> i32;
-        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
-    }
-
-    const CTRL_C_EVENT: u32 = 0;
-    const CTRL_BREAK_EVENT: u32 = 1;
-
-    /// Ctrl-C / Ctrl-Break reach every process on the console, the child included. This process
-    /// ignores them while it waits, so the child can finish its own cleanup before it exits and
-    /// the job is closed. (A handler routine, unlike `SetConsoleCtrlHandler(NULL, TRUE)`, is not
-    /// inherited by the child.)
-    unsafe extern "system" fn ignore_ctrl_c(event: u32) -> i32 {
-        i32::from(event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
-    }
-
-    pub fn ignore_console_interrupts() {
-        unsafe {
-            SetConsoleCtrlHandler(Some(ignore_ctrl_c), 1);
-        }
-    }
-
-    /// The job handle is deliberately never closed: it is closed by the OS when this process exits,
-    /// which kills the child (and any process it started) if it is still running.
-    /// Best effort, not a guarantee: if the job cannot be created or configured, or the child cannot be
-    /// assigned (e.g. this process runs in a job that does not allow it), the child runs untied (a job
-    /// that was created is closed again), so a forced kill of this process (`taskkill /F`) can leave
-    /// it running. There is no fallback: a forced termination cannot be intercepted to kill the child.
-    /// Processes that the child starts before the assignment (right after spawn) are not in the job.
-    pub fn kill_child_with_parent(child: &Child) {
-        unsafe {
-            let job = CreateJobObjectW(core::ptr::null_mut(), core::ptr::null());
-            if job.is_null() {
-                return;
-            }
-            let mut info = ExtendedLimitInformation::default();
-            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let ok = SetInformationJobObject(
-                job,
-                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
-                &mut info as *mut ExtendedLimitInformation as *mut core::ffi::c_void,
-                core::mem::size_of::<ExtendedLimitInformation>() as u32,
-            );
-            if ok == 0 || AssignProcessToJobObject(job, child.as_raw_handle() as Handle) == 0 {
-                CloseHandle(job);
-            }
-        }
-    }
-}
-
 pub(super) fn configure_python_tools(cmd: &mut Command, repo_root: &Path) {
     // Hand the bundled solver next to this binary to the Python runner, so delegated commands
     // resolve CaDiCaL exactly as the native ones do (an explicit XIRYU_CADICAL still wins).
@@ -1133,7 +997,12 @@ pub(super) fn python_output(raw_args: &[String], what: &str) -> Result<(u8, Stri
     // Unlike a delegated command, this process goes on, so Windows must keep its Ctrl-C.
     #[cfg(unix)]
     let status = sigfwd::run(&mut cmd);
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let status = cmd.spawn().and_then(|mut child| {
+        let _job = win_job::Job::of(&child);
+        child.wait()
+    });
+    #[cfg(not(any(unix, windows)))]
     let status = cmd.status();
     let status = status.map_err(failed)?;
     let mut shown = String::new();
@@ -1199,6 +1068,16 @@ mod tests {
             vec!["claude", "-p", "--model", "sonnet 4"]
         );
         assert!(split_shlex_posix("claude 'unclosed").is_err());
+        // Each result is what Python's `shlex.split` returns.
+        for (raw, want) in [
+            (r#"x "a\$b" "a\`b" "a\"b" "a\\b""#, &["x", r"a\$b", r"a\`b", r#"a"b"#, r"a\b"][..]),
+            ("x '' \"\" a''b", &["x", "", "", "ab"]),
+            ("x a\\ b \"p\\\nq\" p\\\nq", &["x", "a b", "p\\\nq", "p\nq"]),
+            ("x\u{a0}y\tz\r\nw", &["x\u{a0}y", "z", "w"]),
+        ] {
+            assert_eq!(split_shlex_posix(raw).unwrap(), want, "{raw}");
+        }
+        assert!(split_shlex_posix("x \\").is_err() && split_shlex_posix("x \"a\\").is_err());
         assert_eq!(
             split_windows_cmd(r#"C:\tools\llm.exe "arg with spaces" 'single'"#).unwrap(),
             vec![r"C:\tools\llm.exe", "arg with spaces", "single"]

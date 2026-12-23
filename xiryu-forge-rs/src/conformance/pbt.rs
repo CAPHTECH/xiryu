@@ -33,7 +33,7 @@ pub struct Saved {
 pub fn prepare(dir: &Path, json_out: Option<&str>) -> Result<(), ConfErr> {
     let absolute = |p: &Path| crate::annotations::py_resolve(p);
     if let Some(out) = json_out.filter(|p| *p != "-") {
-        if absolute(Path::new(out)).parent() == Some(&absolute(dir)) {
+        if absolute(Path::new(out)).starts_with(absolute(dir)) {
             return ConfErr::fail("write --json-out outside the --pbt directory (report.json is provided)");
         }
     }

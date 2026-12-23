@@ -576,6 +576,10 @@ pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
     };
     let payload = report.dumps_indented() + "\n";
     let json_out = args.json_out.as_deref();
+    let inputs: Vec<&str> = args.spec.iter().chain(&args.trace).map(String::as_str).collect();
+    if let Err(m) = super::options::keep_inputs(&[("--json-out", json_out)], &inputs) {
+        return fail("ERROR", &m);
+    }
     let stdout_text = if args.json {
         if let Some(path) = json_out.filter(|p| *p != "-") {
             if let Err(m) = write_json_out(path, &payload) {

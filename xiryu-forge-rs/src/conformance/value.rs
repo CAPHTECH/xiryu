@@ -26,7 +26,7 @@ pub struct Num {
     e: i32,
 }
 
-fn too_large() -> Fault {
+pub fn too_large() -> Fault {
     Fault::Limit("a number needs more than 38 significant digits (no verdict)".into())
 }
 
@@ -64,10 +64,13 @@ impl Num {
         if let (Some(a), Some(b)) = (self.at(e), other.at(e)) {
             return a.cmp(&b);
         }
-        // Too far apart for one scale: sign, then magnitude.
+        // No common scale: the sign, then the position of the first digit, then the digits from there on.
+        let key = |n: Num| {
+            let digits = n.m.unsigned_abs().to_string();
+            (i64::from(n.e) + digits.len() as i64, digits.trim_end_matches('0').to_owned())
+        };
         let sign = self.m.signum().cmp(&other.m.signum());
-        let size = |n: Num| i64::from(n.e) + n.m.unsigned_abs().to_string().len() as i64;
-        sign.then_with(|| if self.m < 0 { size(other).cmp(&size(self)) } else { size(self).cmp(&size(other)) })
+        sign.then_with(|| if self.m < 0 { key(other).cmp(&key(self)) } else { key(self).cmp(&key(other)) })
     }
     pub fn arith(op: char, a: Num, b: Num) -> Ev<Num> {
         let dec = a.dec || b.dec;
@@ -83,13 +86,13 @@ impl Num {
     pub fn negate(self) -> Ev<Num> {
         Ok(Num { m: self.m.checked_neg().ok_or_else(too_large)?, ..self })
     }
-    /// The value if it is a whole number.
+    /// The value if it is a whole number; the nearest `i128` for one beyond its range.
     pub fn whole(self) -> Ev<Option<i128>> {
         if self.m == 0 {
             return Ok(Some(0));
         }
         if self.e >= 0 {
-            return self.at(0).map(Some).ok_or_else(too_large);
+            return Ok(Some(self.at(0).unwrap_or(if self.m < 0 { i128::MIN } else { i128::MAX })));
         }
         let unit = 10i128.checked_pow(self.e.unsigned_abs());
         Ok(unit.filter(|u| self.m % u == 0).map(|u| self.m / u))
@@ -214,5 +217,23 @@ mod tests {
         assert_eq!(d("-1e900").compare(Num::int(5)), Ordering::Less);
         assert_eq!(d("1e-900").compare(Num::int(0)), Ordering::Greater);
         assert_eq!(d("-1e900").compare(d("-1e899")), Ordering::Less);
+        assert_eq!((d("1e39").whole().unwrap(), d("-1e39").whole().unwrap()), (Some(i128::MAX), Some(i128::MIN)));
+    }
+
+    #[test]
+    fn numbers_without_a_common_scale_compare_by_their_digits() {
+        let d = |t: &str| Num::decimal(t).unwrap();
+        let zeros = |n: usize| "0".repeat(n);
+        let ordered = [format!("1.5{}", zeros(37)), "2".into(), format!("1.5{}e1", zeros(37)), "15.1".into(), "1e39".into(),
+                       "15e38".into(), "2e39".into()];
+        for (i, a) in ordered.iter().enumerate() {
+            for (j, b) in ordered.iter().enumerate() {
+                assert_eq!(d(a).compare(d(b)), i.cmp(&j), "{a} {b}");
+                let (a, b) = (format!("-{a}"), format!("-{b}"));
+                assert_eq!(d(&a).compare(d(&b)), j.cmp(&i), "{a} {b}");
+            }
+        }
+        assert_eq!(d(&format!("1.5{}", zeros(37))).compare(d("1.5")), Ordering::Equal);
+        assert_eq!(d(&format!("9{}", zeros(37))).compare(d("9e37")), Ordering::Equal);
     }
 }

@@ -7,7 +7,7 @@ use xiryu_decl_ir::toml::{parse_toml, TomlVal};
 use super::expr::{self, eval, is_ident, path_text, Allow, Env, Expr, Func, JPath, Root, Scalar, Seg, MAX_AGGREGATE_STEPS};
 use super::model::State;
 use super::names::{Names, Target};
-use super::value::{Fault, V};
+use super::value::{too_large, Fault, V};
 use super::ConfErr;
 use crate::trace_json::{jrepr, PyVal};
 
@@ -59,7 +59,7 @@ pub struct Image {
     /// Abstract values; hidden variables are left at 0.
     pub state: State,
     pub ghosts: Ghosts,
-    pub rank: Option<i64>,
+    pub rank: Option<i128>,
 }
 
 /// A projection that produced no abstract state.
@@ -586,7 +586,10 @@ impl Obs {
                 return Err(Fault::Type(format!("rank: expected an integer, got {}", v.kind())));
             };
             let Some(whole) = n.whole()? else { return Err(Fault::Type(format!("rank: non-integral number {n}"))) };
-            i64::try_from(whole).map_err(|_| Fault::Limit("rank is outside the 64-bit range (no verdict)".into()))
+            if matches!(whole, i128::MIN | i128::MAX) {
+                return Err(too_large());
+            }
+            Ok(whole)
         });
         let rank = rank.transpose().map_err(|f| fault("rank", f))?;
         Ok(Image { state, ghosts, rank })
@@ -628,8 +631,9 @@ fn to_target(v: &V<'_>, target: &Target, what: &str) -> Result<u32, Fault> {
                 return Err(Fault::NotTotal(format!("{what}: non-integral number {n} is outside {target}")));
             };
             if i < i128::from(*lo) || i > i128::from(*hi) {
+                let shown = if matches!(i, i128::MIN | i128::MAX) { n.to_string() } else { i.to_string() };
                 return Err(Fault::NotTotal(format!(
-                    "{what}: value {i} is outside {target} (use clamp() only if saturation is intended)"
+                    "{what}: value {shown} is outside {target} (use clamp() only if saturation is intended)"
                 )));
             }
             u32::try_from(i - i128::from(*lo)).map_err(|_| Fault::Limit(format!("{what}: int range too wide (no verdict)")))

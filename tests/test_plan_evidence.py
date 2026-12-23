@@ -92,6 +92,28 @@ serve(reset, step, {shown})
                 self.refused(message, *self.guide(BASE, self.write("report.json", doc), "--analysis-out", folder))
                 self.assertFalse(folder.exists())
 
+    def test_reports_with_repeated_or_missing_fields_are_refused(self):
+        good = json.dumps(self.conform(BASE))
+        report = self.tmp / "report.json"
+        for before, after in (('"status": "CONFORMS"', '"status": "CONFORMS", "status": "CONFORMANCE_VIOLATED"'),
+                              ('"risk_passed": false', '"state": "received"')):
+            self.assertIn(before, good)
+            report.write_text(good.replace(before, after, 1), encoding="utf-8")
+            self.refused("duplicate JSON key", *self.guide(BASE, report))
+            self.refused("duplicate JSON key", "test", "plan", "extract", report)
+        for field in ("state", "candidates"):
+            doc = json.loads(good)
+            del doc["plan"]["results"][0]["observations"][1][field]
+            self.refused(f"missing field {field}", *self.guide(BASE, self.write("report.json", doc)))
+
+    def test_an_inline_value_may_contain_spaces(self):
+        cmd = shlex.join([sys.executable, "-B", str(PAY / "payment.py")])
+        failed = self.tmp / "a failure.json"
+        self.assertEqual(run_native(["conformance", "--domain", "workflow", SPEC, OBS, "--plan", BASE, f"--cmd={cmd} 1",
+                                     f"--json-out={failed}"]).returncode, 1)
+        p = run_native(["test", "plan", "minimize", failed, SPEC, OBS, f"--cmd={cmd} 1"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+
     def test_a_run_without_the_property_checks_of_its_plan_is_refused(self):
         plan = self.write("plan.json", dict(json.loads(BASE.read_bytes()), check_properties=True))
         doc = self.conform(plan)

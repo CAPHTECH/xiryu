@@ -17,7 +17,7 @@ pub struct Stats {
 #[derive(Default)]
 pub struct Belief {
     pub states: Vec<State>,
-    pub rank: Option<i64>,
+    pub rank: Option<i128>,
 }
 
 pub struct Judge<'a> {
@@ -133,7 +133,7 @@ impl<'a> Judge<'a> {
             }
             next = found;
             if next.is_empty() {
-                let rank = |r: Option<i64>| r.map_or("None".to_owned(), |r| r.to_string());
+                let rank = |r: Option<i128>| r.map_or("None".to_owned(), |r| r.to_string());
                 return if blocked {
                     fail("STUTTER_NOT_DECREASING", format!(
                         "abstract state unchanged but rank does not decrease ({} -> {})", rank(b.rank), rank(image.rank)

@@ -1030,17 +1030,19 @@ class CliArgumentAlignmentTest(unittest.TestCase):
         self.assertGreater(sum(p is not None for _, p in got), 150)
 
     def test_docs_state_the_windows_job_object_is_best_effort(self):
-        """`win_job::kill_child_with_parent` lets the child run untied when the Job Object cannot be set up, so the
+        """`win_job::Job::of` lets the child run untied when the Job Object cannot be set up, so the
         READMEs must not promise that the child always ends with the native process (independent review of PR #50);
         the troubleshooting page states the native `XIRYU_HOME` use and the solver next to the kernel / binary."""
-        src = (REPO / "xiryu-forge-rs" / "src" / "cli" / "tools.rs").read_text(encoding="utf-8")
-        self.assertIn("CloseHandle(job)", src)  # the untied fallback this caveat describes
+        src = (REPO / "xiryu-forge-rs" / "src" / "win_job.rs").read_text(encoding="utf-8")
+        self.assertIn("-> Option<Job>", src)  # the untied fallback this caveat describes
         for name, caveat in (("README.md", "best effort"), ("README.ja.md", "ベストエフォート")):
             text = (REPO / name).read_text(encoding="utf-8")
             para = next(p for p in text.split("\n\n") if "Job Object" in p)
             with self.subTest(doc=name):
                 self.assertIn(caveat, para)
                 self.assertIn("taskkill /F", para)
+        driver = (REPO / "docs" / "conformance-driver.en.md").read_text(encoding="utf-8")
+        self.assertIn("best effort", next(line for line in driver.split("\n") if "Job Object" in line))
         ts = (REPO / "skills" / "xiryu" / "references" / "troubleshooting.md").read_text(encoding="utf-8")
         self.assertNotIn("`XIRYU_HOME` is only a convention", ts)
         self.assertIn("native `xiryu` binary does: it takes `$XIRYU_HOME`", ts)

@@ -274,11 +274,29 @@ class ProtocolChecksTest(unittest.TestCase):
     def test_an_unchanged_state_needs_a_smaller_rank(self):
         spec = "mode bmc\nsteps 1\nvar x\ninit not x\naction poll: true => true\ninvariant true\n"
         obs = 'schema = "xiryu-obs/v1"\nrank = "$.left"\n[map]\nx = "$.x"\n'
-        for left, reason in ((2, None), (3, "STUTTER_NOT_DECREASING")):
+        for left, reason in ((2, None), (3, "STUTTER_NOT_DECREASING"), (2**63, "STUTTER_NOT_DECREASING")):
             plan = {"handshake": [{"protocol": "xiryu-stdio/v1"}], "reset": [{"state": {"x": False, "left": 3}}],
                     "step": [{"outcome": "applied", "state": {"x": False, "left": left}}]}
             rep = self.drive(self.sc.argv(plan), spec, obs, episodes=1, depth=1)
             self.assertEqual((rep["violation"] or {}).get("reason_code"), reason, rep)
+
+    def test_numbers_with_many_digits_are_compared_exactly(self):
+        # The product is about 1.33 with 39 digits, too many to write 9 at the same scale.
+        spec = "mode bmc\nsteps 1\nint x 0..9\ninit x == 0\naction inc: x < 9 => next.x == x + 1\ninvariant true\n"
+        ones, small = {"a": 1, "b": 1, "c": 1}, {"a": 1.10000000000001, "b": 1.10000000000001, "c": 1.1000000001}
+        plan = {"handshake": [{"protocol": "xiryu-stdio/v1"}], "reset": [{"state": ones}],
+                "step": [{"outcome": "applied", "state": small}]}
+        for case, reason in (("$.a * $.b * $.c >= 9 -> 1; else -> 0", "EFFECT_MISMATCH"),
+                             ("$.a == 1 or $.a * $.b * $.c >= 9 -> 0; else -> 1", None)):
+            obs = f'schema = "xiryu-obs/v1"\n[map]\nx = "case {{ {case} }}"\n'
+            rep = self.drive(self.sc.argv(plan), spec, obs, episodes=1, depth=1)
+            self.assertEqual((rep["violation"] or {}).get("reason_code"), reason, rep)
+
+    def test_a_huge_whole_number_is_outside_the_domain(self):
+        spec = "mode bmc\nsteps 1\nint x 0..9\ninit x == 0\naction inc: x < 9 => next.x == x + 1\ninvariant true\n"
+        plan = {"handshake": [{"protocol": "xiryu-stdio/v1"}], "reset": [{"state": {"x": 1e39}}]}
+        rep = self.drive(self.sc.argv(plan), spec, 'schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n', episodes=1, depth=1)
+        self.assertEqual((rep["status"], rep["violation"]["reason_code"]), ("INVALID_TRACE", "MAP_NOT_TOTAL"))
 
     def assertDriverError(self, argv, needle, **kw):
         kw.setdefault("episodes", 1)

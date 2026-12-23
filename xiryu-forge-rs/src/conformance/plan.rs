@@ -6,7 +6,7 @@ use super::drive::{LogItem, Violation};
 use super::model::{Model, State};
 use super::ConfErr;
 use crate::json::Json;
-use crate::py_text::py_repr;
+use crate::py_text::{py_repr, py_strip};
 use crate::trace_json::{jrepr, PyVal};
 
 pub const SCHEMA: &str = "xiryu-test-plan/v1";
@@ -148,7 +148,7 @@ impl Plan {
         for (i, c) in given.iter().enumerate() {
             let at = format!("{path}: cases[{i}]");
             fields(c, &["id", "purpose", "steps"], &["requirement", "before"], &at)?;
-            let id = string(c.get("id")).filter(|k| !k.trim().is_empty() && ids.insert(k.to_string()));
+            let id = string(c.get("id")).filter(|k| !py_strip(k).is_empty() && ids.insert(k.to_string()));
             let Some(id) = id else { return ConfErr::fail(format!("{at}: invalid or duplicate id")) };
             if c.get("requirement").is_some_and(|v| !matches!(v, PyVal::Str(_))) {
                 return ConfErr::fail(format!("{at}: invalid requirement"));

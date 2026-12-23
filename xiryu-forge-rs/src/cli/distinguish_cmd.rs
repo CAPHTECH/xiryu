@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use xiryu_decl_ir::DeclarativeSchema;
 
 use super::fired_spec::{load, schema, Loaded, Source, Translated};
-use super::options::{command, emit, finish, number, split, Kinds};
+use super::options::{command, emit, finish, keep_inputs, number, split, Kinds};
 use super::{help_scan, include_base_for_path, read_utf8_file, trace_cmd};
 use crate::conformance::{contrast, listing, ConfErr, Contrast, Limits, Side};
 use crate::meta_common::Mutants;
@@ -88,6 +88,15 @@ fn parse(argv: &[String]) -> Result<Args, ConfErr> {
     if trace_out.is_some() && cmd.is_none() {
         return ConfErr::fail("--trace-out requires --cmd");
     }
+    let place = |p: &Option<String>| p.as_deref().map(|p| crate::annotations::py_resolve(Path::new(p)));
+    if trace_out.is_some() && place(&trace_out) == place(&json_out) {
+        return ConfErr::fail("write --trace-out and --json-out to different files");
+    }
+    let mut inputs: Vec<&str> = files.iter().map(String::as_str).chain(domain.as_deref()).collect();
+    if let Mode::Compare(other) = &mode {
+        inputs.push(other);
+    }
+    keep_inputs(&[("--trace-out", trace_out.as_deref()), ("--json-out", json_out.as_deref())], &inputs)?;
     if env.is_some() && cmd.is_some() {
         return ConfErr::fail(
             "--env cannot be combined with --cmd (with --cmd, the implementation's handshake.env determines which env \
@@ -213,7 +222,8 @@ mod tests {
             ("s o --mutant M1", "ok"), ("--list-mutants s", "ok"), ("s o --compare t --cmd x --trace-out p", "ok"),
             ("s o", "one of the arguments --compare"), ("s o --mutant M1 --compare t", "--compare: not allowed with argument --mutant"),
             ("--mutant M1", "required: SPEC"), ("s --mutant M1", "requires OBS"), ("s o --list-mutants", "takes only SPEC"),
-            ("s o --mutant M1 --trace-out p", "--trace-out requires --cmd"), ("s o --mutant M1 --env a --cmd x", "--env cannot"),
+            ("s o --mutant M1 --trace-out p", "--trace-out requires --cmd"),
+            ("s o --mutant M1 --cmd x --trace-out p --json-out ./p", "different files"), ("s o --mutant M1 --env a --cmd x", "--env cannot"),
             ("s o --mutant M1 --depth 1001", "0..1000"), ("s o --mutant M1 --depth -1", "0..1000"),
             ("s o --mutant M1 --max-states 0", "1..1000000"), ("s o --mutant M1 --timeout nan", "(0, 3600]"),
             ("s o e --mutant M1", "unrecognized arguments: e"), ("s o --mut M1", "unrecognized arguments: --mut"),

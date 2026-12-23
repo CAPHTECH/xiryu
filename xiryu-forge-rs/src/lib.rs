@@ -30,3 +30,5 @@ pub mod xry_meta;
 pub mod xry_parser;
 
 mod sha256;
+#[cfg(windows)]
+mod win_job;

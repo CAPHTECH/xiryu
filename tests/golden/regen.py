@@ -99,8 +99,8 @@ LEVELS = ("exact", "tagged", "rc")
 TIMEOUT = 300
 _TIMING = re.compile(r"\b\d+\.\d+s\b")
 _ELAPSED = re.compile(r'("elapsed_ms": ?)\d+(?:\.\d+)?')
-# The release in the plan section of a conformance report. Other reports keep theirs in the golden.
-_PLAN_RELEASE = re.compile(r'("version": ?)"\d+\.\d+\.\d+"')
+# The release after the digest in the plan section of a conformance report. Other versions stay in the golden.
+_PLAN_RELEASE = re.compile(r'("sha256": ?"[0-9a-f]{64}",\s*"version": ?)"\d+\.\d+\.\d+"')
 # Where a `--pbt` run of it wrote its files, as a path of this OS in a JSON string.
 _PBT_DIRECTORY = re.compile(r'("directory": ?")((?:[^"\\]|\\.)*)(?=")')
 _INPUT_MTIME = 1_000_000_000  # inputs are dated 2001; any file with another mtime was written by the command
@@ -222,8 +222,10 @@ def normalize(text: str, tmp: Path | str | None, nt: bool | None = None, paths: 
                 text = _nt_path_pattern(rel).sub(rel.replace("\\", "\\\\"), text)
     text = _OS_ERROR.sub(lambda m: _os_error_class(m, nt), text)
     text = _OS_ERROR_CODE.sub(lambda m: _os_error_class(m, nt), text)
-    text = _ELAPSED.sub(r"\g<1>0", text)
-    if '"xiryu-conformance/v1"' in text:
+    if '"xiryu-conformance/v1"' not in text:
+        # A conformance report has no timing of its own; one in it is the implementation's data.
+        text = _ELAPSED.sub(r"\g<1>0", text)
+    else:
         text = _PLAN_RELEASE.sub(r'\g<1>"<RELEASE>"', text)
         if nt:
             text = _PBT_DIRECTORY.sub(lambda m: m[1] + m[2].replace("\\\\", "/"), text)

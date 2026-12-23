@@ -5,9 +5,11 @@ import shlex
 from pathlib import Path
 import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from helpers import REPO
 from native_cli import run_native
@@ -46,6 +48,17 @@ class Mutation(unittest.TestCase):
         self.assertEqual(doc, json.loads((out/"report.json").read_bytes()))
         self.assertEqual((doc["schema"], doc["exit_code"]), ("xiryu-mutation/v1", code))
         return doc
+
+    def test_a_review_without_variants_is_an_error(self):
+        args = argparse.Namespace(boundaries=None, domain="workflow", req="r", cmd="c", timeout=1, spec="s", obs="o")
+        for report, error in ((b'{"variants": []}', True), (b'{"variants": [{"name": "m1"}]}', False)):
+            done = subprocess.CompletedProcess([], 3, report, b"")
+            with mock.patch.object(loop.subprocess, "run", return_value=done):
+                if error:
+                    with self.assertRaisesRegex(ValueError, "original failed diagnostic probes"):
+                        loop.diagnose(args, "out", [("m1", "c")], "probes", False)
+                else:
+                    self.assertEqual(loop.diagnose(args, "out", [("m1", "c")], "probes", False), json.loads(report))
 
     def test_payment(self):
         doc = self.run_loop(extra=["--unit", "unit.py"])

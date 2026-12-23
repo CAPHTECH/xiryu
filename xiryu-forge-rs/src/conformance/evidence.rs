@@ -86,6 +86,10 @@ pub fn outcomes(m: &Model, report: &Json, plan: &Json, sha256: &str) -> Result<(
         if !fits {
             break;
         }
+        for row in rows {
+            at(row, &["state"])?;
+            at(row, &["candidates"])?;
+        }
         for row in &rows[1..] {
             let a = action(m, row)?;
             let i = found.iter().position(|o| o.0 == a).unwrap_or_else(|| {
@@ -175,21 +179,21 @@ fn known(m: &Model, row: &Json) -> Result<Option<State>, ConfErr> {
     let (Some(count), Json::Object(given)) = (count, at(row, &["state"])?) else {
         return ConfErr::fail("invalid observation in conformance evidence");
     };
-    let mut state = vec![0; m.names.vars.len()];
+    let mut state = vec![None; m.names.vars.len()];
     for (k, v) in given {
         let var = m.names.vars.iter().position(|n| n == k);
         let Some((var, value)) = var.and_then(|var| Some((var, m.index_of(var, v)?))) else {
             return ConfErr::fail("invalid observation in conformance evidence");
         };
-        state[var] = value;
+        state[var] = Some(value);
     }
     if count > 1 {
         return Ok(None);
     }
-    if given.len() != state.len() {
-        return ConfErr::fail("singleton observation missing state fields");
+    match state.into_iter().collect() {
+        Some(state) => Ok(Some(state)),
+        None => ConfErr::fail("singleton observation missing state fields"),
     }
-    Ok(Some(state))
 }
 
 #[cfg(test)]

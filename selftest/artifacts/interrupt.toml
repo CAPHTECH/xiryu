@@ -1,0 +1,7 @@
+schema = "xiryu-obs/v1"
+[map]
+phase = "$.phase"
+exit = "$.exit"
+report = "$.report"
+child = "$.child"
+folder = "$.folder"

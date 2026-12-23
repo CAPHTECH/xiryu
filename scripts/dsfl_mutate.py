@@ -41,7 +41,11 @@ def diagnose(args, out, variants, probes, suggest):
                            *(["--suggest-obs"] if suggest else []), args.spec, args.obs], capture_output=True)
     if proc.returncode not in (0, 3):
         raise ValueError(proc.stderr.decode(errors="replace").strip() or "original failed diagnostic probes")
-    return json.loads(proc.stdout)
+    report = json.loads(proc.stdout)
+    if not report["variants"]:
+        # The original did not finish the probes, so no edit was compared with it.
+        raise ValueError("original failed diagnostic probes")
+    return report
 
 
 def elapsed(start):

@@ -181,6 +181,23 @@ prevents the required two calls. Run `python3 -B tests/run_tests.py -p 'test_sel
 and expect exit 0. See the [usage guide](../skills/xiryu/references/test-plans.md#implementation-mutations)
 for application projects. The tests check these contracts on finite fixtures.
 
+## Saved reports, interrupts and output files
+
+`python3 -B tests/run_tests.py -p test_selftest_artifacts.py` drives the built commands (POSIX)
+through three specifications. Expect exit 0 and three tests.
+
+- [reports](artifacts/reports.dsl): which edited reports `test plan guide`, `extract` and
+  `minimize` may use as evidence.
+- [interrupt](artifacts/interrupt.dsl): what SIGTERM leaves at each moment of a run, from the
+  start of the implementation to a blocked output.
+- [outputs](artifacts/outputs.dsl): what is at the output path afterwards, also when that path
+  is the specification itself or a link to it.
+
+Set `XIRYU_UNDER_TEST` to drive another binary. The maintainer settled three answers that no
+document gave: a report of another release is accepted, `extract` and `minimize` accept a report
+whose plan digest differs or whose rows lack `state` or `candidates`, and a run without a verdict
+keeps an old report at `--json-out`.
+
 ## Isolated implementation mutations
 
 With the Linux release builds above, run from the repository root.
