@@ -37,7 +37,7 @@ pub use drive::{drive, Input, Settings};
 pub use expr::is_ident;
 pub use model::{Stop, MAX_CHECKS};
 pub use model::Model;
-pub use names::Names;
+pub use names::{Names, Target};
 pub use obs::Obs;
 pub use plan::{failure_key, reduce_steps, Case, FailureKey, Plan, Purpose, MAX_DEPTH, MAX_EPISODES, SCHEMA};
 pub use product::{Limits, Pairing, Side};

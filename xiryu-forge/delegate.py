@@ -538,14 +538,23 @@ def _main() -> None:
         "check",
         help="Check a runtime trace against a `.xry` spec (runs in the native xiryu binary; exits 0 CONFORMS, 1 PROPERTY_VIOLATED, 2 SPEC ERROR/ANNOTATION ERROR/ERROR, 5 INVALID_TRACE)",
     )
-    p_trace_check.add_argument("spec", type=str, metavar="SPEC", help="Path to `.xry` spec file")
+    p_trace_check.add_argument(
+        "--domain",
+        type=str,
+        default=None,
+        metavar="NAME_OR_TOML",
+        help="Read SPEC as a declarative DSFL spec and TRACE in its names (built-in domain or .toml file)",
+    )
+    p_trace_check.add_argument(
+        "spec", type=str, metavar="SPEC", help="Path to `.xry` spec file, or to a DSFL spec with --domain"
+    )
     p_trace_check.add_argument("trace", type=str, metavar="TRACE", help="Path to trace file, or '-' for stdin")
     fmt_group = p_trace_check.add_mutually_exclusive_group()
     fmt_group.add_argument("--jsonl", action="store_true", help="Parse TRACE as JSON-lines instead of JSON")
     fmt_group.add_argument(
         "--from-cex",
         action="store_true",
-        help="Parse TRACE as the counterexample that `xiryu check` prints for a `.xry` spec (rejects `[xiryu] Assurance:` and non-VIOLATION blocks)",
+        help="Parse TRACE as the counterexample that `xiryu check` prints for the same kind of spec (rejects non-VIOLATION blocks)",
     )
     p_trace_check.add_argument(
         "--json-out",

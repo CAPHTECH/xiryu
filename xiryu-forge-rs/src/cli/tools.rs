@@ -487,7 +487,7 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
         return 2;
     };
     let suffix = if assurance == "declarative_tv" {
-        " (TV-only; explicit search skipped)"
+        super::agent::TV_ONLY
     } else if assurance == "tv" {
         " (2-implementation agreement; explicit reference skipped)"
     } else {

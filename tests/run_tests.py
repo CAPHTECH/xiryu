@@ -98,6 +98,7 @@ SMOKE_TESTS = (
     "test_snapshot",
     "test_lazy_phases",
     "test_trace",
+    "test_trace_check_domain",
     "test_prove",
     "test_annotations",
     "test_forge",

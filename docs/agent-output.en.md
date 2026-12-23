@@ -104,6 +104,13 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
   because `trace check --from-cex` stops with `ANNOTATION ERROR` until then.
 - `detail` contains timings (`kernel-checked in 0.02s`), so two runs are equal only after normalizing them.
 
+## `trace check --json` (`xiryu-trace-check/v1`)
+
+- `earlier_violation`: null, or `{first_bad_step, violated_properties}` for an `INVALID_TRACE` whose steps before
+  `invalid_step` already reach a forbidden state. The status and the exit code 5 stay. It is null for liveness modes.
+- With `--domain`, the report has `spec_domain` and `tv_obligations_checked`, and names, `expr`, `file` and `line` are those
+  of the `.dsl`. `file` and `line` are null for a default property of the domain. A property macro shows its whole line.
+
 ## Native `xiryu check --json`
 
 The native CLI writes `xiryu-check/v1` for core specs and `xiryu-domain-check/v1` for declarative

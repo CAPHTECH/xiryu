@@ -1,0 +1,5 @@
+{"state": {"state": "draft", "sod_ok": false, "audited": false}}
+{"action": "submit", "state": {"state": "submitted", "sod_ok": false, "audited": false}}
+{"action": "approve", "state": {"state": "approved", "sod_ok": true, "audited": false}}
+{"action": "audit", "state": {"state": "approved", "sod_ok": true, "audited": true}}
+{"action": "pay", "state": {"state": "paid", "sod_ok": true, "audited": true}}

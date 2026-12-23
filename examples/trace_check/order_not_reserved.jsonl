@@ -1,0 +1,2 @@
+{"state": {"state": "created", "inventory_ok": false}}
+{"action": "skip_reserve", "state": {"state": "paid", "inventory_ok": false}}

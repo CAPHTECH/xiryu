@@ -11,6 +11,7 @@ use crate::cnf::Spec;
 use crate::conformance::{ConfErr, Domain, Model, Names, Obs};
 use crate::sha256::sha256_hex;
 use crate::solver::SolverConfig;
+use crate::trace_domain::TracedSpec;
 use crate::xry_parser::{parse_with_metadata, ActionMetadata, XryLine, MAX_CLAUSES_PER_TRANSITION};
 
 const ROLE_KEY: &str = "x.conformance.role";
@@ -141,27 +142,45 @@ fn compile(schema: &DeclarativeSchema, source: Source<'_>)
     };
     let tv = validate_translation_for(&cfg, &sem, &spec, TvScope::IncludeTransitions).map_err(|e| CliErr::msg(e.message()))?;
     let source = source.name.unwrap_or("<spec>");
-    match tv.status {
-        "PASS" => Ok((decl, xry, tv.obligations_checked())),
-        "FAIL" => ConfErr::fail(format!(
-            "DOMAIN MISMATCH: 1-step translation validation failed on {source} (declarative domain '{}'): {}", schema.name, tv.reason
-        )),
-        _ => ConfErr::fail(format!("translation validation did not complete on {source}: {}", tv.reason)),
+    match tv.failure(source, &schema.name) {
+        None => Ok((decl, xry, tv.obligations_checked())),
+        Some(why) => ConfErr::fail(why),
     }
+}
+
+fn dsl_annotations(schema: &DeclarativeSchema, Source { text, base, name }: Source<'_>) -> Result<SpecAnnotations, ConfErr> {
+    read_dsl_annotations(text, schema, base, name).map_err(|e| match e {
+        DslAnnotationError::Spec(e) => CliErr::spec(e.message).into(),
+        DslAnnotationError::Annotation(e) => ConfErr::Annotation(e.to_string()),
+    })
+}
+
+/// A declarative spec for traces of its full states, with its translation validated.
+pub(super) fn traced(domain: &str, source: Source<'_>) -> Result<TracedSpec, ConfErr> {
+    let schema = schema("trace check", domain)?;
+    let name = source.name.unwrap_or("<spec>");
+    let (decl, xry, obligations) = compile(&schema, source)?;
+    if decl.mode == "bmc" && decl.steps == 0 {
+        return ConfErr::fail(format!(
+            "trace check --domain: {name} has `steps 0`, so it is a check of single states without the steps that a \
+             trace takes; use `steps >= 1` (no verdict)"
+        ));
+    }
+    let spec = crate::xry_parser::parse_xry_spec(&xry).map_err(CliErr::spec)?;
+    let names = Names::domain(&decl, &spec)?;
+    let annotations = dsl_annotations(&schema, source)?;
+    TracedSpec::new(domain, obligations, spec, names, annotations, &schema.defaults_forbids)
 }
 
 /// Load a spec, as a declarative one of `schema` if given, with its observation contract. `what`: who needs it.
 pub(super) fn load(what: &str, source: Source<'_>, schema: Option<&DeclarativeSchema>, (obs_text, obs_name): (&str, &str))
     -> Result<Loaded, ConfErr> {
-    let Source { text, base, name } = source;
+    let name = source.name;
     let (parsed, names, roles, translated) = if let Some(schema) = schema {
         let (decl, xry, obligations) = compile(schema, source)?;
         let parsed = parse_spec(Source { text: &xry, base: None, name })?;
         let names = Names::domain(&decl, &parsed.spec)?;
-        let anns = read_dsl_annotations(text, schema, base, name).map_err(|e| match e {
-            DslAnnotationError::Spec(e) => CliErr::spec(e.message).into(),
-            DslAnnotationError::Annotation(e) => ConfErr::Annotation(e.to_string()),
-        })?;
+        let anns = dsl_annotations(schema, source)?;
         let labels: Vec<&str> = names.actions.iter().map(|l| without_role_suffix(l)).collect();
         let roles = names.actions.iter().map(|l| role(source_annotation(&anns, l, &labels), l)).collect::<Result<_, _>>()?;
         let mapping = names.actions.iter().cloned().zip(parsed.spec.actions.iter().map(|a| a.name.clone())).collect();

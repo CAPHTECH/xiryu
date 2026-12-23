@@ -21,7 +21,7 @@ use crate::meta_common::printable;
 use crate::py_text::py_strip;
 use crate::trace_input::{
     is_ltl, msg, parse_cex_trace, parse_json_trace, parse_jsonl_trace, to_internal, validate_states_and_actions,
-    State, TraceFault as E, ViewDecl, R,
+    ParsedTrace, State, TraceFault as E, ViewDecl, R,
 };
 use crate::trace_json::{encode_text, jrepr, Out};
 use crate::xry_parser::{parse_xry_resolved, XryLine};
@@ -68,6 +68,19 @@ pub enum TraceError {
     Error(String),
 }
 
+/// An error in names that users know.
+impl From<E> for TraceError {
+    fn from(e: E) -> Self {
+        match e {
+            // Python's reader recursed once per `include` level and failed with `RecursionError` past the
+            // limit, which `run_fail_closed` reports as a resource limit (exit 2, no verdict).
+            E::Annotation(a) if a.recursion_limit => TraceError::Error(RECURSION_LIMIT.into()),
+            E::Annotation(a) => TraceError::Annotation(a),
+            E::InternalName(m) | E::Fail(m) | E::Msg(m) => TraceError::Error(m),
+        }
+    }
+}
+
 
 fn index_error() -> E {
     E::Fail("trace check: internal error (IndexError): list index out of range; no verdict".to_owned())
@@ -77,13 +90,15 @@ fn index_error() -> E {
 
 /// One `forbid` / `invariant` / `eventually` / `always_eventually` line of the resolved spec, in
 /// `Spec` order (`_extract_xry_properties`).
-struct PropMeta {
-    line_idx: usize,
-    positional_id: String,
-    kind: &'static str,
-    index: usize,
-    body: String,
-    is_inv: bool,
+pub(crate) struct PropMeta {
+    pub file: Option<String>,
+    /// `None` for a property that the spec does not write (a default of its domain).
+    pub line: Option<usize>,
+    pub positional_id: String,
+    pub kind: &'static str,
+    pub index: usize,
+    pub body: String,
+    pub is_inv: bool,
 }
 
 fn extract_xry_properties(lines: &[SourceLine]) -> Vec<PropMeta> {
@@ -106,12 +121,16 @@ fn extract_xry_properties(lines: &[SourceLine]) -> Vec<PropMeta> {
         }
     }
     let mut out = Vec::new();
+    let at = |idx: usize| (lines[idx].file.clone(), Some(lines[idx].line_no));
     for (i, (idx, body, is_inv)) in forbids.into_iter().enumerate() {
-        out.push(PropMeta { line_idx: idx, positional_id: format!("F{}", i + 1), kind: "forbid", index: i, body, is_inv });
+        let (file, line) = at(idx);
+        out.push(PropMeta { file, line, positional_id: format!("F{}", i + 1), kind: "forbid", index: i, body, is_inv });
     }
     for (i, (idx, body)) in evs.into_iter().enumerate() {
+        let (file, line) = at(idx);
         out.push(PropMeta {
-            line_idx: idx,
+            file,
+            line,
             positional_id: format!("E{}", i + 1),
             kind: "eventually",
             index: i,
@@ -120,8 +139,10 @@ fn extract_xry_properties(lines: &[SourceLine]) -> Vec<PropMeta> {
         });
     }
     for (i, (idx, body)) in aes.into_iter().enumerate() {
+        let (file, line) = at(idx);
         out.push(PropMeta {
-            line_idx: idx,
+            file,
+            line,
             positional_id: format!("AE{}", i + 1),
             kind: "always_eventually",
             index: i,
@@ -133,12 +154,10 @@ fn extract_xry_properties(lines: &[SourceLine]) -> Vec<PropMeta> {
 }
 
 fn prop_json_item(
-    lines: &[SourceLine],
     p: &PropMeta,
     witness_trigger_step: Option<usize>,
     ann: &SpecAnnotations,
 ) -> Out {
-    let sl = &lines[p.line_idx];
     let a = ann.by_property.get(&(p.kind.to_owned(), p.index));
     let list = |v: Option<&Vec<String>>| Out::List(v.map_or_else(Vec::new, |x| x.iter().map(|s| Out::Str(s.clone())).collect()));
     Out::Obj(vec![
@@ -150,8 +169,8 @@ fn prop_json_item(
         ("doc_label", Out::opt_str(a.and_then(|a| a.doc_label.as_deref()))),
         ("ref", list(a.map(|a| &a.refs))),
         ("src", list(a.map(|a| &a.src))),
-        ("file", Out::opt_str(sl.file.as_deref())),
-        ("line", Out::Int(sl.line_no as i64)),
+        ("file", Out::opt_str(p.file.as_deref())),
+        ("line", Out::opt_int(p.line)),
         ("witness_trigger_step", Out::opt_int(witness_trigger_step)),
     ])
 }
@@ -814,15 +833,8 @@ pub fn check_trace(
             }
             Ok(report)
         }
-        // Python's reader recursed once per `include` level and failed with `RecursionError` past the
-        // limit, which `run_fail_closed` reports as a resource limit (exit 2, no verdict).
-        Err(E::Annotation(a)) if a.recursion_limit => {
-            Err(TraceError::Error(RECURSION_LIMIT.into()))
-        }
-        Err(E::Annotation(a)) => Err(TraceError::Annotation(a)),
-        Err(E::InternalName(m) | E::Fail(m)) => Err(TraceError::Error(m)),
         Err(E::Msg(m)) if publicize => Err(TraceError::Error(publicize_text(&m, &spec.public_names))),
-        Err(E::Msg(m)) => Err(TraceError::Error(m)),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -874,6 +886,7 @@ fn report(
     diagnostic: Out,
     steps: Out,
     violated: Vec<Out>,
+    earlier: Out,
 ) -> Out {
     Out::Obj(vec![
         ("schema", Out::Str(SCHEMA_VERSION.to_owned())),
@@ -891,6 +904,7 @@ fn report(
         ("diagnostic", diagnostic),
         ("steps", steps),
         ("violated_properties", Out::List(violated)),
+        ("earlier_violation", earlier),
     ])
 }
 
@@ -954,7 +968,19 @@ fn check_parsed(
         }
     };
     let parsed = if spec.public_names.is_empty() { parsed } else { to_internal(parsed, spec)? };
-    let v = validate_states_and_actions(&parsed, spec, opts.expect_violation)?;
+    check_states(spec, &prop_meta, &annotations, &parsed, opts.fmt == Fmt::Cex, opts)
+}
+
+/// Check the parsed steps. `inferred_actions`: the form of the trace names no actions.
+pub(crate) fn check_states(
+    spec: &Spec,
+    prop_meta: &[PropMeta],
+    annotations: &SpecAnnotations,
+    parsed: &ParsedTrace,
+    inferred_actions: bool,
+    opts: CheckOptions,
+) -> R<Out> {
+    let v = validate_states_and_actions(parsed, spec, opts.expect_violation)?;
     let (states, input_actions, loop_start) = (v.states, v.actions, v.loop_start);
     let n_states = states.len();
     let n_steps = n_states - 1;
@@ -962,7 +988,7 @@ fn check_parsed(
     let ctx = ReportCtx {
         check_init: opts.check_init,
         action_inference_used: !spec.actions.is_empty()
-            && (opts.fmt == Fmt::Cex || input_actions[1..].iter().any(Option::is_none)),
+            && (inferred_actions || input_actions[1..].iter().any(Option::is_none)),
         default_liveness: if ltl { "not_checked" } else { "not_applicable" },
     };
     let domain_count: usize = spec
@@ -988,6 +1014,24 @@ fn check_parsed(
     let mut inferred = vec![false; n_states];
     let mut edge_candidates: HashMap<usize, Vec<String>> = HashMap::new();
 
+    let forbid_meta: Vec<&PropMeta> = prop_meta.iter().filter(|p| p.kind == "forbid").collect();
+    // The first of the steps before `end` that reaches a forbidden state, with the properties it violates.
+    let first_violation = |end: usize| -> R<Option<(usize, Vec<Out>)>> {
+        for (t, st) in states[..end].iter().enumerate() {
+            let mut violated = Vec::new();
+            for (idx, f) in spec.forbids.iter().enumerate() {
+                if ev.eval(f, st, None, None)? {
+                    let p = forbid_meta.get(idx).ok_or_else(index_error)?;
+                    violated.push(prop_json_item(p, None, annotations));
+                }
+            }
+            if !violated.is_empty() {
+                return Ok(Some((t, violated)));
+            }
+        }
+        Ok(None)
+    };
+
     let invalid = |chosen: &[Option<String>],
                    inferred: &[bool],
                    reason: &str,
@@ -995,13 +1039,19 @@ fn check_parsed(
                    detail: String,
                    guard_holds: Option<bool>,
                    fireable: Option<bool>,
-                   fairness: Option<&str>| {
+                   fairness: Option<&str>|
+     -> R<Out> {
+        // A lasso has no forbidden states. Else the steps before this one are a run of the spec.
+        let earlier = if ltl { None } else { first_violation(step)? };
+        let earlier = earlier.map_or(Out::Null, |(t, violated)| {
+            Out::Obj(vec![("first_bad_step", Out::Int(t as i64)), ("violated_properties", Out::List(violated))])
+        });
         let diag = Out::Obj(vec![
             ("guard_holds", Out::opt_bool(guard_holds)),
             ("fireable", Out::opt_bool(fireable)),
             ("detail", Out::Str(detail)),
         ]);
-        report(
+        Ok(report(
             &ctx,
             "INVALID_TRACE",
             5,
@@ -1014,7 +1064,8 @@ fn check_parsed(
             diag,
             steps_report(n_states, &input_actions, chosen, inferred, Some(step)),
             Vec::new(),
-        )
+            earlier,
+        ))
     };
     let check_assume = |s: &State| -> R<bool> {
         for r in user_rules {
@@ -1034,18 +1085,18 @@ fn check_parsed(
     };
 
     if !check_assume(&states[0])? {
-        return Ok(invalid(&chosen, &inferred, REASON_ASSUME_VIOLATED, 0, "step 0 violates `assume`/`rule` constraints".into(), None, None, None));
+        return invalid(&chosen, &inferred, REASON_ASSUME_VIOLATED, 0, "step 0 violates `assume`/`rule` constraints".into(), None, None, None);
     }
     if opts.check_init {
         for e in &spec.inits {
             if !ev.eval(e, &states[0], None, None)? {
-                return Ok(invalid(&chosen, &inferred, REASON_INIT_VIOLATED, 0, "step 0 does not satisfy `init`".into(), None, None, None));
+                return invalid(&chosen, &inferred, REASON_INIT_VIOLATED, 0, "step 0 does not satisfy `init`".into(), None, None, None);
             }
         }
     }
     for t in 1..n_states {
         if !check_assume(&states[t])? {
-            return Ok(invalid(
+            return invalid(
                 &chosen,
                 &inferred,
                 REASON_ASSUME_VIOLATED,
@@ -1054,13 +1105,13 @@ fn check_parsed(
                 None,
                 None,
                 None,
-            ));
+            );
         }
         let (prev, cur) = (&states[t - 1], &states[t]);
         if spec.actions.is_empty() {
             if !trans_ok(prev, cur)? {
                 if !fire.is_fireable(prev, None)? {
-                    return Ok(invalid(
+                    return invalid(
                         &chosen,
                         &inferred,
                         REASON_DEADLOCKED_STATE,
@@ -1069,9 +1120,9 @@ fn check_parsed(
                         Some(true),
                         Some(false),
                         None,
-                    ));
+                    );
                 }
-                return Ok(invalid(
+                return invalid(
                     &chosen,
                     &inferred,
                     REASON_NO_MATCHING_TRANSITION,
@@ -1080,12 +1131,12 @@ fn check_parsed(
                     Some(true),
                     Some(true),
                     None,
-                ));
+                );
             }
         } else if let Some(name) = &input_actions[t] {
             let act = spec.actions.iter().find(|a| &a.name == name).ok_or_else(index_error)?;
             if !ev.eval(&act.guard, prev, None, None)? {
-                return Ok(invalid(
+                return invalid(
                     &chosen,
                     &inferred,
                     REASON_GUARD_FALSE,
@@ -1094,7 +1145,7 @@ fn check_parsed(
                     Some(false),
                     Some(false),
                     None,
-                ));
+                );
             }
             let eff_ok = ev.eval(&act.effect, prev, Some(cur), None)?;
             let tr_ok = trans_ok(prev, cur)?;
@@ -1103,7 +1154,7 @@ fn check_parsed(
                 inferred[t] = false;
             } else {
                 if !fire.is_fireable(prev, Some(act))? {
-                    return Ok(invalid(
+                    return invalid(
                         &chosen,
                         &inferred,
                         REASON_DEADLOCKED_ACTION,
@@ -1112,9 +1163,9 @@ fn check_parsed(
                         Some(true),
                         Some(false),
                         None,
-                    ));
+                    );
                 }
-                return Ok(invalid(
+                return invalid(
                     &chosen,
                     &inferred,
                     REASON_EFFECT_MISMATCH,
@@ -1123,7 +1174,7 @@ fn check_parsed(
                     Some(true),
                     Some(true),
                     None,
-                ));
+                );
             }
         } else {
             let mut enabled = Vec::new();
@@ -1133,7 +1184,7 @@ fn check_parsed(
                 }
             }
             if enabled.is_empty() {
-                return Ok(invalid(
+                return invalid(
                     &chosen,
                     &inferred,
                     REASON_NO_ENABLED_ACTION,
@@ -1142,7 +1193,7 @@ fn check_parsed(
                     Some(false),
                     Some(false),
                     None,
-                ));
+                );
             }
             let mut matching = Vec::new();
             for a in &enabled {
@@ -1163,7 +1214,7 @@ fn check_parsed(
                     }
                 }
                 if !any {
-                    return Ok(invalid(
+                    return invalid(
                         &chosen,
                         &inferred,
                         REASON_DEADLOCKED_STATE,
@@ -1172,9 +1223,9 @@ fn check_parsed(
                         Some(true),
                         Some(false),
                         None,
-                    ));
+                    );
                 }
-                return Ok(invalid(
+                return invalid(
                     &chosen,
                     &inferred,
                     REASON_NO_MATCHING_TRANSITION,
@@ -1183,7 +1234,7 @@ fn check_parsed(
                     Some(true),
                     Some(true),
                     None,
-                ));
+                );
             }
         }
     }
@@ -1191,7 +1242,7 @@ fn check_parsed(
     let mut fairness_outcome: Option<&str> = None;
     if let Some(ls) = loop_start {
         if states[n_steps] != states[ls] {
-            return Ok(invalid(
+            return invalid(
                 &chosen,
                 &inferred,
                 REASON_LASSO_NOT_CLOSED,
@@ -1200,14 +1251,14 @@ fn check_parsed(
                 None,
                 None,
                 None,
-            ));
+            );
         }
         match assign_fair_actions(spec, &ev, &states, ls, &input_actions, &edge_candidates)? {
             FairOutcome::BudgetExhausted => {
                 return msg(format!("fairness assignment exceeded {FAIRNESS_MAX_NODES} search nodes"))
             }
             FairOutcome::NoAssignment => {
-                return Ok(invalid(
+                return invalid(
                     &chosen,
                     &inferred,
                     REASON_UNFAIR_LASSO,
@@ -1216,7 +1267,7 @@ fn check_parsed(
                     None,
                     None,
                     Some("no_assignment"),
-                ));
+                );
             }
             FairOutcome::Fair(assigned) => {
                 fairness_outcome = Some("fair");
@@ -1232,31 +1283,22 @@ fn check_parsed(
     let (violated_code, conforms_code) = if opts.expect_violation { (0, 1) } else { (1, 0) };
 
     if !ltl {
-        let forbid_meta: Vec<&PropMeta> = prop_meta.iter().filter(|p| p.kind == "forbid").collect();
-        for (t, st) in states.iter().enumerate() {
-            let mut violated = Vec::new();
-            for (idx, f) in spec.forbids.iter().enumerate() {
-                if ev.eval(f, st, None, None)? {
-                    let p = forbid_meta.get(idx).ok_or_else(index_error)?;
-                    violated.push(prop_json_item(lines, p, None, &annotations));
-                }
-            }
-            if !violated.is_empty() {
-                return Ok(report(
-                    &ctx,
-                    "PROPERTY_VIOLATED",
-                    violated_code,
-                    None,
-                    None,
-                    Some(t),
-                    None,
-                    "not_applicable",
-                    None,
-                    Out::Null,
-                    steps(),
-                    violated,
-                ));
-            }
+        if let Some((t, violated)) = first_violation(n_states)? {
+            return Ok(report(
+                &ctx,
+                "PROPERTY_VIOLATED",
+                violated_code,
+                None,
+                None,
+                Some(t),
+                None,
+                "not_applicable",
+                None,
+                Out::Null,
+                steps(),
+                violated,
+                Out::Null,
+            ));
         }
         return Ok(report(
             &ctx,
@@ -1271,11 +1313,12 @@ fn check_parsed(
             Out::Null,
             steps(),
             Vec::new(),
+            Out::Null,
         ));
     }
 
     let Some(ls) = loop_start else {
-        return Ok(report(&ctx, "CONFORMS", 0, None, None, None, None, "not_checked", None, Out::Null, steps(), Vec::new()));
+        return Ok(report(&ctx, "CONFORMS", 0, None, None, None, None, "not_checked", None, Out::Null, steps(), Vec::new(), Out::Null));
     };
     let ev_meta: Vec<&PropMeta> = prop_meta.iter().filter(|p| p.kind == "eventually").collect();
     let ae_meta: Vec<&PropMeta> = prop_meta.iter().filter(|p| p.kind == "always_eventually").collect();
@@ -1290,7 +1333,7 @@ fn check_parsed(
         }
         if !ever {
             let p = ev_meta.get(idx).ok_or_else(index_error)?;
-            violated.push(prop_json_item(lines, p, None, &annotations));
+            violated.push(prop_json_item(p, None, annotations));
         }
     }
     for (idx, (trig, goal)) in spec.always_eventuallies.iter().enumerate() {
@@ -1309,7 +1352,7 @@ fn check_parsed(
         }
         if let Some(w) = witness {
             let p = ae_meta.get(idx).ok_or_else(index_error)?;
-            violated.push(prop_json_item(lines, p, Some(w), &annotations));
+            violated.push(prop_json_item(p, Some(w), annotations));
         }
     }
     if !violated.is_empty() {
@@ -1326,6 +1369,7 @@ fn check_parsed(
             Out::Null,
             steps(),
             violated,
+            Out::Null,
         ));
     }
     Ok(report(
@@ -1341,6 +1385,7 @@ fn check_parsed(
         Out::Null,
         steps(),
         Vec::new(),
+        Out::Null,
     ))
 }
 
@@ -1355,6 +1400,9 @@ fn trace_scope_contract(report: &Out) -> (String, String) {
     let status = report.get("status").and_then(Out::as_str);
     let check_init = !matches!(report.get("check_init"), Some(Out::Bool(false)));
     let mut unmodeled = "runs other than this trace, anything not declared in the spec".to_owned();
+    if report.get("spec_domain").is_some() {
+        unmodeled += " or not modeled by the DSFL";
+    }
     if !check_init && matches!(status, Some("CONFORMS" | "PROPERTY_VIOLATED")) {
         unmodeled = format!("whether the first state satisfies init or is reachable, {unmodeled}");
         let head = format!(
@@ -1378,8 +1426,15 @@ fn trace_scope_contract(report: &Out) -> (String, String) {
                 Some(Out::Int(i)) => i.to_string(),
                 _ => "None".to_owned(),
             };
+            // The steps before the invalid one were judged, except for liveness.
+            let judged = match report.get("invalid_step") {
+                Some(Out::Int(1..)) if report.get("liveness").and_then(Out::as_str) == Some("not_applicable") => {
+                    "judged only on the steps before it"
+                }
+                _ => "not judged",
+            };
             (
-                format!("not a proof: this trace is not a run of the spec (invalid at step {step}), properties not judged"),
+                format!("not a proof: this trace is not a run of the spec (invalid at step {step}), properties {judged}"),
                 unmodeled,
             )
         }
@@ -1395,6 +1450,46 @@ pub fn with_trace_scope(mut report: Out) -> Out {
         items.push(("unmodeled", Out::Str(unmodeled)));
     }
     report
+}
+
+/// One line per property of `violated_properties`.
+fn property_lines(of: &Out) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(Out::List(props)) = of.get("violated_properties") {
+        for p in props {
+            let ps = |k: &str| p.get(k).and_then(Out::as_str).filter(|x| !x.is_empty());
+            let list = |k: &str| match p.get(k) {
+                Some(Out::List(xs)) => xs.iter().filter_map(Out::as_str).map(printable).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
+            let mut parts = vec![ps("positional_id").unwrap_or("").to_owned()];
+            if let Some(id) = ps("id") {
+                parts.push(format!("[{}]", printable(id)));
+            }
+            if let Some(l) = ps("doc_label") {
+                parts.push(printable(l));
+            }
+            let mut meta = Vec::new();
+            let refs = list("ref");
+            if !refs.is_empty() {
+                meta.push(format!("ref: {}", refs.join(", ")));
+            }
+            let srcs = list("src");
+            if !srcs.is_empty() {
+                meta.push(format!("src: {}", srcs.join(", ")));
+            }
+            if !meta.is_empty() {
+                parts.push(format!("({})", meta.join("; ")));
+            }
+            lines.push(format!(
+                "  {} -- {} {}",
+                parts.join(" "),
+                p.get("kind").and_then(Out::as_str).unwrap_or(""),
+                printable(p.get("expr").and_then(Out::as_str).unwrap_or(""))
+            ));
+        }
+    }
+    lines
 }
 
 /// `format_text_report`.
@@ -1425,6 +1520,13 @@ pub fn format_text_report(report: &Out) -> String {
         flag("action_inference_used"),
         s("liveness"),
     ));
+    if let Some(domain) = report.get("spec_domain").and_then(Out::as_str) {
+        lines.push(format!(
+            "[trace] Domain: {} (1-step translation validation passed, {} obligations kernel-checked)",
+            printable(domain),
+            int("tv_obligations_checked")
+        ));
+    }
     let opt_bool = |v: Option<&Out>| match v {
         Some(Out::Bool(true)) => "true",
         Some(Out::Bool(false)) => "false",
@@ -1441,6 +1543,12 @@ pub fn format_text_report(report: &Out) -> String {
             opt_bool(diag.and_then(|d| d.get("fireable"))),
             printable(detail)
         ));
+        if let Some(earlier @ Out::Obj(_)) = report.get("earlier_violation") {
+            if let Some(Out::Int(t)) = earlier.get("first_bad_step") {
+                lines.push(format!("[trace] Before that, violated at step {t}:"));
+            }
+            lines.extend(property_lines(earlier));
+        }
     } else if status == "PROPERTY_VIOLATED" {
         if matches!(report.get("first_bad_step"), Some(Out::Int(_))) {
             lines.push(format!("[trace] Violated at step {}:", int("first_bad_step")));
@@ -1451,40 +1559,7 @@ pub fn format_text_report(report: &Out) -> String {
                 int("lasso_closure_step")
             ));
         }
-        if let Some(Out::List(props)) = report.get("violated_properties") {
-            for p in props {
-                let ps = |k: &str| p.get(k).and_then(Out::as_str).filter(|x| !x.is_empty());
-                let list = |k: &str| match p.get(k) {
-                    Some(Out::List(xs)) => xs.iter().filter_map(Out::as_str).map(printable).collect::<Vec<_>>(),
-                    _ => Vec::new(),
-                };
-                let mut parts = vec![ps("positional_id").unwrap_or("").to_owned()];
-                if let Some(id) = ps("id") {
-                    parts.push(format!("[{}]", printable(id)));
-                }
-                if let Some(l) = ps("doc_label") {
-                    parts.push(printable(l));
-                }
-                let mut meta = Vec::new();
-                let refs = list("ref");
-                if !refs.is_empty() {
-                    meta.push(format!("ref: {}", refs.join(", ")));
-                }
-                let srcs = list("src");
-                if !srcs.is_empty() {
-                    meta.push(format!("src: {}", srcs.join(", ")));
-                }
-                if !meta.is_empty() {
-                    parts.push(format!("({})", meta.join("; ")));
-                }
-                lines.push(format!(
-                    "  {} -- {} {}",
-                    parts.join(" "),
-                    p.get("kind").and_then(Out::as_str).unwrap_or(""),
-                    printable(p.get("expr").and_then(Out::as_str).unwrap_or(""))
-                ));
-            }
-        }
+        lines.extend(property_lines(report));
     }
     lines.join("\n") + "\n"
 }

@@ -178,7 +178,9 @@ pub fn scope_line(scope: &str, unmodeled: &str) -> String {
 // ------------------------------------------------------------------ check --domain (Issue #36)
 pub const DOMAIN_DIFF_LEGEND: &str =
     "[diff: Step 0 is the full state, later steps list only changed fields; --full-trace for full states]";
-pub(super) const WITNESS_META_KEYS: [&str; 5] = ["step", "transition", "role", "user", "loop_start"];
+/// Follows the result of `check --domain` when the explicit search was over its budget.
+pub const TV_ONLY: &str = " (TV-only; explicit search skipped)";
+pub const WITNESS_META_KEYS: [&str; 5] = ["step", "transition", "role", "user", "loop_start"];
 /// Printed as fields but describing the step (sql_migration's `action=...`): always shown in the
 /// diff form and never diffed (mirrors `WITNESS_DESCRIPTOR_KEYS`).
 pub(super) const WITNESS_DESCRIPTOR_KEYS: [&str; 1] = ["action"];

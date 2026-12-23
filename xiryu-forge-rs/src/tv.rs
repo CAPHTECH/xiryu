@@ -640,6 +640,18 @@ impl TvOutput {
         self.obligations.iter().any(|o| o.status == "REJECTED")
     }
 
+    /// Why there is no verdict, or `None` after a pass. A proof that the kernel refuses is no mismatch.
+    pub fn failure(&self, source: &str, domain: &str) -> Option<String> {
+        match self.status {
+            "PASS" => None,
+            "FAIL" => Some(format!(
+                "DOMAIN MISMATCH: 1-step translation validation failed on {source} (declarative domain '{domain}'): {}",
+                self.reason
+            )),
+            _ => Some(format!("translation validation did not complete on {source}: {}", self.reason)),
+        }
+    }
+
     pub fn obligations_checked(&self) -> usize {
         self.obligations.iter().filter(|o| o.status == "UNSAT").count()
     }

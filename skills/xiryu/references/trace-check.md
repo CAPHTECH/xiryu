@@ -1,0 +1,64 @@
+# Check a log of full states (`xiryu trace check`)
+
+## Choose the command
+
+- `trace check`: the log has every variable of the spec at every step, in the names of the spec. No `obs.toml`.
+- `trace refine`: the log is raw JSON of an implementation, leaves variables out, or has steps without an effect.
+  See [trace refinement](trace-refine.md).
+
+SPEC is a `.xry` file. With `--domain NAME_OR_TOML` it is a declarative `.dsl` of a built-in domain or a `.toml` file,
+and TRACE uses the names of that spec. A Python DSFL (`sql_migration`, `approval_flow`) exits 2.
+
+## Run it
+
+```sh
+xiryu trace check --domain state_machine --jsonl examples/trace_refine/approval.dsl examples/trace_check/approval_paid.jsonl         # 0
+xiryu trace check --domain examples/declarative/order_flow.toml --jsonl examples/declarative/order_unsafe.dsl examples/trace_check/order_not_reserved.jsonl   # 1
+xiryu trace check --domain state_machine --jsonl examples/trace_refine/approval.dsl examples/trace_check/approval_not_audited.jsonl  # 5
+xiryu check --domain workflow SPEC.dsl > cex.txt; xiryu trace check --domain workflow --from-cex FIXED.dsl cex.txt
+```
+
+One JSON line per step with `--jsonl`, or one document `{"steps": [...], "loop_start": N}`:
+
+```json
+{"state": {"state": "draft", "sod_ok": false, "audited": false}}
+{"action": "submit", "state": {"state": "submitted", "sod_ok": false, "audited": false}}
+```
+
+## Names with `--domain`
+
+- Variables and values: as declared. Pool fields are `nodes[0].up`, map cells `cnt[alice]`, a queue has `outbox.len`
+  and `outbox[0]`. A counterexample prints some of them as `nodes__0__up`. Both work, and so do the names of the emitted `.xry`.
+- Actions: the full label that `check` prints, such as `create_doc by tenant_a` or `boot__0`. A shortened name exits 2
+  and the error lists the full ones. Leave `action` out if the log does not know it. The check then looks for one that fits.
+- One variable under two names, a missing variable and an unknown name exit 2.
+
+## Read the result
+
+| Exit | Result | Meaning |
+| :---: | :--- | :--- |
+| 0 | `CONFORMS` | The log is a run of the spec and breaks no property |
+| 1 | `PROPERTY_VIOLATED` | The log is a run of the spec and breaks a property |
+| 5 | `INVALID_TRACE` | A step is no step of the spec. `Before that, violated at step N` (`earlier_violation` in the JSON) names a property that was already broken |
+| 2 | error | No verdict |
+
+`--expect-violation` swaps 0 and 1 and never changes 5. `--no-check-init` skips `init` and still checks `assume`.
+
+With `--domain` the translation of the spec is validated first. Without a pass there is no verdict:
+`DOMAIN MISMATCH` means that the two translations differ, `did not complete` that the kernel refused a proof. An error
+that names CaDiCaL means that the solver failed.
+Report `spec_domain` and `tv_obligations_checked` from the JSON along with `scope`.
+
+`--from-cex` with `--domain` reads what `check --domain` prints, also with `--full-trace`. It refuses a `.xry`
+counterexample, an INCONCLUSIVE trace and the output for several specs. Where `check` lists several fitting transitions
+(`--a | b-->`), the check looks for one again.
+
+## What stays unchecked
+
+- One log says nothing about other runs. Use `check` for the spec.
+- Whether the log tells what the implementation did.
+- `mode ltl` / `ltl_complete` without `loop_start`: liveness is `not_checked` and the exit is 0.
+- Two things with one name, such as an action `idle` in a domain with `stutter = true`: `--domain` exits 2 (`is ambiguous`).
+- `check --domain` does not print an int or enum named `step`, `role`, `user`, `transition` or `loop_start`. `--from-cex`
+  refuses such a spec. Give the states as JSON.
+- `mode bmc` with `steps 0`, such as most `config_policy` specs, exits 2 with `--domain`.

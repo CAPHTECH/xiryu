@@ -797,8 +797,8 @@ pub(super) fn validated(
     let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(CliErr::msg)?;
     let tv = crate::tv::validate_translation_for(cfg, &sem, &spec, scope)
         .map_err(|e| CliErr::msg(e.message()))?;
-    if tv.status != "PASS" {
-        return Err(CliErr::msg(format!("DOMAIN MISMATCH: 1-step translation validation failed on {} (declarative domain '{}'): {}",path.display(),schema.name,tv.reason)));
+    if let Some(why) = tv.failure(&path.display().to_string(), &schema.name) {
+        return Err(CliErr::msg(why));
     }
     Ok((spec, decl, sem))
 }
