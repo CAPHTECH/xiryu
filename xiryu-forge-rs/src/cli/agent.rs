@@ -184,6 +184,13 @@ pub const WITNESS_META_KEYS: [&str; 5] = ["step", "transition", "role", "user", 
 /// Printed as fields but describing the step (sql_migration's `action=...`): always shown in the
 /// diff form and never diffed (mirrors `WITNESS_DESCRIPTOR_KEYS`).
 pub(super) const WITNESS_DESCRIPTOR_KEYS: [&str; 1] = ["action"];
+/// Holds the variables whose names a step uses for itself, so that both can be told apart.
+pub const WITNESS_VARIABLES: &str = "variables";
+
+/// True if a variable called `label` would be taken for a part of the step itself.
+pub fn names_a_step_field(label: &str) -> bool {
+    label == WITNESS_VARIABLES || WITNESS_META_KEYS.contains(&label) || WITNESS_DESCRIPTOR_KEYS.contains(&label)
+}
 const DOMAIN_NOT_MODELED: &str = "anything not declared in the spec or not modeled by the DSFL";
 
 /// (what backs the verdict, the shared mistake it cannot catch); mirrors `_DOMAIN_EVIDENCE`.
@@ -271,13 +278,25 @@ pub(super) fn witness_state_items(step: &Json) -> Vec<(&str, &Json)> {
     }
 }
 
+/// The state of a step as printed: `WITNESS_VARIABLES` stands for the variables in it.
+fn printed_items(step: &Json) -> Vec<(&str, &Json)> {
+    let mut out = Vec::new();
+    for (k, v) in witness_state_items(step) {
+        match v {
+            Json::Object(inner) if k == WITNESS_VARIABLES => out.extend(inner.iter().map(|(k, v)| (k.as_str(), v))),
+            _ => out.push((k, v)),
+        }
+    }
+    out
+}
+
 pub(super) fn witness_diffable(witness: &[Json]) -> bool {
     if witness.len() < 2 || witness.iter().any(|s| !matches!(s, Json::Object(_))) {
         return false;
     }
-    let keys0: Vec<&str> = witness_state_items(&witness[0]).iter().map(|(k, _)| *k).collect();
+    let keys0: Vec<&str> = printed_items(&witness[0]).iter().map(|(k, _)| *k).collect();
     let same_keys = witness[1..].iter().all(|s| {
-        let ks: Vec<&str> = witness_state_items(s).iter().map(|(k, _)| *k).collect();
+        let ks: Vec<&str> = printed_items(s).iter().map(|(k, _)| *k).collect();
         ks == keys0
     });
     // A change whose printed form equals the previous one (e.g. ["a","b"] vs ["a, b"]) would read
@@ -289,8 +308,8 @@ pub(super) fn witness_diffable(witness: &[Json]) -> bool {
 /// printed form stays the same.
 fn hides_change(witness: &[Json]) -> bool {
     witness.windows(2).any(|w| {
-        let prev = witness_state_items(&w[0]);
-        witness_state_items(&w[1]).iter().any(|(k, v)| {
+        let prev = printed_items(&w[0]);
+        printed_items(&w[1]).iter().any(|(k, v)| {
             prev.iter()
                 .find(|(pk, _)| pk == k)
                 .is_some_and(|(_, pv)| pv != v && json_scalar_py_str(pv) == json_scalar_py_str(v))
@@ -340,7 +359,7 @@ pub fn format_domain_witness(witness: &[Json], title: &str, full: bool) -> Resul
         if is_loop {
             loop_start = Some(i);
         }
-        let tokens: Vec<(String, String)> = witness_state_items(step)
+        let tokens: Vec<(String, String)> = printed_items(step)
             .into_iter()
             .map(|(k, v)| (k.to_string(), json_scalar_py_str(v)))
             .collect();
@@ -369,8 +388,12 @@ pub fn format_domain_witness(witness: &[Json], title: &str, full: bool) -> Resul
             } else {
                 // The pre-#36 rendering: every non-meta field in step order.
                 for (k, v) in entries {
-                    if !WITNESS_META_KEYS.contains(&k.as_str()) {
-                        parts.push(format!("{k}={}", json_scalar_py_str(v)));
+                    match v {
+                        Json::Object(inner) if k == WITNESS_VARIABLES => {
+                            parts.extend(inner.iter().map(|(k, v)| format!("{k}={}", json_scalar_py_str(v))))
+                        }
+                        _ if WITNESS_META_KEYS.contains(&k.as_str()) => {}
+                        _ => parts.push(format!("{k}={}", json_scalar_py_str(v))),
                     }
                 }
             }

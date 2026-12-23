@@ -787,6 +787,7 @@ pub(super) fn validated(
     let opts = ParseOptions {
         base_dir: base.as_deref(),
         source_name: source.as_deref(),
+        needs_steps: scope == crate::tv::TvScope::IncludeTransitions,
         ..Default::default()
     };
     let decl = parse_declarative_spec(schema, &read_utf8_file(path)?, &opts)

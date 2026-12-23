@@ -79,6 +79,9 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
     fields `step`, `transition`, `user`, `role`, `loop_start`, `action` that are present, plus `set`, the state
     fields whose value changed), or `{title, format: "full", loop_start, steps}` (`--full-trace`, or a witness that
     cannot be diffed).
+    In a declarative DSFL an int or enum variable named like a step field (or `variables`) is kept apart from it. It
+    stands in the state field `variables`: `{"step":1,"transition":"up","variables":{"step":0},"true":[]}`. If one of
+    them changes, `set` has the whole `variables` object. The text prints them as `step=0`, like any other variable.
   - `translator_trace`: null unless `-v` (as in the human output); otherwise the core `trace` form
     (`{kind, format, loop_start, initial, changes}` or `states`).
   - `status` of an error record: `SPEC ERROR`, `ERROR` or `DOMAIN MISMATCH` (`exit_code` 2, `error` set).

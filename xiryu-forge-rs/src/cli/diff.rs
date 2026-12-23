@@ -176,6 +176,7 @@ fn load_side_independently(
     let opts = ParseOptions {
         base_dir: base.as_deref(),
         source_name: source.as_deref(),
+        needs_steps: true,
         ..Default::default()
     };
     let decl = match parse_declarative_spec(schema, text, &opts) {
