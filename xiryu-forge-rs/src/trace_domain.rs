@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::annotations::SpecAnnotations;
 use crate::cli::agent::{DOMAIN_DIFF_LEGEND, NO_CHANGE, TV_ONLY, WITNESS_META_KEYS};
-use crate::cnf::{BoolAst, Decl, DeclKind, Spec, Val};
+use crate::cnf::{BoolAst, Decl, DeclKind, Mode, Spec, Val};
 use crate::conformance::{ConfErr, Names, Target};
 use crate::py_text::py_strip;
 use crate::trace_check::{check_states, CheckOptions, Fmt, PropMeta, TraceError};
@@ -142,6 +142,7 @@ impl TracedSpec {
                     parse_cex(&encode_text(trace_text), &CEX, |prev, diff, body, ln| self.cex_step(prev, diff, body, ln))?
                 }
             };
+            self.steps_covered(&parsed)?;
             check_states(&self.spec, &self.props, &self.annotations, &self.shown(parsed)?, false, opts)
         };
         let mut report = run().map_err(TraceError::from)?;
@@ -150,6 +151,17 @@ impl TracedSpec {
             items.push(("tv_obligations_checked", Out::Int(self.obligations as i64)));
         }
         Ok(report)
+    }
+
+    /// A spec with `steps 0` is about single states. Its translation is validated without the transitions.
+    fn steps_covered(&self, parsed: &ParsedTrace) -> R<()> {
+        if self.spec.mode == Mode::Bmc && self.spec.steps == 0 && parsed.steps.len() > 1 {
+            return msg(format!(
+                "the spec has `steps 0`, so only a trace of one state can be checked, and this one has {}; use `steps >= 1`",
+                parsed.steps.len()
+            ));
+        }
+        Ok(())
     }
 
     /// `check --domain` takes values with these names for a part of the step and leaves them out of the state.

@@ -330,12 +330,59 @@ class Counterexamples(Folder):
                 self.refused(part, good.replace(old, new), form="--from-cex")
 
 
+class SingleStates(Folder):
+    """A spec with `steps 0` is about single states."""
+    ZERO = DSL.replace("steps 3", "steps 0").replace("init n == 0 and e == a and ok", "init e == b or ok")
+
+    def test_one_state(self):
+        zero = self.write("zero.dsl", self.ZERO)
+        same = self.write("zero.xry", XRY.replace("steps 3", "steps 0").replace("init cnt == 0 and mode_ == x and good", "init mode_ == y or good"))
+        for state, code, status in [(st(0), 0, "CONFORMS"), (st(2, "b"), 1, "PROPERTY_VIOLATED"),
+                                    (st(0, "a", False), 5, "INVALID_TRACE"), (st(3, "b", False), 5, "INVALID_TRACE")]:
+            with self.subTest(state):
+                p = self.check(log((None, state)), "--json", spec=zero)
+                r = json.loads(p.stdout)
+                self.assertEqual((p.returncode, r["status"], len(r["steps"])), (code, status, 1), p.stderr)
+                self.assertGreater(r["tv_obligations_checked"], 0)
+                self.assertEqual(code == 1, "REQ-7" in p.stdout)
+                xry = {TO_XRY[k]: TO_XRY.get(v, v) for k, v in state.items()}
+                self.assertEqual(self.check(log((None, xry)), spec=same, domain=None).returncode, code)
+
+    def test_a_step_has_no_verdict(self):
+        zero = self.write("zero.dsl", self.ZERO)
+        why = "the spec has `steps 0`, so only a trace of one state can be checked, and this one has 2"
+        # The first state alone breaks a property. The answer must still not be about a part of the log.
+        for first in (st(0), st(2, "b")):
+            for action in ("up", None):
+                self.refused(why, log((None, first), (action, st(first["n"] + 1, first["e"]))), spec=zero)
+        cex = run("check", "--domain", "protocol", self.write("s.dsl", DSL + "forbid n == 1\n")).stdout
+        self.refused(why, cex, spec=zero, form="--from-cex")
+        self.refused("loop_start", json.dumps(dict(steps=[dict(state=st(0))], loop_start=0)), spec=zero, form=None)
+
+    def test_counterexamples_of_check(self):
+        for name in ("k8s_policy_unsafe", "tf_split_sg_policy"):
+            spec = REPO / f"examples/infra/{name}.dsl"
+            for full in ([], ["--full-trace"]):
+                with self.subTest(name, full=full):
+                    cex = run("check", "--domain", "config_policy", *full, spec)
+                    self.assertEqual(cex.returncode, 1, cex.stderr)
+                    p = self.check(cex.stdout, spec=spec, domain="config_policy", form="--from-cex")
+                    self.assertEqual(p.returncode, 1, p.stderr)
+
+    def test_transitions_do_not_matter(self):
+        # With a step this spec has no verdict, see `test_translations_that_differ`. `check` gives one for a single state.
+        spec = self.write("trans.dsl", "mode bmc\nsteps 0\nint n 0..3\ninit n == 0\ntrans next.n == n + 1\nforbid n == 0\n")
+        self.assertEqual(run("check", "--domain", "protocol", spec).returncode, 1)
+        self.assertEqual(self.check(log((None, dict(n=0))), spec=spec).returncode, 1)
+        self.refused("only a trace of one state", log((None, dict(n=0)), (None, dict(n=1))), spec=spec)
+
+
 class NoVerdict(Folder):
     GOOD = log((None, st(0)), ("up", st(1)))
 
     def test_unsupported_input(self):
         zero = self.write("zero.dsl", DSL.replace("steps 3", "steps 0"))
-        self.refused("has `steps 0`", self.GOOD, spec=zero)
+        self.refused("only a trace of one state can be checked, and this one has 2", self.GOOD, spec=zero)
         self.refused("supports declarative .toml DSFLs", self.GOOD, domain="sql_migration")
         self.refused("SPEC ERROR", self.GOOD, spec=self.write("bad.dsl", DSL + "nonsense\n"))
         self.refused("ANNOTATION ERROR", self.GOOD, spec=self.write("note.dsl", DSL + "#: id: x\n"))
@@ -408,29 +455,37 @@ class Requirements(Folder):
         yes_no = (False, True)
         plain = dict(translation="passed", log="full_states", names="exact", no_step_checked=False)
         runs = []
-        for starts, keeps, follows, safe, early, skip, expect in product(yes_no, repeat=7):
-            if early and (safe or not (starts or skip) or (keeps and follows)):
+        for starts, keeps, follows, safe, early, skip, expect, steps in product(yes_no, repeat=8):
+            if early and (safe or not (starts or skip) or (keeps and follows)) or not steps and (early or not follows):
                 continue
             runs.append(dict(starts_right=starts, keeps_assumptions=keeps, follows_steps=follows, keeps_properties=safe,
-                             broken_before=early, skip_init=skip, expect_violation=expect))
-        for form, r in product(("full_states", "domain_counterexample"), runs):
-            yield {**plain, "log": form, **r}
+                             broken_before=early, skip_init=skip, expect_violation=expect, takes_steps=steps))
+        for form, zero, r in product(("full_states", "domain_counterexample"), yes_no, runs):
+            if not (zero and r["takes_steps"]):
+                yield {**plain, "log": form, "no_step_checked": zero, **r}
+        one_state = [r for r in runs if not r["takes_steps"]]
         # Without a verdict the run does not matter. Take a good one and a bad one.
         for t, form, names, zero, r in product(("passed", "differs", "incomplete", "proof_refused"),
                                                ("full_states", "core_counterexample", "domain_counterexample"),
-                                               ("exact", "missing", "unknown", "short"), yes_no, (runs[0], runs[-1])):
+                                               ("exact", "missing", "unknown", "short"), yes_no,
+                                               (runs[0], runs[-1], one_state[0], one_state[-1])):
             if t == "differs" and zero:  # `steps 0` compares no steps.
                 continue
-            if (t, names, zero) != ("passed", "exact", False) or form == "core_counterexample":
+            if names == "short" and not r["takes_steps"]:  # One state names no action.
+                continue
+            if (t, names, zero and r["takes_steps"]) != ("passed", "exact", False) or form == "core_counterexample":
                 yield dict(translation=t, log=form, names=names, no_step_checked=zero, **r)
 
     @staticmethod
     def text(c):
         states = [dict(start_ok=c["starts_right"], legal=True, bad=False, k=i) for i in range(4)]
-        states[2]["legal"] = c["keeps_assumptions"]
+        if not c["takes_steps"]:
+            states = [dict(states[0], legal=c["keeps_assumptions"], bad=not c["keeps_properties"])]
+        else:
+            states[2]["legal"] = c["keeps_assumptions"]
         if not c["follows_steps"]:
             states[2]["k"] = states[3]["k"] = 6
-        if not c["keeps_properties"]:
+        if c["takes_steps"] and not c["keeps_properties"]:
             states[1 if c["broken_before"] or (c["keeps_assumptions"] and c["follows_steps"]) else 3]["bad"] = True
         action = "go" if c["names"] == "short" else "go__0"
         extra = [("zz", 1)] if c["names"] == "unknown" else []
