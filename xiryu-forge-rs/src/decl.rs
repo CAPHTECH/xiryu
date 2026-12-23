@@ -290,9 +290,11 @@ fn domain_state_json(
         pairs.push(("transition".to_string(), Json::Str(tr_lbl)));
     }
     let mut trues: Vec<Json> = Vec::new();
+    let mut nested: Vec<(String, Json)> = Vec::new();
     for (vi, bv) in sem.vars.iter().enumerate() {
         let vali = s[vi];
         let label = &meta[vi].label;
+        let fields = if crate::cli::agent::names_a_step_field(label) { &mut nested } else { &mut pairs };
         match bv.kind {
             DeclKind::Bool => {
                 if matches!(bv.values[vali], Val::Bool(true)) {
@@ -308,13 +310,16 @@ fn domain_state_json(
                         Val::Enum(st) => st.clone(),
                         _ => String::new(),
                     });
-                pairs.push((label.clone(), Json::Str(disp)));
+                fields.push((label.clone(), Json::Str(disp)));
             }
             DeclKind::Int => {
                 let Val::Int(n) = bv.values[vali] else { unreachable!() };
-                pairs.push((label.clone(), Json::Int(n)));
+                fields.push((label.clone(), Json::Int(n)));
             }
         }
+    }
+    if !nested.is_empty() {
+        pairs.push((crate::cli::agent::WITNESS_VARIABLES.to_string(), Json::Object(nested)));
     }
     pairs.push(("true".to_string(), Json::Array(trues)));
     Json::Object(pairs)
@@ -925,6 +930,7 @@ pub(crate) fn verify_one_decl_with_evidence(
         disabled_macros: params.disabled_macros.clone(),
         expr_macro_overrides: params.expr_macro_overrides.clone(),
         disabled_effect_macros: params.disabled_effect_macros.clone(),
+        needs_steps: false,
     };
     let mut decl_spec = match parse_declarative_spec(schema, spec_text, &popts) {
         Ok(s) => s,
@@ -1697,6 +1703,7 @@ pub fn handle_decl_compile(payload: &Json) -> (bool, Json) {
             disabled_macros,
             expr_macro_overrides,
             disabled_effect_macros,
+            needs_steps: false,
         };
         let decl_spec = parse_declarative_spec(&schema, spec_text, &opts).map_err(DeclRunErr::from_decl)?;
         let xry = emit_xry(&decl_spec);

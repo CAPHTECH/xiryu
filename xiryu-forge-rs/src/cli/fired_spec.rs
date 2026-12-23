@@ -116,10 +116,10 @@ pub(super) fn schema(command: &str, name: &str) -> Result<DeclarativeSchema, Con
     .map_err(|e| ConfErr::msg(format!("{command} --domain supports declarative .toml DSFLs: {}", e.message)))
 }
 
-pub(super) fn translate(schema: &DeclarativeSchema, Source { text, base, name }: Source<'_>)
+pub(super) fn translate(schema: &DeclarativeSchema, Source { text, base, name }: Source<'_>, scope: TvScope)
     -> Result<(DeclarativeSpec, String), ConfErr> {
     use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
-    let opts = ParseOptions { base_dir: base, source_name: name, ..Default::default() };
+    let opts = ParseOptions { base_dir: base, source_name: name, needs_steps: scope == TvScope::IncludeTransitions, ..Default::default() };
     let decl = parse_declarative_spec(schema, text, &opts).map_err(|e| CliErr::spec(e.message))?;
     let xry = xiryu_decl_xry::emit_xry(&decl);
     Ok((decl, xry))
@@ -128,7 +128,7 @@ pub(super) fn translate(schema: &DeclarativeSchema, Source { text, base, name }:
 /// Compile a declarative spec and validate its translation (1-step DRAT).
 fn compile(schema: &DeclarativeSchema, source: Source<'_>, scope: TvScope)
     -> Result<(DeclarativeSpec, String, usize), ConfErr> {
-    let (decl, xry) = translate(schema, source)?;
+    let (decl, xry) = translate(schema, source, scope)?;
     let spec = crate::xry_parser::parse_xry_spec(&xry).map_err(CliErr::spec)?;
     let sem = xiryu_decl_semantics::build_semantics(&decl).map_err(|e| CliErr::spec(e.message))?;
     let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(CliErr::msg)?;

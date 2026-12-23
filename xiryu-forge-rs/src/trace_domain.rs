@@ -5,8 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::annotations::SpecAnnotations;
-use crate::cli::agent::{DOMAIN_DIFF_LEGEND, NO_CHANGE, TV_ONLY, WITNESS_META_KEYS};
-use crate::cnf::{BoolAst, Decl, DeclKind, Mode, Spec, Val};
+use crate::cli::agent::{DOMAIN_DIFF_LEGEND, NO_CHANGE, TV_ONLY};
+use crate::cnf::{BoolAst, DeclKind, Mode, Spec, Val};
 use crate::conformance::{ConfErr, Names, Target};
 use crate::py_text::py_strip;
 use crate::trace_check::{check_states, CheckOptions, Fmt, PropMeta, TraceError};
@@ -138,7 +138,6 @@ impl TracedSpec {
                 Fmt::Json => parse_json_trace(trace_text)?,
                 Fmt::Jsonl => parse_jsonl_trace(trace_text)?,
                 Fmt::Cex => {
-                    self.printed_in_full()?;
                     parse_cex(&encode_text(trace_text), &CEX, |prev, diff, body, ln| self.cex_step(prev, diff, body, ln))?
                 }
             };
@@ -162,18 +161,6 @@ impl TracedSpec {
             ));
         }
         Ok(())
-    }
-
-    /// `check --domain` takes values with these names for a part of the step and leaves them out of the state.
-    fn printed_in_full(&self) -> R<()> {
-        let hidden = |d: &&Decl| d.kind != DeclKind::Bool && WITNESS_META_KEYS.contains(&d.name.as_str());
-        match self.spec.decls.iter().find(hidden) {
-            Some(d) => msg(format!(
-                "--from-cex: `check --domain` does not print the variable {}; rename it or give the states as JSON",
-                jrepr(&d.name)
-            )),
-            None => Ok(()),
-        }
     }
 
     /// The trace with every known name as users see it. The check reports the unknown ones.

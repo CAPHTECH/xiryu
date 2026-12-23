@@ -59,7 +59,5 @@ counterexample, an INCONCLUSIVE trace and the output for several specs. Where `c
 - Whether the log tells what the implementation did.
 - `mode ltl` / `ltl_complete` without `loop_start`: liveness is `not_checked` and the exit is 0.
 - Two things with one name, such as an action `idle` in a domain with `stutter = true`: `--domain` exits 2 (`is ambiguous`).
-- `check --domain` does not print an int or enum named `step`, `role`, `user`, `transition` or `loop_start`. `--from-cex`
-  refuses such a spec. Give the states as JSON.
 - `mode bmc` with `steps 0`, such as most `config_policy` specs: with `--domain` only a trace of one state gets a verdict.
   One with a step exits 2. Use `steps >= 1` for it.

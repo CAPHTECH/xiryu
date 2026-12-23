@@ -6,6 +6,7 @@ use super::fired_spec::{describe, identity, load, parse_spec, schema, schema_tex
 use super::options::{command, domain_file, emit, finish, keep_inputs, number, split, Kinds};
 use super::tools::VERSION;
 use super::{help_scan, include_base_for_path, py_path_str, read_utf8_file, trace_cmd};
+use crate::tv::TvScope;
 use crate::conformance::{contracts, drive, pbt, ConfErr, Context, Input, Model, Plan, Settings, Strategy, Unit};
 use crate::json::Json;
 use crate::meta_common::printable;
@@ -136,7 +137,7 @@ fn check(a: &Args) -> Result<(), ConfErr> {
 fn identity_now(domain: &str, spec: &Path, obs: &Path) -> Result<Vec<(&'static str, String)>, ConfErr> {
     let (base, name) = include_base_for_path(spec);
     let (schema, text) = (schema("conformance", domain)?, read_utf8_file(spec)?);
-    let (_, xry) = translate(&schema, Source { text: &text, base: base.as_deref(), name: name.as_deref() })?;
+    let (_, xry) = translate(&schema, Source { text: &text, base: base.as_deref(), name: name.as_deref() }, TvScope::IncludeTransitions)?;
     Ok(identity(&schema_text(&schema)?, &text, &read_utf8_file(obs)?, &xry))
 }
 

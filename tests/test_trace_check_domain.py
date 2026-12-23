@@ -278,18 +278,39 @@ class Counterexamples(Folder):
         core = "[xiryu] Result: VIOLATION (TV-only; explicit search skipped)\nCounterexample Trace:\nStep 0: cnt==0\n"
         self.refused("expected `[xiryu] Result: VIOLATION`", core, spec=self.write("s.xry", XRY), domain=None, form="--from-cex")
 
-    def test_variables_that_check_does_not_print(self):
-        for decl in ("int step 0..3", "enum role = p | q", "int user 0..3", "int transition 0..3", "int loop_start 0..3"):
-            name = decl.split()[1]
-            spec = self.write("meta.dsl", f"mode bmc\nsteps 3\n{decl}\nint n 0..3\ninit n == 0\naction up: n < 3 => next.n == n + 1\nforbid n == 2\n")
-            with self.subTest(name):
-                text = run("check", "--domain", "protocol", spec).stdout
-                self.refused(f"does not print the variable '{name}'", text, spec=spec, form="--from-cex")
-                state = dict(n=0, **{name: "p" if name == "role" else 0})
-                self.assertEqual(self.check(log((None, state), ("up", dict(state, n=1))), spec=spec).returncode, 0)
+    def test_variables_named_like_a_part_of_the_step(self):
+        for name, (decl, first, then) in product(("step", "role", "user", "transition", "loop_start", "action", "variables"),
+                                                (("int {} 0..3", "0", "1"), ("enum {} = p | q", "p", "q"))):
+            spec = self.write("meta.dsl", f"mode bmc\nsteps 3\n{decl.format(name)}\nint n 0..3\ninit n == 0 and {name} == {first}\n"
+                              f"action up: n < 3 => next.n == n + 1 and next.{name} == {then}\nforbid n == 2\n")
+            with self.subTest(name, value=first):
+                typed = (lambda v: v if v in "pq" else int(v))
+                for full in ((), ("--full-trace",)):
+                    text, p = self.replay("protocol", spec, *full)
+                    self.assertEqual(p.returncode, 1, p.stderr)
+                    lines = [x.strip() for x in text.splitlines() if x.startswith("  Step")]
+                    end = " true={}" if full else ""
+                    self.assertEqual(lines, [f"Step 0: n=0 {name}={first} true={{}}", f"Step 1: --up--> n=1 {name}={then}{end}",
+                                             f"Step 2: --up--> n=2{f' {name}={then} true={{}}' if full else ''}"])
+                    w = json.loads(run("check", "--json", *full, "--domain", "protocol", spec).stdout)["results"][0]["witness"]
+                    self.assertIsNone(w["loop_start"])
+                    held = [{name: typed(v)} for v in (first, then, then)]
+                    if full:
+                        self.assertEqual(w["steps"], [dict(step=i, **({"transition": "up"} if i else {}), n=i, variables=held[i], true=[]) for i in range(3)])
+                    else:
+                        self.assertEqual(w["initial"], dict(step=0, n=0, variables=held[0], true=[]))
+                        self.assertEqual(w["changes"], [dict(step=1, transition="up", set=dict(n=1, variables=held[1])),
+                                                        dict(step=2, transition="up", set=dict(n=2))])
         for name in ("step", "role", "user", "transition", "loop_start", "action"):
             spec = self.write("flag.dsl", f"mode bmc\nsteps 2\nvar {name}\ninit not {name}\naction up: true => next.{name}\nforbid {name}\n")
             self.assertEqual(self.replay("protocol", spec)[1].returncode, 1, name)
+
+    def test_loop_with_a_variable_called_loop_start(self):
+        spec = self.write("loop.dsl", "mode ltl_complete\nsteps 4\nint loop_start 0..2\ninit loop_start == 0\n"
+                          "action up: loop_start < 1 => next.loop_start == loop_start + 1\naction idle: true => true\neventually loop_start == 2\n")
+        text, p = self.replay("protocol", spec)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(text.count("[LOOP START]"), 1)
 
     def test_corrected_spec(self):
         text = run("check", "--domain", "workflow", TENANTS).stdout
@@ -370,7 +391,7 @@ class SingleStates(Folder):
                     self.assertEqual(p.returncode, 1, p.stderr)
 
     def test_transitions_do_not_matter(self):
-        # With a step this spec has no verdict, see `test_translations_that_differ`. `check` gives one for a single state.
+        # With a step this spec is an error, see `TransWithoutAction`. `check` gives a verdict for a single state.
         spec = self.write("trans.dsl", "mode bmc\nsteps 0\nint n 0..3\ninit n == 0\ntrans next.n == n + 1\nforbid n == 0\n")
         self.assertEqual(run("check", "--domain", "protocol", spec).returncode, 1)
         self.assertEqual(self.check(log((None, dict(n=0))), spec=spec).returncode, 1)
@@ -405,13 +426,6 @@ class NoVerdict(Folder):
                 self.assertIn("translation validation did not complete", p.stderr)
                 self.assertNotIn("MISMATCH", p.stderr)
 
-    def test_translations_that_differ(self):
-        # The engine lowers `trans` without any action in two ways. If that is fixed, this needs another spec.
-        spec = self.write("trans.dsl", "mode bmc\nsteps 2\nint n 0..3\ninit n == 0\ntrans next.n == n + 1\nforbid n == 3\n")
-        for trace in (log((None, dict(n=0)), (None, dict(n=1))), log((None, dict(zz=0)))):
-            p = self.refused("DOMAIN MISMATCH: 1-step translation validation failed", trace, spec=spec)
-            self.assertNotIn("did not complete", p.stderr)
-
     @unittest.skipIf(os.name == "nt", "POSIX signals")
     def test_interrupt_ends_the_solver(self):
         pid = self.dir / "pid"
@@ -443,13 +457,71 @@ class NoVerdict(Folder):
                 self.assertEqual((p.returncode, out.read_bytes()), (2, before), p.stdout)
 
 
+class TransWithoutAction(Folder):
+    TAIL = {"bmc": "forbid n == 3", "induction": "forbid n == 3", "ltl": "eventually n == 3", "ltl_complete": "eventually n == 3"}
+
+    def spec(self, mode, steps, trans, extra="", ext="dsl"):
+        return self.write(f"s.{ext}", f"mode {mode}\nsteps {steps}\nint n 0..3\nvar f\ninit n == 0 and not f\n{extra}trans {trans}\n{self.TAIL[mode]}\n")
+
+    def test_the_suggested_line_gives_the_verdict_of_xry(self):
+        up, stay = "next.n == n + 1", "(n < 3 and next.n == n + 1) or (n == 3 and next.n == 3)"
+        seen = set()
+        for mode, steps, trans in (("bmc", 2, up), ("bmc", 3, up), ("bmc", 3, "f -> next.n == n"), ("induction", 1, "next.n == n"), ("induction", 3, up),
+                                   ("induction", 1, "next.n == n or next.n == n + 1"), ("ltl", 5, stay), ("ltl", 4, "next.n == n or next.n == n + 1"),
+                                   ("ltl_complete", 8, stay), ("ltl_complete", 8, "next.n == n or next.n == n + 1")):
+            with self.subTest(mode, steps=steps, trans=trans):
+                p = run("check", "--domain", "protocol", self.spec(mode, steps, trans))
+                self.assertEqual((p.returncode, p.stdout), (2, ""))
+                self.assertIn("SPEC ERROR: s.dsl:6: `trans` limits the steps of actions, and this spec has none", p.stderr)
+                line = p.stderr.split("add `")[1].split("`")[0]
+                core = run("check", self.spec(mode, steps, trans, ext="xry"))
+                fixed = run("check", "--domain", "protocol", self.spec(mode, steps, trans, line + "\n"))
+                self.assertEqual(fixed.returncode, core.returncode, fixed.stderr)
+                seen.add((mode, core.returncode))
+        self.assertLessEqual({(m, c) for m in self.TAIL for c in (0, 1)}, seen)
+
+    def test_every_command_that_takes_steps(self):
+        zero, two = self.spec("bmc", 0, "next.n == n + 1"), self.write("two.dsl", "mode bmc\nsteps 2\nint n 0..3\ninit n == 0\ntrans next.n == n + 1\nforbid n == 3\n")
+        d = ("--domain", "protocol")
+        self.assertEqual(run("check", *d, zero).returncode, 0)
+        for args in (["check", *d, two], ["meta", *d, two], ["structure", *d, two], ["refine", *d, two, two, self.write("map.txt", "n = n\n")],
+                     ["diff", *d, zero, zero], ["capability", *d, "--capability", "x", zero], ["ambiguity", *d, "--input-actions", "x", "--observe", "n", zero],
+                     ["trace", "check", *d, two, self.write("t", log((None, dict(n=0))))]):
+            with self.subTest(args[0]):
+                p = run(*args)
+                self.assertEqual(p.returncode, 2, p.stdout)
+                self.assertRegex(p.stderr, "this spec has none; add `action any: havoc (f, )?n`")
+                self.assertNotIn("MISMATCH", p.stderr)
+
+    def test_specs_that_still_work(self):
+        for extra, trans in (("", "false"), ("action up: n < 3 => next.n == n + 1\n", "next.n == n + 1")):
+            self.assertEqual(run("check", "--domain", "protocol", self.spec("bmc", 2, trans, extra)).returncode, 0)
+
+    def domain(self, extends, features):
+        return self.write("d.toml", f'[domain]\nname = "d"\nextends = "{extends}"\n[features]\n{features}\n')
+
+    def test_the_idle_step_of_the_domain_is_no_action(self):
+        domain, spec = self.domain("protocol", "stutter = true"), self.spec("bmc", 3, "next.n == n + 1")
+        p = run("check", "--domain", domain, spec)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        line = p.stderr.split("add `")[1].split("`")[0]
+        self.assertEqual(run("check", "--domain", domain, self.spec("bmc", 3, "next.n == n + 1", line + "\n")).returncode, 1)
+
+    def test_no_line_is_suggested_when_it_would_be_an_error(self):
+        states = self.write("a.dsl", "mode bmc\nsteps 1\nstates a, b\ninitial a\nvar f\ninit not f\ntrans next.f\nforbid f\n")
+        for extends, features, spec in (("state_machine", "raw_trans = true", states), ("protocol", "actions = false", self.spec("bmc", 2, "next.f"))):
+            with self.subTest(extends):
+                p = run("check", "--domain", self.domain(extends, features), spec)
+                self.assertEqual(p.returncode, 2, p.stdout)
+                self.assertIn("this spec has none; declare the actions or transitions it applies to", p.stderr)
+                self.assertNotIn("havoc", p.stderr)
+
+
 class Requirements(Folder):
     """The answers to every kind of input, judged by the requirements in selftest/trace_domain."""
     SPEC = ("mode bmc\nsteps {}\npool nodes 1 {{ up: bool = false }}\nvar start_ok\nvar legal\nvar bad\nint k 0..6\n"
             "init start_ok and k == 0\nassume legal\naction go(n in nodes): k < 5 => unchanged(n.up) and next.k == k + 1 "
             "and (next.bad or not next.bad) and (next.legal or not next.legal)\nforbid bad\n")
-    # Lowered in two ways that differ, see `test_translations_that_differ`.
-    DIFFERS = "\n".join(x for x in SPEC.splitlines() if not x.startswith("action")) + "\ntrans next.k == k + 1\n"
 
     def inputs(self):
         yes_no = (False, True)
@@ -465,12 +537,11 @@ class Requirements(Folder):
                 yield {**plain, "log": form, "no_step_checked": zero, **r}
         one_state = [r for r in runs if not r["takes_steps"]]
         # Without a verdict the run does not matter. Take a good one and a bad one.
-        for t, form, names, zero, r in product(("passed", "differs", "incomplete", "proof_refused"),
+        # No spec is known to be translated in two ways that differ. `tv.rs` tests what is said then.
+        for t, form, names, zero, r in product(("passed", "incomplete", "proof_refused"),
                                                ("full_states", "core_counterexample", "domain_counterexample"),
                                                ("exact", "missing", "unknown", "short"), yes_no,
                                                (runs[0], runs[-1], one_state[0], one_state[-1])):
-            if t == "differs" and zero:  # `steps 0` compares no steps.
-                continue
             if names == "short" and not r["takes_steps"]:  # One state names no action.
                 continue
             if (t, names, zero and r["takes_steps"]) != ("passed", "exact", False) or form == "core_counterexample":
@@ -505,13 +576,12 @@ class Requirements(Folder):
 
     def test_every_answer(self):
         specs = {zero: self.write(f"zero{zero}.dsl", self.SPEC.format(0 if zero else 3)) for zero in (False, True)}
-        differs = self.write("differs.dsl", self.DIFFERS.format(3))
-        env = dict(passed={}, differs={}, incomplete=self.failing_solver(),
+        env = dict(passed={}, incomplete=self.failing_solver(),
                    proof_refused=self.refusing_kernel())
         seen = set()
         for c in self.inputs():
             flags = [f for f, on in (("--no-check-init", c["skip_init"]), ("--expect-violation", c["expect_violation"])) if on]
-            p = self.check(self.text(c), "--json", *flags, spec=differs if c["translation"] == "differs" else specs[c["no_step_checked"]], domain="cluster",
+            p = self.check(self.text(c), "--json", *flags, spec=specs[c["no_step_checked"]], domain="cluster",
                            form="--jsonl" if c["log"] == "full_states" else "--from-cex", env=env[c["translation"]])
             answer, cause, earlier = "no_verdict", "input", False
             if p.stdout:
@@ -530,7 +600,7 @@ class Requirements(Folder):
             self.assertEqual(judged.returncode, 0, f"{c}\n{p.stdout}{p.stderr}{judged.stdout}{judged.stderr}")
         self.assertEqual(seen, {("conforms", "nothing", 0), ("conforms", "nothing", 1), ("violated", "nothing", 0),
                                 ("violated", "nothing", 1), ("invalid", "nothing", 5), ("no_verdict", "input", 2),
-                                ("no_verdict", "mismatch", 2), ("no_verdict", "not_completed", 2),
+                                ("no_verdict", "not_completed", 2),
                                 ("no_verdict", "uncovered_step", 2)})
 
 

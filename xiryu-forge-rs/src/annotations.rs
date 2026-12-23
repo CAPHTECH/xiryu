@@ -1246,6 +1246,7 @@ pub fn read_dsl_annotations(
         disabled_macros: HashSet::new(),
         expr_macro_overrides: HashMap::new(),
         disabled_effect_macros: HashSet::new(),
+        needs_steps: false,
     };
     let dspec = parse_declarative_spec(schema, text, &opts).map_err(DslAnnotationError::Spec)?;
     let include_kw = schema.keywords.get("include").map_or("include", String::as_str);

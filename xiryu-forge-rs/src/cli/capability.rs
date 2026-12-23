@@ -52,6 +52,7 @@ fn load_validated_for_capability(
     let opts = ParseOptions {
         base_dir: base.as_deref(),
         source_name: source.as_deref(),
+        needs_steps: true,
         ..Default::default()
     };
     let decl = parse_declarative_spec(schema, &read_utf8_file(path)?, &opts)

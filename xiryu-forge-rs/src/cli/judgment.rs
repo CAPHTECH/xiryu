@@ -1626,6 +1626,7 @@ impl ModelEnv {
             let opts = ParseOptions {
                 base_dir,
                 source_name,
+                needs_steps: true,
                 ..Default::default()
             };
             let decl = parse_declarative_spec(&schema, raw_text, &opts)
