@@ -119,7 +119,7 @@ These are the same notions that `xiryu structure` audits with SAT, decided here 
 | 3 | `COVERAGE_INSUFFICIENT` (`--require-action-coverage` and some drivable action was never applied) |
 | 5 | `INVALID_TRACE` |
 
-`--json` prints the `xiryu-conformance/v1` report as one compact line. `--json-out PATH` writes it indented, and `--json-out -` prints only the indented JSON. A path that leads to SPEC, OBS, the plan or the domain file is refused before anything runs (exit 2). Files named by `include` are not checked. Without a verdict (exit 2, or a signal) no report is written and an earlier file at PATH stays, so read the exit code first. The report has these keys:
+`--json` prints the `xiryu-conformance/v1` report as one compact line. `--json-out PATH` writes it indented, and `--json-out -` prints only the indented JSON. A path that leads to SPEC, OBS, the plan, the domain file, or a file that one of them names with `include` or `extends`, is refused before anything runs (exit 2). Without a verdict (exit 2, or a signal) no report is written and an earlier file at PATH stays, so read the exit code first. The report has these keys:
 
 - `status`, `exit_code`, `scope`, `unmodeled`
 - `command` (the argv), `settings`, `handshake`, `roles`, `undriven_env`

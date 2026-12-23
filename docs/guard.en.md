@@ -295,7 +295,9 @@ selected, excluded or skipped, and the deployed system.
 
 **`--json` (schema `xiryu-guard/v1`).** `--json` prints one compact JSON line and nothing else on stdout (the
 human report is not printed; the `sql_migration` gate lines and `--strict` audit lines go to stderr).
-`--json-out PATH` writes the same line to PATH and keeps the human report (`--json-out -` is `--json`). Keys,
+`--json-out PATH` writes the same line to PATH and keeps the human report (`--json-out -` is `--json`). A PATH
+of `--json-out`, `--sarif` or `--audit-log` that leads to a file the run reads, also one found in a target
+directory, is refused (exit 2) and the file stays as it is. An earlier guard report there is replaced. Keys,
 in this order:
 
 - `schema`, `exit_code`, `result` (`PASS` / `FAIL` / `ERROR` / `INCONCLUSIVE` / `REJECTED`, as the

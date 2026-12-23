@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use xiryu_decl_ir::DeclarativeSchema;
 
 use super::fired_spec::{load, schema, Loaded, Source, Translated};
-use super::options::{command, emit, finish, keep_inputs, number, split, Kinds};
+use super::options::{command, domain_file, emit, finish, keep_inputs, number, split, Kinds};
 use super::{help_scan, include_base_for_path, read_utf8_file, trace_cmd};
 use crate::conformance::{contrast, listing, ConfErr, Contrast, Limits, Side};
 use crate::meta_common::Mutants;
@@ -92,7 +92,8 @@ fn parse(argv: &[String]) -> Result<Args, ConfErr> {
     if trace_out.is_some() && place(&trace_out) == place(&json_out) {
         return ConfErr::fail("write --trace-out and --json-out to different files");
     }
-    let mut inputs: Vec<&str> = files.iter().map(String::as_str).chain(domain.as_deref()).collect();
+    let schema = domain.as_deref().map(domain_file);
+    let mut inputs: Vec<&str> = files.iter().chain(&schema).map(String::as_str).collect();
     if let Mode::Compare(other) = &mode {
         inputs.push(other);
     }

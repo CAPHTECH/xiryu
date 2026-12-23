@@ -213,24 +213,27 @@ class Outputs:
         Outputs.count += 1
         self.folder = TMP / f"out{self.count}"
         self.folder.mkdir()
-        for name, source in (("s.xry", "booking.xry"), ("o.toml", "obs.toml")):
-            shutil.copy(EX / source, self.folder / name)
+        shutil.copy(EX / "obs.toml", self.folder / "o.toml")
         (self.folder / "log.jsonl").write_text(LOG, encoding="utf-8")
-        # `guard` reads another kind of file.
-        shutil.copy(ROOT / "examples/guard/compose_unsafe" / COMPOSE, self.folder / COMPOSE)
-        self.spec = (self.folder / "s.xry").read_bytes()
         self.path, self.target, self.exit = self.folder / "result", "fresh", "none"
+        self.fill("s.xry", (EX / "booking.xry").read_bytes())
+
+    def fill(self, name, data):
+        """The file that the command reads. An existing one keeps its links."""
+        self.read, self.input = self.folder / name, data
+        self.read.write_bytes(data)
 
     def snapshot(self):
         if not self.path.exists():
             content = "absent"
         else:
             data = self.path.read_bytes()
-            content = "old" if data == b"old" else "input" if data == self.spec else "own"
+            content = "old" if data == b"old" else "input" if data == self.input else "own"
         return dict(target=self.target, file=content, exit=self.exit)
 
     def step(self, action):
-        moves = dict(to_old="old_report", to_spec="spec", to_link="linked_spec", to_hard_link="hard_linked_spec")
+        moves = dict(to_old="old_report", to_spec="spec", to_link="linked_spec", to_hard_link="hard_linked_spec",
+                     to_included="included", to_deeper="included_deeper", to_broken="included_by_a_broken_spec")
         if self.exit != "none" or (action in moves and self.target != "fresh"):
             return "rejected", None
         if action in moves:
@@ -244,7 +247,26 @@ class Outputs:
                     self.path.symlink_to("s.xry")
                 case "to_hard_link":
                     os.link(self.folder / "s.xry", self.path)
+                case _:
+                    inner = "between.xry" if action == "to_deeper" else "part.xry"
+                    (self.folder / "s.xry").write_text(("not a line\n" if action == "to_broken" else "") + f"include {inner}  # shared\n")
+                    (self.folder / "between.xry").write_text("include part.xry\n")
+                    self.fill("part.xry", self.input)
+                    self.path = self.read
             return "applied", None
+        refine = ROOT / "examples/trace_refine"
+        kinds = dict(guard=("compose.yml", ROOT / "examples/guard/compose_unsafe/compose.yml"), sql_extract=("1.sql", SQL),
+                     extract=("compose.yml", ROOT / "examples/guard/compose_unsafe/compose.yml"), forge=("", "# Requirements\n"),
+                     refine_trace=("", refine / "approval.xry"))
+        given = "s.xry"
+        if action in kinds:
+            name, data = kinds[action]
+            name = name if name and self.target == "included" else self.read.name
+            self.fill(name, data.encode() if isinstance(data, str) else data.read_bytes())
+            if self.target == "included":
+                self.path = self.read
+                # The command finds the file in its folder.
+                given = "." if name != "part.xry" else given
         good, model, out = cmd(EX / "booking_impl.py", "correct"), ["s.xry", "o.toml"], self.path.name
         code = run(*dict(
             conformance=["conformance", *model, "--cmd", good, "--json-out", out],
@@ -253,14 +275,19 @@ class Outputs:
             replay_log=["distinguish", *model, "--mutant", "M1", "--cmd", good, "--trace-out", out],
             check=["check", "s.xry", "--json-out", out],
             meta=["meta", "s.xry", "--json-out", out],
-            guard=["guard", "compose", "s.xry" if self.target.endswith("spec") else COMPOSE, "--json-out", out],
+            guard=["guard", "compose", given, "--json-out", out],
+            refine_trace=["trace", "refine", "s.xry", refine / "obs.toml", refine / "good.json", "--json-out", out],
+            extract=["domain", "extract", "compose", given, "-o", out],
+            sql_extract=["domain", "sql-extract", "--dialect", "postgres", given, "-o", out],
+            forge=["forge", given, "-o", out, "--llm-cmd", cmd("-c", f"print({FORGED!r})")],
             trace_check=["trace", "check", "--jsonl", "s.xry", "log.jsonl", "--json-out", out],
             failing_run=["conformance", *model, "--cmd", cmd("-c", "raise SystemExit(1)"), "--json-out", out])[action], cwd=self.folder).returncode
         self.exit = "refused" if code == 2 else "done"
         return "applied", None
 
 
-COMPOSE = "compose.yml"
+SQL = "CREATE TABLE u (id INT PRIMARY KEY);\n"
+FORGED = "mode bmc\nsteps 1\nvar x\ninit not x\naction a: true => next.x\nforbid false\n"
 LOG = '{"state": {"seats": 3, "open": true}}\n'
 
 if __name__ == "__main__":

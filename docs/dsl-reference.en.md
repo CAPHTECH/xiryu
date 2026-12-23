@@ -18,6 +18,7 @@ On systems with `/dev/stdin`, pipe a `.xry` spec to `xiryu check /dev/stdin`. Th
   appear once in the whole include tree (a second one, in any file, is a spec error). Error locations name the file as
   given on the command line by its base name, and included files by their path relative to the includer
   (e.g. `main.xry:3:` or `lib/decl.xry:2:`). Trailing `#` comments on `include` lines must be preceded by whitespace (`include path.xry # comment`; an unseparated `#` inside a path like `include foo#bar.xry` or an empty `include # comment` raises `SPEC ERROR`). `meta` mutates lines of included files too.
+  No command writes its output over an included file, even when the specification has errors (exit 2).
   You can also run multiple specs in one command: `xiryu check spec1.xry spec2.xry ...`.
 * `mode bmc | induction | ltl | ltl_complete` — Verification mode (default: `bmc`; any other word is a spec error).
 * `steps N` — Number of transitions $N$, a non-negative integer (default: `0`). `0` is a static check of the

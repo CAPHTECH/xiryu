@@ -526,6 +526,23 @@ pub(super) fn write_stdout(s: &str) -> Result<(), ExitCode> {
     })
 }
 
+/// `trace refine` and `trace attest` run in Python: refuse here a report on any file that the command line names.
+pub(super) fn keep_inputs(args: &[String]) -> Result<(), String> {
+    let (mut out, mut inputs, mut rest) = (None, vec![], args.iter());
+    while let Some(arg) = rest.next() {
+        let (name, value) = super::split_flag(arg);
+        // argparse accepts a shorter name while it is unique.
+        if name.starts_with("--json-") && "--json-out".starts_with(name) {
+            out = value.or_else(|| rest.next().map(String::as_str));
+        } else if name.starts_with("--d") && "--domain".starts_with(name) {
+            inputs.extend(value.or_else(|| rest.next().map(String::as_str)).map(super::options::domain_file));
+        } else {
+            inputs.push(value.unwrap_or(arg).to_owned());
+        }
+    }
+    super::options::keep_inputs(&[("--json-out", out)], &inputs.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
 /// `xiryu trace check ARGS` (`args`: the words after `check`).
 pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
     let args = match parse_args(argv) {
