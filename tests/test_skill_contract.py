@@ -514,6 +514,18 @@ class SkillCompletionTest(unittest.TestCase):
                 check([path], "Refactor\nSkill unchanged: same public API, outputs and limits.")
         check(["tests/test_example.py", "docs/ci.en.md"], "")
 
+    @requires_cadical
+    @requires_kernel
+    def test_requirements_first_example(self):
+        guide = (SKILL.parent / "references/requirements-first.md").read_text(encoding="utf-8")
+        body = guide.split("```bash\n")[1].split("```")[0]
+        documented = re.findall(r"# ([A-Z_]+), exit (\d)", body)
+        self.assertEqual(len(documented), 5)
+        with tempfile.TemporaryDirectory() as td:
+            script = re.sub(r"  +# [A-Z_]+, exit \d.*", '; echo "exit $?"', body)
+            proc = run_example(script, Path(td))
+        self.assertEqual(re.findall(r"^\[xiryu\] Result: ([A-Z_]+).*?^exit (\d)$", proc.stdout, re.M | re.S), documented, proc.stderr)
+
     def test_patch_results_cannot_silently_disappear(self):
         from check_patch_skill import documented_results
 
