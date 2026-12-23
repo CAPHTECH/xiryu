@@ -5,13 +5,20 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent / "xiryu-forge"))
-import conformance
+import declarative_domain
 import domain_tv
+import rust_bridge
 
 
 def compile_flow(text):
-    core, decl, _, _, _ = conformance.load_declarative_conformance_spec(text, "workflow")
-    return core, domain_tv.parse_semantics(decl.semantics)
+    schema = declarative_domain.resolve_declarative_schema("workflow")
+    decl = declarative_domain.parse_declarative_spec(schema, text)
+    core = rust_bridge.parse_spec_rust(decl.xry, None, None)
+    semantics = domain_tv.parse_semantics(decl.semantics)
+    checked = domain_tv.validate_translation(semantics, core, include_transitions=True)
+    if checked.status != domain_tv.TV_PASS:
+        raise AssertionError(checked.reason)
+    return core, semantics
 
 
 @lru_cache

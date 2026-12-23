@@ -54,12 +54,11 @@ PLATFORMS = (
 BINARIES = ("xiryu", "xiryu-forge", "xiryu-kernel", "xiryu-tt", "cadical")
 TEXT_FILES = ("THIRD_PARTY_LICENSES", "LICENSE")
 BUNDLE_PREFIX = "share/xiryu/"
-# `sdk/bridge.py` is imported by scripts/dsfl_diagnose.py; the example is the installer's smoke check.
+# The example is the installer's smoke check.
 BUNDLE_PATHS = (
     "xiryu-forge",
     "domains",
     "scripts",
-    "sdk/bridge.py",
     "skills/xiryu",
     "examples/poc_rbac/policy.xry",
 )

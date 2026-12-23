@@ -1,0 +1,1848 @@
+{
+ "cases": {
+  "actions#102": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: expected a successful conformance report for this exact base plan\n",
+   "stdout": ""
+  },
+  "actions#103": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: use a probe pool without requirements and with fresh case IDs\n",
+   "stdout": ""
+  },
+  "actions#105": {
+   "files": {
+    "ext.json": "a229137b3619ebc5133dd4ff251a21e98d2b116624e27e04da20e1917dc4768e"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 7,\n  \"max_steps\": 13,\n  \"unplanned\": [\n    \"a1\",\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [\n    \"a1\",\n    \"a2\"\n  ],\n  \"rejected_only\": [],\n  \"targets\": [\n    \"a1\",\n    \"a2\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": true,\n  \"selected\": [\n    \"p1\"\n  ],\n  \"remaining_steps\": 3,\n  \"untargeted\": [\n    \"a2\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "actions#109": {
+   "files": {
+    "ext.json": "6b3e4a4028878d7cba1550640214815ac366f884e04799b249405a2a4410a560"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 5,\n  \"max_steps\": 6,\n  \"unplanned\": [\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [\n    \"a2\"\n  ],\n  \"rejected_only\": [\n    \"a1\"\n  ],\n  \"targets\": [\n    \"a1\",\n    \"a2\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": true,\n  \"selected\": [\n    \"p1\"\n  ],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a1\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "actions#14": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 3,\n  \"max_steps\": 3,\n  \"unplanned\": [\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [\n    \"a2\"\n  ],\n  \"rejected_only\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a1\",\n    \"a2\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a0\",\n    \"a1\",\n    \"a2\"\n  ],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "actions#20": {
+   "files": {
+    "ext.json": "736139bb003d2ebb58c9c34aa042551da56d34c5878c3fc0ea23197746f4952f"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 5,\n  \"max_steps\": 11,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [\n    \"a1\"\n  ],\n  \"targets\": [\n    \"a1\"\n  ],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": true,\n  \"selected\": [\n    \"p1\"\n  ],\n  \"remaining_steps\": 1,\n  \"untargeted\": [],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "actions#27": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 4,\n  \"max_steps\": 5,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 1,\n  \"untargeted\": [],\n  \"request\": \"Check state and argument coverage separately. Action names alone do not establish adequacy.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "actions#45": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 8,\n  \"max_steps\": 9,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 1,\n  \"untargeted\": [],\n  \"request\": \"Check state and argument coverage separately. Action names alone do not establish adequacy.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "actions#5": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 6,\n  \"max_steps\": 5,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"status\": \"hold\",\n  \"reason\": \"base_over_budget\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": -1,\n  \"untargeted\": [],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "actions#64": {
+   "files": {
+    "ext.json": "0239b334cab65c2dd3ee400557346aed8b1bdccb154f6675a0b8389f7c5e0ced"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 6,\n  \"max_steps\": 12,\n  \"unplanned\": [\n    \"a0\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [\n    \"a0\"\n  ],\n  \"rejected_only\": [\n    \"a1\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": true,\n  \"selected\": [\n    \"p1\",\n    \"p2\"\n  ],\n  \"remaining_steps\": 1,\n  \"untargeted\": [],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "actions#69": {
+   "files": {
+    "ext.json": "42fb407d59ca18ed85677dd45d7140b926901fdd1ae75cdf553d14b11e2d8da4"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 7,\n  \"max_steps\": 10,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": true,\n  \"selected\": [\n    \"p1\"\n  ],\n  \"remaining_steps\": 2,\n  \"untargeted\": [\n    \"a0\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "actions#73": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 3,\n  \"max_steps\": 3,\n  \"unplanned\": [\n    \"a1\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [\n    \"a1\"\n  ],\n  \"rejected_only\": [],\n  \"targets\": [\n    \"a1\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a1\"\n  ],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "actions#76": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 1,\n  \"max_steps\": 2,\n  \"unplanned\": [\n    \"a1\",\n    \"a2\",\n    \"a3\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [\n    \"a1\",\n    \"a2\",\n    \"a3\"\n  ],\n  \"rejected_only\": [\n    \"a0\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a1\",\n    \"a2\",\n    \"a3\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 1,\n  \"untargeted\": [\n    \"a0\",\n    \"a1\",\n    \"a2\",\n    \"a3\"\n  ],\n  \"request\": \"Propose short strict_probe cases from reset with fresh IDs, including enabling steps. Check API bindings and arguments. Do not drop base cases.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "actions#78": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 4,\n  \"max_steps\": 3,\n  \"unplanned\": [\n    \"a0\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [\n    \"a0\"\n  ],\n  \"rejected_only\": [\n    \"a1\",\n    \"a2\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a1\",\n    \"a2\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"base_over_budget\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": -1,\n  \"untargeted\": [\n    \"a0\",\n    \"a1\",\n    \"a2\"\n  ],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "actions#90": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 6,\n  \"max_steps\": 7,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [\n    \"a2\"\n  ],\n  \"targets\": [\n    \"a2\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 1,\n  \"untargeted\": [\n    \"a2\"\n  ],\n  \"request\": \"Propose short strict_probe cases from reset with fresh IDs, including enabling steps. Check API bindings and arguments. Do not drop base cases.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#101": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: invalid step in conformance evidence\n",
+   "stdout": ""
+  },
+  "adequacy#104": {
+   "files": {
+    "ext.json": "ec0eaa24f041f7ce294172b33f82a3d351e4cb0e389588bbb71445e2333c1bad"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 4,\n  \"max_steps\": 7,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [\n    \"a1\",\n    \"a2\"\n  ],\n  \"targets\": [\n    \"a1\",\n    \"a2\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p2\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 0,\n        \"ordered_pairs\": 1,\n        \"transitions\": 1,\n        \"actions\": 1\n      },\n      \"remaining\": 0,\n      \"tied\": [\n        \"p2\"\n      ]\n    },\n    {\n      \"id\": \"p0\",\n      \"skipped\": \"budget\"\n    },\n    {\n      \"id\": \"p1\u00e9\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [\n    \"p0\"\n  ],\n  \"resets_added\": 1,\n  \"extra_steps\": 3,\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 0,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"missing_required\",\n  \"written\": true,\n  \"selected\": [\n    \"p2\"\n  ],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a2\"\n  ],\n  \"request\": \"Repair the missing obligation or binding and replay from reset.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#108": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: unconfirmed failure\n",
+   "stdout": ""
+  },
+  "adequacy#110": {
+   "files": {
+    "ext.json": "3e26c8548b0fadccf7c8eda67adc9963f2d64fbde34201ba89560d7bd563155e"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 4,\n  \"max_steps\": 7,\n  \"unplanned\": [\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [\n    \"a2\"\n  ],\n  \"rejected_only\": [\n    \"a0\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a2\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p3\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 0,\n        \"ordered_pairs\": 0,\n        \"transitions\": 1,\n        \"actions\": 1\n      },\n      \"remaining\": 2,\n      \"tied\": [\n        \"p3\"\n      ]\n    },\n    {\n      \"id\": \"p0\",\n      \"skipped\": \"budget\"\n    },\n    {\n      \"id\": \"p1\",\n      \"skipped\": \"budget\"\n    },\n    {\n      \"id\": \"p2\",\n      \"skipped\": \"no_gain\"\n    },\n    {\n      \"id\": \"p4\",\n      \"skipped\": \"budget\"\n    }\n  ],\n  \"missing_required\": [\n    \"p1\"\n  ],\n  \"resets_added\": 1,\n  \"extra_steps\": 1,\n  \"replayed\": [],\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 24,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"missing_required\",\n  \"written\": true,\n  \"selected\": [\n    \"p3\"\n  ],\n  \"remaining_steps\": 2,\n  \"untargeted\": [\n    \"a0\"\n  ],\n  \"request\": \"Repair the missing obligation or binding and replay from reset.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#112": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: rejected action changed confirmed state\n",
+   "stdout": ""
+  },
+  "adequacy#115": {
+   "files": {
+    "ext.json": "24f633faea03cbfb62e952def95145a1e70c89366850f5d72f3aac79f8c74972"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 5,\n  \"max_steps\": 9,\n  \"unplanned\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"rejected_only\": [],\n  \"targets\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p1\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 1,\n        \"disabled\": 0,\n        \"ordered_pairs\": 1,\n        \"transitions\": 2,\n        \"actions\": 1\n      },\n      \"remaining\": 2,\n      \"tied\": [\n        \"p1\"\n      ]\n    },\n    {\n      \"id\": \"p0\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 0,\n        \"ordered_pairs\": 1,\n        \"transitions\": 1,\n        \"actions\": 0\n      },\n      \"remaining\": 0,\n      \"tied\": [\n        \"p0\"\n      ]\n    },\n    {\n      \"id\": \"p2\",\n      \"skipped\": \"budget\"\n    }\n  ],\n  \"missing_required\": [\n    \"p2\"\n  ],\n  \"resets_added\": 2,\n  \"extra_steps\": 4,\n  \"replayed\": [\n    \"two\"\n  ],\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 24,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"missing_required\",\n  \"written\": true,\n  \"selected\": [\n    \"p1\",\n    \"p0\"\n  ],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a1\"\n  ],\n  \"request\": \"Repair the missing obligation or binding and replay from reset.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#116": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 7,\n  \"max_steps\": 10,\n  \"unplanned\": [\n    \"a3\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [\n    \"a3\"\n  ],\n  \"rejected_only\": [\n    \"a0\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a3\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p1\",\n      \"skipped\": \"budget\"\n    },\n    {\n      \"id\": \"p3\",\n      \"skipped\": \"budget\"\n    },\n    {\n      \"id\": \"p4\",\n      \"skipped\": \"budget\"\n    }\n  ],\n  \"missing_required\": [\n    \"p3\"\n  ],\n  \"resets_added\": 0,\n  \"extra_steps\": 0,\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 0,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"missing_required\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 3,\n  \"untargeted\": [\n    \"a0\",\n    \"a3\"\n  ],\n  \"request\": \"Repair the missing obligation or binding and replay from reset.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#13": {
+   "files": {
+    "ext.json": "d200d9b6c2233e75d80f3280786343b7f6c02341682bb038e6ffe956b29043a1"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 3,\n  \"max_steps\": 7,\n  \"unplanned\": [\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [\n    \"a2\"\n  ],\n  \"rejected_only\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a1\",\n    \"a2\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p1\u00e9\",\n      \"gain\": {\n        \"required\": 1,\n        \"detections\": 0,\n        \"disabled\": 2,\n        \"ordered_pairs\": 0,\n        \"transitions\": 1,\n        \"actions\": 1\n      },\n      \"remaining\": 1,\n      \"tied\": [\n        \"p1\u00e9\"\n      ]\n    },\n    {\n      \"id\": \"p0\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 1,\n  \"extra_steps\": 3,\n  \"replayed\": [],\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 24,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": true,\n  \"selected\": [\n    \"p1\u00e9\"\n  ],\n  \"remaining_steps\": 1,\n  \"untargeted\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#19": {
+   "files": {
+    "ext.json": "b3bd7f10d2e55c56444446f15a0b020b70dbfcfbe4918d883a764cd1cad4e9d7"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 5,\n  \"max_steps\": 15,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [\n    \"a1\"\n  ],\n  \"targets\": [\n    \"a1\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p2\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 1,\n        \"ordered_pairs\": 0,\n        \"transitions\": 1,\n        \"actions\": 0\n      },\n      \"remaining\": 5,\n      \"tied\": [\n        \"p2\"\n      ]\n    },\n    {\n      \"id\": \"p0\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 0,\n        \"ordered_pairs\": 2,\n        \"transitions\": 1,\n        \"actions\": 0\n      },\n      \"remaining\": 2,\n      \"tied\": [\n        \"p0\"\n      ]\n    },\n    {\n      \"id\": \"p1\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 2,\n  \"extra_steps\": 8,\n  \"replayed\": [\n    \"two\"\n  ],\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 30,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": true,\n  \"selected\": [\n    \"p2\",\n    \"p0\"\n  ],\n  \"remaining_steps\": 2,\n  \"untargeted\": [\n    \"a1\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#26": {
+   "files": {
+    "ext.json": "886788336930216e43dcc3461225ed8c59bdf32011abb40f3a021fde58d1f212"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 4,\n  \"max_steps\": 9,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p0\u00e9\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 0,\n        \"ordered_pairs\": 1,\n        \"transitions\": 0,\n        \"actions\": 0\n      },\n      \"remaining\": 3,\n      \"tied\": [\n        \"p0\u00e9\",\n        \"p4\u00e9\"\n      ]\n    },\n    {\n      \"id\": \"p2\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 0,\n        \"ordered_pairs\": 1,\n        \"transitions\": 0,\n        \"actions\": 0\n      },\n      \"remaining\": 0,\n      \"tied\": [\n        \"p2\"\n      ]\n    },\n    {\n      \"id\": \"p1\",\n      \"skipped\": \"no_gain\"\n    },\n    {\n      \"id\": \"p3\",\n      \"skipped\": \"budget\"\n    },\n    {\n      \"id\": \"p4\u00e9\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 2,\n  \"extra_steps\": 5,\n  \"replayed\": [\n    \"two\"\n  ],\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 42,\n    \"ai_usage\": null\n  },\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": true,\n  \"selected\": [\n    \"p0\u00e9\",\n    \"p2\"\n  ],\n  \"remaining_steps\": 0,\n  \"untargeted\": [],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "adequacy#33": {
+   "files": {
+    "ext.json": "8adbc17cdebe8af2e10cfb2c7ccfcfd8f4ac91d330512eb2747194ff1e76989c"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 1,\n  \"max_steps\": 17,\n  \"unplanned\": [\n    \"a0\",\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [\n    \"a0\",\n    \"a2\"\n  ],\n  \"rejected_only\": [],\n  \"targets\": [\n    \"a0\",\n    \"a2\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p2\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 1,\n        \"disabled\": 0,\n        \"ordered_pairs\": 3,\n        \"transitions\": 3,\n        \"actions\": 2\n      },\n      \"remaining\": 12,\n      \"tied\": [\n        \"p2\"\n      ]\n    },\n    {\n      \"id\": \"p1\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 0,\n        \"ordered_pairs\": 1,\n        \"transitions\": 1,\n        \"actions\": 0\n      },\n      \"remaining\": 10,\n      \"tied\": [\n        \"p1\"\n      ]\n    },\n    {\n      \"id\": \"p0\",\n      \"skipped\": \"no_gain\"\n    },\n    {\n      \"id\": \"p3\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 2,\n  \"extra_steps\": 6,\n  \"replayed\": [\n    \"two\"\n  ],\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 36,\n    \"ai_usage\": null\n  },\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": true,\n  \"selected\": [\n    \"p2\",\n    \"p1\"\n  ],\n  \"remaining_steps\": 10,\n  \"untargeted\": [],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "adequacy#37": {
+   "files": {
+    "ext.json": "f4ce8d13e0eb73b4922a355bbfcff2f72b57d46b77704ba1deaffb8dfa25e3bd"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 4,\n  \"max_steps\": 8,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [\n    \"a0\"\n  ],\n  \"targets\": [\n    \"a0\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p2\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 2,\n        \"ordered_pairs\": 0,\n        \"transitions\": 0,\n        \"actions\": 0\n      },\n      \"remaining\": 0,\n      \"tied\": [\n        \"p2\"\n      ]\n    },\n    {\n      \"id\": \"p0\",\n      \"skipped\": \"no_gain\"\n    },\n    {\n      \"id\": \"p1\",\n      \"skipped\": \"no_gain\"\n    },\n    {\n      \"id\": \"p3\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 1,\n  \"extra_steps\": 4,\n  \"replayed\": [\n    \"two\"\n  ],\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 30,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": true,\n  \"selected\": [\n    \"p2\"\n  ],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a0\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#4": {
+   "files": {
+    "ext.json": "c6fc53d82ec2d1810fb5ba6032f40fb722fdf43a626d7beb52c0fed734fdd37d"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 6,\n  \"max_steps\": 9,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p1\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 0,\n        \"ordered_pairs\": 1,\n        \"transitions\": 0,\n        \"actions\": 0\n      },\n      \"remaining\": 0,\n      \"tied\": [\n        \"p1\"\n      ]\n    },\n    {\n      \"id\": \"p0\",\n      \"skipped\": \"no_gain\"\n    },\n    {\n      \"id\": \"p2\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 1,\n  \"extra_steps\": 3,\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 0,\n    \"ai_usage\": null\n  },\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": true,\n  \"selected\": [\n    \"p1\"\n  ],\n  \"remaining_steps\": 0,\n  \"untargeted\": [],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "adequacy#41": {
+   "files": {
+    "ext.json": "e28b947d4e055943f6c7e0b66c0c24b2f0a5bfb22a9d70f383d33c1ea11c6511"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 10,\n  \"max_steps\": 20,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p3\",\n      \"gain\": {\n        \"required\": 1,\n        \"detections\": 0,\n        \"disabled\": 1,\n        \"ordered_pairs\": 2,\n        \"transitions\": 0,\n        \"actions\": 0\n      },\n      \"remaining\": 5,\n      \"tied\": [\n        \"p3\"\n      ]\n    },\n    {\n      \"id\": \"p0\",\n      \"skipped\": \"no_gain\"\n    },\n    {\n      \"id\": \"p1\",\n      \"skipped\": \"no_gain\"\n    },\n    {\n      \"id\": \"p2\",\n      \"skipped\": \"no_gain\"\n    },\n    {\n      \"id\": \"p4\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 1,\n  \"extra_steps\": 5,\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 0,\n    \"ai_usage\": null\n  },\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": true,\n  \"selected\": [\n    \"p3\"\n  ],\n  \"remaining_steps\": 5,\n  \"untargeted\": [],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "adequacy#48": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 5,\n  \"max_steps\": 8,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p0\",\n      \"skipped\": \"budget\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 0,\n  \"extra_steps\": 0,\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 0,\n    \"ai_usage\": null\n  },\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 3,\n  \"untargeted\": [],\n  \"request\": \"Check state and argument coverage separately. Action names alone do not establish adequacy.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "adequacy#55": {
+   "files": {
+    "ext.json": "909a57c8bc217ea5c7762a0c2ca423cb81b3e0897a1d8b5ae9f5ae8c8465e218"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 1,\n  \"max_steps\": 8,\n  \"unplanned\": [\n    \"a1\",\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [\n    \"a1\",\n    \"a2\"\n  ],\n  \"rejected_only\": [\n    \"a0\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a1\",\n    \"a2\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p2\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 2,\n        \"disabled\": 0,\n        \"ordered_pairs\": 3,\n        \"transitions\": 3,\n        \"actions\": 2\n      },\n      \"remaining\": 3,\n      \"tied\": [\n        \"p2\"\n      ]\n    },\n    {\n      \"id\": \"p0\",\n      \"skipped\": \"no_gain\"\n    },\n    {\n      \"id\": \"p1\u00e9\",\n      \"skipped\": \"budget\"\n    },\n    {\n      \"id\": \"p3\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 1,\n  \"extra_steps\": 4,\n  \"replayed\": [\n    \"one\",\n    \"two\"\n  ],\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 36,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": true,\n  \"selected\": [\n    \"p2\"\n  ],\n  \"remaining_steps\": 3,\n  \"untargeted\": [\n    \"a0\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#62": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: expected a successful conformance report for this exact base plan\n",
+   "stdout": ""
+  },
+  "adequacy#63": {
+   "files": {
+    "ext.json": "767deb819da7bc0daa1a41329eafe88132c47388d2b34a0dbe556bcf1935506e"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 6,\n  \"max_steps\": 16,\n  \"unplanned\": [\n    \"a0\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [\n    \"a0\"\n  ],\n  \"rejected_only\": [\n    \"a1\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p1\",\n      \"gain\": {\n        \"required\": 1,\n        \"detections\": 0,\n        \"disabled\": 1,\n        \"ordered_pairs\": 0,\n        \"transitions\": 0,\n        \"actions\": 0\n      },\n      \"remaining\": 8,\n      \"tied\": [\n        \"p1\"\n      ]\n    },\n    {\n      \"id\": \"p0\u00e9\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 2,\n        \"ordered_pairs\": 0,\n        \"transitions\": 2,\n        \"actions\": 1\n      },\n      \"remaining\": 3,\n      \"tied\": [\n        \"p0\u00e9\"\n      ]\n    },\n    {\n      \"id\": \"p2\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 2,\n  \"extra_steps\": 7,\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 0,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": true,\n  \"selected\": [\n    \"p1\",\n    \"p0\u00e9\"\n  ],\n  \"remaining_steps\": 3,\n  \"untargeted\": [\n    \"a1\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#68": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: invalid observation in conformance evidence\n",
+   "stdout": ""
+  },
+  "adequacy#72": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 3,\n  \"max_steps\": 7,\n  \"unplanned\": [\n    \"a1\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [\n    \"a1\"\n  ],\n  \"rejected_only\": [],\n  \"targets\": [\n    \"a1\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p1\",\n      \"skipped\": \"budget\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 0,\n  \"extra_steps\": 0,\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 6,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 4,\n  \"untargeted\": [\n    \"a1\"\n  ],\n  \"request\": \"Propose short strict_probe cases from reset with fresh IDs, including enabling steps. Check API bindings and arguments. Do not drop base cases.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#75": {
+   "files": {
+    "ext.json": "0a3e841b056d311cf5786efd574ba1b36844b3798c5224202fc22de82bf869cf"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 1,\n  \"max_steps\": 6,\n  \"unplanned\": [\n    \"a1\",\n    \"a2\",\n    \"a3\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [\n    \"a1\",\n    \"a2\",\n    \"a3\"\n  ],\n  \"rejected_only\": [\n    \"a0\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a1\",\n    \"a2\",\n    \"a3\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p0\",\n      \"gain\": {\n        \"required\": 1,\n        \"detections\": 0,\n        \"disabled\": 0,\n        \"ordered_pairs\": 2,\n        \"transitions\": 3,\n        \"actions\": 2\n      },\n      \"remaining\": 2,\n      \"tied\": [\n        \"p0\"\n      ]\n    },\n    {\n      \"id\": \"p3\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 0,\n        \"ordered_pairs\": 1,\n        \"transitions\": 2,\n        \"actions\": 1\n      },\n      \"remaining\": 0,\n      \"tied\": [\n        \"p3\"\n      ]\n    },\n    {\n      \"id\": \"p1\",\n      \"skipped\": \"budget\"\n    },\n    {\n      \"id\": \"p2\",\n      \"skipped\": \"budget\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 2,\n  \"extra_steps\": 5,\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 0,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": true,\n  \"selected\": [\n    \"p0\",\n    \"p3\"\n  ],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a0\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#77": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: selection requires one initial state\n",
+   "stdout": ""
+  },
+  "adequacy#80": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: singleton observation missing state fields\n",
+   "stdout": ""
+  },
+  "adequacy#82": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 7,\n  \"max_steps\": 11,\n  \"unplanned\": [\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [\n    \"a2\"\n  ],\n  \"rejected_only\": [],\n  \"targets\": [\n    \"a2\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p1\",\n      \"skipped\": \"budget\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 0,\n  \"extra_steps\": 0,\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 0,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 4,\n  \"untargeted\": [\n    \"a2\"\n  ],\n  \"request\": \"Propose short strict_probe cases from reset with fresh IDs, including enabling steps. Check API bindings and arguments. Do not drop base cases.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#87": {
+   "files": {
+    "ext.json": "9e03bb0eaeab5a42abddffe336ece55f7431903cbc795773f7ef1f001d88c4dd"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 6,\n  \"max_steps\": 9,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [\n    \"a1\"\n  ],\n  \"targets\": [\n    \"a1\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p3\",\n      \"gain\": {\n        \"required\": 0,\n        \"detections\": 0,\n        \"disabled\": 0,\n        \"ordered_pairs\": 2,\n        \"transitions\": 1,\n        \"actions\": 0\n      },\n      \"remaining\": 0,\n      \"tied\": [\n        \"p3\"\n      ]\n    },\n    {\n      \"id\": \"p1\",\n      \"skipped\": \"no_gain\"\n    },\n    {\n      \"id\": \"p2\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 1,\n  \"extra_steps\": 3,\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 0,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": true,\n  \"selected\": [\n    \"p3\"\n  ],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a1\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#89": {
+   "files": {
+    "ext.json": "b394bf5a2f2401b121b388f947840f0f1d0947b9be7defbe0402086d826027b7"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 6,\n  \"max_steps\": 11,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [\n    \"a2\"\n  ],\n  \"targets\": [\n    \"a2\"\n  ],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p0\",\n      \"gain\": {\n        \"required\": 1,\n        \"detections\": 0,\n        \"disabled\": 2,\n        \"ordered_pairs\": 0,\n        \"transitions\": 0,\n        \"actions\": 0\n      },\n      \"remaining\": 0,\n      \"tied\": [\n        \"p0\"\n      ]\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 1,\n  \"extra_steps\": 5,\n  \"replayed\": [\n    \"one\",\n    \"two\"\n  ],\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 18,\n    \"ai_usage\": null\n  },\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": true,\n  \"selected\": [\n    \"p0\"\n  ],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a2\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "adequacy#93": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: use a probe pool without requirements and with fresh case IDs\n",
+   "stdout": ""
+  },
+  "adequacy#95": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: environment_actions\n",
+   "stdout": ""
+  },
+  "adequacy#99": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 9,\n  \"max_steps\": 25,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Model predictions. Disabled inputs are not measured argument boundaries.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"strategy\": \"adequacy\",\n  \"reasons\": [\n    {\n      \"id\": \"p0\",\n      \"skipped\": \"no_gain\"\n    }\n  ],\n  \"missing_required\": [],\n  \"resets_added\": 0,\n  \"extra_steps\": 0,\n  \"cost\": {\n    \"elapsed_ms\": 0,\n    \"runs\": 0,\n    \"ai_usage\": null\n  },\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 16,\n  \"untargeted\": [],\n  \"request\": \"Check state and argument coverage separately. Action names alone do not establish adequacy.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "analysis#100": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: invalid step in conformance evidence\n",
+   "stdout": ""
+  },
+  "analysis#111": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: rejected action changed confirmed state\n",
+   "stdout": ""
+  },
+  "analysis#114": {
+   "files": {
+    "an/analysis.json": "302d0ae71f745c1b7cd5b492ed9aa1abe0be5fab9feed8d407ea5bd845088523",
+    "an/review.md": "cee2fcc0275b7a37a1d5e312e99aa6215ed662a89c77f40ae63fcaaaccbe00aa",
+    "an/run.json": "1b339b2e82a2d54ec1be08fbad19307ea8aae7c567b27844513d3c68bd730789"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 5,\n  \"max_steps\": 5,\n  \"unplanned\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"bindings\": {\n    \"status\": \"unmeasured\",\n    \"scope\": \"reported uses only\",\n    \"matched\": 0,\n    \"uses\": 0,\n    \"issues\": []\n  },\n  \"not_attempted\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"rejected_only\": [],\n  \"targets\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/bindings/status=\"unmeasured\"",
+    "json:/status=\"hold\"",
+    "file:an/analysis.json:/bindings/status=\"unmeasured\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "analysis#12": {
+   "files": {
+    "an/analysis.json": "fd3e22ce6482e6432ed0c97930c6bec92ab6ff1ca265dd1992abda24a25a08db",
+    "an/review.md": "03585a70368ad04cf8f056a26ea811244cd0c3256ae396d3ca7fd4e2333e7ec1",
+    "an/run.json": "acab3a2a2d9db1964f8804108eefdb3c24e0f8edd2cbd80042619eeaf111c2c3"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 3,\n  \"max_steps\": 3,\n  \"unplanned\": [\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [\n    \"a2\"\n  ],\n  \"rejected_only\": [\n    \"a0\",\n    \"a1\"\n  ],\n  \"targets\": [\n    \"a0\",\n    \"a1\",\n    \"a2\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a0\",\n    \"a1\",\n    \"a2\"\n  ],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "analysis#18": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: binding created on rejected action\n",
+   "stdout": ""
+  },
+  "analysis#25": {
+   "files": {
+    "an/analysis.json": "60a7cc7612ea2d5308fae71404db1c0bf0efe1a607901b9b647e0f6b8e4d028c",
+    "an/review.md": "3e6dc525982f4337554cab4fa7424aab6c0544e1032fc295f9ad36d2d9198bc8",
+    "an/run.json": "8dbe562716e407ac8a37b4d8e380650b59af6bdbcbc70e8f6667a59076bfad21"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 4,\n  \"max_steps\": 5,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 1,\n  \"untargeted\": [],\n  \"request\": \"Check state and argument coverage separately. Action names alone do not establish adequacy.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/plan/results[1]/status=\"PASS\"",
+    "file:an/run.json:/plan/results[2]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "analysis#3": {
+   "files": {
+    "an/analysis.json": "674ccfd069fbaa167593fcb690e4e4809197800ed3b020899f1296929b51b49a",
+    "an/review.md": "d3e7462997bc30b3985f3ecdbe9cd78716780d3f0e646b334dc292ff662ceb82",
+    "an/run.json": "eafb3114f794d97ce3a8f67c124de7c18756f8aaaddbe8accd81233ec5466d31"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 6,\n  \"max_steps\": 5,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"status\": \"hold\",\n  \"reason\": \"base_over_budget\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": -1,\n  \"untargeted\": [],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/plan/results[1]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "analysis#32": {
+   "files": {
+    "an/analysis.json": "cfc383a1351a02f449626c531cba5727a02f6f25c4757b316a1e30d1b0d543e0",
+    "an/review.md": "d3483dc56999bf7a4b02e2b345ae87e56c66b36630e586474413c882433ab99d",
+    "an/run.json": "f926bda151286fa01c32bab29925991a98432fe8fb5466e4bf8821d21e91e609"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 1,\n  \"max_steps\": 13,\n  \"unplanned\": [\n    \"a0\",\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"bindings\": {\n    \"status\": \"unmeasured\",\n    \"scope\": \"reported uses only\",\n    \"matched\": 0,\n    \"uses\": 0,\n    \"issues\": []\n  },\n  \"not_attempted\": [\n    \"a0\",\n    \"a2\"\n  ],\n  \"rejected_only\": [],\n  \"targets\": [\n    \"a0\",\n    \"a2\"\n  ],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 12,\n  \"untargeted\": [\n    \"a0\",\n    \"a2\"\n  ],\n  \"request\": \"Propose short strict_probe cases from reset with fresh IDs, including enabling steps. Check API bindings and arguments. Do not drop base cases.\"\n}\n",
+   "verdict": [
+    "json:/bindings/status=\"unmeasured\"",
+    "json:/status=\"review\"",
+    "file:an/analysis.json:/bindings/status=\"unmeasured\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "analysis#36": {
+   "files": {
+    "an/analysis.json": "7b5a4db9a16159f743ed1e5cb047311ab7a8995bf7469180ab395d35f830a1d6",
+    "an/review.md": "ca2dbb48be0028384d01da4dba47650df55ceea54c14098ee5134830dca38782",
+    "an/run.json": "44efc5ff2b78eb20ca19999d7b13fbae5e01758a1572dc77b2d55ae7b266e299"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 4,\n  \"max_steps\": 4,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [\n    \"a0\"\n  ],\n  \"targets\": [\n    \"a0\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a0\"\n  ],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "analysis#40": {
+   "files": {
+    "an/analysis.json": "060d2b789cd5346b6ce02724bda24b9450282c6bf03b1d8a40bcf92727e6a1d6",
+    "an/review.md": "a901f6da170a7ab2aca15eb10540e682f76af9527822e7f5cc6f1f1cbd709d71",
+    "an/run.json": "51dfd84385b31f51f6a65cc9997d9daf2bbb6c1a993ec6e132dbeeb6f105df60"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 10,\n  \"max_steps\": 16,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 6,\n  \"untargeted\": [],\n  \"request\": \"Check state and argument coverage separately. Action names alone do not establish adequacy.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/plan/results[1]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "analysis#44": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: duplicate alias\n",
+   "stdout": ""
+  },
+  "analysis#47": {
+   "files": {
+    "an/analysis.json": "d85219c830f9fe581298e74487f1c792ed9f97cf615a9bbbfb78d1679e6682a8",
+    "an/review.md": "8be4ee450dcd1b3aed97a8cb3a16b79606187e44b00c4e1cd1362a225dd590c8",
+    "an/run.json": "57f04317a7094406f8d76c2bb5d39b631c0635f14ad5183886342f1d280aab57"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 5,\n  \"max_steps\": 4,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"bindings\": {\n    \"status\": \"hold\",\n    \"scope\": \"reported uses only\",\n    \"matched\": 0,\n    \"uses\": 1,\n    \"issues\": [\n      {\n        \"case\": \"b0\",\n        \"step\": 4,\n        \"reason\": \"unbound\"\n      }\n    ]\n  },\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"status\": \"hold\",\n  \"reason\": \"binding_mismatch\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": -1,\n  \"untargeted\": [],\n  \"request\": \"Repair the missing obligation or binding and replay from reset.\"\n}\n",
+   "verdict": [
+    "json:/bindings/status=\"hold\"",
+    "json:/status=\"hold\"",
+    "file:an/analysis.json:/bindings/status=\"hold\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "analysis#49": {
+   "files": {
+    "an/analysis.json": "06837819a19223a49a6ad69fe9af0f10796b109241dd814f64b9f2fe7555f27b",
+    "an/review.md": "b3f638dd69c221e506c92947e7f0f01f02138f4e5e42f3d73e137c532a9f586e",
+    "an/run.json": "417e7d594b2d73ca1eadc056848458c1b282cb3583f8a6967a9da8a2fed375a8"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 4,\n  \"max_steps\": 3,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"status\": \"hold\",\n  \"reason\": \"base_over_budget\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": -1,\n  \"untargeted\": [],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/plan/results[1]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "analysis#51": {
+   "files": {
+    "an/analysis.json": "4bff5a87afb13eccddd4dd0ed1a2ce51f4fb069a1cd93922dd9215ca9b4852cc",
+    "an/review.md": "12789624a98f929580c2e36c016866be1ef0e33b442f6a447056b08555a279fe",
+    "an/run.json": "cf1b4712a6f607a6c5df784e4b1b73f27ac7302564a42a6e3db26513a9db30a2"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 6,\n  \"max_steps\": 7,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"bindings\": {\n    \"status\": \"hold\",\n    \"scope\": \"reported uses only\",\n    \"matched\": 0,\n    \"uses\": 2,\n    \"issues\": [\n      {\n        \"case\": \"b0\",\n        \"step\": 4,\n        \"reason\": \"unknown_value\"\n      },\n      {\n        \"case\": \"b1\",\n        \"step\": 2,\n        \"reason\": \"unbound\"\n      }\n    ]\n  },\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"status\": \"hold\",\n  \"reason\": \"binding_mismatch\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 1,\n  \"untargeted\": [],\n  \"request\": \"Repair the missing obligation or binding and replay from reset.\"\n}\n",
+   "verdict": [
+    "json:/bindings/status=\"hold\"",
+    "json:/status=\"hold\"",
+    "file:an/analysis.json:/bindings/status=\"hold\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/plan/results[1]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "analysis#61": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: expected a successful conformance report for this exact base plan\n",
+   "stdout": ""
+  },
+  "analysis#67": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: invalid observation in conformance evidence\n",
+   "stdout": ""
+  },
+  "analysis#71": {
+   "files": {
+    "an/analysis.json": "fc11adbc5b352d886b72be8914b1c5ee144df4926e224fb06b2de11e9de18602",
+    "an/review.md": "eeb07c6be4cef9517556b5ba82eac607b0e7931b2909f1e1e2162b2104973839",
+    "an/run.json": "b5e0786bb3e2192a71ae62624d4a302563b7e96bf7038a952b585310a178645d"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 3,\n  \"max_steps\": 3,\n  \"unplanned\": [\n    \"a1\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"bindings\": {\n    \"status\": \"unmeasured\",\n    \"scope\": \"reported uses only\",\n    \"matched\": 0,\n    \"uses\": 0,\n    \"issues\": []\n  },\n  \"not_attempted\": [\n    \"a1\"\n  ],\n  \"rejected_only\": [],\n  \"targets\": [\n    \"a1\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a1\"\n  ],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/bindings/status=\"unmeasured\"",
+    "json:/status=\"hold\"",
+    "file:an/analysis.json:/bindings/status=\"unmeasured\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "analysis#79": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: singleton observation missing state fields\n",
+   "stdout": ""
+  },
+  "analysis#85": {
+   "files": {
+    "an/analysis.json": "95ab332f0181d26f5311fd122a80b5716e16eb712ec7caca90e0f2bcccb35c5c",
+    "an/review.md": "2c091020b86264cce92acc7a9054a946716c69cfd9056c4ea68103529ef6c99e",
+    "an/run.json": "f679ec4703feea8dcf531c2bb1bd877a87585cef0dec5455328769f7c096bbde"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 5,\n  \"max_steps\": 6,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"conformance\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"bindings\": {\n    \"status\": \"unmeasured\",\n    \"scope\": \"reported uses only\",\n    \"matched\": 0,\n    \"uses\": 0,\n    \"issues\": []\n  },\n  \"not_attempted\": [],\n  \"rejected_only\": [],\n  \"targets\": [],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 1,\n  \"untargeted\": [],\n  \"request\": \"Check state and argument coverage separately. Action names alone do not establish adequacy.\"\n}\n",
+   "verdict": [
+    "json:/bindings/status=\"unmeasured\"",
+    "json:/status=\"review\"",
+    "file:an/analysis.json:/bindings/status=\"unmeasured\"",
+    "file:an/analysis.json:/evidence/status=\"CONFORMS\"",
+    "file:an/run.json:/exit_code=0",
+    "file:an/run.json:/plan/results[0]/status=\"PASS\"",
+    "file:an/run.json:/status=\"CONFORMS\"",
+    "file:an/run.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "compare#1": {
+   "files": {
+    "kept.json": "64e390e6b66ab4f01c82567609f6fc3754b979d0fdcef76ceed5ae74156e6aaf"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-comparison/v1\",\n  \"status\": \"hold\",\n  \"lost\": [\n    {\n      \"id\": \"b0\",\n      \"purpose\": \"probe\",\n      \"steps\": [\n        {\n          \"action\": \"a1\"\n        }\n      ]\n    },\n    {\n      \"id\": \"b1\",\n      \"purpose\": \"probe\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a1\"\n        }\n      ]\n    }\n  ],\n  \"added\": [\n    {\n      \"id\": \"p0\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    },\n    {\n      \"id\": \"p1x\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a1\"\n        }\n      ]\n    }\n  ],\n  \"properties_removed\": false,\n  \"scope\": \"Static case comparison only. Replay before adoption.\",\n  \"retained_cases\": 4\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "compare#10": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-comparison/v1\",\n  \"status\": \"review\",\n  \"lost\": [],\n  \"added\": [\n    {\n      \"id\": \"p0x\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a3\"\n        }\n      ]\n    },\n    {\n      \"id\": \"p1\u00e9xx\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a2\"\n        },\n        {\n          \"action\": \"a2\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    }\n  ],\n  \"properties_removed\": false,\n  \"scope\": \"Static case comparison only. Replay before adoption.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "compare#16": {
+   "files": {
+    "kept.json": "1254526f56ae9365a77b7cd42056f21def176a9d4e2e6b231aa3c3abc14a6170"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-comparison/v1\",\n  \"status\": \"hold\",\n  \"lost\": [\n    {\n      \"id\": \"b0\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a2\"\n        },\n        {\n          \"action\": \"a2\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    }\n  ],\n  \"added\": [\n    {\n      \"id\": \"b0\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    },\n    {\n      \"id\": \"p1x\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    }\n  ],\n  \"properties_removed\": false,\n  \"scope\": \"Static case comparison only. Replay before adoption.\",\n  \"retained_cases\": 3\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "compare#30": {
+   "files": {
+    "kept.json": "c8e9dc91655ba8c327d5588621c99aff71fe3a25a8264138023d1fb174394c10"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-comparison/v1\",\n  \"status\": \"review\",\n  \"lost\": [],\n  \"added\": [\n    {\n      \"id\": \"p0x\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    },\n    {\n      \"id\": \"p1xx\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    }\n  ],\n  \"properties_removed\": false,\n  \"scope\": \"Static case comparison only. Replay before adoption.\",\n  \"retained_cases\": 3\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "compose#117": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: unsupported protocol identifier 'a-y_v0'\n",
+   "stdout": ""
+  },
+  "compose#118": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-compose/v1\",\"result\":\"BLOCKED\",\"exit_code\":1,\"old\":null,\"model\":{\"status\":\"Blocked\",\"safe\":false,\"states\":2,\"blocked\":[\"a.a0\"],\"violations\":{}},\"delta\":null}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/model/status=\"Blocked\"",
+    "json:/result=\"BLOCKED\""
+   ]
+  },
+  "compose#119": {
+   "files": {
+    "out/mapping.json": "19abebcd88a07fec6b3f88e583bf6552afc1bf912d74f2e5a4733600da4d5e86",
+    "out/model.dsl": "d10d046552730cf28384ca25ea3d5be27552b38e35b4aa47ba1a46501a0342d2",
+    "out/obs.toml": "8071e6e176b2e9a2cd923abd1fa8bc5f775c9aea95ca8ce7b648f76511b557d5",
+    "out/plan.json": "384c47b10b43290c955c4977a4550d957d6f77e2563070419ceb2fb487efdb81"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"states\":3,\"edges\":7,\"cases\":9}\n"
+  },
+  "compose#120": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: a fixed plan needs a unique reset state\n",
+   "stdout": ""
+  },
+  "compose#121": {
+   "files": {
+    "out/mapping.json": "136dc6e8c892947b75e93d788f5c6de8b82f57148e3e3c31d700c52d7885a577",
+    "out/model.dsl": "44c100bb0a467f5452254dcb15911ac9ec812e025ce5adff0a44155ff3069285",
+    "out/obs.toml": "7488d8a0bbffdd1817e8f174d91b5777c46a43285c04ef4ab82bc11ba24ace20",
+    "out/plan.json": "f37772e56bd2d7830dc2b037efbad877b3b2badd106c004edc7c5d7755e7b74b"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"states\":2,\"edges\":3,\"cases\":6}\n"
+  },
+  "compose#122": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-compose/v1\",\"result\":\"BLOCKED\",\"exit_code\":1,\"old\":null,\"model\":{\"status\":\"Blocked\",\"safe\":false,\"states\":2,\"blocked\":[\"a.a0\"],\"violations\":{}},\"delta\":null}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/model/status=\"Blocked\"",
+    "json:/result=\"BLOCKED\""
+   ]
+  },
+  "compose#123": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-compose/v1\",\"result\":\"INCOMPLETE\",\"exit_code\":3,\"old\":null,\"model\":{\"status\":\"DepthLimit\",\"safe\":false,\"states\":2,\"blocked\":[],\"violations\":{}},\"delta\":null}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"DepthLimit\"",
+    "json:/result=\"INCOMPLETE\""
+   ]
+  },
+  "compose#124": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-compose/v1\",\"result\":\"INCOMPLETE\",\"exit_code\":3,\"old\":null,\"model\":{\"status\":\"DepthLimit\",\"safe\":false,\"states\":4,\"blocked\":[],\"violations\":{}},\"delta\":null}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"DepthLimit\"",
+    "json:/result=\"INCOMPLETE\""
+   ]
+  },
+  "extract#42": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-test-plan/v1\",\n  \"domain\": \"protocol\",\n  \"inputs\": {\n    \"domain\": \"590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69\",\n    \"spec\": \"ed565afa453fcaf68a8aac623228a181ccf7e8f5fc2541b3bf5dfcc6868c6064\",\n    \"obs\": \"531541e52af2bb5a18bd4de2f6f670fbd13933986a411a726ed75e9364561f73\",\n    \"model\": \"34fd7815f68ce66c6b23b62d845fa53d0b79b5bb7963fcc5a878fa5819c79094\"\n  },\n  \"cases\": [\n    {\n      \"id\": \"p0\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    }\n  ],\n  \"check_properties\": false\n}\n"
+  },
+  "extract#52": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-test-plan/v1\",\n  \"domain\": \"protocol\",\n  \"inputs\": {\n    \"domain\": \"590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69\",\n    \"spec\": \"05f9b1e2521f307021b4b10819fdbe6f390e8882be05a724c7770d3a1f550975\",\n    \"obs\": \"531541e52af2bb5a18bd4de2f6f670fbd13933986a411a726ed75e9364561f73\",\n    \"model\": \"cf37e190ed5f6e90d68b8c40e54dcf8bda0c170ec47dba6402ff29fa2a291efd\"\n  },\n  \"cases\": [\n    {\n      \"id\": \"p0\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a2\"\n        }\n      ]\n    }\n  ],\n  \"check_properties\": false\n}\n"
+  },
+  "extract#7": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: expected a single-episode implementation violation\n",
+   "stdout": ""
+  },
+  "generate#0": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-test-plan/v1\",\n  \"domain\": \"protocol\",\n  \"cases\": [\n    {\n      \"id\": \"m0/0\",\n      \"purpose\": \"must_enable\",\n      \"requirement\": \"m0\",\n      \"steps\": [\n        {\n          \"action\": \"a1\"\n        }\n      ],\n      \"before\": {\n        \"v0\": 0,\n        \"v1\": \"A\"\n      }\n    },\n    {\n      \"id\": \"m0/1\",\n      \"purpose\": \"must_enable\",\n      \"requirement\": \"m0\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a1\"\n        }\n      ],\n      \"before\": {\n        \"v0\": 2,\n        \"v1\": \"A\"\n      }\n    },\n    {\n      \"id\": \"m0/2\",\n      \"purpose\": \"must_enable\",\n      \"requirement\": \"m0\",\n      \"steps\": [\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a1\"\n        }\n      ],\n      \"before\": {\n        \"v0\": 0,\n        \"v1\": \"B\"\n      }\n    },\n    {\n      \"id\": \"m0/3\",\n      \"purpose\": \"must_enable\",\n      \"requirement\": \"m0\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a1\"\n        }\n      ],\n      \"before\": {\n        \"v0\": 2,\n        \"v1\": \"B\"\n      }\n    },\n    {\n      \"id\": \"boundary/a0/0\",\n      \"purpose\": \"boundary\",\n      \"before\": {\n        \"v0\": 0,\n        \"v1\": \"A\"\n      },\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    },\n    {\n      \"id\": \"boundary/a0/1\",\n      \"purpose\": \"boundary\",\n      \"before\": {\n        \"v0\": 2,\n        \"v1\": \"A\"\n      },\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    },\n    {\n      \"id\": \"boundary/a0/2\",\n      \"purpose\": \"boundary\",\n      \"before\": {\n        \"v0\": 0,\n        \"v1\": \"B\"\n      },\n      \"steps\": [\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    },\n    {\n      \"id\": \"boundary/a0/3\",\n      \"purpose\": \"boundary\",\n      \"before\": {\n        \"v0\": 2,\n        \"v1\": \"B\"\n      },\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    }\n  ],\n  \"inputs\": {\n    \"domain\": \"590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69\",\n    \"spec\": \"3154f9141f26050f8bb642d8101f73e16b1c58fdf3a4275a2744eae9aa2c9c71\",\n    \"obs\": \"e8babab587100b5814703f46ed231af0727fa270633e985acf5e1da63956ad36\",\n    \"model\": \"52c4ff2ba0446c2d47d60a54d12352222a6a0e21249e9704a5f9d0d3856f07ed\"\n  },\n  \"requirements_sha256\": \"4e76d91f754082453fdb7dfaaded581c3a82f8b8cc38b8faf70c41c235b9f646\"\n}\n"
+  },
+  "generate#15": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-test-plan/v1\",\n  \"domain\": \"protocol\",\n  \"cases\": [\n    {\n      \"id\": \"m0/0\",\n      \"purpose\": \"must_enable\",\n      \"requirement\": \"m0\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        }\n      ],\n      \"before\": {\n        \"v1\": false,\n        \"v0\": \"A\"\n      }\n    },\n    {\n      \"id\": \"m0/1\",\n      \"purpose\": \"must_enable\",\n      \"requirement\": \"m0\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ],\n      \"before\": {\n        \"v1\": true,\n        \"v0\": \"B\"\n      }\n    },\n    {\n      \"id\": \"m0/2\",\n      \"purpose\": \"must_enable\",\n      \"requirement\": \"m0\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ],\n      \"before\": {\n        \"v1\": false,\n        \"v0\": \"B\"\n      }\n    },\n    {\n      \"id\": \"boundary/a0/0\",\n      \"purpose\": \"boundary\",\n      \"before\": {\n        \"v0\": \"A\",\n        \"v1\": false\n      },\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    },\n    {\n      \"id\": \"boundary/a0/1\",\n      \"purpose\": \"boundary\",\n      \"before\": {\n        \"v0\": \"B\",\n        \"v1\": true\n      },\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    },\n    {\n      \"id\": \"boundary/a0/2\",\n      \"purpose\": \"boundary\",\n      \"before\": {\n        \"v0\": \"C\",\n        \"v1\": false\n      },\n      \"steps\": [\n        {\n          \"action\": \"a2\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    },\n    {\n      \"id\": \"boundary/a0/3\",\n      \"purpose\": \"boundary\",\n      \"before\": {\n        \"v0\": \"B\",\n        \"v1\": false\n      },\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a1\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    },\n    {\n      \"id\": \"boundary/a0/4\",\n      \"purpose\": \"boundary\",\n      \"before\": {\n        \"v0\": \"C\",\n        \"v1\": true\n      },\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a2\"\n        },\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    }\n  ],\n  \"inputs\": {\n    \"domain\": \"590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69\",\n    \"spec\": \"c11780632816c691412d007cac2d66c2c2dc1f7d4e24e602ca01e2c3971aae9f\",\n    \"obs\": \"6d1119cc536e4e8204bb55fb4c7f9c7429e6e4b55f5be2ddbabda7cc34ccd69f\",\n    \"model\": \"f80c143c5cbd2a443d11a93b8bdae4a472c501d42f5f5ec159d9c08e1e2a5525\"\n  },\n  \"requirements_sha256\": \"ecac101cee09c28855a7d299d30188e83bc001857650b22b9ee91d6adb62b89c\"\n}\n"
+  },
+  "generate#35": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "{\"schema\":\"xiryu-capability/v1\",\"status\":\"UNSATISFIED\",\"detail\":\"1/2 satisfied, 1 unsatisfied\",\"scope\":\"model-level finite executions and reachable states under declared assumptions; sequence existence does not guarantee completion regardless of environment\",\"evidence\":\"1-step DRAT translation validation (including transitions); SAT/DRAT kernel-certified capability and no-successor checks; Path A and Path B trace replay; explicit BFS closure for must_enable\",\"explored_states\":3,\"complete\":false,\"checks\":[{\"kind\":\"capability\",\"name\":\"c0\",\"spec\":\"a1\",\"status\":\"SATISFIED\",\"detail\":\"concrete 1-step execution witness replayed on Path A and Path B\",\"witness\":[{\"state\":{\"v0\":false,\"v2\":0,\"v1\":\"A\"}},{\"state\":{\"v0\":false,\"v2\":1,\"v1\":\"A\"},\"action\":\"a1\"}],\"counterexample\":null,\"ground\":null},{\"kind\":\"must_enable\",\"name\":\"m0\",\"spec\":\"a1 when true\",\"status\":\"UNSATISFIED\",\"detail\":\"reachable state at step 2 satisfies condition but a1 has no legal successor (guard true but no legal successor)\",\"matched_states\":3,\"witness\":null,\"counterexample\":[{\"state\":{\"v0\":false,\"v2\":0,\"v1\":\"A\"}},{\"state\":{\"v0\":false,\"v2\":1,\"v1\":\"A\"},\"action\":\"a1\"},{\"state\":{\"v0\":false,\"v2\":2,\"v1\":\"A\"},\"action\":\"a1\"}],\"ground\":{\"kind\":\"no_legal_successor\",\"action\":\"a1\",\"guard_held\":true,\"summary\":\"guard of a1 holds at the counterexample state, but no post-state satisfies effect, frame, transition constraints, and post-state assumptions (DRAT-certified UNSAT)\"}}],\"test_paths\":[{\"name\":\"m0\",\"actions\":[\"a1\"],\"before\":{\"v0\":false,\"v2\":0,\"v1\":\"A\"}},{\"name\":\"m0\",\"actions\":[\"a1\",\"a1\"],\"before\":{\"v0\":false,\"v2\":1,\"v1\":\"A\"}},{\"name\":\"m0\",\"actions\":[\"a1\",\"a1\",\"a1\"],\"before\":{\"v0\":false,\"v2\":2,\"v1\":\"A\"}}]}\n",
+   "stdout": ""
+  },
+  "generate#39": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "{\"schema\":\"xiryu-capability/v1\",\"status\":\"UNSATISFIED\",\"detail\":\"1/2 satisfied, 1 unsatisfied\",\"scope\":\"model-level finite executions and reachable states under declared assumptions; sequence existence does not guarantee completion regardless of environment\",\"evidence\":\"1-step DRAT translation validation (including transitions); SAT/DRAT kernel-certified capability and no-successor checks; Path A and Path B trace replay; explicit BFS closure for must_enable\",\"explored_states\":2,\"complete\":true,\"checks\":[{\"kind\":\"capability\",\"name\":\"c0\",\"spec\":\"a0\",\"status\":\"UNSATISFIED\",\"detail\":\"impossible at step 1 (a0); longest realizable prefix: 0/1 step(s)\",\"witness\":null,\"counterexample\":null,\"ground\":{\"kind\":\"drat_unsat\",\"failing_step\":1,\"failing_action\":\"a0\",\"realizable_prefix_steps\":0,\"prefix_witness\":[{\"state\":{\"v0\":\"A\"}}],\"summary\":\"DRAT-certified UNSAT by xiryu-kernel: no execution from init completes step 1 (a0)\"}},{\"kind\":\"must_enable\",\"name\":\"m0\",\"spec\":\"a0 when (v0 == B)\",\"status\":\"SATISFIED\",\"detail\":\"every reachable matching state (1 of 2 reachable state(s)) has a legal successor for a0\",\"matched_states\":1,\"witness\":[{\"state\":{\"v0\":\"A\"}},{\"state\":{\"v0\":\"B\"},\"action\":\"a1\"},{\"state\":{\"v0\":\"B\"},\"action\":\"a0\"}],\"counterexample\":null,\"ground\":null}],\"test_paths\":[{\"name\":\"m0\",\"actions\":[\"a1\",\"a0\"],\"before\":{\"v0\":\"B\"}}]}\n",
+   "stdout": ""
+  },
+  "generate#57": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "{\"schema\":\"xiryu-capability/v1\",\"status\":\"UNREACHABLE\",\"detail\":\"1/2 satisfied, 1 unreachable\",\"scope\":\"model-level finite executions and reachable states under declared assumptions; sequence existence does not guarantee completion regardless of environment\",\"evidence\":\"1-step DRAT translation validation (including transitions); SAT/DRAT kernel-certified capability and no-successor checks; Path A and Path B trace replay; explicit BFS closure for must_enable\",\"explored_states\":2,\"complete\":true,\"checks\":[{\"kind\":\"capability\",\"name\":\"c0\",\"spec\":\"a1 -> a0 -> a1\",\"status\":\"SATISFIED\",\"detail\":\"concrete 3-step execution witness replayed on Path A and Path B\",\"witness\":[{\"state\":{\"v0\":false,\"v1\":false,\"v2\":\"A\"}},{\"state\":{\"v0\":false,\"v1\":true,\"v2\":\"A\"},\"action\":\"a1\"},{\"state\":{\"v0\":false,\"v1\":true,\"v2\":\"A\"},\"action\":\"a0\"},{\"state\":{\"v0\":false,\"v1\":true,\"v2\":\"A\"},\"action\":\"a1\"}],\"counterexample\":null,\"ground\":null},{\"kind\":\"must_enable\",\"name\":\"m0\",\"spec\":\"a1 when v2 == C\",\"status\":\"UNREACHABLE\",\"detail\":\"condition is unreachable across all 2 reachable state(s)\",\"matched_states\":0,\"witness\":null,\"counterexample\":null,\"ground\":{\"kind\":\"condition_unreachable\",\"explored_states\":2,\"summary\":\"complete exploration of 2 reachable state(s) found 0 states satisfying condition\"}}],\"test_paths\":[]}\n",
+   "stdout": ""
+  },
+  "generate#9": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "{\"schema\":\"xiryu-capability/v1\",\"status\":\"UNREACHABLE\",\"detail\":\"0/1 satisfied, 1 unreachable\",\"scope\":\"model-level finite executions and reachable states under declared assumptions; sequence existence does not guarantee completion regardless of environment\",\"evidence\":\"1-step DRAT translation validation (including transitions); SAT/DRAT kernel-certified capability and no-successor checks; Path A and Path B trace replay; explicit BFS closure for must_enable\",\"explored_states\":2,\"complete\":true,\"checks\":[{\"kind\":\"must_enable\",\"name\":\"m0\",\"spec\":\"a0 when (v1 == B or v1 == C)\",\"status\":\"UNREACHABLE\",\"detail\":\"condition is unreachable across all 2 reachable state(s)\",\"matched_states\":0,\"witness\":null,\"counterexample\":null,\"ground\":{\"kind\":\"condition_unreachable\",\"explored_states\":2,\"summary\":\"complete exploration of 2 reachable state(s) found 0 states satisfying condition\"}}],\"test_paths\":[]}\n",
+   "stdout": ""
+  },
+  "generate#94": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: unknown action zz\n",
+   "stdout": ""
+  },
+  "guide#11": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 3,\n  \"max_steps\": 3,\n  \"unplanned\": [\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"plan\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"targets\": [\n    \"a2\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a2\"\n  ],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "guide#17": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 5,\n  \"max_steps\": 11,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"plan\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"targets\": [],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 6,\n  \"untargeted\": [],\n  \"request\": \"Check state and argument coverage separately. Action names alone do not establish adequacy.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "guide#2": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 6,\n  \"max_steps\": 5,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"plan\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"targets\": [],\n  \"status\": \"hold\",\n  \"reason\": \"base_over_budget\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": -1,\n  \"untargeted\": [],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "guide#24": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 4,\n  \"max_steps\": 5,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"plan\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"targets\": [],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 1,\n  \"untargeted\": [],\n  \"request\": \"Check state and argument coverage separately. Action names alone do not establish adequacy.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "guide#31": {
+   "files": {
+    "ext.json": "b886d2e088650906b6cedc6cfaaa345ebb84a25d84d3da94fa5acc6a55e5c096"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 1,\n  \"max_steps\": 13,\n  \"unplanned\": [\n    \"a0\",\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"plan\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"targets\": [\n    \"a0\",\n    \"a2\"\n  ],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": true,\n  \"selected\": [\n    \"p0\",\n    \"p2\"\n  ],\n  \"remaining_steps\": 7,\n  \"untargeted\": [],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "guide#46": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 5,\n  \"max_steps\": 4,\n  \"unplanned\": [],\n  \"non_inputs\": [],\n  \"evidence\": \"plan\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"targets\": [],\n  \"status\": \"hold\",\n  \"reason\": \"base_over_budget\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": -1,\n  \"untargeted\": [],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "guide#54": {
+   "files": {
+    "ext.json": "016a705da67dd7571dc10e90ea313f48dddb0c1d57affd35ce8a7e7a31f34e60"
+   },
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 1,\n  \"max_steps\": 4,\n  \"unplanned\": [\n    \"a1\",\n    \"a2\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"plan\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"targets\": [\n    \"a1\",\n    \"a2\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": true,\n  \"selected\": [\n    \"p0\"\n  ],\n  \"remaining_steps\": 2,\n  \"untargeted\": [\n    \"a1\"\n  ],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "guide#60": {
+   "files": {
+    "ext.json": "a4f0c31c38d3df73484d66afc70f11554819dca6cae0b5ec93effbf034dd35ea"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 1,\n  \"max_steps\": 2,\n  \"unplanned\": [\n    \"a1\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"plan\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"targets\": [\n    \"a1\"\n  ],\n  \"status\": \"review\",\n  \"reason\": null,\n  \"written\": true,\n  \"selected\": [\n    \"p3\"\n  ],\n  \"remaining_steps\": 0,\n  \"untargeted\": [],\n  \"request\": \"Replay the extended plan, recheck prior detections and rerun guide with the new report.\"\n}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "guide#70": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 3,\n  \"max_steps\": 3,\n  \"unplanned\": [\n    \"a1\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"plan\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"targets\": [\n    \"a1\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_capacity\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 0,\n  \"untargeted\": [\n    \"a1\"\n  ],\n  \"request\": \"Keep the base cases. No room for extra tests within this budget.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "guide#74": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 1,\n  \"max_steps\": 2,\n  \"unplanned\": [\n    \"a1\",\n    \"a2\",\n    \"a3\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"plan\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"targets\": [\n    \"a1\",\n    \"a2\",\n    \"a3\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 1,\n  \"untargeted\": [\n    \"a1\",\n    \"a2\",\n    \"a3\"\n  ],\n  \"request\": \"Propose short strict_probe cases from reset with fresh IDs, including enabling steps. Check API bindings and arguments. Do not drop base cases.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "guide#81": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\n  \"schema\": \"xiryu-plan-guidance/v1\",\n  \"base_steps\": 4,\n  \"max_steps\": 7,\n  \"unplanned\": [\n    \"a1\"\n  ],\n  \"non_inputs\": [],\n  \"evidence\": \"plan\",\n  \"scope\": \"Action names only. Replay the output and recheck prior detections.\",\n  \"targets\": [\n    \"a1\"\n  ],\n  \"status\": \"hold\",\n  \"reason\": \"no_matching_probe_fits\",\n  \"written\": false,\n  \"selected\": [],\n  \"remaining_steps\": 3,\n  \"untargeted\": [\n    \"a1\"\n  ],\n  \"request\": \"Propose short strict_probe cases from reset with fresh IDs, including enabling steps. Check API bindings and arguments. Do not drop base cases.\"\n}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "guide#92": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: use a probe pool without requirements and with fresh case IDs\n",
+   "stdout": ""
+  },
+  "minimize#43": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "2 runs, 1 -> 1 steps, stopped: single deletion pass\n",
+   "stdout": "{\n  \"schema\": \"xiryu-test-plan/v1\",\n  \"domain\": \"protocol\",\n  \"inputs\": {\n    \"domain\": \"590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69\",\n    \"spec\": \"ed565afa453fcaf68a8aac623228a181ccf7e8f5fc2541b3bf5dfcc6868c6064\",\n    \"obs\": \"531541e52af2bb5a18bd4de2f6f670fbd13933986a411a726ed75e9364561f73\",\n    \"model\": \"34fd7815f68ce66c6b23b62d845fa53d0b79b5bb7963fcc5a878fa5819c79094\"\n  },\n  \"cases\": [\n    {\n      \"id\": \"p0\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        }\n      ]\n    }\n  ],\n  \"check_properties\": false\n}\n"
+  },
+  "minimize#53": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "3 runs, 2 -> 2 steps, stopped: single deletion pass\n",
+   "stdout": "{\n  \"schema\": \"xiryu-test-plan/v1\",\n  \"domain\": \"protocol\",\n  \"inputs\": {\n    \"domain\": \"590949ba36197d2b715ce47834b54d52d60bd3ee524a16d631acd3793c13fc69\",\n    \"spec\": \"05f9b1e2521f307021b4b10819fdbe6f390e8882be05a724c7770d3a1f550975\",\n    \"obs\": \"531541e52af2bb5a18bd4de2f6f670fbd13933986a411a726ed75e9364561f73\",\n    \"model\": \"cf37e190ed5f6e90d68b8c40e54dcf8bda0c170ec47dba6402ff29fa2a291efd\"\n  },\n  \"cases\": [\n    {\n      \"id\": \"p0\",\n      \"purpose\": \"strict_probe\",\n      \"steps\": [\n        {\n          \"action\": \"a0\"\n        },\n        {\n          \"action\": \"a2\"\n        }\n      ]\n    }\n  ],\n  \"check_properties\": false\n}\n"
+  },
+  "minimize#97": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: need budget >= 2 and two reproductions of the same failure\n",
+   "stdout": ""
+  },
+  "reduce#106": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"status\":\"hold\",\"written\":false,\"protected\":[\"one\"],\"trials\":[{\"id\":\"p0\",\"kept\":\"changed_detection\",\"detected\":[\"one\"]}],\"untried\":[]}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "reduce#21": {
+   "files": {
+    "red.json": "791301830a6ded687b46e075684ba0d2f243bb3d7c12e6cdbb36cf71bf7fa343"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"status\":\"review\",\"written\":true,\"protected\":[],\"trials\":[{\"id\":\"p0\",\"removed\":true,\"detected\":[]}],\"untried\":[]}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "reduce#50": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"status\":\"hold\",\"written\":false,\"protected\":[],\"trials\":[],\"untried\":[\"p0\"]}\n",
+   "verdict": [
+    "json:/status=\"hold\""
+   ]
+  },
+  "reduce#6": {
+   "files": {
+    "red.json": "6dcfe0ecfab9891917c47deced91f7163203c9c7948cbd54be3ddd6dbc8a8ad3"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"status\":\"review\",\"written\":true,\"protected\":[],\"trials\":[{\"id\":\"p0\",\"removed\":true,\"detected\":[]},{\"id\":\"p1\",\"removed\":true,\"detected\":[]}],\"untried\":[\"p2\"]}\n",
+   "verdict": [
+    "json:/status=\"review\""
+   ]
+  },
+  "reduce#83": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: unconfirmed failure\n",
+   "stdout": ""
+  },
+  "reduce#96": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: name exploratory strict probes, variants and a positive trial budget\n",
+   "stdout": ""
+  },
+  "triage#107": {
+   "files": {
+    "tri/findings.json": "7dc30ff5c72e3c9c128ffcffe39e712b2a4ec9a682b98513b49bdbbcd0d9b25f",
+    "tri/seed-70/failure.json": "662ec8609360bf06475e96c6988ebd82855c8279135a984f246df88055ae7d2f",
+    "tri/seed-70/plan.json": "662ec8609360bf06475e96c6988ebd82855c8279135a984f246df88055ae7d2f",
+    "tri/seed-70/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-70/regression.json": "abc69d1ee5e98d60094cc65078c28f4b87740a572d89716c751d966e34df16e3",
+    "tri/seed-70/report.json": "58674f6284f2656f86b46f62489b05207a439f95d92adb67bddcbb5873e26047",
+    "tri/seed-70/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-71/failure.json": "917570f26eb9242dcc702f98fc8c6ee237b1414b95b7a64e5be7b3c4520639d0",
+    "tri/seed-71/plan.json": "917570f26eb9242dcc702f98fc8c6ee237b1414b95b7a64e5be7b3c4520639d0",
+    "tri/seed-71/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-71/regression.json": "917570f26eb9242dcc702f98fc8c6ee237b1414b95b7a64e5be7b3c4520639d0",
+    "tri/seed-71/report.json": "a10538fe81684dde72b043a0b0b3430f19fe5466e4e74df51105bde5dc1061cb",
+    "tri/seed-71/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-72/failure.json": "230fd66c95aee4f740e9061f2d1f64a212a3acd74d548da91fe4d1a72431efc9",
+    "tri/seed-72/plan.json": "230fd66c95aee4f740e9061f2d1f64a212a3acd74d548da91fe4d1a72431efc9",
+    "tri/seed-72/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-72/regression.json": "230fd66c95aee4f740e9061f2d1f64a212a3acd74d548da91fe4d1a72431efc9",
+    "tri/seed-72/report.json": "fe0b97e1f8103d21bd15939397ee0a58bafaa11e4357ffa102ba1e150e1d73dc",
+    "tri/seed-72/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[triage] 3/3 runs, 2 reproduced signatures\nF1 EFFECT_MISMATCH a0 seed-70/regression.json\nF2 EFFECT_MISMATCH a0 seed-71/regression.json\n[triage] Non-passing runs are retained in findings.json, including unconfirmed results.\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=1",
+    "file:tri/findings.json:/runs[0]/exit_code=1",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[1]/exit_code=1",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[2]/exit_code=1",
+    "file:tri/findings.json:/runs[2]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-70/report.json:/exit_code=1",
+    "file:tri/seed-70/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-70/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-70/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-70/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-71/report.json:/exit_code=1",
+    "file:tri/seed-71/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-71/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-71/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-71/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-72/report.json:/exit_code=1",
+    "file:tri/seed-72/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-72/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-72/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-72/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "triage#113": {
+   "files": {
+    "tri/findings.json": "bb42880203938a6cd205c49851997422da4ec42624f411381f30f544eef36123",
+    "tri/seed-57/failure.json": "5bc554ee68b960f368fcbedf08d6904282d061cce9ceef629e1d8cbdb3ec9d45",
+    "tri/seed-57/plan.json": "86522da26f20cb92b25ab624cb010b2d32a241f8dd19da3b89905542ea0f9466",
+    "tri/seed-57/report.json": "d030de181c4d032f541d3b7d2a235d7a42da84118d1fec2f27ea2b0baf308213",
+    "tri/seed-57/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-58/failure.json": "1a7d0b3be8c40a6d1b6bf7909a9028f53fb708d5cf6074b1d15924256182dbe3",
+    "tri/seed-58/plan.json": "1a7d0b3be8c40a6d1b6bf7909a9028f53fb708d5cf6074b1d15924256182dbe3",
+    "tri/seed-58/report.json": "6318027472984cc6cba040f86f8dc6345e771cf0f95e0a564bd9d42e56954f5f",
+    "tri/seed-58/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-59/failure.json": "f07540d567f907e3669e32cf9537459af164758ad232f187291a36f4a51fd893",
+    "tri/seed-59/plan.json": "f07540d567f907e3669e32cf9537459af164758ad232f187291a36f4a51fd893",
+    "tri/seed-59/report.json": "8186d60e1481a4becdc50480d3e5cbb98357362f139417ff6037f3affdc1b956",
+    "tri/seed-59/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[triage] 3/3 runs, 0 reproduced signatures\n[triage] Non-passing runs are retained in findings.json, including unconfirmed results.\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=1",
+    "file:tri/findings.json:/runs[0]/exit_code=1",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[1]/exit_code=1",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[2]/exit_code=1",
+    "file:tri/findings.json:/runs[2]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-57/report.json:/exit_code=1",
+    "file:tri/seed-57/report.json:/pbt/shrink/status=\"disabled\"",
+    "file:tri/seed-57/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-57/report.json:/plan/results[1]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-57/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-57/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-58/report.json:/exit_code=1",
+    "file:tri/seed-58/report.json:/pbt/shrink/status=\"disabled\"",
+    "file:tri/seed-58/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-58/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-58/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-59/report.json:/exit_code=1",
+    "file:tri/seed-59/report.json:/pbt/shrink/status=\"disabled\"",
+    "file:tri/seed-59/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-59/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-59/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "triage#22": {
+   "files": {
+    "tri/findings.json": "44c59c7614f73688fc24dbdc4ff429a268017b799a1290fd6ed7039c8e82fb29",
+    "tri/seed-45/plan.json": "c6a5e0d78fc5125946a0724fc8cb5b9c7e210ea1bca330f64967b86b0c2cbc14",
+    "tri/seed-45/report.json": "6c6e8ecf44102273fcccf9dfdde76f0ca3f77ae037a3e2fb155eb7921808529a",
+    "tri/seed-45/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[triage] 1/1 runs, 0 reproduced signatures\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=0",
+    "file:tri/findings.json:/runs[0]/exit_code=0",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMS\"",
+    "file:tri/seed-45/report.json:/exit_code=0",
+    "file:tri/seed-45/report.json:/pbt/shrink/status=\"not_applicable\"",
+    "file:tri/seed-45/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-45/report.json:/status=\"CONFORMS\"",
+    "file:tri/seed-45/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "triage#28": {
+   "files": {
+    "tri/findings.json": "c13d4f63d366ae75c189216b492e93d75d7e46f93b78f3c0a0a1ba900a3108ac",
+    "tri/seed-67/failure.json": "8d662eab58a41c7d5659d449379ca8900f4600d56f8b12b59441dae28fa6e9b9",
+    "tri/seed-67/plan.json": "8d662eab58a41c7d5659d449379ca8900f4600d56f8b12b59441dae28fa6e9b9",
+    "tri/seed-67/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-67/regression.json": "8525b18c4f859bc0bd9ffc38de18eeff67b59e9a90d0acdc85c8d57c7f66ca85",
+    "tri/seed-67/report.json": "1b385ab63bcb17f1cff0dd3759376efe0b6294a973290b40d30b5fca24cd9ab7",
+    "tri/seed-67/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-68/failure.json": "680067f4bbce732d3920751443cc608f05fca2b7af56afe2ed57416adfc2eb30",
+    "tri/seed-68/plan.json": "680067f4bbce732d3920751443cc608f05fca2b7af56afe2ed57416adfc2eb30",
+    "tri/seed-68/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-68/regression.json": "680067f4bbce732d3920751443cc608f05fca2b7af56afe2ed57416adfc2eb30",
+    "tri/seed-68/report.json": "756dbe311055b0b6e28594345969ac1e0acb7fd3142a600fb5fdb4f21849da58",
+    "tri/seed-68/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-69/failure.json": "95f8893ec4f3a70cf55119b32fcda0640199bedc8d825114280a697d2f273adb",
+    "tri/seed-69/plan.json": "95f8893ec4f3a70cf55119b32fcda0640199bedc8d825114280a697d2f273adb",
+    "tri/seed-69/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-69/regression.json": "062e1898ab60e8885a8c67bcbb42ac9998e988cf7a87ad5742aec41998367a62",
+    "tri/seed-69/report.json": "f17c130955114227bc0006191eeb4d609e02fa3f1a70fc390c3fb7025599c767",
+    "tri/seed-69/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[triage] 3/3 runs, 1 reproduced signatures\nF1 EFFECT_MISMATCH a1 seed-67/regression.json\n[triage] Non-passing runs are retained in findings.json, including unconfirmed results.\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=1",
+    "file:tri/findings.json:/runs[0]/exit_code=1",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[1]/exit_code=1",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[2]/exit_code=1",
+    "file:tri/findings.json:/runs[2]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-67/report.json:/exit_code=1",
+    "file:tri/seed-67/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-67/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-67/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-67/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-68/report.json:/exit_code=1",
+    "file:tri/seed-68/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-68/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-68/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-68/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-69/report.json:/exit_code=1",
+    "file:tri/seed-69/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-69/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-69/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-69/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "triage#38": {
+   "files": {
+    "tri/findings.json": "41bb98367507f4e151afd0bf3e7b7608d96a446f6cc0d1ed5db8b198447a59af",
+    "tri/seed-84/plan.json": "e5f5fb192393e40bc4aa60f986a5ce16969948ea38023c779bebc6f39a736887",
+    "tri/seed-84/report.json": "9f04af96d431829622d6ce27c18935a15108288f447f80bb239298e99d546ed2",
+    "tri/seed-84/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-85/plan.json": "9befcc8488d1c01426bb68e88c58d2732ac179c3262fee72d7dcf40f36c9584f",
+    "tri/seed-85/report.json": "ba0ab6d7bc38cd02a64331dfa88efe6dcf861de316bf921b75dce261619fe585",
+    "tri/seed-85/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[triage] 2/2 runs, 0 reproduced signatures\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=0",
+    "file:tri/findings.json:/runs[0]/exit_code=0",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMS\"",
+    "file:tri/findings.json:/runs[1]/exit_code=0",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMS\"",
+    "file:tri/seed-84/report.json:/exit_code=0",
+    "file:tri/seed-84/report.json:/pbt/shrink/status=\"not_applicable\"",
+    "file:tri/seed-84/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-84/report.json:/status=\"CONFORMS\"",
+    "file:tri/seed-84/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-85/report.json:/exit_code=0",
+    "file:tri/seed-85/report.json:/pbt/shrink/status=\"not_applicable\"",
+    "file:tri/seed-85/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-85/report.json:/status=\"CONFORMS\"",
+    "file:tri/seed-85/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "triage#58": {
+   "files": {
+    "tri/findings.json": "b7cce6e4b9aa2f0c4c5525ff7f33ac1f04f11e5d920cc48f50ef079e23297938",
+    "tri/seed-33/failure.json": "1202ca2493c88b96fb9e4a27737ffb85f12ae07da9e12a38bbd131d8a2bf9d43",
+    "tri/seed-33/plan.json": "1202ca2493c88b96fb9e4a27737ffb85f12ae07da9e12a38bbd131d8a2bf9d43",
+    "tri/seed-33/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-33/regression.json": "1202ca2493c88b96fb9e4a27737ffb85f12ae07da9e12a38bbd131d8a2bf9d43",
+    "tri/seed-33/report.json": "a7703dd9ce95f820821eef40c03cfa72374990c5880c8eb11346a893c690ed35",
+    "tri/seed-33/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-34/failure.json": "888ab83efd82f4cf7b3c949fba58df74b5c2f86cccb1b99540d3d28675366cfc",
+    "tri/seed-34/plan.json": "888ab83efd82f4cf7b3c949fba58df74b5c2f86cccb1b99540d3d28675366cfc",
+    "tri/seed-34/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-34/regression.json": "888ab83efd82f4cf7b3c949fba58df74b5c2f86cccb1b99540d3d28675366cfc",
+    "tri/seed-34/report.json": "4da5a0cb4b6aed90db204fe310e029dfd457b82271addc0b8496457279658e8b",
+    "tri/seed-34/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-35/failure.json": "77863038a793165202dfb4add031285b05b3163e8a387c6cf5824ece01eaf64b",
+    "tri/seed-35/plan.json": "77863038a793165202dfb4add031285b05b3163e8a387c6cf5824ece01eaf64b",
+    "tri/seed-35/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-35/regression.json": "77863038a793165202dfb4add031285b05b3163e8a387c6cf5824ece01eaf64b",
+    "tri/seed-35/report.json": "d3ab3704a5c5442c9d396d0a23eb8af99cbd2fe590bf903ccc498faf70fe2c98",
+    "tri/seed-35/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[triage] 3/3 runs, 2 reproduced signatures\nF1 ENABLED_REJECTED a0 seed-33/regression.json\nF2 ENABLED_REJECTED a0 seed-34/regression.json\n[triage] Non-passing runs are retained in findings.json, including unconfirmed results.\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=1",
+    "file:tri/findings.json:/runs[0]/exit_code=1",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[1]/exit_code=1",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[2]/exit_code=1",
+    "file:tri/findings.json:/runs[2]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-33/report.json:/exit_code=1",
+    "file:tri/seed-33/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-33/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-33/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-33/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-34/report.json:/exit_code=1",
+    "file:tri/seed-34/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-34/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-34/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-34/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-35/report.json:/exit_code=1",
+    "file:tri/seed-35/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-35/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-35/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-35/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "triage#86": {
+   "files": {
+    "tri/findings.json": "afef8086a964e810ba800085c7f18245e87f63499fcb796e25725ff036a53abe",
+    "tri/seed-61/failure.json": "b21d200b53e5fda3fc03a0e37651013b2be7d59b8f97c7804fdde901f8433dbb",
+    "tri/seed-61/plan.json": "b21d200b53e5fda3fc03a0e37651013b2be7d59b8f97c7804fdde901f8433dbb",
+    "tri/seed-61/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-61/regression.json": "b21d200b53e5fda3fc03a0e37651013b2be7d59b8f97c7804fdde901f8433dbb",
+    "tri/seed-61/report.json": "7952974a31e73b60771b3cdd2cc87f6de91f0f83b6d7262d4326c58e4a826ea4",
+    "tri/seed-61/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-62/failure.json": "60af650f5eef1e8661068bef85e6af94d218850a2cbab19b8843cd40b9a59bdc",
+    "tri/seed-62/plan.json": "4411f31949637f3a27db8a79e039a8e4e373996af8e2df3ffe6584dde9971cf9",
+    "tri/seed-62/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-62/regression.json": "60af650f5eef1e8661068bef85e6af94d218850a2cbab19b8843cd40b9a59bdc",
+    "tri/seed-62/report.json": "f56caa4f5d23eedd682d40afb60c1e3825dba791c5a6e66de3e8bfcd54a2266d",
+    "tri/seed-62/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[triage] 2/2 runs, 1 reproduced signatures\nF1 EFFECT_MISMATCH a2 seed-62/regression.json\n[triage] Non-passing runs are retained in findings.json, including unconfirmed results.\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=1",
+    "file:tri/findings.json:/runs[0]/exit_code=1",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[1]/exit_code=1",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-61/report.json:/exit_code=1",
+    "file:tri/seed-61/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-61/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-61/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-61/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-62/report.json:/exit_code=1",
+    "file:tri/seed-62/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-62/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-62/report.json:/plan/results[1]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-62/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-62/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "triage#98": {
+   "files": {
+    "tri/findings.json": "7fc4618f0cd27f4b164fdd677e8946a818daf18323b3859ccb2aebe8053d3b7b",
+    "tri/seed-75/failure.json": "2899c6dd1b9f51defd3b9a2270c89c03e18844b20e6412c7d552e7c0927425a9",
+    "tri/seed-75/plan.json": "2899c6dd1b9f51defd3b9a2270c89c03e18844b20e6412c7d552e7c0927425a9",
+    "tri/seed-75/report.json": "eed283b90cc4c579e867bf3d7e1eef321797e0049d3baeba17175931db4cd062",
+    "tri/seed-75/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[triage] 1/1 runs, 0 reproduced signatures\n[triage] Non-passing runs are retained in findings.json, including unconfirmed results.\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=1",
+    "file:tri/findings.json:/runs[0]/exit_code=1",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-75/report.json:/exit_code=1",
+    "file:tri/seed-75/report.json:/pbt/shrink/status=\"disabled\"",
+    "file:tri/seed-75/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-75/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-75/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "unit#23": {
+   "files": {
+    "tri/findings.json": "bcbf20bf7e4ef84116703297ee101c5e8f05bc3b15015998f5621c412b1468f7",
+    "tri/seed-42/failure.json": "b239f02f84764cde0d983bfafbd58a8f73df5c586aa973ee75bb695e72da8487",
+    "tri/seed-42/plan.json": "b239f02f84764cde0d983bfafbd58a8f73df5c586aa973ee75bb695e72da8487",
+    "tri/seed-42/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-42/regression.json": "a6f1fd08c99e497ac08a4a31534cd9085edcc77529018f6741a76ef21f901174",
+    "tri/seed-42/report.json": "4879d0439f59afc3cd4f964e52dafe39980bb5e9f36153acf796b9b212d0d16e",
+    "tri/seed-42/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-43/failure.json": "d34ff358f5b9ca2d3794a2649f10a0668fb85b95f81152b81df20002c76b3b44",
+    "tri/seed-43/plan.json": "d34ff358f5b9ca2d3794a2649f10a0668fb85b95f81152b81df20002c76b3b44",
+    "tri/seed-43/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-43/regression.json": "b98a5958b3c89529d4b07ae2fe94a32d65838aa90db51bbc10923fbdce56f3da",
+    "tri/seed-43/report.json": "3ae403a3846ac5dd6f3c7a2e70e6508645de48e55a61511224588ddc846310a3",
+    "tri/seed-43/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[triage] unit gaps (baseline): 2 action, 0 successor requests\n[triage] 2/2 runs, 1 reproduced signatures\nF1 EFFECT_MISMATCH a1 seed-43/regression.json\n[triage] Non-passing runs are retained in findings.json, including unconfirmed results.\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=1",
+    "file:tri/findings.json:/runs[0]/exit_code=1",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[1]/exit_code=1",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-42/report.json:/exit_code=1",
+    "file:tri/seed-42/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-42/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-42/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-42/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-43/report.json:/exit_code=1",
+    "file:tri/seed-43/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-43/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-43/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-43/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "unit#29": {
+   "files": {
+    "tri/findings.json": "1edacdba571d68cddbb4e3c335add21b96b8a46b2517351cadc25e53e065705b",
+    "tri/seed-54/plan.json": "fe46a75792a699c5783be5b352f9c18a43dc42e4a95556568db3ced0b4ac795d",
+    "tri/seed-54/report.json": "4803624432a94c4fbe469b488d0b549aed014707b840d74f11218e47b4297bc9",
+    "tri/seed-54/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-55/plan.json": "1753e6994f45ed3d4ed6bb7d3a1cdaf94ccafede347b98989cf2ea9041423bf0",
+    "tri/seed-55/report.json": "0495609a1098c7ac2dc68124749e175dc17116cf1c23f50c9c8f3e05a5a6ffcf",
+    "tri/seed-55/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[triage] unit gaps (alternative): 1 action, 0 successor requests\n[triage] 2/2 runs, 0 reproduced signatures\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=0",
+    "file:tri/findings.json:/runs[0]/exit_code=0",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMS\"",
+    "file:tri/findings.json:/runs[1]/exit_code=0",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMS\"",
+    "file:tri/seed-54/report.json:/exit_code=0",
+    "file:tri/seed-54/report.json:/pbt/shrink/status=\"not_applicable\"",
+    "file:tri/seed-54/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-54/report.json:/plan/results[1]/status=\"PASS\"",
+    "file:tri/seed-54/report.json:/plan/results[2]/status=\"PASS\"",
+    "file:tri/seed-54/report.json:/plan/results[3]/status=\"PASS\"",
+    "file:tri/seed-54/report.json:/status=\"CONFORMS\"",
+    "file:tri/seed-54/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-55/report.json:/exit_code=0",
+    "file:tri/seed-55/report.json:/pbt/shrink/status=\"not_applicable\"",
+    "file:tri/seed-55/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-55/report.json:/plan/results[1]/status=\"PASS\"",
+    "file:tri/seed-55/report.json:/plan/results[2]/status=\"PASS\"",
+    "file:tri/seed-55/report.json:/plan/results[3]/status=\"PASS\"",
+    "file:tri/seed-55/report.json:/status=\"CONFORMS\"",
+    "file:tri/seed-55/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "unit#34": {
+   "files": {
+    "tri/findings.json": "d7edb012ec885e44a987c4e60e9fae3ce2a68a5d1b55048812c0867a33b26334",
+    "tri/seed-72/plan.json": "fa0d14015ef80e92d9326ff86addb23012b6bffbeaa913687d16098a4baa925c",
+    "tri/seed-72/report.json": "46151dd6ede835ac6928f7975e7a0d1d4e3aca42047ffac63c05be0a51c5011d",
+    "tri/seed-72/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-73/plan.json": "323f923d633faab6de7fa103e1b1bd393596d251f178433ce1df35dbda392b08",
+    "tri/seed-73/report.json": "28d412e6f3d64a2eda03ace63f7ee4b45c1ed04ebda86310c32a3d78ed0261ca",
+    "tri/seed-73/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[triage] unit gaps (baseline): 4 action, 3 successor requests\n[triage] 2/2 runs, 0 reproduced signatures\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=0",
+    "file:tri/findings.json:/runs[0]/exit_code=0",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMS\"",
+    "file:tri/findings.json:/runs[1]/exit_code=0",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMS\"",
+    "file:tri/seed-72/report.json:/exit_code=0",
+    "file:tri/seed-72/report.json:/pbt/shrink/status=\"not_applicable\"",
+    "file:tri/seed-72/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-72/report.json:/plan/results[1]/status=\"PASS\"",
+    "file:tri/seed-72/report.json:/status=\"CONFORMS\"",
+    "file:tri/seed-72/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-73/report.json:/exit_code=0",
+    "file:tri/seed-73/report.json:/pbt/shrink/status=\"not_applicable\"",
+    "file:tri/seed-73/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-73/report.json:/plan/results[1]/status=\"PASS\"",
+    "file:tri/seed-73/report.json:/status=\"CONFORMS\"",
+    "file:tri/seed-73/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "unit#56": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: no sampled gaps linked to actions for the selected arm\n",
+   "stdout": ""
+  },
+  "unit#59": {
+   "files": {
+    "tri/findings.json": "fe36797232fbc224adf10f06a5dccafd80f9ca1118853f1d301808dbc31c4def",
+    "tri/seed-40/plan.json": "41b5afb286800ae1440ea5e1e83efeb8600444cee5b27a21fbacc19769316081",
+    "tri/seed-40/report.json": "91ea7125006ea6dda4f1bb0fdc1761f39768f847eb2e749c59a50d773585508c",
+    "tri/seed-40/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-41/plan.json": "f50ba3036714b6a735f07ba2ca886b59004f6575cd05dd4690acf50f2a462d68",
+    "tri/seed-41/report.json": "343d695eda1809ef3abaab8dc35ea98ff48a76d6762d2bfbbb87f69afd3685e3",
+    "tri/seed-41/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[triage] unit gaps (baseline): 3 action, 3 successor requests\n[triage] 2/2 runs, 0 reproduced signatures\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=0",
+    "file:tri/findings.json:/runs[0]/exit_code=0",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMS\"",
+    "file:tri/findings.json:/runs[1]/exit_code=0",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMS\"",
+    "file:tri/seed-40/report.json:/exit_code=0",
+    "file:tri/seed-40/report.json:/pbt/shrink/status=\"not_applicable\"",
+    "file:tri/seed-40/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-40/report.json:/status=\"CONFORMS\"",
+    "file:tri/seed-40/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-41/report.json:/exit_code=0",
+    "file:tri/seed-41/report.json:/pbt/shrink/status=\"not_applicable\"",
+    "file:tri/seed-41/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-41/report.json:/status=\"CONFORMS\"",
+    "file:tri/seed-41/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "unit#65": {
+   "files": {
+    "tri/findings.json": "1d454ecd25d974249c27ee8456a839a65d3f87bddd4d117156cbb04bf25ae1f5",
+    "tri/seed-38/failure.json": "4c6e4c0eb5dc83f38647ffba63c5cf66e53ac6159252605d97b1b927b57fc1af",
+    "tri/seed-38/plan.json": "4c6e4c0eb5dc83f38647ffba63c5cf66e53ac6159252605d97b1b927b57fc1af",
+    "tri/seed-38/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-38/regression.json": "4c6e4c0eb5dc83f38647ffba63c5cf66e53ac6159252605d97b1b927b57fc1af",
+    "tri/seed-38/report.json": "9308128985776d2373cf439d57e7b56bc9c2035685b4ad2789c71adfcdc7bebc",
+    "tri/seed-38/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-39/failure.json": "67f874691688a9b1fecb077977272f2bde43e61210e2a7e40c337d765dae04bc",
+    "tri/seed-39/plan.json": "67f874691688a9b1fecb077977272f2bde43e61210e2a7e40c337d765dae04bc",
+    "tri/seed-39/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-39/regression.json": "f8732771ee829427738a606d63d2a3147d5a10090af66f32a7abb514a0a0af98",
+    "tri/seed-39/report.json": "466813b4ab05d785a2ceeb058b5ea376620682894232f42f2efa1cb3bde69af2",
+    "tri/seed-39/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[triage] unit gaps (alternative): 2 action, 1 successor requests\n[triage] 2/2 runs, 2 reproduced signatures\nF1 EFFECT_MISMATCH a0 seed-38/regression.json\nF2 EFFECT_MISMATCH a0 seed-39/regression.json\n[triage] Non-passing runs are retained in findings.json, including unconfirmed results.\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=1",
+    "file:tri/findings.json:/runs[0]/exit_code=1",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[1]/exit_code=1",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-38/report.json:/exit_code=1",
+    "file:tri/seed-38/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-38/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-38/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-38/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-39/report.json:/exit_code=1",
+    "file:tri/seed-39/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-39/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-39/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-39/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "unit#66": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: unit review does not match PBT domain, model, spec or observations\n",
+   "stdout": ""
+  },
+  "unit#8": {
+   "files": {
+    "tri/findings.json": "f1bffb884479ed0bd15b8249ee7dfb31e9e3e734a5c2815b75bab6a0261859a6",
+    "tri/seed-86/plan.json": "33174da2f96470afc45c83502fd8ae5e9b9ecb0033caeb5dcaf63b5604926e69",
+    "tri/seed-86/report.json": "d9b0a17fd3655c38ab24839427ff1f4294cc2fb6005d4f332e982f38b7a05cad",
+    "tri/seed-86/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-87/plan.json": "d3e215876840d968122107c1babe99aea292ec717fa92720b2053c24ccdd04ab",
+    "tri/seed-87/report.json": "92c900fd133553d3399f3ea11a584db6ca698040f6636815ddd7e453c308d5df",
+    "tri/seed-87/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[triage] unit gaps (alternative): 3 action, 0 successor requests\n[triage] 2/2 runs, 0 reproduced signatures\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=0",
+    "file:tri/findings.json:/runs[0]/exit_code=0",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMS\"",
+    "file:tri/findings.json:/runs[1]/exit_code=0",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMS\"",
+    "file:tri/seed-86/report.json:/exit_code=0",
+    "file:tri/seed-86/report.json:/pbt/shrink/status=\"not_applicable\"",
+    "file:tri/seed-86/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-86/report.json:/plan/results[1]/status=\"PASS\"",
+    "file:tri/seed-86/report.json:/plan/results[2]/status=\"PASS\"",
+    "file:tri/seed-86/report.json:/plan/results[3]/status=\"PASS\"",
+    "file:tri/seed-86/report.json:/status=\"CONFORMS\"",
+    "file:tri/seed-86/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-87/report.json:/exit_code=0",
+    "file:tri/seed-87/report.json:/pbt/shrink/status=\"not_applicable\"",
+    "file:tri/seed-87/report.json:/plan/results[0]/status=\"PASS\"",
+    "file:tri/seed-87/report.json:/plan/results[1]/status=\"PASS\"",
+    "file:tri/seed-87/report.json:/plan/results[2]/status=\"PASS\"",
+    "file:tri/seed-87/report.json:/plan/results[3]/status=\"PASS\"",
+    "file:tri/seed-87/report.json:/status=\"CONFORMS\"",
+    "file:tri/seed-87/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "unit#84": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: unit review contains an undrivable action\n",
+   "stdout": ""
+  },
+  "unit#88": {
+   "files": {
+    "tri/findings.json": "bfd084edd02b0f4ac25c5534d3ab3f0a6a7f52a9db0c7bb0dec5bfed777ff676",
+    "tri/seed-72/failure.json": "eef9de35dd432dba62bd62811f38531f318e54d419b8062780077bb26a511fea",
+    "tri/seed-72/plan.json": "eef9de35dd432dba62bd62811f38531f318e54d419b8062780077bb26a511fea",
+    "tri/seed-72/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-72/regression.json": "eef9de35dd432dba62bd62811f38531f318e54d419b8062780077bb26a511fea",
+    "tri/seed-72/report.json": "f9ca41391c4eda817b425024151e6ce9ca191925e619ceee41d50f2c6e49ad58",
+    "tri/seed-72/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-73/failure.json": "a3da67c58dd9c61e52c2ec52f9b1a5a1c122b5e645fa204527d1afe33281f268",
+    "tri/seed-73/plan.json": "a3da67c58dd9c61e52c2ec52f9b1a5a1c122b5e645fa204527d1afe33281f268",
+    "tri/seed-73/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-73/regression.json": "a3da67c58dd9c61e52c2ec52f9b1a5a1c122b5e645fa204527d1afe33281f268",
+    "tri/seed-73/report.json": "04f7c095a91b484a9a8b0bd97e6112f3aae7c44b9dfc7cb59d56bd82493fff03",
+    "tri/seed-73/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[triage] unit gaps (baseline): 2 action, 0 successor requests\n[triage] 2/2 runs, 1 reproduced signatures\nF1 EFFECT_MISMATCH a0 seed-72/regression.json\n[triage] Non-passing runs are retained in findings.json, including unconfirmed results.\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=1",
+    "file:tri/findings.json:/runs[0]/exit_code=1",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[1]/exit_code=1",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-72/report.json:/exit_code=1",
+    "file:tri/seed-72/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-72/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-72/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-72/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-73/report.json:/exit_code=1",
+    "file:tri/seed-73/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-73/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-73/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-73/report.json:/translation_validation/status=\"PASS\""
+   ]
+  },
+  "unit#91": {
+   "files": {
+    "tri/findings.json": "5c47f92d9324220624db62c00a4adcbcc4284351a93360908f2a22345784c371",
+    "tri/seed-81/failure.json": "f149ecfebba4f3c21fe668901c9523c51d8923066fd75aac40f8ee0f4ce52b0e",
+    "tri/seed-81/plan.json": "f149ecfebba4f3c21fe668901c9523c51d8923066fd75aac40f8ee0f4ce52b0e",
+    "tri/seed-81/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-81/regression.json": "2d34714ecfeeda73d5865d53ae1c0f1f758b3006e29d5f8f2dad963dd5e546a5",
+    "tri/seed-81/report.json": "4a8d809eb92448e158a075915fe4d5eb771a55fbfa743b01e68b7e15fadd29c4",
+    "tri/seed-81/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9",
+    "tri/seed-82/failure.json": "9c1d3d8dd531c6c19d3ba95c5b78aa4552c61f9ce419f330bbc1e4b70fe140f7",
+    "tri/seed-82/plan.json": "9c1d3d8dd531c6c19d3ba95c5b78aa4552c61f9ce419f330bbc1e4b70fe140f7",
+    "tri/seed-82/regression-suite.json": "e1acc31ee69c7b60ad161a2baaa9c643b8a98db6970c8d0854aa2a74feab8f28",
+    "tri/seed-82/regression.json": "40cc8db905c04a9a70bccc8d01e04bf3eac8368fc3c6ebf8bf3e6263ba82e974",
+    "tri/seed-82/report.json": "2a83ae4cb3214f6c59854f10af1a24a65da4b63fd1a5823c325c3f0f348a0ec5",
+    "tri/seed-82/suite.json": "a6b7fda5aee53a96f67a94d0257891b87ae7f398c14d161050487ce075313cf9"
+   },
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[triage] unit gaps (alternative): 2 action, 1 successor requests\n[triage] 2/2 runs, 1 reproduced signatures\nF1 GUARD_FALSE a2 seed-82/regression.json\n[triage] Non-passing runs are retained in findings.json, including unconfirmed results.\n",
+   "verdict": [
+    "file:tri/findings.json:/exit_code=1",
+    "file:tri/findings.json:/runs[0]/exit_code=1",
+    "file:tri/findings.json:/runs[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/findings.json:/runs[1]/exit_code=1",
+    "file:tri/findings.json:/runs[1]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-81/report.json:/exit_code=1",
+    "file:tri/seed-81/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-81/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-81/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-81/report.json:/translation_validation/status=\"PASS\"",
+    "file:tri/seed-82/report.json:/exit_code=1",
+    "file:tri/seed-82/report.json:/pbt/shrink/status=\"reproduced\"",
+    "file:tri/seed-82/report.json:/plan/results[0]/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-82/report.json:/status=\"CONFORMANCE_VIOLATED\"",
+    "file:tri/seed-82/report.json:/translation_validation/status=\"PASS\""
+   ]
+  }
+ },
+ "corpus": "test_plan",
+ "updates": [
+  {
+   "added": [
+    "actions#102",
+    "actions#103",
+    "actions#105",
+    "actions#109",
+    "actions#14",
+    "actions#20",
+    "actions#27",
+    "actions#45",
+    "actions#5",
+    "actions#64",
+    "actions#69",
+    "actions#73",
+    "actions#76",
+    "actions#78",
+    "actions#90",
+    "adequacy#101",
+    "adequacy#104",
+    "adequacy#108",
+    "adequacy#110",
+    "adequacy#112",
+    "adequacy#115",
+    "adequacy#116",
+    "adequacy#13",
+    "adequacy#19",
+    "adequacy#26",
+    "adequacy#33",
+    "adequacy#37",
+    "adequacy#4",
+    "adequacy#41",
+    "adequacy#48",
+    "adequacy#55",
+    "adequacy#62",
+    "adequacy#63",
+    "adequacy#68",
+    "adequacy#72",
+    "adequacy#75",
+    "adequacy#77",
+    "adequacy#80",
+    "adequacy#82",
+    "adequacy#87",
+    "adequacy#89",
+    "adequacy#93",
+    "adequacy#95",
+    "adequacy#99",
+    "analysis#100",
+    "analysis#111",
+    "analysis#114",
+    "analysis#12",
+    "analysis#18",
+    "analysis#25",
+    "analysis#3",
+    "analysis#32",
+    "analysis#36",
+    "analysis#40",
+    "analysis#44",
+    "analysis#47",
+    "analysis#49",
+    "analysis#51",
+    "analysis#61",
+    "analysis#67",
+    "analysis#71",
+    "analysis#79",
+    "analysis#85",
+    "compare#1",
+    "compare#10",
+    "compare#16",
+    "compare#30",
+    "compose#117",
+    "compose#118",
+    "compose#119",
+    "compose#120",
+    "compose#121",
+    "compose#122",
+    "compose#123",
+    "compose#124",
+    "extract#42",
+    "extract#52",
+    "extract#7",
+    "generate#0",
+    "generate#15",
+    "generate#35",
+    "generate#39",
+    "generate#57",
+    "generate#9",
+    "generate#94",
+    "guide#11",
+    "guide#17",
+    "guide#2",
+    "guide#24",
+    "guide#31",
+    "guide#46",
+    "guide#54",
+    "guide#60",
+    "guide#70",
+    "guide#74",
+    "guide#81",
+    "guide#92",
+    "minimize#43",
+    "minimize#53",
+    "minimize#97",
+    "reduce#106",
+    "reduce#21",
+    "reduce#50",
+    "reduce#6",
+    "reduce#83",
+    "reduce#96",
+    "triage#107",
+    "triage#113",
+    "triage#22",
+    "triage#28",
+    "triage#38",
+    "triage#58",
+    "triage#86",
+    "triage#98",
+    "unit#23",
+    "unit#29",
+    "unit#34",
+    "unit#56",
+    "unit#59",
+    "unit#65",
+    "unit#66",
+    "unit#8",
+    "unit#84",
+    "unit#88",
+    "unit#91"
+   ],
+   "changed": [],
+   "reason": "The Python conformance driver and test plan tools are removed. These cases record what they and the native binary agreed on",
+   "removed": []
+  }
+ ]
+}

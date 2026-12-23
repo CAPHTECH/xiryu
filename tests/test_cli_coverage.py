@@ -38,6 +38,8 @@ if _TESTS_DIR not in sys.path:
 from helpers import (EXAMPLES, KERNEL_BIN, REPO, TT_BIN, cadical_path, requires_cadical, requires_kernel, run_cli,
                      run_xiryu)
 
+CONFORMANCE = EXAMPLES / "conformance"
+
 FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
     sys.path.insert(0, str(FORGE_DIR))
@@ -297,8 +299,13 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`trace attest`": Probe(
             ["trace", "attest", spec, str(work / "obs.toml"), str(work / "t.json"), "--lcov", str(work / "c.lcov")]
         ),
+        "`test <plan, triage, diagnose>`": Probe(["test", "plan", "inspect", "--domain", "workflow",
+                                          str(EXAMPLES / "api/payment_v2_design.dsl"), str(EXAMPLES / "api/payment_diff_obs.toml")]),
         "`test`": Probe(["test", "source", "--source", spec, dsl, "obs.toml"]),
-        "`conformance`": Probe(["conformance", spec, str(work / "obs.toml"), "--cmd", "impl"]),
+        "`conformance`": Probe(
+            ["conformance", str(CONFORMANCE / "booking.xry"), str(CONFORMANCE / "obs.toml"),
+             "--cmd", " ".join([sys.executable, str(CONFORMANCE / "booking_impl.py"), "correct"])]
+        ),
         "`distinguish`": Probe(["distinguish", spec, "--list-mutants"]),
         "`guard`": Probe(["guard", "compose", "--from-stdin"], stdin="services:\n  web:\n    image: nginx\n"),
         "`guard <SQL pack>`": Probe(["guard", "postgres", str(work)]),
@@ -445,6 +452,17 @@ class CliCoverageContractTest(unittest.TestCase):
                 "out.xry SPEC`, then `xiryu structure out.xry`\n",
             )
 
+    def test_help_of_the_test_group_names_every_tool(self):
+        tools = coverage(self.en)
+        self.assertEqual((tools["`test <plan, triage, diagnose>`"], tools["`test`"]), ("native", "delegated"))
+        delegated = _choices(run_cli("test", "--help").stdout)
+        for argv, code in ((["test", "--help"], 0), (["test"], 2), (["test", "bogus"], 2)):
+            p = subprocess.run([str(self.native), *argv], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            shown = p.stderr if code else p.stdout
+            self.assertEqual((p.returncode, p.stdout if code else p.stderr), (code, ""))
+            self.assertEqual(_choices(shown), ["plan", "triage", "diagnose", "rank", *delegated])
+            self.assertEqual("invalid choice 'bogus'" in shown, argv[-1] == "bogus")
+
     def test_delegated_commands_fail_closed_without_checkout_or_python(self):
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
@@ -457,10 +475,8 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "--help"], "`xiryu trace`"),
                 (["trace", "--jsonl", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
-                (["test", "triage", "--help"], "`xiryu test`"),
-                (["test", "rank", "--help"], "`xiryu test`"),
-                (["conformance", "a", "b", "--cmd", "c"], "`xiryu conformance`"),
-                (["distinguish", "a", "--list-mutants"], "`xiryu distinguish`"),
+                (["test", "source", "--help"], "`xiryu test`"),
+                (["test", "mutate", "--help"], "`xiryu test`"),
                 (["guard", "postgres", "."], "`xiryu guard` with a SQL pack"),
             ):
                 with self.subTest(argv=argv):
@@ -592,7 +608,7 @@ class CliCoverageContractTest(unittest.TestCase):
                            str(EXAMPLES / "conformance" / "booking.xry"),
                            str(EXAMPLES / "conformance" / "obs.toml")]),
             ):
-                proc = run_cli("distinguish", *args)
+                proc = run_xiryu("distinguish", *args)
                 if status != "ERROR":
                     self.assertIn(f"[distinguish] Result: {status}", proc.stdout)
                 observed["distinguish"][status] = proc.returncode
@@ -1014,17 +1030,19 @@ class CliArgumentAlignmentTest(unittest.TestCase):
         self.assertGreater(sum(p is not None for _, p in got), 150)
 
     def test_docs_state_the_windows_job_object_is_best_effort(self):
-        """`win_job::kill_child_with_parent` lets the child run untied when the Job Object cannot be set up, so the
+        """`win_job::Job::of` lets the child run untied when the Job Object cannot be set up, so the
         READMEs must not promise that the child always ends with the native process (independent review of PR #50);
         the troubleshooting page states the native `XIRYU_HOME` use and the solver next to the kernel / binary."""
-        src = (REPO / "xiryu-forge-rs" / "src" / "cli" / "tools.rs").read_text(encoding="utf-8")
-        self.assertIn("CloseHandle(job)", src)  # the untied fallback this caveat describes
+        src = (REPO / "xiryu-forge-rs" / "src" / "win_job.rs").read_text(encoding="utf-8")
+        self.assertIn("-> Option<Job>", src)  # the untied fallback this caveat describes
         for name, caveat in (("README.md", "best effort"), ("README.ja.md", "ベストエフォート")):
             text = (REPO / name).read_text(encoding="utf-8")
             para = next(p for p in text.split("\n\n") if "Job Object" in p)
             with self.subTest(doc=name):
                 self.assertIn(caveat, para)
                 self.assertIn("taskkill /F", para)
+        driver = (REPO / "docs" / "conformance-driver.en.md").read_text(encoding="utf-8")
+        self.assertIn("best effort", next(line for line in driver.split("\n") if "Job Object" in line))
         ts = (REPO / "skills" / "xiryu" / "references" / "troubleshooting.md").read_text(encoding="utf-8")
         self.assertNotIn("`XIRYU_HOME` is only a convention", ts)
         self.assertIn("native `xiryu` binary does: it takes `$XIRYU_HOME`", ts)

@@ -192,8 +192,8 @@ fn schema(t: &T, at: &str, expected: &str) -> Result<(), String> {
 }
 
 /// None selects the SQL runner, which validates the complete SQL pack in Python.
-pub(super) fn load(arg: &str) -> Result<Option<Pack>, String> {
-    macro_rules! builtin {
+fn builtin(name: &str) -> Option<&'static str> {
+    macro_rules! file {
         ($name:literal) => {
             include_str!(concat!(
                 "../../../../xiryu-forge/guard_packs/",
@@ -202,15 +202,39 @@ pub(super) fn load(arg: &str) -> Result<Option<Pack>, String> {
             ))
         };
     }
+    Some(match name {
+        "compose" => file!("compose"),
+        "terraform" => file!("terraform"),
+        "k8s" => file!("k8s"),
+        "postgres" => file!("postgres"),
+        "mysql" => file!("mysql"),
+        _ => return None,
+    })
+}
+
+/// What a pack selects, for any extractor: include and exclude globs, the format, and a file read next to the others.
+/// A pack that does not load selects nothing; `load` reports why.
+pub(super) fn selects(arg: &str) -> Option<(Vec<String>, Vec<String>, String, String)> {
+    let doc = if tools::looks_like_schema_path(arg) {
+        document(arg, "pack file", 262144).ok()?
+    } else {
+        parse_toml(builtin(arg)?).ok()?
+    };
+    let (p, t) = (doc.get("pack")?, doc.get("target")?);
+    let word = |k| p.get(k).and_then(T::as_str).unwrap_or("").to_owned();
+    let sql = word("extractor") == "sql_migration";
+    let format = if sql { "sql".into() } else { Some(word("format")).filter(|f| !f.is_empty()).unwrap_or("auto".into()) };
+    Some((list(t, "", "include").ok()?, list(t, "", "exclude").ok()?, format, word("releases")))
+}
+
+pub(super) fn load(arg: &str) -> Result<Option<Pack>, String> {
     let (doc, source) = if tools::looks_like_schema_path(arg) {
         (document(arg, "pack file", 262144)?, arg.to_owned())
     } else {
-        let raw = match arg {
-            "compose" => builtin!("compose"),
-            "terraform" => builtin!("terraform"),
-            "k8s" => builtin!("k8s"),
-            "postgres" | "mysql" => return Ok(None),
-            _ => return Err(format!(
+        let raw = match builtin(arg) {
+            Some(_) if matches!(arg, "postgres" | "mysql") => return Ok(None),
+            Some(raw) => raw,
+            None => return Err(format!(
                 "unknown pack {}: use a built-in pack (compose, k8s, mysql, postgres, terraform) or a path to a .toml pack file",
                 py_repr(arg)
             )),

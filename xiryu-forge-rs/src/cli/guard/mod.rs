@@ -365,6 +365,24 @@ pub(super) fn run(raw: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let given = |p: &'_ str| (!p.is_empty()).then(|| p.to_owned());
+    let (out, sarif, audit) = (given(&a.out), given(&a.sarif), given(&a.audit));
+    // The SARIF report is first written next to its place.
+    let partial = sarif.as_ref().map(|p| format!("{p}.tmp"));
+    let outputs = [("--json-out", out.as_deref()), ("--sarif", sarif.as_deref()), ("--sarif", partial.as_deref()), ("--audit-log", audit.as_deref())];
+    let inputs: Vec<&str> = a.targets.iter().chain([&a.pack, &a.waivers, &a.changed]).map(String::as_str).collect();
+    // An error report would overwrite it too.
+    let kept = super::options::keep_files(&outputs, &inputs).and_then(|()| {
+        if !outputs.iter().any(|(_, p)| p.is_some_and(|p| Path::new(p).is_file())) {
+            return Ok(());
+        }
+        // An earlier report that the globs also select is replaced, as in any other folder.
+        let selected: Vec<_> = select::reads(&a).into_iter().filter(|f| !report::is_report(Path::new(f))).collect();
+        super::options::keep_files(&outputs, &selected.iter().map(String::as_str).collect::<Vec<_>>())
+    });
+    if let Err(m) = kept {
+        return tools::CliErr::msg(m).print_and_exit();
+    }
     // Publish a no-verdict document before loading any input. Only print
     // a human verdict once all requested report files have been written.
     if let Err(e) = write_report(

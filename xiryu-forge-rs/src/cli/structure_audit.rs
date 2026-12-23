@@ -280,16 +280,7 @@ fn render(res: Result<(u8, Vec<String>)>) -> (u8, String, String) {
 
 /// Translation validation precedes the audit. Only a rejected audit proof is exit 4.
 fn tv_gate(tv: crate::tv::TvOutput, path: &str, domain: &str) -> Result<()> {
-    if tv.status == "FAIL" {
-        return Err(format!(
-            "DOMAIN MISMATCH: 1-step translation validation failed on {path} (declarative domain '{domain}'): {}",
-            tv.reason
-        ).into());
-    }
-    if tv.status != "PASS" {
-        return Err(format!("translation validation did not complete on {}: {}", path, tv.reason).into());
-    }
-    Ok(())
+    tv.failure(path, domain).map_or(Ok(()), |why| Err(why.into()))
 }
 
 struct Model {

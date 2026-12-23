@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import product
 from pathlib import Path
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
@@ -344,6 +345,30 @@ class GuardScopeAndErrorsTest(unittest.TestCase):
                     self.assertEqual(doc["summary"]["nothing_checked"], code == 2)
                     if code == 0:
                         self.assertIn("selection: only units touched by --changed-files", doc["scope"])
+
+    def test_a_report_never_replaces_a_file_that_the_run_reads(self):
+        plan = (REPO / "examples/infra/fixtures/tf_plan_safe.json").read_text(encoding="utf-8")
+        sql = "CREATE TABLE a (id INT PRIMARY KEY);\n"
+        for pack, name, text in (("terraform", "app/plan.json", plan), ("postgres", "app/migrations/1.sql", sql),
+                                 ("postgres", "app/migrations/releases.toml", "")):
+            for flag, extra in product(("--json-out", "--sarif"), (["app"], [])):
+                with self.subTest(file=name, flag=flag, targets=extra), tempfile.TemporaryDirectory() as td:
+                    path = Path(td) / name
+                    path.parent.mkdir(parents=True)
+                    (path.parent / "1.sql").write_text(sql, encoding="utf-8")
+                    path.write_text(text, encoding="utf-8")
+                    p = run_guard(pack, *extra, flag, name, cwd=td)
+                    self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+                    self.assertIn(f"{flag} would overwrite the input {name}", p.stderr)
+                    self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+    def test_an_earlier_report_that_the_globs_select_is_replaced(self):
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "plan.json").write_bytes((REPO / "examples/infra/fixtures/tf_plan_safe.json").read_bytes())
+            for _ in range(3):
+                p = run_guard("terraform", ".", "--json-out", "report.json", "--sarif", "sarif.json", cwd=td)
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(json.loads((Path(td) / "report.json").read_text(encoding="utf-8"))["result"], "PASS")
 
     def test_not_applicable_file_inside_a_directory_unit_is_visible(self):
         with tempfile.TemporaryDirectory() as td:

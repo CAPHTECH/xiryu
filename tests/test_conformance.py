@@ -1,9 +1,10 @@
-"""Tests for the stdio conformance driver and static contract export (`xiryu-forge/delegate.py conformance`, #29 Phase 4)."""
+"""Tests for the stdio conformance driver and static contract export (`xiryu conformance`, #29 Phase 4)."""
 from __future__ import annotations
 
 import itertools
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,14 +19,15 @@ if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
 from helpers import CLI, REPO
+from native_cli import run_native
 
 FORGE_DIR = REPO / "xiryu-forge"
 if str(FORGE_DIR) not in sys.path:
     sys.path.insert(0, str(FORGE_DIR))
 
-import conformance as cf
+import bmc_compiler
 import domain_tv
-import runner
+import trace_refine
 
 EX = REPO / "examples" / "conformance"
 SPEC_PATH = EX / "booking.xry"
@@ -35,23 +37,46 @@ SPEC = SPEC_PATH.read_text(encoding="utf-8").replace("\r\n", "\n")
 OBS = OBS_PATH.read_text(encoding="utf-8").replace("\r\n", "\n")
 
 
-def _cli(*args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(CLI), "conformance", *args],
-        cwd=str(REPO), capture_output=True, text=True, encoding="utf-8", timeout=timeout,
-    )
+def _cli(*args: str) -> subprocess.CompletedProcess[str]:
+    return run_native(["conformance", *args])
 
 
 def _cmd(*argv: str | Path) -> str:
-    # POSIX shlex quoting is what --cmd uses (runner.split_llm_cmd); Windows splitting differs.
+    # POSIX shlex quoting is what --cmd uses (`split_llm_cmd` in cli/tools.rs); Windows splitting differs.
     import shlex
 
     return " ".join(shlex.quote(str(a)) for a in argv)
 
 
+class DriverError(Exception):
+    """No verdict: exit 2 with one diagnostic."""
+
+
 def _drive(argv: list[str], spec: str = SPEC, obs: str = OBS, **kw) -> dict:
+    """The report of a run. Text, `--json-out` and exit code have to agree with it."""
     kw.setdefault("timeout", 20.0)
-    return cf.drive(spec, obs, argv, base_dir=EX, source_name="booking.xry", **kw)
+    flags = {"check_init": "--no-check-init", "require_enabled": "--require-enabled",
+             "require_action_coverage": "--require-action-coverage"}
+    line = ["conformance", "booking.xry", "obs", "--cmd", _cmd(*argv), "--json-out", "report.json"]
+    for name, value in kw.items():
+        if name in flags:
+            line += [flags[name]] if value != (name == "check_init") else []
+        else:
+            line += [f"--{name.replace('_', '-')}", str(value)]
+    with tempfile.TemporaryDirectory() as td:
+        folder = Path(td)
+        (folder / "booking.xry").write_text(spec, encoding="utf-8")
+        (folder / "obs").write_text(obs, encoding="utf-8")
+        p = run_native(line, cwd=folder)
+        if p.returncode == 2:
+            if p.stdout or not p.stderr.startswith("[xiryu] ERROR: ") or (folder / "report.json").exists():
+                raise AssertionError(f"an error with a verdict or without a diagnostic: {p}")
+            raise DriverError(p.stderr)
+        report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    if (p.returncode, p.stderr) != (report["exit_code"], "") or not p.stdout.startswith(
+            f"[conformance] Result: {report['status']}\n"):
+        raise AssertionError(f"text, exit code and report disagree: {p}")
+    return report
 
 
 def _mode(mode: str) -> list[str]:
@@ -208,23 +233,25 @@ class ReferenceExampleTest(unittest.TestCase):
         self.assertEqual((rep["status"], rep["exit_code"]), ("COVERAGE_INSUFFICIENT", 3))
 
 
-class CoreCheckSensitivityTest(unittest.TestCase):
-    """Fault injection: the verdicts above come from the spec check, not from the example's luck."""
+class OptionsTest(unittest.TestCase):
+    """Random specs, with and without parallel requests, are in tests/golden/conformance.*.json."""
 
-    def test_broken_guard_check_misses_the_guard_bug(self):
-        with mock.patch.object(cf._Model, "guard", lambda self, act, s: True):
-            rep = _drive(_mode("guard_bug"), parallel_rate=0)
-        self.assertNotEqual(rep["violation"] and rep["violation"]["reason_code"], "GUARD_FALSE")
+    def test_example(self):
+        for mode, code in (("correct", 0), ("guard_bug", 1), ("deadlock", 1), ("racy", 1)):
+            for kw in ({}, {"parallel_rate": 1, "seed": 2}, {"parallel_rate": 0}, {"require_enabled": True, "seed": 3},
+                       {"episodes": 2, "require_action_coverage": True}):
+                with self.subTest(mode=mode, kw=kw):
+                    report = _drive(_mode(mode), **kw)
+                    if not kw:
+                        self.assertEqual(report["exit_code"], code, report["violation"])
+                    if "require_enabled" in kw or kw.get("parallel_rate") == 0:
+                        self.assertEqual(report["stats"]["parallel"], 0)
 
-    def test_broken_effect_check_misses_the_lost_update(self):
-        real = cf._Model.successors
-
-        def every_state(self, act, s):  # successors ignore the effect: any rule-satisfying state
-            return [c for c in self.all_states(10_000) if self.guard(act, s)] if real(self, act, s) else []
-
-        with mock.patch.object(cf._Model, "successors", every_state):
-            rep = _drive(_mode("racy"))
-        self.assertNotEqual(rep["violation"] and rep["violation"]["reason_code"], "NON_LINEARIZABLE")
+    def test_no_python_is_needed(self):
+        env = {"XIRYU_PYTHON": "/nonexistent/python", "XIRYU_HOME": "/nonexistent"}
+        for line in ([str(OBS_PATH), "--cmd", _cmd(*_mode("correct"))], ["--export-contracts", "-"]):
+            p = run_native(["conformance", str(SPEC_PATH), *line], env_extra=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
 
 
 class ProtocolChecksTest(unittest.TestCase):
@@ -241,47 +268,95 @@ class ProtocolChecksTest(unittest.TestCase):
         plan.update(ops)
         return self.sc.argv(plan)
 
+    def drive(self, argv: list[str], spec: str = SPEC, obs: str = OBS, **kw) -> dict:
+        return _drive(argv, spec, obs, **kw)
+
+    def test_an_unchanged_state_needs_a_smaller_rank(self):
+        spec = "mode bmc\nsteps 1\nvar x\ninit not x\naction poll: true => true\ninvariant true\n"
+        obs = 'schema = "xiryu-obs/v1"\nrank = "$.left"\n[map]\nx = "$.x"\n'
+        for left, reason in ((2, None), (3, "STUTTER_NOT_DECREASING"), (2**63, "STUTTER_NOT_DECREASING")):
+            plan = {"handshake": [{"protocol": "xiryu-stdio/v1"}], "reset": [{"state": {"x": False, "left": 3}}],
+                    "step": [{"outcome": "applied", "state": {"x": False, "left": left}}]}
+            rep = self.drive(self.sc.argv(plan), spec, obs, episodes=1, depth=1)
+            self.assertEqual((rep["violation"] or {}).get("reason_code"), reason, rep)
+
+    def test_numbers_with_many_digits_are_compared_exactly(self):
+        # The product is about 1.33 with 39 digits, too many to write 9 at the same scale.
+        spec = "mode bmc\nsteps 1\nint x 0..9\ninit x == 0\naction inc: x < 9 => next.x == x + 1\ninvariant true\n"
+        ones, small = {"a": 1, "b": 1, "c": 1}, {"a": 1.10000000000001, "b": 1.10000000000001, "c": 1.1000000001}
+        plan = {"handshake": [{"protocol": "xiryu-stdio/v1"}], "reset": [{"state": ones}],
+                "step": [{"outcome": "applied", "state": small}]}
+        for case, reason in (("$.a * $.b * $.c >= 9 -> 1; else -> 0", "EFFECT_MISMATCH"),
+                             ("$.a == 1 or $.a * $.b * $.c >= 9 -> 0; else -> 1", None)):
+            obs = f'schema = "xiryu-obs/v1"\n[map]\nx = "case {{ {case} }}"\n'
+            rep = self.drive(self.sc.argv(plan), spec, obs, episodes=1, depth=1)
+            self.assertEqual((rep["violation"] or {}).get("reason_code"), reason, rep)
+
+    def test_a_huge_whole_number_is_outside_the_domain(self):
+        spec = "mode bmc\nsteps 1\nint x 0..9\ninit x == 0\naction inc: x < 9 => next.x == x + 1\ninvariant true\n"
+        plan = {"handshake": [{"protocol": "xiryu-stdio/v1"}], "reset": [{"state": {"x": 1e39}}]}
+        rep = self.drive(self.sc.argv(plan), spec, 'schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n', episodes=1, depth=1)
+        self.assertEqual((rep["status"], rep["violation"]["reason_code"]), ("INVALID_TRACE", "MAP_NOT_TOTAL"))
+
     def assertDriverError(self, argv, needle, **kw):
         kw.setdefault("episodes", 1)
         kw.setdefault("depth", 1)
         kw.setdefault("parallel_rate", 0)
-        with self.assertRaises(runner.XiryuError) as cm:
-            _drive(argv, **kw)
+        with self.assertRaises(DriverError) as cm:
+            self.drive(argv, **kw)
         self.assertIn(needle, str(cm.exception))
 
     def test_outcome_error_is_a_violation(self):
-        rep = _drive(self._plan(step=[{"outcome": "error", "detail": "boom"}]), episodes=1, depth=1, parallel_rate=0)
+        rep = self.drive(self._plan(step=[{"outcome": "error", "detail": "boom"}]), episodes=1, depth=1, parallel_rate=0)
         self.assertEqual(rep["exit_code"], 1)
         self.assertEqual(rep["violation"]["reason_code"], "IMPLEMENTATION_ERROR")
         self.assertIn("boom", rep["violation"]["detail"])
 
     def test_rejected_must_not_change_abstract_state(self):
-        rep = _drive(self._plan(step=[{"outcome": "rejected", "state": S2}]), episodes=1, depth=1, parallel_rate=0)
+        rep = self.drive(self._plan(step=[{"outcome": "rejected", "state": S2}]), episodes=1, depth=1, parallel_rate=0)
         self.assertEqual(rep["violation"]["reason_code"], "REJECTED_STATE_CHANGED")
 
     def test_wrong_effect(self):
         # Any applied answer that leaves 3 free seats: `book` must take one, `cancel` is disabled, `close` must close.
-        rep = _drive(self._plan(step=[{"outcome": "applied", "state": S3}]), episodes=1, depth=1, parallel_rate=0)
+        rep = self.drive(self._plan(step=[{"outcome": "applied", "state": S3}]), episodes=1, depth=1, parallel_rate=0)
         self.assertIn(rep["violation"]["reason_code"], ("EFFECT_MISMATCH", "GUARD_FALSE"))
         self.assertEqual(rep["exit_code"], 1)
 
+    def test_effect_assume_and_trans_are_checked(self):
+        obs = 'schema = "xiryu-obs/v1"\n[map]\na = "$.a"\nb = "$.b"\n'
+        spec = "mode bmc\nsteps 1\nvar a\nvar b\ninit a\n{rule}\naction flip: a => not next.a\nforbid false\n"
+        start, flipped = {"a": True, "b": True}, {"a": False, "b": True}
+        for rule, after, reason in (
+            ("assume b", flipped, None),
+            ("assume b", start, "EFFECT_MISMATCH"),  # the effect
+            ("assume a or b", {"a": False, "b": False}, "ASSUME_VIOLATED"),
+            ("assume a or not a", {"a": False, "b": False}, "EFFECT_MISMATCH"),  # the frame: b was not to change
+            ("trans a -> next.a", flipped, "EFFECT_MISMATCH"),
+            ("assume not b", flipped, "ASSUME_VIOLATED"),  # already at reset
+        ):
+            with self.subTest(rule=rule, after=after):
+                child = self._plan(handshake=[{"protocol": "xiryu-stdio/v1"}], reset=[{"state": start}],
+                                   step=[{"outcome": "applied", "state": after}])
+                rep = self.drive(child, spec.format(rule=rule), obs, episodes=1, depth=1, parallel_rate=0)
+                self.assertEqual(rep["violation"] and rep["violation"]["reason_code"], reason)
+
     def test_projection_gap_is_invalid_trace(self):
         over = {"phase": "OPEN", "capacity": 3, "bookings": ["a", "b", "c", "d"], "log": []}
-        rep = _drive(self._plan(reset=[{"state": over}], step=[{"outcome": "rejected", "state": over}]),
+        rep = self.drive(self._plan(reset=[{"state": over}], step=[{"outcome": "rejected", "state": over}]),
                      episodes=1, depth=1, parallel_rate=0)
         self.assertEqual((rep["status"], rep["exit_code"]), ("INVALID_TRACE", 5))
         self.assertEqual(rep["violation"]["reason_code"], "MAP_NOT_TOTAL")
 
     def test_init_violation(self):
-        rep = _drive(self._plan(reset=[{"state": S2}]), episodes=1, depth=1, parallel_rate=0)
+        rep = self.drive(self._plan(reset=[{"state": S2}]), episodes=1, depth=1, parallel_rate=0)
         self.assertEqual(rep["violation"]["reason_code"], "INIT_VIOLATED")
-        rep = _drive(self._plan(reset=[{"state": S2}], step=[{"outcome": "rejected", "state": S2}]),
+        rep = self.drive(self._plan(reset=[{"state": S2}], step=[{"outcome": "rejected", "state": S2}]),
                      episodes=1, depth=1, parallel_rate=0, check_init=False)
         self.assertNotEqual(rep["violation"]["reason_code"], "INIT_VIOLATED")  # the scripted rejects -> NEVER_APPLIED
 
     def test_undeclared_env_action_is_undriven(self):
         hs = {"protocol": "xiryu-stdio/v1"}
-        rep = _drive(self._plan(handshake=[hs], step=[{"outcome": "rejected", "state": S3}]),
+        rep = self.drive(self._plan(handshake=[hs], step=[{"outcome": "rejected", "state": S3}]),
                      episodes=1, depth=3, parallel_rate=0)
         self.assertEqual(rep["undriven_env"], ["close"])
         self.assertIn("close", rep["unmodeled"])
@@ -295,7 +370,7 @@ class ProtocolChecksTest(unittest.TestCase):
         state = {"fired": False}
         child = self._plan(handshake=[{"protocol": "xiryu-stdio/v1"}], reset=[{"state": state}],
                            step=[{"outcome": "rejected", "state": state}])
-        report = _drive(child, spec, obs, episodes=1, depth=1, require_enabled=True)
+        report = self.drive(child, spec, obs, episodes=1, depth=1, require_enabled=True)
         self.assertEqual(report["status"], "CONFORMS")
         self.assertEqual(report["coverage"]["actions"]["fire"]["attempted_enabled"], 0)
 
@@ -310,7 +385,7 @@ class ProtocolChecksTest(unittest.TestCase):
             (self._plan(step=[{"outcome": "maybe", "state": S3}]), "`outcome` must be one of"),
             (self._plan(step=[{"outcome": "applied"}]), "missing key(s) state"),
             (self._plan(step=["__EXIT__"]), "exited before answering"),
-            (self._plan(reset=["__BIG__"], __big__=cf.MAX_LINE_BYTES + 10), "exceeds"),
+            (self._plan(reset=["__BIG__"], __big__=(1 << 20) + 10), "exceeds"),
         ]
         for argv, needle in cases:
             with self.subTest(needle=needle):
@@ -338,7 +413,7 @@ class ProtocolChecksTest(unittest.TestCase):
                 # Without the trailing output the same implementation conforms.
                 ok = self.tmp / "plain.py"
                 ok.write_text(base, encoding="utf-8")
-                self.assertEqual(_drive([sys.executable, str(ok), "correct"], episodes=3, depth=4,
+                self.assertEqual(self.drive([sys.executable, str(ok), "correct"], episodes=3, depth=4,
                                         parallel_rate=0)["status"], "CONFORMS")
 
     def test_child_that_stops_reading_stdin_times_out(self):
@@ -359,15 +434,15 @@ class ProtocolChecksTest(unittest.TestCase):
 
     def test_reset_answer_is_logged_on_projection_failure(self):
         bad = {**S3, "surprise": 1}
-        rep = _drive(self._plan(reset=[{"state": bad}]), episodes=1, depth=1, parallel_rate=0)
+        rep = self.drive(self._plan(reset=[{"state": bad}]), episodes=1, depth=1, parallel_rate=0)
         self.assertEqual(rep["violation"]["reason_code"], "UNMAPPED_FIELD")
         self.assertEqual(rep["violation"]["log"], [{"op": "reset", "state": bad}])
 
     def test_stderr_tail_shows_the_end(self):
         plan = {"handshake": [HS], "reset": ["__NOISY_EXIT__"]}
-        with self.assertRaises(runner.XiryuError) as cm:
-            _drive(self.sc.argv(plan), episodes=1, depth=1, parallel_rate=0)
-        self.assertIn("FATAL-AT-THE-END", str(cm.exception))
+        with self.assertRaises(DriverError) as cm:
+            self.drive(self.sc.argv(plan), episodes=1, depth=1, parallel_rate=0)
+        self.assertEqual(str(cm.exception).count("FATAL-AT-THE-END"), 1)
 
     def test_missing_command(self):
         self.assertDriverError([str(self.tmp / "no-such-impl")], "cannot start --cmd")
@@ -375,20 +450,6 @@ class ProtocolChecksTest(unittest.TestCase):
 
 @unittest.skipIf(sys.platform == "win32", "POSIX process groups and shlex splitting")
 class ProcessHygieneTest(unittest.TestCase):
-    def test_writer_reused_and_joined(self):
-        child = cf._Child(_mode("correct"), 5)
-        try:
-            writer = child._t_in
-            child.request({"op": "handshake", "protocol": cf.PROTOCOL}, "handshake")
-            for _ in range(3):
-                self.assertIn("state", child.request({"op": "reset"}, "reset"))
-                self.assertIs(child._t_in, writer)
-                self.assertTrue(writer.is_alive())
-            self.assertEqual(child.close(), 0)
-        finally:
-            child.kill()
-        self.assertFalse(writer.is_alive())
-
     def test_cmd_is_an_argv_list_without_shell(self):
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
@@ -428,7 +489,7 @@ class ProcessHygieneTest(unittest.TestCase):
             '''), encoding="utf-8")
             t0 = time.monotonic()
             p = _cli(str(SPEC_PATH), str(OBS_PATH), "--cmd", _cmd(sys.executable, impl), "--timeout", "1",
-                     "--episodes", "1", "--depth", "1")
+                     "--episodes", "1", "--depth", "1", "--parallel-rate", "0")
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
             self.assertIn("did not exit", p.stderr)
             self.assertEqual(p.stdout, "")
@@ -452,9 +513,8 @@ class ProcessHygieneTest(unittest.TestCase):
 @unittest.skipIf(os.name == "nt", "POSIX signals and process groups")
 class InterruptTest(unittest.TestCase):
     """Issue #75: Ctrl-C (SIGINT) of a long `conformance --cmd` ends with one `[xiryu] ERROR:` line (as SIGTERM
-    does), not a Python traceback, still by SIGINT (shell status 130), with the implementation process gone. Both
-    xiryu-forge/delegate.py and the native binary (which forwards SIGINT, so with the whole process group signalled the delegated
-    xiryu-forge/delegate.py receives it twice)."""
+    does), still by SIGINT (shell status 130), with the implementation process gone. So do `distinguish` and
+    `test triage`. A delegated command receives the signal twice if the whole process group is signalled."""
 
     def _native(self) -> Path | None:
         for sub in ("release", "debug"):
@@ -532,11 +592,11 @@ class InterruptTest(unittest.TestCase):
     def test_sigint_prints_one_error_line_and_leaves_no_child(self):
         import signal
 
-        exes = [("xiryu-forge/delegate.py", [sys.executable, str(CLI)])]
         native = self._native()
         if native is None:
             self.fail("native xiryu binary not built")
-        exes.append(("native", [str(native)]))
+        exes = [("native", [str(native), "conformance", str(SPEC_PATH), str(OBS_PATH)]),
+                ("replay", [str(native), "distinguish", str(SPEC_PATH), str(OBS_PATH), "--mutant", "M1"])]
 
         def default_dispositions():
             # Do not inherit the test runner's ignored SIGINT (background job, CI wrappers).
@@ -545,17 +605,22 @@ class InterruptTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
-            pidf = t / "impl.pid"
+            api = REPO / "examples" / "api"
+            triage = ["test", "triage", "--domain", "workflow", "--runs", "1", "--out", str(t / "out"),
+                      str(api / "payment_v2_design.dsl"), str(api / "payment_diff_obs.toml")]
+            exes.append(("triage", [str(native), *triage]))
+            pidf, tmpf = t / "impl.pid", t / "tmpdir"
             impl = t / "impl.py"
-            impl.write_text(f"import os, time\nopen({str(pidf)!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)\n",
+            impl.write_text(f"import os, time\nopen({str(tmpf)!r}, 'w').write(os.environ['TMPDIR'])\n"
+                            f"open({str(pidf)!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)\n",
                             encoding="utf-8")
             for name, exe in exes:
                 for sig, group in ((signal.SIGINT, True), (signal.SIGINT, False), (signal.SIGTERM, True)):
                     with self.subTest(exe=name, sig=sig.name, group=group):
                         pidf.unlink(missing_ok=True)
+                        shutil.rmtree(t / "out", ignore_errors=True)
                         p = subprocess.Popen(
-                            [*exe, "conformance", str(SPEC_PATH), str(OBS_PATH), "--cmd", _cmd(sys.executable, impl),
-                             "--timeout", "100"],
+                            [*exe, "--cmd", _cmd(sys.executable, impl), "--timeout", "100"],
                             cwd=str(REPO), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                             encoding="utf-8", start_new_session=True, preexec_fn=default_dispositions,
                         )
@@ -580,6 +645,7 @@ class InterruptTest(unittest.TestCase):
                             while self._alive(impl_pid) and time.monotonic() < deadline:
                                 time.sleep(0.05)
                             self.assertFalse(self._alive(impl_pid), "the implementation process survived")
+                            self.assertFalse(Path(tmpf.read_text()).exists(), "its temporary folder survived")
                         finally:
                             if p.poll() is None:
                                 os.killpg(p.pid, signal.SIGKILL)
@@ -670,9 +736,8 @@ class CliArgumentTest(unittest.TestCase):
     def _wide_drive(self, n: int, **kw) -> dict:
         with tempfile.TemporaryDirectory() as td:
             spec, obs, impl = self._wide(Path(td), n)
-            return cf.drive(spec.read_text(encoding="utf-8"), obs.read_text(encoding="utf-8"),
-                            [sys.executable, str(impl)], base_dir=spec.parent, source_name=spec.name,
-                            parallel_rate=0, timeout=60.0, **kw)
+            return _drive([sys.executable, str(impl)], spec.read_text(encoding="utf-8"),
+                          obs.read_text(encoding="utf-8"), parallel_rate=0, timeout=60.0, **kw)
 
     def test_no_legal_successor_is_not_enabled_even_for_wide_writes(self):
         # 17 written bools exceed the successor-enumeration cap; enabledness is still decided exactly.
@@ -680,35 +745,11 @@ class CliArgumentTest(unittest.TestCase):
         self.assertEqual(rep["status"], "CONFORMS", rep["violation"])
         self.assertEqual(rep["coverage"]["actions"]["big"]["attempted_enabled"], 0)
 
-    def test_repeated_enabledness_preserves_state_and_budget(self):
-        text = ("mode bmc\nsteps 1\nvar x\nvar y\ninit not x and not y\nassume not y\n"
-                "action copy: true => next.y == x\naction clear: true => not next.y\nforbid y\n")
-        model = cf._Model(cf._parse_spec(text, None, "cache.xry"), None, {})
-        for x, action, expected in [(False, "copy", True), (True, "copy", False), (True, "clear", True)]:
-            state = {"x": x, "y": False}
-            start = model.budget[0]
-            self.assertEqual(model.can_fire(action, state), expected)
-            cost = start - model.budget[0]
-            self.assertGreater(cost, 0)
-            with mock.patch.object(model, "step_ok", side_effect=AssertionError("re-enumerated")):
-                self.assertEqual(model.can_fire(action, dict(state)), expected)
-            self.assertEqual(model.budget[0], start - 2 * cost)
-        model.budget[0] = 0
-        with self.assertRaises(cf._BudgetExceeded):
-            model.can_fire("copy", {"x": True, "y": False})
-
     def test_budget_overrun_in_enabledness_is_no_verdict(self):
-        with mock.patch.object(cf, "MAX_CHECKS", 20_000):
-            with self.assertRaises(runner.XiryuError) as cm:
-                self._wide_drive(16, episodes=1, depth=3)
-        self.assertIn("exceeded 20000 state checks", str(cm.exception))
-
-    def test_unexpected_exception_is_an_error_not_a_verdict(self):
-        with mock.patch.object(cf._Driver, "step", side_effect=KeyError("boom")):
-            with self.assertRaises(runner.XiryuError) as cm:
-                cf.run_conformance_cli(str(SPEC_PATH), str(OBS_PATH), cmd=_cmd(sys.executable, IMPL, "correct"),
-                                       export_contracts_to=None, parallel_rate=0, episodes=1, depth=1)
-        self.assertIn("internal error (KeyError", str(cm.exception))
+        # Every request for `big` tries 2^16 successors, also from a state seen before.
+        with self.assertRaises(DriverError) as cm:
+            self._wide_drive(16, episodes=1, depth=300)
+        self.assertIn("exceeded 5000000 state checks", str(cm.exception))
 
     def test_nothing_drivable_is_an_error(self):
         with tempfile.TemporaryDirectory() as td:
@@ -738,7 +779,7 @@ class CliArgumentTest(unittest.TestCase):
             obs.write_text('schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n', encoding="utf-8")
             p = _cli(str(spec), str(obs), "--cmd", "x")
             self.assertEqual(p.returncode, 2)
-            self.assertIn("needs a spec with `action`", p.stderr)
+            self.assertIn("needs a spec with named `action` declarations", p.stderr)
 
 
 def _eval_json(node, s, s2):
@@ -787,8 +828,8 @@ class ExportContractsTest(unittest.TestCase):
 
     def test_exported_ast_is_the_spec_relation(self):
         """Evaluate the exported pre/post ASTs on every state pair and compare with the spec's own semantics."""
-        doc = cf.export_contracts(SPEC, base_dir=EX, source_name="booking.xry")
-        spec = cf.tr._load_spec(SPEC, EX, "booking.xry")
+        doc = json.loads(_cli(str(SPEC_PATH), "--export-contracts", "-").stdout)
+        spec = trace_refine._load_spec(SPEC, EX, "booking.xry")
         doms = [[False, True] if d.kind == "bool" else list(d.values) for d in spec.decls]
         names = [d.name for d in spec.decls]
         states = [dict(zip(names, c)) for c in itertools.product(*doms)]
@@ -1116,14 +1157,14 @@ class MapNamesFromCompilerTablesTest(unittest.TestCase):
 
         text = ("mode bmc\nsteps 1\n#: Locks.\nmap locked\t:\talice | bob -> bool\n#: Take.\n"
                 "action lock\t(k\tin\tlocked): not locked[k] => next.locked[k]\nforbid false\n")
-        pub = cf.bc.parse_spec(text).public_names
+        pub = bmc_compiler.parse_spec(text).public_names
         anns = annotation_reader.read_xry_annotations(text)
         self.assertEqual({pub[k]: a.doc_label for k, a in anns.by_var.items()},
                          {"locked[alice]": "Locks.", "locked[bob]": "Locks."})
         self.assertEqual({pub[k]: a.doc_label for k, a in anns.by_action.items()},
                          {"lock(alice)": "Take.", "lock(bob)": "Take."})
         # `map<TAB>` is not a declaration for the compiler, so it is not an annotation target either.
-        with self.assertRaises(cf.bc.XrySpecError):
+        with self.assertRaises(bmc_compiler.XrySpecError):
             annotation_reader.read_xry_annotations(text.replace("map locked", "map\tlocked"))
 
 ENUM_SPEC = "mode bmc\nsteps 1\nmap m : a -> idle | busy = idle\naction go(k in m): m[k] == idle => next.m[k] == busy\nforbid false\n"

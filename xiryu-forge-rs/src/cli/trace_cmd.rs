@@ -16,32 +16,38 @@ use crate::py_text::{py_decimal, py_isspace, py_repr, py_strerror, py_utf8_reaso
 use crate::trace_check::{check_trace, format_text_report, with_trace_scope, CheckOptions, Fmt, TraceError};
 use crate::trace_json::{jprintable, Out};
 
+use super::fired_spec::{traced, Source};
 use super::{include_base_for_path, py_path_str};
 
-const USAGE: &str = "usage: xiryu trace check [-h] [--jsonl | --from-cex] [--json-out PATH]
-                         [--json] [--expect-violation] [--no-check-init]
+const USAGE: &str = "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]
+                         [--json-out PATH] [--json] [--expect-violation]
+                         [--no-check-init]
                          SPEC TRACE
 ";
 
 const HELP_BODY: &str = "
 positional arguments:
-  SPEC                Path to `.xry` spec file
-  TRACE               Path to trace file, or '-' for stdin
+  SPEC                  Path to `.xry` spec file, or to a DSFL spec with
+                        --domain
+  TRACE                 Path to trace file, or '-' for stdin
 
 options:
-  -h, --help          show this help message and exit
-  --jsonl             Parse TRACE as JSON-lines instead of JSON
-  --from-cex          Parse TRACE as the counterexample that `xiryu check`
-                      prints for a `.xry` spec (rejects `[xiryu] Assurance:`
-                      and non-VIOLATION blocks)
-  --json-out PATH     Write JSON report (`xiryu-trace-check/v1`) to PATH, or
-                      '-' for stdout-only JSON
-  --json              Print the `xiryu-trace-check/v1` report as one compact
-                      single-line JSON on stdout (no text report)
-  --expect-violation  Flip property verdict exit codes (PROPERTY_VIOLATED ->
-                      0, CONFORMS -> 1); INVALID_TRACE still exits 5
-  --no-check-init     Skip `init` validation at step 0 (`assume` constraints
-                      are still checked)
+  -h, --help            show this help message and exit
+  --domain NAME_OR_TOML
+                        Read SPEC as a declarative DSFL spec and TRACE in its
+                        names (built-in domain or .toml file)
+  --jsonl               Parse TRACE as JSON-lines instead of JSON
+  --from-cex            Parse TRACE as the counterexample that `xiryu check`
+                        prints for the same kind of spec (rejects non-
+                        VIOLATION blocks)
+  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or
+                        '-' for stdout-only JSON
+  --json                Print the `xiryu-trace-check/v1` report as one compact
+                        single-line JSON on stdout (no text report)
+  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->
+                        0, CONFORMS -> 1); INVALID_TRACE still exits 5
+  --no-check-init       Skip `init` validation at step 0 (`assume` constraints
+                        are still checked)
 ";
 
 /// The top-level usage xiryu-forge/delegate.py prints with `unrecognized arguments`.
@@ -50,6 +56,7 @@ pub(super) const TOP_USAGE: &str = "usage: xiryu [-h] [--version] {check,domain,
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Act {
     Help,
+    Domain,
     Jsonl,
     FromCex,
     JsonOut,
@@ -59,9 +66,10 @@ enum Act {
 }
 
 /// `_option_string_actions`, in the order the options were added.
-const OPTION_STRINGS: [(&str, Act); 8] = [
+const OPTION_STRINGS: [(&str, Act); 9] = [
     ("-h", Act::Help),
     ("--help", Act::Help),
+    ("--domain", Act::Domain),
     ("--jsonl", Act::Jsonl),
     ("--from-cex", Act::FromCex),
     ("--json-out", Act::JsonOut),
@@ -73,6 +81,7 @@ const OPTION_STRINGS: [(&str, Act); 8] = [
 fn act_name(a: Act) -> &'static str {
     match a {
         Act::Help => "-h/--help",
+        Act::Domain => "--domain",
         Act::Jsonl => "--jsonl",
         Act::FromCex => "--from-cex",
         Act::JsonOut => "--json-out",
@@ -158,6 +167,7 @@ fn parse_optional(arg: &str) -> Option<Vec<Tuple>> {
 struct Args {
     spec: Option<String>,
     trace: Option<String>,
+    domain: Option<String>,
     jsonl: bool,
     from_cex: bool,
     json_out: Option<String>,
@@ -248,6 +258,7 @@ fn parse_args(argv: &[String]) -> Parse {
         }
         match a {
             Act::Help => return Err(None),
+            Act::Domain => args.domain = vals.first().cloned(),
             Act::Jsonl => args.jsonl = true,
             Act::FromCex => args.from_cex = true,
             Act::JsonOut => args.json_out = vals.first().cloned(),
@@ -317,7 +328,7 @@ fn parse_args(argv: &[String]) -> Parse {
                 stop = start + 1;
                 break;
             };
-            let nargs = usize::from(a == Act::JsonOut);
+            let nargs = usize::from(matches!(a, Act::JsonOut | Act::Domain));
             if let Some(ex) = explicit.clone() {
                 if nargs == 0 && !opt[1..].starts_with('-') && !ex.is_empty() {
                     if sep.as_deref().is_some_and(|s| !s.is_empty()) || ex.starts_with('-') {
@@ -409,13 +420,13 @@ fn one_line(m: &str) -> String {
 
 /// A diagnostic on stderr, best effort: a failed write is ignored, never a panic (`eprintln!` panics), and
 /// the caller still exits 2 (Codex review of #148: stderr on `/dev/full` exited 101).
-fn diag(text: &str) {
+pub(super) fn diag(text: &str) {
     let mut err = std::io::stderr().lock();
     let _ = err.write_all(text.as_bytes()).and_then(|()| err.flush());
 }
 
 /// `[xiryu] PREFIX: message` (exit 2) for a message of plain text.
-fn fail(prefix: &str, m: &str) -> ExitCode {
+pub(super) fn fail(prefix: &str, m: &str) -> ExitCode {
     diag(&format!("[xiryu] {prefix}: {}\n", one_line(m)));
     ExitCode::from(2)
 }
@@ -428,7 +439,7 @@ fn fail_trace(m: &str) -> ExitCode {
 }
 
 /// `trace_check._is_stdin_target`.
-fn is_stdin_target(raw: &str) -> bool {
+pub(super) fn is_stdin_target(raw: &str) -> bool {
     if raw == "-" {
         return true;
     }
@@ -478,7 +489,7 @@ fn read_stdin_trace() -> Result<String, String> {
 }
 
 /// `_write_json_out`: parent directories made, then the file written.
-fn write_json_out(json_out: &str, payload: &str) -> Result<(), String> {
+pub(super) fn write_json_out(json_out: &str, payload: &str) -> Result<(), String> {
     let target = PathBuf::from(py_path_str(Path::new(json_out)));
     let res = match target.parent() {
         Some(p) => fs::create_dir_all(p),
@@ -511,7 +522,7 @@ fn os_error_class(e: &std::io::Error) -> &'static str {
 
 /// The verdict or the report on stdout. A failed write is Python's `aborted (...)` error: exit 2 and no
 /// verdict, never the report's exit code (Codex review of #148: stdout on `/dev/full` exited 0 / 1).
-fn write_stdout(s: &str) -> Result<(), ExitCode> {
+pub(super) fn write_stdout(s: &str) -> Result<(), ExitCode> {
     // A stdout closed at start is /dev/null for a Rust program (the runtime reopens fds 0-2), so a write
     // there succeeds; Python has no `sys.stdout` then and aborts (exit 2). That difference is accepted.
     let mut out = std::io::stdout().lock();
@@ -524,6 +535,23 @@ fn write_stdout(s: &str) -> Result<(), ExitCode> {
         diag(&format!("[xiryu] ERROR: aborted ({}: {}); no verdict\n", os_error_class(&e), one_line(&detail)));
         ExitCode::from(2)
     })
+}
+
+/// `trace refine` and `trace attest` run in Python: refuse here a report on any file that the command line names.
+pub(super) fn keep_inputs(args: &[String]) -> Result<(), String> {
+    let (mut out, mut inputs, mut rest) = (None, vec![], args.iter());
+    while let Some(arg) = rest.next() {
+        let (name, value) = super::split_flag(arg);
+        // argparse accepts a shorter name while it is unique.
+        if name.starts_with("--json-") && "--json-out".starts_with(name) {
+            out = value.or_else(|| rest.next().map(String::as_str));
+        } else if name.starts_with("--d") && "--domain".starts_with(name) {
+            inputs.extend(value.or_else(|| rest.next().map(String::as_str)).map(super::options::domain_file));
+        } else {
+            inputs.push(value.unwrap_or(arg).to_owned());
+        }
+    }
+    super::options::keep_inputs(&[("--json-out", out)], &inputs.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// `xiryu trace check ARGS` (`args`: the words after `check`).
@@ -568,14 +596,24 @@ pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
         Fmt::Json
     };
     let opts = CheckOptions { fmt, expect_violation: args.expect_violation, check_init: !args.no_check_init };
-    let report = match check_trace(&spec_text, &trace_text, base_dir.as_deref(), source_name.as_deref(), opts) {
-        Ok(r) => with_trace_scope(r),
+    let source = Source { text: &spec_text, base: base_dir.as_deref(), name: source_name.as_deref() };
+    let checked = match args.domain.as_deref().map(|d| traced(d, source)) {
+        Some(Ok(spec)) => spec.check(&trace_text, opts),
+        Some(Err(e)) => return super::options::finish(Err(e)),
+        None => check_trace(source.text, &trace_text, source.base, source.name, opts),
+    };
+    let report = match checked {        Ok(r) => with_trace_scope(r),
         Err(TraceError::Spec(m)) => return fail("SPEC ERROR", &m),
         Err(TraceError::Annotation(a)) => return fail("ANNOTATION ERROR", &a.to_string()),
         Err(TraceError::Error(m)) => return fail_trace(&m),
     };
     let payload = report.dumps_indented() + "\n";
     let json_out = args.json_out.as_deref();
+    let domain_file = args.domain.as_deref().map(super::options::domain_file);
+    let inputs: Vec<&str> = args.spec.iter().chain(&args.trace).chain(&domain_file).map(String::as_str).collect();
+    if let Err(m) = super::options::keep_inputs(&[("--json-out", json_out)], &inputs) {
+        return fail("ERROR", &m);
+    }
     let stdout_text = if args.json {
         if let Some(path) = json_out.filter(|p| *p != "-") {
             if let Err(m) = write_json_out(path, &payload) {

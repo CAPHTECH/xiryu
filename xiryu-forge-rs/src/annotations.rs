@@ -93,6 +93,16 @@ pub struct SpecAnnotations {
     pub by_action: HashMap<String, TargetAnnotation>,
     pub by_loc: HashMap<(Option<String>, usize), TargetAnnotation>,
     pub by_id: HashMap<String, TargetAnnotation>,
+    /// Where a `.dsl` declares each property, annotated or not. Default properties have no line.
+    pub property_lines: HashMap<(String, usize), PropertyLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PropertyLine {
+    pub file: Option<String>,
+    pub line: usize,
+    /// The expression, or the whole line of a property macro.
+    pub text: String,
 }
 
 const XRY_DIRECTIVE_WORDS: &[&str] = &[
@@ -1217,11 +1227,13 @@ struct DslWalk<'a> {
     entries: Vec<DslEntry>,
     raw_counts: HashMap<String, usize>,
     /// (group, index of the entry in `entries` if annotated), in encounter order.
-    macro_props: Vec<(String, Option<usize>)>,
+    macro_props: Vec<(String, Option<usize>, PropertyLine)>,
+    /// Properties written without a macro, with their position in the group.
+    raw_props: Vec<(String, usize, PropertyLine)>,
     extra_forbidden: HashSet<String>,
 }
 
-/// The annotations of a declarative `.dsl` spec (`annotation_reader.read_dsl_annotations`).
+/// The annotations of a declarative `.dsl` spec.
 pub fn read_dsl_annotations(
     text: &str,
     schema: &DeclarativeSchema,
@@ -1234,6 +1246,7 @@ pub fn read_dsl_annotations(
         disabled_macros: HashSet::new(),
         expr_macro_overrides: HashMap::new(),
         disabled_effect_macros: HashSet::new(),
+        needs_steps: false,
     };
     let dspec = parse_declarative_spec(schema, text, &opts).map_err(DslAnnotationError::Spec)?;
     let include_kw = schema.keywords.get("include").map_or("include", String::as_str);
@@ -1244,6 +1257,7 @@ pub fn read_dsl_annotations(
         entries: Vec::new(),
         raw_counts: HashMap::new(),
         macro_props: Vec::new(),
+        raw_props: Vec::new(),
         extra_forbidden: HashSet::new(),
     };
     let root_dir = w.inc.root_base.clone();
@@ -1288,15 +1302,20 @@ pub fn read_dsl_annotations(
         ("always_eventually", raw_count("always_eventually")),
     ]);
     let mut macro_index: HashMap<usize, usize> = HashMap::new();
-    for (g, entry) in &w.macro_props {
+    let mut property_lines: HashMap<(String, usize), PropertyLine> = HashMap::new();
+    for (g, pos, at) in &w.raw_props {
+        property_lines.insert((g.clone(), pos + if g == "forbid" { defaults_offset } else { 0 }), at.clone());
+    }
+    for (g, entry, at) in &w.macro_props {
         let c = cursor.get_mut(g.as_str()).expect("property group");
         if let Some(e) = entry {
             macro_index.insert(*e, *c);
         }
+        property_lines.insert((g.clone(), *c), at.clone());
         *c += 1;
     }
 
-    let mut out = SpecAnnotations::default();
+    let mut out = SpecAnnotations { property_lines, ..Default::default() };
     for (ei, e) in w.entries.iter().enumerate() {
         let prop_index = e.prop_group.as_deref().map(|g| match e.raw_prop_pos {
             Some(p) => (if g == "forbid" { defaults_offset } else { 0 }) + p,
@@ -1486,7 +1505,8 @@ fn dsl_line(
                     entry_idx = Some(w.entries.len() - 1);
                 }
                 if let Some(g) = group {
-                    w.macro_props.push((g, entry_idx));
+                    let at = PropertyLine { file: cur_file.map(str::to_owned), line: line_no, text: code.to_owned() };
+                    w.macro_props.push((g, entry_idx, at));
                 }
                 return Ok(None);
             }
@@ -1577,6 +1597,8 @@ fn dsl_line(
             "forbid" | "eventually" | "always_eventually" => {
                 let c = w.raw_counts.entry(canon.to_owned()).or_insert(0);
                 raw_pos = Some(*c);
+                let at = PropertyLine { file: cur_file.map(str::to_owned), line: line_no, text: rest.to_owned() };
+                w.raw_props.push((canon.to_owned(), *c, at));
                 *c += 1;
                 prop_group = Some(canon.to_owned());
             }

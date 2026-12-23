@@ -76,11 +76,11 @@ flowchart TD
 
 | 境界 | 現在利用できるもの | 追加する責務 |
 |---|---|---|
-| モデル | [conformance の _Model](../../xiryu-forge/conformance.py)、[構造プローブ](../../scripts/source_review/structure.py)、native structure / capability | 到達始点を揃えた検査対象一覧と探索完了条件。structure の法則と到達可能性を混同しない |
-| 実行 | [test_plan](../../xiryu-forge/test_plan.py)、[PBT](../../xiryu-forge/pbt_search.py)、[SDK](../../sdk/README.md) | 既存のケース結果・観測を分類。PBT の探索中の訪問数と再生で確認した遷移を区別 |
+| モデル | [conformance のモデル](../../xiryu-forge-rs/src/conformance/model.rs)、[構造プローブ](../../scripts/source_review/structure.py)、native structure / capability | 到達始点を揃えた検査対象一覧と探索完了条件。structure の法則と到達可能性を混同しない |
+| 実行 | [Plan](../../xiryu-forge-rs/src/conformance/plan.rs)、[PBT](../../xiryu-forge-rs/src/conformance/search.rs)、[SDK](../../sdk/README.md) | 既存のケース結果・観測を分類。PBT の探索中の訪問数と再生で確認した遷移を区別 |
 | 実装変異 | [mutate](../../scripts/dsfl_mutate.py)、[変異生成](../../scripts/implementation_mutations.py)、[生存変異の説明](../../scripts/source_review/survivors.py) | 採点と説明の対応、言語ごとの計測限界。DSFL 自体を変える meta の変異は別集計 |
-| 要求・観測 | [診断](../../scripts/dsfl_diagnose.py)、[観測候補の順位付け](../../scripts/dsfl_rank.py)、[根拠とドライバー](../../scripts/source_review/driver_review.py) | 検出した事実と原因仮説を対応付ける。代替案で反証する手順を返す |
-| 反復 | [plan guide / compare](../../scripts/dsfl_plan.py)、[保存検査](../../scripts/source_review/preservation.py)、[履歴](../../scripts/source_review/iterations.py)、[抜粋](../../scripts/source_review/context.py) | 根拠の参照、ケース選択、退行保留。既存の履歴を置き換えない |
+| 要求・観測 | [診断](../../xiryu-forge-rs/src/cli/test_diagnose.rs)、[観測候補の順位付け](../../xiryu-forge-rs/src/cli/test_rank.rs)、[根拠とドライバー](../../scripts/source_review/driver_review.py) | 検出した事実と原因仮説を対応付ける。代替案で反証する手順を返す |
+| 反復 | [plan guide](../../xiryu-forge-rs/src/cli/test_guide.rs)・[compare](../../xiryu-forge-rs/src/cli/test_plan.rs)、[保存検査](../../scripts/source_review/preservation.py)、[履歴](../../scripts/source_review/iterations.py)、[抜粋](../../scripts/source_review/context.py) | 根拠の参照、ケース選択、退行保留。既存の履歴を置き換えない |
 
 最初は既存スクリプトから呼ぶ純粋な集計関数と、結果を読む処理を `scripts/` に置く。計測は既存の実行箇所で行う。新しいサービス、DB、言語別の判定エンジンは不要。SDK は従来どおり Plan と結果を橋渡しする。全 Plan を一度実行して各テストに配る場合も、未実行ケースに成功を配らない。
 

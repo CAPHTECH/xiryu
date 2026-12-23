@@ -78,7 +78,7 @@ d="python3 -B $p/payment.py"
 w=$(mktemp -d)
 "$x" conformance --domain workflow "$s" "$o" --cmd "$d" --pbt "$w/sample" \
   --pbt-strategy coverage --episodes 12 --depth 12 --seed 7
-python3 -B scripts/dsfl_diagnose.py --domain workflow --req "$p/first_retry.txt" \
+"$x" test diagnose --domain workflow --req "$p/first_retry.txt" \
   --cmd "$d" --variant one "$d 1" --variant three "$d 3" \
   --pbt-plan "$w/sample/plan.json" --out "$w/diagnosis" "$s" "$o"
 ```
@@ -89,7 +89,7 @@ python3 -B scripts/dsfl_diagnose.py --domain workflow --req "$p/first_retry.txt"
 仕様の責任者が上限2と許可条件を確認してから、次のように再評価します。
 
 ```sh
-python3 -B scripts/dsfl_diagnose.py --domain workflow --req "$w/diagnosis/review-1.txt" \
+"$x" test diagnose --domain workflow --req "$w/diagnosis/review-1.txt" \
   --boundaries retry_gateway_timeout --cmd "$d" --variant one "$d 1" --variant three "$d 3" \
   --out "$w/recheck" "$s" "$o"
 ```
@@ -117,7 +117,7 @@ python3 -B scripts/dsfl_diagnose.py --domain workflow --req "$w/diagnosis/review
 p=research/observation/outbox
 d="python3 -B $p/service.py"
 w=$(mktemp -d)
-python3 -B scripts/dsfl_diagnose.py --domain protocol --req "$p/required.txt" \
+xiryu-forge-rs/target/release/xiryu test diagnose --domain protocol --req "$p/required.txt" \
   --cmd "$d" --variant message "$d missing_message" --variant receipt "$d missing_receipt" \
   --suggest-obs --out "$w/review" "$p/model.dsl" "$p/obs.toml"
 ```
@@ -132,7 +132,7 @@ python3 -B scripts/dsfl_diagnose.py --domain protocol --req "$p/required.txt" \
 業務上も両方必要と確認したら、[両方を加えた定義](../research/observation/outbox/reviewed.toml)で再検査します。
 
 ```sh
-python3 -B scripts/dsfl_diagnose.py --domain protocol --req "$p/required.txt" \
+xiryu-forge-rs/target/release/xiryu test diagnose --domain protocol --req "$p/required.txt" \
   --cmd "$d" --variant message "$d missing_message" --variant receipt "$d missing_receipt" \
   --out "$w/recheck" "$p/model.dsl" "$p/reviewed.toml"
 ```
@@ -173,7 +173,7 @@ p=research/observation/outbox
 d="python3 -B $p/service.py"
 w=$(mktemp -d)
 review_order() {
-  python3 -B scripts/dsfl_diagnose.py --domain protocol --req "$p/required.txt" \
+  xiryu-forge-rs/target/release/xiryu test diagnose --domain protocol --req "$p/required.txt" \
     --cmd "$d" --variant message "$d missing_message" --variant receipt "$d missing_receipt" \
     --out "$w/$1" "$p/$2.dsl" "$p/$3.toml" "${@:4}"
 }
@@ -254,7 +254,7 @@ d="python3 -B $p/service.py"
 w=$(mktemp -d)
 xiryu-forge-rs/target/release/xiryu conformance --domain protocol "$p/model.dsl" "$p/obs.toml" \
   --cmd "$d" --pbt "$w/sample" --pbt-strategy coverage --episodes 3 --depth 4 --seed 7
-python3 -B scripts/dsfl_rank.py --domain protocol --source "$p/service.py" \
+xiryu-forge-rs/target/release/xiryu test rank --domain protocol --source "$p/service.py" \
   --req "$p/required.txt" --cmd "$d" --pbt-plan "$w/sample/plan.json" \
   --variant saved "$d unsaved" --variant message "$d missing_message" \
   --variant receipt "$d missing_receipt" --variant both "$d both" \
@@ -264,7 +264,7 @@ python3 -B scripts/dsfl_rank.py --domain protocol --source "$p/service.py" \
 
 生成は終了0、順位付けは要レビューで終了3です。[旧版の変異別の結果](../research/observation/outbox/ranking.json)と[履歴を含む新版の結果](../research/observation/priority.json)を参照してください。
 出力先に `source.json`、`report.json`、再生計画、観測候補のTOML、再現した違反の単独ケースを保存します。
-既存の静的解析と同じ言語指定、`--driver`、`--operation` が使えます。実行するのは `--cmd` と `--variant` のコマンドです。
+既存の静的解析と同じ言語指定、`--driver`、`--operation` が使えます。解析には Python 3.11 以上が必要です。Python 以外の言語では、上記の仮想環境の Python を環境変数 `XIRYU_PYTHON` で指定します。実行するのは `--cmd` と `--variant` のコマンドです。
 ソースと実行バイナリの同一性は確認しないため、ビルドや変異適用を別途確認してください。
 
 |検査|検出した変異|初めて検出した件数|
@@ -310,7 +310,7 @@ score = additional_histories × importance / cost
 先ほどの例で作った p、d、w を使い、再試行の変異を順位決定から外して評価します。
 
 ```sh
-python3 -B scripts/dsfl_rank.py --domain protocol --source "$p/service.py" \
+xiryu-forge-rs/target/release/xiryu test rank --domain protocol --source "$p/service.py" \
   --req "$p/required.txt" --cmd "$d" --pbt-plan "$w/sample/plan.json" \
   --variant saved "$d unsaved" --variant message "$d missing_message" \
   --variant receipt "$d missing_receipt" --variant both "$d both" \

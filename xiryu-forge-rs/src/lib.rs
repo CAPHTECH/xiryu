@@ -3,10 +3,12 @@
 pub mod annotations;
 pub mod cli;
 pub mod cnf;
+pub mod conformance;
 pub mod compose;
 pub mod config_extract;
 pub mod decl;
 pub mod decl_meta;
+pub mod ending;
 pub mod evidence;
 pub mod explore;
 pub mod json;
@@ -20,6 +22,7 @@ pub mod spec_ir;
 pub mod sql_extract;
 pub mod structure;
 pub mod trace_check;
+pub mod trace_domain;
 pub mod trace_input;
 pub mod trace_json;
 pub mod tt_bridge;
@@ -29,3 +32,5 @@ pub mod xry_meta;
 pub mod xry_parser;
 
 mod sha256;
+#[cfg(windows)]
+pub mod win_job;

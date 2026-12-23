@@ -30,17 +30,20 @@ fn guarded(run: impl FnOnce() -> ExitCode + std::panic::UnwindSafe) -> ExitCode 
 }
 
 fn main() -> ExitCode {
-    guarded(run)
+    let code = guarded(run);
+    #[cfg(windows)]
+    xiryu_forge_rs::win_job::release();
+    code
 }
 
 fn run() -> ExitCode {
-    xiryu_forge_rs::solver::install_sigint_handler();
+    xiryu_forge_rs::ending::install();
     if let Err(e) = mem_cap::init() {
         eprintln!("[xiryu] ERROR: {e}");
         return ExitCode::from(2);
     }
     let code = xiryu_forge_rs::cli::run_xiryu_cli();
-    xiryu_forge_rs::solver::exit_if_interrupted();
+    xiryu_forge_rs::ending::exit_if_interrupted();
     code
 }
 

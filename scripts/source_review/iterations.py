@@ -1,4 +1,5 @@
 """Append brief comparisons only for runs with matching baseline inputs."""
+from collections import Counter
 import json
 
 from implementation_mutations import sha
@@ -75,10 +76,23 @@ def record(args, result):
     return previous_reference
 
 
+def missing_cases(before, after):
+    """An ID is only a label. How often a case occurs, its reset, order and obligations count."""
+    def key(case):
+        return json.dumps({k: v for k, v in case.items() if k != "id"}, sort_keys=True)
+
+    remaining = Counter(map(key, after))
+    missing = []
+    for case in before:
+        if remaining[key(case)]:
+            remaining[key(case)] -= 1
+        else:
+            missing.append(case)
+    return missing
+
+
 def retention(args, result, prior, row):
     """Keep the last non-regressing reference across held or unscored attempts."""
-    from dsfl_plan import missing_cases
-
     baseline = json.loads((args.propose/"plan.json").read_bytes())["cases"]
     reference = prior.get("retention", {}).get("reference")
     if reference is None:

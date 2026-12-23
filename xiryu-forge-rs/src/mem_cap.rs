@@ -132,10 +132,17 @@ pub fn park_forever() -> ! {
 pub struct TrackedChild {
     child: std::process::Child,
     slot: Option<(usize, usize)>,
+    /// Whether `kill` passes on the signal that ends this process first.
+    #[cfg(unix)]
+    gentle: bool,
 }
 
 impl TrackedChild {
     pub fn spawn(cmd: &mut std::process::Command) -> std::io::Result<TrackedChild> {
+        crate::ending::while_starting(|| TrackedChild::start(cmd))
+    }
+
+    fn start(cmd: &mut std::process::Command) -> std::io::Result<TrackedChild> {
         let child = cmd.spawn()?;
         #[cfg(windows)]
         let key = {
@@ -145,7 +152,28 @@ impl TrackedChild {
         #[cfg(not(windows))]
         let key = child.id() as usize;
         let slot = track_key(key).map(|i| (i, key));
-        Ok(TrackedChild { child, slot })
+        Ok(TrackedChild {
+            child,
+            slot,
+            #[cfg(unix)]
+            gentle: false,
+        })
+    }
+
+    /// For a program that may have started others, such as an LLM command: when a signal ends this process, the child
+    /// gets that signal and half a second to end them, and only then a kill. (Windows ends them with this process.)
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    pub fn ended_gently(mut self) -> TrackedChild {
+        #[cfg(unix)]
+        {
+            self.gentle = true;
+        }
+        self
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn is_gentle(&self) -> bool {
+        self.gentle
     }
 
     pub fn child_mut(&mut self) -> &mut std::process::Child {
@@ -164,6 +192,14 @@ impl TrackedChild {
 
     /// Kills the child (it is not reaped yet, so the pid is still its own).
     pub fn kill(&mut self) -> std::io::Result<()> {
+        #[cfg(unix)]
+        if self.gentle && crate::ending::signal() != 0 {
+            os::signal_child(self.child.id(), crate::ending::signal());
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            while !self.has_exited()? && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
         self.child.kill()
     }
 
@@ -264,17 +300,26 @@ fn exceeded(refused: Option<usize>) -> ! {
     if !first_to_exit(&EXITING) {
         park_forever();
     }
+    kill_tracked();
+    let mut buf = [0u8; MESSAGE_CAP];
+    let len = message(&mut buf, refused, CAP_MB.load(Relaxed));
+    os::write_stderr(&buf[..len]);
+    os::exit_2()
+}
+
+/// Kills every tracked child for good: a thread that waits for one parks. Only for the end of this process.
+pub(crate) fn kill_tracked() {
     for slot in &CHILDREN {
         let key = slot.load(Acquire);
         if claim(slot, key) {
             os::kill_child(key);
         }
     }
-    let mut buf = [0u8; MESSAGE_CAP];
-    let len = message(&mut buf, refused, CAP_MB.load(Relaxed));
-    os::write_stderr(&buf[..len]);
-    os::exit_2()
 }
+
+pub(crate) use os::write_stderr;
+#[cfg(windows)]
+pub(crate) use os::terminate;
 
 #[cfg(unix)]
 mod os {
@@ -386,6 +431,13 @@ mod os {
     )))]
     const O_NONBLOCK: Option<i32> = None;
 
+    pub(super) fn signal_child(pid: u32, sig: i32) {
+        // SAFETY: the caller has not reaped the child, so the pid is its own.
+        unsafe {
+            kill(pid as i32, sig);
+        }
+    }
+
     pub(super) fn kill_child(pid: usize) {
         // SAFETY: a plain syscall. The claimed slot keeps the child unreaped (its owner never reaps it after
         // the claim), so the pid is still that child's, at worst a zombie.
@@ -397,7 +449,7 @@ mod os {
     /// One write attempt. A pipe or file is switched to non-blocking for that attempt (and back), so a
     /// reader that stopped draining a full pipe cannot hold the exit; the message is then lost. A terminal
     /// is left blocking: its flags are shared with the shell, and it only blocks while output is paused.
-    pub(super) fn write_stderr(bytes: &[u8]) {
+    pub(crate) fn write_stderr(bytes: &[u8]) {
         // SAFETY: plain syscalls on fd 2 and a valid buffer for its length.
         unsafe {
             let mut restore = None;
@@ -474,7 +526,7 @@ mod os {
     /// draining a full pipe cannot hold the exit (the message is then lost): the original state is read,
     /// the wait mode switched (the read mode kept), and the original state restored after the write. If
     /// the state cannot be read or switched, nothing is written rather than risk blocking.
-    pub(super) fn write_stderr(bytes: &[u8]) {
+    pub(crate) fn write_stderr(bytes: &[u8]) {
         // SAFETY: plain Win32 calls on a valid buffer; a missing handle makes the calls fail harmlessly.
         unsafe {
             let h = GetStdHandle(STD_ERROR_HANDLE);
@@ -501,11 +553,15 @@ mod os {
     }
 
     pub(super) fn exit_2() -> ! {
+        terminate(2)
+    }
+
+    pub(crate) fn terminate(code: u32) -> ! {
         // `TerminateProcess` on the current process, not `ExitProcess`: it runs no DLL detach routine,
         // so it cannot deadlock on a loader or library lock held by a thread it stops.
         // SAFETY: plain Win32 calls; the pseudo-handle of the current process is always valid.
         unsafe {
-            if TerminateProcess(GetCurrentProcess(), 2) == 0 {
+            if TerminateProcess(GetCurrentProcess(), code) == 0 {
                 std::process::abort();
             }
         }
@@ -527,7 +583,7 @@ mod os {
         std::hint::spin_loop();
     }
 
-    pub(super) fn write_stderr(_: &[u8]) {}
+    pub(crate) fn write_stderr(_: &[u8]) {}
 
     pub(super) fn exit_2() -> ! {
         std::process::abort()

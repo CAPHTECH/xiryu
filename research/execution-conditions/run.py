@@ -11,7 +11,7 @@ from threading import Barrier, Lock
 here = Path(__file__).resolve().parent
 root = here.parents[1]
 sys.path.insert(0, str(root/"scripts"))
-from dsfl_plan import CLI
+from native import CLI
 
 
 def history(order, parallel=False, lost=False):

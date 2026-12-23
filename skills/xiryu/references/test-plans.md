@@ -1,14 +1,19 @@
 # Serial implementation test plans
 
 Use a fixed plan to reach a specific boundary repeatedly across languages. Use random
-`conformance` separately to explore other sequences. Run from a built checkout with
-Python 3.11+, CaDiCaL, kernel and Forge. The delegated driver needs this checkout.
+`conformance` separately to explore other sequences. `conformance`, `test plan`, `test triage` and
+`test diagnose` need CaDiCaL, the kernels and Forge, but no Python and no checkout. `test source` and `mutate`
+also need Python 3.11+, and so does `test rank` for its source review. The examples below use fixtures and Python drivers of a checkout.
 Use an isolated disposable target. Each case resets the fixture and can perform writes.
 
-From the checkout, replace `python3 -B scripts/dsfl_plan.py` with `xiryu test plan` for
-`generate`, `extract` or `minimize`. The same arguments work with `xiryu test source`,
-`xiryu test diagnose` and `xiryu test rank` in place of the corresponding scripts.
+`xiryu test source` takes the arguments of `scripts/dsfl_source.py`. Spell options of the other tools except
+`mutate` out in full.
+For your own tooling, `xiryu test plan inspect --domain DOMAIN [--graph] SPEC OBS` prints the input digests, actions, roles
+and written variables as JSON. `--graph` adds the reachable transitions of a model with at most 1024 states.
+Exit 0 describes the model and says nothing about its requirements or an implementation.
 When replaying from another directory, pass an absolute custom domain TOML path.
+A plan holds digests of its input files as bytes. Keep the same line endings on every system, for example with
+`eol=lf` in `.gitattributes`. Otherwise a replay on Windows can report changed inputs (exit 2).
 A violation before the target action was attempted still fails conformance (exit 1)
 but earns no mutation credit (`not_attempted`).
 
@@ -51,15 +56,15 @@ Continue with the variables above.
 
 ```sh
 work=$(mktemp -d)
-python3 -B scripts/dsfl_plan.py generate --domain workflow \
+"$x" test plan generate --domain workflow \
   --req examples/api/payment_v2_capabilities.txt --boundaries retry_gateway_timeout \
   "$s" "$o" > "$work/plan.json" || exit $?
 "$x" conformance --domain workflow "$s" "$o" --plan "$work/plan.json" \
   --cmd "python3 -B $p/payment.py" --check-properties
 "$x" conformance --domain workflow "$s" "$o" --plan "$work/plan.json" \
   --cmd "python3 -B $p/payment.py 1" --check-properties --json-out "$work/failure.json" || test "$?" = 1
-python3 -B scripts/dsfl_plan.py extract "$work/failure.json" > "$work/replay.json"
-python3 -B scripts/dsfl_plan.py minimize "$work/failure.json" "$s" "$o" \
+"$x" test plan extract "$work/failure.json" > "$work/replay.json"
+"$x" test plan minimize "$work/failure.json" "$s" "$o" \
   --cmd "python3 -B $p/payment.py 1" --budget 30 > "$work/short.json"
 "$x" conformance --domain workflow "$s" "$o" --plan "$work/short.json" --cmd "python3 -B $p/payment.py"
 ```
@@ -71,7 +76,8 @@ Reducing the implementation limit alone fails the obligation at retry count 1.
 Reducing both limits in the design and implementation still fails the independent
 model requirements. Always inspect that verdict before testing the implementation.
 
-Extract and minimize operate on single-episode violations. They preserve the property
+Extract and minimize operate on single-episode violations. A saved report with a repeated key,
+another schema or an exit code that contradicts its status is refused (2). They preserve the property
 setting and input digests. Minimize verifies the original twice and tries deleting
 one prefix action at a time. For 16 or more actions it first tries deleting contiguous blocks with up to half the remaining budget. It accepts only repeated matches of reason, last action,
 observed state and sampled belief. Forbidden states also match the conditions and shared state. It can miss shorter cases, especially with
@@ -379,6 +385,7 @@ match cannot establish data flow or coverage. Verify effects on a disposable dri
 
 Use a disposable original and one or more independently prepared implementation variants.
 Supply the source options above and the same model, mapping and strict PBT plan used for the original.
+For non-Python sources set `XIRYU_PYTHON` to the Python of the Tree-sitter environment.
 
 ```sh
 p=research/observation/outbox
@@ -386,7 +393,7 @@ d="python3 -B $p/service.py"
 w=$(mktemp -d)
 xiryu-forge-rs/target/release/xiryu conformance --domain protocol "$p/model.dsl" "$p/obs.toml" \
   --cmd "$d" --pbt "$w/sample" --pbt-strategy coverage --episodes 3 --depth 4 --seed 7
-python3 -B scripts/dsfl_rank.py --domain protocol --source "$p/service.py" \
+xiryu-forge-rs/target/release/xiryu test rank --domain protocol --source "$p/service.py" \
   --req "$p/required.txt" --cmd "$d" --pbt-plan "$w/sample/plan.json" \
   --variant saved "$d unsaved" --variant message "$d missing_message" \
   --variant receipt "$d missing_receipt" --variant both "$d both" \
@@ -427,14 +434,14 @@ does not establish which build the driver ran. See the [worked example](../../..
 
 ### Replay and diagnosis
 
-Add `--pbt-plan DIR/plan.json` or a reduced `regression.json` to the checkout diagnosis script to exercise remaining variants.
+Add `--pbt-plan DIR/plan.json` or a reduced `regression.json` to `test diagnose` to exercise remaining variants.
 Use strict probes with property checks and matching inputs. The original must pass a fresh replay.
 With `--audit-obs` the same actions can also expose an observation gap. These findings do not increment
 `detected`. For `FULL_PLAN_ONLY`, replay the entire saved plan. An isolated case did not confirm the failure.
 Review any proposed rule independently. See the [payment example](../../../docs/requirement-diagnosis.ja.md#pbt).
 
-Use this checkout tool when requirements already drive a serial implementation and you
-want evidence about missed behaviours. Run from the root after building the CLI and kernel.
+Use `test diagnose` when requirements already drive a serial implementation and you
+want evidence about missed behaviours. Run the examples from the root of a checkout after building the CLI and kernel.
 Use disposable fixtures that reset deterministically. The tool runs commands multiple times,
 including requests outside model guards. Do not point it at live payment services.
 
@@ -446,7 +453,7 @@ w=$(mktemp -d)
 p=examples/conformance/payment
 d="python3 -B $p/payment.py"
 diagnose_payment() {
-  python3 -B scripts/dsfl_diagnose.py --domain workflow --cmd "$d" \
+  xiryu-forge-rs/target/release/xiryu test diagnose --domain workflow --cmd "$d" \
     --variant one "$d 1" --variant three "$d 3" \
     examples/api/payment_v2_design.dsl examples/api/payment_diff_obs.toml "$@"
 }
@@ -729,7 +736,7 @@ equivalence nor generalization to new defects.
 ### Serial plan adequacy
 
 When the question is which reachable states and operation orders a successful run
-actually checked, use the checkout's `test plan guide --analysis-out DIR`.
+actually checked, use `test plan guide --analysis-out DIR`.
 Run on a trusted fixed-plan report with initial checking enabled. Use a separate
 call for selecting probes. No driver runs during analysis or reading.
 
@@ -1064,7 +1071,7 @@ Expect exit 3 for the review and 0 for each lookup. The reporter exercises posit
 
 ### Triage independent PBT runs
 
-Use this checkout command when a single early failure may hide other violations.
+Use this native command when a single early failure may hide other violations.
 Run trusted drivers in a disposable environment. Each seed starts a new process.
 External state still needs explicit cleanup by the driver.
 

@@ -1,4 +1,4 @@
-"""The native .xry parser supplies complete trace and conformance inputs (Issue #137 P7)."""
+"""The native .xry parser supplies complete trace inputs (Issue #137 P7)."""
 from contextlib import chdir
 import tempfile
 import unittest
@@ -7,7 +7,6 @@ from unittest import mock
 
 import helpers  # puts the forge modules on sys.path
 import bmc_compiler as bc
-import conformance
 import rust_bridge
 import trace_refine
 
@@ -56,7 +55,7 @@ class SpecIRTest(unittest.TestCase):
                 [("good.json", (d / "good.json").read_text())])
             self.assertEqual(report["status"], "CONFORMS")
             path = helpers.EXAMPLES / "conformance/booking.xry"
-            spec = conformance._parse_spec(path.read_text(), path.parent, path.name)
+            spec = rust_bridge.parse_spec_rust(path.read_text(), path.parent, path.name)
             self.assertEqual([a.name for a in spec.actions], ["book", "cancel", "close"])
 
     def test_bad_ir_does_not_produce_a_spec(self):

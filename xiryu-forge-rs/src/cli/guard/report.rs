@@ -15,6 +15,21 @@ const ORDER: [&str; 11] = [
     "NOT_APPLICABLE",
 ];
 
+/// A file that an earlier run wrote for `--json-out`, `--audit-log` or `--sarif`.
+pub(super) fn is_report(path: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(path) else { return false };
+    let Ok(doc) = crate::json::parse_json(text.lines().next().filter(|l| l.len() > 1).unwrap_or(&text)) else { return false };
+    let is = |value: Option<&Json>, name: &str| value.and_then(Json::as_str) == Some(name);
+    let has = |keys: &[&str]| keys.iter().all(|k| doc.get(k).is_some());
+    let driver = || {
+        let Some(Json::Array(runs)) = doc.get("runs") else { return None };
+        runs.first()?.get("tool")?.get("driver")?.get("name")
+    };
+    is(doc.get("schema"), SCHEMA) && has(&["exit_code", "result", "scope", "units", "results"])
+        || is(doc.get("schema"), "xiryu-guard-audit/v1") && has(&["event", "waivers_file"])
+        || is(driver(), "xiryu-guard")
+}
+
 pub(super) fn error(msg: &str) -> Json {
     obj! {
         "schema": s(SCHEMA),

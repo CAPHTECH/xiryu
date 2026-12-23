@@ -239,7 +239,7 @@ const INT_MAX_STR_DIGITS: usize = 4300;
 /// `int(text)` of a decimal literal with `n_digits` digits, as far as its length goes: over the limit it is
 /// the `ValueError` that `run_fail_closed` reports (exit 2, no verdict), as for a JSON int (Codex review of
 /// #148: `--from-cex` values and step numbers skipped the limit).
-fn int_digit_limit(n_digits: usize) -> R<()> {
+pub(crate) fn int_digit_limit(n_digits: usize) -> R<()> {
     if n_digits > INT_MAX_STR_DIGITS {
         return Err(E::Fail(format!(
             "trace check: internal error (ValueError): Exceeds the limit ({INT_MAX_STR_DIGITS} digits) for integer \
@@ -251,7 +251,7 @@ fn int_digit_limit(n_digits: usize) -> R<()> {
 }
 
 /// `_INT_LITERAL_RE.fullmatch` (`^(?:0|-?[1-9]\d*)$`, Unicode `\d`) and `int()` of it.
-fn int_literal(s: &str) -> Option<PyInt> {
+pub(crate) fn int_literal(s: &str) -> Option<PyInt> {
     if s == "0" {
         return Some(PyInt { neg: false, digits: String::new() });
     }
@@ -465,7 +465,37 @@ fn match_cex_lasso(line: &str) -> Option<[String; 4]> {
     s.chars().all(py_isspace).then_some([a, b, c, d])
 }
 
+/// How `check` prints a counterexample around its steps.
+pub(crate) struct CexForm {
+    pub titles: &'static [&'static str],
+    /// Follows the title when later steps list only changes.
+    pub legend: &'static str,
+    /// May follow `VIOLATION` in the result line.
+    pub notes: &'static [&'static str],
+    /// Lines that may stand between the result and the title.
+    pub after_result: &'static [&'static str],
+}
+
+const XRY_CEX: CexForm =
+    CexForm { titles: &["Counterexample Trace:"], legend: DIFF_LEGEND, notes: &[], after_result: &[] };
+
 pub fn parse_cex_trace(text: &str, decls: &[ViewDecl<'_>]) -> R<ParsedTrace> {
+    parse_cex(text, &XRY_CEX, |prev, diff, body, ln| {
+        let state = match prev.filter(|_| diff) {
+            Some(p) => cex_diff(&p.state, body, decls, ln)?,
+            None => cex_state(body, decls, ln)?,
+        };
+        Ok(RawStep { state, action: None })
+    })
+}
+
+/// Read a counterexample. `step` reads the text after `Step N: ` with the previous step, whether the text
+/// lists only changes, and the line number.
+pub(crate) fn parse_cex(
+    text: &str,
+    form: &CexForm,
+    step: impl Fn(Option<&RawStep>, bool, &str, usize) -> R<RawStep>,
+) -> R<ParsedTrace> {
     let mut lines: Vec<String> = split_spec_lines(text, Some("<trace>"))
         .map_err(|e| E::Msg(format!("--from-cex: {}", e.message)))?
         .into_iter()
@@ -482,7 +512,8 @@ pub fn parse_cex_trace(text: &str, decls: &[ViewDecl<'_>]) -> R<ParsedTrace> {
     }
     if idx < n && py_strip(&lines[idx]).starts_with("[xiryu]") {
         let res = py_strip(&lines[idx]);
-        if res != "[xiryu] Result: VIOLATION" {
+        let note = res.strip_prefix("[xiryu] Result: VIOLATION");
+        if !note.is_some_and(|r| r.is_empty() || form.notes.contains(&r)) {
             return msg(format!(
                 "--from-cex line {}: expected `[xiryu] Result: VIOLATION`, got {}",
                 idx + 1,
@@ -490,16 +521,19 @@ pub fn parse_cex_trace(text: &str, decls: &[ViewDecl<'_>]) -> R<ParsedTrace> {
             ));
         }
         idx += 1;
-        while idx < n && blank(idx) {
+        while idx < n && (blank(idx) || form.after_result.iter().any(|p| py_strip(&lines[idx]).starts_with(p))) {
             idx += 1;
         }
     }
     let title = (idx < n).then(|| py_strip(&lines[idx]));
-    let diff_form = title.is_some_and(|t| t.strip_prefix("Counterexample Trace: ") == Some(DIFF_LEGEND));
-    if title != Some("Counterexample Trace:") && !diff_form {
+    let diff_form = title.is_some_and(|t| {
+        form.titles.iter().any(|f| t.strip_prefix(f).and_then(|r| r.strip_prefix(' ')) == Some(form.legend))
+    });
+    if !diff_form && !title.is_some_and(|t| form.titles.contains(&t)) {
         return msg(format!(
-            "--from-cex line {}: expected `Counterexample Trace:`, got {}",
+            "--from-cex line {}: expected `{}`, got {}",
             (idx + 1).min(n.max(1)),
+            form.titles.join("` or `"),
             jrepr(title.unwrap_or("<EOF>"))
         ));
     }
@@ -522,16 +556,13 @@ pub fn parse_cex_trace(text: &str, decls: &[ViewDecl<'_>]) -> R<ParsedTrace> {
             }
             seen_loop_start = Some(expected);
         }
-        let state = match steps.last() {
-            Some(prev) if diff_form => cex_diff(&prev.state, body, decls, idx + 1)?,
-            _ => cex_state(body, decls, idx + 1)?,
-        };
-        steps.push(RawStep { state, action: None });
+        let next = step(steps.last(), diff_form, body, idx + 1)?;
+        steps.push(next);
         expected += 1;
         idx += 1;
     }
     if steps.is_empty() {
-        return msg(format!("--from-cex line {}: `Counterexample Trace:` contains no steps", idx + 1));
+        return msg(format!("--from-cex line {}: `{}` contains no steps", idx + 1, form.titles[0]));
     }
     let mut saw_trailer = false;
     if idx < n {

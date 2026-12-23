@@ -79,6 +79,9 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
     fields `step`, `transition`, `user`, `role`, `loop_start`, `action` that are present, plus `set`, the state
     fields whose value changed), or `{title, format: "full", loop_start, steps}` (`--full-trace`, or a witness that
     cannot be diffed).
+    In a declarative DSFL an int or enum variable named like a step field (or `variables`) is kept apart from it. It
+    stands in the state field `variables`: `{"step":1,"transition":"up","variables":{"step":0},"true":[]}`. If one of
+    them changes, `set` has the whole `variables` object. The text prints them as `step=0`, like any other variable.
   - `translator_trace`: null unless `-v` (as in the human output); otherwise the core `trace` form
     (`{kind, format, loop_start, initial, changes}` or `states`).
   - `status` of an error record: `SPEC ERROR`, `ERROR` or `DOMAIN MISMATCH` (`exit_code` 2, `error` set).
@@ -103,6 +106,13 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
   stderr gets one `[xiryu] WARNING: ...` line naming the annotation error, and `hint` starts with fixing it,
   because `trace check --from-cex` stops with `ANNOTATION ERROR` until then.
 - `detail` contains timings (`kernel-checked in 0.02s`), so two runs are equal only after normalizing them.
+
+## `trace check --json` (`xiryu-trace-check/v1`)
+
+- `earlier_violation`: null, or `{first_bad_step, violated_properties}` for an `INVALID_TRACE` whose steps before
+  `invalid_step` already reach a forbidden state. The status and the exit code 5 stay. It is null for liveness modes.
+- With `--domain`, the report has `spec_domain` and `tv_obligations_checked`, and names, `expr`, `file` and `line` are those
+  of the `.dsl`. `file` and `line` are null for a default property of the domain. A property macro shows its whole line.
 
 ## Native `xiryu check --json`
 

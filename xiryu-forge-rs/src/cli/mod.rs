@@ -1,18 +1,29 @@
 //! Native unified `xiryu` CLI entrypoint (Phase 6C).
 //! Executes core `.xry`, declarative `.toml` DSFL, `prove`, `meta`, `forge`, `domain init/list/extract/sql-extract`
-//! `refine` / `structure` and `trace check` natively, while delegating custom Python DSFLs, `trace refine` /
-//! `attest`, `conformance` and SQL `guard` packs to `xiryu-forge/delegate.py` when present (coverage contract:
+//! `refine` / `structure`, `trace check` and `conformance` natively, while delegating custom Python DSFLs, `trace refine` /
+//! `attest` and SQL `guard` packs to `xiryu-forge/delegate.py` when present (coverage contract:
 //! README.md "Native `xiryu` vs `python3 xiryu-forge/delegate.py`", enforced by tests/test_cli_coverage.py).
 
 mod ambiguity;
 mod capability;
 mod composition;
+mod conformance_cmd;
+mod distinguish_cmd;
+mod fired_spec;
+mod options;
 mod decl_expr;
+pub(crate) use decl_expr::display_name;
 mod diff;
 mod judgment;
 pub(crate) mod meta_obs;
 mod refine_cmd;
 mod structure_audit;
+mod test_compose;
+mod test_diagnose;
+mod test_guide;
+mod test_plan;
+mod test_rank;
+mod test_triage;
 mod trace_cmd;
 pub mod agent;
 pub mod check_json;
@@ -95,13 +106,16 @@ fn take_state_i64(
     flag: &str,
 ) -> Result<i64, CliErr> {
     let raw = take_opt_val(args, i, inline, flag)?;
+    parse_int_text(raw).ok_or_else(|| CliErr::msg(format!("argument {flag}: invalid int value: {raw:?}")))
+}
+
+fn parse_int_text(raw: &str) -> Option<i64> {
     let value = raw.trim();
     let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-    let invalid = || CliErr::msg(format!("argument {flag}: invalid int value: {raw:?}"));
     if digits.split('_').any(|part| part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit())) {
-        return Err(invalid());
+        return None;
     }
-    value.replace('_', "").parse().map_err(|_| invalid())
+    value.replace('_', "").parse().ok()
 }
 
 fn take_opt_f64(
@@ -899,6 +913,14 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
             output,
         );
     }
+    let given: Vec<_> = specs.iter().map(|s| s.to_string_lossy()).collect();
+    let mut inputs: Vec<&str> = given.iter().map(|s| &**s).collect();
+    let schema = domain.as_deref().map(options::domain_file);
+    inputs.extend(schema.as_deref());
+    let emitted = emit_xry.as_ref().map(|p| p.to_string_lossy());
+    if let Err(m) = options::keep_inputs(&[("--json-out", output.file), ("--emit-xry", emitted.as_deref())], &inputs) {
+        return CliErr::msg(m).print_and_exit();
+    }
     if let Some(ref pb_dir) = proof_bundle {
         if specs.len() > 1 {
             return CliErr::msg("--proof-bundle supports only a single spec").print_and_exit();
@@ -1570,6 +1592,13 @@ fn cmd_meta(args: &[String]) -> ExitCode {
         return CliErr::msg("the following arguments are required: spec").print_and_exit();
     };
 
+    let report = json_out.as_ref().map(|p| p.to_string_lossy());
+    let model = spec_path.to_string_lossy();
+    let schema = domain.as_deref().map(options::domain_file);
+    let inputs: Vec<&str> = [Some(&*model), schema.as_deref()].into_iter().flatten().collect();
+    if let Err(m) = options::keep_inputs(&[("--json-out", report.as_deref())], &inputs) {
+        return CliErr::msg(m).print_and_exit();
+    }
     let observation = match obs {
         Some(path) => {
             let Some(report) = json_out.as_deref() else {
@@ -1855,6 +1884,9 @@ fn cmd_forge(args: &[String]) -> ExitCode {
     let Some(req) = req_path else {
         return CliErr::msg("the following arguments are required: requirements").print_and_exit();
     };
+    if let Err(m) = options::keep_files(&[("-o", Some(&out_path.to_string_lossy()))], &[&req.to_string_lossy()]) {
+        return CliErr::msg(m).print_and_exit();
+    }
     match run_forge(&req, &out_path, &llm_cmd) {
         Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
         Err(e) => e.print_and_exit(),
@@ -2253,6 +2285,11 @@ fn cmd_domain_verify(args: &[String], raw_args: &[String]) -> ExitCode {
     if emit_xry.is_some() && specs.len() > 1 {
         return CliErr::msg("--emit-xry can only be used with a single spec").print_and_exit();
     }
+    let emitted = emit_xry.as_ref().map(|p| p.to_string_lossy());
+    let model = specs[0].to_string_lossy();
+    if let Err(m) = options::keep_inputs(&[("--emit-xry", emitted.as_deref())], &[&*model, &options::domain_file(&dom)]) {
+        return CliErr::msg(m).print_and_exit();
+    }
     check_decl_specs(
         &dom,
         &specs,
@@ -2404,6 +2441,11 @@ fn cmd_domain_extract(args: &[String]) -> ExitCode {
             .print_and_exit();
     }
 
+    let output = out_path.as_ref().map(|p| p.to_string_lossy());
+    if let Err(m) = options::keep_files(&[("-o", output.as_deref())], &[&input]) {
+        return CliErr::msg(m).print_and_exit();
+    }
+
     let (text, filename) = if input == "-" {
         let mut bytes = Vec::new();
         if let Err(e) = std::io::stdin().read_to_end(&mut bytes) {
@@ -2523,6 +2565,20 @@ fn cmd_domain_sql_extract(args: &[String]) -> ExitCode {
 
     if inputs.is_empty() {
         return CliErr::msg("the following arguments are required: input").print_and_exit();
+    }
+
+    let output = out_path.as_ref().map(|p| p.to_string_lossy());
+    let mut read = inputs.clone();
+    read.extend(releases_path.as_ref().map(|p| p.to_string_lossy().into_owned()));
+    // A directory stands for its .sql files.
+    for entry in inputs.iter().filter_map(|i| fs::read_dir(i).ok()).flatten().flatten() {
+        let name = entry.path().to_string_lossy().into_owned();
+        if name.to_ascii_lowercase().ends_with(".sql") {
+            read.push(name);
+        }
+    }
+    if let Err(m) = options::keep_files(&[("-o", output.as_deref())], &read.iter().map(String::as_str).collect::<Vec<_>>()) {
+        return CliErr::msg(m).print_and_exit();
     }
 
     let checks_opt = if has_checks {
@@ -2773,7 +2829,7 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         "refine" => refine_cmd::cmd_refine(&raw_args[1..]),
         "structure" => structure_audit::cmd_structure(&raw_args[1..]),
         // `trace check` is native (Issue #137 P4b), also as `trace -- check` (argparse drops that `--` before
-        // the subcommand). `trace refine` / `attest`, `conformance` and every other `trace` line (help,
+        // the subcommand). `trace refine` / `attest` and every other `trace` line (help,
         // a missing or unknown subcommand, options before it: argparse rejects or prints help for those before any
         // command runs) go to the Python checkout with the original argv; xiryu-forge/delegate.py keeps the `trace check` usage
         // for them but no longer runs it.
@@ -2785,8 +2841,29 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
             trace_cmd::cmd_trace_check(&raw_args[3..])
         }
         "guard" => guard::run(raw_args),
-        "trace" | "conformance" | "distinguish" | "test" => {
-            delegate_to_python(raw_args, &format!("`xiryu {first}`"))
+        "conformance" => conformance_cmd::cmd_conformance(&raw_args[1..]),
+        "distinguish" => distinguish_cmd::cmd_distinguish(&raw_args[1..]),
+        "test" => match raw_args.get(1).map(String::as_str) {
+            Some("plan") => test_plan::cmd_plan(&raw_args[2..]),
+            Some("triage") => test_triage::cmd_triage(&raw_args[2..]),
+            Some("diagnose") => test_diagnose::cmd_diagnose(&raw_args[2..]),
+            Some("rank") => test_rank::cmd_rank(&raw_args[2..]),
+            Some("source" | "mutate") => delegate_to_python(raw_args, "`xiryu test`"),
+            Some("-h" | "--help") => {
+                println!("{}", help_scan::TEST_USAGE);
+                ExitCode::SUCCESS
+            }
+            tool => {
+                let problem = tool.map_or("a tool is required".into(), |t| format!("invalid choice {}", crate::py_text::py_repr(t)));
+                eprintln!("{}\n[xiryu] ERROR: test: {problem}", help_scan::TEST_USAGE);
+                ExitCode::from(2)
+            }
+        },
+        "trace" => {
+            if let Err(m) = trace_cmd::keep_inputs(&raw_args[1..]) {
+                return CliErr::msg(m).print_and_exit();
+            }
+            delegate_to_python(raw_args, "`xiryu trace`")
         }
         "domain" => {
             let Some(sub) = raw_args.get(1).map(String::as_str) else {

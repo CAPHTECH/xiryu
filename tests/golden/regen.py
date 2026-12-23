@@ -9,7 +9,7 @@ only through a deliberate, reviewed `--update` (see tests/golden/README.md).
 Files (all under tests/golden/):
 - `<corpus>.cases.json`: the inputs. Each case is an argv for the native binary, the files it
   reads (written to a fresh temporary directory), its stdin and its working directory. Paths in an
-  argv are written `{TMP}` (that directory) or `{REPO}` (the checkout).
+  argv are written `{TMP}` (that directory) or `{REPO}` (the checkout), and `{PYTHON}` is the interpreter in a `--cmd`.
 - `<corpus>.golden.json`: what the native binary printed, per case.
 
 What a golden holds depends on how stable the output is. At `--update` each case is run natively
@@ -37,7 +37,8 @@ Normalization (also applied in check mode, so it is the same on every OS):
 - the temporary directory and the checkout, in every spelling (`\\\\?\\` prefix, resolved, as given,
   and JSON-escaped on Windows), -> `<TMP>` / `<REPO>`, and backslashes in the rest of such a path -> `/`;
 - on Windows, backslashes in paths only: an absolute path with a drive letter or a UNC prefix, and the
-  relative paths of the case's argv (`examples\\\\a.dsl` in a JSON string) -> `/`; any other backslash is kept;
+  relative paths of the case's argv (`examples\\\\a.dsl` in a JSON string) -> `/`,
+  and so is `pbt.directory` of a conformance report; any other backslash is kept;
 - the text of an OS error (`No such file or directory`, `The system cannot find the file specified.`,
   ...; see `_OS_ERRORS`) -> `<OS-ERROR:CLASS>`, the POSIX errno name (`ENOENT`, `EACCES`, ...);
 - timings `1.23s` -> `<T>s`.
@@ -64,6 +65,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -88,10 +90,19 @@ CORPORA = {
     "examples": False,
     "declarative": False,
     "trace": True,
+    "distinguish": True,
+    "conformance": True,
+    "test_plan": True,
+    "test_review": True,
 }
 LEVELS = ("exact", "tagged", "rc")
 TIMEOUT = 300
 _TIMING = re.compile(r"\b\d+\.\d+s\b")
+_ELAPSED = re.compile(r'("elapsed_ms": ?)\d+(?:\.\d+)?')
+# The release after the digest in the plan section of a conformance report. Other versions stay in the golden.
+_PLAN_RELEASE = re.compile(r'("sha256": ?"[0-9a-f]{64}",\s*"version": ?)"\d+\.\d+\.\d+"')
+# Where a `--pbt` run of it wrote its files, as a path of this OS in a JSON string.
+_PBT_DIRECTORY = re.compile(r'("directory": ?")((?:[^"\\]|\\.)*)(?=")')
 _INPUT_MTIME = 1_000_000_000  # inputs are dated 2001; any file with another mtime was written by the command
 
 
@@ -196,7 +207,7 @@ def normalize(text: str, tmp: Path | str | None, nt: bool | None = None, paths: 
     nt = os.name == "nt" if nt is None else nt
     if nt:
         text = text.replace("\r\n", "\n")
-    for root, token in ((tmp, "<TMP>"), (REPO, "<REPO>")):
+    for root, token in ((tmp, "<TMP>"), (REPO, "<REPO>"), (sys.executable, "<PYTHON>")):
         if root is None:
             continue
         for s in _spellings(root, nt):
@@ -211,6 +222,13 @@ def normalize(text: str, tmp: Path | str | None, nt: bool | None = None, paths: 
                 text = _nt_path_pattern(rel).sub(rel.replace("\\", "\\\\"), text)
     text = _OS_ERROR.sub(lambda m: _os_error_class(m, nt), text)
     text = _OS_ERROR_CODE.sub(lambda m: _os_error_class(m, nt), text)
+    if '"xiryu-conformance/v1"' not in text:
+        # A conformance report has no timing of its own; one in it is the implementation's data.
+        text = _ELAPSED.sub(r"\g<1>0", text)
+    else:
+        text = _PLAN_RELEASE.sub(r'\g<1>"<RELEASE>"', text)
+        if nt:
+            text = _PBT_DIRECTORY.sub(lambda m: m[1] + m[2].replace("\\\\", "/"), text)
     return _TIMING.sub("<T>s", text)
 
 
@@ -321,7 +339,8 @@ def sha256(text: str) -> str:
 
 
 def _subst(s: str, tmp: Path) -> str:
-    return s.replace("{TMP}", str(tmp)).replace("{REPO}", str(REPO))
+    quoted = f'"{sys.executable}"' if os.name == "nt" else shlex.quote(sys.executable)
+    return s.replace("{TMP}", str(tmp)).replace("{REPO}", str(REPO)).replace("{PYTHON}", quoted)
 
 
 def encode_file(data: bytes) -> dict:

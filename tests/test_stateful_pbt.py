@@ -8,7 +8,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 from helpers import REPO, requires_cadical, requires_kernel
 from native_cli import run_native
@@ -184,6 +183,38 @@ serve(lambda: s.update(state="start"), step, s.copy)
         self.assertEqual(result["status"], "COVERAGE_INSUFFICIENT")
         self.assertFalse((self.tmp / "partial/failure.json").exists())
 
+    def test_the_report_goes_outside_the_directory(self):
+        for name in ["r.json", "sub/r.json"]:
+            error = self.drive(2, "--pbt", self.tmp / "inside", "--json-out", self.tmp / "inside" / name)
+            self.assertIn("outside the --pbt directory", error)
+            self.assertFalse((self.tmp / "inside").exists())
+
+    def test_reduction_keeps_the_same_failure(self):
+        # The last request of a history cut too short fails for another reason: that is not the failure found.
+        shutil.copy(PAY / "payment.py", self.tmp)
+        shutil.copy(PAY / "stdio_driver.py", self.tmp)
+        driver = self.tmp / "two_faults.py"
+        driver.write_text("""from payment import payment
+from stdio_driver import serve
+reset, step, snapshot = payment()
+count = [0]
+def start():
+    count[0] = 0
+    reset()
+def request(action):
+    count[0] += 1
+    if action == "retry_gateway_timeout" and snapshot()["state"] == "gateway_retry":
+        return ("rejected" if count[0] > 4 else "error"), None
+    return step(action)
+serve(start, request, snapshot)
+""")
+        target = [sys.executable, "-B", str(driver)]
+        doc = self.sample(1, "two", "--seed", "5", target=target)
+        self.assertEqual(doc["violation"]["reason_code"], "ENABLED_REJECTED")
+        self.assertEqual((doc["pbt"]["shrink"]["status"], doc["pbt"]["shrink"]["steps"]), ("reproduced", 5))
+        again = self.drive(1, "--plan", self.tmp / "two/regression.json", target=target)
+        self.assertEqual(again["violation"]["reason_code"], "ENABLED_REJECTED")
+
     def test_unstable_failure(self):
         shutil.copy(PAY / "payment.py", self.tmp)
         shutil.copy(PAY / "stdio_driver.py", self.tmp)
@@ -219,32 +250,6 @@ serve(*payment(1))
         self.assertEqual(report["violation"]["reason_code"], "ENABLED_REJECTED")
         self.assertEqual(report["pbt"]["shrink"]["status"], "replay_error")
         self.assertFalse((out / "regression.json").exists())
-
-    def test_translation_reuse_is_local_and_skips_external_dependencies(self):
-        import conformance as cf
-
-        domain = self.tmp / "custom.toml"
-        domain.write_text('[domain]\nname = "custom"\nextends = "workflow"\n')
-        fragment = self.tmp / "fragment.dsl"
-        fragment.write_text(SPEC.read_text())
-        for name, schema, source, calls in [
-            ("local", "workflow", SPEC.read_text(), 1),
-            ("included", "workflow", "include fragment.dsl\n", 3),
-            ("inherited", str(domain), SPEC.read_text(), 3),
-        ]:
-            with self.subTest(name=name):
-                spec = self.tmp / (name + ".dsl")
-                spec.write_text(source)
-                out = self.tmp / name
-                with mock.patch.object(cf.domain_tv, "validate_translation",
-                                       wraps=cf.domain_tv.validate_translation) as validation, \
-                        mock.patch.object(cf, "_emit"):
-                    code = cf.run_conformance_cli(str(spec), str(OBS), domain=schema,
-                                                  cmd=shlex.join([*DRIVER, "1"]), export_contracts_to=None,
-                                                  pbt_dir=str(out), seed=7, depth=12, shrink_budget=2)
-                self.assertEqual(code, 1)
-                self.assertEqual(validation.call_count, calls)
-                self.assertTrue((out / "regression.json").exists())
 
     def test_reduction_rejects_changed_inputs(self):
         shutil.copy(PAY / "payment.py", self.tmp)
@@ -370,22 +375,6 @@ serve(reset, lambda action: ("error", "unavailable"), snapshot)
         self.assertIn("--reference-cmd", error)
         self.drive(2, "--pbt-strategy", "coverage")
         self.drive(2, "--reference-cmd", shlex.join(DRIVER))
-
-    def test_long_history_reduction_is_bounded_and_keeps_the_trigger(self):
-        from test_plan import reduce_steps
-        history = ["start"] + ["noise"] * 32 + ["prepare", "trigger"]
-        calls = []
-
-        def reproduces(steps):
-            calls.append(steps)
-            return steps[0] == "start" and steps[-2:] == ["prepare", "trigger"]
-
-        reduced, count, _ = reduce_steps(history, 30, reproduces)
-        self.assertEqual(reduced, ["start", "prepare", "trigger"])
-        self.assertEqual(count, len(calls))
-        self.assertLessEqual(count, 30)
-        self.assertGreaterEqual(calls.count(reduced), 2)
-        self.assertTrue(all(c[-1] == "trigger" for c in calls))
 
     def test_invalid_combinations(self):
         for flags in [("--no-check-init",), ("--parallel-rate", "0.5"), ("--shrink-budget", "1"),

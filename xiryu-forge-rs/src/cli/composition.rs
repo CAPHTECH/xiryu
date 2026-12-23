@@ -386,7 +386,7 @@ fn check_columns(base: &Product, after: &Product) -> Result<(), String> {
     Ok(())
 }
 
-fn evaluate(files: &[&str], limits: Limits, json: bool, graph: bool) -> Result<ExitCode, String> {
+fn evaluate(files: &[&str], limits: Limits, json: bool, graph: bool) -> Result<(u8, String), String> {
     if graph && (!json || files.len() != 1) {
         return Err("--graph requires --json and one model".into());
     }
@@ -440,33 +440,34 @@ fn evaluate(files: &[&str], limits: Limits, json: bool, graph: bool) -> Result<E
         .map(Side::summary)
         .transpose()?
         .unwrap_or(Json::Null);
+    let mut lines = vec![];
     if json {
-        println!(
-            "{}",
+        lines.push(
             obj([
                 ("schema", Json::Str("xiryu-compose/v1".into())),
                 ("result", Json::Str(result.into())),
                 ("exit_code", Json::Int(code.into())),
                 ("old", previous),
                 ("model", current),
-                ("delta", delta)
+                ("delta", delta),
             ])
-            .to_json_string()
+            .to_json_string(),
         );
     } else {
         if old.is_some() {
-            println!("Old: {}", previous.to_json_string());
+            lines.push(format!("Old: {}", previous.to_json_string()));
         }
-        println!("Model: {}", current.to_json_string());
+        lines.push(format!("Model: {}", current.to_json_string()));
         if delta != Json::Null {
-            println!("Delta: {}", delta.to_json_string());
+            lines.push(format!("Delta: {}", delta.to_json_string()));
         }
-        println!("[xiryu] Result: {result}");
-        println!("[xiryu] Scope: explicit product exploration");
+        lines.push(format!("[xiryu] Result: {result}"));
+        lines.push("[xiryu] Scope: explicit product exploration".into());
     }
-    Ok(ExitCode::from(code))
+    Ok((code, lines.join("\n") + "\n"))
 }
-fn parse(args: &[String]) -> Result<ExitCode, CliErr> {
+/// The exit code and what to print.
+pub(super) fn parse(args: &[String]) -> Result<(u8, String), CliErr> {
     let mut limits = Limits {
         depth: 32,
         tuples: 10000,
@@ -507,5 +508,8 @@ pub(super) fn run(args: &[String]) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::COMPOSE) {
         return code;
     }
-    parse(args).unwrap_or_else(|err| err.print_and_exit())
+    match parse(args) {
+        Ok((code, text)) => super::trace_cmd::write_stdout(&text).map_or_else(|e| e, |()| ExitCode::from(code)),
+        Err(err) => err.print_and_exit(),
+    }
 }

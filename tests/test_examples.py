@@ -98,6 +98,12 @@ TRACE_REFINE_EXAMPLE = {
     "trace_refine/counter_linearizable.jsonl",
     "trace_refine/counter_lost_update.jsonl",
 }
+# Logs checked by tests/test_trace_check_domain.py (`xiryu trace check --domain`).
+TRACE_CHECK_EXAMPLE = {
+    "trace_check/approval_paid.jsonl",
+    "trace_check/approval_not_audited.jsonl",
+    "trace_check/order_not_reserved.jsonl",
+}
 # Source-execution attestation example exercised by tests/test_source_attest.py (`xiryu-forge/delegate.py trace attest`).
 SOURCE_ATTEST_EXAMPLE = {
     "source_attest/order.xry",
@@ -109,7 +115,7 @@ SOURCE_ATTEST_EXAMPLE = {
     "source_attest/harness_mock.py",
     "source_attest/app/orders.py",
 }
-# Stdio conformance driver example exercised by tests/test_conformance.py (`xiryu-forge/delegate.py conformance`).
+# Stdio conformance driver example exercised by tests/test_conformance.py (`xiryu conformance`).
 CONFORMANCE_EXAMPLE = {
     "conformance/booking.xry",
     "conformance/obs.toml",
@@ -259,6 +265,7 @@ class ExampleInventoryTest(unittest.TestCase):
             | COMPOSITION_EXAMPLES
             | REFINE_EXAMPLE
             | TRACE_REFINE_EXAMPLE
+            | TRACE_CHECK_EXAMPLE
             | SOURCE_ATTEST_EXAMPLE
             | CONFORMANCE_EXAMPLE
             | DECLARATIVE_EXAMPLES

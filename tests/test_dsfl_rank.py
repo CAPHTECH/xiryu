@@ -1,10 +1,13 @@
 """Detection gains require a clean baseline, repeated failure and a common comparison set."""
 import json
+import os
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from native_cli import native_xiryu
@@ -25,7 +28,7 @@ class Ranking(unittest.TestCase):
 
     def generate(self, model="model.dsl", obs="obs.toml"):
         folder = self.root/"sample"
-        p = subprocess.run([sys.executable, "-B", REPO/"xiryu-forge/delegate.py", "conformance",
+        p = subprocess.run([native_xiryu(), "conformance",
                             "--domain", "protocol", EX/model, EX/obs, "--cmd", DRIVER,
                             "--pbt", folder, "--pbt-strategy", "coverage",
                             "--episodes", "3", "--depth", "4", "--seed", "7"],
@@ -52,28 +55,26 @@ class Ranking(unittest.TestCase):
         self.assertEqual(report["exit_code"], code)
         return report
 
-    def test_changed_intermediate_observation_prevents_credit(self):
-        from copy import deepcopy
-        from types import SimpleNamespace
-        from unittest.mock import patch
-        with patch.object(sys, "path", [str(REPO/"scripts"), *sys.path]):
-            import dsfl_diagnose as diagnosis
-            from observation_priority import history
-
-        plan = {"cases": [{"id": "x", "steps": [{"action": "a"}, {"action": "b"}]}]}
-        doc = dict(status="CONFORMANCE_VIOLATED",
-                   violation=dict(episode=0, step=2, reason_code="GUARD_FALSE", observed={"x": 3},
-                                  prev_belief_sample=[{"x": 2}], log=[dict(op="reset"),
-                                  dict(op="step", action="a"), dict(op="step", action="b")]),
-                   plan=dict(document=plan, hidden=[], results=[dict(observations=[
-                       dict(state={"x": 0}), dict(state={"x": 1})])]))
-        changed = deepcopy(doc)
-        changed["plan"]["results"][0]["observations"][1]["state"]["x"] = 9
-        args = SimpleNamespace(out=self.root, cmd=DRIVER)
-        with patch.object(diagnosis, "drive", side_effect=[dict(status="CONFORMS"), doc, changed]):
-            self.assertIsNone(diagnosis.verified_case(args, 1, "variant", None, plan, doc,
-                                                      history_key=history))
-        self.assertFalse((self.root/"candidate-1.json").exists())
+    @unittest.skipIf(os.name == "nt", "POSIX signals")
+    def test_interrupted_source_review_leaves_nothing(self):
+        slow, ready, temp = self.root/"python", self.root/"ready", self.root/"temp"
+        slow.write_text(f"#!{sys.executable}\nimport pathlib, sys, time\nif '-c' in sys.argv: sys.exit()\n"
+                        f"pathlib.Path({str(ready)!r}).touch()\ntime.sleep(60)\n")
+        slow.chmod(0o755)
+        temp.mkdir()
+        p = subprocess.Popen([native_xiryu(), "test", "rank", "--domain", "protocol", "--source", SERVICE,
+                              "--req", EX/"required.txt", "--cmd", DRIVER, "--variant", "a", "b", "--pbt-plan", "absent",
+                              "--out", self.root/"out", EX/"model.dsl", EX/"obs.toml"], start_new_session=True,
+                             env={**os.environ, "XIRYU_PYTHON": str(slow), "TMPDIR": str(temp)})
+        limit = time.monotonic() + 30
+        while not ready.exists() and p.poll() is None and time.monotonic() < limit:
+            time.sleep(0.02)
+        p.terminate()
+        self.assertEqual(p.wait(30), -signal.SIGTERM)
+        self.assertTrue(ready.exists())
+        self.assertEqual(list(temp.iterdir()), [])
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(p.pid, 0)
 
     def test_replay_coverage_and_overlap(self):
         variants = dict(saved="unsaved", message="missing_message", receipt="missing_receipt",

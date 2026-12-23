@@ -500,7 +500,7 @@ expr = "{a} and {b}"
             self.assertEqual(proc.stdout, "REFINES\n")
 
             # The 1-step DRAT TV runs before refine and blocks it: with a kernel that rejects every
-            # certificate, the design's TV fails (DOMAIN MISMATCH, exit 2) and no refinement verdict is printed.
+            # certificate, the design's TV does not complete (exit 2) and no refinement verdict is printed.
             kernel = make_python_exe(td_p, "reject_all", (
                 "if '--protocol' in sys.argv:\n"
                 "    print('xiryu-kernel protocol 2')\n"
@@ -513,7 +513,7 @@ expr = "{a} and {b}"
             ], env={"XIRYU_KERNEL": str(kernel)})
             self.assertEqual(proc.returncode, 2, proc)
             self.assertEqual(proc.stdout, "")
-            self.assertIn(f"DOMAIN MISMATCH: 1-step translation validation failed on {d_file}", proc.stderr)
+            self.assertIn(f"translation validation did not complete on {d_file}", proc.stderr)
             # The same files with the real kernel refine (the TV failure above is the kernel's, not the specs').
             proc = _run_refine([
                 "--design-domain", "workflow", "--req-domain", "state_machine", str(d_file), str(r_file), str(m_file),

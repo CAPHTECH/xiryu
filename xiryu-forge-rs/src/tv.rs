@@ -640,6 +640,18 @@ impl TvOutput {
         self.obligations.iter().any(|o| o.status == "REJECTED")
     }
 
+    /// Why there is no verdict, or `None` after a pass. A proof that the kernel refuses is no mismatch.
+    pub fn failure(&self, source: &str, domain: &str) -> Option<String> {
+        match self.status {
+            "PASS" => None,
+            "FAIL" => Some(format!(
+                "DOMAIN MISMATCH: 1-step translation validation failed on {source} (declarative domain '{domain}'): {}",
+                self.reason
+            )),
+            _ => Some(format!("translation validation did not complete on {source}: {}", self.reason)),
+        }
+    }
+
     pub fn obligations_checked(&self) -> usize {
         self.obligations.iter().filter(|o| o.status == "UNSAT").count()
     }
@@ -1644,6 +1656,8 @@ mod tests {
         let r_ev = check_correspondence(&sem, &dropped_ev).expect("must fail");
         assert_eq!(r_ev.status, "FAIL");
         assert!(r_ev.reason.contains("eventually"));
+        let why = r_ev.failure("s.dsl", "d").expect("no verdict");
+        assert!(why.starts_with("DOMAIN MISMATCH: 1-step translation validation failed on s.dsl (declarative domain 'd'): "), "{why}");
 
         // B1 Fault 2: Path A has 0 actions while Side B has transition `act_go` -> FAIL
         let mut no_acts = spec.clone();

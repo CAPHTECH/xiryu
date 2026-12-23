@@ -7,7 +7,7 @@ xiryu conformance SPEC.xry obs.toml --cmd "./target/debug/my-driver --db test" -
 xiryu conformance SPEC.xry --export-contracts contracts.json
 ```
 
-`conformance` is Phase 4 of issue #29. [`trace refine`](trace-refinement.en.md) audits traces that already exist (the passive entry point); `conformance` instead starts the implementation itself, chooses the requests, and checks every answer as it arrives. It is meant as an intensifier for risky action pairs and boundaries, not as the main way to test an implementation. The native `xiryu` binary delegates the command to `xiryu-forge/delegate.py`.
+`conformance` is Phase 4 of issue #29. [`trace refine`](trace-refinement.en.md) audits traces that already exist (the passive entry point); `conformance` instead starts the implementation itself, chooses the requests, and checks every answer as it arrives. It is meant as an intensifier for risky action pairs and boundaries, not as the main way to test an implementation. The native `xiryu` binary runs the command without Python. It compares numbers of up to 38 significant digits exactly and ends with exit 2 beyond that.
 
 For declarative `.dsl` specs use `--domain DOMAIN` with `--cmd`. Add
 [`--pbt NEW_DIR`](../skills/xiryu/references/test-plans.md#stateful-property-testing)
@@ -21,8 +21,8 @@ original implementation and a separately supplied mutant.
 ## The implementation command (`--cmd`)
 
 - Only the command passed with `--cmd` is run. It is split into an argv list the same way as `--llm-cmd`: `shlex` on POSIX, and `CommandLineToArgvW`-style quoting on Windows. It runs **without a shell**, so `;`, `$(...)`, globs and redirections reach the program as literal arguments. Spec and trace data travel only over stdin, never on the command line.
-- It inherits the environment and the working directory. When the driver installs its termination handlers, which the CLI normally does, `TMPDIR` points to a private run directory that is removed afterwards.
-- It runs in its own process group (POSIX: a new session; Windows: a new process group). When the run ends, on a timeout, on an error, or when `xiryu` receives SIGTERM/SIGHUP, the whole group is killed.
+- It inherits the environment and the working directory. `TMPDIR` points to a private run directory that is removed afterwards.
+- It runs in its own process group (POSIX: a new session; Windows: a new process group in a Job Object). When the run ends, on a timeout, on an error, or when `xiryu` receives SIGINT/SIGTERM/SIGHUP (Windows: Ctrl-C or Ctrl-Break), the whole group is killed. On Windows the job also ends the processes when `xiryu` itself is ended. This is best effort: if the job cannot be set up, only the process tree is killed at the end of the run.
 - **stdout carries only the protocol.** Logs must go to stderr. Any output written to stdout after the last answer (an extra line or an unterminated one) is a protocol error. The driver keeps the last 4 KiB of stderr and puts the end of it (the last 300 characters) in error messages.
 - Timeouts: each request must be read, and each answer must arrive, within `--timeout` seconds (default 10). After the run, stdin is closed, and the process must then exit with code 0 within `--timeout`.
 - Bounds: one answer line may be at most 1 MiB, and at most 8 unread lines are buffered (a child that floods stdout blocks on its own pipe). `--episodes` must be in 1..10000 and `--depth` in 1..1000. Checking stops after 5,000,000 state checks (exit 2, no verdict); actions that write many variables make the enabledness search expensive and can hit this bound. An unexpected internal exception is also an `ERROR` (exit 2, no verdict), never a verdict.
@@ -119,7 +119,7 @@ These are the same notions that `xiryu structure` audits with SAT, decided here 
 | 3 | `COVERAGE_INSUFFICIENT` (`--require-action-coverage` and some drivable action was never applied) |
 | 5 | `INVALID_TRACE` |
 
-`--json` prints the `xiryu-conformance/v1` report as one compact line. `--json-out PATH` writes it indented, and `--json-out -` prints only the indented JSON. The report has these keys:
+`--json` prints the `xiryu-conformance/v1` report as one compact line. `--json-out PATH` writes it indented, and `--json-out -` prints only the indented JSON. A path that leads to SPEC, OBS, the plan, the domain file, or a file that one of them names with `include` or `extends`, is refused before anything runs (exit 2). Without a verdict (exit 2, or a signal) no report is written and an earlier file at PATH stays, so read the exit code first. The report has these keys:
 
 - `status`, `exit_code`, `scope`, `unmodeled`
 - `command` (the argv), `settings`, `handshake`, `roles`, `undriven_env`

@@ -28,6 +28,21 @@ pub struct ParseOptions<'a> {
     pub disabled_macros: HashSet<String>,
     pub expr_macro_overrides: HashMap<String, bool>,
     pub disabled_effect_macros: HashSet<String>,
+    /// The caller uses the steps of the spec even with `steps 0`.
+    pub needs_steps: bool,
+}
+
+/// `trans` constrains the steps of the actions. Without an action it is an error, unless no step is taken.
+fn trans_without_action(ln: usize, decls: &[VarDecl], can_havoc: bool, havoc: &str, source: Option<&str>) -> DeclError {
+    let names: Vec<&str> = decls.iter().map(|d| d.domain_name.as_str()).collect();
+    // `havoc` does not take the workflow state, and the cells of a container have no name of their own.
+    let plain = can_havoc && decls.iter().all(|d| !d.is_internal && !d.is_container_internal && d.display_name.is_none());
+    let fix = if plain {
+        format!("add `action any: {havoc} {}` to allow every step that satisfies `trans`", names.join(", "))
+    } else {
+        "declare the actions or transitions it applies to".to_owned()
+    };
+    spec_err(&format!("`trans` limits the steps of actions, and this spec has none; {fix}"), Some(ln), source)
 }
 
 fn parse_ident_list(
@@ -4930,6 +4945,19 @@ pub fn parse_declarative_spec(
                     target.push(FairImpItem::Action(a.xry_name.clone()));
                 }
             }
+        }
+    }
+
+    let takes_steps = opts.needs_steps || final_mode != "bmc" || final_steps > 0;
+    if let Some(first) = raw_trans_raw.first() {
+        if takes_steps && actions.iter().all(|a| a.is_stutter) && !raw_trans.contains(&BoolExpr::Const(false)) {
+            return Err(trans_without_action(
+                first.ln,
+                &decls,
+                schema.features.actions && state_list.is_empty(),
+                &schema.keywords["havoc"],
+                first.fn_opt.as_deref().or(opts.source_name),
+            ));
         }
     }
 

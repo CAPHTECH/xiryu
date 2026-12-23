@@ -73,6 +73,11 @@ The [mixed Plan study](conformance/comparison.md) checks attribution when a prob
   It also exercises a SAT witness, malformed input, a stale kernel protocol and an empty
   certificate passed to the real kernel. A solver may already have started other work
   when a certificate fails. The failure must prevent VERIFIED.
+- **Logs of a DSFL.** [Requirements](trace_domain/requirements.dsl) say what `trace check --domain` answers for every
+  kind of log, name, option and translation result, also for a spec with `steps 0`.
+  `python3 -B tests/test_trace_check_domain.py Requirements` runs the CLI on such inputs, records the answers and
+  checks each record with `trace check --domain` against these requirements.
+  The checks against a hand-written `.xry` in the same file do not depend on that command being right.
 - **Lowering.** [Retries](compiler/retries.dsl) has 16 assignments (two states,
   two flag values, four counter values) and three actions. Check initial and forbidden
   sets and all 48 source/action pairs including unreachable sources and empty successor
@@ -180,6 +185,30 @@ a copy. Changing its minimum budget check from less than two to at most two
 prevents the required two calls. Run `python3 -B tests/run_tests.py -p 'test_selftest_mutation.py'`
 and expect exit 0. See the [usage guide](../skills/xiryu/references/test-plans.md#implementation-mutations)
 for application projects. The tests check these contracts on finite fixtures.
+
+## Saved reports, interrupts and output files
+
+`python3 -B tests/run_tests.py -p test_selftest_artifacts.py` drives the built commands
+through four specifications. Expect exit 0 and ten tests. Windows runs only the last
+specification and two of the other tests.
+
+- [reports](artifacts/reports.dsl): which edited reports `test plan guide`, `extract` and
+  `minimize` may use as evidence.
+- [interrupt](artifacts/interrupt.dsl): what SIGTERM leaves at each moment of a run, from the
+  start of the implementation to a blocked output.
+- [outputs](artifacts/outputs.dsl): what is at the output path afterwards, also when that path
+  is the specification itself, a link to it, a file it includes, or a file found in a directory.
+
+- [programs](artifacts/programs.dsl): which started programs and temporary folders remain after
+  Ctrl-C, SIGTERM, SIGHUP or a forced end. The solver, Python, LLM command and implementation are
+  stand-ins that never end by themselves.
+
+Set `XIRYU_UNDER_TEST` to drive another binary. The maintainer settled these answers, which no
+document gave: a report of another release is accepted, `extract` and `minimize` accept a report
+whose plan digest differs or whose rows lack `state` or `candidates`, and a run without a verdict
+keeps an old report at `--json-out`. An output never replaces a file that the command reads, even when
+the specification that includes it has errors. A request to end also ends the solver and the LLM
+command. After a forced end, started programs may stay on Linux and macOS but not on Windows.
 
 ## Isolated implementation mutations
 

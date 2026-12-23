@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use xiryu_decl_ir::ast::SourceLine;
 use xiryu_decl_ir::expr::resolve_includes;
 
+use crate::cli::tools::CliErr;
 use crate::cnf::{build_action_reachability_cnf, build_safety, Mode, Spec, Val};
 use crate::config_extract::py_repr;
 use crate::json::Json;
@@ -20,7 +21,7 @@ use crate::meta_common::{
     has_allow_redundant_xry, has_allow_stronger, identify_violated_properties,
     make_worker_solver_cfg, split_top_level_and, split_top_level_imp,
     strengthen_int_comparisons, summarize_property_non_triviality, PropertyCheckOutcome,
-    PropertyEntry,
+    Mutant, Mutants, PropertyEntry,
 };
 use crate::solver::{solve_and_certify, verify_kernel_protocol, SolveError, SolveOutcome, SolverConfig};
 use crate::verify::verify_spec;
@@ -649,120 +650,44 @@ fn generate_xry_prop_jobs(
     (ant_entries, prop_jobs)
 }
 
-fn xry_mutant_location_json(resolved_lines: &[SourceLine], line_idx: usize) -> Json {
-    if let Some(sl) = resolved_lines.get(line_idx) {
-        Json::Object(vec![
-            (
-                "file".to_string(),
-                sl.file.clone().map(Json::Str).unwrap_or(Json::Null),
-            ),
-            ("line".to_string(), Json::Int(sl.line_no as i64)),
-            ("original_line".to_string(), Json::Str(sl.text.clone())),
-        ])
-    } else {
-        Json::Object(vec![
-            ("file".to_string(), Json::Null),
-            ("line".to_string(), Json::Int(0)),
-            ("original_line".to_string(), Json::Str(String::new())),
-        ])
-    }
-}
+/// The `meta` mutations of a core spec, neither solved nor run.
+pub fn mutants(text: &str, base_dir: Option<&Path>, source_name: Option<&str>) -> Result<Mutants, CliErr> {
+    let lines = resolve_includes(text, "include", true, base_dir, source_name).map_err(|e| CliErr::spec(e.message))?;
+    let original_lines: Vec<String> = lines.iter().map(|sl| sl.text.clone()).collect();
+    let shown: Vec<XryLine<'_>> =
+        lines.iter().map(|l| XryLine { text: &l.text, file: l.file.as_deref(), line_no: l.line_no }).collect();
+    let base_spec = parse_xry_resolved(&shown).map_err(CliErr::spec)?;
+    let (weakening, liveness) = generate_xry_mutants(&lines, true);
+    let (_, strengthening) = generate_xry_prop_jobs(&base_spec, &original_lines, &extract_xry_properties(&lines));
 
-fn xry_mutant_scope(category: &str, kind: &str) -> (&'static str, bool) {
-    if category == "property_strengthening" {
-        ("property_only", true)
-    } else if matches!(kind, "delete_fair" | "delete_weak_fair" | "delete_strong_fair") {
-        ("fairness_only", true)
-    } else {
-        ("transitions", false)
+    let mut each = vec![];
+    for (letter, category, group) in [("M", "weakening", weakening), ("L", "liveness_support", liveness)] {
+        each.extend(group.into_iter().enumerate().map(|(i, m)| Mutant {
+            id: format!("{letter}{}", i + 1),
+            category,
+            kind: m.kind.to_string(),
+            allow_redundant: m.allow_redundant,
+            property: None,
+            file: lines[m.line_idx].file.clone(),
+            line: lines[m.line_idx].line_no,
+            original_line: lines[m.line_idx].text.clone(),
+            label: m.label,
+            text: m.mutated_text,
+        }));
     }
-}
-
-/// Generate existing `#4` `.xry` `meta` mutations as structured records (original spec,
-/// mutation location, kind, category, `leaves_transitions_unchanged`, and mutated spec body)
-/// without solving or parsing display labels (Issue #163).
-pub fn handle_xry_meta_generate(payload: &Json) -> (bool, Json) {
-    let resolved_lines = match parse_resolved_lines_from_payload(payload) {
-        Ok(v) => v,
-        Err((k, m)) => return err_json(&k, &m),
-    };
-    let original_lines: Vec<String> = resolved_lines.iter().map(|sl| sl.text.clone()).collect();
-    let original_text = if original_lines.is_empty() {
-        "\n".to_string()
-    } else {
-        format!("{}\n", original_lines.join("\n"))
-    };
-    let xry_lines: Vec<XryLine<'_>> = resolved_lines
-        .iter()
-        .map(|sl| XryLine {
-            text: sl.text.as_str(),
-            file: sl.file.as_deref(),
-            line_no: sl.line_no,
-        })
-        .collect();
-    let base_spec = match parse_xry_resolved(&xry_lines) {
-        Ok(s) => s,
-        Err(m) => return err_json("spec", &m),
-    };
-
-    let (weakening, liveness) = generate_xry_mutants(&resolved_lines, true);
-    let prop_meta = extract_xry_properties(&resolved_lines);
-    let (_, prop_jobs) = generate_xry_prop_jobs(&base_spec, &original_lines, &prop_meta);
-
-    let mut rows: Vec<Json> = Vec::with_capacity(weakening.len() + liveness.len() + prop_jobs.len());
-    for (i, mc) in weakening.into_iter().enumerate() {
-        let (scope, unchanged) = xry_mutant_scope("weakening", mc.kind);
-        rows.push(Json::Object(vec![
-            ("id".to_string(), Json::Str(format!("M{}", i + 1))),
-            ("category".to_string(), Json::Str("weakening".to_string())),
-            ("kind".to_string(), Json::Str(mc.kind.to_string())),
-            ("mutation_scope".to_string(), Json::Str(scope.to_string())),
-            ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
-            ("allow_redundant".to_string(), Json::Bool(mc.allow_redundant)),
-            ("location".to_string(), xry_mutant_location_json(&resolved_lines, mc.line_idx)),
-            ("label".to_string(), Json::Str(mc.label)),
-            ("mutated_text".to_string(), Json::Str(mc.mutated_text)),
-        ]));
-    }
-    for (i, mc) in liveness.into_iter().enumerate() {
-        let (scope, unchanged) = xry_mutant_scope("liveness_support", mc.kind);
-        rows.push(Json::Object(vec![
-            ("id".to_string(), Json::Str(format!("L{}", i + 1))),
-            ("category".to_string(), Json::Str("liveness_support".to_string())),
-            ("kind".to_string(), Json::Str(mc.kind.to_string())),
-            ("mutation_scope".to_string(), Json::Str(scope.to_string())),
-            ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
-            ("allow_redundant".to_string(), Json::Bool(mc.allow_redundant)),
-            ("location".to_string(), xry_mutant_location_json(&resolved_lines, mc.line_idx)),
-            ("label".to_string(), Json::Str(mc.label)),
-            ("mutated_text".to_string(), Json::Str(mc.mutated_text)),
-        ]));
-    }
-    for (i, pj) in prop_jobs.into_iter().enumerate() {
-        let (scope, unchanged) = xry_mutant_scope("property_strengthening", pj.kind);
-        rows.push(Json::Object(vec![
-            ("id".to_string(), Json::Str(format!("P{}", i + 1))),
-            ("category".to_string(), Json::Str("property_strengthening".to_string())),
-            ("kind".to_string(), Json::Str(pj.kind.to_string())),
-            ("mutation_scope".to_string(), Json::Str(scope.to_string())),
-            ("leaves_transitions_unchanged".to_string(), Json::Bool(unchanged)),
-            ("allow_redundant".to_string(), Json::Bool(pj.entry.allow_stronger)),
-            ("property_id".to_string(), Json::Str(pj.entry.id)),
-            ("location".to_string(), xry_mutant_location_json(&resolved_lines, pj.line_idx)),
-            ("label".to_string(), Json::Str(pj.label)),
-            ("mutated_text".to_string(), Json::Str(pj.text)),
-        ]));
-    }
-
-    (
-        true,
-        Json::Object(vec![
-            ("ok".to_string(), Json::Bool(true)),
-            ("format".to_string(), Json::Str("xry".to_string())),
-            ("original_text".to_string(), Json::Str(original_text)),
-            ("mutants".to_string(), Json::Array(rows)),
-        ]),
-    )
+    each.extend(strengthening.into_iter().enumerate().map(|(i, j)| Mutant {
+        id: format!("P{}", i + 1),
+        category: "property_strengthening",
+        kind: j.kind.to_string(),
+        allow_redundant: j.entry.allow_stronger,
+        property: Some(j.entry.id),
+        file: lines[j.line_idx].file.clone(),
+        line: lines[j.line_idx].line_no,
+        original_line: lines[j.line_idx].text.clone(),
+        label: j.label,
+        text: j.text,
+    }));
+    Ok(Mutants { format: "xry", original: format!("{}\n", original_lines.join("\n")), each })
 }
 
 pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
@@ -1359,8 +1284,9 @@ pub fn handle_meta_xry(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         Json::Null
     };
     if let (Some(options @ Json::Object(_)), Json::Object(fields)) = (payload.get("observation"), &mut json_report) {
+        let original = format!("{}\n", original_lines.join("\n"));
         let cases = weakening_rows.iter().zip(&mutants).map(|(r, m)| (r.status, m.1.as_str()));
-        let observations = crate::cli::meta_obs::classify(options, format!("{}\n", original_lines.join("\n")), None, cases);
+        let observations = crate::cli::meta_obs::classify(options, &original, None, cases);
         fields.push(("survivor_observations".into(), observations));
     }
 

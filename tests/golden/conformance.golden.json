@@ -1,0 +1,583 @@
+{
+ "cases": {
+  "conformance#0": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"COVERAGE_INSUFFICIENT\",\"exit_code\":3,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":0,\"timeout_s\":20,\"parallel_rate\":0.25,\"check_init\":false,\"require_action_coverage\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":6,\"steps\":26,\"parallel\":10,\"applied\":35,\"rejected\":11},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":5,\"attempted_enabled\":0,\"applied\":0,\"rejected\":5},\"a1\":{\"role\":\"input\",\"attempted\":41,\"attempted_enabled\":41,\"applied\":35,\"rejected\":6}},\"actions_never_applied\":[\"a0\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a1\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":10}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":null,\"scope\":\"the driven episodes conform, but some drivable action was never applied (--require-action-coverage); dynamic conformance, not a proof\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/status=\"COVERAGE_INSUFFICIENT\""
+   ]
+  },
+  "conformance#1": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMS\",\"exit_code\":0,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":1,\"timeout_s\":20,\"parallel_rate\":0.6,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"input\",\"a1\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":6,\"steps\":16,\"parallel\":20,\"applied\":51,\"rejected\":5},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":17,\"attempted_enabled\":8,\"applied\":12,\"rejected\":5},\"a1\":{\"role\":\"input\",\"attempted\":39,\"attempted_enabled\":39,\"applied\":39,\"rejected\":0}},\"actions_never_applied\":[],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a0\"],\"kind\":\"CONFLICT\",\"fired\":4},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":3},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":13}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":null,\"scope\":\"6 driven episode(s) (16 steps, 20 parallel firings, depth <= 6, seed 1) of the implementation conform to the spec through the projection; dynamic conformance, not a proof\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/status=\"CONFORMS\""
+   ]
+  },
+  "conformance#10": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":14,\"timeout_s\":20,\"parallel_rate\":1,\"check_init\":true,\"require_action_coverage\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\",\"a3\":\"env\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[\"a3\"],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":0,\"parallel\":2,\"applied\":4,\"rejected\":0},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":2,\"attempted_enabled\":0,\"applied\":2,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":2,\"attempted_enabled\":2,\"applied\":2,\"rejected\":0},\"a3\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0}},\"actions_never_applied\":[\"a0\"],\"parallel_pairs\":[{\"pair\":[\"a1\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":1},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":1}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"NON_LINEARIZABLE\",\"episode\":0,\"step\":2,\"detail\":\"episode 0 step 2 (`a1` applied || `a1` applied): no serial order of the fired actions explains the outcomes and the final state\",\"observed\":{\"v0\":1,\"v1\":2},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":2,\"v1\":2}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":1,\"v1\":2}},{\"op\":\"parallel\",\"actions\":[\"a2\",\"a2\"],\"outcomes\":[\"applied\",\"applied\"],\"state\":{\"v0\":2,\"v1\":2},\"details\":[\"x\",\"x\"],\"linearization\":[\"a2\",\"a2\"]},{\"op\":\"parallel\",\"actions\":[\"a1\",\"a1\"],\"outcomes\":[\"applied\",\"applied\"],\"state\":{\"v0\":1,\"v1\":2},\"details\":[\"x\",\"x\"]}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (NON_LINEARIZABLE); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, env actions the implementation did not declare (a3), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#11": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":15,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":false,\"require_action_coverage\":false},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"env\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[\"a2\"],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":5,\"parallel\":0,\"applied\":5,\"rejected\":0},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":4,\"attempted_enabled\":4,\"applied\":4,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":1,\"attempted_enabled\":1,\"applied\":1,\"rejected\":0},\"a2\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0}},\"actions_never_applied\":[],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a1\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"EFFECT_MISMATCH\",\"episode\":0,\"step\":5,\"detail\":\"episode 0 step 5 (`a0` applied): the new state does not match `a0` effect, auto-frame or `trans`\",\"observed\":{\"v0\":0,\"v1\":1},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":0,\"v1\":3}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":0,\"v1\":1}},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":0},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":3},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":1},\"detail\":null}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (EFFECT_MISMATCH); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, env actions the implementation did not declare (a2), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#12": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 2 episode(s), 0 step(s) + 11 parallel firing(s) (20 applied, 0 rejected); seed 18, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=env, a1=input, a2=env; UNDRIVEN_ENV: -\n[conformance] Applied: a0 20, a1 0, a2 0; never applied: a1, a2\n[conformance] Parallel pairs: a0||a1 CONFLICT x0, a1||a1 CONFLICT x0, a1||a2 CONFLICT x0, a0||a0 INTERFERING x11, a2||a2 INTERFERING x0\n[conformance] Violation (IMPLEMENTATION_ERROR): episode 1 step 5 (`a0` applied || `a0` error): the implementation reported an error for `a0`: x\n[xiryu] Scope: one driven run (episode 1) that the spec does not explain (IMPLEMENTATION_ERROR); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#13": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMS\",\"exit_code\":0,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":19,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":true,\"require_action_coverage\":false,\"require_enabled\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"env\"},\"handshake\":{\"env\":[\"a1\"],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":6,\"steps\":36,\"parallel\":0,\"applied\":36,\"rejected\":0},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":17,\"attempted_enabled\":17,\"applied\":17,\"rejected\":0},\"a1\":{\"role\":\"env\",\"attempted\":19,\"attempted_enabled\":19,\"applied\":19,\"rejected\":0}},\"actions_never_applied\":[],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a1\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":null,\"scope\":\"6 driven episode(s) (36 steps, 0 parallel firings, depth <= 6, seed 19) of the implementation conform to the spec through the projection; dynamic conformance, not a proof\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/status=\"CONFORMS\""
+   ]
+  },
+  "conformance#14": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[conformance] Result: COVERAGE_INSUFFICIENT\n[conformance] Detail: 6 episode(s), 14 step(s) + 22 parallel firing(s) (48 applied, 10 rejected); seed 21, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input, a2=input, a3=input; UNDRIVEN_ENV: -\n[conformance] Applied: a0 24, a1 0, a2 0, a3 24; never applied: a1, a2\n[conformance] Parallel pairs: a0||a1 CONFLICT x0, a1||a1 CONFLICT x0, a1||a3 CONFLICT x0, a2||a2 CONFLICT x0, a2||a3 CONFLICT x0, a0||a2 NON-COMMUTATIVE x0, a1||a2 NON-COMMUTATIVE x0, a0||a0 INTERFERING x11, a0||a3 INTERFERING x3, a3||a3 INTERFERING x8\n[xiryu] Scope: the driven episodes conform, but some drivable action was never applied (--require-action-coverage); dynamic conformance, not a proof; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: COVERAGE_INSUFFICIENT"
+   ]
+  },
+  "conformance#15": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":23,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"env\",\"a1\":\"input\"},\"handshake\":{\"env\":[\"a0\"],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":0,\"parallel\":0,\"applied\":0,\"rejected\":0},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0}},\"actions_never_applied\":[\"a0\",\"a1\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a1\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"ASSUME_VIOLATED\",\"episode\":0,\"step\":0,\"detail\":\"episode 0 reset: no abstract state consistent with the observation satisfies `assume`/`rule`\",\"observed\":{\"v0\":1,\"v1\":1},\"prev_belief_size\":null,\"prev_belief_sample\":null,\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":1,\"v1\":1}}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (ASSUME_VIOLATED); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#16": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMS\n[conformance] Detail: 6 episode(s), 36 step(s) + 0 parallel firing(s) (34 applied, 2 rejected); seed 27, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input; UNDRIVEN_ENV: -\n[conformance] Applied: a0 34, a1 0; never applied: a1\n[conformance] Parallel pairs: a0||a1 NON-COMMUTATIVE x0, a0||a0 INTERFERING x0, a1||a1 INTERFERING x0\n[xiryu] Scope: 6 driven episode(s) (36 steps, 0 parallel firings, depth <= 6, seed 27) of the implementation conform to the spec through the projection; dynamic conformance, not a proof; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMS"
+   ]
+  },
+  "conformance#17": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":28,\"timeout_s\":20,\"parallel_rate\":0.25,\"check_init\":true,\"require_action_coverage\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"env\",\"a2\":\"env\"},\"handshake\":{\"env\":[\"a2\"],\"parallel\":true},\"undriven_env\":[\"a1\"],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":4,\"parallel\":2,\"applied\":5,\"rejected\":2},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":7,\"attempted_enabled\":7,\"applied\":5,\"rejected\":1},\"a1\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a2\":{\"role\":\"env\",\"attempted\":1,\"attempted_enabled\":0,\"applied\":0,\"rejected\":1}},\"actions_never_applied\":[\"a2\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":2}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"IMPLEMENTATION_ERROR\",\"episode\":0,\"step\":6,\"detail\":\"episode 0 step 6 (`a0` error): the implementation reported an error\",\"observed\":null,\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":0,\"v1\":0}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":1,\"v1\":0}},{\"op\":\"parallel\",\"actions\":[\"a0\",\"a0\"],\"outcomes\":[\"applied\",\"applied\"],\"state\":{\"v0\":0,\"v1\":0},\"details\":[null,\"x\"],\"linearization\":[\"a0\",\"a0\"]},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":0},\"detail\":null},{\"op\":\"parallel\",\"actions\":[\"a0\",\"a0\"],\"outcomes\":[\"applied\",\"rejected\"],\"state\":{\"v0\":0,\"v1\":0},\"details\":[\"x\",null],\"linearization\":[\"a0\",\"a0\"]},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":0},\"detail\":null},{\"op\":\"step\",\"action\":\"a2\",\"outcome\":\"rejected\",\"state\":{\"v0\":0,\"v1\":0},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"error\",\"state\":{\"v0\":0,\"v1\":0},\"detail\":null}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (IMPLEMENTATION_ERROR); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, env actions the implementation did not declare (a1), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#18": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 2 episode(s), 0 step(s) + 11 parallel firing(s) (20 applied, 0 rejected); seed 30, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input, a2=env; UNDRIVEN_ENV: -\n[conformance] Applied: a0 11, a1 2, a2 7; never applied: -\n[conformance] Parallel pairs: a1||a1 CONFLICT x0, a1||a2 CONFLICT x1, a0||a1 NON-COMMUTATIVE x1, a0||a0 INTERFERING x6, a2||a2 INTERFERING x3\n[conformance] Violation (IMPLEMENTATION_ERROR): episode 1 step 5 (`a0` applied || `a0` error): the implementation reported an error for `a0`: x\n[xiryu] Scope: one driven run (episode 1) that the spec does not explain (IMPLEMENTATION_ERROR); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#19": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":32,\"timeout_s\":20,\"parallel_rate\":0.25,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"env\",\"a1\":\"input\",\"a2\":\"input\",\"a3\":\"input\"},\"handshake\":{\"env\":[\"a0\"],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":0,\"parallel\":0,\"applied\":0,\"rejected\":0},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a3\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0}},\"actions_never_applied\":[\"a0\",\"a1\",\"a2\",\"a3\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a2\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a3\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"INIT_VIOLATED\",\"episode\":0,\"step\":0,\"detail\":\"episode 0 reset: no abstract state consistent with the reset state satisfies `init`\",\"observed\":{\"v0\":0},\"prev_belief_size\":null,\"prev_belief_sample\":null,\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":0}}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (INIT_VIOLATED); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#2": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":2,\"timeout_s\":20,\"parallel_rate\":1,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"input\",\"a1\":\"env\",\"a2\":\"input\",\"a3\":\"input\"},\"handshake\":{\"env\":[\"a1\"],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":0,\"parallel\":2,\"applied\":1,\"rejected\":1},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":1,\"attempted_enabled\":1,\"applied\":1,\"rejected\":0},\"a1\":{\"role\":\"env\",\"attempted\":1,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a3\":{\"role\":\"input\",\"attempted\":2,\"attempted_enabled\":2,\"applied\":0,\"rejected\":1}},\"actions_never_applied\":[\"a1\",\"a2\",\"a3\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a3\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":1},{\"pair\":[\"a2\",\"a3\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":1},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a3\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"ASSUME_VIOLATED\",\"episode\":0,\"step\":2,\"detail\":\"episode 0 step 2 (`a1` rejected || `a3` applied): no abstract state consistent with the observation satisfies `assume`/`rule`\",\"observed\":{\"v0\":1},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":0,\"v1\":1}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":0}},{\"op\":\"parallel\",\"actions\":[\"a0\",\"a3\"],\"outcomes\":[\"applied\",\"rejected\"],\"state\":{\"v0\":0},\"details\":[\"x\",\"x\"],\"linearization\":[\"a0\",\"a3\"]},{\"op\":\"parallel\",\"actions\":[\"a1\",\"a3\"],\"outcomes\":[\"rejected\",\"applied\"],\"state\":{\"v0\":1},\"details\":[\"x\",\"x\"]}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (ASSUME_VIOLATED); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#20": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 1 episode(s), 4 step(s) + 0 parallel firing(s) (2 applied, 1 rejected); seed 35, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input, a2=input, a3=env; UNDRIVEN_ENV: -\n[conformance] Applied: a0 1, a1 0, a2 0, a3 1; never applied: a1, a2\n[conformance] Parallel pairs: a0||a3 CONFLICT x0, a1||a2 CONFLICT x0, a2||a3 CONFLICT x0, a0||a0 INTERFERING x0, a0||a1 INTERFERING x0, a0||a2 INTERFERING x0, a1||a1 INTERFERING x0, a2||a2 INTERFERING x0, a3||a3 INTERFERING x0\n[conformance] Violation (ASSUME_VIOLATED): episode 0 step 4 (`a0` applied): no abstract state consistent with the observation satisfies `assume`/`rule`\n[conformance]   observed abstract: {\"v0\": 0, \"v1\": 1, \"v2\": 3, \"v3\": 2}\n[xiryu] Scope: one driven run (episode 0) that the spec does not explain (ASSUME_VIOLATED); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#21": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 1 episode(s), 5 step(s) + 0 parallel firing(s) (2 applied, 2 rejected); seed 36, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input, a2=input; UNDRIVEN_ENV: -\n[conformance] Applied: a0 1, a1 0, a2 1; never applied: a1\n[conformance] Parallel pairs: a0||a2 CONFLICT x0, a2||a2 CONFLICT x0, a1||a2 NON-COMMUTATIVE x0, a0||a0 INTERFERING x0, a0||a1 INTERFERING x0, a1||a1 INTERFERING x0\n[conformance] Violation (ASSUME_VIOLATED): episode 0 step 5 (`a1` applied): no abstract state consistent with the observation satisfies `assume`/`rule`\n[conformance]   observed abstract: {\"v0\": 0, \"v1\": 1, \"v2\": 2}\n[xiryu] Scope: one driven run (episode 0) that the spec does not explain (ASSUME_VIOLATED); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#22": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":39,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"input\",\"a1\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":3,\"steps\":15,\"parallel\":0,\"applied\":14,\"rejected\":1},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":7,\"attempted_enabled\":5,\"applied\":6,\"rejected\":1},\"a1\":{\"role\":\"input\",\"attempted\":8,\"attempted_enabled\":8,\"applied\":8,\"rejected\":0}},\"actions_never_applied\":[],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a0\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"GUARD_FALSE\",\"episode\":2,\"step\":3,\"detail\":\"episode 2 step 3 (`a0` applied): applied, but the spec guard of `a0` is false in every belief state\",\"observed\":{\"v0\":1},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":1,\"v1\":1}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":0}},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":2},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":1},\"detail\":null}]},\"scope\":\"one driven run (episode 2) that the spec does not explain (GUARD_FALSE); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#23": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":45,\"timeout_s\":20,\"parallel_rate\":0.6,\"check_init\":false,\"require_action_coverage\":false},\"roles\":{\"a0\":\"env\",\"a1\":\"env\",\"a2\":\"input\",\"a3\":\"input\"},\"handshake\":{\"env\":[\"a1\"],\"parallel\":true},\"undriven_env\":[\"a0\"],\"implementation_exit_code\":0,\"stats\":{\"episodes\":5,\"steps\":10,\"parallel\":17,\"applied\":38,\"rejected\":4},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a1\":{\"role\":\"env\",\"attempted\":12,\"attempted_enabled\":10,\"applied\":12,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":26,\"attempted_enabled\":26,\"applied\":24,\"rejected\":2},\"a3\":{\"role\":\"input\",\"attempted\":6,\"attempted_enabled\":4,\"applied\":2,\"rejected\":2}},\"actions_never_applied\":[],\"parallel_pairs\":[{\"pair\":[\"a1\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":2},{\"pair\":[\"a1\",\"a3\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a2\",\"a3\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":4},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":10},{\"pair\":[\"a3\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":1}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"ASSUME_VIOLATED\",\"episode\":4,\"step\":3,\"detail\":\"episode 4 step 3 (`a3` applied || `a3` applied): no abstract state consistent with the observation satisfies `assume`/`rule`\",\"observed\":{\"v0\":2,\"v1\":1},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":0,\"v1\":1,\"v2\":0}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":1,\"v1\":0}},{\"op\":\"parallel\",\"actions\":[\"a2\",\"a2\"],\"outcomes\":[\"applied\",\"applied\"],\"state\":{\"v0\":0,\"v1\":0},\"details\":[\"x\",\"x\"],\"linearization\":[\"a2\",\"a2\"]},{\"op\":\"parallel\",\"actions\":[\"a1\",\"a1\"],\"outcomes\":[\"applied\",\"applied\"],\"state\":{\"v0\":0,\"v1\":1},\"details\":[\"x\",null],\"linearization\":[\"a1\",\"a1\"]},{\"op\":\"parallel\",\"actions\":[\"a3\",\"a3\"],\"outcomes\":[\"applied\",\"applied\"],\"state\":{\"v0\":2,\"v1\":1},\"details\":[\"x\",\"x\"]}]},\"scope\":\"one driven run (episode 4) that the spec does not explain (ASSUME_VIOLATED); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, env actions the implementation did not declare (a0), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#24": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 1 episode(s), 0 step(s) + 0 parallel firing(s) (0 applied, 0 rejected); seed 48, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input; UNDRIVEN_ENV: -\n[conformance] Applied: a0 0, a1 0; never applied: a0, a1\n[conformance] Parallel pairs: a0||a1 CONFLICT x0, a0||a0 INTERFERING x0, a1||a1 INTERFERING x0\n[conformance] Violation (ASSUME_VIOLATED): episode 0 reset: no abstract state consistent with the observation satisfies `assume`/`rule`\n[conformance]   observed abstract: {\"v0\": 2, \"v1\": 0, \"v2\": 3, \"v3\": 1}\n[xiryu] Scope: one driven run (episode 0) that the spec does not explain (ASSUME_VIOLATED); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#25": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":49,\"timeout_s\":20,\"parallel_rate\":0.6,\"check_init\":true,\"require_action_coverage\":true},\"roles\":{\"a0\":\"env\",\"a1\":\"input\",\"a2\":\"input\",\"a3\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[\"a0\"],\"implementation_exit_code\":0,\"stats\":{\"episodes\":6,\"steps\":15,\"parallel\":18,\"applied\":46,\"rejected\":5},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":27,\"attempted_enabled\":27,\"applied\":27,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":16,\"attempted_enabled\":7,\"applied\":14,\"rejected\":2},\"a3\":{\"role\":\"input\",\"attempted\":8,\"attempted_enabled\":2,\"applied\":5,\"rejected\":3}},\"actions_never_applied\":[],\"parallel_pairs\":[{\"pair\":[\"a1\",\"a3\"],\"kind\":\"CONFLICT\",\"fired\":1},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":3},{\"pair\":[\"a2\",\"a3\"],\"kind\":\"CONFLICT\",\"fired\":1},{\"pair\":[\"a3\",\"a3\"],\"kind\":\"CONFLICT\",\"fired\":1},{\"pair\":[\"a1\",\"a2\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":5},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":7}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"EFFECT_MISMATCH\",\"episode\":5,\"step\":3,\"detail\":\"episode 5 step 3 (`a1` applied): the new state does not match `a1` effect, auto-frame or `trans`\",\"observed\":{\"v0\":1,\"v1\":1},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":2,\"v1\":1}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":1,\"v1\":2}},{\"op\":\"parallel\",\"actions\":[\"a1\",\"a1\"],\"outcomes\":[\"applied\",\"applied\"],\"state\":{\"v0\":0,\"v1\":1},\"details\":[null,null],\"linearization\":[\"a1\",\"a1\"]},{\"op\":\"step\",\"action\":\"a3\",\"outcome\":\"applied\",\"state\":{\"v0\":2,\"v1\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":1,\"v1\":1},\"detail\":null}]},\"scope\":\"one driven run (episode 5) that the spec does not explain (EFFECT_MISMATCH); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, env actions the implementation did not declare (a0), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#26": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 2 episode(s), 7 step(s) + 0 parallel firing(s) (5 applied, 2 rejected); seed 51, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input, a2=input, a3=input; UNDRIVEN_ENV: -\n[conformance] Applied: a0 1, a1 0, a2 1, a3 3; never applied: a1\n[conformance] Parallel pairs: a0||a1 CONFLICT x0, a0||a2 CONFLICT x0, a1||a2 CONFLICT x0, a2||a2 CONFLICT x0, a0||a3 NON-COMMUTATIVE x0, a2||a3 NON-COMMUTATIVE x0, a0||a0 INTERFERING x0, a1||a1 INTERFERING x0, a1||a3 INTERFERING x0, a3||a3 INTERFERING x0\n[conformance] Violation (GUARD_FALSE): episode 1 step 1 (`a0` applied): applied, but the spec guard of `a0` is false in every belief state\n[conformance]   observed abstract: {\"v0\": 1}\n[xiryu] Scope: one driven run (episode 1) that the spec does not explain (GUARD_FALSE); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#27": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 1 episode(s), 3 step(s) + 1 parallel firing(s) (5 applied, 0 rejected); seed 57, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input, a2=input, a3=env; UNDRIVEN_ENV: -\n[conformance] Applied: a0 1, a1 2, a2 1, a3 1; never applied: -\n[conformance] Parallel pairs: a0||a2 CONFLICT x0, a1||a2 CONFLICT x0, a2||a2 CONFLICT x0, a2||a3 CONFLICT x0, a0||a1 NON-COMMUTATIVE x0, a0||a3 NON-COMMUTATIVE x0, a1||a3 NON-COMMUTATIVE x0, a0||a0 INTERFERING x0, a1||a1 INTERFERING x1, a3||a3 INTERFERING x0\n[conformance] Violation (EFFECT_MISMATCH): episode 0 step 4 (`a0` applied): the new state does not match `a0` effect, auto-frame or `trans`\n[conformance]   observed abstract: {\"v0\": 1, \"v1\": 1}\n[xiryu] Scope: one driven run (episode 0) that the spec does not explain (EFFECT_MISMATCH); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#28": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 1 episode(s), 0 step(s) + 1 parallel firing(s) (2 applied, 0 rejected); seed 61, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input, a2=env; UNDRIVEN_ENV: -\n[conformance] Applied: a0 0, a1 2, a2 0; never applied: a0, a2\n[conformance] Parallel pairs: a2||a2 CONFLICT x0, a0||a1 NON-COMMUTATIVE x0, a0||a0 INTERFERING x0, a0||a2 INTERFERING x0, a1||a1 INTERFERING x1, a1||a2 INTERFERING x0\n[conformance] Violation (NON_LINEARIZABLE): episode 0 step 1 (`a1` applied || `a1` applied): no serial order of the fired actions explains the outcomes and the final state\n[conformance]   observed abstract: {\"v0\": 1, \"v1\": 1, \"v2\": 1}\n[xiryu] Scope: one driven run (episode 0) that the spec does not explain (NON_LINEARIZABLE); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#29": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":63,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":true,\"require_action_coverage\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"env\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[\"a2\"],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":2,\"parallel\":0,\"applied\":2,\"rejected\":0},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":2,\"attempted_enabled\":1,\"applied\":2,\"rejected\":0},\"a2\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0}},\"actions_never_applied\":[\"a0\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a1\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"GUARD_FALSE\",\"episode\":0,\"step\":2,\"detail\":\"episode 0 step 2 (`a1` applied): applied, but the spec guard of `a1` is false in every belief state\",\"observed\":{\"v0\":1,\"v1\":1},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":1,\"v1\":1,\"v2\":0}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":0,\"v1\":1}},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":1,\"v1\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":1,\"v1\":1},\"detail\":null}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (GUARD_FALSE); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, env actions the implementation did not declare (a2), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#3": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":3,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":true,\"require_action_coverage\":false,\"require_enabled\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"env\",\"a2\":\"input\",\"a3\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[\"a1\"],\"implementation_exit_code\":0,\"stats\":{\"episodes\":2,\"steps\":11,\"parallel\":0,\"applied\":7,\"rejected\":4},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":5,\"attempted_enabled\":5,\"applied\":4,\"rejected\":1},\"a1\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":3,\"attempted_enabled\":3,\"applied\":3,\"rejected\":0},\"a3\":{\"role\":\"input\",\"attempted\":3,\"attempted_enabled\":0,\"applied\":0,\"rejected\":3}},\"actions_never_applied\":[\"a3\"],\"parallel_pairs\":[{\"pair\":[\"a3\",\"a3\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a2\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a3\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a2\",\"a3\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"ENABLED_REJECTED\",\"episode\":1,\"step\":5,\"detail\":\"episode 1 step 5 (`a0` rejected): the action could fire in every possible pre-state\",\"observed\":{\"v0\":3},\"prev_belief_size\":2,\"prev_belief_sample\":[{\"v0\":3,\"v1\":1},{\"v0\":3,\"v1\":3}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":3}},{\"op\":\"step\",\"action\":\"a2\",\"outcome\":\"applied\",\"state\":{\"v0\":3},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":3},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":3},\"detail\":null},{\"op\":\"step\",\"action\":\"a3\",\"outcome\":\"rejected\",\"state\":{\"v0\":3},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"rejected\",\"state\":{\"v0\":3},\"detail\":null}]},\"scope\":\"one driven run (episode 1) that the spec does not explain (ENABLED_REJECTED); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, env actions the implementation did not declare (a1), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#30": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 3 episode(s), 13 step(s) + 0 parallel firing(s) (11 applied, 2 rejected); seed 67, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=env, a1=env, a2=input, a3=env; UNDRIVEN_ENV: -\n[conformance] Applied: a0 2, a1 4, a2 3, a3 2; never applied: -\n[conformance] Parallel pairs: a0||a1 CONFLICT x0, a0||a2 CONFLICT x0, a0||a3 CONFLICT x0, a3||a3 CONFLICT x0, a1||a2 NON-COMMUTATIVE x0, a1||a3 NON-COMMUTATIVE x0, a2||a3 NON-COMMUTATIVE x0, a0||a0 INTERFERING x0, a1||a1 INTERFERING x0, a2||a2 INTERFERING x0\n[conformance] Violation (ENABLED_REJECTED): episode 2 step 1 (`a2` rejected): the action could fire in every possible pre-state\n[conformance]   observed abstract: {\"v0\": 1, \"v1\": 1}\n[xiryu] Scope: one driven run (episode 2) that the spec does not explain (ENABLED_REJECTED); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#31": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":75,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":false,\"require_action_coverage\":false,\"require_enabled\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"env\",\"a3\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[\"a2\"],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":5,\"parallel\":0,\"applied\":4,\"rejected\":1},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":1,\"attempted_enabled\":1,\"applied\":0,\"rejected\":1},\"a1\":{\"role\":\"input\",\"attempted\":1,\"attempted_enabled\":1,\"applied\":1,\"rejected\":0},\"a2\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a3\":{\"role\":\"input\",\"attempted\":3,\"attempted_enabled\":3,\"applied\":3,\"rejected\":0}},\"actions_never_applied\":[\"a0\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a3\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a1\",\"a3\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a3\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"ENABLED_REJECTED\",\"episode\":0,\"step\":5,\"detail\":\"episode 0 step 5 (`a0` rejected): the action could fire in every possible pre-state\",\"observed\":{\"v0\":1,\"v1\":2},\"prev_belief_size\":3,\"prev_belief_sample\":[{\"v0\":1,\"v1\":2,\"v2\":0},{\"v0\":1,\"v1\":2,\"v2\":1},{\"v0\":1,\"v1\":2,\"v2\":2}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":3,\"v1\":2}},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":2,\"v1\":2},\"detail\":null},{\"op\":\"step\",\"action\":\"a3\",\"outcome\":\"applied\",\"state\":{\"v0\":1,\"v1\":2},\"detail\":null},{\"op\":\"step\",\"action\":\"a3\",\"outcome\":\"applied\",\"state\":{\"v0\":1,\"v1\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a3\",\"outcome\":\"applied\",\"state\":{\"v0\":1,\"v1\":2},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"rejected\",\"state\":{\"v0\":1,\"v1\":2},\"detail\":null}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (ENABLED_REJECTED); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, env actions the implementation did not declare (a2), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#32": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":81,\"timeout_s\":20,\"parallel_rate\":0.6,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":2,\"steps\":5,\"parallel\":6,\"applied\":16,\"rejected\":1},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":1,\"attempted_enabled\":0,\"applied\":0,\"rejected\":1},\"a1\":{\"role\":\"input\",\"attempted\":9,\"attempted_enabled\":9,\"applied\":9,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":7,\"attempted_enabled\":7,\"applied\":7,\"rejected\":0}},\"actions_never_applied\":[\"a0\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a1\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":4},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":2}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"NON_LINEARIZABLE\",\"episode\":1,\"step\":5,\"detail\":\"episode 1 step 5 (`a1` applied || `a1` applied): no serial order of the fired actions explains the outcomes and the final state\",\"observed\":{\"v0\":0,\"v1\":2,\"v2\":2},\"prev_belief_size\":2,\"prev_belief_sample\":[{\"v0\":0,\"v1\":2,\"v2\":3,\"v3\":1},{\"v0\":0,\"v1\":2,\"v2\":3,\"v3\":2}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":0,\"v1\":0,\"v2\":1}},{\"op\":\"parallel\",\"actions\":[\"a1\",\"a1\"],\"outcomes\":[\"applied\",\"applied\"],\"state\":{\"v0\":0,\"v1\":2,\"v2\":2},\"details\":[null,\"x\"],\"linearization\":[\"a1\",\"a1\"]},{\"op\":\"step\",\"action\":\"a2\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":2,\"v2\":2},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":2,\"v2\":3},\"detail\":null},{\"op\":\"step\",\"action\":\"a2\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":2,\"v2\":3},\"detail\":null},{\"op\":\"parallel\",\"actions\":[\"a1\",\"a1\"],\"outcomes\":[\"applied\",\"applied\"],\"state\":{\"v0\":0,\"v1\":2,\"v2\":2},\"details\":[\"x\",\"x\"]}]},\"scope\":\"one driven run (episode 1) that the spec does not explain (NON_LINEARIZABLE); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#33": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":89,\"timeout_s\":20,\"parallel_rate\":0.6,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"env\",\"a1\":\"input\",\"a2\":\"input\"},\"handshake\":{\"env\":[\"a0\"],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":1,\"parallel\":1,\"applied\":3,\"rejected\":0},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"env\",\"attempted\":1,\"attempted_enabled\":1,\"applied\":1,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":2,\"attempted_enabled\":2,\"applied\":2,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0}},\"actions_never_applied\":[\"a2\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a1\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":1}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"EFFECT_MISMATCH\",\"episode\":0,\"step\":2,\"detail\":\"episode 0 step 2 (`a0` applied): the new state does not match `a0` effect, auto-frame or `trans`\",\"observed\":{\"v0\":3,\"v1\":1},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":3,\"v1\":3}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":1,\"v1\":2}},{\"op\":\"parallel\",\"actions\":[\"a1\",\"a1\"],\"outcomes\":[\"applied\",\"applied\"],\"state\":{\"v0\":3,\"v1\":3},\"details\":[\"x\",\"x\"],\"linearization\":[\"a1\",\"a1\"]},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":3,\"v1\":1},\"detail\":null}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (EFFECT_MISMATCH); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#34": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 1 episode(s), 3 step(s) + 0 parallel firing(s) (2 applied, 1 rejected); seed 96, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=env, a1=input, a2=env, a3=input; UNDRIVEN_ENV: a0\n[conformance] Applied: a0 0, a1 0, a2 2, a3 0; never applied: a1, a3\n[conformance] Parallel pairs: a2||a3 CONFLICT x0, a1||a1 INTERFERING x0, a1||a2 INTERFERING x0, a1||a3 INTERFERING x0, a2||a2 INTERFERING x0, a3||a3 INTERFERING x0\n[conformance] Violation (EFFECT_MISMATCH): episode 0 step 3 (`a2` applied): the new state does not match `a2` effect, auto-frame or `trans`\n[conformance]   observed abstract: {\"v0\": 1, \"v1\": 1, \"v2\": 0}\n[xiryu] Scope: one driven run (episode 0) that the spec does not explain (EFFECT_MISMATCH); not a proof about other runs; unmodeled: runs, states and interleavings not driven, env actions the implementation did not declare (a0), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#35": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"COVERAGE_INSUFFICIENT\",\"exit_code\":3,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":105,\"timeout_s\":20,\"parallel_rate\":0.6,\"check_init\":false,\"require_action_coverage\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":6,\"steps\":14,\"parallel\":22,\"applied\":54,\"rejected\":4},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":33,\"attempted_enabled\":33,\"applied\":33,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":21,\"attempted_enabled\":21,\"applied\":21,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":4,\"attempted_enabled\":0,\"applied\":0,\"rejected\":4}},\"actions_never_applied\":[\"a2\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a1\",\"a2\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":10},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":6},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":6},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":null,\"scope\":\"the driven episodes conform, but some drivable action was never applied (--require-action-coverage); dynamic conformance, not a proof\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/status=\"COVERAGE_INSUFFICIENT\""
+   ]
+  },
+  "conformance#36": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 2 episode(s), 12 step(s) + 0 parallel firing(s) (8 applied, 4 rejected); seed 107, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=env, a1=input, a2=env; UNDRIVEN_ENV: a0\n[conformance] Applied: a0 0, a1 6, a2 2; never applied: -\n[conformance] Parallel pairs: a2||a2 CONFLICT x0, a1||a2 NON-COMMUTATIVE x0, a1||a1 INTERFERING x0\n[conformance] Violation (ENABLED_REJECTED): episode 1 step 6 (`a2` rejected): the action could fire in every possible pre-state\n[conformance]   observed abstract: {\"v0\": 2, \"v1\": 1}\n[xiryu] Scope: one driven run (episode 1) that the spec does not explain (ENABLED_REJECTED); not a proof about other runs; unmodeled: runs, states and interleavings not driven, env actions the implementation did not declare (a0), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#37": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":111,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\",\"a3\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":6,\"steps\":36,\"parallel\":0,\"applied\":24,\"rejected\":11},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":7,\"attempted_enabled\":7,\"applied\":7,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":7,\"attempted_enabled\":7,\"applied\":7,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":10,\"attempted_enabled\":2,\"applied\":2,\"rejected\":8},\"a3\":{\"role\":\"input\",\"attempted\":12,\"attempted_enabled\":12,\"applied\":8,\"rejected\":3}},\"actions_never_applied\":[],\"parallel_pairs\":[{\"pair\":[\"a1\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a2\",\"a3\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a3\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a1\",\"a3\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a3\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"IMPLEMENTATION_ERROR\",\"episode\":5,\"step\":6,\"detail\":\"episode 5 step 6 (`a3` error): the implementation reported an error\",\"observed\":null,\"prev_belief_size\":2,\"prev_belief_sample\":[{\"v0\":1,\"v1\":0},{\"v0\":1,\"v1\":2}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":1}},{\"op\":\"step\",\"action\":\"a2\",\"outcome\":\"rejected\",\"state\":{\"v0\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a3\",\"outcome\":\"rejected\",\"state\":{\"v0\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a3\",\"outcome\":\"error\",\"state\":{\"v0\":1},\"detail\":null}]},\"scope\":\"one driven run (episode 5) that the spec does not explain (IMPLEMENTATION_ERROR); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#38": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[conformance] Result: COVERAGE_INSUFFICIENT\n[conformance] Detail: 6 episode(s), 6 step(s) + 0 parallel firing(s) (0 applied, 6 rejected); seed 112, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input; UNDRIVEN_ENV: -\n[conformance] Applied: a0 0, a1 0; never applied: a0, a1\n[conformance] Parallel pairs: a0||a0 CONFLICT x0, a0||a1 INTERFERING x0, a1||a1 INTERFERING x0\n[xiryu] Scope: the driven episodes conform, but some drivable action was never applied (--require-action-coverage); dynamic conformance, not a proof; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: COVERAGE_INSUFFICIENT"
+   ]
+  },
+  "conformance#39": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 1 episode(s), 0 step(s) + 1 parallel firing(s) (2 applied, 0 rejected); seed 114, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=env, a2=env; UNDRIVEN_ENV: -\n[conformance] Applied: a0 1, a1 1, a2 0; never applied: a2\n[conformance] Parallel pairs: a0||a1 CONFLICT x1, a0||a2 CONFLICT x0, a1||a1 CONFLICT x0, a1||a2 CONFLICT x0, a0||a0 INTERFERING x0, a2||a2 INTERFERING x0\n[conformance] Violation (NON_LINEARIZABLE): episode 0 step 1 (`a0` applied || `a1` applied): no serial order of the fired actions explains the outcomes and the final state\n[conformance]   observed abstract: {\"v0\": 1}\n[xiryu] Scope: one driven run (episode 0) that the spec does not explain (NON_LINEARIZABLE); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#4": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMS\n[conformance] Detail: 6 episode(s), 25 step(s) + 11 parallel firing(s) (38 applied, 9 rejected); seed 4, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input, a2=env; UNDRIVEN_ENV: a2\n[conformance] Applied: a0 38, a1 0, a2 0; never applied: a1\n[conformance] Parallel pairs: a0||a0 INTERFERING x11, a0||a1 INTERFERING x0, a1||a1 INTERFERING x0\n[xiryu] Scope: 6 driven episode(s) (25 steps, 11 parallel firings, depth <= 6, seed 4) of the implementation conform to the spec through the projection; dynamic conformance, not a proof; unmodeled: runs, states and interleavings not driven, env actions the implementation did not declare (a2), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMS"
+   ]
+  },
+  "conformance#40": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 1 episode(s), 2 step(s) + 0 parallel firing(s) (1 applied, 0 rejected); seed 135, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input, a2=env; UNDRIVEN_ENV: a2\n[conformance] Applied: a0 0, a1 1, a2 0; never applied: a0\n[conformance] Parallel pairs: a0||a0 INTERFERING x0, a0||a1 INTERFERING x0, a1||a1 INTERFERING x0\n[conformance] Violation (IMPLEMENTATION_ERROR): episode 0 step 2 (`a0` error): the implementation reported an error\n[xiryu] Scope: one driven run (episode 0) that the spec does not explain (IMPLEMENTATION_ERROR); not a proof about other runs; unmodeled: runs, states and interleavings not driven, env actions the implementation did not declare (a2), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#41": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 3 episode(s), 13 step(s) + 0 parallel firing(s) (11 applied, 2 rejected); seed 175, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=env, a2=env; UNDRIVEN_ENV: -\n[conformance] Applied: a0 3, a1 3, a2 5; never applied: -\n[conformance] Parallel pairs: a0||a1 CONFLICT x0, a0||a2 NON-COMMUTATIVE x0, a1||a2 NON-COMMUTATIVE x0, a0||a0 INTERFERING x0, a1||a1 INTERFERING x0, a2||a2 INTERFERING x0\n[conformance] Violation (GUARD_FALSE): episode 2 step 1 (`a1` applied): applied, but the spec guard of `a1` is false in every belief state\n[conformance]   observed abstract: {\"v0\": 1, \"v1\": 0, \"v2\": 0}\n[xiryu] Scope: one driven run (episode 2) that the spec does not explain (GUARD_FALSE); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#42": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 1 episode(s), 0 step(s) + 0 parallel firing(s) (0 applied, 0 rejected); seed 198, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=env; UNDRIVEN_ENV: a1\n[conformance] Applied: a0 0, a1 0; never applied: a0\n[conformance] Parallel pairs: a0||a0 INTERFERING x0\n[conformance] Violation (INIT_VIOLATED): episode 0 reset: no abstract state consistent with the reset state satisfies `init`\n[conformance]   observed abstract: {\"v0\": 3}\n[xiryu] Scope: one driven run (episode 0) that the spec does not explain (INIT_VIOLATED); not a proof about other runs; unmodeled: runs, states and interleavings not driven, env actions the implementation did not declare (a1), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#43": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"COVERAGE_INSUFFICIENT\",\"exit_code\":3,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":203,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":true,\"require_action_coverage\":true,\"require_enabled\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"env\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[\"a2\"],\"implementation_exit_code\":0,\"stats\":{\"episodes\":6,\"steps\":36,\"parallel\":0,\"applied\":31,\"rejected\":5},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":5,\"attempted_enabled\":0,\"applied\":0,\"rejected\":5},\"a1\":{\"role\":\"input\",\"attempted\":31,\"attempted_enabled\":31,\"applied\":31,\"rejected\":0},\"a2\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0}},\"actions_never_applied\":[\"a0\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a1\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":null,\"scope\":\"the driven episodes conform, but some drivable action was never applied (--require-action-coverage); dynamic conformance, not a proof\",\"unmodeled\":\"runs, states and interleavings not driven, env actions the implementation did not declare (a2), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/status=\"COVERAGE_INSUFFICIENT\""
+   ]
+  },
+  "conformance#44": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":231,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":true,\"require_action_coverage\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":0,\"parallel\":0,\"applied\":0,\"rejected\":0},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0}},\"actions_never_applied\":[\"a0\",\"a1\",\"a2\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"ASSUME_VIOLATED\",\"episode\":0,\"step\":0,\"detail\":\"episode 0 reset: no abstract state consistent with the observation satisfies `assume`/`rule`\",\"observed\":{\"v0\":1,\"v1\":2},\"prev_belief_size\":null,\"prev_belief_sample\":null,\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":1,\"v1\":2}}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (ASSUME_VIOLATED); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#45": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":232,\"timeout_s\":20,\"parallel_rate\":0.25,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"input\",\"a1\":\"env\",\"a2\":\"env\"},\"handshake\":{\"env\":[\"a1\",\"a2\"],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":5,\"steps\":16,\"parallel\":3,\"applied\":12,\"rejected\":10},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":10,\"attempted_enabled\":2,\"applied\":6,\"rejected\":4},\"a1\":{\"role\":\"env\",\"attempted\":5,\"attempted_enabled\":1,\"applied\":1,\"rejected\":4},\"a2\":{\"role\":\"env\",\"attempted\":7,\"attempted_enabled\":3,\"applied\":5,\"rejected\":2}},\"actions_never_applied\":[],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a0\"],\"kind\":\"CONFLICT\",\"fired\":1},{\"pair\":[\"a0\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a1\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":1},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"CONFLICT\",\"fired\":1},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"GUARD_FALSE\",\"episode\":4,\"step\":2,\"detail\":\"episode 4 step 2 (`a2` applied): applied, but the spec guard of `a2` is false in every belief state\",\"observed\":{\"v0\":0,\"v1\":1},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":0,\"v1\":1,\"v2\":1}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":1,\"v1\":1}},{\"op\":\"parallel\",\"actions\":[\"a2\",\"a2\"],\"outcomes\":[\"applied\",\"rejected\"],\"state\":{\"v0\":0,\"v1\":1},\"details\":[\"x\",\"x\"],\"linearization\":[\"a2\",\"a2\"]},{\"op\":\"step\",\"action\":\"a2\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":1},\"detail\":null}]},\"scope\":\"one driven run (episode 4) that the spec does not explain (GUARD_FALSE); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#46": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":243,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":true,\"require_action_coverage\":false,\"require_enabled\":true},\"roles\":{\"a0\":\"env\",\"a1\":\"input\",\"a2\":\"input\",\"a3\":\"input\"},\"handshake\":{\"env\":[\"a0\"],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":2,\"steps\":12,\"parallel\":0,\"applied\":10,\"rejected\":1},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":9,\"attempted_enabled\":9,\"applied\":8,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":1,\"attempted_enabled\":0,\"applied\":0,\"rejected\":1},\"a3\":{\"role\":\"input\",\"attempted\":2,\"attempted_enabled\":2,\"applied\":2,\"rejected\":0}},\"actions_never_applied\":[\"a0\",\"a2\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a3\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a2\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a2\",\"a3\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a3\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"IMPLEMENTATION_ERROR\",\"episode\":1,\"step\":6,\"detail\":\"episode 1 step 6 (`a1` error): the implementation reported an error\",\"observed\":null,\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":0,\"v1\":2,\"v2\":0,\"v3\":0}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":0,\"v1\":1,\"v2\":0,\"v3\":0}},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":1,\"v2\":0,\"v3\":0},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":1,\"v2\":0,\"v3\":0},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":1,\"v2\":0,\"v3\":0},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":1,\"v2\":0,\"v3\":0},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":2,\"v2\":0,\"v3\":0},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"error\",\"state\":{\"v0\":0,\"v1\":2,\"v2\":0,\"v3\":0},\"detail\":null}]},\"scope\":\"one driven run (episode 1) that the spec does not explain (IMPLEMENTATION_ERROR); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#47": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 5 episode(s), 29 step(s) + 0 parallel firing(s) (24 applied, 4 rejected); seed 247, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input, a2=input, a3=input; UNDRIVEN_ENV: -\n[conformance] Applied: a0 9, a1 6, a2 8, a3 1; never applied: -\n[conformance] Parallel pairs: a2||a3 CONFLICT x0, a0||a1 NON-COMMUTATIVE x0, a0||a3 NON-COMMUTATIVE x0, a1||a2 NON-COMMUTATIVE x0, a0||a0 INTERFERING x0, a1||a1 INTERFERING x0, a1||a3 INTERFERING x0, a2||a2 INTERFERING x0, a3||a3 INTERFERING x0\n[conformance] Violation (IMPLEMENTATION_ERROR): episode 4 step 5 (`a2` error): the implementation reported an error\n[xiryu] Scope: one driven run (episode 4) that the spec does not explain (IMPLEMENTATION_ERROR); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#48": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 1 episode(s), 0 step(s) + 0 parallel firing(s) (0 applied, 0 rejected); seed 287, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=env, a2=env, a3=input; UNDRIVEN_ENV: -\n[conformance] Applied: a0 0, a1 0, a2 0, a3 0; never applied: a0, a1, a2, a3\n[conformance] Parallel pairs: a1||a3 CONFLICT x0, a0||a1 NON-COMMUTATIVE x0, a0||a0 INTERFERING x0, a0||a2 INTERFERING x0, a1||a1 INTERFERING x0, a1||a2 INTERFERING x0, a2||a2 INTERFERING x0, a2||a3 INTERFERING x0, a3||a3 INTERFERING x0\n[conformance] Violation (ASSUME_VIOLATED): episode 0 reset: no abstract state consistent with the observation satisfies `assume`/`rule`\n[conformance]   observed abstract: {\"v0\": 1, \"v1\": 2, \"v2\": 2, \"v3\": 0}\n[xiryu] Scope: one driven run (episode 0) that the spec does not explain (ASSUME_VIOLATED); not a proof about other runs; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#49": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":314,\"timeout_s\":20,\"parallel_rate\":1,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"input\",\"a1\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":0,\"parallel\":0,\"applied\":0,\"rejected\":0},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0},\"a1\":{\"role\":\"input\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0}},\"actions_never_applied\":[\"a0\",\"a1\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a1\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"INIT_VIOLATED\",\"episode\":0,\"step\":0,\"detail\":\"episode 0 reset: no abstract state consistent with the reset state satisfies `init`\",\"observed\":{\"v0\":2},\"prev_belief_size\":null,\"prev_belief_sample\":null,\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":2}}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (INIT_VIOLATED); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#5": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMS\",\"exit_code\":0,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":5,\"timeout_s\":20,\"parallel_rate\":0.6,\"check_init\":false,\"require_action_coverage\":false},\"roles\":{\"a0\":\"input\",\"a1\":\"env\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[\"a1\"],\"implementation_exit_code\":0,\"stats\":{\"episodes\":6,\"steps\":6,\"parallel\":0,\"applied\":0,\"rejected\":6},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":6,\"attempted_enabled\":0,\"applied\":0,\"rejected\":6},\"a1\":{\"role\":\"env\",\"attempted\":0,\"attempted_enabled\":0,\"applied\":0,\"rejected\":0}},\"actions_never_applied\":[\"a0\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":null,\"scope\":\"6 driven episode(s) (6 steps, 0 parallel firings, depth <= 6, seed 5) of the implementation conform to the spec through the projection; dynamic conformance, not a proof\",\"unmodeled\":\"runs, states and interleavings not driven, env actions the implementation did not declare (a1), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/status=\"CONFORMS\""
+   ]
+  },
+  "conformance#50": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 2 episode(s), 8 step(s) + 0 parallel firing(s) (8 applied, 0 rejected); seed 339, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=env, a1=input, a2=input; UNDRIVEN_ENV: a0\n[conformance] Applied: a0 0, a1 3, a2 5; never applied: -\n[conformance] Parallel pairs: a1||a1 INTERFERING x0, a1||a2 INTERFERING x0, a2||a2 INTERFERING x0\n[conformance] Violation (EFFECT_MISMATCH): episode 1 step 2 (`a2` applied): the new state does not match `a2` effect, auto-frame or `trans`\n[conformance]   observed abstract: {\"v0\": 1}\n[xiryu] Scope: one driven run (episode 1) that the spec does not explain (EFFECT_MISMATCH); not a proof about other runs; unmodeled: runs, states and interleavings not driven, env actions the implementation did not declare (a0), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#51": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMANCE_VIOLATED\n[conformance] Detail: 2 episode(s), 8 step(s) + 3 parallel firing(s) (13 applied, 1 rejected); seed 352, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input, a2=env, a3=input; UNDRIVEN_ENV: a2\n[conformance] Applied: a0 0, a1 12, a2 0, a3 1; never applied: a0\n[conformance] Parallel pairs: a0||a1 CONFLICT x0, a3||a3 CONFLICT x0, a0||a0 INTERFERING x0, a1||a1 INTERFERING x3\n[conformance] Violation (GUARD_FALSE): episode 1 step 5 (`a3` applied): applied, but the spec guard of `a3` is false in every belief state\n[conformance]   observed abstract: {\"v0\": 1, \"v1\": 0, \"v2\": 1}\n[xiryu] Scope: one driven run (episode 1) that the spec does not explain (GUARD_FALSE); not a proof about other runs; unmodeled: runs, states and interleavings not driven, env actions the implementation did not declare (a2), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMANCE_VIOLATED"
+   ]
+  },
+  "conformance#52": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":363,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":true,\"require_action_coverage\":false,\"require_enabled\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":1,\"steps\":4,\"parallel\":0,\"applied\":3,\"rejected\":1},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":2,\"attempted_enabled\":1,\"applied\":1,\"rejected\":1},\"a1\":{\"role\":\"input\",\"attempted\":2,\"attempted_enabled\":0,\"applied\":2,\"rejected\":0}},\"actions_never_applied\":[],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a0\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"EFFECT_MISMATCH\",\"episode\":0,\"step\":4,\"detail\":\"episode 0 step 4 (`a1` applied): the new state does not match `a1` effect, auto-frame or `trans`\",\"observed\":{\"v0\":0},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":1,\"v1\":2}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":0}},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"rejected\",\"state\":{\"v0\":0},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":0},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":1},\"detail\":null},{\"op\":\"step\",\"action\":\"a1\",\"outcome\":\"applied\",\"state\":{\"v0\":0},\"detail\":null}]},\"scope\":\"one driven run (episode 0) that the spec does not explain (EFFECT_MISMATCH); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#53": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":369,\"timeout_s\":20,\"parallel_rate\":0.6,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"env\",\"a1\":\"input\"},\"handshake\":{\"env\":[\"a0\"],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":6,\"steps\":6,\"parallel\":0,\"applied\":1,\"rejected\":5},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"env\",\"attempted\":4,\"attempted_enabled\":0,\"applied\":1,\"rejected\":3},\"a1\":{\"role\":\"input\",\"attempted\":2,\"attempted_enabled\":0,\"applied\":0,\"rejected\":2}},\"actions_never_applied\":[\"a1\"],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a0\"],\"kind\":\"CONFLICT\",\"fired\":0},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"GUARD_FALSE\",\"episode\":5,\"step\":1,\"detail\":\"episode 5 step 1 (`a0` applied): applied, but the spec guard of `a0` is false in every belief state\",\"observed\":{\"v0\":0,\"v1\":3,\"v2\":0},\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":0,\"v1\":3,\"v2\":0}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":0,\"v1\":3,\"v2\":0}},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"applied\",\"state\":{\"v0\":0,\"v1\":3,\"v2\":0},\"detail\":null}]},\"scope\":\"one driven run (episode 5) that the spec does not explain (GUARD_FALSE); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  },
+  "conformance#6": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMS\n[conformance] Detail: 6 episode(s), 0 step(s) + 36 parallel firing(s) (72 applied, 0 rejected); seed 6, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=env, a1=input, a2=input, a3=env; UNDRIVEN_ENV: a3\n[conformance] Applied: a0 38, a1 34, a2 0, a3 0; never applied: a2\n[conformance] Parallel pairs: a1||a2 CONFLICT x0, a2||a2 CONFLICT x0, a0||a1 NON-COMMUTATIVE x16, a0||a2 NON-COMMUTATIVE x0, a0||a0 INTERFERING x11, a1||a1 INTERFERING x9\n[xiryu] Scope: 6 driven episode(s) (0 steps, 36 parallel firings, depth <= 6, seed 6) of the implementation conform to the spec through the projection; dynamic conformance, not a proof; unmodeled: runs, states and interleavings not driven, env actions the implementation did not declare (a3), implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMS"
+   ]
+  },
+  "conformance#7": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMS\",\"exit_code\":0,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":7,\"timeout_s\":20,\"parallel_rate\":0,\"check_init\":true,\"require_action_coverage\":true},\"roles\":{\"a0\":\"input\",\"a1\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":6,\"steps\":36,\"parallel\":0,\"applied\":35,\"rejected\":1},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":26,\"attempted_enabled\":26,\"applied\":25,\"rejected\":1},\"a1\":{\"role\":\"input\",\"attempted\":10,\"attempted_enabled\":10,\"applied\":10,\"rejected\":0}},\"actions_never_applied\":[],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":null,\"scope\":\"6 driven episode(s) (36 steps, 0 parallel firings, depth <= 6, seed 7) of the implementation conform to the spec through the projection; dynamic conformance, not a proof\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/status=\"CONFORMS\""
+   ]
+  },
+  "conformance#8": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[conformance] Result: CONFORMS\n[conformance] Detail: 6 episode(s), 36 step(s) + 0 parallel firing(s) (36 applied, 0 rejected); seed 11, depth 6; dynamic conformance, not a proof\n[conformance] Roles: a0=input, a1=input; UNDRIVEN_ENV: -\n[conformance] Applied: a0 20, a1 16; never applied: -\n[conformance] Parallel pairs: a0||a1 NON-COMMUTATIVE x0, a0||a0 INTERFERING x0, a1||a1 INTERFERING x0\n[xiryu] Scope: 6 driven episode(s) (36 steps, 0 parallel firings, depth <= 6, seed 11) of the implementation conform to the spec through the projection; dynamic conformance, not a proof; unmodeled: runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\n",
+   "verdict": [
+    "[conformance] Result: CONFORMS"
+   ]
+  },
+  "conformance#9": {
+   "level": "exact",
+   "rc": 1,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-conformance/v1\",\"status\":\"CONFORMANCE_VIOLATED\",\"exit_code\":1,\"assurance\":\"dynamic conformance of the driven runs only; not a proof\",\"command\":[\"<PYTHON>\",\"-B\",\"impl.py\",\"impl.json\"],\"protocol\":\"xiryu-stdio/v1\",\"settings\":{\"episodes\":6,\"depth\":6,\"seed\":12,\"timeout_s\":20,\"parallel_rate\":0.25,\"check_init\":true,\"require_action_coverage\":false},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\",\"a3\":\"input\"},\"handshake\":{\"env\":[],\"parallel\":true},\"undriven_env\":[],\"implementation_exit_code\":0,\"stats\":{\"episodes\":5,\"steps\":22,\"parallel\":4,\"applied\":26,\"rejected\":3},\"coverage\":{\"actions\":{\"a0\":{\"role\":\"input\",\"attempted\":9,\"attempted_enabled\":9,\"applied\":7,\"rejected\":1},\"a1\":{\"role\":\"input\",\"attempted\":9,\"attempted_enabled\":9,\"applied\":9,\"rejected\":0},\"a2\":{\"role\":\"input\",\"attempted\":6,\"attempted_enabled\":6,\"applied\":4,\"rejected\":2},\"a3\":{\"role\":\"input\",\"attempted\":6,\"attempted_enabled\":6,\"applied\":6,\"rejected\":0}},\"actions_never_applied\":[],\"parallel_pairs\":[{\"pair\":[\"a0\",\"a2\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":1},{\"pair\":[\"a1\",\"a3\"],\"kind\":\"NON-COMMUTATIVE\",\"fired\":1},{\"pair\":[\"a0\",\"a0\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a0\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a1\",\"a1\"],\"kind\":\"INTERFERING\",\"fired\":1},{\"pair\":[\"a1\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":1},{\"pair\":[\"a2\",\"a2\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a2\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0},{\"pair\":[\"a3\",\"a3\"],\"kind\":\"INTERFERING\",\"fired\":0}],\"counted_over\":\"every driven step until the first violation\"},\"violation\":{\"reason_code\":\"IMPLEMENTATION_ERROR\",\"episode\":4,\"step\":2,\"detail\":\"episode 4 step 2 (`a0` error): the implementation reported an error\",\"observed\":null,\"prev_belief_size\":1,\"prev_belief_sample\":[{\"v0\":2,\"v1\":3,\"v2\":0}],\"log\":[{\"op\":\"reset\",\"state\":{\"v0\":0,\"v1\":3,\"v2\":0}},{\"op\":\"step\",\"action\":\"a3\",\"outcome\":\"applied\",\"state\":{\"v0\":2,\"v1\":3,\"v2\":0},\"detail\":null},{\"op\":\"step\",\"action\":\"a0\",\"outcome\":\"error\",\"state\":{\"v0\":2,\"v1\":1,\"v2\":0},\"detail\":null}]},\"scope\":\"one driven run (episode 4) that the spec does not explain (IMPLEMENTATION_ERROR); not a proof about other runs\",\"unmodeled\":\"runs, states and interleavings not driven, implementation behaviour the projection (obs.toml) does not read, anything not declared in the spec\"}\n",
+   "verdict": [
+    "json:/exit_code=1",
+    "json:/status=\"CONFORMANCE_VIOLATED\""
+   ]
+  }
+ },
+ "corpus": "conformance",
+ "updates": [
+  {
+   "added": [
+    "conformance#0",
+    "conformance#1",
+    "conformance#10",
+    "conformance#11",
+    "conformance#12",
+    "conformance#13",
+    "conformance#14",
+    "conformance#15",
+    "conformance#16",
+    "conformance#17",
+    "conformance#18",
+    "conformance#19",
+    "conformance#2",
+    "conformance#20",
+    "conformance#21",
+    "conformance#22",
+    "conformance#23",
+    "conformance#24",
+    "conformance#25",
+    "conformance#26",
+    "conformance#27",
+    "conformance#28",
+    "conformance#29",
+    "conformance#3",
+    "conformance#30",
+    "conformance#31",
+    "conformance#32",
+    "conformance#33",
+    "conformance#34",
+    "conformance#35",
+    "conformance#36",
+    "conformance#37",
+    "conformance#38",
+    "conformance#39",
+    "conformance#4",
+    "conformance#40",
+    "conformance#41",
+    "conformance#42",
+    "conformance#43",
+    "conformance#44",
+    "conformance#45",
+    "conformance#46",
+    "conformance#47",
+    "conformance#48",
+    "conformance#49",
+    "conformance#5",
+    "conformance#50",
+    "conformance#51",
+    "conformance#52",
+    "conformance#53",
+    "conformance#6",
+    "conformance#7",
+    "conformance#8",
+    "conformance#9"
+   ],
+   "changed": [],
+   "reason": "The Python conformance driver and test plan tools are removed. These cases record what they and the native binary agreed on",
+   "removed": []
+  }
+ ]
+}

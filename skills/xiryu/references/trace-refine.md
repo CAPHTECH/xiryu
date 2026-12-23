@@ -2,7 +2,7 @@
 
 ## When to use
 
-Use `xiryu trace refine` to check whether recorded raw JSON / JSONL implementation snapshots refine an abstract `.xry` spec (or declarative `--domain` `.dsl` spec) through a fail-closed `obs.toml` observation projection.
+Use `xiryu trace refine` to check whether recorded raw JSON / JSONL implementation snapshots refine an abstract `.xry` spec (or declarative `--domain` `.dsl` spec) through a fail-closed `obs.toml` observation projection. For a log that already has every variable in the names of the spec, use [`trace check`](trace-check.md).
 
 When a spec declares 1-arg finite `map` / `set` state (`.xry` `map`/`set` or declarative `--domain` Phase 2 `map`/`set` and per-field record-valued maps / pools), use whole-map JSON object projection `m = 'object($.path, value_expr[, default = expr])'` in `obs.toml` `[map]` instead of hand-writing one `[map]` entry per cell. The same `obs.toml` works across `xiryu trace refine`, `xiryu trace attest`, `xiryu conformance`, and `xiryu distinguish`.
 

@@ -14,6 +14,8 @@ xiryu trace refine --json SPEC.xry obs.toml run.json     # one compact JSON line
 
 **Assurance.** A pass is `CONFORMS`: every given trace is explained by the spec. It is not a proof (`refine` proves `REFINES` for all design states with DRAT certificates; `trace refine` only covers the observed runs), and by default it does not check the spec's properties (`--check-properties` checks `forbid` along every explanation, see below): prove them on the spec with `check`, and use refinement transitivity (implementation trace ⊑ `.xry` ⊑ requirements) to carry them over. The Rust `xiryu-forge` worker parses the spec and Python checks the trace. The checker runs CaDiCaL and `xiryu-kernel` only for a `.dsl` spec's translation validation (`--domain`) and for `--emit-certificate`.
 
+A log that has every variable of the spec, in its names, needs no `obs.toml`: use [`trace check`](../skills/xiryu/references/trace-check.md), with `--domain` for a `.dsl`.
+
 ## Declarative `.dsl` upper spec (`--domain`)
 
 With `--domain DOMAIN`, SPEC is a declarative `.dsl` of that declarative domain (a built-in template such as `state_machine` or `workflow`, a `domains/<name>` directory with `domain.toml`, or a `.toml` schema path). The spec goes through the same pipeline as `refine --domain`: the declarative engine emits `.xry`, and its kernel-certified 1-step translation validation must pass; `DOMAIN MISMATCH` or an incomplete validation exits 2 with no verdict (this needs CaDiCaL and `xiryu-kernel`). A Python DSFL (such as `approval_flow`) is rejected with exit 2, and so is a `mode bmc` `.dsl` with `steps 0` (its translation validation skips the step relation, which a trace needs). There is no second translator: the trace is checked against the emitted `.xry`.

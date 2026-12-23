@@ -1,0 +1,4 @@
+schema = "xiryu-obs/v1"
+[map]
+report = "$.report"
+answer = "$.answer"

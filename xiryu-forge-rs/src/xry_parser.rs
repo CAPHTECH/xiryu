@@ -232,7 +232,7 @@ fn kind_str(kind: DeclKind) -> &'static str {
     }
 }
 
-fn strip_inline_comment(line: &str) -> &str {
+pub(crate) fn strip_inline_comment(line: &str) -> &str {
     match line.find('#') {
         Some(idx) => &line[..idx],
         None => line,

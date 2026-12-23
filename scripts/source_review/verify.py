@@ -1,5 +1,6 @@
 """Opt-in six-language regression suite, run with the pinned grammar pack."""
 import json
+import os
 import shlex
 from pathlib import Path
 import subprocess
@@ -56,20 +57,21 @@ class Languages(unittest.TestCase):
         expected = json.loads((EX/"ranking.json").read_bytes())
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            subprocess.run([sys.executable, "-B", ROOT/"xiryu-forge/delegate.py", "conformance",
+            subprocess.run([ROOT/"xiryu-forge-rs/target/release/xiryu", "conformance",
                             "--domain", "protocol", EX/"model.dsl", EX/"obs.toml", "--cmd", driver,
                             "--pbt", root/"sample", "--pbt-strategy", "coverage", "--episodes", "3",
                             "--depth", "4", "--seed", "7"], capture_output=True, timeout=60, check=True)
             for ext in ("ts", "rs", "kt", "go", "swift"):
                 with self.subTest(extension=ext):
-                    args = [sys.executable, "-B", CLI.with_name("dsfl_rank.py"), "--domain", "protocol",
+                    args = [ROOT/"xiryu-forge-rs/target/release/xiryu", "test", "rank", "--domain", "protocol",
                             "--source", EX/"languages"/("orders."+ext), "--req", EX/"required.txt",
                             "--cmd", driver, "--pbt-plan", root/"sample/plan.json", "--out", root/ext,
                             EX/"model.dsl", EX/"obs.toml"]
                     for label, mode in dict(saved="unsaved", message="missing_message",
                                             receipt="missing_receipt", both="both", retry="lost_on_retry").items():
                         args.extend(["--variant", label, driver+" "+mode])
-                    p = subprocess.run(args, capture_output=True, text=True, timeout=90)
+                    p = subprocess.run(args, capture_output=True, text=True, timeout=90,
+                                       env={**os.environ, "XIRYU_PYTHON": sys.executable})
                     self.assertEqual(p.returncode, 3, p.stdout+p.stderr)
                     report = json.loads(p.stdout)
                     for key in ("ranking", "baseline_detected", "additional_detected", "comparable"):

@@ -2,6 +2,7 @@
 //! discovered by `diff` (#159) or `ambiguity` (#162), integrating with `capability` (#160),
 //! `annotations` (`#: id:`), and `--baseline` git/file tampering detection (#164).
 use super::*;
+use crate::solver::probe_output;
 use crate::annotations::{
     read_dsl_annotations, read_xry_annotations, SpecAnnotations, TargetAnnotation,
 };
@@ -72,7 +73,7 @@ fn write_pretty_json(j: &Json, indent: usize, out: &mut String) {
     }
 }
 
-fn to_pretty_json(j: &Json) -> String {
+pub(super) fn to_pretty_json(j: &Json) -> String {
     let mut out = String::with_capacity(512);
     write_pretty_json(j, 0, &mut out);
     out.push('\n');
@@ -1625,6 +1626,7 @@ impl ModelEnv {
             let opts = ParseOptions {
                 base_dir,
                 source_name,
+                needs_steps: true,
                 ..Default::default()
             };
             let decl = parse_declarative_spec(&schema, raw_text, &opts)
@@ -3589,12 +3591,7 @@ fn git_repo_toplevel(near: &Path) -> Option<PathBuf> {
     } else {
         near.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."))
     };
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
+    let out = probe_output("git", Command::new("git").arg("-C").arg(dir).args(["rev-parse", "--show-toplevel"])).ok()?;
     if !out.status.success() {
         return None;
     }
@@ -3616,11 +3613,7 @@ fn repo_rel_path(toplevel: &Path, target: &Path) -> Option<String> {
 }
 
 fn git_show(toplevel: &Path, spec: &str) -> Result<String, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(toplevel)
-        .args(["show", spec])
-        .output()
+    let out = probe_output("git", Command::new("git").arg("-C").arg(toplevel).args(["show", spec]))
         .map_err(|e| format!("failed to run git show {spec}: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);

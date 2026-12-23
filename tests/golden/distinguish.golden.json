@@ -1,0 +1,766 @@
+{
+ "cases": {
+  "distinguish#0": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (CLOSURE_NO_DIFFERENCE) -- no observational difference found across 10 reachable product state(s) within horizon <= 5 (under current obs.toml and drivable actions)\n[distinguish] Mutant: M3 (weakening / weaken_action_guard / transitions, transitions_unchanged=false) @ l.xry:10\n[distinguish] Observation: observed=v0,v1,v2,v3, hidden=-, undriven_env=-\n[distinguish] Search: horizon=5, explored_product_states=10, stopped_by=closure, exhaustive_within_horizon=true\n[distinguish] Replay: UNPLAYED (CLOSURE_NO_DIFFERENCE) -- no --cmd provided and no distinguishing sequence found (CLOSURE_NO_DIFFERENCE)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 5 (10 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#1": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (DEPTH_LIMIT) -- no observational difference found within horizon <= 0 (1 product state(s) explored; depth limit reached)\n[distinguish] Observation: observed=v0,v1,v3, hidden=v2, undriven_env=-\n[distinguish] Search: horizon=0, explored_product_states=1, stopped_by=depth_limit, exhaustive_within_horizon=true\n[distinguish] Replay: UNPLAYED (DEPTH_LIMIT) -- no --cmd provided and no distinguishing sequence found (DEPTH_LIMIT)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 0 (1 product state(s) explored, stopped_by=depth_limit); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v2)\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#10": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: unknown mutant id 'M3' (available: M1, M2, L1, L2, P1, P2)\n",
+   "stdout": ""
+  },
+  "distinguish#11": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (DEPTH_LIMIT) -- no observational difference found within horizon <= 1 (3 product state(s) explored; depth limit reached)\n[distinguish] Observation: observed=v0,v1,v3, hidden=v2, undriven_env=a0,a3\n[distinguish] Search: horizon=1, explored_product_states=3, stopped_by=depth_limit, exhaustive_within_horizon=true\n[distinguish] Replay: UNPLAYED (DEPTH_LIMIT) -- no --cmd provided and no distinguishing sequence found (DEPTH_LIMIT)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 1 (3 product state(s) explored, stopped_by=depth_limit); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v2); undriven env actions (a0, a3)\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#12": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\"},\"drivable_actions\":[\"a0\",\"a1\",\"a2\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v2\"],\"hidden_variables\":[\"v1\"],\"ghost_variables\":[],\"rank\":true,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v1\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"CLOSURE_NO_DIFFERENCE\",\"detail\":\"no observational difference found across 1 reachable product state(s) within horizon <= 8 (under current obs.toml and drivable actions)\",\"transitions_changed\":null,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":1,\"max_depth_explored\":0,\"exhaustive_within_horizon\":true,\"reached_closure\":true,\"stopped_by\":\"closure\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"CLOSURE_NO_DIFFERENCE\",\"detail\":\"no --cmd provided and no distinguishing sequence found (CLOSURE_NO_DIFFERENCE)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 8 (1 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#13": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: observed variable `v0` has mismatched domain between models (int 0..3 vs int 0..4)\n",
+   "stdout": ""
+  },
+  "distinguish#14": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"mutant\",\"left_spec\":\"l.xry\",\"right_spec\":\"mutant:M3\",\"spec_domain\":null,\"mutant\":{\"id\":\"M3\",\"category\":\"weakening\",\"kind\":\"weaken_action_guard\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"location\":{\"file\":\"l.xry\",\"line\":11,\"original_line\":\"action a2: (v2 == A) => next.v1 == 2\"},\"label\":\"l.xry:11: action a2: (v2 == A) => next.v1 == 2  [guard -> true]\"},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"internal\"},\"drivable_actions\":[\"a0\",\"a1\",\"a2\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\",\"v3\"],\"hidden_variables\":[\"v2\"],\"ghost_variables\":[],\"rank\":true,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v2\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"DEPTH_LIMIT\",\"detail\":\"no observational difference found within horizon <= 1 (2 product state(s) explored; depth limit reached)\",\"transitions_changed\":null,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":1,\"max_states\":50000,\"explored_product_states\":2,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"depth_limit\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"DEPTH_LIMIT\",\"detail\":\"no --cmd provided and no distinguishing sequence found (DEPTH_LIMIT)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 1 (2 product state(s) explored, stopped_by=depth_limit); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v2)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#15": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"env\",\"a2\":\"input\",\"a3\":\"input\"},\"drivable_actions\":[\"a0\",\"a2\",\"a3\"],\"undriven_env\":[\"a1\"],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\",\"v2\"],\"hidden_variables\":[],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (state_observation) at step 1 via ['a0']\",\"transitions_changed\":true,\"diverging_step\":1,\"divergence_kind\":\"state_observation\",\"input_sequence\":[\"a0\"],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"v0\":1,\"v1\":\"A\",\"v2\":true},\"right_observed\":{\"v0\":1,\"v1\":\"A\",\"v2\":true},\"differs\":false},{\"step\":1,\"op\":\"step\",\"action\":\"a0\",\"left_outcome\":\"applied\",\"left_observed\":{\"v0\":1,\"v1\":\"A\",\"v2\":false},\"right_outcome\":\"applied\",\"right_observed\":{\"v0\":1,\"v1\":\"B\",\"v2\":true},\"differs\":true}],\"search\":{\"horizon\":3,\"max_states\":50000,\"explored_product_states\":1,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[\"a1\"],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 1 (horizon <= 3, 1 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; undriven env actions (a1)\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\""
+   ]
+  },
+  "distinguish#16": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (PROPERTY_ONLY_MUTATION) -- selected meta mutation P1 (property_strengthening / conjunct_split) leaves the finite transition relation unchanged; no finite input sequence can observationally distinguish the two transition models\n[distinguish] Mutant: P1 (property_strengthening / conjunct_split / property_only, transitions_unchanged=true) @ l.xry:10\n[distinguish] Observation: observed=v0,v1,v2, hidden=-, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=0, stopped_by=property_only, exhaustive_within_horizon=true\n[distinguish] Replay: UNPLAYED (PROPERTY_ONLY_MUTATION) -- implementation not replayed: selected mutation leaves transitions unchanged\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: not a proof of equivalence: selected meta mutation (PROPERTY_ONLY_MUTATION) leaves the finite transition relation unchanged; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#17": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (state_observation) at step 1 via ['a3']\n[distinguish] Observation: observed=v0, hidden=v1, undriven_env=-\n[distinguish] Search: horizon=5, explored_product_states=2, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: [\"a3\"]\n[distinguish]   step 0 (reset): left={\"v0\": 0} | right={\"v0\": 0}\n[distinguish]   step 1 (a3): left=applied {\"v0\": 1} | right=applied {\"v0\": 0}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 1 (horizon <= 5, 2 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#18": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (outcome_and_state) at step 1 via ['a1']\n[distinguish] Observation: observed=v0, hidden=v1,v2, undriven_env=a0\n[distinguish] Search: horizon=8, explored_product_states=1, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: [\"a1\"]\n[distinguish]   step 0 (reset): left={\"v0\": 1} | right={\"v0\": 1}\n[distinguish]   step 1 (a1): left=rejected {\"v0\": 1} | right=applied {\"v0\": 0}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 1 (horizon <= 8, 1 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1, v2); undriven env actions (a0)\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#19": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: l.xry: unsupported nondeterministic initial state (more than one legal initial state; distinguish currently supports deterministic models with a unique legal initial state)\n",
+   "stdout": ""
+  },
+  "distinguish#2": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: --env names a0, which are not env-role actions (declared env actions: -)\n",
+   "stdout": ""
+  },
+  "distinguish#20": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"env\",\"a2\":\"input\"},\"drivable_actions\":[\"a0\",\"a2\"],\"undriven_env\":[\"a1\"],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\",\"v2\"],\"hidden_variables\":[],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (outcome_and_state) at step 1 via ['a0']\",\"transitions_changed\":true,\"diverging_step\":1,\"divergence_kind\":\"outcome_and_state\",\"input_sequence\":[\"a0\"],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"v0\":1,\"v1\":0,\"v2\":1},\"right_observed\":{\"v0\":1,\"v1\":0,\"v2\":1},\"differs\":false},{\"step\":1,\"op\":\"step\",\"action\":\"a0\",\"left_outcome\":\"rejected\",\"left_observed\":{\"v0\":1,\"v1\":0,\"v2\":1},\"right_outcome\":\"applied\",\"right_observed\":{\"v0\":1,\"v1\":1,\"v2\":0},\"differs\":true}],\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":1,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[\"a1\"],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 1 (horizon <= 8, 1 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; undriven env actions (a1)\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\""
+   ]
+  },
+  "distinguish#21": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (outcome_and_state) at step 1 via ['a1']\n[distinguish] Mutant: M2 (weakening / weaken_action_guard / transitions, transitions_unchanged=false) @ l.xry:7\n[distinguish] Observation: observed=v0,v1, hidden=-, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=2, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: [\"a1\"]\n[distinguish]   step 0 (reset): left={\"v0\": 1, \"v1\": \"B\"} | right={\"v0\": 1, \"v1\": \"B\"}\n[distinguish]   step 1 (a1): left=rejected {\"v0\": 1, \"v1\": \"B\"} | right=applied {\"v0\": 2, \"v1\": \"A\"}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 1 (horizon <= 8, 2 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#22": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"mutant\",\"left_spec\":\"l.xry\",\"right_spec\":\"mutant:P1\",\"spec_domain\":null,\"mutant\":{\"id\":\"P1\",\"category\":\"property_strengthening\",\"kind\":\"conjunct_split\",\"mutation_scope\":\"property_only\",\"leaves_transitions_unchanged\":true,\"property_id\":\"F1\",\"location\":{\"file\":\"l.xry\",\"line\":12,\"original_line\":\"forbid v0 == 2 and v0 == 0\"},\"label\":\"F1 (forbid v0 == 2 and v0 == 0) [strengthen conjunct: forbid v0 == 2]\"},\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\"},\"drivable_actions\":[\"a0\",\"a1\",\"a2\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\",\"v2\"],\"hidden_variables\":[\"v3\"],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v3\"},{\"code\":\"UNMAPPED_ALLOW\",\"severity\":\"warning\",\"detail\":\"unmapped_fields = \\\"allow\\\": JSON values no mapping reads are not reported\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"PROPERTY_ONLY_MUTATION\",\"detail\":\"selected meta mutation P1 (property_strengthening / conjunct_split) leaves the finite transition relation unchanged; no finite input sequence can observationally distinguish the two transition models\",\"transitions_changed\":false,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":4,\"max_states\":50000,\"explored_product_states\":0,\"max_depth_explored\":0,\"exhaustive_within_horizon\":true,\"reached_closure\":true,\"stopped_by\":\"property_only\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"PROPERTY_ONLY_MUTATION\",\"detail\":\"implementation not replayed: selected mutation leaves transitions unchanged\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"not a proof of equivalence: selected meta mutation (PROPERTY_ONLY_MUTATION) leaves the finite transition relation unchanged\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v3)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#23": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (UNDRIVEN_ENV_ONLY) -- no observational difference over drivable actions within horizon <= 8; difference requires undriven env action(s): a1\n[distinguish] Observation: observed=v0,v1,v2, hidden=v3, undriven_env=a0,a1,a2\n[distinguish] Search: horizon=8, explored_product_states=1, stopped_by=closure, exhaustive_within_horizon=true\n[distinguish] Suggested env action: driving undriven env action(s) a1 distinguishes the models at step 1 via ['a1']\n[distinguish] Replay: UNPLAYED (UNDRIVEN_ENV_ONLY) -- no --cmd provided and no distinguishing sequence found (UNDRIVEN_ENV_ONLY)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 8 (1 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v3); undriven env actions (a0, a1, a2)\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#24": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (outcome) at step 2 via ['a0', 'a0']\n[distinguish] Observation: observed=v0, hidden=v1,v2, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=2, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: [\"a0\", \"a0\"]\n[distinguish]   step 0 (reset): left={\"v0\": 1} | right={\"v0\": 1}\n[distinguish]   step 1 (a0): left=applied {\"v0\": 1} | right=applied {\"v0\": 1}\n[distinguish]   step 2 (a0): left=applied {\"v0\": 1} | right=rejected {\"v0\": 1}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 2 (horizon <= 8, 2 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1, v2)\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#25": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (outcome_and_state) at step 1 via ['a2']\n[distinguish] Observation: observed=v0,v1,v2,v3, hidden=-, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=3, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: [\"a2\"]\n[distinguish]   step 0 (reset): left={\"v0\": 1, \"v1\": 0, \"v2\": false, \"v3\": 1} | right={\"v0\": 1, \"v1\": 0, \"v2\": false, \"v3\": 1}\n[distinguish]   step 1 (a2): left=applied {\"v0\": 2, \"v1\": 0, \"v2\": true, \"v3\": 1} | right=rejected {\"v0\": 1, \"v1\": 0, \"v2\": false, \"v3\": 1}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 1 (horizon <= 8, 3 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#26": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (DEPTH_LIMIT) -- no observational difference found within horizon <= 3 (9 product state(s) explored; depth limit reached)\n[distinguish] Mutant: M1 (weakening / weaken_action_guard / transitions, transitions_unchanged=false) @ l.xry:9\n[distinguish] Observation: observed=v0,v2,v3, hidden=v1, undriven_env=-\n[distinguish] Search: horizon=3, explored_product_states=9, stopped_by=depth_limit, exhaustive_within_horizon=true\n[distinguish] Replay: UNPLAYED (DEPTH_LIMIT) -- no --cmd provided and no distinguishing sequence found (DEPTH_LIMIT)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 3 (9 product state(s) explored, stopped_by=depth_limit); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#27": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: action `a0` has mismatched conformance roles (l.xry=input, r.xry=env)\n",
+   "stdout": ""
+  },
+  "distinguish#28": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (PROPERTY_ONLY_MUTATION) -- selected meta mutation P1 (property_strengthening / conjunct_split) leaves the finite transition relation unchanged; no finite input sequence can observationally distinguish the two transition models\n[distinguish] Mutant: P1 (property_strengthening / conjunct_split / property_only, transitions_unchanged=true) @ l.xry:14\n[distinguish] Observation: observed=v0,v1,v2,v3, hidden=-, undriven_env=a0\n[distinguish] Search: horizon=8, explored_product_states=0, stopped_by=property_only, exhaustive_within_horizon=true\n[distinguish] Replay: UNPLAYED (PROPERTY_ONLY_MUTATION) -- implementation not replayed: selected mutation leaves transitions unchanged\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: not a proof of equivalence: selected meta mutation (PROPERTY_ONLY_MUTATION) leaves the finite transition relation unchanged; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; undriven env actions (a0)\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#29": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"env\",\"a2\":\"input\"},\"drivable_actions\":[\"a0\",\"a1\",\"a2\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\"],\"hidden_variables\":[],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (outcome_and_state) at step 1 via ['a2']\",\"transitions_changed\":true,\"diverging_step\":1,\"divergence_kind\":\"outcome_and_state\",\"input_sequence\":[\"a2\"],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"v0\":1,\"v1\":\"B\"},\"right_observed\":{\"v0\":1,\"v1\":\"B\"},\"differs\":false},{\"step\":1,\"op\":\"step\",\"action\":\"a2\",\"left_outcome\":\"rejected\",\"left_observed\":{\"v0\":1,\"v1\":\"B\"},\"right_outcome\":\"applied\",\"right_observed\":{\"v0\":1,\"v1\":\"C\"},\"differs\":true}],\"search\":{\"horizon\":8,\"max_states\":2,\"explored_product_states\":2,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 1 (horizon <= 8, 2 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\""
+   ]
+  },
+  "distinguish#3": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: --env names a0, a1, which are not env-role actions (declared env actions: -)\n",
+   "stdout": ""
+  },
+  "distinguish#30": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\",\"a3\":\"input\"},\"drivable_actions\":[\"a0\",\"a1\",\"a2\",\"a3\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\"],\"hidden_variables\":[\"v1\"],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v1\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (outcome) at step 1 via ['a3']\",\"transitions_changed\":true,\"diverging_step\":1,\"divergence_kind\":\"outcome\",\"input_sequence\":[\"a3\"],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"v0\":1},\"right_observed\":{\"v0\":1},\"differs\":false},{\"step\":1,\"op\":\"step\",\"action\":\"a3\",\"left_outcome\":\"applied\",\"left_observed\":{\"v0\":1},\"right_outcome\":\"rejected\",\"right_observed\":{\"v0\":1},\"differs\":true}],\"search\":{\"horizon\":1,\"max_states\":50000,\"explored_product_states\":2,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 1 (horizon <= 1, 2 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\""
+   ]
+  },
+  "distinguish#31": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"internal\",\"a1\":\"env\"},\"drivable_actions\":[\"a0\"],\"undriven_env\":[\"a1\"],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v2\"],\"hidden_variables\":[\"v1\"],\"ghost_variables\":[],\"rank\":true,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v1\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"DEPTH_LIMIT\",\"detail\":\"no observational difference found within horizon <= 0 (1 product state(s) explored; depth limit reached)\",\"transitions_changed\":null,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":0,\"max_states\":50000,\"explored_product_states\":1,\"max_depth_explored\":0,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"depth_limit\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"DEPTH_LIMIT\",\"detail\":\"no --cmd provided and no distinguishing sequence found (DEPTH_LIMIT)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[\"a1\"],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 0 (1 product state(s) explored, stopped_by=depth_limit); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1); undriven env actions (a1)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#32": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (initial_observation) at step 0 via []\n[distinguish] Observation: observed=v0,v2,v3, hidden=v1, undriven_env=-\n[distinguish] Search: horizon=3, explored_product_states=1, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: []\n[distinguish]   step 0 (reset): left={\"v0\": 1, \"v2\": 0, \"v3\": 0} | right={\"v0\": 1, \"v2\": 1, \"v3\": 0}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 0 (horizon <= 3, 1 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#33": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"mutant\",\"left_spec\":\"l.xry\",\"right_spec\":\"mutant:P1\",\"spec_domain\":null,\"mutant\":{\"id\":\"P1\",\"category\":\"property_strengthening\",\"kind\":\"conjunct_split\",\"mutation_scope\":\"property_only\",\"leaves_transitions_unchanged\":true,\"property_id\":\"F1\",\"location\":{\"file\":\"l.xry\",\"line\":12,\"original_line\":\"forbid v0 == 2 and v0 == 0\"},\"label\":\"F1 (forbid v0 == 2 and v0 == 0) [strengthen conjunct: forbid v0 == 2]\"},\"roles\":{\"a0\":\"env\",\"a1\":\"input\",\"a2\":\"input\",\"a3\":\"input\"},\"drivable_actions\":[\"a1\",\"a2\",\"a3\"],\"undriven_env\":[\"a0\"],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\",\"v2\"],\"hidden_variables\":[],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"PROPERTY_ONLY_MUTATION\",\"detail\":\"selected meta mutation P1 (property_strengthening / conjunct_split) leaves the finite transition relation unchanged; no finite input sequence can observationally distinguish the two transition models\",\"transitions_changed\":false,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":0,\"max_depth_explored\":0,\"exhaustive_within_horizon\":true,\"reached_closure\":true,\"stopped_by\":\"property_only\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"PROPERTY_ONLY_MUTATION\",\"detail\":\"implementation not replayed: selected mutation leaves transitions unchanged\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[\"a0\"],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"not a proof of equivalence: selected meta mutation (PROPERTY_ONLY_MUTATION) leaves the finite transition relation unchanged\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; undriven env actions (a0)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#34": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (outcome) at step 2 via ['a0', 'a0']\n[distinguish] Observation: observed=v0,v1,v2, hidden=-, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=2, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: [\"a0\", \"a0\"]\n[distinguish]   step 0 (reset): left={\"v0\": 0, \"v1\": \"A\", \"v2\": true} | right={\"v0\": 0, \"v1\": \"A\", \"v2\": true}\n[distinguish]   step 1 (a0): left=applied {\"v0\": 0, \"v1\": \"C\", \"v2\": true} | right=applied {\"v0\": 0, \"v1\": \"C\", \"v2\": true}\n[distinguish]   step 2 (a0): left=rejected {\"v0\": 0, \"v1\": \"C\", \"v2\": true} | right=applied {\"v0\": 0, \"v1\": \"C\", \"v2\": true}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 2 (horizon <= 8, 2 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#35": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\",\"a3\":\"input\"},\"drivable_actions\":[\"a0\",\"a1\",\"a2\",\"a3\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v2\"],\"hidden_variables\":[\"v1\",\"v3\"],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v1, v3\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (outcome) at step 2 via ['a1', 'a0']\",\"transitions_changed\":true,\"diverging_step\":2,\"divergence_kind\":\"outcome\",\"input_sequence\":[\"a1\",\"a0\"],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"v0\":0,\"v2\":\"B\"},\"right_observed\":{\"v0\":0,\"v2\":\"B\"},\"differs\":false},{\"step\":1,\"op\":\"step\",\"action\":\"a1\",\"left_outcome\":\"applied\",\"left_observed\":{\"v0\":0,\"v2\":\"A\"},\"right_outcome\":\"applied\",\"right_observed\":{\"v0\":0,\"v2\":\"A\"},\"differs\":false},{\"step\":2,\"op\":\"step\",\"action\":\"a0\",\"left_outcome\":\"applied\",\"left_observed\":{\"v0\":0,\"v2\":\"A\"},\"right_outcome\":\"rejected\",\"right_observed\":{\"v0\":0,\"v2\":\"A\"},\"differs\":true}],\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":4,\"max_depth_explored\":2,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 2 (horizon <= 8, 4 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1, v3)\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\""
+   ]
+  },
+  "distinguish#36": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (state_observation) at step 1 via ['a2']\n[distinguish] Observation: observed=v0, hidden=v1, undriven_env=a0\n[distinguish] Search: horizon=8, explored_product_states=2, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: [\"a2\"]\n[distinguish]   step 0 (reset): left={\"v0\": 0} | right={\"v0\": 0}\n[distinguish]   step 1 (a2): left=applied {\"v0\": 1} | right=applied {\"v0\": 0}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 1 (horizon <= 8, 2 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1); undriven env actions (a0)\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#37": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"input\"},\"drivable_actions\":[\"a0\",\"a1\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\"],\"hidden_variables\":[],\"ghost_variables\":[],\"rank\":true,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (initial_observation) at step 0 via []\",\"transitions_changed\":true,\"diverging_step\":0,\"divergence_kind\":\"initial_observation\",\"input_sequence\":[],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"v0\":0,\"v1\":true},\"right_observed\":{\"v0\":0,\"v1\":false},\"differs\":true}],\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":1,\"max_depth_explored\":0,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 0 (horizon <= 8, 1 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\""
+   ]
+  },
+  "distinguish#38": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"env\",\"a2\":\"input\",\"a3\":\"input\"},\"drivable_actions\":[\"a0\",\"a2\",\"a3\"],\"undriven_env\":[\"a1\"],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\",\"v2\"],\"hidden_variables\":[\"v3\"],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v3\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"UNDRIVEN_ENV_ONLY\",\"detail\":\"no observational difference over drivable actions within horizon <= 8; difference requires undriven env action(s): a1\",\"transitions_changed\":true,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":1,\"max_depth_explored\":0,\"exhaustive_within_horizon\":true,\"reached_closure\":true,\"stopped_by\":\"closure\"},\"suggested_observations\":[],\"suggested_env_actions\":[{\"actions\":[\"a1\"],\"requires_observations\":[],\"distinguishing_depth\":2,\"input_sequence\":[\"a1\",\"a0\"],\"detail\":\"driving undriven env action(s) a1 distinguishes the models at step 2 via ['a1', 'a0']\"}]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"UNDRIVEN_ENV_ONLY\",\"detail\":\"no --cmd provided and no distinguishing sequence found (UNDRIVEN_ENV_ONLY)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[\"a1\"],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 8 (1 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v3); undriven env actions (a1)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#39": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"env\",\"a2\":\"input\",\"a3\":\"input\"},\"drivable_actions\":[\"a0\",\"a2\",\"a3\"],\"undriven_env\":[\"a1\"],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\"],\"hidden_variables\":[],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (state_observation) at step 1 via ['a0']\",\"transitions_changed\":true,\"diverging_step\":1,\"divergence_kind\":\"state_observation\",\"input_sequence\":[\"a0\"],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"v0\":1,\"v1\":\"A\"},\"right_observed\":{\"v0\":1,\"v1\":\"A\"},\"differs\":false},{\"step\":1,\"op\":\"step\",\"action\":\"a0\",\"left_outcome\":\"applied\",\"left_observed\":{\"v0\":2,\"v1\":\"C\"},\"right_outcome\":\"applied\",\"right_observed\":{\"v0\":2,\"v1\":\"B\"},\"differs\":true}],\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":1,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[\"a1\"],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 1 (horizon <= 8, 1 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; undriven env actions (a1)\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\""
+   ]
+  },
+  "distinguish#4": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (state_observation) at step 1 via ['a2']\n[distinguish] Observation: observed=v0, hidden=v1, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=3, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: [\"a2\"]\n[distinguish]   step 0 (reset): left={\"v0\": 0} | right={\"v0\": 0}\n[distinguish]   step 1 (a2): left=applied {\"v0\": 0} | right=applied {\"v0\": 2}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 1 (horizon <= 8, 3 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#40": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: INCOMPLETE\n[distinguish] Model: INCOMPLETE (STATE_BUDGET) -- no observational difference found before state budget (3 product states); search stopped early\n[distinguish] Mutant: M3 (weakening / weaken_action_guard / transitions, transitions_unchanged=false) @ l.xry:8\n[distinguish] Observation: observed=v0, hidden=v1, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=3, stopped_by=state_budget, exhaustive_within_horizon=false\n[distinguish] Replay: UNPLAYED (STATE_BUDGET) -- no --cmd provided and no distinguishing sequence found (STATE_BUDGET)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 8 (3 product state(s) explored, stopped_by=state_budget); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\n",
+   "verdict": [
+    "[distinguish] Result: INCOMPLETE"
+   ]
+  },
+  "distinguish#41": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (UNDRIVEN_ENV_ONLY) -- no observational difference over drivable actions within horizon <= 3; difference requires undriven env action(s): a3\n[distinguish] Observation: observed=v0,v2, hidden=v1, undriven_env=a3\n[distinguish] Search: horizon=3, explored_product_states=6, stopped_by=depth_limit, exhaustive_within_horizon=true\n[distinguish] Suggested env action: driving undriven env action(s) a3 distinguishes the models at step 1 via ['a3']\n[distinguish] Replay: UNPLAYED (UNDRIVEN_ENV_ONLY) -- no --cmd provided and no distinguishing sequence found (UNDRIVEN_ENV_ONLY)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 3 (6 product state(s) explored, stopped_by=depth_limit); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1); undriven env actions (a3)\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#42": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (initial_observation) at step 0 via []\n[distinguish] Observation: observed=v0,v1, hidden=-, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=1, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: []\n[distinguish]   step 0 (reset): left={\"v0\": 0, \"v1\": \"B\"} | right={\"v0\": 2, \"v1\": \"B\"}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 0 (horizon <= 8, 1 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#43": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"env\",\"a1\":\"env\"},\"drivable_actions\":[],\"undriven_env\":[\"a0\",\"a1\"],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\"],\"hidden_variables\":[\"v2\"],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v2\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"UNDRIVEN_ENV_ONLY\",\"detail\":\"no observational difference over drivable actions within horizon <= 3; difference requires undriven env action(s): a1\",\"transitions_changed\":true,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":3,\"max_states\":50000,\"explored_product_states\":1,\"max_depth_explored\":0,\"exhaustive_within_horizon\":true,\"reached_closure\":true,\"stopped_by\":\"closure\"},\"suggested_observations\":[],\"suggested_env_actions\":[{\"actions\":[\"a1\"],\"requires_observations\":[],\"distinguishing_depth\":1,\"input_sequence\":[\"a1\"],\"detail\":\"driving undriven env action(s) a1 distinguishes the models at step 1 via ['a1']\"}]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"UNDRIVEN_ENV_ONLY\",\"detail\":\"no --cmd provided and no distinguishing sequence found (UNDRIVEN_ENV_ONLY)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[\"a0\",\"a1\"],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 3 (1 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v2); undriven env actions (a0, a1)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#44": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (UNDRIVEN_ENV_ONLY) -- no observational difference over drivable actions within horizon <= 8; difference requires undriven env action(s): a1\n[distinguish] Mutant: M2 (weakening / weaken_action_guard / transitions, transitions_unchanged=false) @ l.xry:11\n[distinguish] Observation: observed=v0,v2,v3, hidden=v1, undriven_env=a0,a1,a3\n[distinguish] Search: horizon=8, explored_product_states=2, stopped_by=closure, exhaustive_within_horizon=true\n[distinguish] Suggested env action: driving undriven env action(s) a1 distinguishes the models at step 1 via ['a1']\n[distinguish] Replay: UNPLAYED (UNDRIVEN_ENV_ONLY) -- no --cmd provided and no distinguishing sequence found (UNDRIVEN_ENV_ONLY)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 8 (2 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1); undriven env actions (a0, a1, a3)\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#45": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"env\"},\"drivable_actions\":[\"a0\",\"a1\"],\"undriven_env\":[\"a2\"],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\",\"v2\",\"v3\"],\"hidden_variables\":[],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"UNMAPPED_ALLOW\",\"severity\":\"warning\",\"detail\":\"unmapped_fields = \\\"allow\\\": JSON values no mapping reads are not reported\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"UNDRIVEN_ENV_ONLY\",\"detail\":\"no observational difference over drivable actions within horizon <= 4; difference requires undriven env action(s): a2\",\"transitions_changed\":true,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":4,\"max_states\":50000,\"explored_product_states\":4,\"max_depth_explored\":2,\"exhaustive_within_horizon\":true,\"reached_closure\":true,\"stopped_by\":\"closure\"},\"suggested_observations\":[],\"suggested_env_actions\":[{\"actions\":[\"a2\"],\"requires_observations\":[],\"distinguishing_depth\":1,\"input_sequence\":[\"a2\"],\"detail\":\"driving undriven env action(s) a2 distinguishes the models at step 1 via ['a2']\"}]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"UNDRIVEN_ENV_ONLY\",\"detail\":\"no --cmd provided and no distinguishing sequence found (UNDRIVEN_ENV_ONLY)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[\"a2\"],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 4 (4 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; undriven env actions (a2)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#46": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"internal\",\"a3\":\"input\"},\"drivable_actions\":[\"a0\",\"a1\",\"a2\",\"a3\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\"],\"hidden_variables\":[\"v1\"],\"ghost_variables\":[\"n\"],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v1\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (initial_observation) at step 0 via []\",\"transitions_changed\":true,\"diverging_step\":0,\"divergence_kind\":\"initial_observation\",\"input_sequence\":[],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"v0\":0},\"right_observed\":{\"v0\":1},\"differs\":true}],\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":1,\"max_depth_explored\":0,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 0 (horizon <= 8, 1 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\""
+   ]
+  },
+  "distinguish#47": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: r.xry: empty legal initial set (init + assume unsatisfiable)\n",
+   "stdout": ""
+  },
+  "distinguish#48": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (outcome_and_state) at step 3 via ['a2', 'a0', 'a2']\n[distinguish] Observation: observed=v0, hidden=v1, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=3, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: [\"a2\", \"a0\", \"a2\"]\n[distinguish]   step 0 (reset): left={\"v0\": 0} | right={\"v0\": 0}\n[distinguish]   step 1 (a2): left=applied {\"v0\": 1} | right=applied {\"v0\": 1}\n[distinguish]   step 2 (a0): left=applied {\"v0\": 0} | right=applied {\"v0\": 0}\n[distinguish]   step 3 (a2): left=applied {\"v0\": 1} | right=rejected {\"v0\": 0}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 3 (horizon <= 8, 3 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#49": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (HIDDEN_ONLY_DIFFERENCE) -- no observational difference under current obs.toml within horizon <= 8; internal state differs on hidden variable(s): v2\n[distinguish] Observation: observed=v0, hidden=v1,v2, undriven_env=a0\n[distinguish] Search: horizon=8, explored_product_states=2, stopped_by=closure, exhaustive_within_horizon=true\n[distinguish] Suggested observation: exposing hidden variable `v2` in obs.toml [map] distinguishes the models at step 1 via ['a2']\n[distinguish] Replay: UNPLAYED (HIDDEN_ONLY_DIFFERENCE) -- no --cmd provided and no distinguishing sequence found (HIDDEN_ONLY_DIFFERENCE)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 8 (2 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1, v2); undriven env actions (a0)\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#5": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (outcome_and_state) at step 1 via ['a0']\n[distinguish] Observation: observed=v0,v1,v3, hidden=v2, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=1, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: [\"a0\"]\n[distinguish]   step 0 (reset): left={\"v0\": 0, \"v1\": \"A\", \"v3\": true} | right={\"v0\": 0, \"v1\": \"A\", \"v3\": true}\n[distinguish]   step 1 (a0): left=rejected {\"v0\": 0, \"v1\": \"A\", \"v3\": true} | right=applied {\"v0\": 1, \"v1\": \"A\", \"v3\": true}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 1 (horizon <= 8, 1 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v2)\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#50": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"env\",\"a1\":\"env\"},\"drivable_actions\":[\"a0\",\"a1\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v2\"],\"hidden_variables\":[\"v1\"],\"ghost_variables\":[],\"rank\":true,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v1\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"HIDDEN_ONLY_DIFFERENCE\",\"detail\":\"no observational difference under current obs.toml within horizon <= 4; internal state differs on hidden variable(s): v1\",\"transitions_changed\":true,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":4,\"max_states\":50000,\"explored_product_states\":3,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":true,\"stopped_by\":\"closure\"},\"suggested_observations\":[{\"variable\":\"v1\",\"kind\":\"hidden_variable\",\"left_value\":\"B\",\"right_value\":\"A\",\"distinguishing_depth\":1,\"input_sequence\":[\"a1\"],\"detail\":\"exposing hidden variable `v1` in obs.toml [map] distinguishes the models at step 1 via ['a1']\"}],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"HIDDEN_ONLY_DIFFERENCE\",\"detail\":\"no --cmd provided and no distinguishing sequence found (HIDDEN_ONLY_DIFFERENCE)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 4 (3 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#51": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (HIDDEN_ONLY_DIFFERENCE) -- no observational difference under current obs.toml within horizon <= 8; internal state differs on hidden variable(s): v2\n[distinguish] Observation: observed=v0, hidden=v1,v2, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=1, stopped_by=closure, exhaustive_within_horizon=true\n[distinguish] Suggested observation: exposing hidden variable `v2` in obs.toml [map] distinguishes the models at step 0 via []\n[distinguish] Replay: UNPLAYED (HIDDEN_ONLY_DIFFERENCE) -- no --cmd provided and no distinguishing sequence found (HIDDEN_ONLY_DIFFERENCE)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 8 (1 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1, v2)\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#52": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\",\"a3\":\"input\"},\"drivable_actions\":[\"a0\",\"a1\",\"a2\",\"a3\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v2\",\"v3\"],\"hidden_variables\":[\"v1\"],\"ghost_variables\":[],\"rank\":true,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v1\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"HIDDEN_ONLY_DIFFERENCE\",\"detail\":\"no observational difference under current obs.toml within horizon <= 8; internal state differs on hidden variable(s): v1\",\"transitions_changed\":true,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":8,\"max_states\":4,\"explored_product_states\":2,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":true,\"stopped_by\":\"closure\"},\"suggested_observations\":[{\"variable\":\"v1\",\"kind\":\"hidden_variable\",\"left_value\":0,\"right_value\":1,\"distinguishing_depth\":1,\"input_sequence\":[\"a0\"],\"detail\":\"exposing hidden variable `v1` in obs.toml [map] distinguishes the models at step 1 via ['a0']\"}],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"HIDDEN_ONLY_DIFFERENCE\",\"detail\":\"no --cmd provided and no distinguishing sequence found (HIDDEN_ONLY_DIFFERENCE)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 8 (2 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#53": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (HIDDEN_ONLY_DIFFERENCE) -- no observational difference under current obs.toml within horizon <= 8; internal state differs on hidden variable(s): v1\n[distinguish] Observation: observed=v0,v2,v3, hidden=v1, undriven_env=a0\n[distinguish] Search: horizon=8, explored_product_states=1, stopped_by=closure, exhaustive_within_horizon=true\n[distinguish] Suggested observation: exposing hidden variable `v1` in obs.toml [map] distinguishes the models at step 0 via []\n[distinguish] Replay: UNPLAYED (HIDDEN_ONLY_DIFFERENCE) -- no --cmd provided and no distinguishing sequence found (HIDDEN_ONLY_DIFFERENCE)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 8 (1 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1); undriven env actions (a0)\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#54": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"INCOMPLETE\",\"exit_code\":3,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"env\"},\"drivable_actions\":[\"a0\",\"a1\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\"],\"hidden_variables\":[],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"BROAD_IGNORE\",\"severity\":\"warning\",\"detail\":\"ignore '$' matches every value at its depth (the whole snapshot below it is unchecked)\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"INCOMPLETE\",\"reason_code\":\"STATE_BUDGET\",\"detail\":\"no observational difference found before state budget (1 product states); search stopped early\",\"transitions_changed\":null,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":8,\"max_states\":1,\"explored_product_states\":1,\"max_depth_explored\":0,\"exhaustive_within_horizon\":false,\"reached_closure\":false,\"stopped_by\":\"state_budget\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"STATE_BUDGET\",\"detail\":\"no --cmd provided and no distinguishing sequence found (STATE_BUDGET)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 8 (1 product state(s) explored, stopped_by=state_budget); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"INCOMPLETE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"INCOMPLETE\""
+   ]
+  },
+  "distinguish#55": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"input\",\"a2\":\"input\"},\"drivable_actions\":[\"a0\",\"a1\",\"a2\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\"],\"hidden_variables\":[\"v2\"],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v2\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"HIDDEN_ONLY_DIFFERENCE\",\"detail\":\"no observational difference under current obs.toml within horizon <= 1; internal state differs on hidden variable(s): v2\",\"transitions_changed\":true,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":1,\"max_states\":50000,\"explored_product_states\":3,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"depth_limit\"},\"suggested_observations\":[{\"variable\":\"v2\",\"kind\":\"hidden_variable\",\"left_value\":false,\"right_value\":true,\"distinguishing_depth\":1,\"input_sequence\":[\"a0\"],\"detail\":\"exposing hidden variable `v2` in obs.toml [map] distinguishes the models at step 1 via ['a0']\"}],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"HIDDEN_ONLY_DIFFERENCE\",\"detail\":\"no --cmd provided and no distinguishing sequence found (HIDDEN_ONLY_DIFFERENCE)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 1 (3 product state(s) explored, stopped_by=depth_limit); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v2)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#56": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: INCOMPLETE\n[distinguish] Model: INCOMPLETE (STATE_BUDGET) -- no observational difference found before state budget (3 product states); search stopped early\n[distinguish] Observation: observed=v0,v2,v3, hidden=v1, undriven_env=-\n[distinguish] Search: horizon=8, explored_product_states=3, stopped_by=state_budget, exhaustive_within_horizon=false\n[distinguish] Replay: UNPLAYED (STATE_BUDGET) -- no --cmd provided and no distinguishing sequence found (STATE_BUDGET)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 8 (3 product state(s) explored, stopped_by=state_budget); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\n",
+   "verdict": [
+    "[distinguish] Result: INCOMPLETE"
+   ]
+  },
+  "distinguish#57": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"mutant\",\"left_spec\":\"l.xry\",\"right_spec\":\"mutant:M1\",\"spec_domain\":null,\"mutant\":{\"id\":\"M1\",\"category\":\"weakening\",\"kind\":\"delete_assume\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"location\":{\"file\":\"l.xry\",\"line\":6,\"original_line\":\"assume v0 != 3 or v0 == 0\"},\"label\":\"l.xry:6: assume v0 != 3 or v0 == 0\"},\"roles\":{\"a0\":\"env\",\"a1\":\"input\",\"a2\":\"input\"},\"drivable_actions\":[\"a1\",\"a2\"],\"undriven_env\":[\"a0\"],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\"],\"hidden_variables\":[],\"ghost_variables\":[\"n\"],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"UNMAPPED_ALLOW\",\"severity\":\"warning\",\"detail\":\"unmapped_fields = \\\"allow\\\": JSON values no mapping reads are not reported\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (outcome_and_state) at step 3 via ['a1', 'a1', 'a1']\",\"transitions_changed\":true,\"diverging_step\":3,\"divergence_kind\":\"outcome_and_state\",\"input_sequence\":[\"a1\",\"a1\",\"a1\"],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"v0\":0,\"v1\":\"A\"},\"right_observed\":{\"v0\":0,\"v1\":\"A\"},\"differs\":false},{\"step\":1,\"op\":\"step\",\"action\":\"a1\",\"left_outcome\":\"applied\",\"left_observed\":{\"v0\":1,\"v1\":\"A\"},\"right_outcome\":\"applied\",\"right_observed\":{\"v0\":1,\"v1\":\"A\"},\"differs\":false},{\"step\":2,\"op\":\"step\",\"action\":\"a1\",\"left_outcome\":\"applied\",\"left_observed\":{\"v0\":2,\"v1\":\"A\"},\"right_outcome\":\"applied\",\"right_observed\":{\"v0\":2,\"v1\":\"A\"},\"differs\":false},{\"step\":3,\"op\":\"step\",\"action\":\"a1\",\"left_outcome\":\"rejected\",\"left_observed\":{\"v0\":2,\"v1\":\"A\"},\"right_outcome\":\"applied\",\"right_observed\":{\"v0\":3,\"v1\":\"A\"},\"differs\":true}],\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":3,\"max_depth_explored\":3,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[\"a0\"],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 3 (horizon <= 8, 3 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; undriven env actions (a0)\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\""
+   ]
+  },
+  "distinguish#58": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"INCOMPLETE\",\"exit_code\":3,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"env\",\"a2\":\"env\",\"a3\":\"input\"},\"drivable_actions\":[\"a0\",\"a3\"],\"undriven_env\":[\"a1\",\"a2\"],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v1\"],\"hidden_variables\":[\"v2\",\"v3\"],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v2, v3\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"INCOMPLETE\",\"reason_code\":\"STATE_BUDGET\",\"detail\":\"no observational difference found before state budget (2 product states); search stopped early\",\"transitions_changed\":null,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":3,\"max_states\":2,\"explored_product_states\":2,\"max_depth_explored\":0,\"exhaustive_within_horizon\":false,\"reached_closure\":false,\"stopped_by\":\"state_budget\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"STATE_BUDGET\",\"detail\":\"no --cmd provided and no distinguishing sequence found (STATE_BUDGET)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[\"a1\",\"a2\"],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 3 (2 product state(s) explored, stopped_by=state_budget); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v2, v3); undriven env actions (a1, a2)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"INCOMPLETE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"INCOMPLETE\""
+   ]
+  },
+  "distinguish#59": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: DISTINGUISHED\n[distinguish] Model: DISTINGUISHED -- first observational difference (outcome) at step 4 via ['a1', 'a1', 'a1', 'a1']\n[distinguish] Observation: observed=v0, hidden=v1, undriven_env=a0\n[distinguish] Search: horizon=8, explored_product_states=4, stopped_by=found, exhaustive_within_horizon=true\n[distinguish] Input sequence: [\"a1\", \"a1\", \"a1\", \"a1\"]\n[distinguish]   step 0 (reset): left={\"v0\": 1} | right={\"v0\": 1}\n[distinguish]   step 1 (a1): left=applied {\"v0\": 1} | right=applied {\"v0\": 1}\n[distinguish]   step 2 (a1): left=applied {\"v0\": 1} | right=applied {\"v0\": 1}\n[distinguish]   step 3 (a1): left=applied {\"v0\": 1} | right=applied {\"v0\": 1}\n[distinguish]   step 4 (a1): left=rejected {\"v0\": 1} | right=applied {\"v0\": 1}  <-- DIFFERS\n[distinguish] Replay: UNPLAYED (NO_CMD) -- no --cmd provided; implementation not replayed\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: shortest observational difference between the two deterministic models at step 4 (horizon <= 8, 4 product state(s) explored); implementation not replayed; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1); undriven env actions (a0)\n",
+   "verdict": [
+    "[distinguish] Result: DISTINGUISHED"
+   ]
+  },
+  "distinguish#6": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"compare\",\"left_spec\":\"l.xry\",\"right_spec\":\"r.xry\",\"spec_domain\":null,\"mutant\":null,\"roles\":{\"a0\":\"input\",\"a1\":\"internal\"},\"drivable_actions\":[\"a0\",\"a1\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"v0\",\"v2\",\"v3\"],\"hidden_variables\":[\"v1\"],\"ghost_variables\":[],\"rank\":true,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): v1\"}]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"CLOSURE_NO_DIFFERENCE\",\"detail\":\"no observational difference found across 3 reachable product state(s) within horizon <= 2 (under current obs.toml and drivable actions)\",\"transitions_changed\":null,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":2,\"max_states\":50000,\"explored_product_states\":3,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":true,\"stopped_by\":\"closure\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"CLOSURE_NO_DIFFERENCE\",\"detail\":\"no --cmd provided and no distinguishing sequence found (CLOSURE_NO_DIFFERENCE)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 2 (3 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (v1)\"}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\""
+   ]
+  },
+  "distinguish#60": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: MUTANTS_LISTED (7 meta mutant(s))\n[distinguish] Source: <REPO>/examples/conformance/booking.xry\n[distinguish]   mutant M1 (weakening / weaken_action_guard / transitions) @ booking.xry:13: booking.xry:13: action book: open and seats > 0 => next.seats == seats - 1  [guard -> true]\n[distinguish]   mutant M2 (weakening / weaken_action_guard / transitions) @ booking.xry:16: booking.xry:16: action cancel: open and seats < 3 => next.seats == seats + 1  [guard -> true]\n[distinguish]   mutant M3 (weakening / weaken_action_guard / transitions) @ booking.xry:21: booking.xry:21: action close: open => not next.open  [guard -> true]\n[distinguish]   mutant L1 (liveness_support / disable_action_guard / transitions) @ booking.xry:13: booking.xry:13: action book: open and seats > 0 => next.seats == seats - 1  [guard -> false]\n[distinguish]   mutant L2 (liveness_support / disable_action_guard / transitions) @ booking.xry:16: booking.xry:16: action cancel: open and seats < 3 => next.seats == seats + 1  [guard -> false]\n[distinguish]   mutant L3 (liveness_support / disable_action_guard / transitions) @ booking.xry:21: booking.xry:21: action close: open => not next.open  [guard -> false]\n[distinguish]   mutant P1 (property_strengthening / int_boundary / property_only) [transitions unchanged] @ booking.xry:24: F1 (invariant seats <= 3) [seats <= 3 -> seats <= 2]\n[xiryu] Scope: 7 mutation(s) generated directly by the `#4` meta generator; not solved or replayed; unmodeled: whether any mutation is caught by `meta` or distinguished under an obs.toml\n",
+   "verdict": [
+    "[distinguish] Result: MUTANTS_LISTED (7 meta mutant(s))"
+   ]
+  },
+  "distinguish#61": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"MUTANTS_LISTED\",\"exit_code\":0,\"mode\":\"list_mutants\",\"spec\":\"<REPO>/examples/conformance/booking.xry\",\"spec_domain\":null,\"format\":\"xry\",\"mutants\":[{\"id\":\"M1\",\"category\":\"weakening\",\"kind\":\"weaken_action_guard\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"allow_redundant\":false,\"location\":{\"file\":\"booking.xry\",\"line\":13,\"original_line\":\"action book: open and seats > 0 => next.seats == seats - 1\"},\"label\":\"booking.xry:13: action book: open and seats > 0 => next.seats == seats - 1  [guard -> true]\"},{\"id\":\"M2\",\"category\":\"weakening\",\"kind\":\"weaken_action_guard\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"allow_redundant\":false,\"location\":{\"file\":\"booking.xry\",\"line\":16,\"original_line\":\"action cancel: open and seats < 3 => next.seats == seats + 1\"},\"label\":\"booking.xry:16: action cancel: open and seats < 3 => next.seats == seats + 1  [guard -> true]\"},{\"id\":\"M3\",\"category\":\"weakening\",\"kind\":\"weaken_action_guard\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"allow_redundant\":false,\"location\":{\"file\":\"booking.xry\",\"line\":21,\"original_line\":\"action close: open => not next.open\"},\"label\":\"booking.xry:21: action close: open => not next.open  [guard -> true]\"},{\"id\":\"L1\",\"category\":\"liveness_support\",\"kind\":\"disable_action_guard\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"allow_redundant\":false,\"location\":{\"file\":\"booking.xry\",\"line\":13,\"original_line\":\"action book: open and seats > 0 => next.seats == seats - 1\"},\"label\":\"booking.xry:13: action book: open and seats > 0 => next.seats == seats - 1  [guard -> false]\"},{\"id\":\"L2\",\"category\":\"liveness_support\",\"kind\":\"disable_action_guard\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"allow_redundant\":false,\"location\":{\"file\":\"booking.xry\",\"line\":16,\"original_line\":\"action cancel: open and seats < 3 => next.seats == seats + 1\"},\"label\":\"booking.xry:16: action cancel: open and seats < 3 => next.seats == seats + 1  [guard -> false]\"},{\"id\":\"L3\",\"category\":\"liveness_support\",\"kind\":\"disable_action_guard\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"allow_redundant\":false,\"location\":{\"file\":\"booking.xry\",\"line\":21,\"original_line\":\"action close: open => not next.open\"},\"label\":\"booking.xry:21: action close: open => not next.open  [guard -> false]\"},{\"id\":\"P1\",\"category\":\"property_strengthening\",\"kind\":\"int_boundary\",\"mutation_scope\":\"property_only\",\"leaves_transitions_unchanged\":true,\"allow_redundant\":false,\"property_id\":\"F1\",\"location\":{\"file\":\"booking.xry\",\"line\":24,\"original_line\":\"invariant seats <= 3\"},\"label\":\"F1 (invariant seats <= 3) [seats <= 3 -> seats <= 2]\"}],\"scope\":\"7 mutation(s) generated directly by the `#4` meta generator; not solved or replayed\",\"unmodeled\":\"whether any mutation is caught by `meta` or distinguished under an obs.toml\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/status=\"MUTANTS_LISTED\""
+   ]
+  },
+  "distinguish#62": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"mutant\",\"left_spec\":\"booking.xry\",\"right_spec\":\"mutant:M1\",\"spec_domain\":null,\"mutant\":{\"id\":\"M1\",\"category\":\"weakening\",\"kind\":\"weaken_action_guard\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"location\":{\"file\":\"booking.xry\",\"line\":13,\"original_line\":\"action book: open and seats > 0 => next.seats == seats - 1\"},\"label\":\"booking.xry:13: action book: open and seats > 0 => next.seats == seats - 1  [guard -> true]\"},\"roles\":{\"book\":\"input\",\"cancel\":\"input\",\"close\":\"env\"},\"drivable_actions\":[\"book\",\"cancel\",\"close\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"seats\",\"open\"],\"hidden_variables\":[],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[]},\"evidence\":\"explicit product-automaton BFS on both .xry models with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (outcome_and_state) at step 2 via ['close', 'book']\",\"transitions_changed\":true,\"diverging_step\":2,\"divergence_kind\":\"outcome_and_state\",\"input_sequence\":[\"close\",\"book\"],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"seats\":3,\"open\":true},\"right_observed\":{\"seats\":3,\"open\":true},\"differs\":false},{\"step\":1,\"op\":\"step\",\"action\":\"close\",\"left_outcome\":\"applied\",\"left_observed\":{\"seats\":3,\"open\":false},\"right_outcome\":\"applied\",\"right_observed\":{\"seats\":3,\"open\":false},\"differs\":false},{\"step\":2,\"op\":\"step\",\"action\":\"book\",\"left_outcome\":\"rejected\",\"left_observed\":{\"seats\":3,\"open\":false},\"right_outcome\":\"applied\",\"right_observed\":{\"seats\":2,\"open\":false},\"differs\":true}],\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":5,\"max_depth_explored\":2,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 2 (horizon <= 8, 5 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\""
+   ]
+  },
+  "distinguish#63": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (UNDRIVEN_ENV_ONLY) -- no observational difference over drivable actions within horizon <= 8; difference requires undriven env action(s): close\n[distinguish] Mutant: M1 (weakening / weaken_action_guard / transitions, transitions_unchanged=false) @ booking.xry:13\n[distinguish] Observation: observed=seats,open, hidden=-, undriven_env=close\n[distinguish] Search: horizon=8, explored_product_states=4, stopped_by=closure, exhaustive_within_horizon=true\n[distinguish] Suggested env action: driving undriven env action(s) close distinguishes the models at step 2 via ['close', 'book']\n[distinguish] Replay: UNPLAYED (UNDRIVEN_ENV_ONLY) -- no --cmd provided and no distinguishing sequence found (UNDRIVEN_ENV_ONLY)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 8 (4 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; undriven env actions (close)\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#64": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"MUTANTS_LISTED\",\"exit_code\":0,\"mode\":\"list_mutants\",\"spec\":\"<REPO>/examples/meta_obs/mark.dsl\",\"spec_domain\":\"<REPO>/examples/meta_obs/flags.toml\",\"format\":\"declarative\",\"mutants\":[{\"id\":\"M1\",\"category\":\"weakening\",\"kind\":\"drop_apply\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"allow_redundant\":false,\"location\":{\"file\":\"mark.dsl\",\"line\":6,\"original_line\":\"transition finish: pending -> complete apply mark_flag(recorded)\"},\"label\":\"mark.dsl:6: transition finish: pending -> complete apply mark_flag(recorded)  [drop apply: mark_flag(recorded)]\"},{\"id\":\"L1\",\"category\":\"liveness_support\",\"kind\":\"disable_transition\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"allow_redundant\":false,\"location\":{\"file\":\"mark.dsl\",\"line\":6,\"original_line\":\"transition finish: pending -> complete apply mark_flag(recorded)\"},\"label\":\"mark.dsl:6: transition finish: pending -> complete apply mark_flag(recorded)  [disable transition]\"},{\"id\":\"P1\",\"category\":\"property_strengthening\",\"kind\":\"invariant_split\",\"mutation_scope\":\"property_only\",\"leaves_transitions_unchanged\":true,\"allow_redundant\":false,\"property_id\":\"F1\",\"location\":{\"file\":\"mark.dsl\",\"line\":7,\"original_line\":\"invariant state == pending -> not recorded\"},\"label\":\"F1 (invariant state == pending -> not recorded) [check antecedent reachable: state == pending]\"},{\"id\":\"P2\",\"category\":\"property_strengthening\",\"kind\":\"invariant_split\",\"mutation_scope\":\"property_only\",\"leaves_transitions_unchanged\":true,\"allow_redundant\":false,\"property_id\":\"F1\",\"location\":{\"file\":\"mark.dsl\",\"line\":7,\"original_line\":\"invariant state == pending -> not recorded\"},\"label\":\"F1 (invariant state == pending -> not recorded) [strengthen to: invariant not recorded]\"}],\"scope\":\"4 mutation(s) generated directly by the `#4` meta generator; not solved or replayed\",\"unmodeled\":\"whether any mutation is caught by `meta` or distinguished under an obs.toml\"}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/status=\"MUTANTS_LISTED\""
+   ]
+  },
+  "distinguish#65": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"mutant\",\"left_spec\":\"mark.dsl\",\"right_spec\":\"mutant:M1\",\"spec_domain\":\"<REPO>/examples/meta_obs/flags.toml\",\"mutant\":{\"id\":\"M1\",\"category\":\"weakening\",\"kind\":\"drop_apply\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"location\":{\"file\":\"mark.dsl\",\"line\":6,\"original_line\":\"transition finish: pending -> complete apply mark_flag(recorded)\"},\"label\":\"mark.dsl:6: transition finish: pending -> complete apply mark_flag(recorded)  [drop apply: mark_flag(recorded)]\"},\"roles\":{\"finish\":\"input\"},\"drivable_actions\":[\"finish\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"state\",\"recorded\"],\"hidden_variables\":[],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[]},\"evidence\":\"1-step DRAT translation validation (transitions included) on both declarative models; explicit product-automaton BFS with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (state_observation) at step 1 via ['finish']\",\"transitions_changed\":true,\"diverging_step\":1,\"divergence_kind\":\"state_observation\",\"input_sequence\":[\"finish\"],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"state\":\"pending\",\"recorded\":false},\"right_observed\":{\"state\":\"pending\",\"recorded\":false},\"differs\":false},{\"step\":1,\"op\":\"step\",\"action\":\"finish\",\"left_outcome\":\"applied\",\"left_observed\":{\"state\":\"complete\",\"recorded\":true},\"right_outcome\":\"applied\",\"right_observed\":{\"state\":\"complete\",\"recorded\":false},\"differs\":true}],\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":1,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 1 (horizon <= 8, 1 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\",\"action_name_mapping\":{\"finish\":\"act_finish\"},\"translation_validation\":{\"left\":{\"status\":\"PASS\",\"obligations\":4,\"transitions_included\":true},\"right\":{\"status\":\"PASS\",\"obligations\":4,\"transitions_included\":true}}}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\"",
+    "json:/translation_validation/left/status=\"PASS\"",
+    "json:/translation_validation/right/status=\"PASS\""
+   ]
+  },
+  "distinguish#66": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"NO_DIFFERENCE\",\"exit_code\":3,\"mode\":\"mutant\",\"left_spec\":\"mark.dsl\",\"right_spec\":\"mutant:M1\",\"spec_domain\":\"<REPO>/examples/meta_obs/flags.toml\",\"mutant\":{\"id\":\"M1\",\"category\":\"weakening\",\"kind\":\"drop_apply\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"location\":{\"file\":\"mark.dsl\",\"line\":6,\"original_line\":\"transition finish: pending -> complete apply mark_flag(recorded)\"},\"label\":\"mark.dsl:6: transition finish: pending -> complete apply mark_flag(recorded)  [drop apply: mark_flag(recorded)]\"},\"roles\":{\"finish\":\"input\"},\"drivable_actions\":[\"finish\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"state\"],\"hidden_variables\":[\"recorded\"],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[{\"code\":\"HIDDEN_VARIABLES\",\"severity\":\"info\",\"detail\":\"not observed (belief tracking): recorded\"}]},\"evidence\":\"1-step DRAT translation validation (transitions included) on both declarative models; explicit product-automaton BFS with no equivalence certificate\",\"model\":{\"status\":\"NO_DIFFERENCE\",\"reason_code\":\"HIDDEN_ONLY_DIFFERENCE\",\"detail\":\"no observational difference under current obs.toml within horizon <= 8; internal state differs on hidden variable(s): recorded\",\"transitions_changed\":true,\"diverging_step\":null,\"divergence_kind\":null,\"input_sequence\":null,\"expected_trace\":null,\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":2,\"max_depth_explored\":1,\"exhaustive_within_horizon\":true,\"reached_closure\":true,\"stopped_by\":\"closure\"},\"suggested_observations\":[{\"variable\":\"recorded\",\"kind\":\"hidden_variable\",\"left_value\":true,\"right_value\":false,\"distinguishing_depth\":1,\"input_sequence\":[\"finish\"],\"detail\":\"exposing hidden variable `recorded` in obs.toml [map] distinguishes the models at step 1 via ['finish']\"}],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"HIDDEN_ONLY_DIFFERENCE\",\"detail\":\"no --cmd provided and no distinguishing sequence found (HIDDEN_ONLY_DIFFERENCE)\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"no observational difference found within horizon <= 8 (2 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection; hidden variables (recorded)\",\"action_name_mapping\":{\"finish\":\"act_finish\"},\"translation_validation\":{\"left\":{\"status\":\"PASS\",\"obligations\":4,\"transitions_included\":true},\"right\":{\"status\":\"PASS\",\"obligations\":4,\"transitions_included\":true}}}\n",
+   "verdict": [
+    "json:/exit_code=3",
+    "json:/model/status=\"NO_DIFFERENCE\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"NO_DIFFERENCE\"",
+    "json:/translation_validation/left/status=\"PASS\"",
+    "json:/translation_validation/right/status=\"PASS\""
+   ]
+  },
+  "distinguish#67": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "{\"schema\":\"xiryu-distinguish/v1\",\"status\":\"DISTINGUISHED\",\"exit_code\":0,\"mode\":\"mutant\",\"left_spec\":\"payment_v2_design.dsl\",\"right_spec\":\"mutant:M1\",\"spec_domain\":\"workflow\",\"mutant\":{\"id\":\"M1\",\"category\":\"weakening\",\"kind\":\"weaken_guard_drop\",\"mutation_scope\":\"transitions\",\"leaves_transitions_unchanged\":false,\"location\":{\"file\":\"payment_v2_design.dsl\",\"line\":16,\"original_line\":\"transition retry_gateway_timeout: gateway_retry -> gateway_retry by gateway_webhook when auth_retries < 2 inc auth_retries\"},\"label\":\"payment_v2_design.dsl:16: transition retry_gateway_timeout: gateway_retry -> gateway_retry by gateway_webhook when auth_retries < 2 inc auth_retries  [drop when]\"},\"roles\":{\"complete_authorization\":\"input\",\"dispatch_async_checks\":\"input\",\"enqueue_settlement\":\"input\",\"pass_fraud_check\":\"input\",\"receive_auth_webhook\":\"input\",\"retry_gateway_timeout\":\"input\",\"settle_capture\":\"input\",\"submit_payment\":\"input\"},\"drivable_actions\":[\"complete_authorization\",\"dispatch_async_checks\",\"enqueue_settlement\",\"pass_fraud_check\",\"receive_auth_webhook\",\"retry_gateway_timeout\",\"settle_capture\",\"submit_payment\"],\"undriven_env\":[],\"obs_contract\":{\"projection_direction\":\"implementation_json_to_abstract_state (no inverse mapping)\",\"observed_variables\":[\"state\",\"risk_passed\",\"gateway_authed\",\"auth_retries\"],\"hidden_variables\":[],\"ghost_variables\":[],\"rank\":false,\"matching_rule\":\"compare projected implementation observations over observed_variables (and step outcome `applied`/`rejected`) against each deterministic model's restriction to observed_variables\",\"outcome_contract\":{\"model_and_exact_replay\":\"deterministic step is `applied` when the action guard holds and yields a unique legal successor, else `rejected` with state unchanged; matches serial `trace refine` (rejecting while guard holds yields REJECTION_GUARD_TRUE)\",\"conformance_semantics\":\"#29 conformance allows per-step `rejected` with unchanged abstract state even when the spec guard holds, and checks existential enabledness across the run (NEVER_APPLIED)\"},\"audit_findings\":[]},\"evidence\":\"1-step DRAT translation validation (transitions included) on both declarative models; explicit product-automaton BFS with no equivalence certificate\",\"model\":{\"status\":\"DISTINGUISHED\",\"reason_code\":null,\"detail\":\"first observational difference (outcome_and_state) at step 5 via ['submit_payment', 'dispatch_async_checks', 'retry_gateway_timeout', 'retry_gateway_timeout', 'retry_gateway_timeout']\",\"transitions_changed\":true,\"diverging_step\":5,\"divergence_kind\":\"outcome_and_state\",\"input_sequence\":[\"submit_payment\",\"dispatch_async_checks\",\"retry_gateway_timeout\",\"retry_gateway_timeout\",\"retry_gateway_timeout\"],\"expected_trace\":[{\"step\":0,\"op\":\"reset\",\"left_observed\":{\"state\":\"received\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":0},\"right_observed\":{\"state\":\"received\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":0},\"differs\":false},{\"step\":1,\"op\":\"step\",\"action\":\"submit_payment\",\"left_outcome\":\"applied\",\"left_observed\":{\"state\":\"fraud_screening\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":0},\"right_outcome\":\"applied\",\"right_observed\":{\"state\":\"fraud_screening\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":0},\"differs\":false},{\"step\":2,\"op\":\"step\",\"action\":\"dispatch_async_checks\",\"left_outcome\":\"applied\",\"left_observed\":{\"state\":\"gateway_retry\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":0},\"right_outcome\":\"applied\",\"right_observed\":{\"state\":\"gateway_retry\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":0},\"differs\":false},{\"step\":3,\"op\":\"step\",\"action\":\"retry_gateway_timeout\",\"left_outcome\":\"applied\",\"left_observed\":{\"state\":\"gateway_retry\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":1},\"right_outcome\":\"applied\",\"right_observed\":{\"state\":\"gateway_retry\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":1},\"differs\":false},{\"step\":4,\"op\":\"step\",\"action\":\"retry_gateway_timeout\",\"left_outcome\":\"applied\",\"left_observed\":{\"state\":\"gateway_retry\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":2},\"right_outcome\":\"applied\",\"right_observed\":{\"state\":\"gateway_retry\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":2},\"differs\":false},{\"step\":5,\"op\":\"step\",\"action\":\"retry_gateway_timeout\",\"left_outcome\":\"rejected\",\"left_observed\":{\"state\":\"gateway_retry\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":2},\"right_outcome\":\"applied\",\"right_observed\":{\"state\":\"gateway_retry\",\"risk_passed\":false,\"gateway_authed\":false,\"auth_retries\":3},\"differs\":true}],\"search\":{\"horizon\":8,\"max_states\":50000,\"explored_product_states\":14,\"max_depth_explored\":5,\"exhaustive_within_horizon\":true,\"reached_closure\":false,\"stopped_by\":\"found\"},\"suggested_observations\":[],\"suggested_env_actions\":[]},\"replay\":{\"status\":\"UNPLAYED\",\"reason_code\":\"NO_CMD\",\"detail\":\"no --cmd provided; implementation not replayed\",\"command\":null,\"protocol\":null,\"handshake\":null,\"undriven_env\":[],\"implementation_exit_code\":null,\"measured\":null,\"evaluation\":null},\"scope\":\"shortest observational difference between the two deterministic models at step 5 (horizon <= 8, 14 product state(s) explored); implementation not replayed\",\"unmodeled\":\"executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\",\"action_name_mapping\":{\"complete_authorization\":\"act_complete_authorization\",\"dispatch_async_checks\":\"act_dispatch_async_checks\",\"enqueue_settlement\":\"act_enqueue_settlement\",\"pass_fraud_check\":\"act_pass_fraud_check\",\"receive_auth_webhook\":\"act_receive_auth_webhook\",\"retry_gateway_timeout\":\"act_retry_gateway_timeout\",\"settle_capture\":\"act_settle_capture\",\"submit_payment\":\"act_submit_payment\"},\"translation_validation\":{\"left\":{\"status\":\"PASS\",\"obligations\":11,\"transitions_included\":true},\"right\":{\"status\":\"PASS\",\"obligations\":11,\"transitions_included\":true}}}\n",
+   "verdict": [
+    "json:/exit_code=0",
+    "json:/model/status=\"DISTINGUISHED\"",
+    "json:/replay/status=\"UNPLAYED\"",
+    "json:/status=\"DISTINGUISHED\"",
+    "json:/translation_validation/left/status=\"PASS\"",
+    "json:/translation_validation/right/status=\"PASS\""
+   ]
+  },
+  "distinguish#68": {
+   "level": "exact",
+   "rc": 0,
+   "stderr": "",
+   "stdout": "[distinguish] Result: MUTANTS_LISTED (16 meta mutant(s))\n[distinguish] Source: <REPO>/examples/api/payment_v2_design.dsl (domain: workflow)\n[distinguish]   mutant M1 (weakening / weaken_guard_drop / transitions) @ payment_v2_design.dsl:16: payment_v2_design.dsl:16: transition retry_gateway_timeout: gateway_retry -> gateway_retry by gateway_webhook when auth_retries < 2 inc auth_retries  [drop when]\n[distinguish]   mutant M2 (weakening / weaken_guard_drop / transitions) @ payment_v2_design.dsl:18: payment_v2_design.dsl:18: transition complete_authorization: gateway_retry -> auth_webhook_ok by gateway_webhook when risk_passed and gateway_authed  [drop when]\n[distinguish]   mutant M3 (weakening / weaken_guard_conjunct / transitions) @ payment_v2_design.dsl:18: payment_v2_design.dsl:18: transition complete_authorization: gateway_retry -> auth_webhook_ok by gateway_webhook when risk_passed and gateway_authed  [drop guard conjunct: risk_passed]\n[distinguish]   mutant M4 (weakening / weaken_guard_conjunct / transitions) @ payment_v2_design.dsl:18: payment_v2_design.dsl:18: transition complete_authorization: gateway_retry -> auth_webhook_ok by gateway_webhook when risk_passed and gateway_authed  [drop guard conjunct: gateway_authed]\n[distinguish]   mutant L1 (liveness_support / disable_transition / transitions) @ payment_v2_design.dsl:13: payment_v2_design.dsl:13: transition submit_payment: received -> fraud_screening by customer  [disable transition]\n[distinguish]   mutant L2 (liveness_support / disable_transition / transitions) @ payment_v2_design.dsl:14: payment_v2_design.dsl:14: transition dispatch_async_checks: fraud_screening -> gateway_retry by settlement_worker  [disable transition]\n[distinguish]   mutant L3 (liveness_support / disable_transition / transitions) @ payment_v2_design.dsl:15: payment_v2_design.dsl:15: transition pass_fraud_check: gateway_retry -> gateway_retry by risk_engine set risk_passed  [disable transition]\n[distinguish]   mutant L4 (liveness_support / disable_transition / transitions) @ payment_v2_design.dsl:16: payment_v2_design.dsl:16: transition retry_gateway_timeout: gateway_retry -> gateway_retry by gateway_webhook when auth_retries < 2 inc auth_retries  [disable transition]\n[distinguish]   mutant L5 (liveness_support / disable_transition / transitions) @ payment_v2_design.dsl:17: payment_v2_design.dsl:17: transition receive_auth_webhook: gateway_retry -> gateway_retry by gateway_webhook set gateway_authed  [disable transition]\n[distinguish]   mutant L6 (liveness_support / disable_transition / transitions) @ payment_v2_design.dsl:18: payment_v2_design.dsl:18: transition complete_authorization: gateway_retry -> auth_webhook_ok by gateway_webhook when risk_passed and gateway_authed  [disable transition]\n[distinguish]   mutant L7 (liveness_support / disable_transition / transitions) @ payment_v2_design.dsl:19: payment_v2_design.dsl:19: transition enqueue_settlement: auth_webhook_ok -> settlement_queued by settlement_worker  [disable transition]\n[distinguish]   mutant L8 (liveness_support / disable_transition / transitions) @ payment_v2_design.dsl:20: payment_v2_design.dsl:20: transition settle_capture: settlement_queued -> settled by gateway_webhook  [disable transition]\n[distinguish]   mutant P1 (property_strengthening / int_boundary / property_only) [transitions unchanged] @ payment_v2_design.dsl:22: F1 (forbid auth_retries > 2) [auth_retries > 2 -> auth_retries > 1]\n[distinguish]   mutant P2 (property_strengthening / drop_when / property_only) [transitions unchanged] @ payment_v2_design.dsl:23: F2 (forbid_state auth_webhook_ok when not (risk_passed and gateway_authed)) [drop when]\n[distinguish]   mutant P3 (property_strengthening / drop_when / property_only) [transitions unchanged] @ payment_v2_design.dsl:24: F3 (forbid_state settlement_queued when not (risk_passed and gateway_authed)) [drop when]\n[distinguish]   mutant P4 (property_strengthening / drop_when / property_only) [transitions unchanged] @ payment_v2_design.dsl:25: F4 (forbid_state settled when not (risk_passed and gateway_authed)) [drop when]\n[xiryu] Scope: 16 mutation(s) generated directly by the `#4` meta generator; not solved or replayed; unmodeled: whether any mutation is caught by `meta` or distinguished under an obs.toml\n",
+   "verdict": [
+    "[distinguish] Result: MUTANTS_LISTED (16 meta mutant(s))"
+   ]
+  },
+  "distinguish#7": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: models do not share the same input action set (left-only: a1; right-only: b)\n",
+   "stdout": ""
+  },
+  "distinguish#8": {
+   "level": "exact",
+   "rc": 3,
+   "stderr": "",
+   "stdout": "[distinguish] Result: NO_DIFFERENCE\n[distinguish] Model: NO_DIFFERENCE (CLOSURE_NO_DIFFERENCE) -- no observational difference found across 2 reachable product state(s) within horizon <= 4 (under current obs.toml and drivable actions)\n[distinguish] Observation: observed=v0,v1,v2,v3, hidden=-, undriven_env=-\n[distinguish] Search: horizon=4, explored_product_states=2, stopped_by=closure, exhaustive_within_horizon=true\n[distinguish] Replay: UNPLAYED (CLOSURE_NO_DIFFERENCE) -- no --cmd provided and no distinguishing sequence found (CLOSURE_NO_DIFFERENCE)\n[distinguish] Evidence: explicit product-automaton BFS on both .xry models with no equivalence certificate\n[xiryu] Scope: no observational difference found within horizon <= 4 (2 product state(s) explored, stopped_by=closure); does NOT establish full indistinguishability or implementation equivalence; unmodeled: executions beyond the search horizon or state budget; properties (forbid/invariant/liveness) and fairness unless checked separately; implementation behavior outside the replayed input sequence and obs.toml projection\n",
+   "verdict": [
+    "[distinguish] Result: NO_DIFFERENCE"
+   ]
+  },
+  "distinguish#9": {
+   "level": "exact",
+   "rc": 2,
+   "stderr": "[xiryu] ERROR: --env names zz, which are not env-role actions (declared env actions: a1)\n",
+   "stdout": ""
+  }
+ },
+ "corpus": "distinguish",
+ "updates": [
+  {
+   "added": [
+    "distinguish#0",
+    "distinguish#1",
+    "distinguish#10",
+    "distinguish#11",
+    "distinguish#12",
+    "distinguish#13",
+    "distinguish#14",
+    "distinguish#15",
+    "distinguish#16",
+    "distinguish#17",
+    "distinguish#18",
+    "distinguish#19",
+    "distinguish#2",
+    "distinguish#20",
+    "distinguish#21",
+    "distinguish#22",
+    "distinguish#23",
+    "distinguish#24",
+    "distinguish#25",
+    "distinguish#26",
+    "distinguish#27",
+    "distinguish#28",
+    "distinguish#29",
+    "distinguish#3",
+    "distinguish#30",
+    "distinguish#31",
+    "distinguish#32",
+    "distinguish#33",
+    "distinguish#34",
+    "distinguish#35",
+    "distinguish#36",
+    "distinguish#37",
+    "distinguish#38",
+    "distinguish#39",
+    "distinguish#4",
+    "distinguish#40",
+    "distinguish#41",
+    "distinguish#42",
+    "distinguish#43",
+    "distinguish#44",
+    "distinguish#45",
+    "distinguish#46",
+    "distinguish#47",
+    "distinguish#48",
+    "distinguish#49",
+    "distinguish#5",
+    "distinguish#50",
+    "distinguish#51",
+    "distinguish#52",
+    "distinguish#53",
+    "distinguish#54",
+    "distinguish#55",
+    "distinguish#56",
+    "distinguish#57",
+    "distinguish#58",
+    "distinguish#59",
+    "distinguish#6",
+    "distinguish#60",
+    "distinguish#61",
+    "distinguish#62",
+    "distinguish#63",
+    "distinguish#64",
+    "distinguish#65",
+    "distinguish#66",
+    "distinguish#67",
+    "distinguish#68",
+    "distinguish#7",
+    "distinguish#8",
+    "distinguish#9"
+   ],
+   "changed": [],
+   "reason": "Issue #137: distinguish is native; the first record of its reports, equal to those of the Python version it replaces",
+   "removed": []
+  }
+ ]
+}
