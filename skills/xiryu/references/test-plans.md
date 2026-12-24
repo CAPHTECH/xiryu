@@ -1,5 +1,9 @@
 # Serial implementation test plans
 
+> **Standard vs. exploratory tiering ([adoption guidance](../../../docs/dsfl-adoption.ja.md)):**
+> - **Standard implementation verification:** fixed regression `conformance --plan` runs (plus [`trace check --domain`](trace-check.md) and [differential comparison against an existing oracle](adequacy-review.md#compare-with-an-existing-implementation)).
+> - **Optional / exploratory `xiryu test` workflows** (`test plan guide/compare/reduce`, `test source`, `test diagnose`, `test rank`, `test triage`, `test mutate`): research-derived adequacy and mutation tools, not default CI gates. Treat their suggestions as hypotheses requiring replay and human review.
+
 Use a fixed plan to reach a specific boundary repeatedly across languages. Use random
 `conformance` separately to explore other sequences. `conformance`, `test plan`, `test triage` and
 `test diagnose` need CaDiCaL, the kernels and Forge, but no Python and no checkout. `test source` and `mutate`
