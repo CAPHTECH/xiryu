@@ -7,6 +7,8 @@ description: "Review code, tests and DSFL for missing cases, observations or req
 
 For gaps in tests and specifications, follow the [adequacy review workflow](references/adequacy-review.md), including on xiryu itself. For quality reviews of xiryu itself, use [xiryu-qa](../xiryu-qa/SKILL.md) to compare revisions and assess release readiness.
 
+When someone is new to xiryu or asks how to read a model or a result, point them to the website ([English](https://caphtech.github.io/xiryu/), [日本語](https://caphtech.github.io/xiryu/ja/)). It explains, line by line, a rolling deploy and a double charge (`check --domain cluster` / `workflow`: `VIOLATION` exit 1 before the fix, `VERIFIED` exit 0 after it) and a published database port (`guard compose`: `FAIL` exit 1). The outputs there are recorded runs of the release named on the page. They say nothing about the user's own design: run the check on that and quote its `Scope:` line.
+
 xiryu unifies **five language surfaces** around two minimal, zero-dependency Rust TCB kernels (`xiryu-kernel`, watched RUP/DRAT checker, and `xiryu-tt`, dependent-type checker):
 1. **Core `.xry`**: narrow-waist finite-state transition IR and direct spec language (`bmc`, `induction`, `ltl`, `ltl_complete`), solved by CaDiCaL with every UNSAT proof certified by `xiryu-kernel` (audited with `check`, `meta`, and `structure`).
 2. **Declarative DSFLs (`.toml` + `.dsl` — Standard Recommended)**: zero-Python high-level domain layer (`workflow`, `state_machine`, `protocol`, `cluster`, `config_policy`, `db_migration`, or custom `.toml`), parsed by `xiryu-decl-ir` and lowered independently by `xiryu-decl-xry` and `xiryu-decl-semantics`. The native engine checks one-step equivalence with DRAT and cross-checks the result with explicit search.

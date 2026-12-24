@@ -82,7 +82,7 @@ action finish_upgrade(n in nodes): not n.healthy =&gt; next(n.healthy) and uncha
 quorum_ready nodes
 </pre></div>
 </div></section>
-<section class="band sep" id="charge"><div class="flow">
+<section class="band sep" id="payment"><div class="flow">
 <h2>例2：同じ注文に、2回請求してしまう</h2><p>通販サイトの決済です。客が支払いボタンを押すと、店はカード会社に請求を送り、応答を待ちます。通信が切れると応答は届きません。画面が「未払い」に戻ると、客はもう一度ボタンを押します。</p><ol class="story"><li><b>最初</b><span>まだ支払っていません</span><em>請求 0回</em></li><li><b>支払いボタンを押す</b><span>カードに請求しました</span><em>請求 1回</em></li><li><b>応答が途中で失われる</b><span>請求は済んだのに、画面は「未払い」に戻ります</span><em>請求 1回</em></li><li><b>もう一度ボタンを押す</b><span>同じ注文に、また請求しました</span><em class=stop>請求 2回</em></li></ol>
 <div class="two">
 <div class="flow"><h3>直す前</h3><p>この例では、状態の移り変わりを書く <code>--domain workflow</code> を使います。操作は、支払う（<code>pay</code>）、応答が届く（<code>reply_arrives</code>）、応答が失われる（<code>reply_lost</code>）の3つです。<code>unpaid -&gt; waiting</code> は「未払いのときに実行でき、応答待ちに変わる」という意味です。<code>counter charges 2</code> は0から2まで数えるカウンターで、<code>inc charges</code> がそれを1つ増やします。<code>horizon</code> は、例1の <code>steps</code> と同じ設定です。最後の <code>forbid</code> の行が「請求が1回を超えてはいけない」というルールです。</p><div class="file"><header><span>charge.dsl</span><a href="../charge.dsl" download>ダウンロード</a><button type="button" hidden data-copy="charge" data-done="コピーしました" data-select="選択しました。コピーしてください">コピー</button></header><pre id="charge"># A shop charges a card. The reply can get lost on the way back.
