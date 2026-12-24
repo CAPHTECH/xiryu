@@ -2,6 +2,8 @@
 
 **Give your AI coding agent (Claude Code, Codex, Cursor, Antigravity) a mathematical safety kernel.** You ask in plain language — an Untrusted AI (龍, *dragon*) models your change, catches counterexamples, fixes them, and generates proofs, while minimal zero-dependency Trusted Kernels (`xiryu-kernel` & `xiryu-tt` — 犀, *sai*) mechanically audit every proof.
 
+**New to xiryu? Start with the [website](https://caphtech.github.io/xiryu/):** what it is for, three worked examples and how to read the results.
+
 [日本語 README](README.ja.md) | [Side-by-Side Demo](docs/demo-comparison.md) | [AI Agent Skill](skills/xiryu/SKILL.md) | [Architecture](docs/architecture.en.md) | [DSL Reference](docs/dsl-reference.en.md) | [Declarative DSFLs](docs/declarative-dsfl.en.md) | [Python DSFLs](docs/domain-dsl.en.md) | [Refinement](docs/refinement.en.md)
 
 ---

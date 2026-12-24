@@ -29,6 +29,7 @@ class Page(HTMLParser):
         super().__init__()
         self.blocks: dict[str, str] = {}
         self.ids: set[str] = set()
+        self.repeated_ids: list[str] = []
         self.links: list[str] = []
         self.loaded: list[str] = []
         self._pre: str | None = None
@@ -37,6 +38,8 @@ class Page(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if "id" in a:
+            if a["id"] in self.ids:
+                self.repeated_ids.append(a["id"])
             self.ids.add(a["id"])
         if tag == "a":
             self.links.append(a["href"])
@@ -75,6 +78,12 @@ class PagesTest(unittest.TestCase):
         en, ja = (self.pages[path].blocks for path in PAGES)
         self.assertEqual(en, ja)
         self.assertEqual(self.pages[PAGES[0]].ids, self.pages[PAGES[1]].ids)
+
+    def test_ids_are_unique(self):
+        # A copy button and a link in the page reach the first element with the id only.
+        for path, page in self.pages.items():
+            with self.subTest(page=path.parent.name):
+                self.assertEqual(page.repeated_ids, [])
 
     def test_links_inside_the_site_work_and_nothing_loads_from_elsewhere(self):
         for path, page in self.pages.items():
