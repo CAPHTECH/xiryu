@@ -46,7 +46,7 @@ Python. Both commands left `xiryu-forge/delegate.py` in Issue #137 (P2b, P2c), s
 compares them with the Python CLI. Phase A also checks that `structure --domain
 approval_flow` (a Python DSFL) exits 2 without Python because `structure` supports declarative DSFLs only.
 
-The archive has carried the Python sources since the release after v0.8.1; before that, phase C ran them from a
+The archive has carried the Python sources since v0.9.0; before that, phase C ran them from a
 clean copy of the checkout. It originally found a bug in delegation. When a delegated command ran from an unpacked archive with
 `XIRYU_HOME` set to a plain checkout, the Python fallback could not find `xiryu-kernel` / `xiryu-tt`, and
 `check --json-out`, `refine` and `structure` exited 2 with `kernel binary not built`. The native binary now

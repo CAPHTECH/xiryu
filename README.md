@@ -159,7 +159,7 @@ exit codes.
 
 | Channel | Installs | Python |
 | :--- | :--- | :--- |
-| `mise use -g github:CAPHTECH/xiryu` | the single release archive: native `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, bundled `cadical`, and since the release after v0.8.1 the Python sources and the agent skill in `share/xiryu` | not needed for **native** commands; Python 3.11+ for **delegated** commands (v0.8.1 and earlier also need a checkout in `XIRYU_HOME`) |
+| `mise use -g github:CAPHTECH/xiryu` | the single release archive: native `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, bundled `cadical`, and since v0.9.0 the Python sources and the agent skill in `share/xiryu` | not needed for **native** commands; Python 3.11+ for **delegated** commands (v0.8.1 and earlier also need a checkout in `XIRYU_HOME`) |
 | `curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh \| sh` (Linux / macOS on Apple Silicon) | the same archive in `~/.local/share/xiryu`, without a clone (v0.8.1 and earlier: plus a checkout, which needs `git`); the `~/.local/bin/xiryu` wrapper sets `XIRYU_HOME` to its Python sources | Python 3.11+ for **delegated** commands |
 | `install.ps1 -Prebuilt` (native Windows) | the same archive (`xiryu-windows-x86_64.zip`, available since v0.3.3) in `%LOCALAPPDATA%\xiryu\bin` | as for mise |
 | `git clone` + `./install.sh` or `cargo build --release` | `install.sh` in a checkout builds with `cargo` when it is installed and otherwise downloads the prebuilt binaries (`--build-from-source` forces a source build) | Python 3.11+ for `xiryu-forge/delegate.py` |
@@ -188,7 +188,7 @@ Since [v0.3.3](https://github.com/CAPHTECH/xiryu/releases/tag/v0.3.3), each rele
 In the [v0.3.3 installation checks](docs/release-checklist.md), mise 2026.10.13 used the asset digest
 from the GitHub API to verify the download.
 Each archive contains `xiryu`, `xiryu-forge`, `xiryu-kernel`, `xiryu-tt`, a pinned `cadical`
-(`.exe` on Windows), `THIRD_PARTY_LICENSES` (licenses of CaDiCaL and of the third-party code linked into the binaries) and `LICENSE`. Since the release after v0.8.1 it also has `share/xiryu`: the Python sources of the delegated
+(`.exe` on Windows), `THIRD_PARTY_LICENSES` (licenses of CaDiCaL and of the third-party code linked into the binaries) and `LICENSE`. Since v0.9.0 it also has `share/xiryu`: the Python sources of the delegated
 commands and the agent skill. Linux binaries are fully static
 (musl), so they also run on Alpine and old glibc distributions. The macOS archive
 `xiryu-darwin-aarch64.tar.gz` includes an arm64 build of `cadical` linked only against system libraries. `xiryu` finds `cadical`, `xiryu-kernel` and `xiryu-tt` next to itself, so extracting the

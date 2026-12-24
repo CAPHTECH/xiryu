@@ -812,7 +812,7 @@ jobs:
           if ((& .\xiryu-kernel\target\release\xiryu-kernel.exe --protocol) -ne "xiryu-kernel protocol 2") { throw "xiryu-kernel protocol mismatch" }
           if ((& .\xiryu-kernel\target\release\xiryu-tt.exe --protocol) -ne "xiryu-tt protocol 2") { throw "xiryu-tt protocol mismatch" }
           if ((& .\xiryu-forge-rs\target\release\xiryu-forge.exe --protocol) -ne "xiryu-forge protocol 9") { throw "xiryu-forge protocol mismatch" }
-          if ((& .\xiryu-forge-rs\target\release\xiryu.exe --version) -ne "xiryu 0.8.1") { throw "xiryu version mismatch" }
+          if ((& .\xiryu-forge-rs\target\release\xiryu.exe --version) -ne "xiryu 0.9.0") { throw "xiryu version mismatch" }
           $errs = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path install.ps1).Path, [ref]$null, [ref]$errs)
           if ($errs.Count -gt 0) { throw $errs[0].Message }
@@ -833,7 +833,7 @@ jobs:
             $relUri = ([System.Uri]::new($relDir)).AbsoluteUri
             powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Prebuilt -Prefix $prefixDir -ReleaseBaseUrl $relUri
             if ($LASTEXITCODE -ne 0) { throw "install.ps1 -Prebuilt failed" }
-            if ((& (Join-Path $prefixDir "bin\xiryu.exe") --version) -ne "xiryu 0.8.1") { throw "installed xiryu.exe --version mismatch" }
+            if ((& (Join-Path $prefixDir "bin\xiryu.exe") --version) -ne "xiryu 0.9.0") { throw "installed xiryu.exe --version mismatch" }
             # Unexpected archive member (even with valid SHA-256) must fail closed
             $badZip = Join-Path $relDir "xiryu-forge-windows-x86_64.zip"
             python -c "import zipfile; z=zipfile.ZipFile(r'$badZip','w',zipfile.ZIP_DEFLATED); z.write(r'xiryu-forge-rs/target/release/xiryu.exe','xiryu.exe'); z.write(r'xiryu-forge-rs/target/release/xiryu-forge.exe','xiryu-forge.exe'); z.writestr('evil.exe','nope'); z.close()"
