@@ -1,0 +1,18 @@
+schema = "xiryu-trace-map/v1"
+partition_by = "$.case_id"
+action = "$.event"
+init_action = "init"
+ignore = ["$.ts"]
+unmapped_fields = "reject"
+
+[actions]
+req_submit = "submit"
+req_reject = "reject"
+mgr_approve = "approve"
+sec_audit = "audit"
+disburse = "pay"
+
+[map]
+state = "$.status"
+sod_ok = "$.sod_verified"
+audited = "$.audit_done"

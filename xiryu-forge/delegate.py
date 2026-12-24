@@ -546,6 +546,13 @@ def _main() -> None:
         help="Read SPEC as a declarative DSFL spec and TRACE in its names (built-in domain or .toml file)",
     )
     p_trace_check.add_argument(
+        "--map",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help="Project structured JSON / JSONL logs into spec names with a `xiryu-trace-map/v1` TOML file (cannot be used with --from-cex)",
+    )
+    p_trace_check.add_argument(
         "spec", type=str, metavar="SPEC", help="Path to `.xry` spec file, or to a DSFL spec with --domain"
     )
     p_trace_check.add_argument("trace", type=str, metavar="TRACE", help="Path to trace file, or '-' for stdin")

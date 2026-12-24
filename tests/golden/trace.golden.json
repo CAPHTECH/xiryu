@@ -4207,30 +4207,30 @@
    "level": "exact",
    "rc": 0,
    "stderr": "",
-   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
+   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --map PATH            Project structured JSON / JSONL logs into spec names\n                        with a `xiryu-trace-map/v1` TOML file (cannot be used\n                        with --from-cex)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
   },
   "cli#1": {
    "level": "exact",
    "rc": 0,
    "stderr": "",
-   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
+   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --map PATH            Project structured JSON / JSONL logs into spec names\n                        with a `xiryu-trace-map/v1` TOML file (cannot be used\n                        with --from-cex)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
   },
   "cli#10": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: the following arguments are required: TRACE\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: the following arguments are required: TRACE\n",
    "stdout": ""
   },
   "cli#11": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: the following arguments are required: SPEC, TRACE\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: the following arguments are required: SPEC, TRACE\n",
    "stdout": ""
   },
   "cli#12": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: the following arguments are required: TRACE\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: the following arguments are required: TRACE\n",
    "stdout": ""
   },
   "cli#13": {
@@ -4260,26 +4260,26 @@
   "cli#17": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: the following arguments are required: TRACE\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: the following arguments are required: TRACE\n",
    "stdout": ""
   },
   "cli#18": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --from-cex: not allowed with argument --jsonl\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --from-cex: not allowed with argument --jsonl\n",
    "stdout": ""
   },
   "cli#19": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --jsonl: not allowed with argument --from-cex\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --jsonl: not allowed with argument --from-cex\n",
    "stdout": ""
   },
   "cli#2": {
    "level": "exact",
    "rc": 0,
    "stderr": "",
-   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
+   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --map PATH            Project structured JSON / JSONL logs into spec names\n                        with a `xiryu-trace-map/v1` TOML file (cannot be used\n                        with --from-cex)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
   },
   "cli#20": {
    "level": "exact",
@@ -4293,31 +4293,31 @@
   "cli#21": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json-out: expected one argument\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json-out: expected one argument\n",
    "stdout": ""
   },
   "cli#22": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json-out: expected one argument\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json-out: expected one argument\n",
    "stdout": ""
   },
   "cli#23": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json-out: expected one argument\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json-out: expected one argument\n",
    "stdout": ""
   },
   "cli#24": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: ambiguous option: --js could match --jsonl, --json-out, --json\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: ambiguous option: --js could match --jsonl, --json-out, --json\n",
    "stdout": ""
   },
   "cli#25": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: ambiguous option: --jso could match --jsonl, --json-out, --json\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: ambiguous option: --jso could match --jsonl, --json-out, --json\n",
    "stdout": ""
   },
   "cli#26": {
@@ -4343,25 +4343,25 @@
   "cli#28": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json: ignored explicit argument 'x'\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json: ignored explicit argument 'x'\n",
    "stdout": ""
   },
   "cli#29": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --jsonl: ignored explicit argument 'x'\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --jsonl: ignored explicit argument 'x'\n",
    "stdout": ""
   },
   "cli#3": {
    "level": "exact",
    "rc": 0,
    "stderr": "",
-   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
+   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --map PATH            Project structured JSON / JSONL logs into spec names\n                        with a `xiryu-trace-map/v1` TOML file (cannot be used\n                        with --from-cex)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
   },
   "cli#30": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json: ignored explicit argument ''\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json: ignored explicit argument ''\n",
    "stdout": ""
   },
   "cli#31": {
@@ -4445,7 +4445,7 @@
    "level": "exact",
    "rc": 0,
    "stderr": "",
-   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
+   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --map PATH            Project structured JSON / JSONL logs into spec names\n                        with a `xiryu-trace-map/v1` TOML file (cannot be used\n                        with --from-cex)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
   },
   "cli#40": {
    "level": "exact",
@@ -4551,7 +4551,7 @@
    "level": "exact",
    "rc": 0,
    "stderr": "",
-   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
+   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --map PATH            Project structured JSON / JSONL logs into spec names\n                        with a `xiryu-trace-map/v1` TOML file (cannot be used\n                        with --from-cex)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
   },
   "cli#50": {
    "level": "exact",
@@ -4629,7 +4629,7 @@
    "level": "exact",
    "rc": 0,
    "stderr": "",
-   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
+   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --map PATH            Project structured JSON / JSONL logs into spec names\n                        with a `xiryu-trace-map/v1` TOML file (cannot be used\n                        with --from-cex)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
   },
   "cli#60": {
    "level": "exact",
@@ -4685,19 +4685,19 @@
   "cli#7": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument -h/--help: ignored explicit argument 'x'\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument -h/--help: ignored explicit argument 'x'\n",
    "stdout": ""
   },
   "cli#8": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json-out: expected one argument\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --json-out: expected one argument\n",
    "stdout": ""
   },
   "cli#9": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --from-cex: not allowed with argument --jsonl\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --from-cex: not allowed with argument --jsonl\n",
    "stdout": ""
   },
   "cli.stdin#0": {
@@ -5029,7 +5029,7 @@
   "test_agent_output.CheckJsonOutArgparseErrorTest.test_refused_command_line_removes_a_stale_json_out#0": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: the following arguments are required: SPEC, TRACE\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: the following arguments are required: SPEC, TRACE\n",
    "stdout": ""
   },
   "test_agent_output.CompactJsonTest.test_trace_check_json_compact_and_json_out_pretty#0": {
@@ -5483,7 +5483,7 @@
    "level": "exact",
    "rc": 0,
    "stderr": "",
-   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
+   "stdout": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\n\npositional arguments:\n  SPEC                  Path to `.xry` spec file, or to a DSFL spec with\n                        --domain\n  TRACE                 Path to trace file, or '-' for stdin\n\noptions:\n  -h, --help            show this help message and exit\n  --domain NAME_OR_TOML\n                        Read SPEC as a declarative DSFL spec and TRACE in its\n                        names (built-in domain or .toml file)\n  --map PATH            Project structured JSON / JSONL logs into spec names\n                        with a `xiryu-trace-map/v1` TOML file (cannot be used\n                        with --from-cex)\n  --jsonl               Parse TRACE as JSON-lines instead of JSON\n  --from-cex            Parse TRACE as the counterexample that `xiryu check`\n                        prints for the same kind of spec (rejects non-\n                        VIOLATION blocks)\n  --json-out PATH       Write JSON report (`xiryu-trace-check/v1`) to PATH, or\n                        '-' for stdout-only JSON\n  --json                Print the `xiryu-trace-check/v1` report as one compact\n                        single-line JSON on stdout (no text report)\n  --expect-violation    Flip property verdict exit codes (PROPERTY_VIOLATED ->\n                        0, CONFORMS -> 1); INVALID_TRACE still exits 5\n  --no-check-init       Skip `init` validation at step 0 (`assume` constraints\n                        are still checked)\n"
   },
   "test_trace_check.AnnotationIntegrationTest.test_included_property_annotations_appear_in_json_and_text_output#0": {
    "files": {
@@ -5936,7 +5936,7 @@
   "test_trace_check.CexAndErrorMatrixTest.test_input_errors_cli_json_out_jsonl_and_stdin#27": {
    "level": "exact",
    "rc": 2,
-   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]\n                         [--json-out PATH] [--json] [--expect-violation]\n                         [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --from-cex: not allowed with argument --jsonl\n",
+   "stderr": "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]\n                         [--jsonl | --from-cex] [--json-out PATH] [--json]\n                         [--expect-violation] [--no-check-init]\n                         SPEC TRACE\nxiryu trace check: error: argument --from-cex: not allowed with argument --jsonl\n",
    "stdout": ""
   },
   "test_trace_check.CexAndErrorMatrixTest.test_input_errors_cli_json_out_jsonl_and_stdin#28": {
@@ -8493,6 +8493,40 @@
     "test_xry_quantifiers.EndToEndTest.test_count_guard_verdicts_and_trace_check_round_trip#1"
    ],
    "reason": "Issue #311: trace check accepts --domain (usage and help), and reports a property violation before an invalid step (earlier_violation, scope)",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "cli#0",
+    "cli#1",
+    "cli#10",
+    "cli#11",
+    "cli#12",
+    "cli#17",
+    "cli#18",
+    "cli#19",
+    "cli#2",
+    "cli#21",
+    "cli#22",
+    "cli#23",
+    "cli#24",
+    "cli#25",
+    "cli#28",
+    "cli#29",
+    "cli#3",
+    "cli#30",
+    "cli#4",
+    "cli#5",
+    "cli#6",
+    "cli#7",
+    "cli#8",
+    "cli#9",
+    "test_agent_output.CheckJsonOutArgparseErrorTest.test_refused_command_line_removes_a_stale_json_out#0",
+    "test_expr_depth.MetaMutantDepthTest.test_boundary_mutant_parses#4",
+    "test_trace_check.CexAndErrorMatrixTest.test_input_errors_cli_json_out_jsonl_and_stdin#27"
+   ],
+   "reason": "Issue #364: add --map option to trace check for declarative structured log projection",
    "removed": []
   }
  ]

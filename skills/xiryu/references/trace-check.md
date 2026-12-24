@@ -3,8 +3,10 @@
 ## Choose the command
 
 - `trace check`: the log has every variable of the spec at every step, in the names of the spec. No `obs.toml`.
-- `trace refine`: the log is raw JSON of an implementation, leaves variables out, or has steps without an effect.
+- `trace check --map MAP.toml`: the log is structured JSON / JSONL from an existing service or test (different field/event names, optional `records` wrapper or `partition_by` multi-case log), with **every** spec variable mapped declaratively (`xiryu-trace-map/v1`). No `xiryu-stdio/v1` driver needed.
+- `trace refine`: the log leaves variables out (`hidden`), needs `rank`, or has steps without an effect.
   See [trace refinement](trace-refine.md).
+- `conformance`: xiryu drives a live target interactively over `xiryu-stdio/v1`.
 
 SPEC is a `.xry` file. With `--domain NAME_OR_TOML` it is a declarative `.dsl` of a built-in domain or a `.toml` file,
 and TRACE uses the names of that spec. A Python DSFL (`sql_migration`, `approval_flow`) exits 2.
@@ -52,6 +54,39 @@ Report `spec_domain` and `tv_obligations_checked` from the JSON along with `scop
 `--from-cex` with `--domain` reads what `check --domain` prints, also with `--full-trace`. It refuses a `.xry`
 counterexample, an INCONCLUSIVE trace and the output for several specs. Where `check` lists several fitting transitions
 (`--a | b-->`), the check looks for one again.
+
+## Project structured logs (`--map MAP.toml`, `xiryu-trace-map/v1`)
+
+Use `--map` when your tests or service already emit structured JSON / JSONL events and you want to check them
+directly against a `.xry` or declarative `--domain` `.dsl` without writing a custom converter script or a
+`xiryu-stdio/v1` driver. It reuses `obs.toml`'s expression language (`case { ... }`, `coalesce`, `exists`,
+`is_null`, `count`/`any`/`all`/`contains`, `object(...)`, `[ghost]`, `ignore`, and `unmapped_fields = "reject"`
+by default).
+
+```sh
+xiryu trace check --domain state_machine --map examples/trace_check/approval_map.toml --jsonl examples/trace_refine/approval.dsl examples/trace_check/approval_raw_events.jsonl   # CONFORMS, exit 0
+xiryu trace check --domain state_machine --map examples/trace_check/approval_cases_map.toml --jsonl examples/trace_refine/approval.dsl examples/trace_check/approval_cases.jsonl # 2/2 conformed, exit 0
+```
+
+Supported top-level keys in `xiryu-trace-map/v1`:
+
+- `schema = "xiryu-trace-map/v1"` (required)
+- `records = "$.path"` (optional, JSON only; unwraps an array inside a wrapper object)
+- `partition_by = "$.case_id"` (optional; splits one log into independent table-driven runs, resetting ghosts per case, adding `partition_count`, `failed_partition`, and `partitions` to the JSON report before `scope` / `unmodeled`)
+- `action = "$.event"` (optional expression; paths read by `action` and `partition_by` are covered automatically)
+- `init_action = "init"` (optional; requires `action`; allows this raw value on step 0 and discards it)
+- `[actions]` (optional table `raw_event = "spec_action"`; requires `action`; every target must exist in the spec)
+- `unmapped_fields = "reject" | "allow"` (default `"reject"`) and `ignore = ["$.ts"]`
+- `[ghost.<name>]` (optional, same syntax as `xiryu-obs/v1`)
+- `[map]` (required; must map **every** declared variable of the spec — `hidden` and `rank` are rejected with exit 2)
+
+Fail-closed outcomes:
+
+- Exit `2`: invalid TOML/schema, unknown top-level key, `hidden`/`rank`, missing or undeclared variable in `[map]`, undeclared action target in `[actions]`, `--map` combined with `--from-cex`, `--json-out` pointing to `--map`, undefined `$` path outside `exists`/`coalesce`, or type error.
+- Exit `5` (`INVALID_TRACE`, never flipped by `--expect-violation`): `UNMAPPED_FIELD` (extra JSON field not covered or ignored), `MAP_NOT_TOTAL` (out-of-domain enum/int, missing/non-scalar `partition_by` key, missing/non-array `records`), `UNMAPPED_ACTION`, or `UNEXPECTED_INIT_ACTION`.
+
+Table-driven workflow: generate candidate paths with `capability --domain ... --test-paths --json`, run your
+existing tests emitting one JSONL file with `case_id`, and check all cases in one command with `--map ... --jsonl`.
 
 ## What stays unchecked
 

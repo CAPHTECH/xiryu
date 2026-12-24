@@ -11,7 +11,7 @@ mod child;
 pub mod contracts;
 mod drive;
 pub mod evidence;
-mod expr;
+pub(crate) mod expr;
 mod judge;
 mod model;
 mod names;
@@ -27,7 +27,7 @@ mod replay;
 mod report;
 mod search;
 pub mod select;
-mod value;
+pub(crate) mod value;
 
 pub use child::strict_json;
 #[cfg(windows)]
@@ -38,7 +38,7 @@ pub use expr::is_ident;
 pub use model::{Stop, MAX_CHECKS};
 pub use model::Model;
 pub use names::{Names, Target};
-pub use obs::Obs;
+pub use obs::{Ghosts, Image, Miss, Obs};
 pub use plan::{failure_key, reduce_steps, Case, FailureKey, Plan, Purpose, MAX_DEPTH, MAX_EPISODES, SCHEMA};
 pub use product::{Limits, Pairing, Side};
 pub use report::{document, int, maybe, obj, strings, text, Context, Domain, Report};
