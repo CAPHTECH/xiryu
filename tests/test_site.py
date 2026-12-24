@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import tempfile
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
@@ -11,7 +12,16 @@ from helpers import REPO, requires_cadical, requires_kernel, run_xiryu
 
 SITE = REPO / "site"
 PAGES = (SITE / "index.html", SITE / "ja/index.html")
-EXAMPLES = {"deploy.dsl": ("model", 1), "deploy-fixed.dsl": ("fixed", 0)}
+# File shown on both pages: (id of its block, command that checks it, exit code).
+CLUSTER = ("check", "--domain", "cluster")
+WORKFLOW = ("check", "--domain", "workflow")
+EXAMPLES = {
+    "deploy.dsl": ("model", CLUSTER, 1),
+    "deploy-fixed.dsl": ("fixed", CLUSTER, 0),
+    "charge.dsl": ("charge", WORKFLOW, 1),
+    "charge-fixed.dsl": ("charge-fixed", WORKFLOW, 0),
+    "compose.yml": ("compose", ("guard", "compose"), 1),
+}
 
 
 class Page(HTMLParser):
@@ -46,7 +56,7 @@ class Page(HTMLParser):
 
 
 def verdict(text: str) -> list[str]:
-    return re.findall(r"^\[xiryu\] Result: .*|^  Step \d+: .*", text, re.M)
+    return re.findall(r"^\[(?:xiryu|guard)\] Result: .*|^  Step \d+: .*|^\[guard\] (?:FAIL|  hint:) .*", text, re.M)
 
 
 class PagesTest(unittest.TestCase):
@@ -57,7 +67,7 @@ class PagesTest(unittest.TestCase):
 
     def test_pages_show_the_example_files_unchanged(self):
         for path, page in self.pages.items():
-            for name, (block, _) in EXAMPLES.items():
+            for name, (block, _, _) in EXAMPLES.items():
                 with self.subTest(page=path.parent.name, file=name):
                     self.assertEqual(page.blocks[block], (SITE / name).read_text(encoding="utf-8"))
 
@@ -84,12 +94,36 @@ class RecordedOutputTest(unittest.TestCase):
     @requires_kernel
     def test_recorded_output_still_holds(self):
         blocks = Page(PAGES[0]).blocks
-        for name, (_, code) in EXAMPLES.items():
+        for name, (_, command, code) in EXAMPLES.items():
             with self.subTest(file=name):
-                proc = run_xiryu("check", "--domain", "cluster", str(SITE / name))
+                proc = run_xiryu(*command, name, cwd=SITE)
                 self.assertEqual(proc.returncode, code, proc.stderr)
                 self.assertTrue(verdict(blocks[name]))
                 self.assertEqual(verdict(proc.stdout), verdict(blocks[name]))
+
+    @requires_cadical
+    @requires_kernel
+    def test_statements_about_the_examples_hold(self):
+        """The Compose fix passes, the repaired payment can still be completed, and a check of two steps misses the
+        double charge."""
+        compose = (SITE / "compose.yml").read_text(encoding="utf-8")
+        charge = (SITE / "charge-fixed.dsl").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as td:
+            fixed, probe = Path(td, "compose.yml"), Path(td, "probe.dsl")
+            fixed.write_text(compose.replace('"5432:5432"', '"127.0.0.1:5432:5432"'), encoding="utf-8")
+            proc = run_xiryu("guard", "compose", str(fixed))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("[guard] Result: PASS", proc.stdout)
+            probe.write_text(charge.replace("forbid charges > 1", "forbid state == paid"), encoding="utf-8")
+            proc = run_xiryu("check", "--domain", "workflow", str(probe))
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            short = (SITE / "charge.dsl").read_text(encoding="utf-8")
+            short = short.replace("mode induction\nhorizon 3\n", "mode bmc\nhorizon 2\n")
+            self.assertIn("mode bmc", short)
+            probe.write_text(short, encoding="utf-8")
+            proc = run_xiryu("check", "--domain", "workflow", str(probe))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("[xiryu] Scope: bounded: runs of <= 2 steps", proc.stdout)
 
 
 class PublishWorkflowTest(unittest.TestCase):
