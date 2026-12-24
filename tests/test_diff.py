@@ -1245,3 +1245,67 @@ forbid false
         self.assertEqual(rej_new_doc["domain_comparison"]["old_status"], "accepted")
         self.assertEqual(rej_new_doc["domain_comparison"]["new_status"], "tv_rejected")
 
+    def test_diff_bridge_metadata_and_affected_elements(self):
+        import hashlib
+
+        old_text = (
+            "mode bmc\nsteps 2\n"
+            "int n 0..2\n"
+            "flags done\n"
+            "init n == 0 and not done\n"
+            "#: src: src/escrow.rs:42#Escrow::release\n"
+            "action step: n < 2 => next.n == n + 1 and next.done\n"
+            "#: src: src/escrow.rs:10#Escrow::keep\n"
+            "action keep: true => true\n"
+            "#: id: prop_safe\n"
+            "#: src: src/escrow.rs:99#Escrow::invariant\n"
+            "forbid n == 2 and not done\n"
+        )
+        new_text = old_text.replace("n < 2 =>", "n < 1 =>").replace(
+            "forbid n == 2 and not done", "forbid n == 1 and not done"
+        )
+        old_p = self.write("bridge_old.dsl", old_text)
+        new_p = self.write("bridge_new.dsl", new_text)
+
+        same = json.loads(run_xiryu("diff", "--domain", "protocol", "--json", old_p, old_p).stdout)
+        self.assertEqual(same["status"], "MATCH")
+        self.assertEqual(same["old_spec_sha256"], hashlib.sha256(old_text.encode("utf-8")).hexdigest())
+        self.assertEqual(same["new_spec_sha256"], hashlib.sha256(old_text.encode("utf-8")).hexdigest())
+        self.assertEqual(same["affected_actions"], [])
+        self.assertEqual(same["affected_vars"], [])
+        self.assertEqual(same["affected_properties"], [])
+        self.assertEqual(len(same["code_refs"]), 3)
+
+        p = run_xiryu("diff", "--domain", "protocol", "--json", old_p, new_p)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        doc = json.loads(p.stdout)
+        self.assertEqual(doc["status"], "REMOVED")
+        self.assertEqual(doc["old_spec_sha256"], hashlib.sha256(old_text.encode("utf-8")).hexdigest())
+        self.assertEqual(doc["new_spec_sha256"], hashlib.sha256(new_text.encode("utf-8")).hexdigest())
+        self.assertEqual(doc["affected_actions"], ["step"])
+        self.assertIn("n", doc["affected_vars"])
+        self.assertIn("done", doc["affected_vars"])
+        self.assertEqual(doc["affected_properties"], ["prop_safe"])
+        self.assertEqual(
+            doc["code_refs"],
+            [
+                {"path": "src/escrow.rs", "symbol": "Escrow::keep", "line": 10, "role": "action", "decl": "keep", "id": None},
+                {"path": "src/escrow.rs", "symbol": "Escrow::release", "line": 42, "role": "action", "decl": "step", "id": None},
+                {"path": "src/escrow.rs", "symbol": "Escrow::invariant", "line": 99, "role": "invariant", "decl": None, "id": "prop_safe"},
+            ],
+        )
+
+        # ALLOWED with --allow still lists affected actions/vars/properties.
+        allow_p = self.write(
+            "bridge_allow.toml",
+            'schema = "xiryu-diff-allow/v1"\n'
+            '[[allow]]\nid = "allow_step"\ndirection = "removed"\naction = "step"\npre = "n == 1"\npost = "n == 2 and done"\n',
+        )
+        pa = run_xiryu("diff", "--domain", "protocol", "--allow", allow_p, "--json", old_p, new_p)
+        self.assertEqual(pa.returncode, 0, pa.stderr)
+        adoc = json.loads(pa.stdout)
+        self.assertEqual(adoc["status"], "ALLOWED")
+        self.assertEqual(adoc["affected_actions"], ["step"])
+        self.assertEqual(adoc["affected_properties"], ["prop_safe"])
+
+

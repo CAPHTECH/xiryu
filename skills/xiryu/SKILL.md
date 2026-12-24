@@ -263,7 +263,10 @@ error, unsupported input, `BOTH_REJECTED`, `TV_FAILED`, or `INCOMPARABLE` (never
 means `xiryu-kernel` refused a DRAT proof. Continuations after an allowed divergence, declaration
 changes (`changes`), and properties/fairness are unchecked and never approved by `--allow`.
 Check `unused_allowances` and never auto-widen allowances to make a check pass. `--json` emits
-`xiryu-diff/v1` (adding `domain_comparison` in dual-domain mode).
+`xiryu-diff/v1` (with `old_spec_sha256`, `new_spec_sha256`, `affected_actions`,
+`affected_vars`, `affected_properties`, and author-declared `code_refs` from
+non-URL `#: src:` annotations for drift checks; adding `domain_comparison` in
+dual-domain mode).
 Translation validation checks each side's transitions even at `steps 0`. Use unambiguous
 names for trace replay (see the guide above).
 

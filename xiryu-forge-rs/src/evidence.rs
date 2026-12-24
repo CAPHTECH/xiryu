@@ -46,6 +46,28 @@ fn code_ref_role(target_kind: &str) -> &str {
     }
 }
 
+pub(crate) fn sort_and_dedup_code_refs(out: &mut Vec<CodeRef>) {
+    out.sort_by(|a, b| {
+        (
+            a.path.as_str(),
+            a.line.unwrap_or(0),
+            a.symbol.as_deref().unwrap_or(""),
+            a.role.as_str(),
+            a.decl.as_deref().unwrap_or(""),
+            a.id.as_deref().unwrap_or(""),
+        )
+            .cmp(&(
+                b.path.as_str(),
+                b.line.unwrap_or(0),
+                b.symbol.as_deref().unwrap_or(""),
+                b.role.as_str(),
+                b.decl.as_deref().unwrap_or(""),
+                b.id.as_deref().unwrap_or(""),
+            ))
+    });
+    out.dedup();
+}
+
 pub fn extract_code_refs(anns: &crate::annotations::SpecAnnotations) -> Vec<CodeRef> {
     let mut out = Vec::new();
     for ann in anns.by_loc.values() {
@@ -72,25 +94,7 @@ pub fn extract_code_refs(anns: &crate::annotations::SpecAnnotations) -> Vec<Code
             });
         }
     }
-    out.sort_by(|a, b| {
-        (
-            a.path.as_str(),
-            a.line.unwrap_or(0),
-            a.symbol.as_deref().unwrap_or(""),
-            a.role.as_str(),
-            a.decl.as_deref().unwrap_or(""),
-            a.id.as_deref().unwrap_or(""),
-        )
-            .cmp(&(
-                b.path.as_str(),
-                b.line.unwrap_or(0),
-                b.symbol.as_deref().unwrap_or(""),
-                b.role.as_str(),
-                b.decl.as_deref().unwrap_or(""),
-                b.id.as_deref().unwrap_or(""),
-            ))
-    });
-    out.dedup();
+    sort_and_dedup_code_refs(&mut out);
     out
 }
 
@@ -139,7 +143,7 @@ pub fn is_kernel_certified(ev: &Json, status: &str) -> bool {
     true
 }
 
-fn code_ref_to_json(cr: &CodeRef) -> Json {
+pub(crate) fn code_ref_to_json(cr: &CodeRef) -> Json {
     Json::Object(vec![
         ("path".into(), Json::Str(cr.path.clone())),
         ("symbol".into(), opt_str(cr.symbol.as_deref())),
