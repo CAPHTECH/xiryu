@@ -49,7 +49,9 @@ def verdict(text: str) -> list[str]:
     return re.findall(r"^\[xiryu\] Result: .*|^  Step \d+: .*", text, re.M)
 
 
-class SiteTest(unittest.TestCase):
+class PagesTest(unittest.TestCase):
+    """Needs no build: .github/workflows/site.yml runs this class before it publishes."""
+
     def setUp(self) -> None:
         self.pages = {path: Page(path) for path in PAGES}
 
@@ -76,16 +78,32 @@ class SiteTest(unittest.TestCase):
                         target = path.parent / link
                         self.assertTrue((target / "index.html" if link.endswith("/") else target).is_file())
 
+
+class RecordedOutputTest(unittest.TestCase):
     @requires_cadical
     @requires_kernel
     def test_recorded_output_still_holds(self):
-        blocks = self.pages[PAGES[0]].blocks
+        blocks = Page(PAGES[0]).blocks
         for name, (_, code) in EXAMPLES.items():
             with self.subTest(file=name):
                 proc = run_xiryu("check", "--domain", "cluster", str(SITE / name))
                 self.assertEqual(proc.returncode, code, proc.stderr)
                 self.assertTrue(verdict(blocks[name]))
                 self.assertEqual(verdict(proc.stdout), verdict(blocks[name]))
+
+
+class PublishWorkflowTest(unittest.TestCase):
+    def test_published_by_hand_from_main_with_pinned_actions(self):
+        text = (REPO / ".github/workflows/site.yml").read_text(encoding="utf-8")
+        self.assertIn("\non:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n", text)
+        package, publish = text.split("\n  package:\n", 1)[1].split("\n  publish:\n", 1)
+        self.assertIn("    if: github.ref == 'refs/heads/main'\n", package)
+        self.assertIn("test_site.PagesTest\n", package)
+        self.assertIn("          path: site\n", package)
+        self.assertNotIn("permissions:", package)
+        self.assertIn("    needs: package\n", publish)
+        for action in re.findall(r"uses: (\S+)", text):
+            self.assertRegex(action, r"@[0-9a-f]{40}$")
 
 
 if __name__ == "__main__":

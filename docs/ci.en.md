@@ -27,6 +27,8 @@ references and example evidence against the [completion criteria](../AGENTS.md).
 On a push to `main`, `changes` does not run, so `verify-tcb` always runs there (fail-safe). Outside `ci.yml`,
 `.github/workflows/guard-action.yml` (`guard action (uses ./, local build)`, a smoke test of the `xiryu guard`
 composite action) runs on every pull request as well as on `main` pushes and dispatch.
+`.github/workflows/site.yml` publishes the website and runs only when started by hand on `main`
+([`site/README.md`](../site/README.md#publishing)).
 
 The smoke subset is the list `SMOKE_TESTS` in [`tests/run_tests.py`](../tests/run_tests.py): CLI, skill and
 output-contract tests and unit tests. Entries are test-ID prefixes (module, class or individual test).
