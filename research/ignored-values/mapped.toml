@@ -1,0 +1,9 @@
+# Authorized in the model means: authorized in the service and booked exactly once.
+# Not seen: a ledger that is booked before the authorization. That needs a variable of its own in the model.
+schema = "xiryu-obs/v1"
+
+[map]
+state = "$.state"
+risk_passed = "$.risk_passed"
+gateway_authed = "$.gateway_authed == true and $.ledger == 100"
+auth_retries = "$.auth_retries"

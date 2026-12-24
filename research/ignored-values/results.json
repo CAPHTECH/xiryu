@@ -1,0 +1,335 @@
+{
+ "D1/A": {
+  "steps": 16224,
+  "unchanged_state": 4708,
+  "items": 17,
+  "noisy": {
+   "calls.gateway": 409,
+   "calls.notifier": 341,
+   "undelivered": 264
+  },
+  "faults": {
+   "f02": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f10": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f11": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f16": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f18": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "control": {
+    "status": 1,
+    "same_requests": false,
+    "visible": [],
+    "stutter": {
+     "view.fee": 2,
+     "view.net": 2
+    }
+   }
+  }
+ },
+ "D1/B": {
+  "steps": 18929,
+  "unchanged_state": 8265,
+  "items": 17,
+  "noisy": {
+   "calls.audit": 1760,
+   "calls.notifier": 1074,
+   "history": 80,
+   "view.lines": 6
+  },
+  "faults": {
+   "f02": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f03": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f04": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f05": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f13": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f22": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   }
+  }
+ },
+ "D2/A": {
+  "steps": 8599,
+  "unchanged_state": 4342,
+  "items": 17,
+  "noisy": {
+   "calls.gateway": 43,
+   "calls.notifier": 31,
+   "ledger.at": 53,
+   "view.expires_at": 38
+  },
+  "faults": {
+   "f02": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f10": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f16": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [
+     "ledger.fee",
+     "view.fee",
+     "view.net"
+    ],
+    "stutter": {}
+   },
+   "f18": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f22": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [
+     "ledger.fee",
+     "view.fee",
+     "view.net"
+    ],
+    "stutter": {}
+   },
+   "control": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [
+     "view.fee",
+     "view.net"
+    ],
+    "stutter": {
+     "view.fee": 111,
+     "view.net": 111
+    }
+   }
+  }
+ },
+ "D2/B": {
+  "steps": 3574,
+  "unchanged_state": 2590,
+  "items": 17,
+  "noisy": {
+   "calls.audit": 329,
+   "calls.notifier": 329,
+   "history": 43,
+   "inbox": 21,
+   "view.approvals": 43,
+   "view.claimed": 43,
+   "view.current_step": 43,
+   "view.deadline": 43,
+   "view.escalated": 43,
+   "view.id": 43,
+   "view.lines": 43,
+   "view.owner": 43,
+   "view.reason": 43,
+   "view.reimbursable": 43,
+   "view.status": 43,
+   "view.steps": 43,
+   "view.submissions": 43
+  },
+  "faults": {
+   "f02": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f03": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f04": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f05": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f13": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f18": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [
+     "view.lines"
+    ],
+    "stutter": {}
+   }
+  }
+ },
+ "D3/A": {
+  "steps": 10367,
+  "unchanged_state": 4704,
+  "items": 17,
+  "noisy": {
+   "calls.gateway": 80,
+   "calls.notifier": 66,
+   "undelivered": 29
+  },
+  "faults": {
+   "f02": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f10": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f16": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f22": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [
+     "ledger.fee",
+     "view.fee",
+     "view.net"
+    ],
+    "stutter": {}
+   },
+   "control": {
+    "status": 1,
+    "same_requests": false,
+    "visible": [],
+    "stutter": {}
+   }
+  }
+ },
+ "D3/B": {
+  "steps": 17986,
+  "unchanged_state": 11437,
+  "items": 17,
+  "noisy": {
+   "calls.audit": 179
+  },
+  "faults": {
+   "f02": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f04": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f05": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f07": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f18": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [
+     "view.lines"
+    ],
+    "stutter": {}
+   },
+   "f20": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f21": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   },
+   "f22": {
+    "status": 0,
+    "same_requests": true,
+    "visible": [],
+    "stutter": {}
+   }
+  }
+ }
+}

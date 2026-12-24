@@ -1,0 +1,9 @@
+# The ledger is left out: nothing checks it.
+schema = "xiryu-obs/v1"
+ignore = ["$.ledger"]
+
+[map]
+state = "$.state"
+risk_passed = "$.risk_passed"
+gateway_authed = "$.gateway_authed"
+auth_retries = "$.auth_retries"

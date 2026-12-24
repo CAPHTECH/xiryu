@@ -526,6 +526,18 @@ class SkillCompletionTest(unittest.TestCase):
             proc = run_example(script, Path(td))
         self.assertEqual(re.findall(r"^\[xiryu\] Result: ([A-Z_]+).*?^exit (\d)$", proc.stdout, re.M | re.S), documented, proc.stderr)
 
+    @requires_cadical
+    @requires_kernel
+    def test_ignored_values_example(self):
+        guide = (SKILL.parent / "references/adequacy-review.md").read_text(encoding="utf-8")
+        body = guide.split("## Review ignored values")[1].split("```bash\n")[1].split("```")[0]
+        documented = re.findall(r"# ([A-Z_]+), exit (\d)", body)
+        self.assertEqual([code for _, code in documented], ["0", "0", "0", "1"])
+        script = re.sub(r"  +# [A-Z_]+, exit \d.*", '; echo "exit $?"', body)
+        with tempfile.TemporaryDirectory() as td:
+            proc = run_example(script, Path(td))
+        self.assertEqual(re.findall(r"^\[conformance\] Result: ([A-Z_]+).*?^exit (\d)$", proc.stdout, re.M | re.S), documented, proc.stderr)
+
     def test_patch_results_cannot_silently_disappear(self):
         from check_patch_skill import documented_results
 
