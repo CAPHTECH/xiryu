@@ -129,7 +129,8 @@ def binary_names(platform: str) -> list[str]:
 
 def bundle_sources() -> dict[str, Path]:
     """{archive member: checkout file} for `share/xiryu`. Only files tracked by git, so local domains,
-    caches and build output never reach a release."""
+    caches and build output never reach a release. A file with CRLF line endings is refused: every
+    archive must hold the bytes of the tag, also when it is built on Windows."""
     proc = subprocess.run(["git", "ls-files", "-z", "--", *BUNDLE_PATHS], cwd=REPO, capture_output=True)
     if proc.returncode != 0:
         raise PackagingError(f"git ls-files failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
@@ -144,6 +145,8 @@ def bundle_sources() -> dict[str, Path]:
         src = REPO / n
         if src.is_symlink() or not src.is_file():
             raise PackagingError(f"bundled path is not a regular file: {n}")
+        if b"\r\n" in src.read_bytes():
+            raise PackagingError(f"bundled file has CRLF line endings: {n} (set eol=lf in .gitattributes and check it out again)")
         out[BUNDLE_PREFIX + n] = src
     return out
 

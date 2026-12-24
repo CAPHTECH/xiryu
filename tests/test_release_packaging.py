@@ -96,6 +96,25 @@ class ArchiveLayoutTest(unittest.TestCase):
         finally:
             stray.unlink()
 
+    def test_bundle_has_lf_line_endings_on_every_platform(self) -> None:
+        names = [n[len(pr.BUNDLE_PREFIX):] for n in pr.bundle_sources()]
+        out = subprocess.run(["git", "check-attr", "-z", "--stdin", "eol"], cwd=REPO, check=True, capture_output=True,
+                             input="\0".join(names).encode()).stdout.decode().split("\0")
+        self.assertEqual(dict(zip(out[0::3], out[2::3])), dict.fromkeys(names, "lf"))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for path in pr.BUNDLE_PATHS:
+                file = root / path if "." in path else root / path / "a.md"
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(b"a\n")
+            for args in (["init", "-q"], ["-c", "core.autocrlf=false", "add", "."]):
+                subprocess.run(["git", *args], cwd=root, check=True)
+            with mock.patch.object(pr, "REPO", root):
+                self.assertEqual(len(pr.bundle_sources()), len(pr.BUNDLE_PATHS))
+                (root / "scripts/a.md").write_bytes(b"a\r\n")
+                with self.assertRaisesRegex(pr.PackagingError, "CRLF line endings: scripts/a.md"):
+                    pr.bundle_sources()
+
     def test_verify_rejects_a_changed_or_dropped_bundled_file(self) -> None:
         plat, victim = "linux-x86_64", "share/xiryu/xiryu-forge/delegate.py"
         with tempfile.TemporaryDirectory() as td:
