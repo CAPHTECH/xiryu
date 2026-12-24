@@ -1,6 +1,8 @@
 """Every file under examples/ run through the CLI with its exact expected outcome."""
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import (
     EXAMPLES,
@@ -160,6 +162,7 @@ DECLARATIVE_EXAMPLES = {
     "declarative/peterson_liveness.dsl",
     "declarative/approval_declarative.toml",
     "infra/rolling_deploy_safe.dsl",
+    "infra/rolling_deploy_quorum.dsl",
     "infra/rolling_deploy_unsafe.dsl",
     "infra/outbox_network_safe.dsl",
     "infra/outbox_network_unsafe.dsl",
@@ -245,6 +248,7 @@ INFRA_CHECK_EXPECTED = {
     "infra/k8s_policy_safe.dsl": ("config_policy", "VERIFIED", 0),
     "infra/k8s_policy_unsafe.dsl": ("config_policy", "VIOLATION", 1),
     "infra/tf_split_sg_policy.dsl": ("config_policy", "VIOLATION", 1),
+    "infra/rolling_deploy_quorum.dsl": ("cluster", "VERIFIED", 0),
 }
 
 
@@ -365,6 +369,25 @@ class InfraExamplesTest(unittest.TestCase):
                 self.assertEqual(result_line(proc.stdout), status, proc.stdout + proc.stderr)
                 self.assertEqual(proc.returncode, code)
                 self.assertIn("Assurance: declarative+tv+explore", proc.stdout)
+
+    def test_rolling_deploy_quorum_and_completion_share_one_model(self):
+        """The README proves the quorum in one file and completion in another; both must model the same deploy."""
+        quorum = (EXAMPLES / "infra/rolling_deploy_quorum.dsl").read_text(encoding="utf-8")
+        safe = (EXAMPLES / "infra/rolling_deploy_safe.dsl").read_text(encoding="utf-8")
+
+        def model(text):
+            return text[text.index("pool nodes"):text.index("action steady")] + next(
+                ln for ln in text.splitlines() if ln.startswith("action steady"))
+
+        self.assertEqual(model(quorum), model(safe))
+        self.assertIn("\nquorum_ready nodes\n", quorum)
+        guard = "count(m in nodes: m.healthy) > 2"
+        self.assertIn(guard, model(quorum))
+        with tempfile.TemporaryDirectory() as td:
+            weak = Path(td) / "weak.dsl"
+            weak.write_text(quorum.replace(guard, guard.replace("> 2", "> 1")), encoding="utf-8")
+            proc = run_cli("check", "--domain", "cluster", str(weak))
+        self.assertEqual((result_line(proc.stdout), proc.returncode), ("VIOLATION", 1), proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":

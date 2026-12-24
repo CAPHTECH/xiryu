@@ -1,0 +1,10 @@
+# The xiryu website
+
+Static pages in English (`index.html`) and Japanese (`ja/index.html`). There is no build step: edit both pages by hand and keep them in step.
+
+Preview: `python3 -m http.server -d site 8000`, then open <http://localhost:8000/>.
+
+- `deploy.dsl` and `deploy-fixed.dsl` are the example. Both pages show their full text, offer them as downloads and quote the recorded output of `xiryu check --domain cluster`.
+- `tests/test_site.py` checks that the pages match these files, that both languages quote the same output, that links inside the site work, and that the current build still gives the same verdict, exit code and steps.
+- The page names the release the output was recorded with. To move to a new release, run both commands with that release, replace the output in both pages (elapsed times as `0.00s`), and change the version in the text and in the GitHub links.
+- `fonts/` holds the Latin subset of Overpass (SIL Open Font License, see `fonts/OFL.txt`). Japanese text uses the reader's own fonts. The pages load nothing from other sites.

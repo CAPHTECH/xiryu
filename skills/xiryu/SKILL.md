@@ -156,7 +156,7 @@ Output contract:
 
 Self-correction loop:
 1. Run `check --json`; read `status`, `scope`, `hint`.
-2. `VIOLATION`: read `violated` (`id`, `expr`) and the last `trace` step (`--domain`: the last `witness` step); decide whether the model or the requirement is wrong (never add `rule` / `assume` to hide it); fix; rerun. To test the implementation, replay the run there and feed the trace to `trace check` (`--domain` for a `.dsl`; exit 1 = still violated, 5 = not a run of the spec).
+2. `VIOLATION`: read `violated` (`id`, `expr`) and the last `trace` step (`--domain`: the last `witness` step); decide whether the model or the requirement is wrong (never add `rule` / `assume` to hide it); fix; rerun with the same property. A `VERIFIED` from `mode ltl` / `ltl_complete` does not recheck a safety property (`forbid`, `invariant`, `quorum_ready`): those modes refuse it, so check it in a `bmc` / `induction` spec with the same actions. To test the implementation, replay the run there and feed the trace to `trace check` (`--domain` for a `.dsl`; exit 1 = still violated, 5 = not a run of the spec).
 3. `INCONCLUSIVE`: induction: add a helper `invariant` that excludes the CTI's Step 0, or `--auto-steps`; ltl_complete: raise `steps`.
 4. `VACUOUS`: fix the contradictory `init` / `rule` / `assume` or fairness; nothing was verified.
 5. `VERIFIED`: report `scope` and `unmodeled` verbatim (a `bounded:` scope is "up to N steps", not a proof).
