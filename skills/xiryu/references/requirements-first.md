@@ -53,6 +53,13 @@ ask "$new"                             # NO_DIVERGENCE, exit 0
 
 - `NO_DIVERGENCE` covers the modeled inputs within the search depth. It says nothing about a case that is not in the list.
 - A verified model says nothing about the implementation until step 6 has run.
-- In [three changes to xiryu](https://github.com/CAPHTECH/xiryu/blob/main/docs/dsfl-adoption.ja.md) this process found
-  open requirements before the implementation, and the later review still found defects. There was no comparison
-  group, so this does not show an advantage over a list and questions without a model.
+- In [five real changes](https://github.com/CAPHTECH/xiryu/blob/main/docs/dsfl-adoption.ja.md) this process found
+  open requirements before the implementation, and the later review still found defects. Two blind controlled
+  comparisons against careful plain-text checklists reached the ceiling with no established difference:
+  [`requirement-blind`](https://github.com/CAPHTECH/xiryu/blob/main/research/requirement-blind/README.md)
+  (`25/25/23` vs `23/24/24` on 28 planted defects) and
+  [`requirement-impl`](https://github.com/CAPHTECH/xiryu/blob/main/research/requirement-impl/README.md)
+  (`47/47/47` vs `47/47/47` on 48 acceptance tests across v1 + v2, with the sole failing test caused by a
+  `reference_v2.py:574` contradiction). Do not claim a defect-count uplift over plain-text questioning on a single
+  prose spec; use the model when mechanical re-checking (`check` / `ambiguity` / `capability`), cross-version
+  contract checks (`diff` / `judgment`), or log replay (`trace check --domain`) is worth the modeling effort.
