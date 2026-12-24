@@ -391,8 +391,8 @@ ensure_source() {
 }
 
 # Single release archive (Issue #24): xiryu-<platform>.tar.gz with xiryu, xiryu-forge,
-# xiryu-kernel, xiryu-tt, a static `cadical`, THIRD_PARTY_LICENSES and LICENSE, and since the
-# release after v0.8.1 share/xiryu/ (Python sources and the agent skill).
+# xiryu-kernel, xiryu-tt, a static `cadical`, THIRD_PARTY_LICENSES and LICENSE, and since
+# v0.9.0 share/xiryu/ (Python sources and the agent skill).
 # Remote mode installs that tree as it is. In a local checkout, or with an older archive on top of
 # a clone, kernels land in xiryu-kernel/target/release and the CLI in xiryu-forge-rs/target/release
 # (the layout the Python runner and the native CLI already resolve); `cadical` goes next to
