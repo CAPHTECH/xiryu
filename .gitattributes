@@ -1,6 +1,10 @@
 /LICENSE text eol=lf
 /packaging/THIRD_PARTY_LICENSES text eol=lf
 # Test plans hash these inputs and the binaries embed the templates, so every checkout needs the same bytes.
-/xiryu-forge/declarative_templates/** text=auto eol=lf
+/xiryu-forge/** text=auto eol=lf
 /examples/** text=auto eol=lf
 /research/observation/outbox/** text=auto eol=lf
+# Release archives carry these files (BUNDLE_PATHS in packaging/package_release.py) and must be the same on every platform.
+/domains/** text=auto eol=lf
+/scripts/** text=auto eol=lf
+/skills/xiryu/** text=auto eol=lf

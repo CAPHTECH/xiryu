@@ -191,6 +191,10 @@ for a in "$REL"/xiryu-*.tar.gz "$REL"/xiryu-*.zip; do
 done
 ```
 
+The `share/xiryu` text files of v0.9.0's `windows-x86_64` archive have CRLF line endings, so `verify` on Linux and macOS
+reports `share/xiryu/domains/approval_flow/domain.json differs`. Apart from the line endings they match the tag.
+Later archives have LF on every platform: `.gitattributes` pins it and `package` refuses a bundled file with CRLF.
+
 Then on each platform (host matching the archive), still from the checkout root. Use
 `xiryu-<platform>.tar.gz` on Linux / macOS and `xiryu-windows-x86_64.zip` on Windows:
 
