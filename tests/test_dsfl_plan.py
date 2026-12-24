@@ -320,6 +320,26 @@ serve(lambda: s.update(state="start"), step, s.copy)
                 self.assertEqual(bad["plan"]["results"][1]["status"], "NOT_RUN")
                 self.assertEqual(bad["stats"]["steps"], 4)
 
+    def test_rejections_find_what_the_payment_plan_misses(self):
+        faults = [("reject_early_retry", "retry_gateway_timeout", 's == "gateway_retry"', 's in ("fraud_screening", "gateway_retry")'),
+                  ("reject_duplicate_submit", "submit_payment", 's == "received"', 's in ("received", "fraud_screening")')]
+        source = (PAY / "payment.py").read_text(encoding="utf-8")
+        shutil.copy(PAY / "stdio_driver.py", self.tmp)
+        plans = PAY / "plan.json", PAY / "rejections.json"
+        good = self.drive(0, plans[1], flags=["--check-properties"])
+        self.assertEqual([r["status"] for r in good["plan"]["results"]], ["PASS", "PASS"])
+        self.assertEqual([good["stats"][k] for k in ("episodes", "steps", "applied", "rejected")], [2, 4, 2, 2])
+        for case, action, guard, wider in faults:
+            with self.subTest(case):
+                old = f'act == "{action}" and {guard}'
+                self.assertEqual(source.count(old), 1)
+                target = self.tmp / f"{case}.py"
+                target.write_text(source.replace(old, f'act == "{action}" and {wider}'), encoding="utf-8")
+                self.drive(0, plans[0], [*PYTHON, str(target)], flags=["--check-properties"])
+                bad = self.drive(1, plans[1], [*PYTHON, str(target)])
+                self.assertEqual((bad["violation"]["reason_code"], bad["violation"]["step"]), ("GUARD_FALSE", 2))
+                self.assertEqual([r["id"] for r in bad["plan"]["results"] if r["status"] == "CONFORMANCE_VIOLATED"], [case])
+
     def test_requirements_and_boundaries(self):
         args = ["generate", "--domain", "workflow", "--req", REQ, "--boundaries", "retry_gateway_timeout"]
         plan = self.tool(*args, SPEC, OBS)

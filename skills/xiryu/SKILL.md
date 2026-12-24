@@ -396,6 +396,8 @@ For a repeatable sequence use [serial implementation test plans](references/test
 Run `conformance --domain workflow SPEC OBS --plan FILE --cmd CMD --check-properties --json`.
 Exit 0 covers driven observations only, 1 means a violation, 2 an error, 3 incomplete or insufficient coverage and 5 an invalid projection.
 Use `capability --test-paths --json` for model-derived cases. Keep the independent requirement verdict separate.
+Check refusals as well as accepted paths. When other tests rely on a plan's cases, put the refusals in a second plan and replay both, as in
+[the payment plans](references/test-plans.md#plan-contract).
 
 Use `conformance --domain workflow --require-enabled` to test a serial implementation that must accept every certainly enabled request. A refusal then gives `ENABLED_REJECTED` (exit 1). Exit 0 covers only the driven observations. Add `--require-action-coverage` to require every drivable action to succeed at least once (exit 3 for missing coverage).
 

@@ -127,6 +127,7 @@ CONFORMANCE_EXAMPLE = {
     "conformance/differential/plan.json",
     "conformance/differential/settings.py",  # exercised by tests/test_differential_example.py
     "conformance/payment/plan.json",
+    "conformance/payment/rejections.json",  # exercised by tests/test_dsfl_plan.py
     "conformance/payment/first_retry.txt",  # exercised by tests/test_dsfl_diagnose.py
     "conformance/webhook/adapter.py",
     "conformance/webhook/fixture.py",
