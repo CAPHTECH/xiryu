@@ -125,6 +125,12 @@ class Adequacy(unittest.TestCase):
                          "--max-steps", "2", "--probes", pool, "--out", Path(td)/"tie", base, *spec)
             self.assertEqual(tie["reasons"][0]["tied"], ["after", "at_expiry"])
             self.assertEqual(tie["selected"], ["after"])
+            full = Path(td)/"full"
+            hold = invoke(3, "test", "plan", "guide", "--strategy", "adequacy", "--report", report,
+                          "--max-steps", "1", "--probes", pool, "--out", full, base, *spec)
+            self.assertEqual((hold["selected"], hold["written"], hold["extra_steps"]), ([], False, 0))
+            self.assertEqual([r["skipped"] for r in hold["reasons"]], ["budget", "budget"])
+            self.assertFalse(full.exists())
             selection = invoke(3, "test", "plan", "guide", "--strategy", "adequacy", "--report", report,
                                "--max-steps", "2", "--probes", pool, "--out", out, *variants, base, *spec)
             self.assertEqual(selection["selected"], ["at_expiry"])
