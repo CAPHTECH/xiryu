@@ -85,6 +85,15 @@ printf '\n  -> Caught 2-step interleaving: begin_upgrade__2 -> begin_upgrade__1\
 printf '  -> Agent adds guard: count(m in nodes: m.healthy) > 2\n\n'
 pause_sec 1
 
+QUORUM_EXIT=0
+"$XIRYU" check --domain cluster examples/infra/rolling_deploy_quorum.dsl || QUORUM_EXIT=$?
+if [ "$QUORUM_EXIT" -ne 0 ]; then
+  printf '[demo] ERROR: expected exit 0 for rolling_deploy_quorum.dsl, got %s\n' "$QUORUM_EXIT" >&2
+  exit 1
+fi
+printf '\n  -> Quorum holds at any depth. Next: does every node finish upgrading?\n\n'
+pause_sec 1
+
 SAFE_EXIT=0
 "$XIRYU" check --domain cluster examples/infra/rolling_deploy_safe.dsl || SAFE_EXIT=$?
 if [ "$SAFE_EXIT" -ne 0 ]; then
@@ -118,10 +127,10 @@ cat <<'EOF'
 ------------------------------------------------------------------------
 **Verified with [xiryu](https://github.com/CAPHTECH/xiryu)**
 - **Result:** `[xiryu] Result: VERIFIED` (exit 0)
-- **Command / Mode:** `xiryu check --domain cluster examples/infra/rolling_deploy_safe.dsl` (`ltl_complete`, steps=8)
+- **Command / Mode:** `xiryu check --domain cluster examples/infra/rolling_deploy_quorum.dsl` (`induction`, steps=2)
 - **Evidence:** `declarative+tv+explore` (1-step DRAT TV kernel-checked + explicit search agreed)
-- **Scope:** `unbounded: every fair run (complete LTL, completeness bound 8, kernel-certified)`
-- **Unmodeled:** `finite (deadlocking) runs, anything not declared in the spec or not modeled by the DSFL, rule/assume/fairness are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)`
+- **Scope:** `unbounded: every reachable state (k-induction, k=3, kernel-certified)`
+- **Unmodeled:** `anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)`
 - **Caught & fixed before merge:** 2-step quorum loss (`begin_upgrade__2 -> begin_upgrade__1`), fixed with `count(m in nodes: m.healthy) > 2`
 ========================================================================
 EOF

@@ -12,11 +12,12 @@ Users never need to memorize CLI commands or write formal specifications by hand
 | :--- | :--- |
 | Reads `begin_upgrade` and `finish_upgrade` one at a time. Each touches only a single node. Replies: *"Looks safe!"* | Silently runs `xiryu check --domain cluster examples/infra/rolling_deploy_unsafe.dsl` (exit `1`, `VIOLATION`). |
 | Misses the interleaving where node 1 starts upgrading before node 2 is healthy again. | Reports exact 2-step counterexample: `begin_upgrade__2` -> `begin_upgrade__1` (only `nodes__0__healthy` left). |
-| No fix, no proof. | Adds guard `count(m in nodes: m.healthy) > 2` and re-runs `xiryu check --domain cluster examples/infra/rolling_deploy_safe.dsl` (exit `0`, `INFINITE-STEP VERIFIED (complete LTL, steps=8)`). |
+| No fix, no proof. | Adds guard `count(m in nodes: m.healthy) > 2` and re-checks the quorum with `xiryu check --domain cluster examples/infra/rolling_deploy_quorum.dsl` (exit `0`, `INFINITE-STEP VERIFIED (k-Induction)`). Then checks that the upgrade finishes with `examples/infra/rolling_deploy_safe.dsl` (exit `0`, `INFINITE-STEP VERIFIED (complete LTL, steps=8)`). |
 
 **What is proved (and not proved):**
-- Proved: `unbounded: every fair run (complete LTL, completeness bound 8, kernel-certified)` with `1-step TV passed (18 obligations kernel-checked)` and explicit-state `explore()` agreement (20 states).
-- Unmodeled: finite (deadlocking) runs, anything not declared in the spec or not modeled by the DSFL, `rule`/`assume`/`fairness` (assumed, not checked), and a mistake in the shared declarative frontend (`xiryu-decl-ir`).
+- Proved for the quorum (`rolling_deploy_quorum.dsl`, `quorum_ready nodes`): `unbounded: every reachable state (k-induction, k=3, kernel-certified)` with `1-step TV passed (10 obligations kernel-checked)` and explicit-state `explore()` agreement (20 states).
+- Proved for completion (`rolling_deploy_safe.dsl`, same pool and actions; it does not check the quorum): `unbounded: every fair run (complete LTL, completeness bound 8, kernel-certified)` with `1-step TV passed (18 obligations kernel-checked)` and explicit-state `explore()` agreement (20 states).
+- Unmodeled: finite (deadlocking) runs (completion check only), anything not declared in the spec or not modeled by the DSFL, `rule`/`assume`/`fairness` (assumed, not checked), and a mistake in the shared declarative frontend (`xiryu-decl-ir`).
 
 ## Scenario 2 — Two security groups whose union exposes the database to all of IPv4 (`guard terraform`)
 
@@ -38,10 +39,10 @@ When a check finishes with exit `0` (`VERIFIED` / `PASS`), the skill formats an 
 ```markdown
 **Verified with [xiryu](https://github.com/CAPHTECH/xiryu)**
 - **Result:** `[xiryu] Result: VERIFIED` (exit 0)
-- **Command / Mode:** `xiryu check --domain cluster examples/infra/rolling_deploy_safe.dsl` (`ltl_complete`, steps=8)
+- **Command / Mode:** `xiryu check --domain cluster examples/infra/rolling_deploy_quorum.dsl` (`induction`, steps=2)
 - **Evidence:** `declarative+tv+explore` (1-step DRAT TV kernel-checked + explicit search agreed)
-- **Scope:** `unbounded: every fair run (complete LTL, completeness bound 8, kernel-certified)`
-- **Unmodeled:** `finite (deadlocking) runs, anything not declared in the spec or not modeled by the DSFL, rule/assume/fairness are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)`
+- **Scope:** `unbounded: every reachable state (k-induction, k=3, kernel-certified)`
+- **Unmodeled:** `anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)`
 - **Caught & fixed before merge:** 2-step quorum loss (`begin_upgrade__2 -> begin_upgrade__1`), fixed with `count(m in nodes: m.healthy) > 2`
 ```
 

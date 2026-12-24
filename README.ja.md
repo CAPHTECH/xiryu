@@ -60,7 +60,8 @@ Plan の差し替え前に [`xiryu test plan compare`](skills/xiryu/references/t
    AI:     （裏で xiryu を自動実行）
            -> VIOLATION (exit 1): begin_upgrade__2 -> begin_upgrade__1 で正常ノードが 1 台に減少
            -> ガードを追加: count(m in nodes: m.healthy) > 2
-           -> 再検証: INFINITE-STEP VERIFIED (complete LTL, steps=8, DRAT カーネル検証済み)
+           -> クォーラムを再検証: INFINITE-STEP VERIFIED (k-Induction, DRAT カーネル検証済み)
+           -> 更新が最後まで終わることを検証: INFINITE-STEP VERIFIED (complete LTL, steps=8, DRAT カーネル検証済み)
            -> Scope と unmodeled（未モデル化範囲）をそのまま添えた PR サマリを返却
    ```
 
@@ -96,7 +97,19 @@ $ echo $?
 1
 ```
 
-[`examples/infra/rolling_deploy_safe.dsl`](examples/infra/rolling_deploy_safe.dsl) はガード `count(m in nodes: m.healthy) > 2` を 1 つ足し、`mode ltl_complete` で検査します。長さに上限のないすべての実行でクォーラムが保たれ、弱公平性のもとで全ノードがいずれ更新済みかつ正常になります:
+[`examples/infra/rolling_deploy_quorum.dsl`](examples/infra/rolling_deploy_quorum.dsl) はガード `count(m in nodes: m.healthy) > 2` を 1 つ足し、同じ `quorum_ready nodes` を `mode induction` で検査します。長さに上限のないすべての実行でクォーラムが保たれます:
+
+```console
+$ xiryu check --domain cluster examples/infra/rolling_deploy_quorum.dsl
+[xiryu] Result: VERIFIED
+[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
+[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (20 states); 1-step TV passed (10 obligations kernel-checked in 0.00s)
+[xiryu] Scope: unbounded: every reachable state (k-induction, k=3, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)
+$ echo $?
+0
+```
+
+[`examples/infra/rolling_deploy_safe.dsl`](examples/infra/rolling_deploy_safe.dsl) は同じプールとアクションを `mode ltl_complete` で検査します。弱公平性のもとで、全ノードがいずれ更新済みかつ正常になります。`ltl_complete` には安全性のプロパティを書けず、このファイルはクォーラムを検査しないため、2 つのファイルに分けて検査します:
 
 ```console
 $ xiryu check --domain cluster examples/infra/rolling_deploy_safe.dsl

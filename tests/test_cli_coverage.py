@@ -1288,6 +1288,7 @@ class CliCoverageValidatorTest(unittest.TestCase):
             [
                 (["check", "--domain", "cluster"], 1),
                 (["check", "--domain", "cluster"], 0),
+                (["check", "--domain", "cluster"], 0),
                 (["domain", "extract", "terraform"], 0),
                 (["check", "--domain", "config_policy"], 1),
             ],

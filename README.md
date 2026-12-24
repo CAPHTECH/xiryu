@@ -60,7 +60,8 @@ Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-m
    Agent: (silently runs xiryu behind the scenes)
           -> VIOLATION (exit 1): begin_upgrade__2 -> begin_upgrade__1 leaves 1 healthy node.
           -> Adds guard: count(m in nodes: m.healthy) > 2
-          -> Re-verifies: INFINITE-STEP VERIFIED (complete LTL, steps=8, DRAT kernel-checked)
+          -> Re-checks the quorum: INFINITE-STEP VERIFIED (k-Induction, DRAT kernel-checked)
+          -> Checks that the upgrade finishes: INFINITE-STEP VERIFIED (complete LTL, steps=8, DRAT kernel-checked)
           -> Returns a PR summary with exact Scope and unmodeled boundaries.
    ```
 
@@ -101,9 +102,23 @@ $ echo $?
 1
 ```
 
-[`examples/infra/rolling_deploy_safe.dsl`](examples/infra/rolling_deploy_safe.dsl) adds one guard,
-`count(m in nodes: m.healthy) > 2`, and uses `mode ltl_complete`: the quorum holds on every run of any length, and
-under weak fairness every node is eventually upgraded and healthy:
+[`examples/infra/rolling_deploy_quorum.dsl`](examples/infra/rolling_deploy_quorum.dsl) adds one guard,
+`count(m in nodes: m.healthy) > 2`, and checks the same `quorum_ready nodes` with `mode induction`: the quorum holds
+on every run of any length:
+
+```console
+$ xiryu check --domain cluster examples/infra/rolling_deploy_quorum.dsl
+[xiryu] Result: VERIFIED
+[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
+[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (20 states); 1-step TV passed (10 obligations kernel-checked in 0.00s)
+[xiryu] Scope: unbounded: every reachable state (k-induction, k=3, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)
+$ echo $?
+0
+```
+
+[`examples/infra/rolling_deploy_safe.dsl`](examples/infra/rolling_deploy_safe.dsl) has the same pool and actions and uses
+`mode ltl_complete`: under weak fairness every node is eventually upgraded and healthy. It does not check the quorum
+(`ltl_complete` takes no safety property), so the two files are checked separately:
 
 ```console
 $ xiryu check --domain cluster examples/infra/rolling_deploy_safe.dsl
