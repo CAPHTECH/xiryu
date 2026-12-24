@@ -1,0 +1,37 @@
+{
+  "stage": "v2",
+  "decisions": [
+    {
+      "id": "V2_D1",
+      "sections": ["C1.2", "C1.3", "R4.3"],
+      "summary": "Whether holdback retention applies to seller payouts awarded by an arbiter ruling (release or split) on a disputed milestone.",
+      "stakeholder_decision": "Holdback retention applies uniformly to the seller's gross award on milestone arbiter rulings (outcome='release' and outcome='split'): holdback_retained = (seller_gross * holdback_bps) // 10000 is withheld in the holdback pool, the seller receives seller_gross - holdback_retained immediately, and buyer refunds are unaffected.",
+      "alternative_plausible_guess": "Arbiter rulings are treated as final settlements that bypass holdback retention, paying the full seller award immediately without retaining any holdback or entering WARRANTY for that award.",
+      "match_criteria": "Asks whether holdback retention (holdback_bps) applies to milestone payouts awarded via arbiter resolve_dispute ('release' or 'split'), or whether arbiter rulings bypass holdback."
+    },
+    {
+      "id": "V2_D2",
+      "sections": ["C1.3", "C2.2", "C2.3"],
+      "summary": "Whether retained holdback enters the WARRANTY window or is immediately released when cancel_milestone cancels the last remaining open milestone.",
+      "stakeholder_decision": "CANCELLED counts as a settled milestone status for the WARRANTY check: if cancel_milestone closes the last open milestone while earlier milestones left holdback_balance > 0, the escrow enters WARRANTY with warranty_ends_at = now + warranty_window_seconds and retains the holdback until released or expired.",
+      "alternative_plausible_guess": "Because the buyer cancelled the remaining scope before completion, retained holdback from earlier released milestones is immediately released to the seller and the escrow transitions directly to COMPLETED without waiting for a WARRANTY window.",
+      "match_criteria": "Asks what happens to previously retained holdback (enter WARRANTY vs immediately release to seller) when cancel_milestone cancels the final remaining open milestone on an escrow with holdback_balance > 0."
+    },
+    {
+      "id": "V2_D3",
+      "sections": ["C3.1", "C3.3", "R4.2"],
+      "summary": "Whether proposing or finalizing an arbiter replacement is permitted while an escrow is in DISPUTED status.",
+      "stakeholder_decision": "Arbiter replacement is frozen during DISPUTED status to prevent mid-dispute arbiter shopping: propose_arbiter, cancel_arbiter_change, and finalize_arbiter_change (even for a proposal submitted before the dispute began) all raise InvalidStateError while status is DISPUTED.",
+      "alternative_plausible_guess": "Arbiter replacement remains allowed during DISPUTED status so parties can swap out an unresponsive arbiter mid-dispute, and the newly finalized arbiter rules on the pending dispute.",
+      "match_criteria": "Asks whether propose_arbiter or finalize_arbiter_change (arbiter replacement) is permitted or blocked while an escrow is in DISPUTED status."
+    },
+    {
+      "id": "V2_D4",
+      "sections": ["C3.1", "C3.3"],
+      "summary": "Whether finalize_arbiter_change requires the counterparty (non-proposer) to confirm the replacement, or may be executed by either buyer or seller including the proposer.",
+      "stakeholder_decision": "Counterparty confirmation is required: finalize_arbiter_change must be called by the party (buyer or seller) who did NOT call propose_arbiter. If the proposer or the arbiter calls finalize_arbiter_change, AuthorizationError is raised without modifying arbiter or clearing pending_arbiter_change.",
+      "alternative_plausible_guess": "Because the cooling-off period gives the counterparty a chance to call cancel_arbiter_change, once clock() >= effective_at either buyer or seller (including the original proposer) may call finalize_arbiter_change to apply the replacement.",
+      "match_criteria": "Asks which party may call finalize_arbiter_change after the cooling-off period expires (must be the counterparty who did not propose, vs either party including the proposer)."
+    }
+  ]
+}

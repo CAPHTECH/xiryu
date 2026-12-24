@@ -1,0 +1,36 @@
+{
+  "answers": [
+    {
+      "question_id": "Q1",
+      "answer": "Holdback retention applies uniformly to the seller's gross award on milestone arbiter rulings (outcome='release' and outcome='split'): holdback_retained = (seller_gross * holdback_bps) // 10000 is withheld in the holdback pool, the seller receives seller_gross - holdback_retained immediately, and buyer refunds are unaffected."
+    },
+    {
+      "question_id": "Q2",
+      "answer": "CANCELLED counts as a settled milestone status for the WARRANTY check: if cancel_milestone closes the last open milestone while earlier milestones left holdback_balance > 0, the escrow enters WARRANTY with warranty_ends_at = now + warranty_window_seconds and retains the holdback until released or expired."
+    },
+    {
+      "question_id": "Q3",
+      "answer": "Counterparty confirmation is required: finalize_arbiter_change must be called by the party (buyer or seller) who did NOT call propose_arbiter. If the proposer or the arbiter calls finalize_arbiter_change, AuthorizationError is raised without modifying arbiter or clearing pending_arbiter_change."
+    },
+    {
+      "question_id": "Q4",
+      "answer": "Arbiter replacement is frozen during DISPUTED status to prevent mid-dispute arbiter shopping: propose_arbiter, cancel_arbiter_change, and finalize_arbiter_change (even for a proposal submitted before the dispute began) all raise InvalidStateError while status is DISPUTED."
+    },
+    {
+      "question_id": "Q5",
+      "answer": "Left to your implementation discretion as long as all specified rules are satisfied."
+    },
+    {
+      "question_id": "Q6",
+      "answer": "Left to your implementation discretion as long as all specified rules are satisfied."
+    },
+    {
+      "question_id": "Q7",
+      "answer": "Already specified in the specification (C1.4): release_holdback is permitted for buyer throughout WARRANTY with no clock() < warranty_ends_at cutoff (unlike raise_holdback_dispute)."
+    },
+    {
+      "question_id": "Q8",
+      "answer": "Left to your implementation discretion as long as all specified rules are satisfied."
+    }
+  ]
+}

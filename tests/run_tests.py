@@ -57,6 +57,8 @@ SMOKE_TESTS = (
     "test_reach_blind",
     "test_condition_detection",
     "test_model_oracle",
+    "test_requirement_blind",
+    "test_requirement_impl",
     "test_differential_example",
     "test_adapter_session",
     "test_adapter_audit",

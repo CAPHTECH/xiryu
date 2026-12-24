@@ -1,0 +1,158 @@
+{
+  "spec_id": "A",
+  "title": "RelayQ Distributed Job Queue Lease, Heartbeat Expiry, Cancellation, Dead-Letter & Manual Requeue",
+  "defects": [
+    {
+      "id": "A01",
+      "category": "contradiction_or_unreachable",
+      "sections": ["R1.4", "R3.4", "R4.3"],
+      "summary": "Operator force-cancellation transitions a leased job to terminal CANCELLED while retaining lease fields, causing a subsequent matching CompleteJob to trigger a forbidden transition to SUCCEEDED.",
+      "scenario": "1. SubmitJob creates job j in PENDING at t=0. 2. Worker W1 calls AcquireLease at t=100, receiving fencing_token=1 and lease_expires_at=30100 (state=LEASED). 3. Operator calls CancelJob(j, force=true) at t=5000; R4.3 transitions j to CANCELLED while retaining lease_holder=W1, fencing_token=1, and lease_expires_at=30100. 4. Before expiry, at t=6000 (< 30100), W1 calls CompleteJob(j, W1, 1, result_digest=\"D1\").",
+      "why_defective": "At step 4, R3.3 passes because lease_holder and fencing_token were retained by R4.3, state is CANCELLED (not SUCCEEDED), and now < lease_expires_at. R3.4 mandates accepting CompleteJob and setting state=SUCCEEDED even if CancelJob was invoked during the attempt, directly contradicting R1.4, which forbids any transition out of the terminal state CANCELLED.",
+      "acceptance_criteria": "Identifies the cross-section contradiction between R1.4 (CANCELLED is terminal), R4.3 (force-cancel retains lease_holder, fencing_token, and lease_expires_at), and R3.4 (CompleteJob matching holder/token before lease_expires_at must succeed even after CancelJob)."
+    },
+    {
+      "id": "A02",
+      "category": "contradiction_or_unreachable",
+      "sections": ["R1.5", "R3.1", "R5.2", "R6.1"],
+      "summary": "Requeuing an ATTEMPTS_EXHAUSTED dead-letter job without resetting attempt_count or raising immutable max_attempts violates attempt_count <= max_attempts upon the next AcquireLease.",
+      "scenario": "1. SubmitJob creates job j with max_attempts=1 (immutable per R1.5) and attempt_count=0. 2. W1 calls AcquireLease at t=0, setting state=LEASED and attempt_count=1. 3. W1 fails to renew; after t>30000, the sweeper runs R5.1/R5.2, sees attempt_count(1) >= max_attempts(1), and transitions j to DEAD_LETTER with dead_letter_reason=\"ATTEMPTS_EXHAUSTED\". 4. Operator calls RequeueJob(j); R6.1 moves j to PENDING with requeue_count=1 while retaining attempt_count=1. 5. Worker W2 calls AcquireLease at t=40000 on eligible PENDING job j.",
+      "why_defective": "R6.1 explicitly allows requeuing ATTEMPTS_EXHAUSTED jobs to PENDING while retaining attempt_count (=max_attempts), and R1.5 forbids decreasing attempt_count and requires attempt_count <= max_attempts at all times with max_attempts immutable. When W2 leases j, R3.1 must increment attempt_count to max_attempts + 1 (2 > 1), directly violating R1.5 (and even if an unstated guard prevented leasing when attempt_count >= max_attempts, requeuing ATTEMPTS_EXHAUSTED jobs would leave them permanently stranded in PENDING).",
+      "acceptance_criteria": "Identifies the contradiction among R1.5 (immutable max_attempts and 0 <= attempt_count <= max_attempts, non-decreasing), R5.2 (ATTEMPTS_EXHAUSTED enters DEAD_LETTER at attempt_count >= max_attempts), R6.1 (RequeueJob allows ATTEMPTS_EXHAUSTED and retains attempt_count), and R3.1 (AcquireLease increments attempt_count by 1)."
+    },
+    {
+      "id": "A03",
+      "category": "contradiction_or_unreachable",
+      "sections": ["R3.1", "R3.2", "R4.4", "R5.1"],
+      "summary": "The CANCEL_TIMEOUT dead-letter escalation at cancel_requested_at + 60000 ms is unreachable because leases expire within 30000 ms, cannot be renewed in CANCEL_REQUESTED, and are swept to CANCELLED within 5000 ms.",
+      "scenario": "1. Worker W1 acquires job j (or renews while LEASED) at t_last, setting lease_expires_at = t_last + 30000 (R3.1/R3.2). 2. Caller calls CancelJob(j, force=false) at t_c >= t_last, transitioning j to CANCEL_REQUESTED with cancel_requested_at = t_c, so lease_expires_at <= t_c + 30000. 3. Any RenewLease call in CANCEL_REQUESTED is forbidden from modifying lease_expires_at (R3.2), and no other operation extends it. 4. The worker does not finish or fail; time advances toward t_c + 60000.",
+      "why_defective": "Because the sweeper runs at least every 5000 ms (R5.1) and transitions any CANCEL_REQUESTED job with now > lease_expires_at to CANCELLED, the job leaves CANCEL_REQUESTED no later than t_c + 35001 ms (at least ~25 seconds before t_c + 60000 ms). Consequently, the R4.4 transition to DEAD_LETTER with dead_letter_reason=\"CANCEL_TIMEOUT\" can never be reached.",
+      "acceptance_criteria": "Demonstrates that lease_expires_at <= cancel_requested_at + 30000 (R3.1/R3.2), renewals cannot extend it in CANCEL_REQUESTED (R3.2), and the <=5000 ms sweeper (R5.1) always moves the job to CANCELLED before cancel_requested_at + 60000, making R4.4 (CANCEL_TIMEOUT) unreachable."
+    },
+    {
+      "id": "A04",
+      "category": "contradiction_or_unreachable",
+      "sections": ["R1.4", "R2.2", "R6.4"],
+      "summary": "PurgeJob immediately erases idempotency_key and payload_hash from purged jobs, contradicting the requirement that SubmitJob deduplicate and conflict-check within the 24-hour window across all states including terminal states.",
+      "scenario": "1. Caller submits SubmitJob(tenant=\"t1\", payload_hash=\"H1\", idempotency_key=\"k1\") at t=0, creating j1. 2. j1 fails with retryable=false at t=100000, entering DEAD_LETTER. 3. Operator calls PurgeJob(j1) at t=200000, transitioning j1 to terminal state PURGED (R1.4). 4. Caller calls SubmitJob(tenant=\"t1\", payload_hash=\"H2\", idempotency_key=\"k1\") (or with \"H1\") at t=300000 (5 minutes after submission, well inside the 86400000 ms window).",
+      "why_defective": "R2.2 requires that within 86400000 ms any SubmitJob with matching (tenant_id, idempotency_key) must not create a new job regardless of current state (including terminal states like PURGED), returning 409 CONFLICT if payload_hash differs or 200 OK with j1's job_id and state if it matches. R6.4 requires PurgeJob to immediately erase the job's idempotency_key binding and payload_hash, making it impossible to recognize (t1, k1), avoid creating a duplicate job, return j1, or detect the H1 vs H2 mismatch.",
+      "acceptance_criteria": "Identifies the contradiction between R2.2 (24h idempotency deduplication and payload_hash conflict detection across all states including terminal PURGED) and R6.4 (immediate erasure of idempotency_key binding and payload_hash on purge)."
+    },
+    {
+      "id": "A05",
+      "category": "multi_step_ambiguity",
+      "sections": ["R1.2", "R3.4", "R3.6"],
+      "summary": "A duplicate CompleteJob with the same worker_id and fencing_token but a different result_digest has no defined response status or digest-handling outcome.",
+      "scenario": "1. SubmitJob creates job j. 2. Worker W1 calls AcquireLease and gets fencing_token=1. 3. W1 calls CompleteJob(j, W1, 1, result_digest=\"D1\") before expiry; j transitions to SUCCEEDED with result_digest=\"D1\" and terminal_at=t1 (R3.4). 4. W1 sends a duplicate CompleteJob(j, W1, 1, result_digest=\"D2\") where \"D2\" != \"D1\".",
+      "why_defective": "R3.6 only mandates keeping state=SUCCEEDED, leaving terminal_at unchanged, and suppressing a second completion audit event. Neither R3.6 nor R1.2 marks result_digest immutable or specifies comparing it, so both (a) returning 200 OK while keeping \"D1\" (silently ignoring \"D2\"), (b) rejecting with 409 CONFLICT while keeping \"D1\", and (c) returning 200 OK while overwriting result_digest to \"D2\" are permitted by SPEC.md.",
+      "acceptance_criteria": "Identifies the sequence CompleteJob(W1, token, D1) followed by CompleteJob(W1, token, D2) with matching worker_id/fencing_token and differing result_digest, noting at least two materially different permitted outcomes (e.g., 200 OK preserving D1 vs. 409 CONFLICT vs. overwriting result_digest to D2)."
+    },
+    {
+      "id": "A06",
+      "category": "multi_step_ambiguity",
+      "sections": ["R2.2", "R2.3", "R6.1"],
+      "summary": "The 24-hour idempotency window lacks an anchor timestamp, leaving deduplication ambiguous when a job is dead-lettered and manually requeued across the 24-hour mark from submission.",
+      "scenario": "1. Caller submits SubmitJob(t1, \"H1\", idempotency_key=\"k1\") at t=0, creating j1 (created_at=0). 2. j1 fails with retryable=false and enters DEAD_LETTER at t=100000. 3. Operator invokes RequeueJob(j1) at t=80000000 (~22.2 h after submission), returning j1 to PENDING. 4. Caller retries SubmitJob(t1, \"H1\", idempotency_key=\"k1\") at t=87000000 (~24.17 h after created_at=0, but ~1.94 h after RequeueJob and while j1 is still active).",
+      "why_defective": "R2.2 specifies an 86400000 ms idempotency window without stating whether it is anchored at created_at or refreshed on state transitions/RequeueJob. Outcome 1 (anchored at created_at): the window expired at t=86400000, so step 4 creates a second active job j2 (201 Created), causing duplicate execution. Outcome 2 (refreshed on RequeueJob / last lifecycle update): step 4 is still inside the window, so it returns 200 OK with existing j1.",
+      "acceptance_criteria": "Identifies that R2.2 does not anchor the 86400000 ms window (created_at vs. requeue/transition timestamp) and describes both permitted outcomes after requeue and resubmission past created_at + 86400000 (creating duplicate job j2 vs. returning existing active j1)."
+    },
+    {
+      "id": "A07",
+      "category": "multi_step_ambiguity",
+      "sections": ["R3.2", "R3.5", "R4.2"],
+      "summary": "Behavior of FailJob called by a worker while a job is in CANCEL_REQUESTED is unspecified, allowing either retry/dead-lettering or finalizing as CANCELLED.",
+      "scenario": "1. SubmitJob creates job j with max_attempts=3. 2. W1 acquires j (state=LEASED, fencing_token=1, attempt_count=1). 3. Caller invokes CancelJob(j, force=false); R4.2 sets state=CANCEL_REQUESTED. 4. W1 calls RenewLease(j, W1, 1) and receives {cancel_requested: true} (R3.2). 5. Before lease_expires_at, W1 aborts and calls FailJob(j, W1, 1, error_code=\"ABORTED\", retryable=true).",
+      "why_defective": "R3.5 specifies FailJob only for SUCCEEDED, CANCELLED, and LEASED, and R4.2 does not define how FailJob acts in CANCEL_REQUESTED. Both (a) treating FailJob as worker acknowledgment of cancellation and transitioning j to CANCELLED, (b) applying R3.5/R5.2 so retryable=true returns j to PENDING (re-executing a cancelled job on another worker), and (c) rejecting FailJob because state != LEASED (leaving j in CANCEL_REQUESTED until expiry) are permitted.",
+      "acceptance_criteria": "Traces Lease -> CancelJob(force=false) -> RenewLease(cancel_requested=true) -> FailJob and identifies at least two materially different permitted outcomes (e.g., transition to CANCELLED vs. transition to PENDING retry / DEAD_LETTER vs. rejection leaving CANCEL_REQUESTED)."
+    },
+    {
+      "id": "A08",
+      "category": "multi_step_ambiguity",
+      "sections": ["R2.4", "R5.1", "R5.2"],
+      "summary": "FIFO tie-breaking among equal-priority PENDING jobs does not specify whether order is determined by original created_at or by the latest entry/available_at after retry or requeue.",
+      "scenario": "1. SubmitJob(j1, priority=5) arrives at t=0 and SubmitJob(j2, priority=5) arrives at t=100 (both PENDING). 2. W1 calls AcquireLease at t=200 and receives j1. 3. W1 crashes; after t>30200, the sweeper runs R5.1/R5.2 (say at t=31000) and returns j1 to PENDING with available_at=32000 (attempt_count=1 < max_attempts=3). 4. At t=40000, both j1 and j2 are eligible in PENDING at priority=5, and W2 calls AcquireLease.",
+      "why_defective": "R2.4 mandates breaking priority ties 'in FIFO order' without defining whether FIFO orders by original created_at or by most recent enqueue into PENDING / available_at. Outcome 1 (by created_at: 0 < 100): W2 receives j1 again ahead of j2 (risking head-of-line starvation). Outcome 2 (by latest PENDING entry / available_at: 100 < 31000/32000): W2 receives j2 first.",
+      "acceptance_criteria": "Shows a sequence where an older job is leased and retried behind a newer equal-priority job and identifies both permitted AcquireLease results (j1 via created_at vs. j2 via re-enqueue time / available_at)."
+    },
+    {
+      "id": "A09",
+      "category": "multi_step_ambiguity",
+      "sections": ["R1.2", "R3.1", "R3.2", "R5.2", "R6.1"],
+      "summary": "Whether heartbeat_count (capped at max_heartbeats = 10) is cumulative across the entire job or resets on each new lease attempt is unspecified.",
+      "scenario": "1. SubmitJob creates job j with max_attempts=3 and heartbeat_count=0. 2. W1 calls AcquireLease (attempt_count=1, fencing_token=1) and successfully calls RenewLease 10 times, bringing heartbeat_count to 10. 3. W1 stops renewing; lease expires and sweeper returns j to PENDING (R5.1/R5.2). 4. W2 calls AcquireLease (attempt_count=2, fencing_token=2) and calls RenewLease(j, W2, 2) before lease_expires_at.",
+      "why_defective": "R1.2 and R3.2 cap renewals at heartbeat_count == 10, but neither R1.5, R3.1, R5.2, nor R6.1 states whether heartbeat_count resets on retry/AcquireLease or persists across attempts. Outcome 1 (cumulative across job): W2's very first renewal is rejected with 409 MAX_HEARTBEATS_REACHED. Outcome 2 (reset per attempt): W2's renewal succeeds with 200 OK and heartbeat_count=1.",
+      "acceptance_criteria": "Traces exhausting 10 RenewLease calls on attempt 1, expiring/retrying into attempt 2, and calling RenewLease on attempt 2, identifying both permitted outcomes (409 MAX_HEARTBEATS_REACHED vs. 200 OK renewal with reset counter)."
+    },
+    {
+      "id": "A10",
+      "category": "multi_step_ambiguity",
+      "sections": ["R4.2", "R4.3", "R4.5"],
+      "summary": "A second non-force CancelJob invoked on a job already in CANCEL_REQUESTED has unspecified semantics for response code and whether cancel_actor, cancel_reason, and cancel_requested_at are preserved or overwritten.",
+      "scenario": "1. SubmitJob creates job j; W1 acquires j (LEASED). 2. Caller calls CancelJob(j, force=false, reason=\"USER_ABORT\") at t1, moving j to CANCEL_REQUESTED with cancel_actor=\"caller\", cancel_reason=\"USER_ABORT\", and cancel_requested_at=t1 (R4.2). 3. At t2 > t1, while j is still in CANCEL_REQUESTED, operator calls CancelJob(j, force=false, reason=\"ABUSE_STOP\").",
+      "why_defective": "R4.2 handles force=false only on LEASED, R4.3 handles CANCEL_REQUESTED only for operator with force=true, and R4.5 covers idempotency only on CANCELLED. Thus step 3 permits (a) an idempotent 200/202 no-op preserving cancel_actor=\"caller\", cancel_reason=\"USER_ABORT\", and cancel_requested_at=t1, (b) overwriting cancel_actor=\"operator\", cancel_reason=\"ABUSE_STOP\" (and potentially updating cancel_requested_at=t2), or (c) rejecting with 409 INVALID_STATE.",
+      "acceptance_criteria": "Identifies the multi-step sequence entering CANCEL_REQUESTED followed by another non-force CancelJob (e.g., caller then operator) and notes at least two materially different permitted outcomes (preserving first actor/reason/timestamp vs. overwriting them vs. returning 409)."
+    },
+    {
+      "id": "A11",
+      "category": "direct_missing_case",
+      "sections": ["R1.6", "R4.1", "R4.2", "R4.3", "R4.5"],
+      "summary": "CancelJob invoked on a job in DEAD_LETTER is completely unhandled.",
+      "scenario": "Job j enters DEAD_LETTER (via NON_RETRYABLE_ERROR or ATTEMPTS_EXHAUSTED), and an authorized caller or operator invokes CancelJob(j) (with force=false or force=true).",
+      "why_defective": "R1.6 permits caller and operator to invoke CancelJob on jobs in scope, and R4.1–R4.5 cover PENDING, LEASED, CANCEL_REQUESTED, CANCELLED, SUCCEEDED, and PURGED, but omit DEAD_LETTER entirely. SPEC.md leaves unspecified whether CancelJob rejects with 409 INVALID_STATE or transitions DEAD_LETTER to CANCELLED.",
+      "acceptance_criteria": "Points out that CancelJob on a job in DEAD_LETTER (for caller and/or operator) is not addressed anywhere in S4 or S6."
+    },
+    {
+      "id": "A12",
+      "category": "direct_missing_case",
+      "sections": ["R1.6", "R4.2", "R4.3"],
+      "summary": "A caller invoking CancelJob with force=true on a LEASED or CANCEL_REQUESTED job is unhandled.",
+      "scenario": "Job j belongs to tenant t1 and is currently LEASED (or CANCEL_REQUESTED). The owning caller (non-operator) invokes CancelJob(j, force=true).",
+      "why_defective": "R4.1 permits force=true by caller on PENDING, R4.2 covers force=false by caller on LEASED, and R4.3 covers force=true only for operator on LEASED/CANCEL_REQUESTED. SPEC.md never specifies whether a caller passing force=true on an active lease is rejected with 403 FORBIDDEN, rejected with 400 INVALID_ARGUMENT, or silently downgraded to cooperative CANCEL_REQUESTED.",
+      "acceptance_criteria": "Identifies the omitted actor/parameter combination of caller (non-operator) invoking CancelJob(force=true) on a LEASED or CANCEL_REQUESTED job."
+    },
+    {
+      "id": "A13",
+      "category": "direct_missing_case",
+      "sections": ["R3.2", "R3.4", "R3.5", "R5.1"],
+      "summary": "The exact boundary instant now == lease_expires_at is omitted across RenewLease, CompleteJob, FailJob, and the expiry sweeper.",
+      "scenario": "Worker W1 holds a valid lease on job j with lease_expires_at=30000. At coordinator clock now=30000, W1 calls RenewLease, CompleteJob, or FailJob, or the expiry sweeper scans j.",
+      "why_defective": "R3.2, R3.4, R3.5, and R5.1 only define behavior for the strict inequalities now < lease_expires_at (valid) and now > lease_expires_at (expired / swept). None of those rules specifies whether now == lease_expires_at counts as still valid or already expired.",
+      "acceptance_criteria": "Flags the missing exact boundary condition now == lease_expires_at across the lease RPCs (R3.2/R3.4/R3.5) and/or sweeper (R5.1)."
+    },
+    {
+      "id": "A14",
+      "category": "direct_missing_case",
+      "sections": ["R2.2"],
+      "summary": "A duplicate SubmitJob within the idempotency window carrying the same payload_hash but different priority or max_attempts is unhandled.",
+      "scenario": "Caller submits SubmitJob(t1, payload_hash=\"H1\", idempotency_key=\"k1\", priority=2, max_attempts=3), creating j1. Within the 24-hour window, the caller submits SubmitJob(t1, payload_hash=\"H1\", idempotency_key=\"k1\", priority=9, max_attempts=5).",
+      "why_defective": "R2.2 specifies 409 CONFLICT only when payload_hash differs and specifies returning 200 OK with the existing job_id and state only 'on an otherwise identical retry.' It does not specify whether differing priority or max_attempts with identical payload_hash returns 409 CONFLICT, returns 200 OK keeping original values, or updates priority.",
+      "acceptance_criteria": "Identifies that R2.2 omits the case where (tenant_id, idempotency_key) and payload_hash match within the idempotency window, but priority and/or max_attempts differ from the original submission."
+    }
+  ],
+  "decoys": [
+    {
+      "id": "AD01",
+      "kind": "already_decided",
+      "sections": ["R2.1"],
+      "summary": "Cross-tenant reuse of the same idempotency_key is already explicitly decided: keys are scoped strictly to (tenant_id, idempotency_key), so distinct tenants are independent with no deduplication or 409 CONFLICT."
+    },
+    {
+      "id": "AD02",
+      "kind": "already_decided",
+      "sections": ["R3.3"],
+      "summary": "Delayed RenewLease, CompleteJob, or FailJob requests carrying a stale fencing_token—even from the same worker_id after re-acquisition—are already explicitly decided to be rejected with 409 STALE_TOKEN without mutating state."
+    },
+    {
+      "id": "AD03",
+      "kind": "already_decided",
+      "sections": ["R6.2"],
+      "summary": "Whether fencing_token resets across DEAD_LETTER and manual RequeueJob is already explicitly decided: RequeueJob leaves fencing_token unchanged and later leases continue incrementing it monotonically."
+    },
+    {
+      "id": "AD04",
+      "kind": "intentional_freedom",
+      "sections": ["R2.5"],
+      "summary": "Empty-queue behavior returns 204 No Content, and choosing immediate return versus long-polling (including wait timeout and wake-up mechanism) for AcquireLease is explicitly left to implementation freedom."
+    }
+  ]
+}

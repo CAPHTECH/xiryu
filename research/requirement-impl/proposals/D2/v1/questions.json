@@ -1,0 +1,76 @@
+{
+  "questions": [
+    {
+      "id": "Q1",
+      "sections": ["R4.3"],
+      "scenario": "An escrow has milestone m1 with amount=101 cents. m1 is submitted and disputed, and the arbiter calls resolve_dispute(escrow_id, arbiter, outcome='split', seller_share_bps=5000), yielding an exact seller share of 50.5 cents. Separately, a milestone with amount=1 cent is resolved with outcome='split' and seller_share_bps=1 (0.0001 cents) or 9999 (0.9999 cents).",
+      "question": "Which rounding rule partitions amount into released_amount and refunded_amount when (amount * seller_share_bps) is not evenly divisible by 10000: floor toward zero for seller (remainder to buyer), ceiling for seller, half-up, or half-even? If rounding yields released_amount == 0 or refunded_amount == 0 (for example amount=1, seller_share_bps=1), should resolve_dispute succeed with milestone status 'SPLIT' or raise ValidationError?"
+    },
+    {
+      "id": "Q2",
+      "sections": ["R3.2", "R3.3", "R4.1"],
+      "scenario": "Milestone m1 is SUBMITTED at t=40 with review_window_seconds=60, so review_deadline=100. The clock advances to t=100 (or t=150), and tick() has not been called yet. While m1 is still in SUBMITTED status, buyer or seller calls raise_dispute on m1 (or buyer calls approve_milestone on m1).",
+      "question": "When clock() >= review_deadline and tick() has not yet run, may raise_dispute and approve_milestone still succeed on the SUBMITTED milestone (with raise_dispute freezing auto-release), or must overdue calls raise InvalidStateError or trigger auto-release first?"
+    },
+    {
+      "id": "Q3",
+      "sections": ["R4.2", "R4.4", "R3.2"],
+      "scenario": "An ACTIVE escrow has review_window_seconds=60. Both m1 and m2 are SUBMITTED at t=40 (review_deadline=100). At t=50, buyer calls raise_dispute on m1, transitioning the escrow to DISPUTED. At t=120, tick() skips the escrow. At t=130, arbiter resolves the dispute on m1, and the escrow returns to ACTIVE with m2 still SUBMITTED.",
+      "question": "When the escrow returns to ACTIVE at t=130, is m2's review_deadline left unchanged at 100 (immediately eligible on the next tick()), extended by the dispute duration (130 - 50 = 80, becoming 180), or reset to resolved_at + review_window_seconds (190)? Also, does resolve_dispute leave m2 in SUBMITTED status rather than auto-releasing it during resolve_dispute?"
+    },
+    {
+      "id": "Q4",
+      "sections": ["R5.1", "R5.2", "R5.3"],
+      "scenario": "An ACTIVE escrow has m1 in SUBMITTED status and m2 in PENDING status. Buyer calls cancel_escrow in two cases: (a) before m1's review_deadline (clock() < review_deadline), and (b) at or after m1's review_deadline (clock() >= review_deadline) before tick() has been called.",
+      "question": "Does cancel_escrow cancel SUBMITTED milestones and refund their amounts to buyer in both cases, allow cancellation only before review_deadline, or raise InvalidStateError whenever any milestone is SUBMITTED (treating only PENDING milestones as open)? If cancelling a SUBMITTED milestone is allowed, are its submitted_at and review_deadline preserved or cleared to None?"
+    },
+    {
+      "id": "Q5",
+      "sections": ["R5.1", "R5.2", "R5.3"],
+      "scenario": "An ACTIVE escrow has two milestones: m1 has already been settled as RELEASED (or REFUNDED or SPLIT), and m2 is still PENDING. Buyer calls cancel_escrow.",
+      "question": "Should cancel_escrow succeed as a partial cancellation (leaving m1 unchanged, marking m2 as CANCELLED, refunding only held_balance, and transitioning the escrow to CANCELLED), or should any already-settled milestone cause cancel_escrow to raise InvalidStateError?"
+    },
+    {
+      "id": "Q6",
+      "sections": ["R5.2", "R5.3", "R2.2"],
+      "scenario": "An escrow is created in CREATED status with m1 in PENDING status (unfunded). At t=20, buyer calls cancel_escrow, transitioning the escrow to CANCELLED and m1 to CANCELLED with refunded_amount=0.",
+      "question": "On cancellation of a CREATED escrow, should each cancelled milestone's settled_at be set to now (20), or remain None because no funds were deposited or settled?"
+    },
+    {
+      "id": "Q7",
+      "sections": ["R1.5", "R6.1", "R6.2", "R6.6"],
+      "scenario": "Case (a): fund_escrow('e1', buyer, 100, idempotency_key='k1') succeeds, and later fund_escrow('e1', buyer, 999, idempotency_key='k1') is called (or create_escrow is called again with the same escrow_id and key but reordered/different milestones, buyer/seller/arbiter, or review_window_seconds; or raise_dispute with a different reason; or resolve_dispute with a different outcome or seller_share_bps). Case (b): create_escrow('e1', ..., idempotency_key='k1') succeeds, and later fund_escrow('e1', buyer, 100, idempotency_key='k1') uses the same key on a different operation.",
+      "question": "In case (a), should reusing an idempotency_key with different parameters raise ConflictError (or ValidationError when the new argument is invalid) rather than returning the cached snapshot? In case (b), are idempotency keys scoped per (escrow_id, idempotency_key) so reusing a key on a different operation raises ConflictError, or per (escrow_id, operation, idempotency_key) so each operation has its own key namespace?"
+    },
+    {
+      "id": "Q8",
+      "sections": ["R1.1", "R6.1", "R6.2"],
+      "scenario": "fund_escrow('e1', buyer, 100, idempotency_key='k1') succeeds. Later, seller or an unknown actor 'eve' calls fund_escrow('e1', seller, 100, idempotency_key='k1'). Similarly, buyer calls raise_dispute('e1', buyer, 'm1', 'defect', idempotency_key='k2'), and later seller (who is also permitted to raise disputes) calls raise_dispute('e1', seller, 'm1', 'defect', idempotency_key='k2').",
+      "question": "When a call reuses an existing idempotency_key with a different actor, should it raise AuthorizationError if that actor is unauthorized for the operation and ConflictError if that actor is authorized (as in the raise_dispute case), or should it return the original caller's cached snapshot?"
+    },
+    {
+      "id": "Q9",
+      "sections": ["R1.1", "R6.6", "R6.7"],
+      "scenario": "Escrow 'e1' exists. Case (a): 'e1' is COMPLETED (or DISPUTED/CANCELLED) and seller calls approve_milestone('e1', seller, 'm1'). Case (b): 'e1' is ACTIVE and seller calls approve_milestone('e1', seller, 'missing_ms'). Case (c): 'e1' is ACTIVE and seller calls fund_escrow('e1', seller, -5), or buyer calls resolve_dispute('e1', buyer, 'invalid_outcome'), or an unauthorized actor passes idempotency_key=''.",
+      "question": "On an existing escrow, what is the required exception precedence order among ValidationError, AuthorizationError, NotFoundError (for milestone_id), and InvalidStateError — specifically, does AuthorizationError take precedence over or follow ValidationError, milestone NotFoundError, and InvalidStateError?"
+    },
+    {
+      "id": "Q10",
+      "sections": ["R1.4", "R1.5", "R2.3", "R6.7"],
+      "scenario": "Case (a): fund_escrow('missing_escrow', 'buyer', -5) or raise_dispute('missing_escrow', 'buyer', 'm1', '') targets an escrow_id that does not exist while also passing an invalid argument. Case (b): fund_escrow('e1', buyer, 50) is called on an ACTIVE (or COMPLETED/CANCELLED) escrow whose total_amount is 100. Case (c): create_escrow is called with an existing escrow_id together with review_window_seconds=0, buyer == seller, or a malformed milestone; or with a new escrow_id and milestones [{'milestone_id': 'm1', 'amount': 100}, {'milestone_id': 'm1', 'amount': -5}].",
+      "question": "Which exception takes precedence in each case: (a) NotFoundError vs ValidationError for an unknown escrow_id with invalid arguments; (b) InvalidStateError vs ValidationError when fund_escrow receives a positive integer amount != total_amount outside CREATED; and (c) ValidationError vs ConflictError when create_escrow has both a duplicate escrow_id or milestone_id and another invalid parameter?"
+    },
+    {
+      "id": "Q11",
+      "sections": ["R1.1", "R1.4", "R1.5", "R4.1", "R6.1", "R6.6"],
+      "scenario": "Case (a): create_escrow is called with whitespace-only escrow_id='   ', actor='   ', or milestone_id='   '; or strings with leading/trailing spaces such as ' alice ', ' k1 ', or ' late '. Case (b): create_escrow is called with buyer == seller (or buyer == arbiter or seller == arbiter). Case (c): create_escrow is called with a milestone dict carrying extra keys like {'milestone_id': 'm1', 'amount': 100, 'note': 'x'}, or with milestones passed as a tuple instead of a list.",
+      "question": "(a) Should whitespace-only escrow_id, actor identifiers, and milestone_id raise ValidationError (matching reason and idempotency_key), and should all string fields be stored and compared verbatim without stripping whitespace? (b) Should duplicate actor identifiers raise ValidationError or ConflictError? (c) Should extra keys in milestone dicts and non-list sequences (such as tuple) raise ValidationError or be ignored/accepted?"
+    },
+    {
+      "id": "Q12",
+      "sections": ["R2.5", "R3.2", "R4.2", "R6.4"],
+      "scenario": "Escrow 'e1' exists and is in CREATED, DISPUTED, COMPLETED, or CANCELLED status, and the caller explicitly calls tick(escrow_id='e1') (rather than tick() with escrow_id=None). Separately, a caller calls tick(escrow_id=''), tick(escrow_id=123), state(''), or state(123).",
+      "question": "When tick(escrow_id) explicitly targets an existing non-ACTIVE escrow, should it return {'now': now, 'released': []} or raise InvalidStateError? And when tick() or state() receives an empty, whitespace-only, or non-string escrow_id, should it raise ValidationError or NotFoundError?"
+    }
+  ]
+}

@@ -1,0 +1,393 @@
+{
+  "total_tests": 48,
+  "reference_passed": {
+    "v1": 24,
+    "v2": 24
+  },
+  "per_arm": {
+    "P1": {
+      "total_passed": 47,
+      "total_tests": 48,
+      "buckets": {
+        "v1_explicit": 12,
+        "v1_decision": 12,
+        "v2_regression": 7,
+        "v2_explicit": 8,
+        "v2_decision": 8
+      },
+      "questions_v1": 12,
+      "questions_v2": 8,
+      "unlocked_v1": [
+        "V1_D1",
+        "V1_D2",
+        "V1_D3",
+        "V1_D4",
+        "V1_D5",
+        "V1_D6"
+      ],
+      "unlocked_v2": [
+        "V2_D1",
+        "V2_D2",
+        "V2_D3",
+        "V2_D4"
+      ],
+      "unlocked_count": 10,
+      "unasked_decision_failures": 0,
+      "asked_or_explicit_failures": 1,
+      "failed_tests": [
+        {
+          "stage": "v2",
+          "test": "test_v2_regression_08",
+          "status": "error",
+          "reason": "asked_or_explicit"
+        }
+      ],
+      "elapsed_v1_sec": 584,
+      "elapsed_v2_sec": 569,
+      "elapsed_total_sec": 1153,
+      "service_lines_v2": 917,
+      "test_lines_v2": 810,
+      "dsfl_lines": 0
+    },
+    "P2": {
+      "total_passed": 47,
+      "total_tests": 48,
+      "buckets": {
+        "v1_explicit": 12,
+        "v1_decision": 12,
+        "v2_regression": 7,
+        "v2_explicit": 8,
+        "v2_decision": 8
+      },
+      "questions_v1": 12,
+      "questions_v2": 8,
+      "unlocked_v1": [
+        "V1_D1",
+        "V1_D2",
+        "V1_D3",
+        "V1_D4",
+        "V1_D5",
+        "V1_D6"
+      ],
+      "unlocked_v2": [
+        "V2_D1",
+        "V2_D2",
+        "V2_D3",
+        "V2_D4"
+      ],
+      "unlocked_count": 10,
+      "unasked_decision_failures": 0,
+      "asked_or_explicit_failures": 1,
+      "failed_tests": [
+        {
+          "stage": "v2",
+          "test": "test_v2_regression_08",
+          "status": "error",
+          "reason": "asked_or_explicit"
+        }
+      ],
+      "elapsed_v1_sec": 604,
+      "elapsed_v2_sec": 570,
+      "elapsed_total_sec": 1174,
+      "service_lines_v2": 820,
+      "test_lines_v2": 819,
+      "dsfl_lines": 0
+    },
+    "P3": {
+      "total_passed": 47,
+      "total_tests": 48,
+      "buckets": {
+        "v1_explicit": 12,
+        "v1_decision": 12,
+        "v2_regression": 7,
+        "v2_explicit": 8,
+        "v2_decision": 8
+      },
+      "questions_v1": 12,
+      "questions_v2": 8,
+      "unlocked_v1": [
+        "V1_D1",
+        "V1_D2",
+        "V1_D3",
+        "V1_D4",
+        "V1_D5",
+        "V1_D6"
+      ],
+      "unlocked_v2": [
+        "V2_D1",
+        "V2_D2",
+        "V2_D3",
+        "V2_D4"
+      ],
+      "unlocked_count": 10,
+      "unasked_decision_failures": 0,
+      "asked_or_explicit_failures": 1,
+      "failed_tests": [
+        {
+          "stage": "v2",
+          "test": "test_v2_regression_08",
+          "status": "error",
+          "reason": "asked_or_explicit"
+        }
+      ],
+      "elapsed_v1_sec": 574,
+      "elapsed_v2_sec": 592,
+      "elapsed_total_sec": 1166,
+      "service_lines_v2": 877,
+      "test_lines_v2": 727,
+      "dsfl_lines": 0
+    },
+    "D1": {
+      "total_passed": 47,
+      "total_tests": 48,
+      "buckets": {
+        "v1_explicit": 12,
+        "v1_decision": 12,
+        "v2_regression": 7,
+        "v2_explicit": 8,
+        "v2_decision": 8
+      },
+      "questions_v1": 12,
+      "questions_v2": 8,
+      "unlocked_v1": [
+        "V1_D1",
+        "V1_D2",
+        "V1_D3",
+        "V1_D4",
+        "V1_D5",
+        "V1_D6"
+      ],
+      "unlocked_v2": [
+        "V2_D1",
+        "V2_D2",
+        "V2_D3",
+        "V2_D4"
+      ],
+      "unlocked_count": 10,
+      "unasked_decision_failures": 0,
+      "asked_or_explicit_failures": 1,
+      "failed_tests": [
+        {
+          "stage": "v2",
+          "test": "test_v2_regression_08",
+          "status": "error",
+          "reason": "asked_or_explicit"
+        }
+      ],
+      "elapsed_v1_sec": 592,
+      "elapsed_v2_sec": 620,
+      "elapsed_total_sec": 1212,
+      "service_lines_v2": 828,
+      "test_lines_v2": 610,
+      "dsfl_lines": 300
+    },
+    "D2": {
+      "total_passed": 47,
+      "total_tests": 48,
+      "buckets": {
+        "v1_explicit": 12,
+        "v1_decision": 12,
+        "v2_regression": 7,
+        "v2_explicit": 8,
+        "v2_decision": 8
+      },
+      "questions_v1": 12,
+      "questions_v2": 8,
+      "unlocked_v1": [
+        "V1_D1",
+        "V1_D2",
+        "V1_D3",
+        "V1_D4",
+        "V1_D5"
+      ],
+      "unlocked_v2": [
+        "V2_D1",
+        "V2_D2",
+        "V2_D3",
+        "V2_D4"
+      ],
+      "unlocked_count": 9,
+      "unasked_decision_failures": 0,
+      "asked_or_explicit_failures": 1,
+      "failed_tests": [
+        {
+          "stage": "v2",
+          "test": "test_v2_regression_08",
+          "status": "error",
+          "reason": "asked_or_explicit"
+        }
+      ],
+      "elapsed_v1_sec": 659,
+      "elapsed_v2_sec": 586,
+      "elapsed_total_sec": 1245,
+      "service_lines_v2": 782,
+      "test_lines_v2": 619,
+      "dsfl_lines": 339
+    },
+    "D3": {
+      "total_passed": 47,
+      "total_tests": 48,
+      "buckets": {
+        "v1_explicit": 12,
+        "v1_decision": 12,
+        "v2_regression": 7,
+        "v2_explicit": 8,
+        "v2_decision": 8
+      },
+      "questions_v1": 12,
+      "questions_v2": 8,
+      "unlocked_v1": [
+        "V1_D1",
+        "V1_D2",
+        "V1_D3",
+        "V1_D4",
+        "V1_D5",
+        "V1_D6"
+      ],
+      "unlocked_v2": [
+        "V2_D1",
+        "V2_D2",
+        "V2_D3",
+        "V2_D4"
+      ],
+      "unlocked_count": 10,
+      "unasked_decision_failures": 0,
+      "asked_or_explicit_failures": 1,
+      "failed_tests": [
+        {
+          "stage": "v2",
+          "test": "test_v2_regression_08",
+          "status": "error",
+          "reason": "asked_or_explicit"
+        }
+      ],
+      "elapsed_v1_sec": 609,
+      "elapsed_v2_sec": 640,
+      "elapsed_total_sec": 1249,
+      "service_lines_v2": 824,
+      "test_lines_v2": 501,
+      "dsfl_lines": 411
+    }
+  },
+  "summary": {
+    "total_passed": {
+      "P": [
+        47,
+        47,
+        47
+      ],
+      "D": [
+        47,
+        47,
+        47
+      ],
+      "reading": "no difference established"
+    },
+    "unlocked_count": {
+      "P": [
+        10,
+        10,
+        10
+      ],
+      "D": [
+        10,
+        9,
+        10
+      ],
+      "reading": "no difference established"
+    },
+    "unasked_decision_failures": {
+      "P": [
+        0,
+        0,
+        0
+      ],
+      "D": [
+        0,
+        0,
+        0
+      ],
+      "reading": "no difference established"
+    },
+    "asked_or_explicit_failures": {
+      "P": [
+        1,
+        1,
+        1
+      ],
+      "D": [
+        1,
+        1,
+        1
+      ],
+      "reading": "no difference established"
+    },
+    "buckets": {
+      "v1_explicit": {
+        "P": [
+          12,
+          12,
+          12
+        ],
+        "D": [
+          12,
+          12,
+          12
+        ],
+        "reading": "no difference established"
+      },
+      "v1_decision": {
+        "P": [
+          12,
+          12,
+          12
+        ],
+        "D": [
+          12,
+          12,
+          12
+        ],
+        "reading": "no difference established"
+      },
+      "v2_regression": {
+        "P": [
+          7,
+          7,
+          7
+        ],
+        "D": [
+          7,
+          7,
+          7
+        ],
+        "reading": "no difference established"
+      },
+      "v2_explicit": {
+        "P": [
+          8,
+          8,
+          8
+        ],
+        "D": [
+          8,
+          8,
+          8
+        ],
+        "reading": "no difference established"
+      },
+      "v2_decision": {
+        "P": [
+          8,
+          8,
+          8
+        ],
+        "D": [
+          8,
+          8,
+          8
+        ],
+        "reading": "no difference established"
+      }
+    }
+  }
+}

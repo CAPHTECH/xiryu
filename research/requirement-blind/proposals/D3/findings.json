@@ -1,0 +1,278 @@
+{
+  "spec_A": [
+    {
+      "id": "A-01",
+      "kind": "contradiction",
+      "sections": ["R1.2", "R1.5", "R2.4", "R3.1", "R5.2", "R6.1"],
+      "scenario": "1. Caller submits a job with max_attempts = 2 (immutable per R1.2 and R1.5). 2. Worker acquires lease (attempt_count = 1), fails retryably (R3.5, R5.2 -> PENDING), acquires lease again (attempt_count = 2), and fails retryably or times out -> DEAD_LETTER with dead_letter_reason = \"ATTEMPTS_EXHAUSTED\" (R5.2). 3. Operator calls RequeueJob (R6.1 explicitly allows \"ATTEMPTS_EXHAUSTED\", sets state = PENDING, available_at = now, requeue_count = 1, and retains attempt_count = 2). 4. Worker calls AcquireLease (R2.4 selects the eligible PENDING job; R3.1 increments attempt_count by 1).",
+      "outcomes_or_conflict": "R3.1 increments attempt_count to 3 (> max_attempts = 2), directly violating R1.5 (\"Across the entire lifetime of a job, attempt_count MUST never decrease and MUST satisfy 0 <= attempt_count <= max_attempts\"). Conversely, refusing to lease or refusing to increment attempt_count violates R2.4/R3.1 and leaves the requeued job stuck in PENDING (and even if R1.5 were relaxed, R5.2 would immediately dead-letter any subsequent retryable failure because attempt_count >= max_attempts).",
+      "question": "When an operator requeues an \"ATTEMPTS_EXHAUSTED\" job via RequeueJob, should attempt_count be reset (e.g., to 0), should max_attempts be treated as a per-requeue ceiling (or separate lifetime counter from attempt_count), or should RequeueJob reject \"ATTEMPTS_EXHAUSTED\" jobs?"
+    },
+    {
+      "id": "A-02",
+      "kind": "contradiction",
+      "sections": ["R1.4", "R2.2", "R2.3", "R6.4"],
+      "scenario": "1. Caller submits a job under tenant_id = \"t1\" with idempotency_key = \"k1\" and payload_hash = \"h1\" at t = 0 (R2.3). 2. The job fails with retryable = false and enters DEAD_LETTER (R3.5). 3. Operator calls PurgeJob at t = 10000 ms (R6.4 transitions state to terminal PURGED and erases the idempotency_key binding and payload_hash). 4. Caller retries SubmitJob(\"t1\", \"h1\", \"k1\") — or submits SubmitJob(\"t1\", \"h2\", \"k1\") — at t = 20000 ms, within the 86400000 ms (24 h) idempotency window.",
+      "outcomes_or_conflict": "R2.2 mandates that any SubmitJob arriving within the 24 h window with a matching (tenant_id, idempotency_key) MUST NOT create a new job regardless of the existing job's current state (explicitly including terminal states; R1.4 defines PURGED as terminal), and must compare payload_hash to return 409 CONFLICT or 200 OK. R6.4(3) mandates immediately erasing the job's idempotency_key binding and payload_hash on purge, making it impossible to detect the duplicate or compare payload_hash and forcing R2.3 to create a new job.",
+      "question": "After a job is purged via PurgeJob inside the 24 h idempotency window, should the idempotency key and payload hash be retained until window expiry (overriding immediate erasure), should PURGED be exempted from R2.2 so retries create a new job, or should PurgeJob be blocked until the 24 h window expires?"
+    },
+    {
+      "id": "A-03",
+      "kind": "contradiction",
+      "sections": ["R1.4", "R3.2", "R3.4", "R3.5", "R4.3"],
+      "scenario": "1. Worker w1 acquires a lease on a job with fencing_token = 1 and lease_expires_at = t + 30000 ms (R3.1). 2. At t + 5000 ms, an operator calls CancelJob(force = true) (R4.3 moves state to CANCELLED and retains lease_holder = w1, fencing_token = 1, and lease_expires_at = t + 30000 ms unchanged for forensic audit). 3. At t + 6000 ms (now < lease_expires_at), worker w1 calls CompleteJob(job_id, \"w1\", 1, digest).",
+      "outcomes_or_conflict": "Unlike RenewLease (R3.2) and FailJob (R3.5), CompleteJob (R3.4) omits a state == CANCELLED check. Because R1.7 and R3.3 pass (lease_holder and fencing_token were retained by R4.3), state != SUCCEEDED, and now < lease_expires_at, R3.4 commands accepting the call and setting state = SUCCEEDED — violating R1.4 (\"Once a job enters a terminal state, it MUST NOT transition to any other state\"). Note also that if CompleteJob arrives after t + 30000 ms, R3.4 returns 409 LEASE_EXPIRED rather than 409 INVALID_STATE.",
+      "question": "Should CompleteJob reject jobs in CANCELLED (regardless of now relative to lease_expires_at) with 409 INVALID_STATE after R3.3, preserving R1.4 even when R4.3 retains lease fields for forensic audit?"
+    },
+    {
+      "id": "A-04",
+      "kind": "unreachable",
+      "sections": ["R1.2", "R3.1", "R3.2", "R4.2", "R4.4", "R5.1"],
+      "scenario": "1. A worker holds a LEASED job with lease_ttl_ms = 30000 ms (R3.1). 2. At t = cancel_requested_at, CancelJob(force = false) moves the job to CANCEL_REQUESTED (R4.2); at that instant lease_expires_at <= cancel_requested_at + 30000 ms. 3. Any RenewLease calls in CANCEL_REQUESTED are forbidden from modifying lease_expires_at (R3.2). 4. The internal sweeper executes at least once every 5000 ms (R5.1) and transitions CANCEL_REQUESTED jobs with now > lease_expires_at to CANCELLED.",
+      "outcomes_or_conflict": "The sweeper is guaranteed to transition the job from CANCEL_REQUESTED to CANCELLED no later than lease_expires_at + 5000 ms <= cancel_requested_at + 35000 ms (25 seconds before R4.4's threshold of cancel_requested_at + 60000 ms). Thus R4.4 and dead_letter_reason = \"CANCEL_TIMEOUT\" are unreachable. Moreover, if the sweeper were ever delayed past cancel_requested_at + 60000 ms, both R4.4 (DEAD_LETTER with \"CANCEL_TIMEOUT\") and R5.1 (CANCELLED) would apply to the same state and contradict each other.",
+      "question": "Should the cancel escalation timeout in R4.4 be shorter than lease_ttl_ms (and take precedence over R5.1), should R5.1 route expired CANCEL_REQUESTED jobs to DEAD_LETTER with \"CANCEL_TIMEOUT\" instead of CANCELLED, or should R4.4 and \"CANCEL_TIMEOUT\" be removed?"
+    },
+    {
+      "id": "A-05",
+      "kind": "missing_case",
+      "sections": ["R3.2", "R3.4", "R3.5", "R4.4", "R5.1"],
+      "scenario": "A job is in LEASED (or CANCEL_REQUESTED) with lease_expires_at = 100000 ms, and coordinator clock now equals exactly 100000 ms when RenewLease, CompleteJob, FailJob, or the internal sweeper evaluates the job.",
+      "outcomes_or_conflict": "R3.2 (RenewLease), R3.4 (CompleteJob), and R3.5 (FailJob) specify outcomes only for strict inequalities now > lease_expires_at and now < lease_expires_at; R5.1 (sweeper) triggers only for now > lease_expires_at (unlike R4.4, which uses >=). The exact boundary now == lease_expires_at has no specified outcome for any of these four operations.",
+      "question": "Is a lease considered expired at now == lease_expires_at (i.e., now >= lease_expires_at rejects worker RPCs with 409 LEASE_EXPIRED and triggers the sweeper), or still active until now > lease_expires_at?"
+    },
+    {
+      "id": "A-06",
+      "kind": "missing_case",
+      "sections": ["R3.3", "R3.5", "R4.2"],
+      "scenario": "1. Worker w1 acquires a lease (fencing_token = 1, lease_expires_at = t + 30000 ms). 2. Caller calls CancelJob(force = false) (R4.2 transitions state to CANCEL_REQUESTED). 3. At now < lease_expires_at (or now > lease_expires_at), worker w1 calls FailJob(job_id, \"w1\", 1, \"ERR_IO\", retryable = true) or retryable = false.",
+      "outcomes_or_conflict": "R3.5 specifies responses for state == SUCCEEDED or CANCELLED (409 INVALID_STATE) and for state == LEASED (expiry check and retry/dead-letter), but omits state == CANCEL_REQUESTED completely. Both returning 409 INVALID_STATE, transitioning to CANCELLED (honoring the pending cancel), and running the retry/dead-letter transition are left unspecified.",
+      "question": "When FailJob arrives with a valid (worker_id, fencing_token) while state == CANCEL_REQUESTED, should it transition the job to CANCELLED, reject with 409 INVALID_STATE, or follow the LEASED retry/dead-letter rule (and how should expiry be checked)?"
+    },
+    {
+      "id": "A-07",
+      "kind": "missing_case",
+      "sections": ["R3.4", "R3.6"],
+      "scenario": "1. Worker w1 completes a job with CompleteJob(job_id, \"w1\", 1, \"digest_A\") (R3.4 sets state = SUCCEEDED, result_digest = \"digest_A\", terminal_at = now). 2. Later, worker w1 calls CompleteJob(job_id, \"w1\", 1, \"digest_B\") with the same worker_id and fencing_token but a different result_digest.",
+      "outcomes_or_conflict": "R3.6 requires treating a repeat CompleteJob on SUCCEEDED with matching lease_holder and fencing_token as a duplicate report (keeping state = SUCCEEDED, leaving terminal_at unchanged, and suppressing a second audit event), but neither states whether result_digest must match the stored digest (e.g., 409 CONFLICT vs keeping \"digest_A\" vs overwriting with \"digest_B\") nor states the HTTP status code and response body.",
+      "question": "For a duplicate CompleteJob under R3.6, should a differing result_digest be rejected with 409 CONFLICT or ignored (retaining the original digest), and should a matching duplicate return 200 OK?"
+    },
+    {
+      "id": "A-08",
+      "kind": "ambiguity",
+      "sections": ["R2.1", "R2.2"],
+      "scenario": "1. Caller submits SubmitJob(\"t1\", \"h1\", \"k1\", priority = 1, max_attempts = 3). 2. Within the 24 h idempotency window, caller calls SubmitJob(\"t1\", \"h1\", \"k1\", priority = 9, max_attempts = 5) — same tenant_id, idempotency_key, and payload_hash, but different priority and/or max_attempts.",
+      "outcomes_or_conflict": "R2.2 rejects with 409 CONFLICT only \"If payload_hash differs from the original job\" and returns 200 OK only \"For a matching payload_hash on an otherwise identical retry\". Both returning 200 OK (ignoring the changed priority/max_attempts) and rejecting with 409 CONFLICT are permitted by the gap between those two clauses.",
+      "question": "When a retry within the 24 h window matches (tenant_id, idempotency_key) and payload_hash but differs in priority or max_attempts (including explicit defaults vs omitted values), should it return 409 CONFLICT or 200 OK with the existing job?"
+    },
+    {
+      "id": "A-09",
+      "kind": "missing_case",
+      "sections": ["R1.2", "R2.2", "R2.3"],
+      "scenario": "Caller submits a job with idempotency_key = \"k1\" at created_at = 0; it is retried identically at t = 10000 ms and finishes in SUCCEEDED at terminal_at = 50000 ms. Later, caller submits SubmitJob with the same (tenant_id, \"k1\") at t = 86400000 ms (or between 86400000 ms and 86450000 ms).",
+      "outcomes_or_conflict": "R2.2 states that the coordinator maintains an \"86400000 ms (24 h) idempotency window\" without defining (a) whether the window is anchored at created_at, slides on each duplicate retry, or runs from terminal_at, or (b) whether the exact boundary now == anchor + 86400000 ms is inside the window (deduplicated) or expired (creates a new job under R2.3).",
+      "question": "Which timestamp anchors the 86400000 ms idempotency window (created_at, last retry, or terminal_at), and is the window half-open [anchor, anchor + 86400000) or closed [anchor, anchor + 86400000]?"
+    },
+    {
+      "id": "A-10",
+      "kind": "ambiguity",
+      "sections": ["R1.2", "R2.4", "R5.2", "R6.1"],
+      "scenario": "1. Job A (priority = 5) is created at t = 0, leased at t = 100 ms, and fails retryably at t = 5000 ms so available_at = 6000 ms (R5.2) — or is requeued at t = 5000 ms so available_at = 5000 ms (R6.1). 2. Job B (priority = 5) is created at t = 1000 ms (available_at = 1000 ms) and has never been leased. 3. At t = 6000 ms, a worker calls AcquireLease.",
+      "outcomes_or_conflict": "R2.4 requires breaking equal-priority ties \"in FIFO order\" without specifying the ordering key. Ordering by created_at selects Job A first (0 < 1000), while ordering by available_at (eligibility/re-enqueue order) selects Job B first (1000 < 6000). Additionally, two jobs created in the same millisecond now have no specified deterministic tie-breaker.",
+      "question": "Should FIFO tie-breaking in AcquireLease order by created_at, by available_at (most recent entry into PENDING), or by another monotonic sequence (and how should same-millisecond ties be broken)?"
+    },
+    {
+      "id": "A-11",
+      "kind": "ambiguity",
+      "sections": ["R1.2", "R2.3", "R3.1", "R3.2", "R5.2", "R6.1"],
+      "scenario": "1. Job J is leased on attempt 1 and renewed 10 times via RenewLease (heartbeat_count = 10). 2. Attempt 1 expires or fails retryably (R5.2) and transitions back to PENDING; later a worker acquires attempt 2 (R3.1) — or J enters DEAD_LETTER and is requeued via RequeueJob (R6.1) and acquired again. 3. The new worker calls RenewLease before lease_expires_at.",
+      "outcomes_or_conflict": "Neither AcquireLease (R3.1), retry (R5.2), nor RequeueJob (R6.1) resets heartbeat_count, and R1.2 describes heartbeat_count only as \"Heartbeat renewals recorded (max_heartbeats = 10)\". It is ambiguous whether the limit of 10 heartbeats applies per job lifetime (blocking every renewal on attempt 2+ with 409 MAX_HEARTBEATS_REACHED) or per lease attempt (resetting heartbeat_count to 0 on AcquireLease).",
+      "question": "Should heartbeat_count and the max_heartbeats = 10 ceiling be scoped to the entire job lifetime or reset to 0 on each new AcquireLease attempt (or on RequeueJob)?"
+    },
+    {
+      "id": "A-12",
+      "kind": "missing_case",
+      "sections": ["R3.2", "R3.3", "R3.4"],
+      "scenario": "1. Worker w1 completes a job with CompleteJob(job_id, \"w1\", 1, digest); R3.4(2) sets state = SUCCEEDED, clears lease_expires_at = null, and retains lease_holder = \"w1\" and fencing_token = 1. 2. A delayed RenewLease(job_id, \"w1\", 1) arrives.",
+      "outcomes_or_conflict": "R3.2 checks R1.7 (404), R3.3 (passes because lease_holder and fencing_token were retained), and state == CANCELLED (false), then proceeds to evaluate now > lease_expires_at and now < lease_expires_at against lease_expires_at == null. R3.2 omits a state == SUCCEEDED check, leaving the response undefined (409 INVALID_STATE vs 409 LEASE_EXPIRED vs null comparison error).",
+      "question": "When RenewLease arrives for a SUCCEEDED job with matching (worker_id, fencing_token), should it reject with 409 INVALID_STATE before inspecting lease_expires_at?"
+    },
+    {
+      "id": "A-13",
+      "kind": "ambiguity",
+      "sections": ["R1.6", "R1.7", "R3.2", "R3.4", "R3.5"],
+      "scenario": "An unauthorized actor invokes a job-scoped RPC targeting a non-existent job_id — for example, a worker calls GetJob(\"unknown\"), CancelJob(\"unknown\"), or PurgeJob(\"unknown\"), or a caller calls RequeueJob(\"unknown\").",
+      "outcomes_or_conflict": "R1.6 says \"Any request violating role or tenant scope MUST be rejected with 403 FORBIDDEN\", while R1.7 says \"Any job-scoped RPC targeting an unknown job_id MUST return 404 NOT_FOUND\". R3.2/R3.4/R3.5 state precedence between R1.7 and R3.3, but no rule defines precedence between R1.6 and R1.7 — so both 403 FORBIDDEN and 404 NOT_FOUND are permitted.",
+      "question": "For job-scoped RPCs targeting an unknown job_id by an actor lacking role permission, should role authorization (403 FORBIDDEN) be evaluated before existence lookup (404 NOT_FOUND)?"
+    },
+    {
+      "id": "A-14",
+      "kind": "missing_case",
+      "sections": ["R1.4", "R4.1", "R4.2", "R4.3", "R4.5"],
+      "scenario": "A job is in non-terminal state DEAD_LETTER (R1.4). An authorized caller (same tenant_id) or operator calls CancelJob(job_id, force = false) or CancelJob(job_id, force = true).",
+      "outcomes_or_conflict": "R4.1–R4.3 cover only PENDING, LEASED, and CANCEL_REQUESTED; R4.5 covers only CANCELLED, SUCCEEDED, and PURGED. DEAD_LETTER has no specified outcome for CancelJob — leaving both transitioning DEAD_LETTER -> CANCELLED (clearing dead_letter fields?) and rejecting with 409 INVALID_STATE undefined.",
+      "question": "Should CancelJob on a job in DEAD_LETTER transition it to CANCELLED (and clear dead_letter_at/dead_letter_reason), or reject with 409 INVALID_STATE (requiring operators to purge instead)?"
+    },
+    {
+      "id": "A-15",
+      "kind": "missing_case",
+      "sections": ["R1.6", "R4.1", "R4.2", "R4.3"],
+      "scenario": "A job belonging to tenant t1 is in LEASED or CANCEL_REQUESTED. A caller belonging to tenant t1 (authorized to invoke CancelJob under R1.6) calls CancelJob(job_id, force = true).",
+      "outcomes_or_conflict": "R4.1 explicitly allows caller with any force value on PENDING, R4.2 handles force = false on LEASED, and R4.3 handles force = true only for operator on LEASED or CANCEL_REQUESTED. No rule defines what happens when a caller passes force = true on LEASED or CANCEL_REQUESTED — permitting 403 FORBIDDEN, 400 INVALID_ARGUMENT, or silently downgrading to force = false (202 Accepted).",
+      "question": "When a caller (not an operator) calls CancelJob with force = true on a LEASED or CANCEL_REQUESTED job, should the coordinator reject with 403 FORBIDDEN, reject with 400 INVALID_ARGUMENT, or ignore force and proceed as force = false?"
+    },
+    {
+      "id": "A-16",
+      "kind": "missing_case",
+      "sections": ["R4.2", "R4.3", "R4.4", "R4.5"],
+      "scenario": "A job is already in CANCEL_REQUESTED (with cancel_requested_at = t1, cancel_actor = \"caller\", cancel_reason = \"CALLER_CANCELLED\"). At t2 > t1, the caller or an operator calls CancelJob(job_id, force = false, reason = \"SECOND_REASON\").",
+      "outcomes_or_conflict": "R4.2 applies only to LEASED, R4.3 applies only to operator with force = true, and R4.5 applies only to CANCELLED, SUCCEEDED, and PURGED. A repeated force = false CancelJob on CANCEL_REQUESTED has no specified status code, audit behavior, or field update rule (preserving t1/actor/reason vs overwriting them, which also affects the R4.4 timeout reference).",
+      "question": "Should CancelJob(force = false) on a job already in CANCEL_REQUESTED return 202 Accepted as an idempotent no-op preserving cancel_requested_at/cancel_actor/cancel_reason (and suppressing a duplicate audit event), update the actor/reason/timestamp, or reject with 409 INVALID_STATE?"
+    }
+  ],
+  "spec_B": [
+    {
+      "id": "B-01",
+      "kind": "unreachable",
+      "sections": ["R1.3", "R2.2", "R2.3", "R4.2", "R4.3", "R4.4"],
+      "scenario": "During an active change-freeze window, a Deployer submits a valid HOTFIX deployment with an Operator-issued escalation reference and valid artifact signature so it can enter CANARY_10 and bypass the freeze under R4.4.",
+      "outcomes_or_conflict": "R1.3 requires every HOTFIX to have risk_tier = HIGH. R2.2 assigns approval_mode = AUTO if and only if risk_tier == LOW (so every valid HOTFIX receives DUAL_PARTY per R2.2 and R2.3, never AUTO). R4.4 permits a HOTFIX to enter CANARY_10 and advance during a freeze \"only when it holds AUTO approval granted by the System\". Thus HOTFIX freeze bypass is completely unreachable (and R4.2's HOTFIX exception is dead). Additionally, R4.3 pauses only STANDARD deployments when a freeze activates, leaving an already-running HOTFIX in CANARY_10/CANARY_50 while R4.2/R4.4 forbid changing its traffic weight.",
+      "question": "Should HOTFIX deployments holding DUAL_PARTY approval be allowed to bypass change-freeze windows under R4.4, or should HOTFIX have a separate approval pathway exempt from R2.2's risk_tier == LOW condition (and how should R4.3 handle an in-flight HOTFIX when a freeze activates)?"
+    },
+    {
+      "id": "B-02",
+      "kind": "contradiction",
+      "sections": ["R1.4", "R1.5", "R6.2", "R6.3"],
+      "scenario": "1. A deployment D1 for service S is in CANARY_10 (or CANARY_50, PAUSED_FREEZE, PAUSED_HEALTH, or PAUSED_REVOKED), all non-terminal states under R1.4. 2. An Operator invokes rollback on service S.",
+      "outcomes_or_conflict": "R6.2 mandates immediately creating a distinct rollback deployment record D2 in state ROLLING_BACK (non-terminal per R1.4) while keeping offending deployment D1 in its current non-terminal state until candidate traffic reaches 0%. That places two deployment records (D1 and D2) for the same service_id in non-terminal states simultaneously, directly violating R1.5 (\"At most one deployment record for a given service_id may occupy a non-terminal state at any instant. Any request that would cause a second deployment record for the same service_id to enter a non-terminal state MUST be rejected\").",
+      "question": "Should R1.5 explicitly exempt a paired ROLLING_BACK record created by R6.2 from the single-active-rollout limit, or should R6.2 transition D1 directly into ROLLING_BACK (or a terminal state) rather than maintaining two non-terminal records concurrently?"
+    },
+    {
+      "id": "B-03",
+      "kind": "unreachable",
+      "sections": ["R1.6", "R2.6", "R2.7", "R3.1", "R3.3", "R3.4"],
+      "scenario": "1. A deployment receives final approval at approved_at = t0 and enters CANARY_10 via R3.5. 2. It completes CANARY_10's 30-minute minimum soak (R3.3), passes R2.6 at t0 + 30 min (strictly before t0 + 60 min), and enters CANARY_50. 3. It completes CANARY_50's 45-minute minimum soak (R3.3) at t >= t0 + 75 min (plus any ramp time up to 10 min under R3.4) and requests promotion to STAGE_100.",
+      "outcomes_or_conflict": "R2.6 expires every approval grant at approved_at + 60 minutes and forbids promoting from CANARY_50 to STAGE_100 once expired; R2.7 forbids attaching new approvals or extending approved_at after leaving PENDING_APPROVAL. Because R3.1 forbids skipping stages and R3.3 requires 30 + 45 = 75 minutes of soak before STAGE_100 (even before ramp durations), now < approved_at + 60 minutes is always false at promotion to STAGE_100. Thus STAGE_100, SUCCEEDED, and updating last_known_good from NONE (R1.6) are all unreachable.",
+      "question": "Should the approval validity window in R2.6 exceed the cumulative soak plus ramp time (at least > 105 minutes covering 30+45+15 min soak plus three 5 min ramps), should R2.6 apply only to initial activation, or should mid-rollout approval renewal be permitted in R2.7?"
+    },
+    {
+      "id": "B-04",
+      "kind": "contradiction",
+      "sections": ["R4.2", "R4.3", "R5.4"],
+      "scenario": "1. A STANDARD deployment is in CANARY_10 when an Operator-configured change-freeze window activates, moving it to PAUSED_FREEZE (R4.3) while keeping candidate traffic at 10%. 2. While the freeze union remains active, a single 60-second window breaches a HEALTH_CRITICAL threshold (e.g., error_rate > 5.0%).",
+      "outcomes_or_conflict": "R4.2 mandates that while the freeze union is active, candidate traffic weight MUST remain unchanged unless the deployment has priority == HOTFIX (under R4.4) or the transition is an operator-initiated emergency rollback (S6). Automated HEALTH_CRITICAL rollback is neither. Yet R5.4 mandates transitioning the deployment in PAUSED_FREEZE (or CANARY_10/CANARY_50) to AUTO_ROLLING_BACK and shifting candidate traffic weight to 0% within 60 seconds, unconditionally.",
+      "question": "Should R4.2 explicitly add automated HEALTH_CRITICAL rollback (R5.4) as an exception permitted to shift candidate traffic to 0% during an active change freeze?"
+    },
+    {
+      "id": "B-05",
+      "kind": "contradiction",
+      "sections": ["R5.4", "R6.2", "R6.3", "R6.4", "R6.5"],
+      "scenario": "A deployment in CANARY_10, CANARY_50, or PAUSED_FREEZE triggers HEALTH_CRITICAL (or an Operator invokes emergency rollback under R6.2) while the append-only audit log store is temporarily unavailable and audit writes fail.",
+      "outcomes_or_conflict": "R5.4 mandates immediately transitioning to AUTO_ROLLING_BACK and shifting candidate traffic to 0% within 60 seconds \"unconditionally\" (and R6.2/R6.3 require immediate rollback completing within 60 seconds). R6.4 includes health classifications, state transitions, traffic ramps, and rollback actions in the audit log, and R6.5 mandates that if persisting an audit log entry fails, the controller \"MUST abort the pending transition rather than mutating deployment state or traffic routing without an audit record\". Both cannot hold when audit storage fails.",
+      "question": "When audit log persistence fails during HEALTH_CRITICAL auto-rollback (R5.4) or operator emergency rollback (R6.2/R6.3), should safety rollback fail-open (execute traffic drain and buffer/backfill audit records) or remain fail-closed (abort the rollback per R6.5)?"
+    },
+    {
+      "id": "B-06",
+      "kind": "missing_case",
+      "sections": ["R1.6", "R5.4", "R5.7", "R6.1", "R6.2"],
+      "scenario": "A newly onboarded service has last_known_good == NONE (R1.6) and no SUCCEEDED entries in its version history. Its first deployment enters CANARY_10 and either triggers HEALTH_CRITICAL (R5.4 -> AUTO_ROLLING_BACK) or receives an Operator rollback with a blank target version (R6.1).",
+      "outcomes_or_conflict": "R5.7 requires AUTO_ROLLING_BACK to \"restore 100% of service traffic to last_known_good\" when candidate traffic hits 0%, and R6.1 allows a blank target version to restore the \"default rollback baseline\". Neither rule defines what to do when last_known_good == NONE (no prior SUCCEEDED version exists) — e.g., shift candidate to 0% leaving no traffic target, reject blank rollback, or restore a pre-onboarding baseline.",
+      "question": "When last_known_good is NONE, how should AUTO_ROLLING_BACK (R5.7) and blank-target rollback (R6.1) behave — e.g., fail to a defined bootstrap version, drop traffic to 0% (service-unavailable), or reject rollback?"
+    },
+    {
+      "id": "B-07",
+      "kind": "ambiguity",
+      "sections": ["R1.6", "R5.7", "R6.1", "R6.3"],
+      "scenario": "1. Version v1 reaches SUCCEEDED (last_known_good = v1). 2. Version v2 reaches SUCCEEDED (last_known_good = v2). 3. Operator manually rolls back to v1 (R6.3 sets ROLLED_BACK_COMPLETE; R1.6 updates last_known_good only on SUCCEEDED, so last_known_good remains v2 while 100% of live traffic is v1). 4. Version v3 enters CANARY_10 (90% v1, 10% v3). 5. Operator invokes rollback with a blank target version (R6.1) — or HEALTH_CRITICAL triggers AUTO_ROLLING_BACK (R5.7).",
+      "outcomes_or_conflict": "R6.1's \"default rollback baseline\" is ambiguous between v1 (the version currently serving 90% of traffic before v3 started) and v2 (last_known_good, the most recent SUCCEEDED version). Meanwhile R5.7 literally mandates restoring last_known_good, which would unexpectedly promote the previously rolled-back v2 to 100% instead of restoring the serving baseline v1.",
+      "question": "Should R6.3 update last_known_good on ROLLED_BACK_COMPLETE, or should R5.7 and blank-target R6.1 distinguish between currently serving baseline (v1) and last SUCCEEDED version (v2)?"
+    },
+    {
+      "id": "B-08",
+      "kind": "missing_case",
+      "sections": ["R3.6", "R5.1", "R5.3", "R5.4", "R6.2"],
+      "scenario": "A deployment reaches STAGE_100 (serving 100% live candidate traffic) and experiences either 3 consecutive HEALTH_DEGRADED windows or a single HEALTH_CRITICAL window before finishing its 15-minute soak.",
+      "outcomes_or_conflict": "R5.1 monitors metrics whenever candidate traffic is non-zero (including STAGE_100), and R3.6 blocks STAGE_100 -> SUCCEEDED while HEALTH_DEGRADED or HEALTH_CRITICAL is active. Yet STAGE_100 is omitted from R5.3 (HEALTH_DEGRADED -> PAUSED_HEALTH), R5.4 (HEALTH_CRITICAL -> AUTO_ROLLING_BACK), and R6.2 (operator rollback). Thus an unhealthy deployment at 100% live traffic has no direct pause, auto-rollback, or manual rollback transition (only an unspecified indirect detour via Approver revoke -> PAUSED_REVOKED -> rollback).",
+      "question": "Should STAGE_100 be included in R5.4 (AUTO_ROLLING_BACK on HEALTH_CRITICAL), R6.2 (operator emergency rollback), and/or R5.3 (PAUSED_HEALTH on HEALTH_DEGRADED)?"
+    },
+    {
+      "id": "B-09",
+      "kind": "missing_case",
+      "sections": ["R5.1", "R5.3", "R5.4"],
+      "scenario": "A deployment is in PAUSED_HEALTH (serving 10% or 50% candidate traffic) or PAUSED_REVOKED (serving 10%, 50%, or 100% candidate traffic) when error_rate spikes above 5.0% (HEALTH_CRITICAL) — or is in PAUSED_FREEZE or PAUSED_REVOKED and hits 3 consecutive HEALTH_DEGRADED windows.",
+      "outcomes_or_conflict": "R5.1 continues monitoring candidate metrics whenever candidate traffic is non-zero, yet R5.4 (HEALTH_CRITICAL -> AUTO_ROLLING_BACK) lists only CANARY_10, CANARY_50, and PAUSED_FREEZE — omitting PAUSED_HEALTH and PAUSED_REVOKED. Likewise, R5.3 (HEALTH_DEGRADED) covers only CANARY_10 and CANARY_50, omitting PAUSED_FREEZE and PAUSED_REVOKED. It is unspecified whether a critical outage on already-paused candidate traffic triggers AUTO_ROLLING_BACK or keeps serving broken traffic until manual rollback.",
+      "question": "Should HEALTH_CRITICAL automatically trigger AUTO_ROLLING_BACK from PAUSED_HEALTH and PAUSED_REVOKED as well, and how should HEALTH_DEGRADED breaches be recorded or handled while in PAUSED_FREEZE or PAUSED_REVOKED?"
+    },
+    {
+      "id": "B-10",
+      "kind": "ambiguity",
+      "sections": ["R5.2", "R5.3", "R5.6"],
+      "scenario": "While a deployment is in CANARY_10, four consecutive 60-second UTC windows produce: [BREACH, BREACH, INSUFFICIENT_DATA (< 100 requests), BREACH] against HEALTH_DEGRADED thresholds. Similarly, while in PAUSED_HEALTH, three consecutive windows produce: [HEALTHY, INSUFFICIENT_DATA, HEALTHY].",
+      "outcomes_or_conflict": "R5.2 states INSUFFICIENT_DATA \"does not trigger a threshold breach on its own\". R5.3 requires \"Three consecutive evaluation windows breaching any HEALTH_DEGRADED threshold\" (without explicitly saying \"each with >= 100 requests\", unlike R5.6). Treating INSUFFICIENT_DATA as skipped/transparent makes [BREACH, BREACH, INSUFFICIENT_DATA, BREACH] fire HEALTH_DEGRADED (PAUSED_HEALTH); treating it as resetting the streak keeps the deployment in CANARY_10. (The same reset-vs-skip clarification is worth confirming for R5.6's 2-window healthy count.)",
+      "question": "Does an INSUFFICIENT_DATA window reset the consecutive window streak to 0, or is it skipped so adjacent evaluated windows remain consecutive for R5.3 (and R5.6)?"
+    },
+    {
+      "id": "B-11",
+      "kind": "ambiguity",
+      "sections": ["R3.2", "R3.3", "R4.3", "R5.6"],
+      "scenario": "A STANDARD deployment enters CANARY_10 at t = 0, pauses into PAUSED_FREEZE (R4.3) or PAUSED_HEALTH (R5.6) at t = 20 min, and resumes CANARY_10 at t = 50 min.",
+      "outcomes_or_conflict": "R3.3 specifies a \"minimum soak duration\" of 30 minutes in CANARY_10 (and 45 min in CANARY_50) without defining how pauses affect the soak timer. Three different outcomes are all permitted: (a) wall-clock elapsed time since first entering CANARY_10 (eligible to promote immediately at t = 50 min), (b) accumulated active time in CANARY_10 (eligible at t = 60 min), or (c) reset to zero upon returning to CANARY_10 (eligible at t = 80 min).",
+      "question": "When a deployment returns to CANARY_10 or CANARY_50 from PAUSED_FREEZE or PAUSED_HEALTH, does its minimum soak timer use wall-clock time, pause and accumulate active time, or reset to zero?"
+    },
+    {
+      "id": "B-12",
+      "kind": "contradiction",
+      "sections": ["R2.4", "R2.6", "R3.3", "R3.4", "R3.5", "R4.2", "R4.3", "R5.3", "R5.4", "R6.2"],
+      "scenario": "1. A deployment in PENDING_APPROVAL begins the 0% -> 10% progressive ramp (up to 5 min per R3.4). 2. At t = 2 min (candidate traffic is 4%, so per R3.4 the record's state is still PENDING_APPROVAL), an Operator invokes rollback — or a freeze activates, an Approver calls revoke, or HEALTH_CRITICAL fires. (Similarly, mid-ramp during 10% -> 50% at 30%, state is still CANARY_10.)",
+      "outcomes_or_conflict": "R3.4 keeps state as PENDING_APPROVAL until candidate traffic reaches 10%, directly contradicting R6.2's assertion that \"A PENDING_APPROVAL deployment serves 0% candidate traffic and is terminated through reject (R2.4)\" (using reject at 4% live traffic leaves no ROLLING_BACK record or 60 s drain guarantee). Furthermore, mid-ramp freeze (R4.2 vs R4.3), revoke, HEALTH_DEGRADED/HEALTH_CRITICAL, approval expiry (R2.6), and whether R3.3 soak starts at ramp start or ramp completion are all unspecified.",
+      "question": "Should the deployment transition to its destination stage (or a dedicated ramping state) when the ramp begins rather than when it completes, how should freezes/health faults/revokes/rollbacks/approval-expiry interrupt an in-progress ramp, and when does the R3.3 soak timer start?"
+    },
+    {
+      "id": "B-13",
+      "kind": "missing_case",
+      "sections": ["R1.2", "R2.1", "R2.4", "R2.5", "R2.7", "R6.2"],
+      "scenario": "An Approver invokes revoke while a deployment is in: (a) PENDING_APPROVAL (0% traffic), (b) AUTO_ROLLING_BACK or ROLLING_BACK (active emergency rollback), or (c) CANARY_10/CANARY_50 where the revoking Approver is also the submitting Deployer (R1.2).",
+      "outcomes_or_conflict": "R2.5 applies whenever an Approver invokes revoke \"before a deployment completes\", without restricting allowed states or excluding self-revocation: (a) revoking PENDING_APPROVAL creates PAUSED_REVOKED at 0% with no exit (R2.4 covers only PENDING_APPROVAL, R6.2 says PENDING_APPROVAL uses reject, R2.7 bars renewal); (b) revoking AUTO_ROLLING_BACK or ROLLING_BACK would halt an active rollback; (c) unlike R2.1 and R2.4, R2.5 does not bar the submitting Deployer from invoking revoke. It also leaves implicit that candidate traffic in PAUSED_REVOKED continues serving indefinitely until manual rollback (R6.2) with no auto-drain timeout.",
+      "question": "Which lifecycle states permit revoke (should PENDING_APPROVAL use reject and active rollbacks disallow revoke?), may a Deployer holding Approver self-revoke, and should PAUSED_REVOKED retain live candidate traffic until manual rollback or drain automatically?"
+    },
+    {
+      "id": "B-14",
+      "kind": "missing_case",
+      "sections": ["R2.6", "R2.7", "R3.5", "R3.6"],
+      "scenario": "1. A deployment is approved (DUAL_PARTY or AUTO) at t = 0 while a 90-minute change freeze keeps it in PENDING_APPROVAL (R3.5). 2. At t = 90 min, the freeze ends, so now > approved_at + 60 minutes. (Similarly, a deployment in STAGE_100 completes its 15-minute soak after approved_at + 60 minutes.)",
+      "outcomes_or_conflict": "R2.6 states every approval grant expires at approved_at + 60 minutes, yet mandates checking expiration only before CANARY_10 -> CANARY_50 and CANARY_50 -> STAGE_100 — not before PENDING_APPROVAL -> CANARY_10 (R3.5) or STAGE_100 -> SUCCEEDED (R3.6). In addition, R2.7 forbids renewing approvals only \"Once a deployment has left PENDING_APPROVAL\", leaving unspecified whether an expired approval still in PENDING_APPROVAL may be renewed or must be rejected.",
+      "question": "Should R2.6 expiration also block PENDING_APPROVAL -> CANARY_10 (R3.5) and STAGE_100 -> SUCCEEDED (R3.6), and may an expired approval still in PENDING_APPROVAL be renewed (or must the deployment be rejected)?"
+    },
+    {
+      "id": "B-15",
+      "kind": "contradiction",
+      "sections": ["R3.2", "R4.2", "R4.3", "R5.6"],
+      "scenario": "1. A STANDARD deployment enters PAUSED_HEALTH from CANARY_10 (R5.3). 2. While it is in PAUSED_HEALTH, a change-freeze window activates for the service. 3. After two healthy windows, an Operator calls resume (R5.6) while the freeze remains active.",
+      "outcomes_or_conflict": "R5.6 transitions the deployment back to CANARY_10 without checking for an active freeze. Because R4.3 moves a STANDARD deployment to PAUSED_FREEZE only when the freeze union \"transitions from inactive to active\" (edge-triggered, not level-triggered), the deployment stays in CANARY_10 during the active freeze — where R3.2 tells the System to auto-promote once soak and approval checks pass while R4.2 forbids changing candidate traffic weight.",
+      "question": "When an Operator calls resume from PAUSED_HEALTH during an active change freeze for a STANDARD deployment, should the request be rejected, transition to PAUSED_FREEZE instead of CANARY_10/CANARY_50, or bypass the freeze?"
+    },
+    {
+      "id": "B-16",
+      "kind": "missing_case",
+      "sections": ["R1.7", "R6.5"],
+      "scenario": "A client invokes submit/approve/reject/revoke/resume/rollback with idempotency_key = \"ik-1\", and later: (a) another user or service sends \"ik-1\", (b) the same user sends \"ik-1\" with a different operation or parameters (e.g., different target version or version string), or (c) retries \"ik-1\" after the first attempt was rejected or aborted due to an audit write failure (R6.5).",
+      "outcomes_or_conflict": "R1.7 requires returning the original outcome without applying the transition twice for a \"previously processed idempotency_key\", but omits (a) key scope (global, per service_id, per deployment_id, or per actor/operation), (b) mismatch handling (conflict error vs returning original outcome), and (c) whether rejected or R6.5-aborted requests record \"ik-1\" as processed.",
+      "question": "What is the scope of idempotency_key in R1.7, how should key reuse with different operation/parameters be handled, and do rejected or audit-aborted requests cache the key?"
+    },
+    {
+      "id": "B-17",
+      "kind": "missing_case",
+      "sections": ["R1.1", "R1.3", "R2.2"],
+      "scenario": "A deployment on service S transitioned to ROLLED_BACK or ROLLED_BACK_COMPLETE (created at t0, completed at t1 > t0). Later, a Deployer submits a LOW-risk, validly signed deployment with staging_soak_hours >= 24 at exactly t = t1 + 7 days (or between t0 + 7 days and t1 + 7 days).",
+      "outcomes_or_conflict": "R2.2 tests whether the service recorded zero completed rollbacks \"during the preceding 7 days\", but R1.1's deployment record stores only created_at and approved_at — omitting any terminal/completed timestamp needed to evaluate the 7-day lookback (as well as omitting the HOTFIX escalation reference required by R1.3). It also leaves unspecified whether the exact boundary (now - rollback_time == 7 days) disqualifies AUTO approval or qualifies for AUTO approval.",
+      "question": "Should R1.1 add a terminal/completion timestamp field (and escalation reference field) to evaluate R2.2 unambiguously, and is the 7-day lookback boundary inclusive or exclusive?"
+    },
+    {
+      "id": "B-18",
+      "kind": "ambiguity",
+      "sections": ["R1.2", "R1.3", "R2.1", "R2.4"],
+      "scenario": "A human user holding both Deployer and Operator roles (permitted by R1.2) submits a HOTFIX deployment attaching an escalation reference issued by themselves.",
+      "outcomes_or_conflict": "R1.3 requires every HOTFIX to carry an escalation reference \"issued by an Operator\", without stating whether the submitting Deployer may also act as the issuing Operator. By contrast, R2.1 and R2.4 explicitly prohibit the submitting Deployer from self-approving or self-rejecting even when holding Approver. Both accepting and rejecting self-issued escalation references are consistent with the current wording.",
+      "question": "May a user holding both Deployer and Operator roles self-issue the HOTFIX escalation reference required by R1.3, or must it be issued by a distinct Operator?"
+    }
+  ]
+}

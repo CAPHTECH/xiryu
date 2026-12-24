@@ -1,0 +1,53 @@
+{
+  "stage": "v1",
+  "decisions": [
+    {
+      "id": "V1_D1",
+      "sections": ["R3.2", "R4.1"],
+      "summary": "Whether a dispute may still be raised on a SUBMITTED milestone after review_deadline has elapsed when tick() has not yet been called.",
+      "stakeholder_decision": "Time-based finality applies: once clock() >= review_deadline for a SUBMITTED milestone, raise_dispute on that milestone is rejected with InvalidStateError without mutating state or freezing payouts, leaving the milestone for tick() to auto-release to the seller.",
+      "alternative_plausible_guess": "Auto-release takes effect only when tick() is explicitly called, so a SUBMITTED milestone remains eligible for raise_dispute even after clock() >= review_deadline until tick() runs.",
+      "match_criteria": "Asks whether raise_dispute is allowed or rejected when a SUBMITTED milestone's review_deadline has already passed (clock() >= review_deadline) before tick() is invoked."
+    },
+    {
+      "id": "V1_D2",
+      "sections": ["R3.2", "R4.2", "R4.4"],
+      "summary": "Whether the review-window timer of an undisputed SUBMITTED milestone pauses while the escrow is frozen in DISPUTED status.",
+      "stakeholder_decision": "The review window pauses during a dispute freeze: when resolve_dispute unfreezes the escrow back to ACTIVE, every undisputed SUBMITTED milestone whose review_deadline was strictly greater than raised_at has its review_deadline shifted forward by (resolved_at - raised_at).",
+      "alternative_plausible_guess": "Review deadlines continue advancing on wall-clock time while the escrow is DISPUTED, so once resolve_dispute returns the escrow to ACTIVE, any undisputed SUBMITTED milestone whose original deadline passed becomes immediately eligible for auto-release on the next tick().",
+      "match_criteria": "Asks whether the review-window deadline / timer of an undisputed SUBMITTED milestone is paused/extended during a DISPUTED freeze or continues running on wall-clock time."
+    },
+    {
+      "id": "V1_D3",
+      "sections": ["R4.3"],
+      "summary": "Which party receives the odd 1-cent remainder when an arbiter split ruling does not divide evenly.",
+      "stakeholder_decision": "Seller payout is truncated toward zero using integer floor division ((amount * seller_share_bps) // 10000), and the buyer receives the remaining cents (amount - released_amount), favoring the buyer on odd-cent remainders.",
+      "alternative_plausible_guess": "Seller payout is rounded up or rounded half-up (favoring the seller on fractional cents >= 0.5), leaving amount - released_amount for the buyer.",
+      "match_criteria": "Asks how rounding or the odd-cent remainder is handled on an arbiter split ruling (who gets the fractional/remainder cent: buyer via floor for seller, or seller via ceiling/half-up)."
+    },
+    {
+      "id": "V1_D4",
+      "sections": ["R3.1", "R5.1", "R5.3"],
+      "summary": "Whether the buyer may unilaterally cancel an ACTIVE escrow after a milestone has already been submitted or settled.",
+      "stakeholder_decision": "Unilateral cancel_escrow is allowed only when the escrow is CREATED, or ACTIVE with every milestone still in PENDING status. If any milestone is SUBMITTED or has already reached a terminal status (RELEASED, REFUNDED, SPLIT, or CANCELLED), cancel_escrow raises InvalidStateError.",
+      "alternative_plausible_guess": "A buyer may call cancel_escrow on any ACTIVE escrow that is not DISPUTED or COMPLETED, even after a milestone has been SUBMITTED or RELEASED, refunding all remaining unreleased funds.",
+      "match_criteria": "Asks whether cancel_escrow is allowed or rejected once any milestone has been SUBMITTED or RELEASED (or settled) on an ACTIVE escrow."
+    },
+    {
+      "id": "V1_D5",
+      "sections": ["R6.1", "R6.2", "R6.6"],
+      "summary": "How reusing an idempotency_key on the same escrow with a different operation, actor, or parameters is handled.",
+      "stakeholder_decision": "The engine stores a canonical request fingerprint (operation, actor, and arguments) alongside each idempotency_key. Reusing a key on the same escrow with a different operation, actor, or parameter value raises ConflictError without mutating state.",
+      "alternative_plausible_guess": "Idempotency lookup matches only (escrow_id, idempotency_key) and returns the original cached snapshot without verifying that the operation, actor, or arguments match.",
+      "match_criteria": "Asks what happens when an existing idempotency_key is reused on the same escrow with a different operation, actor, or arguments (replay cached response vs reject with ConflictError)."
+    },
+    {
+      "id": "V1_D6",
+      "sections": ["R4.1", "R4.2"],
+      "summary": "Whether non-payout actions (submitting another PENDING milestone or opening a second dispute) are allowed while an escrow is DISPUTED.",
+      "stakeholder_decision": "A dispute imposes a whole-escrow lifecycle freeze: while status is DISPUTED, all state-changing operations other than resolve_dispute—including submit_milestone on a PENDING milestone and a second raise_dispute on another SUBMITTED milestone—raise InvalidStateError.",
+      "alternative_plausible_guess": "A dispute freezes only payout operations (approve_milestone, tick() auto-release, cancel_escrow), so non-payout actions such as submit_milestone on an undisputed PENDING milestone or raising a dispute on another SUBMITTED milestone remain permitted.",
+      "match_criteria": "Asks whether non-payout mutations (submit_milestone on another milestone or raising a second dispute) are blocked or permitted while the escrow is in DISPUTED status."
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "questions": [
+    {
+      "id": "Q1",
+      "sections": ["R1.3", "R1.6", "R4.3"],
+      "scenario": "1. Create and fund an escrow with milestone m1 (amount=101 cents). 2. Seller submits m1; buyer raises a dispute on m1. 3. Arbiter calls resolve_dispute(outcome='split', seller_share_bps=3333), where 101 * 3333 / 10000 = 33.6633 cents. Similarly, for amount=1 and seller_share_bps=5000 (exact=0.5), or amount=1 and seller_share_bps=1 (exact=0.0001) / seller_share_bps=9999 (exact=0.9999).",
+      "question": "(a) Which integer rounding rule must be used to compute released_amount and refunded_amount for outcome='split' (e.g., floor (amount * seller_share_bps) // 10000 with remainder to buyer, ceiling with remainder to seller, round half-up, or round half-to-even)? (b) When rounding yields 0 cents for either side (e.g., released_amount=0, refunded_amount=1 for amount=1, seller_share_bps=1), should the split still succeed with status='SPLIT' and that 0-cent share, be clamped so each side gets at least 1 cent (when amount >= 2), or raise ValidationError?"
+    },
+    {
+      "id": "Q2",
+      "sections": ["R3.2", "R4.2", "R4.4"],
+      "scenario": "1. Create and fund an escrow with review_window_seconds=100 and milestones m1 and m2. 2. Seller submits m1 at t=0 (review_deadline=100) and m2 at t=20 (review_deadline=120). 3. Buyer raises a dispute on m1 at t=50, moving the escrow to DISPUTED. 4. Arbiter resolves the dispute on m1 at t=200 (outcome='release'), returning the escrow to ACTIVE while m2 is still SUBMITTED. 5. Caller invokes tick() at t=200.",
+      "question": "(a) While the escrow was DISPUTED (t=50..200), is m2.review_deadline left unchanged at 120, paused/extended by the dispute duration (resolved_at - raised_at = 150, giving 270; or only remaining time if already past deadline), or reset to resolved_at + review_window_seconds (300)? (b) If m2 is already eligible (clock() >= m2.review_deadline) when resolve_dispute returns the escrow to ACTIVE, does resolve_dispute leave m2 as SUBMITTED until the next tick() call, or auto-release m2 during resolve_dispute?"
+    },
+    {
+      "id": "Q3",
+      "sections": ["R3.2", "R3.3", "R4.1", "R5.1", "R5.3"],
+      "scenario": "1. Create and fund an escrow with review_window_seconds=100 and milestone m1 (amount=500). 2. Seller submits m1 at t=10 (review_deadline=110). 3. Clock advances to t=110 (or t=120), and tick() has NOT been called yet. 4. Buyer calls raise_dispute on m1, cancel_escrow, or approve_milestone.",
+      "question": "At clock() >= review_deadline (both exact equality and strictly past) before tick() has been called, what should each operation do: (a) raise_dispute on m1 — succeed as long as tick() has not released m1, raise InvalidStateError because the review window expired, or auto-release m1 first? (b) cancel_escrow — cancel and refund m1, raise InvalidStateError, or auto-release m1 first and cancel only remaining milestones? (c) approve_milestone on m1 — succeed normally as buyer approval (settled_at=now) or treat m1 as expired/auto-released?"
+    },
+    {
+      "id": "Q4",
+      "sections": ["R5.1", "R5.2", "R5.3"],
+      "scenario": "1. Create and fund an escrow with milestones m1 (amount=500) and m2 (amount=500) and review_window_seconds=100. 2. Seller submits m1 at t=10 (review_deadline=110); m2 remains PENDING. 3. At t=50 (before review_deadline, with no active dispute), buyer calls cancel_escrow.",
+      "question": "(a) Is cancel_escrow allowed on an ACTIVE escrow when one or more milestones are in SUBMITTED status, or must it raise InvalidStateError until submitted milestones are approved, auto-released, or disputed? (b) If allowed, are SUBMITTED milestones transitioned to CANCELLED and refunded to the buyer, and are their existing submitted_at and review_deadline values preserved or cleared to None?"
+    },
+    {
+      "id": "Q5",
+      "sections": ["R2.4", "R5.1", "R5.2", "R5.3"],
+      "scenario": "1. Create and fund an escrow with milestones m1 (amount=400) and m2 (amount=600). 2. Seller submits m1 and buyer approves m1 (or a dispute on m1 is resolved via release, refund, or split), leaving m1 terminal and m2 PENDING with held_balance=600. 3. Buyer calls cancel_escrow.",
+      "question": "Is cancel_escrow allowed on an ACTIVE escrow after one or more milestones have already reached a terminal status (RELEASED, REFUNDED, or SPLIT), leaving settled milestones untouched and refunding only the remaining held_balance for open milestones (incrementing refunded_total), or must cancel_escrow raise InvalidStateError once any milestone has settled?"
+    },
+    {
+      "id": "Q6",
+      "sections": ["R2.2", "R2.4", "R5.2", "R5.3"],
+      "scenario": "1. Create an escrow at t=10 with milestone m1 (status='PENDING', settled_at=None). 2. Without calling fund_escrow, buyer calls cancel_escrow at t=25. The escrow transitions to CANCELLED with cancelled_at=25 and m1 transitions to CANCELLED with refunded_amount=0.",
+      "question": "When cancelling a CREATED escrow (where no funds were deposited), should each cancelled milestone's settled_at be set to now (25, since CANCELLED is a terminal milestone status) or remain None (since no funds were settled)?"
+    },
+    {
+      "id": "Q7",
+      "sections": ["R1.5", "R6.1", "R6.2", "R6.3", "R6.6"],
+      "scenario": "1. Caller runs create_escrow(escrow_id='e1', ..., milestones=[m1, m2], idempotency_key='k1') at t=10, then fund_escrow('e1', 'buyer', 1000, idempotency_key='k2') at t=20. 2. Later (while ACTIVE or after reaching COMPLETED/CANCELLED), a caller reuses an existing key on 'e1': (a) create_escrow with 'k1' and different buyer/seller/arbiter/review_window_seconds/milestones (or reordered milestones), or fund_escrow with 'k2' and different amount, or raise_dispute/resolve_dispute with a previously used key and different milestone_id/reason/outcome/seller_share_bps; (b) fund_escrow (or submit_milestone) reusing 'k1' from create_escrow (or approve_milestone reusing a key from submit_milestone); (c) seller or an unknown actor calling fund_escrow with 'k2'; (d) create_escrow on 'e1' with 'k1' when the original create_escrow used idempotency_key=None.",
+      "question": "For each case (a)-(d), should the call raise ConflictError, raise AuthorizationError (for (c)), or return the original cached snapshot? Specifically, are idempotency keys scoped across all mutating methods per (escrow_id, idempotency_key) including create_escrow, or per (escrow_id, method, idempotency_key)? And when the escrow is already in a terminal state, does replay/conflict checking still take precedence over InvalidStateError?"
+    },
+    {
+      "id": "Q8",
+      "sections": ["R3.1", "R3.4", "R4.1", "R4.2"],
+      "scenario": "1. Create and fund an escrow with milestones m1, m2, and m3. 2. Seller submits m1 and m2; m3 remains PENDING. 3. Buyer raises a dispute on m1, transitioning the escrow to DISPUTED with active_dispute referencing m1. 4. While the escrow is DISPUTED, seller calls submit_milestone on m3, and buyer (or seller) calls raise_dispute on m2.",
+      "question": "R3.1 and R4.1 state these calls require an ACTIVE escrow, whereas R4.2 names only tick(), approve_milestone, and cancel_escrow and R3.4 names only CREATED, COMPLETED, and CANCELLED. While an escrow is DISPUTED, should (a) submit_milestone on another PENDING milestone (m3) raise InvalidStateError or be permitted, and (b) raise_dispute on another SUBMITTED milestone (m2) raise InvalidStateError?"
+    },
+    {
+      "id": "Q9",
+      "sections": ["R1.1", "R1.5", "R2.1", "R2.5", "R6.2", "R6.6", "R6.7"],
+      "scenario": "Multiple failure conditions hold on the same call: (1) existing escrow in COMPLETED state, seller calls approve_milestone (unauthorized + terminal) or calls approve_milestone with unknown milestone_id or invalid idempotency_key=''; (2) unknown escrow_id with unauthorized actor and invalid amount or idempotency_key=''; (3) ACTIVE/COMPLETED escrow, buyer calls fund_escrow with a positive integer amount != total_amount (vs amount <= 0 or float/bool); (4) create_escrow with an existing escrow_id plus invalid idempotency_key, non-distinct actors, invalid review_window_seconds, or malformed milestones; (5) create_escrow with a valid new escrow_id and milestones containing both a duplicate milestone_id and an invalid amount/malformed item.",
+      "question": "What is the exact exception precedence order for: (a) AuthorizationError vs NotFoundError (escrow_id and milestone_id) vs ValidationError vs ConflictError vs InvalidStateError vs idempotency replay; (b) on fund_escrow for a non-CREATED escrow, does a positive amount != total_amount raise ValidationError (checked before state) or InvalidStateError (only type and >0 checked before state); (c) on create_escrow, which exception wins in cases (4) and (5)?"
+    },
+    {
+      "id": "Q10",
+      "sections": ["R1.1", "R1.4", "R1.5", "R4.1", "R6.1", "R6.6"],
+      "scenario": "1. Caller calls create_escrow with whitespace-only strings such as escrow_id='   ', buyer='   ', or milestone_id='   ', or with leading/trailing spaces such as buyer=' alice ' vs 'alice', or with buyer='alice' and seller='alice'. 2. Caller passes a milestone dict with an extra key such as {'milestone_id': 'm1', 'amount': 100, 'label': 'design'}, or passes milestones as a tuple instead of a list. 3. Caller passes reason='  late delivery  ' to raise_dispute or idempotency_key='  k1  ' to a mutating method.",
+      "question": "(a) Should whitespace-only strings be rejected with ValidationError for escrow_id, buyer, seller, arbiter, and milestone_id (matching reason in R4.1 and idempotency_key in R6.1), or only empty string ''? (b) Should leading/trailing whitespace in identifiers, actors, reason, and idempotency_key be preserved verbatim or trimmed? (c) When buyer, seller, and arbiter are not distinct, should create_escrow raise ValidationError or ConflictError? (d) Should extra unexpected keys in a milestone dict (and non-list sequences such as tuples for milestones) raise ValidationError or be accepted/ignored?"
+    },
+    {
+      "id": "Q11",
+      "sections": ["R2.1", "R3.2", "R4.2", "R6.4"],
+      "scenario": "1. Create escrow 'e_created' (CREATED), complete escrow 'e_done' (COMPLETED), and cancel escrow 'e_cancel' (CANCELLED). 2. Caller invokes tick(escrow_id='e_created'), tick(escrow_id='e_done'), and tick(escrow_id='e_cancel'). 3. Caller also invokes tick(escrow_id='') or tick(escrow_id=123) or state(escrow_id='').",
+      "question": "(a) When tick(escrow_id=...) explicitly targets an existing escrow in CREATED, COMPLETED, or CANCELLED status, should it return {'now': now, 'released': []} with no error (same as DISPUTED) or raise InvalidStateError? (b) When tick(escrow_id=...) (for non-None values) or state(escrow_id) receives a non-string, empty string, or whitespace-only string, should it raise ValidationError or NotFoundError?"
+    },
+    {
+      "id": "Q12",
+      "sections": ["R1.2", "R1.3"],
+      "scenario": "1. An engine is created with a stateful clock callable (e.g., returning 100 on the first call, then 90 on the second call, or returning a negative integer, bool, or float). 2. Alternatively, the clock advances on each invocation, and a caller performs an exact idempotent replay or a rejected mutating call.",
+      "question": "(a) If clock() returns a value smaller than a previous reading (regression) or returns a negative integer, should the engine raise ValidationError or accept the integer as returned? (If clock() returns a non-int or bool, should it raise ValidationError?) (b) Should idempotent replays and calls that fail validation/authorization still invoke clock() once at entry (advancing a stateful clock), or skip calling clock()?"
+    }
+  ]
+}
