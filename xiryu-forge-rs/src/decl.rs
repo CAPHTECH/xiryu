@@ -1855,7 +1855,42 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             include_xry,
             include_evidence,
         };
-        let meta = verify_one_decl_with_evidence(cfg, &schema, spec_text, &params)?;
+        let mut meta = verify_one_decl_with_evidence(cfg, &schema, spec_text, &params)?;
+        if include_evidence {
+            let spec_sha = crate::sha256::sha256_hex(spec_text.as_bytes());
+            let code_refs = crate::annotations::read_dsl_annotations(
+                spec_text,
+                &schema,
+                base_dir.as_deref(),
+                source_name,
+            )
+            .map(|anns| crate::evidence::extract_code_refs(&anns))
+            .unwrap_or_default();
+            let status = meta
+                .result_json
+                .get("status")
+                .and_then(Json::as_str)
+                .unwrap_or("ERROR")
+                .to_owned();
+            let mode = meta
+                .result_json
+                .get("mode")
+                .and_then(Json::as_str)
+                .map(str::to_owned);
+            let steps = meta.decl_spec.steps;
+            if let Json::Object(ref mut pairs) = meta.result_json {
+                if let Some((_, ev)) = pairs.iter_mut().find(|(k, _)| k == "evidence") {
+                    crate::evidence::attach_bridge_metadata(
+                        ev,
+                        &status,
+                        mode.as_deref(),
+                        Some(steps),
+                        Some(&spec_sha),
+                        &code_refs,
+                    );
+                }
+            }
+        }
         Ok(meta.result_json)
     })();
     match res {
@@ -1877,7 +1912,24 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 })
             });
             let (ok, mut resp) = fail.err.to_json_pair();
-            if let (Json::Object(ref mut pairs), Some(ev)) = (&mut resp, ev) {
+            if let (Json::Object(ref mut pairs), Some(mut ev)) = (&mut resp, ev) {
+                let status_label = match fail.err {
+                    DeclRunErr::Spec(_) => "SPEC ERROR",
+                    DeclRunErr::DomainMismatch(_) => "DOMAIN MISMATCH",
+                    _ => "ERROR",
+                };
+                let spec_sha = payload
+                    .get("spec_text")
+                    .and_then(Json::as_str)
+                    .map(|t| crate::sha256::sha256_hex(t.as_bytes()));
+                crate::evidence::attach_bridge_metadata(
+                    &mut ev,
+                    status_label,
+                    None,
+                    None,
+                    spec_sha.as_deref(),
+                    &[],
+                );
                 pairs.push(("evidence".to_string(), ev));
             }
             (ok, resp)

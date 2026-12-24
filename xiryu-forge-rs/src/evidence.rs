@@ -11,6 +11,182 @@ use crate::verify::VerifyOutput;
 
 pub const EVIDENCE_SCHEMA: &str = "xiryu-evidence/v1";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeRef {
+    pub path: String,
+    pub symbol: Option<String>,
+    pub line: Option<usize>,
+    pub role: String,
+    pub decl: Option<String>,
+    pub id: Option<String>,
+}
+
+fn split_src_line_col(s: &str) -> (&str, Option<usize>) {
+    let bytes = s.as_bytes();
+    if let Some((head, tail)) = s.rsplit_once(':') {
+        if !head.is_empty() && !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) {
+            if let Some((head2, tail2)) = head.rsplit_once(':') {
+                if !head2.is_empty() && !tail2.is_empty() && tail2.bytes().all(|b| b.is_ascii_digit()) {
+                    return (head2, tail2.parse::<usize>().ok());
+                }
+            }
+            return (head, tail.parse::<usize>().ok());
+        }
+    }
+    let _ = bytes;
+    (s, None)
+}
+
+fn code_ref_role(target_kind: &str) -> &str {
+    match target_kind {
+        "action" | "trans" => "action",
+        "property" => "invariant",
+        "assume" | "deny" => "guard",
+        other => other,
+    }
+}
+
+pub fn extract_code_refs(anns: &crate::annotations::SpecAnnotations) -> Vec<CodeRef> {
+    let mut out = Vec::new();
+    for ann in anns.by_loc.values() {
+        let role = code_ref_role(&ann.target_kind).to_owned();
+        for raw in &ann.src {
+            if raw.contains("://") {
+                continue;
+            }
+            let (before_hash, symbol) = match raw.split_once('#') {
+                Some((b, a)) => (b, (!a.is_empty()).then(|| a.to_owned())),
+                None => (raw.as_str(), None),
+            };
+            let (path_part, line) = split_src_line_col(before_hash);
+            if path_part.is_empty() {
+                continue;
+            }
+            out.push(CodeRef {
+                path: path_part.to_owned(),
+                symbol,
+                line,
+                role: role.clone(),
+                decl: ann.target_name.clone(),
+                id: ann.id.clone(),
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        (
+            a.path.as_str(),
+            a.line.unwrap_or(0),
+            a.symbol.as_deref().unwrap_or(""),
+            a.role.as_str(),
+            a.decl.as_deref().unwrap_or(""),
+            a.id.as_deref().unwrap_or(""),
+        )
+            .cmp(&(
+                b.path.as_str(),
+                b.line.unwrap_or(0),
+                b.symbol.as_deref().unwrap_or(""),
+                b.role.as_str(),
+                b.decl.as_deref().unwrap_or(""),
+                b.id.as_deref().unwrap_or(""),
+            ))
+    });
+    out.dedup();
+    out
+}
+
+pub fn scope_kind_for(status: &str, mode: Option<&str>) -> &'static str {
+    match (status, mode) {
+        ("VERIFIED", Some("induction" | "ltl_complete")) => "unbounded_proof",
+        ("VERIFIED", Some("bmc" | "ltl")) => "bounded_check",
+        ("VIOLATION", _) => "single_trace",
+        _ => "no_verdict",
+    }
+}
+
+pub fn is_kernel_certified(ev: &Json, status: &str) -> bool {
+    if status != "VERIFIED" {
+        return false;
+    }
+    let Some(stages) = ev.get("stages") else {
+        return false;
+    };
+    let Some(solver) = stages.get("solver") else {
+        return false;
+    };
+    let solver_ok = solver.get("status").and_then(Json::as_str) == Some("checked")
+        && matches!(
+            solver.get("evidence_kind").and_then(Json::as_str),
+            Some("unsat_drat_kernel_checked" | "unsat_drat_kernel_rechecked")
+        )
+        && solver
+            .get("drat_checked_obligations")
+            .and_then(Json::as_i64)
+            .is_some_and(|n| n > 0)
+        && solver
+            .get("rejected_obligations")
+            .and_then(Json::as_i64)
+            == Some(0);
+    if !solver_ok {
+        return false;
+    }
+    if ev.get("surface").and_then(Json::as_str) == Some("declarative_dsfl") {
+        let tv_status = stages
+            .get("dsfl_translation")
+            .and_then(|s| s.get("status"))
+            .and_then(Json::as_str);
+        return matches!(tv_status, Some("checked" | "not_applicable"));
+    }
+    true
+}
+
+fn code_ref_to_json(cr: &CodeRef) -> Json {
+    Json::Object(vec![
+        ("path".into(), Json::Str(cr.path.clone())),
+        ("symbol".into(), opt_str(cr.symbol.as_deref())),
+        (
+            "line".into(),
+            cr.line.map_or(Json::Null, |n| Json::Int(n as i64)),
+        ),
+        ("role".into(), Json::Str(cr.role.clone())),
+        ("decl".into(), opt_str(cr.decl.as_deref())),
+        ("id".into(), opt_str(cr.id.as_deref())),
+    ])
+}
+
+/// Attach backward-compatible bridge metadata (`spec_sha256`, `scope_kind`, `bound_steps`,
+/// `kernel_certified`, `code_refs`) to an `xiryu-evidence/v1` JSON object.
+pub fn attach_bridge_metadata(
+    ev: &mut Json,
+    status: &str,
+    mode: Option<&str>,
+    bound_steps: Option<usize>,
+    spec_sha256: Option<&str>,
+    code_refs: &[CodeRef],
+) {
+    let certified = is_kernel_certified(ev, status);
+    let kind = scope_kind_for(status, mode);
+    if let Json::Object(entries) = ev {
+        let insert_if_missing = |entries: &mut Vec<(String, Json)>, key: &str, val: Json| {
+            if !entries.iter().any(|(k, _)| k == key) {
+                entries.push((key.to_owned(), val));
+            }
+        };
+        insert_if_missing(entries, "spec_sha256", opt_str(spec_sha256));
+        insert_if_missing(entries, "scope_kind", Json::Str(kind.into()));
+        insert_if_missing(
+            entries,
+            "bound_steps",
+            bound_steps.map_or(Json::Null, |n| Json::Int(n as i64)),
+        );
+        insert_if_missing(entries, "kernel_certified", Json::Bool(certified));
+        insert_if_missing(
+            entries,
+            "code_refs",
+            Json::Array(code_refs.iter().map(code_ref_to_json).collect()),
+        );
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XryFailStage {
     PreParse,
@@ -977,7 +1153,7 @@ pub fn recheck_bundle_evidence(
         ),
     ]);
 
-    Json::Object(vec![
+    let mut doc = Json::Object(vec![
         ("schema".into(), Json::Str(EVIDENCE_SCHEMA.into())),
         ("surface".into(), Json::Str("core_xry_proof_bundle".into())),
         ("shared_frontend".into(), shared_frontend),
@@ -993,7 +1169,17 @@ pub fn recheck_bundle_evidence(
         ),
         ("proof_bundle".into(), pb_json),
         ("assumptions".into(), owned_str_array(&all_assumptions)),
-    ])
+    ]);
+    let status = summary.map_or("ERROR", |s| s.status);
+    attach_bridge_metadata(
+        &mut doc,
+        status,
+        Some("bmc"),
+        summary.map(|s| s.steps),
+        summary.map(|s| s.spec_sha256.as_str()),
+        &[],
+    );
+    doc
 }
 
 #[cfg(test)]
@@ -1335,5 +1521,110 @@ mod tests {
             .collect();
         assert!(exp_assump.contains(&"bounded_ltl_counterexample_beyond_bound"));
         assert!(exp_assump.contains(&"no_verdict"));
+    }
+
+    #[test]
+    fn extract_code_refs_parses_paths_lines_symbols_and_roles() {
+        let spec_text = r#"mode bmc
+steps 1
+#: src: src/escrow.rs:10#Escrow::flag
+var a
+#: src: src/escrow.rs:42:5#Escrow::release, src/escrow.rs, https://example.com/spec#ignore
+action pay: not a => next.a
+#: src: src/guard.rs#check_pre
+assume not a
+#: id: prop_safe
+#: src: src/escrow.rs:99#Escrow::invariant, src/escrow.rs:99#Escrow::invariant
+forbid a
+"#;
+        let spec = parse_xry_spec(spec_text).unwrap();
+        let anns = crate::annotations::read_xry_annotations(spec_text, None, Some("t.xry"), &spec).unwrap();
+        let refs = extract_code_refs(&anns);
+        assert_eq!(
+            refs,
+            vec![
+                CodeRef {
+                    path: "src/escrow.rs".into(),
+                    symbol: None,
+                    line: None,
+                    role: "action".into(),
+                    decl: Some("pay".into()),
+                    id: None,
+                },
+                CodeRef {
+                    path: "src/escrow.rs".into(),
+                    symbol: Some("Escrow::flag".into()),
+                    line: Some(10),
+                    role: "var".into(),
+                    decl: Some("a".into()),
+                    id: None,
+                },
+                CodeRef {
+                    path: "src/escrow.rs".into(),
+                    symbol: Some("Escrow::release".into()),
+                    line: Some(42),
+                    role: "action".into(),
+                    decl: Some("pay".into()),
+                    id: None,
+                },
+                CodeRef {
+                    path: "src/escrow.rs".into(),
+                    symbol: Some("Escrow::invariant".into()),
+                    line: Some(99),
+                    role: "invariant".into(),
+                    decl: None,
+                    id: Some("prop_safe".into()),
+                },
+                CodeRef {
+                    path: "src/guard.rs".into(),
+                    symbol: Some("check_pre".into()),
+                    line: None,
+                    role: "guard".into(),
+                    decl: None,
+                    id: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn scope_kind_and_kernel_certified_are_fail_closed() {
+        assert_eq!(scope_kind_for("VERIFIED", Some("induction")), "unbounded_proof");
+        assert_eq!(scope_kind_for("VERIFIED", Some("ltl_complete")), "unbounded_proof");
+        assert_eq!(scope_kind_for("VERIFIED", Some("bmc")), "bounded_check");
+        assert_eq!(scope_kind_for("VERIFIED", Some("ltl")), "bounded_check");
+        assert_eq!(scope_kind_for("VIOLATION", Some("bmc")), "single_trace");
+        for st in ["INCONCLUSIVE", "VACUOUS", "REJECTED", "SPEC ERROR", "ERROR", "DOMAIN MISMATCH"] {
+            assert_eq!(scope_kind_for(st, Some("induction")), "no_verdict");
+        }
+
+        let Some(cfg) = solver_cfg() else { return };
+        let min_xry = "mode bmc\nsteps 1\nvar a\nvar b\ninit not a and not b\naction allow_a: not a and not b => next.a\nforbid a and b\n";
+        let spec = parse_xry_spec(min_xry).unwrap();
+        let out = verify_spec(&cfg, &spec).unwrap();
+        let mut ev = core_xry_success(&spec, &out);
+        attach_bridge_metadata(&mut ev, "VERIFIED", Some("bmc"), Some(1), Some("deadbeef"), &[]);
+        assert_eq!(ev.get("scope_kind").and_then(Json::as_str), Some("bounded_check"));
+        assert_eq!(ev.get("bound_steps").and_then(Json::as_i64), Some(1));
+        assert_eq!(ev.get("spec_sha256").and_then(Json::as_str), Some("deadbeef"));
+        assert_eq!(ev.get("kernel_certified").and_then(Json::as_bool), Some(true));
+        assert!(!is_kernel_certified(&ev, "VACUOUS"));
+        assert!(!is_kernel_certified(&ev, "INCONCLUSIVE"));
+        assert!(!is_kernel_certified(&ev, "VIOLATION"));
+        assert!(!is_kernel_certified(&ev, "REJECTED"));
+
+        let mut decl_tv_fail = decl_evidence(
+            "executed",
+            &DeclTvEvidence::Fail { obligations_checked: 2 },
+            true,
+            Some(&spec),
+            None,
+            Some(&out),
+            false,
+            false,
+            &ExplicitOutcome::NotRun,
+        );
+        attach_bridge_metadata(&mut decl_tv_fail, "VERIFIED", Some("bmc"), Some(1), None, &[]);
+        assert_eq!(decl_tv_fail.get("kernel_certified").and_then(Json::as_bool), Some(false));
     }
 }
