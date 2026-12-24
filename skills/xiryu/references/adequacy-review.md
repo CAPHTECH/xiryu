@@ -301,6 +301,36 @@ sides of a boundary, then ask the user which relation must hold. Do not
 apply a proposal automatically. In the NetworkX trial one of three fixes
 was detected beyond the limited baseline. This is not a general detection rate.
 
+## Review ignored values
+
+A value under `ignore`, or any value with `unmapped_fields = "allow"`, is never judged. CONFORMS says nothing about it.
+
+1. List these values. Ask which of them a user would notice when wrong: money, counts of sent messages, stored records.
+2. If the model already decides the value, map it. Combine it with the variable that decides it, as below, or give it a
+   variable of its own.
+3. If it depends on amounts or dates that the model leaves out, check it in a unit test with a written expected value.
+   Try the limits of the input there. More steps in the model do not reach them.
+4. Leave timestamps and generated IDs ignored, and say so.
+
+In this example a repeated payment notification after two retries is booked twice. It needs a built checkout.
+
+```bash
+XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the xiryu checkout}}"
+p="$XIRYU/research/ignored-values"
+w=$(mktemp -d)
+trap 'rm -rf "$w"' EXIT
+run() { "$XIRYU/xiryu-forge-rs/target/release/xiryu" conformance --domain workflow "$XIRYU/examples/api/payment_v2_design.dsl" \
+          "$p/$1.toml" --cmd "python3 -B $p/ledger.py $2" --pbt "$w/$1$2" --pbt-strategy coverage --episodes 100 --depth 12 --seed 7; }
+run ignored            # CONFORMS, exit 0
+run ignored double     # CONFORMS, exit 0: the fault is missed
+run mapped             # CONFORMS, exit 0
+run mapped double      # CONFORMANCE_VIOLATED, exit 1
+```
+
+In [an evaluation with two services](../../../research/ignored-values/README.md) the model-based checks missed 34 faults. For
+29 of them no recorded value differed at all, because the input or sequence that shows the fault was never tried. So look at the
+inputs as well, not only at the observations.
+
 ## Compare observations of the same state
 
 1. Follow public reads and writes to their backing stores. Record the source,
