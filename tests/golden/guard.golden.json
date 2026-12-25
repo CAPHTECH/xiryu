@@ -40,7 +40,7 @@
   },
   "fail": {
    "files": {
-    "out.sarif": "84264ea0cfcf2c40eec9d2fb9890019c634f87c68ae71d4aef85fb43d8e7a06b",
+    "out.sarif": "1e500f8291f292ac3b81415ecdabfbeedb99f51869de9e92ee98b07fa5b3e23a",
     "report.json": "83837d3240696e4f3d61d699b8276036b97d41b1ba363f54656c87cddf5a5ad0"
    },
    "level": "exact",
@@ -106,7 +106,7 @@
   "missing": {
    "files": {
     "a.json": "d3fa7736f26fb334fa34bce3f1fbb9310c782fada611f6bcf3ee05d74eba7842",
-    "b.sarif": "0add1b1e458a5a9572986df706b29f4dccd29a0e079b0a0fd32338f01a740362"
+    "b.sarif": "1450804a5e4ace698527b95b998c3f1ec96162a13afe245d82f1b34e96138f42"
    },
    "level": "exact",
    "rc": 2,
@@ -186,7 +186,7 @@
   },
   "waiver_2000": {
    "files": {
-    "out.sarif": "e37afa8b785aa97bed64d3733aa0e5b15fd48d544c4149e81fadb65579449165"
+    "out.sarif": "200642605143f3121b7c82bde45d631c926b8a1795d3a935c86518c58bb4780e"
    },
    "level": "exact",
    "rc": 1,
@@ -206,7 +206,7 @@
   },
   "waiver_2099": {
    "files": {
-    "out.sarif": "def187dffad8528f4ef0baae8221eacb119c4bed11037dc6921dc245703c6b29"
+    "out.sarif": "aa0f39ca675c28679b7cdd0423fe47921d03fc39a27f69df565a01df6eae75fd"
    },
    "level": "exact",
    "rc": 0,
@@ -351,6 +351,17 @@
     "k8s"
    ],
    "reason": "Issue #375 Phase 1: add k8s multi-resource interaction checks (k8s.rolling-update-pdb, k8s.pdb-allows-disruption, k8s.ingress-service-backend, k8s.exposed-netpol-allow) and explicit unmodeled kind reporting",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "fail",
+    "missing",
+    "waiver_2000",
+    "waiver_2099"
+   ],
+   "reason": "Release 0.11.0: the tool version in the SARIF reports",
    "removed": []
   }
  ]
