@@ -5,10 +5,13 @@ schema = "xiryu-guard-pack/v1"
 
 [pack]
 name = "k8s"
-description = "Kubernetes manifests: NodePort exposure, default-deny ingress NetworkPolicy, PodDisruptionBudget per workload"
+description = "Kubernetes manifests: NodePort exposure, default-deny ingress NetworkPolicy, PDB coverage & drain deadlock, RollingUpdate/PDB availability, Ingress/Service backend resolution, exposed workload NetworkPolicy alignment"
 extractor = "config_policy"
 format = "k8s"
 unit = "directory"
+# Skip unmodeled workload/auxiliary kinds (DaemonSet, Job, CronJob, Pod, HPA, CRDs, ...) while
+# always reporting them explicitly in Scope / unmodeled / notes (never silently treated as checked).
+skip_unmodeled_kinds = true
 # Passive kinds the extractor may skip (it refuses to ignore workloads, Services, Ingresses, ...).
 ignore_kinds = [
   "ConfigMap", "Secret", "Namespace", "ServiceAccount", "ResourceQuota", "LimitRange",
@@ -48,3 +51,39 @@ expr = "{var}"
 message = "A Deployment/StatefulSet has no effective PodDisruptionBudget"
 hint = "add a PodDisruptionBudget selecting the workload with minAvailable >= 1 (or maxUnavailable below its replicas)"
 locate = "kind: Deployment"
+
+[[check]]
+id = "k8s.rolling-update-pdb"
+property = "require_healthy"
+each = "cfg_*_rollout_safe"
+expr = "{var}"
+message = "RollingUpdate/Recreate strategy drops available pods to 0 or below the matching PodDisruptionBudget minAvailable"
+hint = "increase replicas, lower rollingUpdate.maxUnavailable, switch off Recreate, or align PDB minAvailable with replicas - maxUnavailable"
+locate = "maxUnavailable"
+
+[[check]]
+id = "k8s.pdb-allows-disruption"
+property = "require_healthy"
+each = "cfg_*_pdb_allows_disruption"
+expr = "{var}"
+message = "A PodDisruptionBudget allows 0 voluntary disruptions (minAvailable >= replicas or maxUnavailable == 0), deadlocking node drains"
+hint = "set minAvailable below replicas (or maxUnavailable >= 1) so node drains and upgrades can evict pods"
+locate = "kind: PodDisruptionBudget"
+
+[[check]]
+id = "k8s.ingress-service-backend"
+property = "require_healthy"
+each = "ing_*_backends_resolved"
+expr = "{var}"
+message = "An Ingress references a Service or port that does not exist in the same namespace"
+hint = "verify that every Ingress backend service name and port number/name matches a Service in the same namespace"
+locate = "kind: Ingress"
+
+[[check]]
+id = "k8s.exposed-netpol-allow"
+property = "require_healthy"
+each = "cfg_*_exposed_netpol_allowed"
+expr = "{var}"
+message = "An Ingress/LoadBalancer-exposed workload is in a default-deny ingress namespace with no NetworkPolicy allowing ingress to it"
+hint = "add a NetworkPolicy with podSelector matching the workload labels and explicit ingress rules (e.g. from the ingress controller namespace)"
+locate = "kind: NetworkPolicy"

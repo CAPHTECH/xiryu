@@ -1,5 +1,7 @@
 use super::*;
-use crate::config_extract::{detect_format, extract_config_with_warnings};
+use crate::config_extract::{
+    compose_k8s::extract_k8s_with_options, detect_format, extract_config_with_warnings,
+};
 use crate::solver::SolverConfig;
 use std::cell::OnceCell;
 type Solver = OnceCell<Result<SolverConfig, tools::CliErr>>;
@@ -72,24 +74,66 @@ fn na(unit: &str, check: &str, msg: String) -> Finding {
     }
 }
 
-fn extract(text: &str, fmt: &str, label: &str, p: &Pack) -> Result<String, String> {
+enum ExtractOutcome {
+    Facts {
+        facts: String,
+        unmodeled: BTreeMap<String, usize>,
+    },
+    NotApplicable {
+        reason: String,
+        unmodeled: BTreeMap<String, usize>,
+    },
+}
+
+fn extract_unit(text: &str, fmt: &str, label: &str, p: &Pack) -> Result<ExtractOutcome, String> {
+    if fmt == "k8s" {
+        let out = extract_k8s_with_options(
+            text,
+            p.replicas,
+            false,
+            &p.ignore,
+            p.skip_unmodeled,
+            true,
+        )
+        .map_err(|e| one_line(&e.0))?;
+        for w in out.warnings {
+            eprintln!("{w}")
+        }
+        return if let Some(reason) = out.empty_reason {
+            Ok(ExtractOutcome::NotApplicable {
+                reason,
+                unmodeled: out.unmodeled_kinds,
+            })
+        } else {
+            Ok(ExtractOutcome::Facts {
+                facts: out.dsl,
+                unmodeled: out.unmodeled_kinds,
+            })
+        };
+    }
     let name = Path::new(label)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    let (facts, warnings) = extract_config_with_warnings(
-        text,
-        fmt,
-        name,
-        p.replicas,
-        false,
-        if fmt == "k8s" { &p.ignore } else { &[] },
-    )
-    .map_err(|e| one_line(&e.0))?;
+    let (facts, warnings) = extract_config_with_warnings(text, fmt, name, p.replicas, false, &[])
+        .map_err(|e| one_line(&e.0))?;
     for w in warnings {
         eprintln!("{w}")
     }
-    Ok(facts)
+    Ok(ExtractOutcome::Facts {
+        facts,
+        unmodeled: BTreeMap::new(),
+    })
+}
+
+fn format_unmodeled_summary(counts: &BTreeMap<String, usize>) -> (usize, String) {
+    let total: usize = counts.values().sum();
+    let summary = counts
+        .iter()
+        .map(|(k, v)| format!("{k}: {v}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (total, summary)
 }
 
 fn verify(solver: &Solver, spec: String) -> (String, String) {
@@ -121,7 +165,15 @@ fn verify(solver: &Solver, spec: String) -> (String, String) {
     (field("status").into(), one_line(field("detail")))
 }
 
-fn unit(a: &Args, p: &Pack, u: &mut Unit, checks: &[&Check], solver: &Solver) -> Vec<Finding> {
+fn unit(
+    a: &Args,
+    p: &Pack,
+    u: &mut Unit,
+    checks: &[&Check],
+    solver: &Solver,
+    unmodeled_total: &mut BTreeMap<String, usize>,
+    notes: &mut Vec<String>,
+) -> Vec<Finding> {
     let name = &u.name;
     let mut inputs = vec![];
     let mut detected = String::new();
@@ -229,8 +281,20 @@ fn unit(a: &Args, p: &Pack, u: &mut Unit, checks: &[&Check], solver: &Solver) ->
             .collect::<Vec<_>>()
             .join("\n---\n")
     };
-    let facts = match extract(&joined, &detected, if a.stdin { &a.name } else { first }, p) {
-        Ok(f) => f,
+    let (facts, unit_unmodeled) = match extract_unit(&joined, &detected, if a.stdin { &a.name } else { first }, p) {
+        Ok(ExtractOutcome::Facts { facts, unmodeled }) => (facts, unmodeled),
+        Ok(ExtractOutcome::NotApplicable { reason, unmodeled }) => {
+            if !unmodeled.is_empty() {
+                let (cnt, summary) = format_unmodeled_summary(&unmodeled);
+                notes.push(format!(
+                    "NOTE {name}: skipped {cnt} unmodeled Kubernetes resource(s) (not checked): {summary}"
+                ));
+                for (k, v) in unmodeled {
+                    *unmodeled_total.entry(k).or_insert(0) += v;
+                }
+            }
+            return vec![na(name, "*", reason)];
+        }
         Err(m)
             if m.contains("contains no modeled resources after ignoring kinds")
                 || m.contains("Terraform plan contains no managed resources") =>
@@ -243,7 +307,7 @@ fn unit(a: &Args, p: &Pack, u: &mut Unit, checks: &[&Check], solver: &Solver) ->
             }
             if inputs.len() > 1 {
                 for (label, text) in &inputs {
-                    if extract(text, &detected, label, p).is_err_and(|msg| msg == m) {
+                    if extract_unit(text, &detected, label, p).is_err_and(|msg| msg == m) {
                         return vec![error(name, label, format!("{label}: {m}"), "")];
                     }
                 }
@@ -251,6 +315,15 @@ fn unit(a: &Args, p: &Pack, u: &mut Unit, checks: &[&Check], solver: &Solver) ->
             return vec![error(name, first, m, "")];
         }
     };
+    if !unit_unmodeled.is_empty() {
+        let (cnt, summary) = format_unmodeled_summary(&unit_unmodeled);
+        notes.push(format!(
+            "NOTE {name}: skipped {cnt} unmodeled Kubernetes resource(s) (not checked): {summary}"
+        ));
+        for (k, v) in unit_unmodeled {
+            *unmodeled_total.entry(k).or_insert(0) += v;
+        }
+    }
     let vars: Vec<_> = facts
         .lines()
         .filter_map(|line| {
@@ -344,7 +417,15 @@ pub(super) fn run(
         if crate::solver::is_interrupted() {
             return findings;
         }
-        findings.extend(unit(a, p, u, checks, &solver));
+        findings.extend(unit(
+            a,
+            p,
+            u,
+            checks,
+            &solver,
+            &mut d.unmodeled_kinds,
+            &mut d.notes,
+        ));
         if crate::solver::is_interrupted() {
             return findings;
         }

@@ -270,6 +270,8 @@ INFRA_CHECK_EXPECTED = {
 GUARD_EXAMPLES = {
     "guard/compose_safe/compose.yml",
     "guard/compose_unsafe/compose.yml",
+    "guard/k8s_safe/app.yaml",
+    "guard/k8s_unsafe/app.yaml",
     "guard/waivers.toml",
     "guard/custom_pack.toml",
 }

@@ -297,7 +297,30 @@ pub(super) fn render(
     if a.stdin {
         scope += "; selection: one unit read from stdin"
     }
-    out.push(agent::scope_line(&scope, UNMODELED));
+    if !d.unmodeled_kinds.is_empty() {
+        let total: usize = d.unmodeled_kinds.values().sum();
+        let kinds = d
+            .unmodeled_kinds
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        scope += &format!(
+            "; unmodeled resources skipped (not checked): {total} resource(s) ({kinds})"
+        );
+    }
+    let unmodeled = if d.unmodeled_kinds.is_empty() {
+        UNMODELED.to_owned()
+    } else {
+        let kinds = d
+            .unmodeled_kinds
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("unmodeled Kubernetes kinds skipped ({kinds}), {UNMODELED}")
+    };
+    out.push(agent::scope_line(&scope, &unmodeled));
     let nothing = n > 0 && checked.is_empty() && a.changed.is_empty();
     let mut code = fs.iter().map(Finding::code).max().unwrap_or(0);
     if nothing {
@@ -349,7 +372,7 @@ pub(super) fn render(
         "result": s(label),
         "pack": pack,
         "scope": s(scope),
-        "unmodeled": s(UNMODELED),
+        "unmodeled": s(unmodeled),
         "summary": summary,
         "waivers": waivers,
         "notes": strings(&d.notes),

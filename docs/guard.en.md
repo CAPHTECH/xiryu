@@ -29,7 +29,7 @@ acceptance gate. They require Python 3.11+ (with v0.8.1 and earlier also a check
 
 | Pack | Extractor / format | Unit | Checks |
 | :--- | :--- | :--- | :--- |
-| `k8s` | `config_policy` / Kubernetes YAML | directory (all manifests of one directory, like `kubectl apply -f DIR`) | `k8s.no-nodeport`, `k8s.default-deny-ingress` (only if the unit has workloads), `k8s.pdb` (per Deployment/StatefulSet) |
+| `k8s` | `config_policy` / Kubernetes YAML | directory (all manifests of one directory, like `kubectl apply -f DIR`) | `k8s.no-nodeport`, `k8s.default-deny-ingress` (only if the unit has workloads), `k8s.pdb` (per Deployment/StatefulSet), `k8s.rolling-update-pdb` (per Deployment/StatefulSet), `k8s.pdb-allows-disruption` (per Deployment/StatefulSet with a matching PDB), `k8s.ingress-service-backend` (per Ingress with a service backend), `k8s.exposed-netpol-allow` (per Ingress/LB/NodePort-exposed workload in a default-deny namespace) |
 | `compose` | `config_policy` / Docker Compose | file | `compose.no-public-port`, `compose.healthcheck` (per service) |
 | `terraform` | `config_policy` / `terraform show -json` plan | file | `tf.no-public-db`, `tf.no-broad-public-db`, `tf.db-not-publicly-accessible`, `tf.encrypted-storage` |
 | `postgres`, `mysql` | `sql_migration` | directory of `*.sql` (sorted) + optional `releases.toml` | `sql.zero-downtime-lock`, `sql.read-write-safety`, `sql.backfill-safety`, `sql.fk-integrity`, `sql.soft-delete-integrity` |
@@ -40,12 +40,29 @@ Fact names and what each extractor reads: [declarative-dsfl.en.md](declarative-d
 and `domains/sql_migration/spec.md` (`domain sql-extract`).
 
 - `k8s` ignores the 20 passive kinds the extractor allows to ignore (ConfigMap, Secret, RBAC, storage,
-  monitoring, ...). Any other kind it does not model (DaemonSet, Job, CronJob, Pod, HPA, CRDs such as Argo
-  `Application` or Istio `Gateway`) makes the unit an `ERROR`. Files under a directory that contains
-  `Chart.yaml` are not read (Helm templates are not manifests); each such selected file is an `ERROR`
-  (exit 2) until you exclude the chart explicitly (`--exclude 'charts/**'`) or render it and pipe it in.
-  `kustomization.yaml`, `skaffold.yaml`, `.github/`, `.vscode/` are excluded; JSON manifests need
-  `--include '**/*.json'`.
+  monitoring, ...). Other unmodeled workload/auxiliary kinds (`DaemonSet`, `Job`, `CronJob`, `Pod`,
+  `HorizontalPodAutoscaler`, CRDs such as Argo `Application` or Istio `Gateway`, etc.) are skipped cleanly
+  via `skip_unmodeled_kinds = true` so mixed directories do not fail extraction, **while always explicitly
+  reporting every skipped kind and count** in `[guard] NOTE`, `[xiryu] Scope:`, and `unmodeled` (they are
+  never treated as checked or `PASS`; a run with only unmodeled kinds still exits 2 with `nothing was
+  checked`). Casing spoofs of modeled kinds (e.g. `deployment`) and custom packs with default
+  `skip_unmodeled_kinds = false` still fail closed (exit 2), as does `domain extract k8s`. Files under a
+  directory that contains `Chart.yaml` are not read (Helm templates are not manifests); each such selected
+  file is an `ERROR` (exit 2) until you exclude the chart explicitly (`--exclude 'charts/**'`) or render
+  it and pipe it in. `kustomization.yaml`, `skaffold.yaml`, `.github/`, `.vscode/` are excluded; JSON
+  manifests need `--include '**/*.json'`.
+  Multi-resource interaction checks combine manifests within the same directory unit:
+  - `k8s.rolling-update-pdb`: checks that `replicas - maxUnavailable` stays `>= 1` (catches `Recreate` and
+    `replicas: 1` with `maxUnavailable: 1`) and `>=` the matching PDB's effective minimum available pods.
+  - `k8s.pdb-allows-disruption`: checks that each PDB selecting a workload allows at least 1 voluntary
+    disruption (`minAvailable < replicas` or `maxUnavailable >= 1`), preventing node-drain deadlocks.
+  - `k8s.ingress-service-backend`: checks that every Ingress backend Service exists in the same namespace
+    and exposes the referenced port number or name (unless `ExternalName`).
+  - `k8s.exposed-netpol-allow`: checks that any workload exposed by an Ingress backend Service or a
+    `LoadBalancer`/`NodePort`/`externalIPs` Service in a default-deny ingress namespace is selected by at
+    least one NetworkPolicy with non-empty `ingress` rules.
+  Runnable fixtures: `examples/guard/k8s_safe` (`PASS`, exit 0) and `examples/guard/k8s_unsafe` (`FAIL`,
+  exit 1).
 - `terraform` reads **plan JSON only, not HCL** (`.tf`). Produce the plan in CI and pipe it:
   `terraform plan -out plan.out && terraform show -json plan.out | xiryu guard --from-stdin terraform`.
   A plan file written as UTF-16 with a byte order mark (PowerShell `>`) is read. A plan with only data
@@ -113,7 +130,7 @@ description = "..."
 extractor = "config_policy"         # or "sql_migration"
 format = "compose"                  # config_policy: auto | compose | k8s | terraform
 unit = "file"                       # file | directory
-# config_policy only: ignore_kinds = [...], max_replicas = 4
+# config_policy only: ignore_kinds = [...], max_replicas = 4, skip_unmodeled_kinds = false
 # sql_migration only: dialect = "postgres" | "mysql", releases = "releases.toml", allow_rollback, horizon
 
 [target]
@@ -285,6 +302,9 @@ target, nothing selected) print none. The scope states:
   `skipped: S selected file(s) not read (ERROR)`, `excluded: X file(s)`. A skipped file of a directory unit is
   also listed in its unit's JSON `files_skipped`;
 - `waived: W violation(s) (those checks do not hold)`;
+- `unmodeled resources skipped (not checked): K resource(s) (<Kind>: <count>, ...)` when a `k8s` pack with
+  `skip_unmodeled_kinds = true` skips unmodeled Kubernetes kinds (also prepended to `unmodeled` and emitted
+  as `[guard] NOTE <unit>: ...` / JSON `notes`);
 - `selection: only units touched by --changed-files`, `selection: every selected unit (--changed-files lists a
   file that changes the check conditions)` or `selection: one unit read from stdin` when that applies.
 
