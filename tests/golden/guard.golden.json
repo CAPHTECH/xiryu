@@ -40,7 +40,7 @@
   },
   "fail": {
    "files": {
-    "out.sarif": "125ed88f2e7819838b4ae07740cdad341ca9c6f636c4300b7fdef8d0ba1836ec",
+    "out.sarif": "84264ea0cfcf2c40eec9d2fb9890019c634f87c68ae71d4aef85fb43d8e7a06b",
     "report.json": "83837d3240696e4f3d61d699b8276036b97d41b1ba363f54656c87cddf5a5ad0"
    },
    "level": "exact",
@@ -98,7 +98,7 @@
   "missing": {
    "files": {
     "a.json": "d3fa7736f26fb334fa34bce3f1fbb9310c782fada611f6bcf3ee05d74eba7842",
-    "b.sarif": "b75785ab7aff4eac661593b913af982c4d23ce13f9bb3e317f91a1f11fec5880"
+    "b.sarif": "0add1b1e458a5a9572986df706b29f4dccd29a0e079b0a0fd32338f01a740362"
    },
    "level": "exact",
    "rc": 2,
@@ -178,7 +178,7 @@
   },
   "waiver_2000": {
    "files": {
-    "out.sarif": "26f5cb11813d81fd9fb0bd29004b9dc286db53232dd8d497a899c4a2e2b783dc"
+    "out.sarif": "e37afa8b785aa97bed64d3733aa0e5b15fd48d544c4149e81fadb65579449165"
    },
    "level": "exact",
    "rc": 1,
@@ -198,7 +198,7 @@
   },
   "waiver_2099": {
    "files": {
-    "out.sarif": "a64ae1bb47a93a58aa1b22bbe0247ac7aea36cf58b33a7133a0ab19162704fe2"
+    "out.sarif": "def187dffad8528f4ef0baae8221eacb119c4bed11037dc6921dc245703c6b29"
    },
    "level": "exact",
    "rc": 0,
@@ -324,6 +324,17 @@
     "waiver_2099"
    ],
    "reason": "Release 0.9.0: the tool version in the SARIF reports",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "fail",
+    "missing",
+    "waiver_2000",
+    "waiver_2099"
+   ],
+   "reason": "Release 0.10.0: the tool version in the SARIF reports",
    "removed": []
   }
  ]
