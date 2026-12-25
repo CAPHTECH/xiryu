@@ -1,0 +1,32 @@
+{
+  "P1": {
+    "elapsed_sec": 298,
+    "dsfl_lines": 0,
+    "dsfl_files": 0
+  },
+  "P2": {
+    "elapsed_sec": 324,
+    "dsfl_lines": 0,
+    "dsfl_files": 0
+  },
+  "P3": {
+    "elapsed_sec": 318,
+    "dsfl_lines": 0,
+    "dsfl_files": 0
+  },
+  "D1": {
+    "elapsed_sec": 340,
+    "dsfl_lines": 174,
+    "dsfl_files": 6
+  },
+  "D2": {
+    "elapsed_sec": 375,
+    "dsfl_lines": 213,
+    "dsfl_files": 5
+  },
+  "D3": {
+    "elapsed_sec": 322,
+    "dsfl_lines": 202,
+    "dsfl_files": 6
+  }
+}

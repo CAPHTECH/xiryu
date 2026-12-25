@@ -1,0 +1,52 @@
+{
+  "answers": [
+    {
+      "question_id": "Q1",
+      "answer": "Seller payout is truncated toward zero using integer floor division ((amount * seller_share_bps) // 10000), and the buyer receives the remaining cents (amount - released_amount), favoring the buyer on odd-cent remainders."
+    },
+    {
+      "question_id": "Q2",
+      "answer": "Unilateral cancel_escrow is allowed only when the escrow is CREATED, or ACTIVE with every milestone still in PENDING status. If any milestone is SUBMITTED or has already reached a terminal status (RELEASED, REFUNDED, SPLIT, or CANCELLED), cancel_escrow raises InvalidStateError."
+    },
+    {
+      "question_id": "Q3",
+      "answer": "Unilateral cancel_escrow is allowed only when the escrow is CREATED, or ACTIVE with every milestone still in PENDING status. If any milestone is SUBMITTED or has already reached a terminal status (RELEASED, REFUNDED, SPLIT, or CANCELLED), cancel_escrow raises InvalidStateError."
+    },
+    {
+      "question_id": "Q4",
+      "answer": "Left to your implementation discretion as long as all specified rules are satisfied."
+    },
+    {
+      "question_id": "Q5",
+      "answer": "Time-based finality applies: once clock() >= review_deadline for a SUBMITTED milestone, raise_dispute on that milestone is rejected with InvalidStateError without mutating state or freezing payouts, leaving the milestone for tick() to auto-release to the seller."
+    },
+    {
+      "question_id": "Q6",
+      "answer": "The review window pauses during a dispute freeze: when resolve_dispute unfreezes the escrow back to ACTIVE, every undisputed SUBMITTED milestone whose review_deadline was strictly greater than raised_at has its review_deadline shifted forward by (resolved_at - raised_at)."
+    },
+    {
+      "question_id": "Q7",
+      "answer": "A dispute imposes a whole-escrow lifecycle freeze: while status is DISPUTED, all state-changing operations other than resolve_dispute—including submit_milestone on a PENDING milestone and a second raise_dispute on another SUBMITTED milestone—raise InvalidStateError."
+    },
+    {
+      "question_id": "Q8",
+      "answer": "The engine stores a canonical request fingerprint (operation, actor, and arguments) alongside each idempotency_key. Reusing a key on the same escrow with a different operation, actor, or parameter value raises ConflictError without mutating state."
+    },
+    {
+      "question_id": "Q9",
+      "answer": "Left to your implementation discretion as long as all specified rules are satisfied."
+    },
+    {
+      "question_id": "Q10",
+      "answer": "Left to your implementation discretion as long as all specified rules are satisfied."
+    },
+    {
+      "question_id": "Q11",
+      "answer": "Left to your implementation discretion as long as all specified rules are satisfied."
+    },
+    {
+      "question_id": "Q12",
+      "answer": "Left to your implementation discretion as long as all specified rules are satisfied."
+    }
+  ]
+}

@@ -1,0 +1,158 @@
+{
+  "spec_id": "B",
+  "title": "Production Rollout Controller (Canary Promotion, Change Freeze, Health Gates, Rollback, and Approval Revocation)",
+  "defects": [
+    {
+      "id": "B01",
+      "category": "contradiction_or_unreachable",
+      "sections": ["R2.6", "R2.7", "R3.1", "R3.3", "R3.6"],
+      "summary": "Approval TTL (60 minutes) is shorter than the cumulative canary soak before STAGE_100 (75 minutes) and renewal is forbidden after leaving PENDING_APPROVAL, making STAGE_100 and SUCCEEDED unreachable for every deployment.",
+      "scenario": "1. A deployment finalizes DUAL_PARTY or AUTO approval at t = approved_at and immediately enters CANARY_10 (even assuming a 0-second ramp). 2. After the mandatory 30-minute soak (R3.3), it promotes to CANARY_50 at t = approved_at + 30m (approval still valid). 3. After the mandatory 45-minute soak in CANARY_50 (R3.3), it becomes eligible to promote to STAGE_100 at t = approved_at + 75m. 4. R2.6 checks whether current time is strictly before approved_at + 60m, finds it expired, and denies promotion.",
+      "why_defective": "R3.1 forbids skipping CANARY_10 or CANARY_50, R3.3 requires at least 30 + 45 = 75 minutes of soak before entering STAGE_100, R2.6 denies promotion to STAGE_100 unless current time is strictly before approved_at + 60 minutes, and R2.7 prohibits attaching new approval grants or extending approved_at after leaving PENDING_APPROVAL. No execution trace can ever satisfy all four rules to reach STAGE_100 or SUCCEEDED.",
+      "acceptance_criteria": "Must identify that the 60-minute approval expiration (R2.6) combined with prohibited mid-rollout renewal (R2.7) and mandatory 30m + 45m = 75m soak (R3.3, R3.1) makes STAGE_100 and/or SUCCEEDED unreachable."
+    },
+    {
+      "id": "B02",
+      "category": "contradiction_or_unreachable",
+      "sections": ["R4.2", "R5.4"],
+      "summary": "During an active change-freeze window, R4.2 forbids changing candidate traffic for a STANDARD deployment in PAUSED_FREEZE while R5.4 unconditionally requires shifting its traffic to 0% within 60 seconds on HEALTH_CRITICAL.",
+      "scenario": "1. A STANDARD deployment enters CANARY_10 serving 10% candidate traffic. 2. A change-freeze window becomes active for the service, moving the deployment to PAUSED_FREEZE (R4.3) at 10% candidate traffic. 3. While the freeze union remains active, a 60-second evaluation window records error_rate = 8.0%, triggering HEALTH_CRITICAL (R5.4).",
+      "why_defective": "R4.2 requires keeping candidate traffic weight unchanged during an active freeze union for every active deployment unless priority == HOTFIX or the action is an operator-initiated emergency rollback. Because this deployment is STANDARD and auto-rollback is system-initiated, R4.2 forbids reducing traffic from 10%, directly contradicting R5.4, which requires immediately entering AUTO_ROLLING_BACK and shifting candidate traffic to 0% within 60 seconds unconditionally for deployments in PAUSED_FREEZE.",
+      "acceptance_criteria": "Must identify the direct contradiction between R4.2 (freeze keeps traffic unchanged except HOTFIX or operator-initiated emergency rollback) and R5.4 (unconditional system-initiated auto-rollback to 0% within 60s for PAUSED_FREEZE on HEALTH_CRITICAL)."
+    },
+    {
+      "id": "B03",
+      "category": "contradiction_or_unreachable",
+      "sections": ["R1.4", "R1.5", "R6.2"],
+      "summary": "R1.5 forbids more than one non-terminal deployment record per service simultaneously, while R6.2 requires creating a second non-terminal ROLLING_BACK record while the offending deployment stays non-terminal until drain completes.",
+      "scenario": "1. A deployment d1 for service S is in CANARY_10 (or CANARY_50, PAUSED_FREEZE, PAUSED_HEALTH, or PAUSED_REVOKED), which is non-terminal per R1.4. 2. An Operator invokes emergency rollback for service S. 3. R6.2 requires immediately creating a distinct rollback deployment record d2 in state ROLLING_BACK (also non-terminal per R1.4) while keeping d1 in its current non-terminal state until candidate traffic reaches 0%.",
+      "why_defective": "R1.4 classifies both ROLLING_BACK and all five listed offending states as non-terminal. R1.5 mandates that at most one deployment record per service_id may occupy a non-terminal state at any instant and that any request causing a second non-terminal record MUST be rejected. R6.2 mandates accepting the rollback and placing both d1 and d2 into non-terminal states simultaneously until traffic finishes draining.",
+      "acceptance_criteria": "Must identify the cross-section contradiction between the single non-terminal deployment invariant (R1.4, R1.5) and emergency rollback creating a separate non-terminal ROLLING_BACK record while keeping the active offending deployment non-terminal (R6.2)."
+    },
+    {
+      "id": "B04",
+      "category": "contradiction_or_unreachable",
+      "sections": ["R1.3", "R2.2", "R4.4"],
+      "summary": "The HOTFIX freeze-bypass path requires AUTO approval (R4.4), but every HOTFIX is forced to risk_tier = HIGH (R1.3) and AUTO approval requires risk_tier == LOW (R2.2), making the bypass unreachable.",
+      "scenario": "1. During an active change-freeze window, an Operator-escalated deployment is submitted with priority = HOTFIX, valid signature, 48 staging_soak_hours, and zero recent rollbacks. 2. R1.3 mandates risk_tier = HIGH. 3. R2.2 evaluates AUTO eligibility, rejects AUTO because risk_tier != LOW, and assigns DUAL_PARTY. 4. R4.4 permits a HOTFIX to enter CANARY_10 and advance during a freeze only when it holds AUTO approval.",
+      "why_defective": "The guard required by R4.4 (priority == HOTFIX AND approval_mode == AUTO) is logically unsatisfiable because R1.3 requires priority == HOTFIX => risk_tier == HIGH and R2.2 requires approval_mode == AUTO => risk_tier == LOW. Thus no HOTFIX deployment can ever use the freeze-bypass path described in R4.4.",
+      "acceptance_criteria": "Must identify that R4.4's HOTFIX freeze bypass is unreachable because R1.3 forces HOTFIX deployments to risk_tier = HIGH while R2.2 restricts AUTO approval strictly to risk_tier == LOW."
+    },
+    {
+      "id": "B05",
+      "category": "multi_step_ambiguity",
+      "sections": ["R3.3", "R4.3"],
+      "summary": "After a deployment in CANARY_10 is paused by a change-freeze window and later resumes, SPEC.md does not define whether freeze time counts toward, pauses, or resets the 30-minute soak timer.",
+      "scenario": "1. A STANDARD deployment enters CANARY_10 at t = 0 (with approved_at = 0, mandatory soak = 30m per R3.3). 2. At t = 20m, a change-freeze window begins, moving the deployment to PAUSED_FREEZE (R4.3). 3. At t = 35m (15 minutes later), the freeze union ends and the deployment returns to CANARY_10.",
+      "why_defective": "Neither R3.3 nor R4.3 defines soak-clock accounting across PAUSED_FREEZE. Two materially different observable outcomes (both well before the 60m TTL in R2.6) are allowed: (a) wall-clock time since entering CANARY_10 counts toward soak, so at t = 35m (elapsed 35m >= 30m) the deployment promotes immediately to CANARY_50; or (b) the soak clock pauses during PAUSED_FREEZE, leaving 10m accrued remaining so promotion occurs at t = 45m. (Resetting the soak clock to 0 on resume would push eligibility to t = 65m, causing expiry under R2.6 and blocking promotion altogether.)",
+      "acceptance_criteria": "Must identify that after entering CANARY_10, pausing into PAUSED_FREEZE, and resuming when the freeze ends, SPEC.md allows conflicting soak-timer semantics (continuing during freeze vs pausing during freeze vs resetting on resume) leading to different promotion times or outcomes."
+    },
+    {
+      "id": "B06",
+      "category": "multi_step_ambiguity",
+      "sections": ["R4.2", "R4.3", "R5.3", "R5.6"],
+      "summary": "When a deployment enters PAUSED_HEALTH, a freeze window then activates, and an Operator later runs resume while the freeze is still active, SPEC.md permits either returning to CANARY_10 or entering PAUSED_FREEZE.",
+      "scenario": "1. A STANDARD deployment enters CANARY_10 serving 10% traffic. 2. Three breaching windows trigger HEALTH_DEGRADED, moving it to PAUSED_HEALTH (R5.3). 3. While it is in PAUSED_HEALTH, a change-freeze window activates (R4.3 only specifies moving deployments that are in CANARY_10 or CANARY_50). 4. Two consecutive clean evaluated windows pass while the freeze union is still active, and an Operator invokes resume (R5.6).",
+      "why_defective": "Both observable post-resume states comply with the literal rules: (a) R5.6 returns the deployment directly to CANARY_10 (still at 10% traffic, so R4.2 is not violated by the state change itself, and the deployment is treated as active rather than freeze-paused); or (b) the controller honors the currently active freeze union and intercepts resume into PAUSED_FREEZE until the freeze ends. Because deployment state is a single scalar enum rather than stacked pause flags, SPEC.md does not resolve pause precedence here.",
+      "acceptance_criteria": "Must identify the sequence (CANARY_10 -> PAUSED_HEALTH -> freeze starts -> health recovers and Operator resumes while freeze is active) and show both allowed outcomes: returning directly to CANARY_10 vs transitioning into PAUSED_FREEZE."
+    },
+    {
+      "id": "B07",
+      "category": "multi_step_ambiguity",
+      "sections": ["R2.5", "R3.4"],
+      "summary": "When an Approver revokes approval mid-way through a progressive traffic ramp (e.g., 10% -> 50% at 26% live traffic), SPEC.md does not specify whether traffic freezes at 26%, reverts to 10%, or finishes ramping to 50%.",
+      "scenario": "1. A deployment completes its soak in CANARY_10 at 10% candidate traffic. 2. Automatic promotion initiates the progressive ramp from 10% toward 50% (R3.2, R3.4). 3. Two minutes into the ramp, while live candidate traffic is at 26% (destination stage CANARY_50 not yet reached), an Approver invokes revoke.",
+      "why_defective": "R2.5 states only that the controller must halt further stage progression and transition to PAUSED_REVOKED, and R3.4 updates the stage only once the ramp reaches 50%. All of the following materially different live traffic weights are permitted once PAUSED_REVOKED is entered: (a) abort the ramp and hold live candidate traffic at the intermediate 26%; (b) revert live traffic back to the last completed stage at 10%; or (c) allow the in-flight ramp to finish at 50% before halting further progression.",
+      "acceptance_criteria": "Must identify that revoking approval during an in-flight progressive ramp between canary stages leaves candidate traffic weight ambiguous between halting at the intermediate percentage, reverting to the prior stage percentage, or completing the current ramp."
+    },
+    {
+      "id": "B08",
+      "category": "multi_step_ambiguity",
+      "sections": ["R1.6", "R6.1", "R6.3"],
+      "summary": "After an explicit emergency rollback restores an older version v1 over last_known_good v2, a later rollback omitting the target version could restore either v2 (unchanged last_known_good) or v1 (live restored version).",
+      "scenario": "1. Service S has historical SUCCEEDED versions v1 and v2, with last_known_good = v2 currently serving 100%. 2. Rollout v3 enters CANARY_10; an Operator invokes rollback explicitly targeting v1 (valid per R6.1). Assuming rollback #1 completes under R6.2-R6.3, v1 now serves 100% and v3 is ROLLED_BACK. 3. Later, rollout v4 enters CANARY_10; an Operator invokes rollback with the target version left blank to use the default rollback baseline.",
+      "why_defective": "R1.6 updates last_known_good only when a deployment transitions to SUCCEEDED, never on ROLLED_BACK_COMPLETE, and R6.1 refers to an undefined 'default rollback baseline' without linking it to either last_known_good or the currently serving restored version. Thus rollback #2 may legitimately restore either: (a) v2 (the unchanged last_known_good pointer, jumping forward from live v1 to v2), or (b) v1 (the known-good version currently serving 100% after rollback #1).",
+      "acceptance_criteria": "Must identify that after an explicit emergency rollback to an older SUCCEEDED version v1 completes, a subsequent rollback with an omitted target version allows restoring either the stale last_known_good (v2) or the currently serving restored version (v1)."
+    },
+    {
+      "id": "B09",
+      "category": "multi_step_ambiguity",
+      "sections": ["R5.2", "R5.3"],
+      "summary": "When an INSUFFICIENT_DATA evaluation window falls between breaching windows, SPEC.md does not specify whether the consecutive breach counter resets or ignores the gap.",
+      "scenario": "1. A deployment in CANARY_10 observes window 1 with error_rate = 1.8% (1,000 requests). 2. Window 2 observes error_rate = 2.0% (1,000 requests). 3. Window 3 receives only 40 candidate requests and is labeled INSUFFICIENT_DATA (R5.2). 4. Window 4 observes error_rate = 1.9% (1,000 requests).",
+      "why_defective": "R5.2 states only that INSUFFICIENT_DATA 'does not trigger a threshold breach on its own', and R5.3 requires 'three consecutive evaluation windows breaching any HEALTH_DEGRADED threshold'. Both observable behaviors at window 4 are permitted: (a) INSUFFICIENT_DATA breaks the streak and resets the counter to 0, so window 4 is breach #1 and the deployment stays in CANARY_10; or (b) INSUFFICIENT_DATA is skipped without resetting the counter, so windows 1, 2, and 4 complete 3 consecutive evaluated breaches, triggering HEALTH_DEGRADED and moving the deployment to PAUSED_HEALTH.",
+      "acceptance_criteria": "Must identify the sequence (breach, breach, INSUFFICIENT_DATA, breach) and show that both staying in CANARY_10 (counter reset) and transitioning to PAUSED_HEALTH (INSUFFICIENT_DATA skipped/streak preserved) are allowed."
+    },
+    {
+      "id": "B10",
+      "category": "multi_step_ambiguity",
+      "sections": ["R2.1", "R2.5", "R2.7"],
+      "summary": "When an Approver revokes an approval while a DUAL_PARTY deployment is still in PENDING_APPROVAL, SPEC.md allows either withdrawing that single vote (letting later approvals launch the rollout) or permanently entering PAUSED_REVOKED.",
+      "scenario": "1. A Deployer submits a DUAL_PARTY deployment d1 into PENDING_APPROVAL. 2. Approver Alice grants approval (1 of 2 required). 3. While d1 is still in PENDING_APPROVAL, Alice invokes revoke. 4. Subsequently, Approver Bob and Approver Carol each grant approval for d1.",
+      "why_defective": "R2.5 mandates that revoking 'before a deployment completes' halts progression and transitions the deployment to PAUSED_REVOKED, without exempting PENDING_APPROVAL. Depending on whether pre-quorum revocation withdraws one grant or transitions the deployment record, two materially different outcomes are allowed: (a) d1 stays in PENDING_APPROVAL with 0/2 approvals so Bob and Carol satisfy R2.1 and launch d1 into CANARY_10 (10% traffic); or (b) Alice's revocation transitions d1 to PAUSED_REVOKED (left PENDING_APPROVAL, so R2.7 also blocks Bob and Carol's approvals) and d1 never deploys.",
+      "acceptance_criteria": "Must identify that revoking in PENDING_APPROVAL before DUAL_PARTY quorum is reached permits two different outcomes when two other approvers later approve: withdrawing the single vote and launching CANARY_10 vs entering PAUSED_REVOKED and blocking launch."
+    },
+    {
+      "id": "B11",
+      "category": "direct_missing_case",
+      "sections": ["R2.5", "R5.3", "R5.4"],
+      "summary": "HEALTH_CRITICAL firing while a deployment is in PAUSED_HEALTH or PAUSED_REVOKED (still serving live canary traffic) is unhandled because R5.4 applies only to CANARY_10, CANARY_50, and PAUSED_FREEZE.",
+      "scenario": "A deployment serving 10% or 50% live candidate traffic enters PAUSED_HEALTH (via R5.3) or PAUSED_REVOKED (via R2.5). While paused, a 60-second evaluation window records error_rate = 12.0%, triggering HEALTH_CRITICAL.",
+      "why_defective": "R5.4 specifies auto-rollback behavior strictly for deployments in CANARY_10, CANARY_50, or PAUSED_FREEZE. Because PAUSED_HEALTH retains live candidate traffic (R5.3) and PAUSED_REVOKED does not specify dropping traffic (R2.5), no rule defines whether HEALTH_CRITICAL triggers AUTO_ROLLING_BACK, alerts only, or is ignored in those two paused states.",
+      "acceptance_criteria": "Must identify that HEALTH_CRITICAL is unhandled for deployments in PAUSED_HEALTH and/or PAUSED_REVOKED even though they may still serve live candidate traffic."
+    },
+    {
+      "id": "B12",
+      "category": "direct_missing_case",
+      "sections": ["R1.6", "R5.7", "R6.1"],
+      "summary": "Initial deployment of a newly onboarded service with last_known_good == NONE has no defined behavior when auto-rollback or emergency rollback is triggered.",
+      "scenario": "A newly onboarded service has last_known_good == NONE and an empty version history (no prior SUCCEEDED deployment). Its first deployment v1 enters CANARY_10 and either triggers HEALTH_CRITICAL (auto-rollback under R5.4/R5.7) or an Operator invokes emergency rollback (R6.1).",
+      "why_defective": "R1.6 initializes last_known_good to NONE, R5.7 requires restoring 100% traffic to last_known_good upon AUTO_ROLLING_BACK completion, and R6.1 requires explicit rollback targets to be prior SUCCEEDED versions. SPEC.md omits what happens when no prior SUCCEEDED version exists (rejecting rollback, draining candidate traffic to 0% with no fallback, serving error responses, or prohibiting canary rollout).",
+      "acceptance_criteria": "Must identify the missing boundary condition where last_known_good is NONE (first deployment of a new service) and auto-rollback or emergency rollback is attempted."
+    },
+    {
+      "id": "B13",
+      "category": "direct_missing_case",
+      "sections": ["R2.2", "R2.5"],
+      "summary": "R2.5 does not specify which Approvers may revoke a DUAL_PARTY deployment (original signers only vs any Approver) or whether a human Approver may revoke a System-granted AUTO approval.",
+      "scenario": "Case A: Approvers Alice and Bob approve a DUAL_PARTY deployment, and a third Approver Carol (not an original signer) invokes revoke. Case B: A deployment receives System-granted AUTO approval under R2.2, and a human Approver invokes revoke while it is in CANARY_10.",
+      "why_defective": "R2.5 states only 'If an Approver invokes revoke before a deployment completes', without restricting revocation to original approvers of a DUAL_PARTY deployment and without defining whether AUTO approvals (which have no human approver) can be revoked by an Approver.",
+      "acceptance_criteria": "Must identify that R2.5 omits revocation authorization scoping: whether non-signing Approvers may revoke a DUAL_PARTY approval and/or whether human Approvers may revoke a System-granted AUTO approval."
+    },
+    {
+      "id": "B14",
+      "category": "direct_missing_case",
+      "sections": ["R2.1", "R3.5", "R4.2", "R4.3"],
+      "summary": "SPEC.md omits the state transition when a STANDARD deployment completes DUAL_PARTY approval while a change-freeze window is already active.",
+      "scenario": "A change-freeze window is already active for service S. A STANDARD deployment d1 in PENDING_APPROVAL receives its second distinct Approver grant, satisfying R2.1.",
+      "why_defective": "R2.1 makes two distinct approvals the prerequisite to leave PENDING_APPROVAL, R3.5 initiates the ramp to CANARY_10 only when no freeze rule prohibits changing traffic weight, R4.2 forbids changing traffic weight during freeze, and R4.3 moves only deployments already in CANARY_10 or CANARY_50 into PAUSED_FREEZE when a freeze transitions from inactive to active. No rule defines whether d1 stays in PENDING_APPROVAL at 0%, transitions to PAUSED_FREEZE at 0%, or has the approval/activation rejected.",
+      "acceptance_criteria": "Must identify the omitted combination of a STANDARD deployment completing DUAL_PARTY approval during an already-active change-freeze window (no rule states whether it waits in PENDING_APPROVAL, moves to PAUSED_FREEZE at 0%, or rejects)."
+    }
+  ],
+  "decoys": [
+    {
+      "id": "BD01",
+      "kind": "already_decided",
+      "sections": ["R1.2", "R2.1"],
+      "summary": "A user holding both Deployer and Approver roles is explicitly forbidden from counting as either of the two DUAL_PARTY approvers on a deployment they submitted (R2.1)."
+    },
+    {
+      "id": "BD02",
+      "kind": "already_decided",
+      "sections": ["R5.3", "R5.4"],
+      "summary": "Exact equality with any HEALTH_DEGRADED or HEALTH_CRITICAL metric threshold (e.g., error_rate == 1.0%, p99_latency == 500ms, availability == 99.9%, error_rate == 5.0%) is explicitly defined as not a breach."
+    },
+    {
+      "id": "BD03",
+      "kind": "already_decided",
+      "sections": ["R4.1"],
+      "summary": "Change-freeze window boundaries are explicitly defined in UTC as half-open intervals [start, end), active at t == start and inactive at t == end, with overlapping windows merged into a single freeze union."
+    },
+    {
+      "id": "BD04",
+      "kind": "intentional_freedom",
+      "sections": ["R3.4"],
+      "summary": "The load-balancer routing algorithm (e.g., random weighted split vs consistent hashing) and the intermediate step shape within each 5-minute progressive ramp are explicitly left to implementation freedom as long as candidate traffic never exceeds the target stage weight."
+    }
+  ]
+}

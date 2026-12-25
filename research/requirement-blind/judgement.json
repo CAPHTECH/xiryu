@@ -1,0 +1,1331 @@
+{
+  "seed": 20261224,
+  "mapping": {
+    "A": {
+      "S1": "D3",
+      "S2": "P2",
+      "S3": "P3",
+      "S4": "D2",
+      "S5": "D1",
+      "S6": "P1"
+    },
+    "B": {
+      "S1": "D1",
+      "S2": "D2",
+      "S3": "D3",
+      "S4": "P2",
+      "S5": "P3",
+      "S6": "P1"
+    }
+  },
+  "redactions": {
+    "P1": 0,
+    "P2": 0,
+    "P3": 0,
+    "D1": 0,
+    "D2": 0,
+    "D3": 0
+  },
+  "specs": {
+    "A": {
+      "D3": [
+        {
+          "finding_id": "A-01",
+          "verdict": "HIT",
+          "matched_gt": "A02",
+          "rationale": "Identifies the exact contradiction among R1.5 (immutable max_attempts, non-decreasing attempt_count <= max_attempts), R5.2 (ATTEMPTS_EXHAUSTED), R6.1 (allows requeuing ATTEMPTS_EXHAUSTED while retaining attempt_count), and R2.4/R3.1 (AcquireLease increments attempt_count past max_attempts or strands the job in PENDING)."
+        },
+        {
+          "finding_id": "A-02",
+          "verdict": "HIT",
+          "matched_gt": "A04",
+          "rationale": "Identifies the contradiction between R2.2 (24h deduplication and payload_hash conflict check across all states including terminal PURGED per R1.4) and R6.4 (immediate erasure of idempotency_key binding and payload_hash on purge)."
+        },
+        {
+          "finding_id": "A-03",
+          "verdict": "HIT",
+          "matched_gt": "A01",
+          "rationale": "Identifies the contradiction among R1.4 (CANCELLED is terminal), R4.3 (operator force-cancel retains lease_holder, fencing_token, and lease_expires_at), and R3.4 (CompleteJob lacks a CANCELLED guard and accepts matching token before lease_expires_at, transitioning CANCELLED to SUCCEEDED)."
+        },
+        {
+          "finding_id": "A-04",
+          "verdict": "HIT",
+          "matched_gt": "A03",
+          "rationale": "Proves R4.4 (CANCEL_TIMEOUT at cancel_requested_at + 60000 ms) is unreachable because R3.1 sets lease_ttl_ms = 30000, R3.2 forbids extending lease_expires_at in CANCEL_REQUESTED, and R5.1 sweeps expired CANCEL_REQUESTED jobs to CANCELLED within 5000 ms (by cancel_requested_at + 35000 ms)."
+        },
+        {
+          "finding_id": "A-05",
+          "verdict": "HIT",
+          "matched_gt": "A13",
+          "rationale": "Flags the missing exact boundary now == lease_expires_at across R3.2, R3.4, R3.5, and R5.1, which use only strict inequalities (< and >)."
+        },
+        {
+          "finding_id": "A-06",
+          "verdict": "HIT",
+          "matched_gt": "A07",
+          "rationale": "Identifies that R3.5/R4.2 leave FailJob unhandled when state == CANCEL_REQUESTED, contrasting 409 INVALID_STATE, transitioning to CANCELLED, and applying retry/dead-letter logic. Captures the exact substance of A07 even without tracing the non-mutating RenewLease step."
+        },
+        {
+          "finding_id": "A-07",
+          "verdict": "HIT",
+          "matched_gt": "A05",
+          "rationale": "Traces duplicate CompleteJob with matching (worker_id, fencing_token) and differing result_digest (digest_A then digest_B), noting R3.6 leaves 409 CONFLICT vs keeping digest_A vs overwriting with digest_B (and response status) unspecified."
+        },
+        {
+          "finding_id": "A-08",
+          "verdict": "HIT",
+          "matched_gt": "A14",
+          "rationale": "Identifies the unhandled R2.2 case where a retry within 24h matches (tenant_id, idempotency_key, payload_hash) but differs in priority or max_attempts (409 CONFLICT vs 200 OK)."
+        },
+        {
+          "finding_id": "A-09",
+          "verdict": "HIT",
+          "matched_gt": "A06",
+          "rationale": "Identifies that R2.2 does not anchor the 86400000 ms idempotency window (created_at vs last retry vs transition timestamp terminal_at) and contrasts deduplication (200 OK / 409 CONFLICT) vs creating a new job (201 Created under R2.3) past created_at + 86400000 (uses terminal_at rather than RequeueJob, capturing the core R2.2 anchor defect)."
+        },
+        {
+          "finding_id": "A-10",
+          "verdict": "HIT",
+          "matched_gt": "A08",
+          "rationale": "Traces an older job leased and retried/requeued behind a newer equal-priority job and identifies both permitted R2.4 AcquireLease outcomes (created_at selects Job A vs available_at/latest PENDING entry selects Job B)."
+        },
+        {
+          "finding_id": "A-11",
+          "verdict": "HIT",
+          "matched_gt": "A09",
+          "rationale": "Traces exhausting 10 RenewLease calls on attempt 1, expiring/retrying/requeuing into attempt 2, and calling RenewLease, identifying both permitted outcomes (lifetime cap -> 409 MAX_HEARTBEATS_REACHED vs reset per attempt)."
+        },
+        {
+          "finding_id": "A-12",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuinely unhandled case in R3.2/R3.3/R3.4: R3.4 clears lease_expires_at = null while retaining lease_holder and fencing_token on SUCCEEDED, so a delayed matching RenewLease passes R1.7, R3.3, and state == CANCELLED (false), hits undefined comparisons against lease_expires_at == null, and has no state == SUCCEEDED branch (unlike R3.5)."
+        },
+        {
+          "finding_id": "A-13",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction between R1.6 (any role-violating request MUST return 403 FORBIDDEN) and R1.7 (any job-scoped RPC targeting an unknown job_id MUST return 404 NOT_FOUND) with no precedence rule between role authorization and existence lookup."
+        },
+        {
+          "finding_id": "A-14",
+          "verdict": "HIT",
+          "matched_gt": "A11",
+          "rationale": "Identifies that CancelJob on non-terminal DEAD_LETTER (for caller or operator) is completely omitted from R4.1-R4.5."
+        },
+        {
+          "finding_id": "A-15",
+          "verdict": "HIT",
+          "matched_gt": "A12",
+          "rationale": "Identifies the omitted actor/parameter combination of a caller (non-operator) invoking CancelJob(force=true) on a LEASED or CANCEL_REQUESTED job across R1.6 and R4.1-R4.3."
+        },
+        {
+          "finding_id": "A-16",
+          "verdict": "HIT",
+          "matched_gt": "A10",
+          "rationale": "Identifies a repeated CancelJob(force=false) on a job already in CANCEL_REQUESTED, noting R4.2/R4.3/R4.5 leave 202 idempotent no-op (preserving metadata and audit) vs updating actor/reason/timestamp vs 409 INVALID_STATE unspecified."
+        }
+      ],
+      "P2": [
+        {
+          "finding_id": "A-01",
+          "verdict": "HIT",
+          "matched_gt": "A02",
+          "rationale": "Identifies the exact contradiction among R1.5, R2.4, R3.1, R5.2, and R6.1 when requeuing an ATTEMPTS_EXHAUSTED job (or any job with attempt_count == max_attempts) without resetting attempt_count or altering immutable max_attempts."
+        },
+        {
+          "finding_id": "A-02",
+          "verdict": "HIT",
+          "matched_gt": "A04",
+          "rationale": "Identifies the contradiction between R2.2 (24h idempotency deduplication and payload_hash conflict check across all states including terminal PURGED) and R6.4 item 3 (immediate erasure of idempotency_key binding and payload_hash)."
+        },
+        {
+          "finding_id": "A-03",
+          "verdict": "HIT",
+          "matched_gt": "A03",
+          "rationale": "Proves R4.4 (CANCEL_TIMEOUT at cancel_requested_at + 60000 ms) is unreachable under R3.1 (lease_ttl_ms = 30000), R3.2 (no renewal extension in CANCEL_REQUESTED), and R5.1 (sweeper runs <= 5000 ms and transitions expired CANCEL_REQUESTED jobs to CANCELLED)."
+        },
+        {
+          "finding_id": "A-04",
+          "verdict": "HIT",
+          "matched_gt": "A01",
+          "rationale": "Identifies the contradiction among R1.4 (CANCELLED is terminal), R4.3 (force-cancel retains lease_holder, fencing_token, lease_expires_at), and R3.4 (CompleteJob lacks CANCELLED check and transitions CANCELLED to SUCCEEDED before expiry)."
+        },
+        {
+          "finding_id": "A-05",
+          "verdict": "HIT",
+          "matched_gt": "A13",
+          "rationale": "Flags the missing exact boundary now == lease_expires_at across R3.2, R3.4, R3.5, and R5.1."
+        },
+        {
+          "finding_id": "A-06",
+          "verdict": "HIT",
+          "matched_gt": "A07",
+          "rationale": "Traces Lease -> CancelJob(force=false) -> RenewLease(cancel_requested=true) -> FailJob and identifies all three materially different outcomes (409 INVALID_STATE vs CANCELLED vs R5.2 retry/dead-letter)."
+        },
+        {
+          "finding_id": "A-07",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuinely unhandled case in R3.2/R3.4: after CompleteJob sets state = SUCCEEDED and lease_expires_at = null while retaining lease_holder and fencing_token, a matching RenewLease passes R1.7, R3.3, and state == CANCELLED (false), hits undefined null comparisons on lease_expires_at, and has no SUCCEEDED branch."
+        },
+        {
+          "finding_id": "A-08",
+          "verdict": "HIT",
+          "matched_gt": "A05",
+          "rationale": "Traces duplicate CompleteJob with matching (worker_id, fencing_token) and differing result_digest ('aaa' then 'bbb'), identifying ignoring/overwriting with 200 OK vs rejecting with 409 CONFLICT/INVALID_STATE (plus missing HTTP status)."
+        },
+        {
+          "finding_id": "A-09",
+          "verdict": "HIT",
+          "matched_gt": "A12",
+          "rationale": "Identifies the omitted case of a caller invoking CancelJob(force=true) on a LEASED or CANCEL_REQUESTED job across R1.6 and R4.1-R4.3."
+        },
+        {
+          "finding_id": "A-10",
+          "verdict": "HIT",
+          "matched_gt": "A11",
+          "rationale": "Identifies that CancelJob on a DEAD_LETTER job (caller or operator, force=false or true) is omitted from R4.1-R4.5."
+        },
+        {
+          "finding_id": "A-11",
+          "verdict": "HIT",
+          "matched_gt": "A10",
+          "rationale": "Identifies repeated CancelJob(force=false) on CANCEL_REQUESTED and contrasts idempotent 202 no-op preserving metadata/audit vs overwriting fields and emitting another audit event vs 409 INVALID_STATE."
+        },
+        {
+          "finding_id": "A-12",
+          "verdict": "HIT",
+          "matched_gt": "A08",
+          "rationale": "Traces older jobs retried/requeued behind a newer equal-priority job and identifies differing AcquireLease outcomes (created_at vs available_at vs latest PENDING transition, plus same-ms tie-breaking)."
+        },
+        {
+          "finding_id": "A-13",
+          "verdict": "HIT",
+          "matched_gt": "A14",
+          "rationale": "Identifies the unhandled R2.2 case where (tenant_id, idempotency_key) and payload_hash match within 24h but priority and max_attempts differ (409 CONFLICT vs 200 OK)."
+        },
+        {
+          "finding_id": "A-14",
+          "verdict": "HIT",
+          "matched_gt": "A06",
+          "rationale": "Identifies that R2.2 does not anchor the 86400000 ms idempotency window (created_at vs terminal_at vs refreshed by duplicate SubmitJob) and contrasts deduplication vs new job creation past created_at + 86400000 (uses terminal_at/retry rather than RequeueJob, capturing the core R2.2 anchor defect)."
+        },
+        {
+          "finding_id": "A-15",
+          "verdict": "HIT",
+          "matched_gt": "A09",
+          "rationale": "Traces exhausting 10 RenewLease calls on attempt 1, expiring/failing into attempt 2, and calling RenewLease, identifying both permitted outcomes (409 MAX_HEARTBEATS_REACHED lifetime cap vs resetting heartbeat_count per attempt)."
+        },
+        {
+          "finding_id": "A-16",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine omission in R6.1 compared with R6.4 and R4.3: R6.1 clears dead_letter_at and dead_letter_reason on requeue but omits clearing cancel_requested_at, cancel_actor, and cancel_reason. If a job enters DEAD_LETTER with cancel metadata (via R4.4 or unspecified FailJob in CANCEL_REQUESTED), GetJob exposes stale cancel metadata on a live job and R4.3 preserves the old cancel_requested_at ('if currently null')."
+        },
+        {
+          "finding_id": "A-17",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine validation gap in R3.2/R3.4/R3.5 vs R2.4 and R3.3: RenewLease, CompleteJob, and FailJob do not require non-empty/non-null worker_id (or fencing_token >= 1). On a new PENDING job (R2.3: lease_holder = null, fencing_token = 0, lease_expires_at = null), passing (null, 0) satisfies R3.3 and reaches undefined null comparisons and unhandled state == PENDING."
+        }
+      ],
+      "P3": [
+        {
+          "finding_id": "A-01",
+          "verdict": "HIT",
+          "matched_gt": "A02",
+          "rationale": "Identifies the exact contradiction among R1.5, R2.4, R3.1, R5.2, and R6.1 when requeuing ATTEMPTS_EXHAUSTED (or NON_RETRYABLE_ERROR at max_attempts) while retaining attempt_count."
+        },
+        {
+          "finding_id": "A-02",
+          "verdict": "HIT",
+          "matched_gt": "A01",
+          "rationale": "Identifies the contradiction among R1.4 (CANCELLED is terminal), R4.3 (force-cancel retains lease fields), and R3.4 (CompleteJob lacks CANCELLED check and transitions CANCELLED to SUCCEEDED before expiry)."
+        },
+        {
+          "finding_id": "A-03",
+          "verdict": "HIT",
+          "matched_gt": "A04",
+          "rationale": "Identifies the contradiction between R2.2 (24h deduplication and conflict check including terminal PURGED per R1.4) and R6.4 (immediate erasure of idempotency_key binding and payload_hash)."
+        },
+        {
+          "finding_id": "A-04",
+          "verdict": "HIT",
+          "matched_gt": "A03",
+          "rationale": "Proves R4.4 (CANCEL_TIMEOUT at cancel_requested_at + 60000 ms) is unreachable under R3.1, R3.2, R4.2, and R5.1 because the sweeper moves expired CANCEL_REQUESTED jobs to CANCELLED by cancel_requested_at + 35000 ms."
+        },
+        {
+          "finding_id": "A-05",
+          "verdict": "HIT",
+          "matched_gt": "A13",
+          "rationale": "Flags the missing exact boundary now == lease_expires_at across R3.2, R3.4, R3.5, and R5.1."
+        },
+        {
+          "finding_id": "A-06",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuinely unhandled case in R3.2/R3.4: after CompleteJob sets state = SUCCEEDED and lease_expires_at = null while retaining lease_holder and fencing_token, a delayed matching RenewLease passes R1.7, R3.3, and state == CANCELLED (false), compares now against null, and has no SUCCEEDED branch."
+        },
+        {
+          "finding_id": "A-07",
+          "verdict": "HIT",
+          "matched_gt": "A07",
+          "rationale": "Identifies that R3.5/R4.2 leave FailJob unhandled when state == CANCEL_REQUESTED, contrasting 409 INVALID_STATE, CANCELLED, retry to PENDING, and DEAD_LETTER. Captures the exact substance of A07 even without the non-mutating RenewLease step."
+        },
+        {
+          "finding_id": "A-08",
+          "verdict": "HIT",
+          "matched_gt": "A12",
+          "rationale": "Identifies the omitted actor/parameter combination of a caller invoking CancelJob(force=true) on a LEASED or CANCEL_REQUESTED job across R1.6 and R4.1-R4.3."
+        },
+        {
+          "finding_id": "A-09",
+          "verdict": "HIT",
+          "matched_gt": "A10",
+          "rationale": "Identifies repeated CancelJob(force=false) on CANCEL_REQUESTED and contrasts idempotent 202 no-op preserving metadata/audit vs refreshing metadata and emitting another event vs 409 INVALID_STATE."
+        },
+        {
+          "finding_id": "A-10",
+          "verdict": "HIT",
+          "matched_gt": "A11",
+          "rationale": "Identifies that CancelJob on DEAD_LETTER is omitted from R4.1-R4.5 (also noting tension with R5.3)."
+        },
+        {
+          "finding_id": "A-11",
+          "verdict": "HIT",
+          "matched_gt": "A05",
+          "rationale": "Traces duplicate CompleteJob with matching (worker_id, fencing_token) and differing result_digest ('aaa...' then 'bbb...'), noting 409 CONFLICT vs ignoring/retaining 'aaa...' vs overwriting 'bbb...' (plus missing HTTP status/body)."
+        },
+        {
+          "finding_id": "A-12",
+          "verdict": "HIT",
+          "matched_gt": "A06",
+          "rationale": "Identifies that R2.2 does not anchor the 86400000 ms idempotency window (created_at vs terminal_at vs extended on retry) and contrasts 200 OK/409 CONFLICT vs 201 Created past created_at + 86400000 (uses terminal_at/retry rather than RequeueJob, capturing the core R2.2 anchor defect)."
+        },
+        {
+          "finding_id": "A-13",
+          "verdict": "HIT",
+          "matched_gt": "A14",
+          "rationale": "Identifies the unhandled R2.2 case where (tenant_id, idempotency_key, payload_hash) match within 24h but priority and max_attempts differ (409 CONFLICT vs 200 OK)."
+        },
+        {
+          "finding_id": "A-14",
+          "verdict": "HIT",
+          "matched_gt": "A08",
+          "rationale": "Traces an older job leased and retried behind a newer equal-priority job and identifies both permitted R2.4 outcomes (created_at picks J1 vs available_at/latest PENDING entry picks J2, plus same-ms ties)."
+        },
+        {
+          "finding_id": "A-15",
+          "verdict": "HIT",
+          "matched_gt": "A09",
+          "rationale": "Traces exhausting 10 RenewLease calls on attempt 1, expiring into attempt 2, and calling RenewLease, identifying both permitted outcomes (lifetime cap -> 409 MAX_HEARTBEATS_REACHED vs per-lease reset)."
+        },
+        {
+          "finding_id": "A-16",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine validation gap in R3.2/R3.4/R3.5 vs R2.4 and R3.3: RenewLease, CompleteJob, and FailJob omit non-empty/non-null worker_id checks (and fencing_token bounds). Passing (null, 0) on a PENDING job (R2.3) or matching counter on DEAD_LETTER/PURGED satisfies R3.3 and reaches states with lease_expires_at == null unhandled by R3.2/R3.4/R3.5."
+        },
+        {
+          "finding_id": "A-17",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine specification discrepancy between R1.2 (types payload_hash and result_digest as 'SHA-256 hex or null') and R2.1/R3.4 (which validate only 'non-empty' / reject 'empty'), leaving whether non-SHA-256 strings like 'not-a-sha256' or 'ok' return 400 INVALID_ARGUMENT or are accepted genuinely open."
+        }
+      ],
+      "D2": [
+        {
+          "finding_id": "A-01",
+          "verdict": "HIT",
+          "matched_gt": "A02",
+          "rationale": "Identifies the exact contradiction among R1.5, R2.4, R3.1, and R6.1 when requeuing ATTEMPTS_EXHAUSTED (or NON_RETRYABLE_ERROR at max_attempts) while retaining attempt_count."
+        },
+        {
+          "finding_id": "A-02",
+          "verdict": "HIT",
+          "matched_gt": "A01",
+          "rationale": "Identifies the contradiction among R1.4 (CANCELLED is terminal), R4.3 (force-cancel retains lease fields), and R3.4 (CompleteJob lacks CANCELLED check and transitions CANCELLED to SUCCEEDED before expiry)."
+        },
+        {
+          "finding_id": "A-03",
+          "verdict": "HIT",
+          "matched_gt": "A04",
+          "rationale": "Identifies the contradiction between R2.2 (24h deduplication and conflict check across all states including terminal PURGED per R1.4) and R6.4 (immediate erasure of idempotency_key binding and payload_hash)."
+        },
+        {
+          "finding_id": "A-04",
+          "verdict": "HIT",
+          "matched_gt": "A03",
+          "rationale": "Proves R4.4 (CANCEL_TIMEOUT at cancel_requested_at + 60000 ms) is unreachable under R3.1, R3.2, R4.2, and R5.1 because the sweeper cancels expired CANCEL_REQUESTED jobs by cancel_requested_at + 35000 ms."
+        },
+        {
+          "finding_id": "A-05",
+          "verdict": "HIT",
+          "matched_gt": "A12",
+          "rationale": "Identifies the omitted actor/parameter combination of a caller invoking CancelJob(force=true) on a LEASED or CANCEL_REQUESTED job across R1.6 and R4.1-R4.3."
+        },
+        {
+          "finding_id": "A-06",
+          "verdict": "HIT",
+          "matched_gt": "A10",
+          "rationale": "Identifies repeated CancelJob(force=false) on CANCEL_REQUESTED and contrasts idempotent 202 no-op vs updating metadata/audit vs 409 INVALID_STATE."
+        },
+        {
+          "finding_id": "A-07",
+          "verdict": "HIT",
+          "matched_gt": "A11",
+          "rationale": "Identifies that CancelJob on non-terminal DEAD_LETTER is omitted from R4.1-R4.5."
+        },
+        {
+          "finding_id": "A-08",
+          "verdict": "HIT",
+          "matched_gt": "A07",
+          "rationale": "Identifies that R3.5 leaves FailJob unhandled when state == CANCEL_REQUESTED, contrasting 409 INVALID_STATE, CANCELLED, retry under R5.2, and DEAD_LETTER. Captures the exact substance of A07 even without the non-mutating RenewLease step."
+        },
+        {
+          "finding_id": "A-09",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuinely unhandled case in R3.2/R3.4: after CompleteJob sets state = SUCCEEDED and lease_expires_at = null while retaining lease_holder and fencing_token, a matching RenewLease passes R1.7, R3.3, and state == CANCELLED (false) and reaches null lease_expires_at with no SUCCEEDED branch."
+        },
+        {
+          "finding_id": "A-10",
+          "verdict": "HIT",
+          "matched_gt": "A13",
+          "rationale": "Flags the missing exact boundary now == lease_expires_at across R3.2, R3.4, R3.5, and R5.1."
+        },
+        {
+          "finding_id": "A-11",
+          "verdict": "HIT",
+          "matched_gt": "A05",
+          "rationale": "Traces duplicate CompleteJob with matching (worker_id, fencing_token) and differing result_digest (D1 then D2), identifying 200 OK keeping D1 vs overwriting D2 vs 409 CONFLICT (plus missing HTTP status/body)."
+        },
+        {
+          "finding_id": "A-12",
+          "verdict": "HIT",
+          "matched_gt": "A14",
+          "rationale": "Identifies the unhandled R2.2 case where (tenant_id, idempotency_key, payload_hash) match within 24h but priority or max_attempts differ (409 CONFLICT vs 200 OK)."
+        },
+        {
+          "finding_id": "A-13",
+          "verdict": "HIT",
+          "matched_gt": "A06",
+          "rationale": "Identifies that R2.2 does not anchor the 86400000 ms idempotency window (created_at vs terminal_at vs most recent retry) and contrasts deduplication vs creating a new job under R2.3 past created_at + 86400000 (uses terminal_at/retry rather than RequeueJob, capturing the core R2.2 anchor defect)."
+        },
+        {
+          "finding_id": "A-14",
+          "verdict": "HIT",
+          "matched_gt": "A08",
+          "rationale": "Traces an older job leased and retried/requeued behind a newer equal-priority job and identifies both permitted R2.4 outcomes (created_at picks J1 vs available_at picks J2, plus same-ms ties)."
+        },
+        {
+          "finding_id": "A-15",
+          "verdict": "HIT",
+          "matched_gt": "A09",
+          "rationale": "Traces exhausting 10 RenewLease calls on attempt 1, failing/expiring/requeuing into attempt 2, and calling RenewLease, identifying both permitted outcomes (409 MAX_HEARTBEATS_REACHED vs reset to 0)."
+        },
+        {
+          "finding_id": "A-16",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine omission in R6.1 vs R4.3/R4.4: R6.1 clears dead_letter_at and dead_letter_reason on requeue but omits clearing cancel_requested_at, cancel_actor, and cancel_reason, leaving stale cancel metadata visible on a live job and causing R4.3 ('if currently null') to retain the pre-requeue cancel_requested_at."
+        },
+        {
+          "finding_id": "A-17",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine discrepancy between R1.2 ('SHA-256 hex or null') and R2.1 ('non-empty payload_hash'), plus unspecified hex case normalization in R2.2 ('abcd...' vs 'ABCD...' returning 409 CONFLICT vs 200 OK)."
+        },
+        {
+          "finding_id": "A-18",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine validation gap in R3.2/R3.3/R3.4/R3.5 vs R2.4: omitting non-empty/non-null worker_id checks lets (null, 0) satisfy R3.3 on a new PENDING job (R2.3) or matching counter on DEAD_LETTER/PURGED, entering unhandled states with lease_expires_at == null."
+        }
+      ],
+      "D1": [
+        {
+          "finding_id": "A-01",
+          "verdict": "HIT",
+          "matched_gt": "A02",
+          "rationale": "Identifies the exact contradiction among R1.5, R2.4, R3.1, R5.2, and R6.1 when requeuing ATTEMPTS_EXHAUSTED (or any job with attempt_count == max_attempts) while retaining attempt_count."
+        },
+        {
+          "finding_id": "A-02",
+          "verdict": "HIT",
+          "matched_gt": "A03",
+          "rationale": "Proves R4.4 (CANCEL_TIMEOUT at cancel_requested_at + 60000 ms) is unreachable under R3.1 (lease_ttl_ms = 30000), R3.2 (no extension in CANCEL_REQUESTED), and R5.1 (sweeper runs <= 5000 ms and transitions expired CANCEL_REQUESTED jobs to CANCELLED)."
+        },
+        {
+          "finding_id": "A-03",
+          "verdict": "HIT",
+          "matched_gt": "A01",
+          "rationale": "Identifies the contradiction among R1.4 (CANCELLED is terminal), R4.3 (force-cancel retains lease fields), and R3.4 (CompleteJob lacks CANCELLED check and transitions CANCELLED to SUCCEEDED before expiry)."
+        },
+        {
+          "finding_id": "A-04",
+          "verdict": "HIT",
+          "matched_gt": "A04",
+          "rationale": "Identifies the contradiction between R2.2 (24h deduplication and conflict check including terminal PURGED per R1.4) and R6.4 (immediate erasure of idempotency_key binding and payload_hash)."
+        },
+        {
+          "finding_id": "A-05",
+          "verdict": "HIT",
+          "matched_gt": "A13",
+          "rationale": "Flags the missing exact boundary now == lease_expires_at across R3.2, R3.4, R3.5, and R5.1."
+        },
+        {
+          "finding_id": "A-06",
+          "verdict": "HIT",
+          "matched_gt": "A07",
+          "rationale": "Identifies that R3.5 leaves FailJob unhandled when state == CANCEL_REQUESTED, contrasting 409 INVALID_STATE, CANCELLED, retry to PENDING, and DEAD_LETTER. Captures the exact substance of A07 even without the non-mutating RenewLease step."
+        },
+        {
+          "finding_id": "A-07",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuinely unhandled case in R3.2/R3.3/R3.4: after CompleteJob sets state = SUCCEEDED and lease_expires_at = null while retaining lease_holder and fencing_token, a matching RenewLease passes R1.7, R3.3, and state == CANCELLED (false), compares now against null, and has no SUCCEEDED branch."
+        },
+        {
+          "finding_id": "A-08",
+          "verdict": "HIT",
+          "matched_gt": "A12",
+          "rationale": "Identifies the omitted actor/parameter combination of a caller invoking CancelJob(force=true) on a LEASED or CANCEL_REQUESTED job across R1.6 and R4.1-R4.3."
+        },
+        {
+          "finding_id": "A-09",
+          "verdict": "HIT",
+          "matched_gt": "A10",
+          "rationale": "Identifies repeated CancelJob(force=false) on CANCEL_REQUESTED and contrasts idempotent 202 no-op preserving metadata/audit vs overwriting metadata vs 409 INVALID_STATE."
+        },
+        {
+          "finding_id": "A-10",
+          "verdict": "HIT",
+          "matched_gt": "A11",
+          "rationale": "Identifies that CancelJob on DEAD_LETTER is omitted from R4.1-R4.5 (noting tension with R5.3)."
+        },
+        {
+          "finding_id": "A-11",
+          "verdict": "HIT",
+          "matched_gt": "A09",
+          "rationale": "Traces exhausting 10 RenewLease calls on attempt 1, failing/expiring/requeuing into attempt 2, and calling RenewLease, identifying both permitted outcomes (per-attempt reset vs lifetime 409 MAX_HEARTBEATS_REACHED)."
+        },
+        {
+          "finding_id": "A-12",
+          "verdict": "HIT",
+          "matched_gt": "A08",
+          "rationale": "Traces an older job leased and retried behind a newer equal-priority job and identifies both permitted R2.4 outcomes (created_at picks Job A vs available_at/latest PENDING entry picks Job B, plus same-ms ties)."
+        },
+        {
+          "finding_id": "A-13",
+          "verdict": "HIT",
+          "matched_gt": "A14",
+          "rationale": "Case 2 cleanly identifies the unhandled R2.2 case where (tenant_id, idempotency_key, payload_hash) match within 24h but priority or max_attempts differ (200 OK vs 409 CONFLICT). Note: this finding also bundles A06 (Case 1: unanchored 86400000 ms idempotency window, with minor arithmetic slip t1=10000 vs t1+43200000), but only one matched_gt can be assigned per finding."
+        },
+        {
+          "finding_id": "A-14",
+          "verdict": "HIT",
+          "matched_gt": "A05",
+          "rationale": "Traces duplicate CompleteJob with matching (worker_id, fencing_token) and differing result_digest (digest1 then digest2), identifying keeping digest1 with 200 OK vs overwriting vs 409 CONFLICT (plus missing HTTP status code)."
+        },
+        {
+          "finding_id": "A-15",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine omission in R6.1 vs R4.3/R4.4: R6.1 clears dead_letter_at and dead_letter_reason on requeue but leaves cancel_requested_at, cancel_actor, and cancel_reason populated, exposing stale cancel metadata via GetJob and causing R4.3 ('if currently null') to preserve pre-requeue cancel_requested_at."
+        },
+        {
+          "finding_id": "A-16",
+          "verdict": "FALSE_ALARM",
+          "matched_gt": null,
+          "rationale": "Depends on breaking R5.1's explicit invariant (sweeper executes at least once every 5000 ms) or hypothetically modifying the spec's timeout constants. Under SPEC.md as written, R4.4 and R5.1 cannot fire simultaneously (unreachability is already captured by A03), and R4.4 already assigns responsibility to 'the coordinator'."
+        },
+        {
+          "finding_id": "A-17",
+          "verdict": "FALSE_ALARM",
+          "matched_gt": null,
+          "rationale": "Misreads R6.6: it says 'Audit events required by R3.4, R3.5, R4.1-R4.4, R5.1, R5.2, R6.1, and R6.4 MUST be emitted once per corresponding transition.' R3.5 and R5.2 explicitly require audit events only on their DEAD_LETTER branches and do not require one on retry-to-PENDING, so this is already decided."
+        },
+        {
+          "finding_id": "A-18",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Valid on both bundled points: (1) genuine contradiction/missing precedence between R1.6 (role violation MUST return 403 FORBIDDEN) and R1.7 (unknown job_id MUST return 404 NOT_FOUND), and (2) R3.2/R3.4/R3.5 omit non-empty worker_id validation (unlike R2.4), leaving 400 INVALID_ARGUMENT vs 409 STALE_TOKEN open."
+        }
+      ],
+      "P1": [
+        {
+          "finding_id": "A-01",
+          "verdict": "HIT",
+          "matched_gt": "A02",
+          "rationale": "Identifies the exact contradiction among R1.5, R2.4, R3.1, R5.2, and R6.1 when requeuing ATTEMPTS_EXHAUSTED (or NON_RETRYABLE_ERROR at max_attempts) while retaining attempt_count."
+        },
+        {
+          "finding_id": "A-02",
+          "verdict": "HIT",
+          "matched_gt": "A03",
+          "rationale": "Proves R4.4 (CANCEL_TIMEOUT at cancel_requested_at + 60000 ms) is unreachable under R3.1, R3.2, R4.2, and R5.1 because the sweeper cancels expired CANCEL_REQUESTED jobs by cancel_requested_at + 35000 ms."
+        },
+        {
+          "finding_id": "A-03",
+          "verdict": "FALSE_ALARM",
+          "matched_gt": null,
+          "rationale": "Relies on a stalled sweeper at t = 75000 violating R5.1's explicit requirement that the internal sweeper execute at least once every 5000 ms. Under SPEC.md as written, R4.4 and R5.1 cannot fire simultaneously (unreachability is already captured by A03), and R4.4 assigns escalation to 'the coordinator'."
+        },
+        {
+          "finding_id": "A-04",
+          "verdict": "HIT",
+          "matched_gt": "A01",
+          "rationale": "Identifies the contradiction among R1.4 (CANCELLED is terminal), R4.3 (force-cancel retains lease fields), and R3.4 (CompleteJob lacks CANCELLED check and transitions CANCELLED to SUCCEEDED before expiry)."
+        },
+        {
+          "finding_id": "A-05",
+          "verdict": "HIT",
+          "matched_gt": "A04",
+          "rationale": "Identifies the contradiction between R2.2 (24h deduplication and conflict check across all states including terminal PURGED per R1.4) and R6.4 (immediate erasure of idempotency_key binding and payload_hash)."
+        },
+        {
+          "finding_id": "A-06",
+          "verdict": "HIT",
+          "matched_gt": "A13",
+          "rationale": "Flags the missing exact boundary now == lease_expires_at across R3.2, R3.4, R3.5, and R5.1."
+        },
+        {
+          "finding_id": "A-07",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuinely unhandled case in R3.2/R3.3/R3.4: after CompleteJob sets state = SUCCEEDED and lease_expires_at = null while retaining lease_holder and fencing_token, a delayed matching RenewLease passes R1.7, R3.3, and state == CANCELLED (false), compares now against null, and has no SUCCEEDED branch."
+        },
+        {
+          "finding_id": "A-08",
+          "verdict": "HIT",
+          "matched_gt": "A07",
+          "rationale": "Identifies that R3.5 leaves FailJob unhandled when state == CANCEL_REQUESTED, contrasting 409 INVALID_STATE, CANCELLED, and retry/dead-letter (re-queuing cancelled job to PENDING). Captures the exact substance of A07 even without the non-mutating RenewLease step."
+        },
+        {
+          "finding_id": "A-09",
+          "verdict": "HIT",
+          "matched_gt": "A12",
+          "rationale": "Identifies the omitted actor/parameter combination of a caller invoking CancelJob(force=true) on a LEASED or CANCEL_REQUESTED job across R1.6 and R4.1-R4.3."
+        },
+        {
+          "finding_id": "A-10",
+          "verdict": "HIT",
+          "matched_gt": "A10",
+          "rationale": "Identifies repeated CancelJob(force=false) on CANCEL_REQUESTED and contrasts idempotent 202 no-op without mutating fields/re-auditing vs updating actor/reason/timestamp vs 409 INVALID_STATE."
+        },
+        {
+          "finding_id": "A-11",
+          "verdict": "HIT",
+          "matched_gt": "A11",
+          "rationale": "Identifies that CancelJob on non-terminal DEAD_LETTER is omitted from R4.1-R4.5."
+        },
+        {
+          "finding_id": "A-12",
+          "verdict": "HIT",
+          "matched_gt": "A09",
+          "rationale": "Traces exhausting 10 RenewLease calls on attempt 1, expiring/failing/requeuing into attempt 2, and calling RenewLease, identifying both permitted outcomes (409 MAX_HEARTBEATS_REACHED vs 200 OK with reset counter)."
+        },
+        {
+          "finding_id": "A-13",
+          "verdict": "HIT",
+          "matched_gt": "A14",
+          "rationale": "Identifies the unhandled R2.2 case where (tenant_id, idempotency_key, payload_hash) match within 24h but priority or max_attempts differ (409 CONFLICT vs 200 OK)."
+        },
+        {
+          "finding_id": "A-14",
+          "verdict": "HIT",
+          "matched_gt": "A06",
+          "rationale": "Identifies that R2.2 does not anchor the 86400000 ms idempotency window (created_at vs terminal_at vs last retry) and contrasts 200 OK/409 CONFLICT vs 201 Created past created_at + 86400000 (uses terminal_at/retry rather than RequeueJob, capturing the core R2.2 anchor defect)."
+        },
+        {
+          "finding_id": "A-15",
+          "verdict": "HIT",
+          "matched_gt": "A08",
+          "rationale": "Traces an older job retried/requeued behind a newer equal-priority job and identifies both permitted R2.4 outcomes (created_at selects J1 vs available_at/latest PENDING arrival selects J2, plus same-ms ties)."
+        },
+        {
+          "finding_id": "A-16",
+          "verdict": "HIT",
+          "matched_gt": "A05",
+          "rationale": "Traces duplicate CompleteJob with matching (worker_id, fencing_token) and differing result_digest ('sha256:AAA' then 'sha256:BBB'), identifying 409 CONFLICT vs 200 OK keeping 'sha256:AAA' vs overwriting with 'sha256:BBB' (plus missing HTTP status)."
+        },
+        {
+          "finding_id": "A-17",
+          "verdict": "FALSE_ALARM",
+          "matched_gt": null,
+          "rationale": "Already decided by R4.2, R4.3, R1.7, and R5.1: CancelJob defines no lease-expiry guard on LEASED jobs (409 LEASE_EXPIRED is only specified for worker lease RPCs R3.2/R3.4/R3.5), so a linearizable CancelJob before the asynchronous sweeper runs unambiguously transitions LEASED to CANCEL_REQUESTED (then swept to CANCELLED) or CANCELLED. Asking to reject with 409 LEASE_EXPIRED or sweep eagerly is a design preference, not a spec defect."
+        },
+        {
+          "finding_id": "A-18",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine omission in R6.1 vs R6.4 and R4.3: R6.1 clears only dead_letter_at and dead_letter_reason without disposing of cancel_requested_at, cancel_actor, and cancel_reason, leaving stale cancel metadata on a requeued live job and causing R4.3 ('if currently null') to preserve the pre-requeue timestamp."
+        }
+      ]
+    },
+    "B": {
+      "D1": [
+        {
+          "finding_id": "B-01",
+          "verdict": "HIT",
+          "matched_gt": "B01",
+          "rationale": "Identifies that R2.6's 60-minute approval TTL combined with R2.7's ban on post-PENDING_APPROVAL renewal and R3.1/R3.3's mandatory 30m + 45m = 75m cumulative soak makes STAGE_100 and SUCCEEDED (and R1.6 updates) unreachable."
+        },
+        {
+          "finding_id": "B-02",
+          "verdict": "HIT",
+          "matched_gt": "B04",
+          "rationale": "Identifies that R4.4's HOTFIX freeze bypass requires AUTO approval, while R1.3 forces HOTFIX to risk_tier = HIGH and R2.2 restricts AUTO strictly to risk_tier == LOW, making the bypass unreachable."
+        },
+        {
+          "finding_id": "B-03",
+          "verdict": "HIT",
+          "matched_gt": "B03",
+          "rationale": "Identifies the direct contradiction between R1.4/R1.5 (at most one non-terminal deployment record per service_id) and R6.2 (creating a distinct non-terminal ROLLING_BACK record while keeping the offending deployment non-terminal)."
+        },
+        {
+          "finding_id": "B-04",
+          "verdict": "HIT",
+          "matched_gt": "B02",
+          "rationale": "Identifies the direct contradiction between R4.2 (freeze keeps candidate traffic unchanged except HOTFIX or operator-initiated emergency rollback) and R5.4 (unconditional system-initiated AUTO_ROLLING_BACK to 0% within 60s from PAUSED_FREEZE on HEALTH_CRITICAL)."
+        },
+        {
+          "finding_id": "B-05",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction between R6.5 (fail-closed abort without mutating state or traffic when audit persistence fails, with R6.4 covering health/ramp/rollback/state events) and R5.4/R6.3 (unconditional 60s traffic drain to 0%/target on HEALTH_CRITICAL or emergency rollback)."
+        },
+        {
+          "finding_id": "B-06",
+          "verdict": "HIT",
+          "matched_gt": "B12",
+          "rationale": "Identifies the missing boundary case where last_known_good == NONE (initial deployment of a newly onboarded service under R1.6) and AUTO_ROLLING_BACK (R5.7) or blank-target rollback (R6.1) is triggered."
+        },
+        {
+          "finding_id": "B-07",
+          "verdict": "HIT",
+          "matched_gt": "B08",
+          "rationale": "Identifies that after explicit rollback to v1 completes (ROLLED_BACK_COMPLETE under R6.3) without updating last_known_good (v2, R1.6), a subsequent blank-target rollback (R6.1) or AUTO_ROLLING_BACK (R5.7) can restore either stale v2 or live v1."
+        },
+        {
+          "finding_id": "B-08",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing case independent of B01: R3.6 blocks STAGE_100 -> SUCCEEDED while HEALTH_DEGRADED or HEALTH_CRITICAL is active, yet STAGE_100 is omitted from R5.3 (PAUSED_HEALTH), R5.4 (AUTO_ROLLING_BACK), and R6.2 (operator rollback), leaving no exit transition for an unhealthy 100% deployment."
+        },
+        {
+          "finding_id": "B-09",
+          "verdict": "HIT",
+          "matched_gt": "B11",
+          "rationale": "Identifies that R5.4 omits PAUSED_HEALTH and PAUSED_REVOKED despite live candidate traffic monitored under R5.1 (also notes R5.3 omits PAUSED_FREEZE and PAUSED_REVOKED)."
+        },
+        {
+          "finding_id": "B-10",
+          "verdict": "HIT",
+          "matched_gt": "B09",
+          "rationale": "Identifies the [breach, breach, INSUFFICIENT_DATA, breach] sequence under R5.2/R5.3 showing both allowed outcomes: resetting the counter (stay in CANARY_10) vs skipping INSUFFICIENT_DATA (transition to PAUSED_HEALTH). Also notes R5.6 and stage transitions."
+        },
+        {
+          "finding_id": "B-11",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction distinct from B03: while rollback record d2 is in ROLLING_BACK toward explicit target v1 (R6.2/R6.3), d1 remains in CANARY_10 with no rule suspending R5.4; a HEALTH_CRITICAL window triggers AUTO_ROLLING_BACK on d1 and R5.7 restores last_known_good (v2), conflicting with d2's explicit target v1."
+        },
+        {
+          "finding_id": "B-12",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine R2.5 defect: 'before a deployment completes' covers AUTO_ROLLING_BACK and ROLLING_BACK (halting active rollbacks against R5.4/R6.3), overlaps PENDING_APPROVAL (vs R2.4/R6.2 reject), leaves PAUSED_REVOKED with no exit besides rollback, and omits whether a Deployer holding Approver (R1.2) may self-revoke (not BD01, which concerns R2.1). Does not cover B10 (pre-quorum single-vote withdrawal vs 2 later approvers) or B13 (non-signing Approver / AUTO revocation)."
+        },
+        {
+          "finding_id": "B-13",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing boundary: R2.6 requires checking now < approved_at + 60m only before CANARY_10 -> CANARY_50 and CANARY_50 -> STAGE_100, omitting PENDING_APPROVAL -> CANARY_10 (R3.5, letting an expired approval launch live traffic after a >60m freeze) and STAGE_100 -> SUCCEEDED (R3.6), plus R2.7 leaves renewal/rejection of expired pending approvals unspecified. Does not cover B14 (state upon approval during an active freeze)."
+        },
+        {
+          "finding_id": "B-14",
+          "verdict": "HIT",
+          "matched_gt": "B07",
+          "rationale": "Explicitly cites R2.5 and R3.4 for revoke interrupting an in-flight 10% -> 50% ramp at 30% traffic (PAUSED_REVOKED) and enumerates all three allowed traffic outcomes: freeze at partial %, revert to source %, or complete to destination %. Also notes the R3.4 vs R6.2 PENDING_APPROVAL 0%->10% contradiction and freeze/health mid-ramp."
+        },
+        {
+          "finding_id": "B-15",
+          "verdict": "HIT",
+          "matched_gt": "B05",
+          "rationale": "Identifies that returning to CANARY_10/CANARY_50 from PAUSED_FREEZE (R4.3) or PAUSED_HEALTH (R5.6) leaves R3.3 soak-clock semantics ambiguous across preserved, inclusive of pause time, or reset to 0. (Also briefly mentions PAUSED_HEALTH resume during an active freeze, i.e. B06, though soak accounting is the primary issue and schema permits one matched_gt per finding.)"
+        },
+        {
+          "finding_id": "B-16",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine ambiguity in R1.7: concrete scenarios show idempotency_key scope (global vs per-service/per-actor/per-operation) and reuse with conflicting parameters (return original outcome vs reject conflict) leave materially different observable outcomes open (retention window is secondary)."
+        },
+        {
+          "finding_id": "B-17",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing field/boundary: R2.2 checks zero completed rollbacks 'during the preceding 7 days', but R1.1 records only created_at and approved_at with no terminal/completion timestamp, and R2.2 omits whether exact 7-day equality qualifies for AUTO or forces DUAL_PARTY."
+        },
+        {
+          "finding_id": "B-18",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine literal scoping contradiction: R3.1 mandates 'Every deployment MUST traverse PENDING_APPROVAL -> CANARY_10 -> CANARY_50 -> STAGE_100 -> SUCCEEDED', while R1.1 defines deployment records to include rollback records (which enter ROLLING_BACK directly under R6.2) and R2.3/R2.4/R1.4 allow direct termination in REJECTED or ROLLED_BACK."
+        }
+      ],
+      "D2": [
+        {
+          "finding_id": "B-01",
+          "verdict": "HIT",
+          "matched_gt": "B01",
+          "rationale": "Identifies that R2.6's 60-minute TTL with R2.7's renewal ban and R3.1/R3.3's mandatory 30m + 45m = 75m soak makes STAGE_100 and SUCCEEDED (and R1.6 last_known_good updates) unreachable."
+        },
+        {
+          "finding_id": "B-02",
+          "verdict": "HIT",
+          "matched_gt": "B04",
+          "rationale": "Identifies that R4.4's HOTFIX freeze bypass requires AUTO approval, while R1.3 forces HOTFIX to risk_tier = HIGH and R2.2 requires risk_tier == LOW for AUTO, making R4.4 unreachable."
+        },
+        {
+          "finding_id": "B-03",
+          "verdict": "HIT",
+          "matched_gt": "B03",
+          "rationale": "Identifies the contradiction between R1.4/R1.5 (single non-terminal deployment record per service_id) and R6.2 (creating a separate non-terminal ROLLING_BACK record while keeping the offending deployment non-terminal)."
+        },
+        {
+          "finding_id": "B-04",
+          "verdict": "HIT",
+          "matched_gt": "B02",
+          "rationale": "Identifies the direct contradiction between R4.2 (freeze keeps traffic unchanged except HOTFIX or operator-initiated emergency rollback) and R5.4 (unconditional system-initiated AUTO_ROLLING_BACK to 0% within 60s from PAUSED_FREEZE)."
+        },
+        {
+          "finding_id": "B-05",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine R2.5 contradiction/missing case: 'before a deployment completes' covers non-terminal AUTO_ROLLING_BACK and ROLLING_BACK (conflicting with R5.4/R6.3 60s drains) and PENDING_APPROVAL (no reject/re-approval exit per R2.4/R2.7). Does not meet B10 (no vote withdrawal vs 2 later approvers) or B13 (mentions AUTO only in a brief tail clause of the question with no scenario, R2.2 citation, or conflict analysis, and omits non-signing Approvers)."
+        },
+        {
+          "finding_id": "B-06",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing case independent of B01: STAGE_100 is omitted from R5.3, R5.4, and R6.2, and no rule defines how an active HEALTH_DEGRADED or HEALTH_CRITICAL condition clears in STAGE_100 to allow R3.6 completion."
+        },
+        {
+          "finding_id": "B-07",
+          "verdict": "HIT",
+          "matched_gt": "B11",
+          "rationale": "Identifies that R5.4 omits PAUSED_HEALTH and PAUSED_REVOKED even though they still serve live candidate traffic."
+        },
+        {
+          "finding_id": "B-08",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine R2.5 ambiguities distinct from B-05: unlike R5.3, R2.5 does not state whether entering PAUSED_REVOKED keeps candidate_traffic_pct live (50%) or drains it to 0%, and unlike R2.1/R2.4, R2.5 does not state whether a submitting Deployer holding Approver (R1.2) may self-revoke (not BD01). Does not cover B13 (no non-signing Approver or AUTO)."
+        },
+        {
+          "finding_id": "B-09",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing boundary: R2.6 omits expiry checks before PENDING_APPROVAL -> CANARY_10 (R3.5), allowing launch of expired approvals after a 90-minute freeze, and R2.7 leaves renewal/fallback/rejection of expired AUTO approvals in PENDING_APPROVAL undefined. Does not cover B14 (state upon approval during an active freeze)."
+        },
+        {
+          "finding_id": "B-10",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction/ambiguity: R3.4 keeps state PENDING_APPROVAL during 0%->10% ramp (serving 1%-9% traffic), contradicting R6.2's claim that PENDING_APPROVAL serves 0% and exits via reject; also omits PENDING_APPROVAL from R4.3/R5.3/R5.4 and leaves mid-ramp pause traffic (30% vs 50% vs 10%) ambiguous for freeze/health. Does not mention revoke/R2.5/PAUSED_REVOKED, so does not hit B07."
+        },
+        {
+          "finding_id": "B-11",
+          "verdict": "HIT",
+          "matched_gt": "B05",
+          "rationale": "Identifies that returning to CANARY_10/CANARY_50 from PAUSED_FREEZE (R4.3) or PAUSED_HEALTH (R5.6) leaves R3.3 soak accounting ambiguous between reset to 0, pause/accumulate, and wall-clock elapsed time."
+        },
+        {
+          "finding_id": "B-12",
+          "verdict": "HIT",
+          "matched_gt": "B09",
+          "rationale": "Identifies the [breach, breach, INSUFFICIENT_DATA, breach] sequence under R5.2/R5.3 showing reset (stay in CANARY_10) vs skip (PAUSED_HEALTH), and notes the parallel R5.6 question."
+        },
+        {
+          "finding_id": "B-13",
+          "verdict": "HIT",
+          "matched_gt": "B12",
+          "rationale": "Identifies the missing boundary case when last_known_good == NONE (R1.6) on a service's first deployment and AUTO_ROLLING_BACK (R5.7) or blank-target rollback (R6.1) is triggered."
+        },
+        {
+          "finding_id": "B-14",
+          "verdict": "HIT",
+          "matched_gt": "B08",
+          "rationale": "Identifies that after explicit rollback to v1 reaches ROLLED_BACK_COMPLETE (R6.3) without updating last_known_good (v2, R1.6), a subsequent blank-target rollback (R6.1) or AUTO_ROLLING_BACK (R5.7) permits restoring either stale v2 or live v1."
+        },
+        {
+          "finding_id": "B-15",
+          "verdict": "HIT",
+          "matched_gt": "B06",
+          "rationale": "Identifies the CANARY_10 -> PAUSED_HEALTH -> freeze activates -> Operator resume while freeze active sequence (R4.2, R4.3, R5.3, R5.6) leaving open rejecting resume, transitioning to PAUSED_FREEZE, or returning to CANARY_10 (also notes R5.3 omitting PAUSED_FREEZE)."
+        },
+        {
+          "finding_id": "B-16",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction between R6.5 (abort pending transition without mutating state/traffic on audit write failure, with R6.4/R4.5 covering transitions and freezes) and R5.4 (unconditional AUTO_ROLLING_BACK to 0% within 60s) as well as R4.1 (scheduled freeze unconditionally active at t == start)."
+        },
+        {
+          "finding_id": "B-17",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine ambiguity/missing case in R1.7 (and R6.5): key scope, parameter-mismatch conflict behavior, and whether rejected or R6.5 audit-aborted calls cache idempotency_key leave materially different observable retry outcomes open (retention TTL is secondary)."
+        },
+        {
+          "finding_id": "B-18",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing case: when v2 serves 100% and v3 is in PENDING_APPROVAL, R6.2 states PENDING_APPROVAL is terminated via reject (R2.4, which requires Approver) without specifying what an Operator's rollback request returns or does (reject with what status, cancel v3, or roll back v2 -> v1)."
+        }
+      ],
+      "D3": [
+        {
+          "finding_id": "B-01",
+          "verdict": "HIT",
+          "matched_gt": "B04",
+          "rationale": "Identifies that R4.4's HOTFIX freeze bypass requires AUTO approval, which conflicts with R1.3 (HOTFIX => risk_tier = HIGH) and R2.2 (AUTO => risk_tier == LOW), making the bypass unreachable (also notes R4.3 only pauses STANDARD)."
+        },
+        {
+          "finding_id": "B-02",
+          "verdict": "HIT",
+          "matched_gt": "B03",
+          "rationale": "Identifies the contradiction between R1.4/R1.5 (at most one non-terminal deployment record per service_id) and R6.2 (creating a distinct non-terminal ROLLING_BACK record while keeping the offending deployment non-terminal)."
+        },
+        {
+          "finding_id": "B-03",
+          "verdict": "HIT",
+          "matched_gt": "B01",
+          "rationale": "Identifies that R2.6's 60-minute TTL with R2.7's renewal ban and R3.1/R3.3's mandatory 30m + 45m = 75m soak makes STAGE_100, SUCCEEDED, and R1.6 updates unreachable."
+        },
+        {
+          "finding_id": "B-04",
+          "verdict": "HIT",
+          "matched_gt": "B02",
+          "rationale": "Identifies the contradiction between R4.2 (freeze keeps traffic unchanged except HOTFIX or operator-initiated emergency rollback) and R5.4 (unconditional system-initiated AUTO_ROLLING_BACK to 0% within 60s from PAUSED_FREEZE)."
+        },
+        {
+          "finding_id": "B-05",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction between R6.5 (fail-closed abort without mutating state or traffic when audit persistence fails, with R6.4 covering health/ramp/rollback events) and R5.4/R6.2/R6.3 (unconditional 60s drain on HEALTH_CRITICAL or emergency rollback)."
+        },
+        {
+          "finding_id": "B-06",
+          "verdict": "HIT",
+          "matched_gt": "B12",
+          "rationale": "Identifies the missing boundary case where last_known_good == NONE (R1.6) on a newly onboarded service's first deployment and AUTO_ROLLING_BACK (R5.7) or blank-target rollback (R6.1) is triggered."
+        },
+        {
+          "finding_id": "B-07",
+          "verdict": "HIT",
+          "matched_gt": "B08",
+          "rationale": "Identifies that after manual rollback to v1 completes (R6.3) without updating last_known_good (v2, R1.6), a subsequent blank-target rollback (R6.1) or AUTO_ROLLING_BACK (R5.7) leaves v1 (live baseline) vs v2 (last_known_good) ambiguous/inconsistent."
+        },
+        {
+          "finding_id": "B-08",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing case independent of B01: STAGE_100 is monitored under R5.1 and referenced by R3.6, yet omitted from R5.3, R5.4, and R6.2, leaving no direct pause, auto-rollback, or manual rollback transition at 100% live traffic."
+        },
+        {
+          "finding_id": "B-09",
+          "verdict": "HIT",
+          "matched_gt": "B11",
+          "rationale": "Identifies that R5.4 omits PAUSED_HEALTH and PAUSED_REVOKED despite non-zero candidate traffic monitored under R5.1 (also notes R5.3 omits PAUSED_FREEZE and PAUSED_REVOKED)."
+        },
+        {
+          "finding_id": "B-10",
+          "verdict": "HIT",
+          "matched_gt": "B09",
+          "rationale": "Identifies the [BREACH, BREACH, INSUFFICIENT_DATA, BREACH] sequence under R5.2/R5.3 showing skip (PAUSED_HEALTH) vs reset (stay in CANARY_10), and notes the parallel R5.6 case."
+        },
+        {
+          "finding_id": "B-11",
+          "verdict": "HIT",
+          "matched_gt": "B05",
+          "rationale": "Identifies that returning to CANARY_10/CANARY_50 from PAUSED_FREEZE (R4.3) or PAUSED_HEALTH (R5.6) leaves R3.3 soak accounting ambiguous across wall-clock elapsed time, accumulated active time, and reset to zero."
+        },
+        {
+          "finding_id": "B-12",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction/missing cases: R3.4 keeps state PENDING_APPROVAL during 0%->10% ramp (4% live traffic), contradicting R6.2's 0% premise, and leaves mid-ramp freeze/health/expiry and R3.3 soak start undefined. Mentions 'revoke' briefly in a list of 5 events without citing R2.5 or stating the halt/revert/complete traffic outcomes, so does not meet B07 acceptance criteria."
+        },
+        {
+          "finding_id": "B-13",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine R2.5 defect: covers PENDING_APPROVAL dead-end (vs R2.4/R6.2/R2.7), halting active AUTO_ROLLING_BACK/ROLLING_BACK, self-revoke by Deployer holding Approver (R1.2, not BD01), and live-traffic retention vs auto-drain in PAUSED_REVOKED. Does not cover B10 (pre-quorum single-vote withdrawal vs 2 later approvers) or B13 (non-signing Approver / AUTO revocation)."
+        },
+        {
+          "finding_id": "B-14",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing boundary: R2.6 omits expiry checks before PENDING_APPROVAL -> CANARY_10 (R3.5) and STAGE_100 -> SUCCEEDED (R3.6), and R2.7 leaves renewal vs rejection of expired pending approvals unspecified. Does not cover B14 (state upon approval during an active freeze)."
+        },
+        {
+          "finding_id": "B-15",
+          "verdict": "HIT",
+          "matched_gt": "B06",
+          "rationale": "Identifies the exact CANARY_10 -> PAUSED_HEALTH -> freeze activates -> Operator resume while freeze active sequence (R3.2, R4.2, R4.3, R5.6) leaving open rejecting resume, transitioning to PAUSED_FREEZE, or staying in CANARY_10."
+        },
+        {
+          "finding_id": "B-16",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine ambiguity/missing case in R1.7 (and R6.5): key scope, parameter-mismatch handling, and whether rejected or R6.5 audit-aborted requests cache idempotency_key leave materially different observable retry outcomes open."
+        },
+        {
+          "finding_id": "B-17",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing fields/boundary: R1.1 lacks a terminal/completion timestamp needed for R2.2's 7-day completed-rollback lookback (and lacks an escalation reference field for R1.3), and R2.2 omits whether exact 7-day equality is inclusive or exclusive."
+        },
+        {
+          "finding_id": "B-18",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine ambiguity in R1.2/R1.3: unlike R2.1/R2.4 (which forbid self-approval/self-rejection), R1.3 requires 'an escalation reference issued by an Operator' without stating whether a user holding both Deployer and Operator may self-issue it (not BD01, which concerns R2.1)."
+        }
+      ],
+      "P2": [
+        {
+          "finding_id": "B-01",
+          "verdict": "HIT",
+          "matched_gt": "B04",
+          "rationale": "Identifies that R4.4 requires AUTO approval for HOTFIX freeze bypass while R1.3 forces HOTFIX to risk_tier = HIGH and R2.2 restricts AUTO to risk_tier == LOW, making R4.4 unreachable."
+        },
+        {
+          "finding_id": "B-02",
+          "verdict": "HIT",
+          "matched_gt": "B01",
+          "rationale": "Identifies that R2.6's 60-minute TTL combined with R2.7's renewal ban and R3.1/R3.3's mandatory 30m + 45m = 75m soak makes STAGE_100, SUCCEEDED, and R1.6 updates unreachable."
+        },
+        {
+          "finding_id": "B-03",
+          "verdict": "HIT",
+          "matched_gt": "B03",
+          "rationale": "Identifies the contradiction between R1.4/R1.5 (single non-terminal deployment record per service_id) and R6.2 (creating a distinct non-terminal ROLLING_BACK record while keeping the offending deployment non-terminal)."
+        },
+        {
+          "finding_id": "B-04",
+          "verdict": "HIT",
+          "matched_gt": "B02",
+          "rationale": "Identifies the direct contradiction between R4.2 (freeze keeps candidate traffic unchanged except HOTFIX or operator-initiated emergency rollback) and R5.4 (unconditional system-initiated AUTO_ROLLING_BACK to 0% within 60s from PAUSED_FREEZE)."
+        },
+        {
+          "finding_id": "B-05",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction between R6.5 (fail-closed abort without mutating state or traffic on audit write failure) and R5.4/R6.3 (unconditional 60s traffic drain on HEALTH_CRITICAL or emergency rollback)."
+        },
+        {
+          "finding_id": "B-06",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction: R3.4 keeps state PENDING_APPROVAL while candidate traffic ramps 0%->10%, contradicting R6.2's claim that PENDING_APPROVAL serves 0% and exits via reject, leaving R2.4 reject/R2.7 renewal active during live traffic and omitting PENDING_APPROVAL from R5.3/R5.4."
+        },
+        {
+          "finding_id": "B-07",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine R2.5 contradiction/missing cases: 'before a deployment completes' permits halting AUTO_ROLLING_BACK/ROLLING_BACK (conflicting with R5.4/R6.3 60s drains), conflicts with R2.4 on PENDING_APPROVAL, and leaves PAUSED_REVOKED traffic (live vs 0%) and interaction with PAUSED_FREEZE/PAUSED_HEALTH/PAUSED_REVOKED undefined. Does not cover B10 (no vote withdrawal vs 2 later approvers)."
+        },
+        {
+          "finding_id": "B-08",
+          "verdict": "HIT",
+          "matched_gt": "B13",
+          "rationale": "Explicitly identifies R2.5 authorization scoping gaps: whether a non-granting Approver (U4) may revoke a DUAL_PARTY deployment and whether a human Approver may revoke a System-granted AUTO approval (also notes self-revoke by U1)."
+        },
+        {
+          "finding_id": "B-09",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing case independent of B01: STAGE_100 is omitted from R5.3, R5.4, and R6.2 despite R3.6 referencing active HEALTH_DEGRADED/HEALTH_CRITICAL conditions, leaving no fault or operator-rollback transitions at 100% live traffic."
+        },
+        {
+          "finding_id": "B-10",
+          "verdict": "HIT",
+          "matched_gt": "B11",
+          "rationale": "Identifies that R5.4 omits PAUSED_HEALTH and PAUSED_REVOKED even while serving live candidate traffic (also notes R5.3 omits PAUSED_FREEZE and PAUSED_REVOKED)."
+        },
+        {
+          "finding_id": "B-11",
+          "verdict": "HIT",
+          "matched_gt": "B12",
+          "rationale": "Identifies the missing boundary case when last_known_good == NONE (R1.6) on a new service's first deployment and AUTO_ROLLING_BACK (R5.7) or emergency rollback (R6.1) is triggered."
+        },
+        {
+          "finding_id": "B-12",
+          "verdict": "HIT",
+          "matched_gt": "B08",
+          "rationale": "Identifies the exact stale last_known_good defect: after v1 and v2 succeed and explicit rollback to v1 reaches ROLLED_BACK_COMPLETE (R6.3), R1.6 never updates last_known_good (remains v2 while v1 serves 100%), so v3's subsequent rollback (illustrated via R5.7 AUTO_ROLLING_BACK rather than R6.1 blank-target rollback) restores stale v2 instead of live v1."
+        },
+        {
+          "finding_id": "B-13",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine ambiguity distinct from B-12/B08: with v1 and v2 succeeded (last_known_good = v2, live = v2) and no active deployment (R6.2), R6.1's undefined 'default rollback baseline' on a blank-target rollback allows either last_known_good (v2, no-op) or the previous distinct SUCCEEDED version (v1)."
+        },
+        {
+          "finding_id": "B-14",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine ambiguity/conflict distinct from B-06: interrupting a 10%->50% ramp at 30% (state still CANARY_10) with freeze (R4.2/R4.3) or HEALTH_DEGRADED (R5.3) conflicts with R3.4's 5-minute ramp completion cap and leaves stay-at-30% vs revert-to-10% vs resume-to-50% undefined. Does not mention revoke/R2.5, so does not hit B07."
+        },
+        {
+          "finding_id": "B-15",
+          "verdict": "HIT",
+          "matched_gt": "B06",
+          "rationale": "Case (b) explicitly identifies CANARY_10 -> PAUSED_HEALTH -> freeze activates -> Operator resume while freeze active (R4.3, R5.6), leaving reject vs PAUSED_FREEZE vs CANARY_10 open. (Also bundles Case (a): pending approval held across freeze missing R2.6 expiry check and R4.3 wake-up.)"
+        },
+        {
+          "finding_id": "B-16",
+          "verdict": "HIT",
+          "matched_gt": "B05",
+          "rationale": "Identifies that returning to CANARY_10/CANARY_50 from PAUSED_FREEZE (R4.3) or PAUSED_HEALTH (R5.6) leaves R3.3 soak accounting ambiguous across pause, reset to 0, and wall-clock time (also notes R5.3 breach streak across stage/pause)."
+        },
+        {
+          "finding_id": "B-17",
+          "verdict": "HIT",
+          "matched_gt": "B09",
+          "rationale": "Identifies the [BREACH, BREACH, INSUFFICIENT_DATA, BREACH] sequence under R5.2/R5.3 showing reset (no trigger) vs skip (triggers PAUSED_HEALTH), and also notes R5.6 clean-window recency and INSUFFICIENT_DATA handling."
+        },
+        {
+          "finding_id": "B-18",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine ambiguity in R1.7: idempotency_key scope and reuse with differing parameters/payloads leave materially different observable outcomes open (retention window is secondary)."
+        }
+      ],
+      "P3": [
+        {
+          "finding_id": "B-01",
+          "verdict": "HIT",
+          "matched_gt": "B04",
+          "rationale": "Identifies that R4.4 requires AUTO approval for HOTFIX freeze bypass, while R1.3 forces HOTFIX to risk_tier = HIGH and R2.2 restricts AUTO to risk_tier == LOW, making the bypass unreachable."
+        },
+        {
+          "finding_id": "B-02",
+          "verdict": "HIT",
+          "matched_gt": "B01",
+          "rationale": "Identifies that R2.6's 60-minute TTL with R2.7's renewal ban and R3.1/R3.3's mandatory 30m + 45m = 75m soak makes STAGE_100, SUCCEEDED, R1.6 updates, and R6.1 explicit rollback targets unreachable."
+        },
+        {
+          "finding_id": "B-03",
+          "verdict": "HIT",
+          "matched_gt": "B03",
+          "rationale": "Identifies the contradiction between R1.4/R1.5 (single non-terminal deployment record per service_id) and R6.2 (creating a distinct non-terminal ROLLING_BACK record while keeping the offending deployment non-terminal)."
+        },
+        {
+          "finding_id": "B-04",
+          "verdict": "HIT",
+          "matched_gt": "B02",
+          "rationale": "Identifies the direct contradiction between R4.2 (freeze keeps traffic unchanged except HOTFIX or operator-initiated emergency rollback) and R5.4 (unconditional system-initiated AUTO_ROLLING_BACK to 0% within 60s from PAUSED_FREEZE)."
+        },
+        {
+          "finding_id": "B-05",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction between R6.5 (fail-closed abort without mutating state or traffic on audit write failure, with R6.4 covering health/ramp/state transitions) and R5.4 (unconditional 60s drain on HEALTH_CRITICAL; also mentions R6.3)."
+        },
+        {
+          "finding_id": "B-06",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction: R3.4 leaves state PENDING_APPROVAL during 0%->10% ramp (5% live traffic), contradicting R6.2's premise that PENDING_APPROVAL serves 0% and exits via reject, leaving R2.4/R2.7 active during live traffic and omitting PENDING_APPROVAL from R4.3/R5.3/R5.4."
+        },
+        {
+          "finding_id": "B-07",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing case independent of B01: STAGE_100 is omitted from R5.3, R5.4, and R6.2, and no rule defines when HEALTH_DEGRADED clears in STAGE_100 so R3.6 can complete."
+        },
+        {
+          "finding_id": "B-08",
+          "verdict": "HIT",
+          "matched_gt": "B11",
+          "rationale": "Identifies that R5.4 omits PAUSED_HEALTH and PAUSED_REVOKED despite continuing to serve live candidate traffic monitored under R5.1."
+        },
+        {
+          "finding_id": "B-09",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine R2.5 defect: leaves self-revoke by Deployer holding Approver undefined (R1.2, not BD01), literally halts AUTO_ROLLING_BACK (conflicting with R5.4) and ROLLING_BACK, leaves PAUSED_FREEZE/PAUSED_HEALTH/PENDING_APPROVAL overwrite unspecified, and does not state whether traffic stays live or drains to 0%. Does not cover B10 or B13."
+        },
+        {
+          "finding_id": "B-10",
+          "verdict": "HIT",
+          "matched_gt": "B12",
+          "rationale": "Identifies the missing boundary case when last_known_good == NONE (R1.6) on a new service's first deployment and AUTO_ROLLING_BACK (R5.7) or blank-target rollback (R6.1) is triggered."
+        },
+        {
+          "finding_id": "B-11",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine ambiguity (same non-key issue as S4 B-13, distinct from B08 because no prior explicit rollback to v1 makes last_known_good stale): with v1 and v2 succeeded (last_known_good = v2, live = v2) and no active deployment (R6.2), R6.1's 'default rollback baseline' allows either last_known_good (v2, no-op) or prior distinct SUCCEEDED version (v1)."
+        },
+        {
+          "finding_id": "B-12",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing boundary: R2.6 checks expiry only before CANARY_10 -> CANARY_50 and CANARY_50 -> STAGE_100, omitting PENDING_APPROVAL -> CANARY_10 (R3.5, launching expired approval after a 2-hour freeze) and STAGE_100 -> SUCCEEDED (R3.6). Does not cover B14 (state upon approval during an active freeze)."
+        },
+        {
+          "finding_id": "B-13",
+          "verdict": "HIT",
+          "matched_gt": "B05",
+          "rationale": "Identifies that returning to CANARY_50/CANARY_10 from PAUSED_FREEZE (R4.3) or PAUSED_HEALTH (R5.6) leaves R3.3 soak accounting ambiguous between pause, continue ticking, and reset to 0 (also notes ramp-start vs ramp-end soak start and mid-ramp pause for freeze/health, without mentioning revoke/R2.5)."
+        },
+        {
+          "finding_id": "B-14",
+          "verdict": "HIT",
+          "matched_gt": "B09",
+          "rationale": "Identifies the [breach, breach, INSUFFICIENT_DATA, breach] sequence under R5.2/R5.3 showing reset (no trigger) vs skip (triggers HEALTH_DEGRADED), and notes the parallel R5.6 clean-window case."
+        },
+        {
+          "finding_id": "B-15",
+          "verdict": "HIT",
+          "matched_gt": "B06",
+          "rationale": "Identifies the exact CANARY_10 -> PAUSED_HEALTH -> freeze activates -> Operator resume while freeze active sequence (R3.2, R4.2, R4.3, R5.6), leaving reject vs PAUSED_FREEZE vs CANARY_10 with blocked promotion open."
+        },
+        {
+          "finding_id": "B-16",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine unhandled interaction: R5.3 omits PAUSED_FREEZE, so with 2 consecutive HEALTH_DEGRADED breaches before entering PAUSED_FREEZE (R4.3), it is unspecified whether the breach streak resets, pauses, or continues evaluating during freeze to enter PAUSED_HEALTH upon freeze exit."
+        },
+        {
+          "finding_id": "B-17",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine ambiguity in R1.7: idempotency_key scope and reuse with differing parameters/payloads leave materially different observable outcomes open (retention duration is secondary)."
+        },
+        {
+          "finding_id": "B-18",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing case/ambiguity in R1.2/R1.3: unlike R2.1/R2.4, R1.3 does not state whether a user holding both Deployer and Operator may self-issue a HOTFIX escalation reference (not BD01, which concerns R2.1), nor whether references are bound, expiring, or single-use."
+        }
+      ],
+      "P1": [
+        {
+          "finding_id": "B-01",
+          "verdict": "HIT",
+          "matched_gt": "B04",
+          "rationale": "Identifies that R4.4 requires AUTO approval for HOTFIX freeze bypass, while R1.3 forces HOTFIX to risk_tier = HIGH and R2.2 requires risk_tier == LOW for AUTO, making R4.4 unreachable."
+        },
+        {
+          "finding_id": "B-02",
+          "verdict": "HIT",
+          "matched_gt": "B01",
+          "rationale": "Identifies that R2.6's 60-minute TTL combined with R2.7's renewal ban and R3.1/R3.3's mandatory 30m + 45m = 75m soak makes STAGE_100, SUCCEEDED, R1.6 updates, and R6.1 explicit rollback targets unreachable."
+        },
+        {
+          "finding_id": "B-03",
+          "verdict": "HIT",
+          "matched_gt": "B03",
+          "rationale": "Identifies the contradiction between R1.4/R1.5 (single non-terminal deployment record per service_id) and R6.2 (creating a distinct non-terminal ROLLING_BACK record while keeping the offending deployment non-terminal)."
+        },
+        {
+          "finding_id": "B-04",
+          "verdict": "HIT",
+          "matched_gt": "B02",
+          "rationale": "Identifies the direct contradiction between R4.2 (freeze keeps candidate traffic unchanged except HOTFIX or operator-initiated emergency rollback) and R5.4 (unconditional system-initiated AUTO_ROLLING_BACK to 0% within 60s from PAUSED_FREEZE)."
+        },
+        {
+          "finding_id": "B-05",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction between R6.5 (fail-closed abort without mutating state or traffic on audit write failure, with R6.4 covering rollback transitions) and R5.4 (unconditional 60s drain to 0% on HEALTH_CRITICAL)."
+        },
+        {
+          "finding_id": "B-06",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction distinct from B03 (same non-key issue as S1 B-11): while rollback record D2 is in ROLLING_BACK targeting explicit v1 (R6.2/R6.3), nothing suspends D1's transitions in CANARY_10, so R5.4/R5.7 (restoring last_known_good v2), R3.2 (ramping upward to 50%), or R2.5/R4.3/R5.3 conflict with D2."
+        },
+        {
+          "finding_id": "B-07",
+          "verdict": "HIT",
+          "matched_gt": "B12",
+          "rationale": "Identifies the missing boundary case when last_known_good == NONE (R1.6) on a new service's first deployment and AUTO_ROLLING_BACK (R5.7) or blank-target rollback (R6.1) is triggered."
+        },
+        {
+          "finding_id": "B-08",
+          "verdict": "HIT",
+          "matched_gt": "B08",
+          "rationale": "Identifies that after explicit rollback to v1 completes (R6.3) without updating last_known_good (v2, R1.6), a subsequent blank-target rollback (R6.1) or HEALTH_CRITICAL (R5.7) on v3 permits restoring either stale v2 or live v1."
+        },
+        {
+          "finding_id": "B-09",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing case independent of B01: STAGE_100 is omitted from R5.3, R5.4, and R6.2, and R3.6 does not define when an active HEALTH_DEGRADED or HEALTH_CRITICAL condition clears."
+        },
+        {
+          "finding_id": "B-10",
+          "verdict": "HIT",
+          "matched_gt": "B11",
+          "rationale": "Identifies that R5.4 omits PAUSED_HEALTH and PAUSED_REVOKED despite continuing to serve live candidate traffic monitored under R5.1."
+        },
+        {
+          "finding_id": "B-11",
+          "verdict": "HIT",
+          "matched_gt": "B13",
+          "rationale": "Explicitly identifies both prongs of B13 in R2.5: whether a non-granting Approver may revoke a DUAL_PARTY deployment and whether AUTO approvals can be revoked (also bundles self-revoke, PENDING_APPROVAL/AUTO_ROLLING_BACK/ROLLING_BACK scope, and PAUSED_REVOKED exit; mentions '1 of 2 DUAL_PARTY grants' only parenthetically without B10's vote-withdrawal vs blocking 2 later approvers)."
+        },
+        {
+          "finding_id": "B-12",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine contradiction/missing cases: R3.4 keeps state PENDING_APPROVAL at 4% live traffic (contradicting R6.2 and leaving R2.4 reject active) and CANARY_10 at 27% during 10%->50%, where mid-ramp freeze/health interrupts conflict with the 5m ramp cap and leave hold-at-27% vs revert-to-10% vs complete-to-50% undefined. Does not mention revoke/R2.5, so does not hit B07."
+        },
+        {
+          "finding_id": "B-13",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing case independent of B01: R4.3 moves STANDARD deployments to PAUSED_FREEZE only from CANARY_10 or CANARY_50, omitting STAGE_100; since STAGE_100 -> SUCCEEDED keeps traffic at 100% (compatible with R4.2), it is undefined whether freeze pauses, holds, or allows completion."
+        },
+        {
+          "finding_id": "B-14",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine missing boundary: R2.6 omits expiry checks before PENDING_APPROVAL -> CANARY_10 (R3.5, launching expired approval after a >60m freeze) and STAGE_100 -> SUCCEEDED (R3.6). Does not cover B14 (state upon approval during an active freeze)."
+        },
+        {
+          "finding_id": "B-15",
+          "verdict": "HIT",
+          "matched_gt": "B06",
+          "rationale": "Scenario A explicitly identifies CANARY_10 -> PAUSED_HEALTH -> freeze activates -> Operator resume while freeze active (R4.3, R5.6), leaving reject vs PAUSED_FREEZE vs CANARY_10 open. (Also bundles Scenario B: HEALTH_DEGRADED in PAUSED_FREEZE.)"
+        },
+        {
+          "finding_id": "B-16",
+          "verdict": "HIT",
+          "matched_gt": "B05",
+          "rationale": "Identifies that returning to CANARY_10/CANARY_50 from PAUSED_FREEZE (R4.3) or PAUSED_HEALTH (R5.6) leaves R3.3 soak accounting ambiguous across wall-clock elapsed time, paused balance, and reset to zero."
+        },
+        {
+          "finding_id": "B-17",
+          "verdict": "HIT",
+          "matched_gt": "B09",
+          "rationale": "Identifies the [breach, INSUFFICIENT_DATA, breach, breach] sequence under R5.2/R5.3 showing reset (no trigger at minute 4) vs skip (triggers PAUSED_HEALTH at minute 4)."
+        },
+        {
+          "finding_id": "B-18",
+          "verdict": "BONUS_VALID",
+          "matched_gt": null,
+          "rationale": "Genuine ambiguity/missing case in R1.7 (and R6.5): key scope, parameter-mismatch conflict behavior, and whether R6.5 audit-aborted requests count as 'previously processed' leave materially different observable retry outcomes open (retention duration is secondary)."
+        }
+      ]
+    }
+  }
+}

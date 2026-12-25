@@ -1,0 +1,52 @@
+{
+  "questions": [
+    {
+      "id": "Q1",
+      "sections": ["C1.2", "C1.4", "R4.3"],
+      "scenario": "1. Create and fund an escrow with holdback_bps=1000 (10%), warranty_window_seconds=300, and milestone m1 (amount=1000). 2. Seller submits m1; buyer raises a milestone dispute on m1. 3. Arbiter calls resolve_dispute with outcome='release' (or outcome='split', seller_share_bps=5000, where gross seller share is 500 and buyer refund is 500).",
+      "question": "When holdback_bps > 0 and resolve_dispute resolves a milestone dispute (kind='milestone'): (a) for outcome='release', is holdback retention applied to the payout (retained=(amount * holdback_bps) // 10_000, released_amount=amount - retained, holdback_retained=retained, moving escrow to WARRANTY if holdback_balance > 0), or is the full amount released with holdback_retained=0? (b) for outcome='split', is holdback retention applied to the seller's gross split share (gross_seller=(amount * seller_share_bps) // 10_000, retained=(gross_seller * holdback_bps) // 10_000, released_amount=gross_seller - retained, refunded_amount=amount - gross_seller), or is no holdback retained (holdback_retained=0)?"
+    },
+    {
+      "id": "Q2",
+      "sections": ["C1.3", "C2.2", "C2.3"],
+      "scenario": "1. Create and fund an escrow with milestones m1 (amount=500) and m2 (amount=500), with holdback_bps=1000 and warranty_window_seconds=300 (or holdback_bps=0). 2. Seller submits m1 and buyer approves m1 (m1 is RELEASED; if holdback_bps=1000, holdback_balance=50). 3. Buyer calls cancel_milestone on PENDING m2. (Also the symmetric order: cancel_milestone on m2 first, then approve/tick/resolve m1 so m1 becomes RELEASED/REFUNDED/SPLIT.)",
+      "question": "When all milestones have reached terminal statuses with a mix that includes CANCELLED alongside RELEASED, REFUNDED, or SPLIT (matching neither C1.3's {RELEASED, REFUNDED, SPLIT} nor C2.3's all-CANCELLED condition): (a) if holdback_balance > 0, should the escrow transition to WARRANTY with warranty_ends_at = now + warranty_window_seconds (or another status)? (b) if holdback_balance == 0 (e.g., holdback_bps=0 or m1 was REFUNDED), should the escrow transition to COMPLETED with completed_at = now (even when released_total == 0 because m1 was REFUNDED) or to CANCELLED?"
+    },
+    {
+      "id": "Q3",
+      "sections": ["C3.1", "C3.2", "C3.3", "C3.4"],
+      "scenario": "1. Create an escrow with buyer='buyer', seller='seller', arbiter='a1', arbiter_cooling_off_seconds=100. 2. buyer calls propose_arbiter('e1', 'buyer', 'a2') at t=10 (effective_at=110). 3. Clock advances to t=110. 4. finalize_arbiter_change is called by buyer (the proposer), seller (the counterparty), a1 (current arbiter), a2 (proposed new_arbiter), or an unrelated actor.",
+      "question": "C3.3 does not name the authorized actor(s) for finalize_arbiter_change. Which actor(s) are permitted to call finalize_arbiter_change: (a) either buyer or seller (including proposed_by), (b) only the counterparty (buyer/seller other than proposed_by), (c) only proposed_by, or (d) any party including arbiter or new_arbiter (and should unauthorized callers raise AuthorizationError)?"
+    },
+    {
+      "id": "Q4",
+      "sections": ["C3.1", "C3.2", "C3.3", "C3.4", "R4.2"],
+      "scenario": "1. Create and fund an escrow with arbiter='a1' and arbiter_cooling_off_seconds=100. 2. Case A: escrow is ACTIVE, buyer calls propose_arbiter('a2') at t=10 (effective_at=110), then a dispute is raised at t=20 (moving escrow to DISPUTED), and clock advances to t=110 before resolve_dispute. Case B: escrow is already DISPUTED (from a milestone or holdback dispute) with no pending proposal, and buyer calls propose_arbiter('a2').",
+      "question": "How do arbiter replacement and the dispute freeze interact? (a) While status is DISPUTED (milestone or holdback dispute), are propose_arbiter, cancel_arbiter_change, and finalize_arbiter_change allowed (per C3.1 'non-terminal escrow' and avoiding arbiter lock-in), or do any/all of them raise InvalidStateError? (b) If a pending proposal spans a dispute freeze, does effective_at remain unchanged or shift forward by resolved_at - raised_at? (c) While a proposal is pending (including at clock() >= effective_at before finalize_arbiter_change is called), may the current arbiter still call resolve_dispute?"
+    },
+    {
+      "id": "Q5",
+      "sections": ["C2.1", "C2.2", "C2.3", "R5.1"],
+      "scenario": "1. Create and fund an escrow with PENDING milestones m1 (amount=400) and m2 (amount=600). 2. Buyer calls cancel_milestone('e1', 'buyer', 'm1'), leaving m1=CANCELLED and m2=PENDING on an ACTIVE escrow with released_total=0 and holdback_balance=0. 3. Buyer then calls cancel_escrow('e1', 'buyer').",
+      "question": "After one or more milestones have been cancelled via cancel_milestone (with no milestone SUBMITTED, RELEASED, REFUNDED, or SPLIT), should cancel_escrow still raise InvalidStateError (preserving the v1 rule that ACTIVE cancellation requires every milestone to be PENDING, so the buyer must cancel remaining milestones via cancel_milestone), or should cancel_escrow now be permitted to cancel and refund the remaining PENDING milestones?"
+    },
+    {
+      "id": "Q6",
+      "sections": ["C3.2", "C3.3", "C4.2"],
+      "scenario": "1. Create an escrow at t=10 with arbiter_cooling_off_seconds=100; buyer calls propose_arbiter('a2') at t=10 (effective_at=110). 2. Case A: clock reaches t=110 (or t=150), finalize_arbiter_change has NOT been called, and seller (or buyer) calls cancel_arbiter_change. Case B: escrow transitions to COMPLETED or CANCELLED while pending_arbiter_change is still non-None.",
+      "question": "(a) Once clock() >= effective_at for a pending proposal (before finalize_arbiter_change is called), may buyer or seller still call cancel_arbiter_change to withdraw/reject it, or must it raise InvalidStateError? (b) When an escrow transitions to a terminal status (COMPLETED or CANCELLED) while pending_arbiter_change is non-None, should pending_arbiter_change be cleared to None or retained on the terminal snapshot?"
+    },
+    {
+      "id": "Q7",
+      "sections": ["C1.2", "C1.4"],
+      "scenario": "1. Create, fund, submit, and approve an escrow with milestone m1 (amount=1000), holdback_bps=1000, warranty_window_seconds=300 at t=100, entering WARRANTY with holdback_balance=100, m1.released_amount=900, m1.holdback_retained=100, and warranty_ends_at=400. 2. Clock reaches t=400 (or t=450) before tick() is called, and buyer calls release_holdback. 3. Alternatively, holdback is released early, auto-released by tick(), or resolved via holdback dispute (release/refund/split).",
+      "question": "(a) At clock() >= warranty_ends_at before tick() runs, should release_holdback succeed and complete the escrow with completed_at=now (like approve_milestone past review_deadline), or raise InvalidStateError leaving release to tick()? (b) After holdback is later released, refunded, or split, do per-milestone released_amount, refunded_amount, and holdback_retained remain at their original milestone-settlement values (e.g., 900, 0, 100), with final holdback disposition tracked only at the escrow level and in dispute_history?"
+    },
+    {
+      "id": "Q8",
+      "sections": ["C3.1", "C3.4", "C4.2", "R6.7"],
+      "scenario": "1. Escrow has arbiter='a1' and a pending replacement proposal for 'a2'. Caller invokes propose_arbiter as 'a1' (unauthorized), or as 'buyer' with new_arbiter='buyer' (or ''), or invokes propose_arbiter on a COMPLETED escrow that still has a pending proposal. 2. On another escrow, arbiter is replaced a1 -> a2, and later buyer calls propose_arbiter('a1').",
+      "question": "(a) When a proposal is already pending, which exception takes precedence over ConflictError: AuthorizationError (for arbiter/unknown actor), ValidationError (for invalid/non-distinct new_arbiter), and InvalidStateError (on a terminal escrow per C4.2)? (b) May a previous arbiter from arbiter_history be re-proposed once they are no longer the current arbiter (e.g., a1 -> a2 -> a1)?"
+    }
+  ]
+}

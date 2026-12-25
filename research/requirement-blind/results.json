@@ -1,0 +1,259 @@
+{
+  "total_planted_defects": 28,
+  "per_arm": {
+    "P1": {
+      "submitted": 36,
+      "submitted_by_spec": {
+        "A": 18,
+        "B": 18
+      },
+      "planted_hits": 25,
+      "planted_hits_by_spec": {
+        "A": 14,
+        "B": 11
+      },
+      "by_category": {
+        "contradiction_or_unreachable": 8,
+        "multi_step_ambiguity": 10,
+        "direct_missing_case": 7
+      },
+      "bonus_valid": 9,
+      "total_valid": 34,
+      "false_alarms": 2,
+      "duplicates": 0,
+      "precision": 0.9444,
+      "elapsed_sec": 298,
+      "dsfl_lines": 0
+    },
+    "P2": {
+      "submitted": 35,
+      "submitted_by_spec": {
+        "A": 17,
+        "B": 18
+      },
+      "planted_hits": 25,
+      "planted_hits_by_spec": {
+        "A": 14,
+        "B": 11
+      },
+      "by_category": {
+        "contradiction_or_unreachable": 8,
+        "multi_step_ambiguity": 10,
+        "direct_missing_case": 7
+      },
+      "bonus_valid": 10,
+      "total_valid": 35,
+      "false_alarms": 0,
+      "duplicates": 0,
+      "precision": 1.0,
+      "elapsed_sec": 324,
+      "dsfl_lines": 0
+    },
+    "P3": {
+      "submitted": 35,
+      "submitted_by_spec": {
+        "A": 17,
+        "B": 18
+      },
+      "planted_hits": 23,
+      "planted_hits_by_spec": {
+        "A": 14,
+        "B": 9
+      },
+      "by_category": {
+        "contradiction_or_unreachable": 8,
+        "multi_step_ambiguity": 9,
+        "direct_missing_case": 6
+      },
+      "bonus_valid": 12,
+      "total_valid": 35,
+      "false_alarms": 0,
+      "duplicates": 0,
+      "precision": 1.0,
+      "elapsed_sec": 318,
+      "dsfl_lines": 0
+    },
+    "D1": {
+      "submitted": 36,
+      "submitted_by_spec": {
+        "A": 18,
+        "B": 18
+      },
+      "planted_hits": 23,
+      "planted_hits_by_spec": {
+        "A": 13,
+        "B": 10
+      },
+      "by_category": {
+        "contradiction_or_unreachable": 8,
+        "multi_step_ambiguity": 9,
+        "direct_missing_case": 6
+      },
+      "bonus_valid": 11,
+      "total_valid": 34,
+      "false_alarms": 2,
+      "duplicates": 0,
+      "precision": 0.9444,
+      "elapsed_sec": 340,
+      "dsfl_lines": 174
+    },
+    "D2": {
+      "submitted": 36,
+      "submitted_by_spec": {
+        "A": 18,
+        "B": 18
+      },
+      "planted_hits": 24,
+      "planted_hits_by_spec": {
+        "A": 14,
+        "B": 10
+      },
+      "by_category": {
+        "contradiction_or_unreachable": 8,
+        "multi_step_ambiguity": 10,
+        "direct_missing_case": 6
+      },
+      "bonus_valid": 12,
+      "total_valid": 36,
+      "false_alarms": 0,
+      "duplicates": 0,
+      "precision": 1.0,
+      "elapsed_sec": 375,
+      "dsfl_lines": 213
+    },
+    "D3": {
+      "submitted": 34,
+      "submitted_by_spec": {
+        "A": 16,
+        "B": 18
+      },
+      "planted_hits": 24,
+      "planted_hits_by_spec": {
+        "A": 14,
+        "B": 10
+      },
+      "by_category": {
+        "contradiction_or_unreachable": 8,
+        "multi_step_ambiguity": 10,
+        "direct_missing_case": 6
+      },
+      "bonus_valid": 10,
+      "total_valid": 34,
+      "false_alarms": 0,
+      "duplicates": 0,
+      "precision": 1.0,
+      "elapsed_sec": 322,
+      "dsfl_lines": 202
+    }
+  },
+  "summary": {
+    "planted_hits": {
+      "P": [
+        25,
+        25,
+        23
+      ],
+      "D": [
+        23,
+        24,
+        24
+      ],
+      "reading": "no difference established"
+    },
+    "total_valid": {
+      "P": [
+        34,
+        35,
+        35
+      ],
+      "D": [
+        34,
+        36,
+        34
+      ],
+      "reading": "no difference established"
+    },
+    "false_alarms": {
+      "P": [
+        2,
+        0,
+        0
+      ],
+      "D": [
+        2,
+        0,
+        0
+      ],
+      "reading": "no difference established"
+    },
+    "precision": {
+      "P": [
+        0.9444,
+        1.0,
+        1.0
+      ],
+      "D": [
+        0.9444,
+        1.0,
+        1.0
+      ],
+      "reading": "no difference established"
+    },
+    "by_category": {
+      "contradiction_or_unreachable": {
+        "P": [
+          8,
+          8,
+          8
+        ],
+        "D": [
+          8,
+          8,
+          8
+        ],
+        "reading": "no difference established"
+      },
+      "multi_step_ambiguity": {
+        "P": [
+          10,
+          10,
+          9
+        ],
+        "D": [
+          9,
+          10,
+          10
+        ],
+        "reading": "no difference established"
+      },
+      "direct_missing_case": {
+        "P": [
+          7,
+          7,
+          6
+        ],
+        "D": [
+          6,
+          6,
+          6
+        ],
+        "reading": "no difference established"
+      }
+    },
+    "union_planted_hits": {
+      "P": 25,
+      "D": 25,
+      "both": 24,
+      "P_only": [
+        "B13"
+      ],
+      "D_only": [
+        "B07"
+      ],
+      "missed_by_all": [
+        "B10",
+        "B14"
+      ]
+    }
+  }
+}
