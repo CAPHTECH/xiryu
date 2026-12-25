@@ -5,7 +5,7 @@ description: "Review code, tests and DSFL for missing cases, observations or req
 
 # xiryu (犀龍)
 
-For gaps in tests and specifications, follow the [adequacy review workflow](references/adequacy-review.md), including on xiryu itself. For quality reviews of xiryu itself, use [xiryu-qa](../xiryu-qa/SKILL.md) to compare revisions and assess release readiness.
+Start with the **standard workflows** ([requirements-first small DSFLs](references/requirements-first.md), `guard`, and `trace check --domain` / fixed `conformance --plan` / existing-oracle differential checks) grounded in the [adoption guidance](../../docs/dsfl-adoption.ja.md). Keep exploratory test/spec adequacy reviews ([adequacy-review.md](references/adequacy-review.md)) and research-derived `xiryu test *` commands ([test-plans.md](references/test-plans.md)) optional rather than default CI gates. For quality reviews of xiryu itself, use [xiryu-qa](../xiryu-qa/SKILL.md) to compare revisions and assess release readiness.
 
 When someone is new to xiryu or asks how to read a model or a result, point them to the website ([English](https://caphtech.github.io/xiryu/), [日本語](https://caphtech.github.io/xiryu/ja/)). It explains, line by line, a rolling deploy and a double charge (`check --domain cluster` / `workflow`: `VIOLATION` exit 1 before the fix, `VERIFIED` exit 0 after it) and a published database port (`guard compose`: `FAIL` exit 1). The outputs there are recorded runs of the release named on the page. They say nothing about the user's own design: run the check on that and quote its `Scope:` line.
 
@@ -26,31 +26,28 @@ Use xiryu to find counterexamples and back claims with a mechanical checker resu
 
 Users do not need to mention xiryu, SAT, LTL, or CLI flags. When someone asks any of the questions below, run the matching check behind the scenes and report the verified result, counterexample, and exact scope:
 
+### Standard workflows (recommended first)
+
 | Plain-language request | What to run |
 | :--- | :--- |
-| "Review this change for missed cases, incomplete requirements or weak tests" / 「レビューして」「見落としはない？」「テストは十分？」「要求仕様に不足はない？」「不具合の検出力を改善して」 | For software behavior, use the [adequacy review workflow](references/adequacy-review.md). Start with the affected contract. Separate test, observation and requirement gaps from implementation defects. |
-| "Does it behave like the old version / the standard library?" / 「旧版や標準ライブラリと同じ結果になるか」「別実装と突き合わせて」 | [Compare with an existing implementation](references/adequacy-review.md#compare-with-an-existing-implementation). Send each call to both, turn a disagreement into a conformance violation, then reduce it with `--pbt`. |
-| "Did reach feedback help?" / 「到達情報で検出力が上がったか」 | [Compare reach and detection](references/adequacy-review.md#compare-reach-and-detection). Separate target coverage, paired detection and persistent differences. |
-| "Which API conditions did the tests reach?" / 「どの引数条件で実際に API を呼んだか」 | [Audit project adapter evidence](references/adequacy-review.md#audit-project-adapter-evidence). Use `scripts/dsfl_audit.py` with a reviewed inventory. Use `scripts/dsfl_record.py` for optional serial recording in a built checkout. |
-| "Can the DSFL distinguish two failures with identical counts?" / 「同じ集計値の失敗を区別できるか」 | [Compare failure reasons](references/adequacy-review.md#compare-failure-reasons). Replay the checkout self-test with a controlled change to the service. |
-| "How do I propose conditions from a public contract?" / 「公開契約から照合条件を作るには」 | [Review same-exit verdicts](references/adequacy-review.md#review-same-exit-verdicts). Compare reaching a case with checking its result in a built checkout. |
-| "Can two calls count as one hit?" / 「到達判定の根拠は十分か」 | [Review optional adapter contracts](references/adequacy-review.md#review-optional-adapter-contracts). Check the draft workflow rules for missing arguments and mixed runs. |
-| "Did the adapter reset between cases?" / 「ケース間で初期化されたか」 | [Check a serial adapter session](references/adequacy-review.md#check-a-serial-adapter-session). Replay the payment exchange order against two workflow models in a checkout. |
-| "Pin down the requirements before we build this" / 「作る前に要求を固めたい」「実装前に決めておくことはない？」「この機能を設計して実装して」 | For changes with state, operation order, permissions, retries or interruption, [settle requirements first](references/requirements-first.md). List the cases, model only the documented promises, ask the user about open outcomes, then implement. |
-| "Did the driver hit the boundary?" / 「狙った異常入力・操作列に到達したか」 | [Check a proposed execution condition](references/adequacy-review.md#check-a-proposed-execution-condition). Choose inputs and observations, then compare a recorded run in the research checkout. |
-| "Can xiryu suggest observation pairs?" / 「対応表なしで観測の関係を探したい」 | [Infer relations from logs](references/adequacy-review.md#infer-relations-from-logs). Research checkout only. Review the first conflict and confirm its meaning. |
-| "Which relations are missing from the requirements?" / 「観測間の関係を要求に書き忘れていないか」 | [Review relation candidates](references/adequacy-review.md#review-relation-candidates). Inventory fields, map roles and distinguish a model witness from a log conflict. |
-| "Which values does the test never check?" / 「検査していない値はない？」「`ignore` に置いた値は大丈夫？」 | [Review ignored values](references/adequacy-review.md#review-ignored-values). Map what the model decides and test the rest with written expected values. |
-| "Can passing observations still disagree?" / 「キーがあるのに読めない場合や、複数の観測の食い違いを調べたい」 | [Compare observations of the same state](references/adequacy-review.md#compare-observations-of-the-same-state). Check presence, payload, order and effects at the same step. Ask which relation is required. |
-| "Do overlapping cases find more bugs?" / 「組み合わせ検査で検出は増えた？」 | [Compare frozen probes](references/adequacy-review.md#measure-incremental-detection). Keep existing tests, compare equal additions, and separate persistent alerts from detections. |
-| "Which rule wins when a later operation stops?" / 「複数の要求が重なったときの優先順位や判定根拠に抜けはない？」 | [Review interacting requirements](references/adequacy-review.md#when-requirements-overlap). Search for a pending obligation and a second trigger. Replay both orders and a resolving case before proposing a rule. |
+| "Pin down the requirements before we build this" / 「作る前に要求を固めたい」「実装前に決めておくことはない？」「この機能を設計して実装して」 | For changes with state, operation order, permissions, retries or interruption, [settle requirements first](references/requirements-first.md). List the cases, model only the documented promises, ask the user about open outcomes, then implement. Skip modeling for plain calculations, stateless logic, or when an existing implementation is the oracle. |
 | "Is this Terraform plan / K8s manifest / Docker Compose safe for prod?" / 「この Terraform・K8s・Compose 設定で公開事故や設定ミスない？」 | `guard terraform\|k8s\|compose` (or `domain extract` + `check --domain config_policy`) |
 | "Is this PostgreSQL / MySQL migration safe for zero-downtime deploy?" / 「この DB マイグレーション、本番でロック事故起きない？」 | `guard postgres\|mysql`, `domain sql-extract` + `check --domain sql_migration`, or `check --domain db_migration` (design-level expand-contract models without `.sql` files) |
 | "Can this rolling deploy / approval flow / saga / retry logic lose quorum, double-execute, bypass permissions, or deadlock?" / 「このフロー・デプロイ・権限設計に抜け道や競合・デッドロックない？」 | `check --domain cluster\|workflow\|protocol\|state_machine` + `meta` + `structure` (and `refine` to check a design against high-level requirements) |
 | "What behavior changed between v1 and v2 of this spec or policy?" / 「v1 と v2 の仕様変更で意図しない挙動差はない？」 | `diff` + `judgment` |
 | "Are there ambiguous edge cases or conflicting requirements?" / 「この要件に曖昧な箇所やエッジケースない？」 | `ambiguity` + `capability` |
-| "Does our actual implementation match the spec?" / 「実装がこの仕様どおり動くか確かめて」 | `trace check` / `trace refine` / `conformance` / `distinguish` |
+| "Does our actual implementation match the spec or an existing implementation?" / 「実装がこの仕様どおり動くか確かめて」「旧版や標準ライブラリと同じ結果になるか」 | `trace check --domain`, fixed `conformance --plan`, or [differential comparison against an existing implementation](references/adequacy-review.md#compare-with-an-existing-implementation) |
 | "Prove this algebraic / invariant law for all `n`" / 「この不変条件・法則を全ケースで証明して」 | `prove` |
+
+### Exploratory / adequacy-review workflows (optional — not default CI gates)
+
+Per the [adoption guidance](../../docs/dsfl-adoption.ja.md), do **not** write a DSFL model for plain calculations/conversions, stateless transforms, or when an existing reference implementation already serves as the oracle. Condition lists, reach checks, self-written models from the same prose document, and auto-inferred observation relations showed no established detection gain over ordinary tests — treat outputs from optional `xiryu test *` workflows strictly as hypotheses requiring replay and human confirmation, never as automatic pass/fail gates.
+
+| Plain-language request | Reference guide |
+| :--- | :--- |
+| "Review this change for missed cases, incomplete requirements or weak tests" / 「レビューして」「見落としはない？」「テストは十分？」「要求仕様に不足はない？」 | [Adequacy review workflow](references/adequacy-review.md) — start with the affected contract and separate test, observation, and requirement gaps from defects. |
+| "Compare reach, observations, ignored values, or overlapping cases" / 「到達情報」「検査していない値」「観測の食い違い」「組み合わせ検査」 | [Adequacy review sections](references/adequacy-review.md#compare-reach-and-detection) (also covers adapter evidence, failure reasons, ignored values, interacting requirements, and frozen probes). |
+| "Inspect source gaps, mutation survivors, or PBT triage in depth" / 「ソース解析」「変異テスト」「PBT の反例収集」 | [Test plans and optional `xiryu test` tools](references/test-plans.md) (`test plan guide/compare/reduce`, `test source`, `test diagnose`, `test rank`, `test triage`, `test mutate`) and [recovery replay](references/recovery.md). |
 
 ## 0. Locate and prepare the install (do this first)
 
@@ -106,16 +103,9 @@ In the command tables below, `"$XIRYU/xiryu-forge-rs/target/release/xiryu"` deno
 This block is checked against the implementation in CI (`tests/test_skill_contract.py`).
 
 <!-- skill-contract:begin -->
-To reconstruct missing specifications from code, [recover and replay an implementation model](references/recovery.md). Keep the observed draft, alternate histories and independent obligations separate. Use `python3 -B research/recovery/editor/replay.py` in a built checkout. Exit 0 reproduces normal completion and checks both stale acceptance and a rejected callback that changes the display. Use `python3 -B research/recovery/editor/followup.py` for the post-study review. It checks missing cancellation paths and a repeated update that survived the original evaluation. The developer decides which obligations to adopt.
-For "are these requirements sufficient?", [review a requirement against the implementation](references/test-plans.md#review-a-requirement-against-the-implementation). Write the DSFL from independent expectations, identify missing paths and effects, then recheck a separate candidate. `Decision review` requires manual review even with no hold reasons. Report the remaining uncertainty.
-For a [serial Plan](references/test-plans.md#plan-contract) reporting `NEVER_APPLIED` (exit 1), inspect the contributing probes even if later steps were undriven. Preserve unrelated incomplete cases. Replay the [mixed-plan self-test](references/test-plans.md#self-tests-and-mutation-checks) when changing case attribution.
+Prioritize standard workflows first: small declarative DSFLs for requirements before implementing (`check`, `ambiguity`, `capability`, `judgment`, `diff`; [requirements-first.md](references/requirements-first.md)), CI `guard` packs, and implementation checks (`trace check --domain`, fixed `conformance --plan`, or differential comparison against an existing oracle). Skip DSFL modeling for plain calculations, stateless transforms, or when an existing reference implementation already serves as the oracle ([adoption guidance](../../docs/dsfl-adoption.ja.md)).
 
-Use [test plans](references/test-plans.md) for implementation checks. Run `xiryu test plan generate` for fixed cases and `xiryu test source`, `test diagnose` or `test rank` to review gaps. Treat suggestions as hypotheses. Use [`xiryu test mutate`](references/test-plans.md#implementation-mutations) on disposable Python or Rust projects to measure additional detections and recheck proposals. Exit 3 requests review even when a proposed change catches every survivor. Never silently adopt generated requirements. Reserve `--holdout-lines` before tuning to measure gains and losses on separate edits. Inspect exclusions and avoid reusing them for selection. For suspected missing operations or collapsed states, use [`test source --structure`](references/test-plans.md#structural-review). Only `--probe-python` runs trusted driver code. Replay generated cases before claiming a violation. Use [proposal feedback](references/test-plans.md#proposal-feedback) for Python protocols. With `--propose DIR`, read `review.md` first (exit 3), propose a domain abstraction separately and rerun with `--candidate DIR`. Check lost detections and remaining structure failures. Follow [review history](references/test-plans.md#review-history) to iterate. Use `--read-review DIR --focus history` (exit 0) and `--previous DIR` with fresh output. Use `--focus retention` to see lost cases and unchecked detections. A hold keeps the prior reference. For [serial plan adequacy](references/test-plans.md#serial-plan-adequacy), pair `test plan guide --report FILE` with `--analysis-out DIR`. Read `--focus gaps` or `--focus gap/G1`. Unknown denominators stay unknown. Use [budgeted guidance](references/test-plans.md#budgeted-test-guidance) with `test plan guide --max-steps N` and optional `--report` to identify untested inputs. Have the user’s AI propose strict probes. Check `written` even on hold (3), replay and recheck earlier detections. For standalone plans use [test plan compare](references/test-plans.md#retain-test-cases) (0 review, 3 hold, 2 error). Replay a fresh `--retain` output before adoption. Stop on lost requirements or unexplained regressions. Freeze the choice before independent evaluation. For new APIs or inputs use [driver review](references/test-plans.md#driver-review). Record assumptions in `sources.toml`, inspect trusted code before `--candidate-driver FILE`, and check the `driver_check`, `sources` and optional `unit` excerpts. Exit 3 leaves adoption to the reviewer. For [surviving edits](references/test-plans.md#surviving-edits), check `xiryu test source --help` for `--explain-survivors` first. Prefer the matching built checkout if the installed CLI lacks the flag. Use `--read-review DIR --focus priorities` (exit 0) before requesting individual evidence. Never infer equivalence from sampled agreement.
-Use [`test triage --runs N`](references/test-plans.md#triage-independent-pbt-runs) to collect independent PBT failures. Read all runs in `findings.json`. Reproduced signatures can share a cause. Exit 1 includes unconfirmed violations. Keep the normal adoption gate. With a sampled Python review use [`--unit-review DIR`](references/test-plans.md#guide-pbt-from-unit-gaps) to bias coverage toward linked actions and pairs. Keep an unguided control.
-[Read saved findings](references/test-plans.md#read-findings-with-a-review) with `test source --read-review DIR --triage RUN --focus findings`, then `--focus finding/F1`. Exit 0 means the lookup succeeded. Preserve the review decision, check unresolved runs and replay before attributing a defect.
-Use [candidate evaluation](references/test-plans.md#reviewing-adequacy) for a candidate loop. Request `--verify-target` for Python source review or Python/Rust mutation scoring. Inspect `--focus decision`, `gaps` and `gap/ID`. Stop on hold, including unconfirmed obligations and exhausted `--max-rounds`. For optional selection use `test plan guide --strategy adequacy` or inspect driver aliases with `--bindings` during analysis. Use `test plan reduce` only for named exploratory probes with trusted comparison commands. Review and replay proposals even on exit 0. Exit 3 may write a partial plan. Check execution conditions separately.
-For [unit call gaps](references/test-plans.md#unit-call-gaps), add `--unit-gaps` with a trusted Python reporter to `test source`. Read `--focus unit-gaps` and `driver_check`. Ask the user's AI to propose legal inputs and independent observations. Unseen calls are hints. Confirm exception and side effect contracts before adoption.
-For past OSS fixes, use the [historical replay guide](references/test-plans.md#historical-oss-comparisons). Separate reproduced defects from change candidates and report empty denominators as unavailable.
+Exploratory `xiryu test` tools (`test plan guide/compare/reduce`, `test source`, `test diagnose`, `test rank`, `test triage`, `test mutate`), [`adequacy-review.md`](references/adequacy-review.md), and [`recovery.md`](references/recovery.md) are **optional** (not default CI gates). Read those reference guides only when explicitly auditing test or requirement gaps. Never auto-adopt generated requirements, never treat exit `3` holds or hypotheses as defects without replay and human review, and report remaining uncertainty and unknown denominators explicitly.
 
 Pick the command by input. Native `xiryu` runs `trace check` and core and declarative `check`, including `--json` and `--json-out`, without Python. Configuration `guard` packs, `conformance`, `distinguish`, `test plan`, `test triage` and `test diagnose` run natively too. `test rank` is native but reviews the source with Python. Python DSFLs, `test source`, `test mutate`, other `trace` subcommands and SQL `guard` packs use `xiryu-forge/delegate.py` and require Python 3.11+ (v0.8.1 and earlier: also a checkout in `XIRYU_HOME`). Without it they exit 2 and print no JSON.
 
@@ -349,63 +339,9 @@ XIRYU="${XIRYU:-${XIRYU_HOME:?set XIRYU_HOME to the checkout}}"
   --store "$XIRYU/examples/api/payment_v2.judgments.json" --json "$XIRYU/examples/api/payment_v2_design.dsl"
 ```
 
-To inspect weakening survivors, run [`meta --obs obs.toml --json-out report.json SPEC`](references/distinguish.md#classify-meta-survivors).
-Use separate input and output files. Read `survivor_observations.mutants` by ID. DISTINGUISHED provides a shortest input sequence.
-OBSERVATIONALLY_EQUIVALENT requires closure over the driven inputs and mapped observations.
-Both `meta --obs` and `distinguish` finish checking the current search depth before reporting a witness. A state budget cutoff prevents expansion of a partial next depth.
-INCOMPLETE, UNSUPPORTED and ERROR leave the question open. The audit exit and score stay unchanged.
+For **implementation checks** (standard): replay fixed serial plans with `conformance --domain workflow SPEC OBS --plan FILE --cmd CMD --check-properties --json` (exit `0` covers driven observations only, `1` violation incl. `ENABLED_REJECTED` under `--require-enabled`, `2` error, `3` incomplete or missing `--require-action-coverage`, `5` invalid projection; keep refusal cases in a separate plan). Use `--pbt DIR --seed S --episodes N --depth K` for stateful random exploration (pass `0` covers sampled observations only; replay confirmed `regression.json` with `--plan`). Framework SDKs exist for pytest, Vitest, Jest, cargo test, Swift Testing, JUnit 5 and Go ([SDK guide](references/test-plans.md#framework-sdks)).
 
-For pytest, Vitest, Jest, cargo test, Swift Testing, JUnit 5 or Go, see
-[the test runner SDK guide](references/test-plans.md#framework-sdks). A test-name filter
-selects displayed cases and may still drive the entire plan. Use an isolated fixture.
-
-To regression-test xiryu itself in a built checkout, run
-`python3 -B tests/run_tests.py -p 'test_selftest*.py'` from the repository root.
-See [self-tests and mutation checks](references/test-plans.md#self-tests-and-mutation-checks)
-for inner failures, independent observations and the separate SDK matrix.
-To compare the new feedback checks with selected regressions on Linux, use
-`python3 -B selftest/feedback/mutate.py` in a built checkout. It rebuilds an isolated
-CLI and tests fixed implementation edits. Inspect the before and after controls and
-the specific failing assertions before attributing any additional detection.
-Exit 0 covers the selected fixtures only.
-
-For [source review](references/test-plans.md#source-review) in Python, TypeScript, Rust, Go, Kotlin or Swift, run `python3 -B scripts/dsfl_source.py --domain DOMAIN --source FILE SPEC OBS` before driving a variant. Install `scripts/source_review/requirements.txt` for non-Python input. Read `xiryu-source-review/v1`. Exit 3 means static hints, 0 means none found, 2 means error. Never infer a requirement or a test verdict from a source hint.
-
-To [rank observation candidates](references/test-plans.md#rank-observation-candidates), run `xiryu test rank --domain DOMAIN --source FILE --req REQ --cmd CMD --variant NAME COMMAND --pbt-plan PLAN --out NEW_DIR SPEC OBS`.
-Read `xiryu-ranking/v1`. Compare `priority` (distinct failing histories, optional `--importance` and `--cost`) alongside raw detections. Use `--holdout NAME COMMAND` to evaluate the fixed order separately. Exit 3 calls for review.
-Check exclusions and deferred hints. Recheck combined mappings separately before adoption.
-
-To [diagnose requirement gaps](references/test-plans.md#diagnose-requirement-gaps) with a disposable
-implementation, run `xiryu test diagnose --domain DOMAIN --req FILE --cmd CMD --out NEW_DIR SPEC OBS`.
-Add `--variant NAME COMMAND` for each independently prepared implementation, and `--extend ACTION` for bounded probes.
-Use `--pbt-plan DIR/plan.json` to check survivors on generated actions. Additional findings are review evidence and do not increase the independent detection count.
-With `--suggest-obs`, test ignored driver fields matching hidden variables individually. Review OBSERVATION_GAP proposals before adopting the generated TOML. Unreported effects remain unchecked.
-
-Read `xiryu-diagnosis/v1` and review candidate requirements with the owner. Never adopt behaviour solely because the original exhibits it.
-A successful diagnosis (0) covers the driven checks only. A surviving variant, review candidate or cutoff returns 3.
-Model failures and original nonconformance retain their own exit codes. A driver or tool error (2) gives no detection credit.
-
-For [stateful property testing](references/test-plans.md#stateful-property-testing), run
-`conformance --domain workflow SPEC OBS --cmd CMD --pbt NEW_DIR --seed 42 --episodes 100 --depth 12`.
-Serial requests check mandatory acceptance and forbid conditions, including reset.
-A pass (0) covers sampled observations only. Inspect `report.json` for violations (1),
-uncertainty or insufficient requested coverage (3). Replay a confirmed `regression.json`
-with `--plan`. Keep spec and projection files unchanged during reduction
-or replay stops with exit 2. Use `--shrink-budget 0` to disable reduction.
-Add [`--pbt-strategy coverage`](references/test-plans.md#guided-exploration-and-surviving-mutants)
-to prioritize less-tried state/action pairs. For an implementation mutant use
-`--cmd MUTANT --pbt-strategy mutation --mutation-action ACTION --reference-cmd ORIGINAL`.
-Count only `pbt.mutation.status == "detected"`. Reference and confirmation
-launches are independent of the shrink budget. No result proves equivalence.
-
-For a repeatable sequence use [serial implementation test plans](references/test-plans.md).
-Run `conformance --domain workflow SPEC OBS --plan FILE --cmd CMD --check-properties --json`.
-Exit 0 covers driven observations only, 1 means a violation, 2 an error, 3 incomplete or insufficient coverage and 5 an invalid projection.
-Use `capability --test-paths --json` for model-derived cases. Keep the independent requirement verdict separate.
-Check refusals as well as accepted paths. When other tests rely on a plan's cases, put the refusals in a second plan and replay both, as in
-[the payment plans](references/test-plans.md#plan-contract).
-
-Use `conformance --domain workflow --require-enabled` to test a serial implementation that must accept every certainly enabled request. A refusal then gives `ENABLED_REJECTED` (exit 1). Exit 0 covers only the driven observations. Add `--require-action-coverage` to require every drivable action to succeed at least once (exit 3 for missing coverage).
+For **optional / exploratory analysis** (not default CI gates): use [`meta --obs obs.toml --json-out report.json`](references/distinguish.md#classify-meta-survivors) to classify weakening survivors, [`xiryu test plan / source / diagnose / rank / triage / mutate`](references/test-plans.md) for gap/mutation/PBT workflows, and [`adequacy-review.md`](references/adequacy-review.md) for structured review loops. For xiryu self-tests in a checkout, run `python3 -B tests/run_tests.py -p 'test_selftest*.py'`. Treat suggestions as hypotheses requiring replay and human review.
 
 For `distinguish` and declarative `conformance --domain`, read [Observational distinguishing sequences and stdio replay](references/distinguish.md).
 Exit 0 (`DISTINGUISHED` / `MUTANTS_LISTED`) reports a shortest distinguishing sequence (and with `--cmd`, `MATCHES_LEFT` or `MATCHES_RIGHT`), exit 1 (`REPLAY_MISMATCH`) means the implementation disagreed with both models, exit 2 means input/model/TV/protocol error, exit 3 (`NO_DIFFERENCE` / `INCOMPLETE`) means no difference within horizon or current `obs.toml` / drivable actions (never full equivalence; includes `PROPERTY_ONLY_MUTATION`, `HIDDEN_ONLY_DIFFERENCE`, `UNDRIVEN_ENV_ONLY`), and exit 5 (`INVALID_TRACE`) means an `obs.toml` projection failure. `--json` emits `xiryu-distinguish/v1`, separating `model`, `replay.measured`, `exact_observation` (`REJECTION_GUARD_TRUE`, matching serial `trace refine`), and `conformance_semantics` (per-step rejection with unchanged state allowed + `NEVER_APPLIED`).

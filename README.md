@@ -8,37 +8,13 @@
 
 ---
 
-Run individual DSFL cases in pytest, Vitest, Jest, cargo test, Swift Testing, JUnit 5 or Go with the [test runner SDKs](sdk/README.md). Each package uses the shared checkout CLI and has its own dependencies.
+## Recommended workflows ([adoption guidance](docs/dsfl-adoption.ja.md))
 
-In a [serial Plan](skills/xiryu/references/test-plans.md#plan-contract), a run-level `NEVER_APPLIED` marks the contributing probes as violations even if a later step could not run. Unrelated incomplete cases remain incomplete.
-
-[Stateful property testing](skills/xiryu/references/test-plans.md#stateful-property-testing) generates DSFL action sequences, checks responses and forbidden states, and saves reproducible cases for SDK regression tests.
-
-Use `xiryu test plan generate` for fixed cases and `xiryu test diagnose` for review. With Python 3.11+ also use `xiryu test source` and `xiryu test rank`. Run `xiryu test diagnose --help` for options. Use [`test source --structure`](skills/xiryu/references/test-plans.md#structural-review) to review model laws and optionally trace Python dispatch. Use [`--propose DIR`](skills/xiryu/references/test-plans.md#proposal-feedback) for a short Markdown review and `--candidate DIR` to replay another abstraction. Use [review history](skills/xiryu/references/test-plans.md#review-history) to check for regressions with `--previous DIR` or retrieve a bounded excerpt with `--read-review DIR`. [Check changed drivers](skills/xiryu/references/test-plans.md#driver-review) with `--candidate-driver FILE` and compare detections with `--unit FILE`. Use [`--explain-survivors`](skills/xiryu/references/test-plans.md#surviving-edits) for opt-in Python expression traces after scoring.
-
-Use [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-test-cases) before replacing a plan. Exit 3 holds a proposal that drops cases or property checks. Replay a new `--retain FILE` plan. Read `test source --read-review DIR --focus retention` for lost checks across rounds.
-
-[Use `xiryu test plan guide --max-steps N`](skills/xiryu/references/test-plans.md#budgeted-test-guidance) to find missing input actions and fit AI-proposed probes into a total step budget. Replay any output, including partial plans on exit 3.
-
-[Analyze a serial run](skills/xiryu/references/test-plans.md#serial-plan-adequacy) with `test plan guide --report FILE --analysis-out DIR` to compare observed states, transitions and action orders with a finite model. Read `test source --read-review DIR --focus gaps` for examples.
-
-To [review a requirement against the implementation](skills/xiryu/references/test-plans.md#review-a-requirement-against-the-implementation), compare expected effects across paths. A `Decision review` summary requires manual review even when no hold reasons are listed.
-
-[Review test gaps](skills/xiryu/references/test-plans.md#reviewing-adequacy) with `test source --read-review DIR --focus decision` and `--focus gaps`. Use `--verify-target` when scoring edits, `test plan guide --strategy adequacy` for optional selection and `test plan reduce` to replay proposed deletions. Review holds and rerun before adoption.
-
-[Sample unit test gaps](skills/xiryu/references/test-plans.md#unit-call-gaps) with `test source --unit-gaps`. Compare argument classes and call order, then check rejection and side effects separately in a candidate driver.
-
-[Collect PBT counterexamples](skills/xiryu/references/test-plans.md#triage-independent-pbt-runs) with `xiryu test triage --runs N`. Each seed starts a fresh process. Exit 1 retains violations even when no signature reproduces. Add `--unit-review DIR` to prioritize enabled actions and sequences linked to sampled Python unit gaps.
-
-[Read triage findings](skills/xiryu/references/test-plans.md#read-findings-with-a-review) alongside a saved source review with `test source --read-review DIR --triage RUN --focus findings`. The lookup preserves the adoption decision.
-
-Use [`xiryu test mutate`](skills/xiryu/references/test-plans.md#implementation-mutations) to compare unit tests, fixed plans and PBT on isolated Python or Rust edits. Recheck proposed requirements without changing the original files. Reserve source lines with `--holdout-lines 23,26,29` to measure gains and losses after selection on the payment example.
-
-[Diagnose missing requirements](skills/xiryu/references/test-plans.md#diagnose-requirement-gaps) in a built checkout. Check a driver against independent requirements, compare implementation variants and replay proposed tests before changing the contract. Use `--pbt-plan FILE` with the diagnosis script to replay generated paths against surviving variants. Add `--suggest-obs` to test hidden return values and side effects exposed by the driver.
-
-[Review source in all six SDK languages](skills/xiryu/references/test-plans.md#source-review) for possible missing operations, returns and writes with `scripts/dsfl_source.py`. [Rank observation candidates](skills/xiryu/references/test-plans.md#rank-observation-candidates) by distinct failure histories, optionally weighting business importance and cost. Use `--holdout` to check the fixed order on separate variants.
-
-[Audit API conditions](skills/xiryu/references/adequacy-review.md#audit-project-adapter-evidence) against a declarative spec, a serial Plan and optional project records. The experimental checkout scripts keep API reach separate from conformance.
+- **Settle requirements before implementing:** for changes involving state, operation order, permissions, retries, or interruption, write a small (~20-line) declarative DSFL and run `check`, `ambiguity`, `capability`, `judgment`, and `diff` ([guide](skills/xiryu/references/requirements-first.md)).
+- **CI guard packs:** run `xiryu guard compose|k8s|terraform|postgres|mysql` directly in CI for configuration and zero-downtime SQL migration checks.
+- **Implementation checks:** replay runtime logs with `trace check --domain`, keep fixed regression `conformance --plan` cases (runnable in pytest, Vitest, Jest, cargo test, Swift Testing, JUnit 5, and Go via the [test runner SDKs](sdk/README.md)), or run differential checks against an existing reference implementation.
+- **When not to write a model:** skip DSFL modeling for plain calculations or conversions, stateless transforms, or when an existing reference implementation already serves as the oracle — test boundaries directly or run differential checks instead.
+- **Optional / exploratory `xiryu test` tools:** `test plan`, `test source`, `test diagnose`, `test rank`, `test triage`, and `test mutate` are exploratory adequacy, PBT, and mutation workflows documented in [`skills/xiryu/references/test-plans.md`](skills/xiryu/references/test-plans.md) and [`skills/xiryu/references/adequacy-review.md`](skills/xiryu/references/adequacy-review.md). They are **not** default CI gates; treat their outputs as hypotheses for manual review.
 
 ## 60-second quickstart with your AI agent (no CLI commands to memorize)
 
@@ -324,8 +300,8 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `domain init` | native | |
 | `domain extract` | native | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | native | writes `.sqlm`; checking it (`check --domain sql_migration`) is delegated |
-| `test <plan, triage, diagnose>` | native | Plan generation, comparison, guidance and reduction, collecting PBT failures and diagnosing requirement gaps. The drivers run without Python too. |
-| `test` | delegated | `source` and `mutate`: source review and implementation mutations (Python 3.11+). They call the native binary for models, plans and replays. `rank` is native except for its source review, which runs `test source` and exits 2 without Python. |
+| `test <plan, triage, diagnose>` | native | (optional / exploratory) Plan generation, comparison, guidance and reduction, collecting PBT failures and diagnosing requirement gaps. The drivers run without Python too. |
+| `test` | delegated | (optional / exploratory) `source` and `mutate`: source review and implementation mutations (Python 3.11+). They call the native binary for models, plans and replays. `rank` is native except for its source review, which runs `test source` and exits 2 without Python. |
 <!-- cli-coverage:end -->
 
 The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `test source` / `mutate`, the source review of `test rank` and

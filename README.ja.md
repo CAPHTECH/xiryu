@@ -8,37 +8,13 @@
 
 ---
 
-[テストランナー用 SDK](sdk/README.md) を使うと、pytest、Vitest、Jest、cargo test、Swift Testing、JUnit 5、Go で DSFL のケースごとに結果を確認できます。各パッケージは同じ CLI を使い、依存関係は言語別に管理します。
+## 推奨ワークフロー（[導入判断](docs/dsfl-adoption.ja.md)）
 
-[逐次Plan](skills/xiryu/references/test-plans.md#plan-contract)で全体が `NEVER_APPLIED` になると、対象操作を試したプローブは後続操作を実行できなくても違反になります。無関係な未完了ケースは未完了のままです。
-
-[状態を持つプロパティベーステスト（PBT）](docs/stateful-pbt.ja.md)では、DSFLから操作列を生成し、実装の応答と禁止条件を検査します。再現できた反例はSDKで回帰テストに使えます。
-
-固定ケースは `xiryu test plan generate`、要求の見直しは `xiryu test diagnose` を使います。Python 3.11 以上があれば `xiryu test source` と `xiryu test rank` も使えます。オプションは `xiryu test diagnose --help` で確認できます。 [`test source --structure`](docs/structure-source.ja.md) ではモデルの構造と、明示指定時に Python の実際の呼び出しを照合できます。[`--propose DIR`](docs/structure-source.ja.md#改善案の再検証) で短い診断を表示し、`--candidate DIR` で別の抽象化を再検証できます。[反復評価](docs/structure-source.ja.md#反復評価)では `--previous DIR` で退行を確認し、`--read-review DIR` で根拠を絞り込めます。[`--candidate-driver FILE`](docs/structure-source.ja.md#ドライバーの変更を検査する) で変更前後を照合し、`--unit FILE` で通常テストへの追加検出を測れます。[`--explain-survivors`](docs/structure-source.ja.md#生存変異の調査) で採点後に Python の変異箇所と観測の差を調べられます。
-
-Plan の差し替え前に [`xiryu test plan compare`](skills/xiryu/references/test-plans.md#retain-test-cases) で消えたケースとプロパティ検査を確認します。保留は終了3です。`--retain FILE` で保存した新しい Plan を再実行します。要求の反復評価では `test source --read-review DIR --focus retention` で退行を確認できます。
-
-[`xiryu test plan guide --max-steps N`](skills/xiryu/references/test-plans.md#budgeted-test-guidance) で未検査の入力操作を調べ、利用者の AI が提案したケースを既存分を含む操作数の上限内で追加します。終了3でも一部を追加した Plan が出るため、`written` を確認して再実行します。
-
-[`test plan guide --report FILE --analysis-out DIR`](docs/structure-source.ja.md#逐次実行の検証範囲) で到達状態・遷移・操作順と検査実績を比較できます。`test source --read-review DIR --focus gaps` で不足の例を確認します。
-
-[要求と実装の照合](skills/xiryu/references/test-plans.md#review-a-requirement-against-the-implementation)では、操作経路ごとに期待する効果を比較します。`Decision review` は保留理由が空でも人による確認が必要です。
-
-[検査の不足と保留理由](skills/xiryu/references/test-plans.md#reviewing-adequacy)を `test source --read-review DIR --focus decision` と `--focus gaps` で確認できます。変異の実行対象の照合には `--verify-target`、追加ケースの選択には `test plan guide --strategy adequacy`、探索ケースの削減案の再検査には `test plan reduce` を使います。[実障害の評価結果](research/independent/README.md)も参照してください。
-
-[`test source --unit-gaps`](docs/structure-source.ja.md#通常テストと観測の不足) で、通常テストで確認できなかった引数や呼び出し順を調べ、別案の拒否・入力消費・状態変化を個別に検査できます。
-
-[`xiryu test triage --runs N`](skills/xiryu/references/test-plans.md#triage-independent-pbt-runs) はシードごとにプロセスを起動し直し、複数の反例を収集します。再現できない違反も終了コード1に反映します。`--unit-review DIR` で Python の通常テストで未観測だった呼び出しに対応する操作や順序を優先できます。
-
-[`test source --read-review DIR --triage RUN --focus findings`](skills/xiryu/references/test-plans.md#read-findings-with-a-review) で、採否と反例をまとめて確認できます。参照しても採否は変わりません。
-
-[`xiryu test mutate`](docs/implementation-mutation.ja.md) は Python・Rust の実装を一時コピーで変異させ、通常テスト、固定 Plan、PBT の検出力を比較します。要求と観測の候補を、原本を変更せずに再評価できます。 payment 例では `--holdout-lines 23,26,29` で候補選択に使わない変異を予約し、検出の増減を測れます。
-
-[要求の不足を診断する手順](docs/requirement-diagnosis.ja.md)では、ビルド済みのチェックアウトで要求から実装を検査し、比較用の実装が通過した原因を探ります。要求の変更候補と回帰テストを採用前に再実行できます。診断スクリプトに `--pbt-plan FILE` を渡すと、通過した比較対象にPBTの操作列を再実行します。`--suggest-obs` でドライバーが出力する戻り値や副作用の観測候補を検査できます。
-
-[SDKの6言語に対応した静的解析](docs/requirement-diagnosis.ja.md#source-review)で未定義の操作、戻り値、書き込みからDSFLの拡張候補を抽出できます。[観測候補の順位付け](docs/requirement-diagnosis.ja.md#ranking)では、異なる失敗履歴の数に業務上の重要度とコストを反映し、`--holdout` で順位を固定して別の変異を評価できます。
-
-[API 条件の照合](docs/api-audit.ja.md)では、宣言的な仕様、直列 Plan、任意の呼出し記録を比較します。ビルド済みのチェックアウトで使う実験用スクリプトで、API への到達とテストの成否を分けて確認できます。
+- **実装前に小さな DSFL で要求を固める:** 状態・操作順・権限・再試行・中断が関わる変更では、20 行程度の宣言的 DSFL を書き、`check`・`ambiguity`・`capability`・`judgment`・`diff` を回します（[手順](skills/xiryu/references/requirements-first.md)）。
+- **CI の `guard` パック:** 設定ファイルやゼロダウンタイム SQL マイグレーションの検査として `xiryu guard compose|k8s|terraform|postgres|mysql` を CI で実行します。
+- **実装の確認:** 実行ログを `trace check --domain` で照合し、再現確認した不具合は固定の `conformance --plan` 回帰テスト（[テストランナー用 SDK](sdk/README.md) で pytest / Vitest / Jest / cargo test / Swift Testing / JUnit 5 / Go から実行可）として残します。別実装や標準ライブラリがある場合は差分照合を使います。
+- **モデルを書かないケース:** 単純な計算・変換、状態を持たない処理、正解にできる既存実装がすでにある処理では DSFL を書かず、境界値の通常テストや差分照合を優先します。
+- **任意・探索/研究用の `xiryu test` ツール群:** `test plan`・`test source`・`test diagnose`・`test rank`・`test triage`・`test mutate` は、テスト不足や変異を調べる探索的ワークフローです（[`skills/xiryu/references/test-plans.md`](skills/xiryu/references/test-plans.md)・[`skills/xiryu/references/adequacy-review.md`](skills/xiryu/references/adequacy-review.md)）。CI の標準ゲートにはせず、提案は必ず再生と人間確認を経た仮説として扱ってください。
 
 ## AI エージェントで 60 秒体験（コマンドを覚える必要なし）
 
@@ -261,8 +237,8 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `domain init` | ネイティブ | |
 | `domain extract` | ネイティブ | Compose / Kubernetes / Terraform |
 | `domain sql-extract` | ネイティブ | `.sqlm` を出力。その検査（`check --domain sql_migration`）は委譲 |
-| `test <plan, triage, diagnose>` | ネイティブ | 計画の生成・比較・補充・縮小、PBT の反例収集、要求の不足の診断。ドライバーの実行にも Python は不要 |
-| `test` | 委譲 | `source`・`mutate`（実装解析、実装の変異テスト。Python 3.11 以上が必要）。モデル・計画・再生はネイティブのバイナリを呼ぶ。`rank`（観測の順位付け）はソース解析だけ `test source` に委譲し、それ以外はネイティブ。Python がなければ終了 2 |
+| `test <plan, triage, diagnose>` | ネイティブ | （任意・探索/研究用）計画の生成・比較・補充・縮小、PBT の反例収集、要求の不足の診断。ドライバーの実行にも Python は不要 |
+| `test` | 委譲 | （任意・探索/研究用）`source`・`mutate`（実装解析、実装の変異テスト。Python 3.11 以上が必要）。モデル・計画・再生はネイティブのバイナリを呼ぶ。`rank`（観測の順位付け）はソース解析だけ `test source` に委譲し、それ以外はネイティブ。Python がなければ終了 2 |
 <!-- cli-coverage:end -->
 
 ネイティブ CLI は `trace refine`（`--concurrent` を含む）、`trace attest`、`test source`・`mutate`、`test rank` のソース解析、SQL 用の `guard` を `xiryu-forge/delegate.py` に委譲します。`trace check` と設定ファイル用の `guard` はネイティブで動きます（#137）。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。
