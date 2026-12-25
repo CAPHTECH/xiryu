@@ -278,7 +278,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `compose` | native | Compose declarative DSFLs or Boolean .xry files in TOML or JSON. Inspect regression paths and run `test plan generate --compose MODEL [--depth N] [--max-tuples N] --out DIR` on SAFE products. [Checkout example](skills/xiryu/references/composition.md) |
 | `diff` | native | Shortest distinguishing finite history for two declarative DSFL versions under `--domain`, or one spec across `--old-domain` / `--new-domain` (optional `--allow` with DRAT certification) |
 | `capability` | native | Action-sequence reachability (`capability`) and conditional enabledness (`must_enable`) on a declarative DSFL |
-| `ambiguity` | native | Search one finite-state safety model (`.xry` or declarative DSFL) for observationally diverging execution pairs on identical initial state and external inputs |
+| `ambiguity` | native | Search one finite-state safety model (`.xry` or declarative DSFL) for observationally diverging execution pairs on identical initial state and external inputs (`--max-findings N` batches distinct divergences for `judgment --from-ambiguity`) |
 | `judgment` | native | Present `diff`/`ambiguity` examples to stakeholders, store explicit human decisions (`xiryu-judgments/v1`), re-check against future specs, and detect baseline tampering (`--baseline`) |
 | `refine` | native | `.xry` and declarative DSFLs, including ranking, deadlock freedom and liveness |
 | `structure` | native | `.xry` and declarative DSFLs. A Python DSFL exits 2: audit the `.xry` of `check --domain NAME --emit-xry` |

@@ -193,6 +193,7 @@ DECLARATIVE_EXAMPLES = {
     "api/payment_v2_capabilities.txt",  # exercised by test_capability.CapabilityTest
     "api/payment_v2.judgments.json",  # exercised by test_judgment.JudgmentTest
     "api/payment_webhook_ambiguity.dsl",  # exercised by test_ambiguity.AmbiguityTest
+    "api/crash_between_decision.dsl",  # exercised by test_requirement_workflow_sugar.RequirementWorkflowSugarTest
     "api/payment_diff_allow.toml",  # exercised by test_diff.DiffTest via diff --allow
     "mobile/offline_sync_safe.dsl",
     "mobile/offline_sync_unsafe.dsl",

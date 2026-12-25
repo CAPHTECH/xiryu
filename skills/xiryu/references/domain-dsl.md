@@ -83,3 +83,16 @@ See `xiryu-proof/DECL_MODEL_GAP.md` for the full stage-by-stage boundary map and
   - `(cd xiryu-forge-rs && cargo test --test decl_soundness_correspondence)` — exhaustive `2^(2n)` three-way check (direct fragment semantics ↔ Path B `SemObject` ↔ Path A CNF) + fault-injection calibration (`guard-inversion`, `missing-frame`, `drop-init`, `negate-forbid`, `drop-onehot`).
   - `(cd xiryu-forge-rs && cargo build --release --example decl_cnf_dump) && python3 xiryu-proof/decl_correspondence.py --dump-bin xiryu-forge-rs/target/release/examples/decl_cnf_dump` — exact clause-for-clause Lean `#eval` ↔ Rust CNF match + exhaustive state pairs + fault-injection detection.
 - **Reporting discipline:** keep (1) Lean model theorems, (2) finite Rust correspondence checks, and (3) per-run `xiryu-kernel` DRAT certificates strictly distinct; never claim "full DSFL proved" or "entire Rust implementation proved".
+
+## Concise action syntax for requirement-first models
+
+Both forms desugar directly inside `xiryu-decl-ir` into ordinary `action` declarations before Path A / Path B lowering, so 1-step DRAT TV, explicit search, `meta`, `structure`, `diff`, `ambiguity`, `capability`, and `trace check --domain` all work identically with no new reserved keywords:
+
+- **Grouped actions** (`action a, b, c: <guard> => <effect>`): expands one shared guard and effect across multiple distinct action identifiers (cannot be combined with parameterized `(k in ...)` syntax; duplicates and empty entries fail with exit `2`).
+- **Prioritized decision tables** (`action first_match [<header_guard>] { name_1: g_1 => eff_1 ... }`): each branch guard automatically conjoins `(<header_guard>)` (when present) and `not (g_j)` for all earlier branches `j < i`. A plain action literally named `action first_match: ...` continues to parse normally. `#:` annotations are not attached to a `first_match` block header.
+
+Runnable example (combining grouped actions, `first_match`, and a crash-between external side effect vs local persistence boundary):
+
+```sh
+xiryu check --domain protocol examples/api/crash_between_decision.dsl   # VERIFIED, exit 0
+```

@@ -235,6 +235,7 @@ Exit 0 complete match or allowed, 1 disallowed difference or acceptance change, 
         val(&["--allow"]),
         int(&["--depth"]),
         int(&["--max-states"]),
+        int(&["--max-findings"]),
         flag(&["--json"]),
     ],
 );
@@ -260,6 +261,7 @@ Exit 0 all satisfied, 1 unsatisfied, 2 error or unsupported, 3 unreachable or in
         val(&["--must-enable"]),
         int(&["--depth"]),
         int(&["--max-states"]),
+        int(&["--max-findings"]),
         flag(&["--json"]),
         flag(&["--test-paths"]),
     ],
@@ -527,7 +529,7 @@ Exit 0 distinguished or listed, 1 the implementation fits neither model, 2 error
 );
 
 pub(crate) const AMBIGUITY: Cmd = cmd(
-    r#"usage: xiryu ambiguity [-h] [--domain DOMAIN_OR_TOML] [--input-actions ACT1,ACT2,...] [--env-actions ACT1,ACT2,...] [--internal-actions ACT1,ACT2,...] --observe VAR1,VAR2,... [--compare-when EXPR] [--inputs ACT1,ACT2,... | --depth N] [--max-internal-steps N] [--max-states N] [--json] SPEC
+    r#"usage: xiryu ambiguity [-h] [--domain DOMAIN_OR_TOML] [--input-actions ACT1,ACT2,...] [--env-actions ACT1,ACT2,...] [--internal-actions ACT1,ACT2,...] --observe VAR1,VAR2,... [--compare-when EXPR] [--inputs ACT1,ACT2,... | --depth N] [--max-internal-steps N] [--max-states N] [--max-findings N] [--json] SPEC
 
 Search a single finite-state safety model for two requirement-satisfying executions with the same initial state and external inputs that diverge in observable outcomes (decision material, not automatically a defect).
   --domain DOMAIN_OR_TOML         Declarative .toml DSFL (omit for core .xry)
@@ -540,6 +542,7 @@ Search a single finite-state safety model for two requirement-satisfying executi
   --depth N                       Maximum external sequence length to search (default: spec horizon)
   --max-internal-steps N          Maximum internal steps per round (default: unbounded within --max-states)
   --max-states N                  Search-node and per-enumeration budget (default: 50000)
+  --max-findings N                Maximum distinct divergences to collect (1..=64, default: 1)
   --json                          Emit xiryu-ambiguity/v1 JSON with both replayed traces
   -h, --help                      Show this help
 Exit 0 no divergence within horizon, 1 observational divergence (decision material), 2 error or unsupported, 3 unexecutable or incomplete."#,
@@ -554,6 +557,7 @@ Exit 0 no divergence within horizon, 1 observational divergence (decision materi
         Opt { names: &["--depth"], nargs: Nargs::One, ty: Ty::Int, group: 1 },
         int(&["--max-internal-steps"]),
         int(&["--max-states"]),
+        int(&["--max-findings"]),
         flag(&["--json"]),
     ],
 );
@@ -616,6 +620,7 @@ Exit 0 satisfied/recorded/presented, 1 collision/contradictory/tampered, 2 error
         flag(&["--allow-judgment-change"]),
         int(&["--depth"]),
         int(&["--max-states"]),
+        int(&["--max-findings"]),
         flag(&["--json"]),
     ],
 );

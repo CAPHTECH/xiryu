@@ -926,6 +926,8 @@ struct SearchOutcome {
     status: &'static str,
     detail: String,
     witness: Option<WitnessPair>,
+    findings: Vec<WitnessPair>,
+    findings_capped: bool,
     beyond_horizon: bool,
 }
 
@@ -935,9 +937,20 @@ impl SearchOutcome {
             status,
             detail,
             witness: None,
+            findings: Vec::new(),
+            findings_capped: false,
             beyond_horizon,
         }
     }
+}
+
+type DivergenceKey = (State, Vec<usize>, Vec<usize>, Vec<usize>);
+
+fn divergence_key(w: &WitnessPair, obs_vars: &[usize]) -> DivergenceKey {
+    let oa = extract_obs(&w.path_a.last().unwrap().state, obs_vars);
+    let ob = extract_obs(&w.path_b.last().unwrap().state, obs_vars);
+    let (lo, hi) = if oa <= ob { (oa, ob) } else { (ob, oa) };
+    (w.initial_state.clone(), w.common_inputs.clone(), lo, hi)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1003,10 +1016,17 @@ fn build_verified_witness(
         detail,
         witness: Some(WitnessPair {
             initial_state: path_a[0].state.clone(),
+            common_inputs: ext_a.clone(),
+            path_a: path_a.clone(),
+            path_b: path_b.clone(),
+        }),
+        findings: vec![WitnessPair {
+            initial_state: path_a[0].state.clone(),
             common_inputs: ext_a,
             path_a,
             path_b,
-        }),
+        }],
+        findings_capped: false,
         beyond_horizon: false,
     })
 }
@@ -1019,9 +1039,13 @@ fn check_closed_for_divergence(
     closed_nodes: &[usize],
     expected_fixed: Option<&[usize]>,
     cap: usize,
-) -> Search<(bool, Option<SearchOutcome>)> {
+    max_findings: usize,
+    seen_keys: &mut BTreeSet<DivergenceKey>,
+    findings: &mut Vec<WitnessPair>,
+) -> Search<(bool, bool)> {
     let mut saw_compare = false;
-    let mut first: Option<(Vec<usize>, usize)> = None;
+    let mut obs_nodes: Vec<(Vec<usize>, usize)> = Vec::new();
+    let mut seen_obs: BTreeSet<Vec<usize>> = BTreeSet::new();
     for &nid in closed_nodes {
         let st = &arena[nid].state;
         if !model.is_compare_point(st, &part.internals, cap)? {
@@ -1029,25 +1053,44 @@ fn check_closed_for_divergence(
         }
         saw_compare = true;
         let obs = extract_obs(st, obs_vars);
-        match &first {
-            None => first = Some((obs, nid)),
-            Some((obs_a, nid_a)) if *obs_a != obs => {
-                let outcome = build_verified_witness(
-                    model,
-                    part,
-                    obs_vars,
-                    arena,
-                    *nid_a,
-                    nid,
-                    expected_fixed,
-                    cap,
-                )?;
-                return Ok((true, Some(outcome)));
-            }
-            Some(_) => {}
+        if seen_obs.insert(obs.clone()) {
+            obs_nodes.push((obs, nid));
         }
     }
-    Ok((saw_compare, None))
+    if obs_nodes.len() < 2 {
+        return Ok((saw_compare, false));
+    }
+    for i in 0..obs_nodes.len() {
+        for j in (i + 1)..obs_nodes.len() {
+            let nid_a = obs_nodes[i].1;
+            let nid_b = obs_nodes[j].1;
+            let outcome = build_verified_witness(
+                model,
+                part,
+                obs_vars,
+                arena,
+                nid_a,
+                nid_b,
+                expected_fixed,
+                cap,
+            )?;
+            let Some(w) = outcome.witness else {
+                continue;
+            };
+            let key = divergence_key(&w, obs_vars);
+            if !seen_keys.insert(key) {
+                continue;
+            }
+            if findings.len() >= max_findings {
+                return Ok((saw_compare, true));
+            }
+            findings.push(w);
+            if max_findings == 1 {
+                return Ok((saw_compare, false));
+            }
+        }
+    }
+    Ok((saw_compare, false))
 }
 
 fn load_safe_initials(model: &Model, cap: usize) -> Search<Result<Vec<State>, &'static str>> {
@@ -1080,6 +1123,47 @@ enum SearchMode<'a> {
     Depth(usize),
 }
 
+fn finalize_divergent(
+    mut findings: Vec<WitnessPair>,
+    capped: bool,
+    max_findings: usize,
+    beyond_horizon: bool,
+) -> SearchOutcome {
+    let detail = if max_findings == 1 {
+        format!(
+            "observational divergence after {} external action(s) (both executions satisfy all safety requirements)",
+            findings[0].common_inputs.len()
+        )
+    } else if capped {
+        format!(
+            "found {} distinct observational divergence(s) (both executions satisfy all safety requirements), capped at --max-findings={max_findings}",
+            findings.len()
+        )
+    } else {
+        format!(
+            "found {} distinct observational divergence(s) (both executions satisfy all safety requirements)",
+            findings.len()
+        )
+    };
+    let witness = findings.first().map(|w| WitnessPair {
+        initial_state: w.initial_state.clone(),
+        common_inputs: w.common_inputs.clone(),
+        path_a: w.path_a.clone(),
+        path_b: w.path_b.clone(),
+    });
+    if max_findings == 1 {
+        findings.truncate(1);
+    }
+    SearchOutcome {
+        status: "DIVERGENT",
+        detail,
+        witness,
+        findings,
+        findings_capped: capped,
+        beyond_horizon,
+    }
+}
+
 fn run_search(
     model: &Model,
     part: &ActionPartition,
@@ -1087,6 +1171,7 @@ fn run_search(
     mode: SearchMode<'_>,
     max_internal_steps: Option<usize>,
     cap: usize,
+    max_findings: usize,
 ) -> Search<SearchOutcome> {
     let safe_inits = match load_safe_initials(model, cap)? {
         Ok(s) => s,
@@ -1097,6 +1182,9 @@ fn run_search(
     let mut any_truncated = false;
     let mut trunc_reason = String::new();
     let mut any_compare = false;
+    let mut seen_keys: BTreeSet<DivergenceKey> = BTreeSet::new();
+    let mut findings: Vec<WitnessPair> = Vec::new();
+    let mut capped = false;
 
     match mode {
         SearchMode::Fixed(seq) => {
@@ -1169,7 +1257,7 @@ fn run_search(
                 }
                 if completed_seq {
                     any_finished_inputs = true;
-                    let (saw, found) = check_closed_for_divergence(
+                    let (saw, hit_cap) = check_closed_for_divergence(
                         model,
                         part,
                         obs_vars,
@@ -1177,12 +1265,19 @@ fn run_search(
                         &closed,
                         Some(seq),
                         cap,
+                        max_findings,
+                        &mut seen_keys,
+                        &mut findings,
                     )?;
-                    if let Some(outcome) = found {
-                        return Ok(outcome);
-                    }
                     any_compare |= saw;
+                    capped |= hit_cap;
+                    if (max_findings == 1 && !findings.is_empty()) || hit_cap {
+                        return Ok(finalize_divergent(findings, capped, max_findings, false));
+                    }
                 }
+            }
+            if !findings.is_empty() {
+                return Ok(finalize_divergent(findings, capped, max_findings, false));
             }
             if any_truncated {
                 return Ok(SearchOutcome::plain("INCOMPLETE", trunc_reason, false));
@@ -1234,13 +1329,23 @@ fn run_search(
                         max_internal_steps.unwrap()
                     );
                 }
-                let (saw, found) = check_closed_for_divergence(
-                    model, part, obs_vars, &arena, &closed, None, cap,
+                let (saw, hit_cap) = check_closed_for_divergence(
+                    model,
+                    part,
+                    obs_vars,
+                    &arena,
+                    &closed,
+                    None,
+                    cap,
+                    max_findings,
+                    &mut seen_keys,
+                    &mut findings,
                 )?;
-                if let Some(outcome) = found {
-                    return Ok(outcome);
-                }
                 any_compare |= saw;
+                capped |= hit_cap;
+                if (max_findings == 1 && !findings.is_empty()) || hit_cap {
+                    return Ok(finalize_divergent(findings, capped, max_findings, false));
+                }
                 let key: Vec<State> = closed.iter().map(|&id| arena[id].state.clone()).collect();
                 if trunc || seen_frontiers.insert(key) {
                     if seen_frontiers.len() > cap {
@@ -1315,13 +1420,23 @@ fn run_search(
                             max_internal_steps.unwrap()
                         );
                     }
-                    let (saw, found) = check_closed_for_divergence(
-                        model, part, obs_vars, &arena, &closed, None, cap,
+                    let (saw, hit_cap) = check_closed_for_divergence(
+                        model,
+                        part,
+                        obs_vars,
+                        &arena,
+                        &closed,
+                        None,
+                        cap,
+                        max_findings,
+                        &mut seen_keys,
+                        &mut findings,
                     )?;
-                    if let Some(outcome) = found {
-                        return Ok(outcome);
-                    }
                     any_compare |= saw;
+                    capped |= hit_cap;
+                    if (max_findings == 1 && !findings.is_empty()) || hit_cap {
+                        return Ok(finalize_divergent(findings, capped, max_findings, has_beyond_horizon));
+                    }
                     let key: Vec<State> =
                         closed.iter().map(|&id| arena[id].state.clone()).collect();
                     if trunc || seen_frontiers.insert(key) {
@@ -1338,6 +1453,12 @@ fn run_search(
                 }
             }
 
+            if !findings.is_empty() {
+                return Ok(finalize_divergent(findings, capped, max_findings, has_beyond_horizon));
+            }
+            if !findings.is_empty() {
+                return Ok(finalize_divergent(findings, capped, max_findings, has_beyond_horizon));
+            }
             if any_truncated {
                 return Ok(SearchOutcome::plain("INCOMPLETE", trunc_reason, has_beyond_horizon));
             }
@@ -1419,6 +1540,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     let mut depth: Option<usize> = None;
     let mut max_internal_steps: Option<usize> = None;
     let mut cap: usize = crate::decl::DEFAULT_EXPLICIT_MAX_STATES;
+    let mut max_findings: usize = 1;
     let mut json = false;
     let mut files: Vec<&str> = Vec::new();
 
@@ -1446,7 +1568,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 }
                 fixed_inputs = Some(take_opt_val(args, &mut i, inline, flag)?.to_owned());
             }
-            "--depth" | "--max-internal-steps" | "--max-states" => {
+            "--depth" | "--max-internal-steps" | "--max-states" | "--max-findings" => {
                 let raw = take_opt_val(args, &mut i, inline, flag)?;
                 let n = raw
                     .parse::<usize>()
@@ -1454,6 +1576,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 match flag {
                     "--depth" => depth = Some(n),
                     "--max-internal-steps" => max_internal_steps = Some(n),
+                    "--max-findings" => max_findings = n,
                     _ => cap = n,
                 }
             }
@@ -1479,6 +1602,9 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     if cap == 0 {
         return Err(CliErr::msg("--max-states must be positive"));
     }
+    if !(1..=64).contains(&max_findings) {
+        return Err(CliErr::msg("--max-findings must be in 1..=64"));
+    }
     if fixed_inputs.is_some() && depth.is_some() {
         return Err(CliErr::msg(
             "--inputs and --depth are mutually exclusive",
@@ -1500,7 +1626,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         None => SearchMode::Depth(effective_depth),
     };
 
-    let outcome = match run_search(&model, &part, &obs_vars, mode, max_internal_steps, cap) {
+    let outcome = match run_search(&model, &part, &obs_vars, mode, max_internal_steps, cap, max_findings) {
         Ok(r) => r,
         Err(ExploreError::Budget(m)) => {
             SearchOutcome::plain("INCOMPLETE", format!("search budget exhausted: {m}"), false)
@@ -1624,28 +1750,67 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 Json::Null,
             ),
         };
-        println!(
-            "{}",
-            Json::Object(vec![
-                ("schema".into(), Json::Str("xiryu-ambiguity/v1".into())),
-                ("status".into(), Json::Str(outcome.status.into())),
-                ("detail".into(), Json::Str(outcome.detail)),
-                ("advisory".into(), advisory),
-                ("scope".into(), Json::Str(scope)),
-                ("evidence".into(), Json::Str(evidence)),
-                ("action_partition".into(), partition_obj),
-                ("observed".into(), obs_arr),
-                ("comparison_point".into(), Json::Str(compare_desc)),
-                ("horizon".into(), horizon_obj),
-                ("initial_state".into(), init_j),
-                ("common_inputs".into(), inputs_j),
-                ("observation_a".into(), obs_a_j),
-                ("observation_b".into(), obs_b_j),
-                ("trace_a".into(), tr_a_j),
-                ("trace_b".into(), tr_b_j),
-            ])
-            .to_json_string()
-        );
+        let mut top = vec![
+            ("schema".into(), Json::Str("xiryu-ambiguity/v1".into())),
+            ("status".into(), Json::Str(outcome.status.into())),
+            ("detail".into(), Json::Str(outcome.detail)),
+            ("advisory".into(), advisory),
+            ("scope".into(), Json::Str(scope)),
+            ("evidence".into(), Json::Str(evidence)),
+            ("action_partition".into(), partition_obj),
+            ("observed".into(), obs_arr),
+            ("comparison_point".into(), Json::Str(compare_desc)),
+            ("horizon".into(), horizon_obj),
+            ("initial_state".into(), init_j),
+            ("common_inputs".into(), inputs_j),
+            ("observation_a".into(), obs_a_j),
+            ("observation_b".into(), obs_b_j),
+            ("trace_a".into(), tr_a_j),
+            ("trace_b".into(), tr_b_j),
+        ];
+        if max_findings > 1 {
+            let obs_names: Vec<String> = obs_vars.iter().map(|&vi| model.var_names[vi].clone()).collect();
+            let findings_json = Json::Array(
+                outcome
+                    .findings
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, w)| {
+                        let init_obj = model.state_json(&w.initial_state);
+                        let inputs_arr = inputs_json(&model, &part, &w.common_inputs);
+                        let oa_obj = model.obs_json(&w.path_a.last().unwrap().state, &obs_vars);
+                        let ob_obj = model.obs_json(&w.path_b.last().unwrap().state, &obs_vars);
+                        let inp_labels: Vec<String> = w
+                            .common_inputs
+                            .iter()
+                            .map(|&a| format!("{}:{}", part.kinds[a].as_str(), model.action_labels[a]))
+                            .collect();
+                        let q = format!(
+                            "After [{}] from {}, should observed {} be {} or {}?",
+                            inp_labels.join(", "),
+                            init_obj.to_json_string(),
+                            obs_names.join(","),
+                            oa_obj.to_json_string(),
+                            ob_obj.to_json_string()
+                        );
+                        Json::Object(vec![
+                            ("index".into(), Json::Int((idx + 1) as i64)),
+                            ("initial_state".into(), init_obj),
+                            ("common_inputs".into(), inputs_arr),
+                            ("observation_a".into(), oa_obj),
+                            ("observation_b".into(), ob_obj),
+                            ("trace_a".into(), trace_json(&model, &part, &w.path_a)),
+                            ("trace_b".into(), trace_json(&model, &part, &w.path_b)),
+                            ("question".into(), Json::Str(q)),
+                        ])
+                    })
+                    .collect(),
+            );
+            top.push(("finding_count".into(), Json::Int(outcome.findings.len() as i64)));
+            top.push(("findings_capped".into(), Json::Bool(outcome.findings_capped)));
+            top.push(("findings".into(), findings_json));
+        }
+        println!("{}", Json::Object(top).to_json_string());
     } else {
         println!("[xiryu] Result: {}", outcome.status);
         println!("[xiryu] Detail: {}", outcome.detail);
@@ -1654,7 +1819,36 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         }
         println!("[xiryu] Scope: {scope}");
         println!("[xiryu] Evidence: {evidence}");
-        if let Some(w) = &outcome.witness {
+        if max_findings > 1 && !outcome.findings.is_empty() {
+            let cap_note = if outcome.findings_capped {
+                format!(" (capped at {max_findings})")
+            } else {
+                String::new()
+            };
+            println!("[xiryu] Findings: {}{cap_note}", outcome.findings.len());
+            for (idx, w) in outcome.findings.iter().enumerate() {
+                let inputs_str: Vec<String> = w
+                    .common_inputs
+                    .iter()
+                    .map(|&a| format!("{}:{}", part.kinds[a].as_str(), model.action_labels[a]))
+                    .collect();
+                println!(
+                    "[xiryu] Finding {}/{}: Initial state: {}, Common external inputs: [{}]",
+                    idx + 1,
+                    outcome.findings.len(),
+                    model.state_json(&w.initial_state).to_json_string(),
+                    inputs_str.join(", ")
+                );
+                println!(
+                    "  Option A: {}",
+                    model.obs_json(&w.path_a.last().unwrap().state, &obs_vars).to_json_string()
+                );
+                println!(
+                    "  Option B: {}",
+                    model.obs_json(&w.path_b.last().unwrap().state, &obs_vars).to_json_string()
+                );
+            }
+        } else if let Some(w) = &outcome.witness {
             println!(
                 "[xiryu] Initial state: {}",
                 model.state_json(&w.initial_state).to_json_string()
@@ -1736,7 +1930,7 @@ mod tests {
         );
         let part = build_partition(&m, &["pay".into()], &[], &["finish".into()]).unwrap();
         let obs = resolve_observe(&m, &["shipped".into()]).unwrap();
-        let out = run_search(&m, &part, &obs, SearchMode::Depth(3), None, 50000).unwrap();
+        let out = run_search(&m, &part, &obs, SearchMode::Depth(3), None, 50000, 1).unwrap();
         assert_eq!(out.status, "NO_DIVERGENCE", "{}", out.detail);
     }
 
@@ -1760,7 +1954,7 @@ mod tests {
         )
         .unwrap();
         let obs = resolve_observe(&m, &["shipments".into()]).unwrap();
-        let out = run_search(&m, &part, &obs, SearchMode::Depth(4), None, 50000).unwrap();
+        let out = run_search(&m, &part, &obs, SearchMode::Depth(4), None, 50000, 1).unwrap();
         assert_eq!(out.status, "DIVERGENT", "{}", out.detail);
         let w = out.witness.unwrap();
         assert_eq!(w.common_inputs.len(), 2);
@@ -1804,7 +1998,7 @@ mod tests {
         )
         .unwrap();
         let obs = resolve_observe(&m, &["out".into()]).unwrap();
-        let out = run_search(&m, &part, &obs, SearchMode::Depth(2), None, 50000).unwrap();
+        let out = run_search(&m, &part, &obs, SearchMode::Depth(2), None, 50000, 1).unwrap();
         assert_eq!(out.status, "NO_DIVERGENCE", "{}", out.detail);
     }
 }

@@ -263,3 +263,24 @@ Ask whether the destination's lookup rules should apply after conversion.
 The direct check caught the same cases once given the conversion path.
 The relations are manually supplied. Agreement cannot rule out shared
 bugs or establish that the requirements are sufficient.
+
+## Batch discovery into `judgment` (`--max-findings N`)
+
+Pass `--max-findings N` (`1..=64`, default `1`) to collect multiple distinct divergences in one run
+(deduplicated by initial state, common external input sequence, and unordered observation pair).
+Without `--max-findings`, `xiryu-ambiguity/v1` keeps its exact single-witness schema. With
+`--max-findings N` (`N > 1`), the JSON appends `finding_count`, `findings_capped`, and `findings`
+(each carrying `index`, `initial_state`, `common_inputs`, `observation_a`, `observation_b`,
+`trace_a`, `trace_b`, and a `question` string).
+
+Pass the saved JSON straight to `judgment --from-ambiguity` to record one `undecided` decision card
+per finding, then review them with `--present`:
+
+```sh
+xiryu ambiguity --domain protocol --input-actions ask --internal-actions c1,c2,c3 --observe out --max-findings 5 --json SPEC.dsl > amb.json
+xiryu judgment --domain protocol --store judgments.json --from-ambiguity amb.json --spec SPEC.dsl
+xiryu judgment --domain protocol --store judgments.json --present
+```
+
+`DIVERGENT` stays human decision material (never automatically a defect), and results remain bounded
+to the checked external horizon and `--max-findings` cap.
