@@ -147,6 +147,11 @@ fn parse_check_args(args: &[String]) -> Result<Option<CheckArgs>, CliErr> {
                 if v.trim().is_empty() {
                     return Err(CliErr::msg("--base-ref: must not be empty"));
                 }
+                if v.starts_with('-') {
+                    return Err(CliErr::msg(format!(
+                        "--base-ref: must not start with '-' (got {v:?})"
+                    )));
+                }
                 out.base_ref = Some(v);
             }
             "--json" => {
@@ -261,6 +266,11 @@ fn git_repo_toplevel(near: &Path) -> Option<PathBuf> {
 }
 
 fn verify_git_ref(toplevel: &Path, git_ref: &str) -> Result<(), CliErr> {
+    if git_ref.starts_with('-') {
+        return Err(CliErr::msg(format!(
+            "--base-ref: must not start with '-' (got {git_ref:?})"
+        )));
+    }
     let rev = format!("{git_ref}^{{commit}}");
     let out = probe_output(
         "git",
@@ -1358,5 +1368,15 @@ mod tests {
         let doc = build_report_json(&m, None, &runs, 0, &scope, &unmodeled);
         assert_eq!(doc.get("schema").and_then(Json::as_str), Some(REPORT_SCHEMA));
         assert_eq!(doc.get("result").and_then(Json::as_str), Some("PASS"));
+    }
+
+    #[test]
+    fn rejects_base_ref_starting_with_dash() {
+        let args = vec!["--base-ref=--all".to_owned()];
+        assert!(parse_check_args(&args).is_err());
+        let args2 = vec!["--base-ref".to_owned(), "-n".to_owned()];
+        assert!(parse_check_args(&args2).is_err());
+        assert!(verify_git_ref(Path::new("."), "--all").is_err());
+        assert!(verify_git_ref(Path::new("."), "-x").is_err());
     }
 }

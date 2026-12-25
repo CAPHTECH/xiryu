@@ -284,6 +284,12 @@ class ContractGateTest(unittest.TestCase):
             self.assertEqual(res_ref.returncode, 2)
             self.assertIn("ERROR", res_ref.stderr)
 
+            # Leading-dash base ref rejected (prevents git option injection)
+            for bad_ref in ("--all", "-n"):
+                res_dash = run_xiryu("contract", "check", f"--base-ref={bad_ref}", str(m_ok))
+                self.assertEqual(res_dash.returncode, 2)
+                self.assertIn("must not start with '-'", res_dash.stderr)
+
             # Output collision refused
             res_col = run_xiryu("contract", "check", "--json-out", str(m_ok), str(m_ok))
             self.assertEqual(res_col.returncode, 2)
@@ -336,6 +342,19 @@ class ContractGateTest(unittest.TestCase):
             self.assertTrue(Path(out_kv["sarif-file"]).is_file())
             self.assertTrue(Path(out_kv["markdown-file"]).is_file())
             self.assertIn("payment-boundary-demo", gh_summary.read_text(encoding="utf-8"))
+
+            # Reject leading-dash base-ref in action script before calling git.
+            env_dash = env.copy()
+            env_dash["INPUT_BASE_REF"] = "--all"
+            proc_dash = subprocess.run(
+                ["bash", str(ACTION_SCRIPT), "run"],
+                env=env_dash,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc_dash.returncode, 2)
+            self.assertIn("must not start with '-'", proc_dash.stderr)
 
 
 if __name__ == "__main__":

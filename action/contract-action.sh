@@ -46,6 +46,9 @@ cmd_run() {
 
   local -a args=(contract check)
   if [ -n "$base" ]; then
+    case "$base" in
+      -*) die "base-ref must not start with '-' (got '$base')" ;;
+    esac
     git rev-parse --verify --quiet "$base^{commit}" >/dev/null \
       || die "base-ref '$base' is not in the checkout; use actions/checkout with fetch-depth: 0"
     args+=(--base-ref "$base")
