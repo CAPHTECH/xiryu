@@ -22,6 +22,16 @@ These Rust examples require a checkout. Report their individual verdicts separat
 
 Use xiryu to find counterexamples and back claims with a mechanical checker result instead of your own reasoning.
 
+## Positioning & when NOT to use xiryu
+
+xiryu complements — rather than replaces — language-integrated verification, independent spec/policy languages, and existing linters. See [adoption guidance](../../docs/dsfl-adoption.ja.md) and the repository README for the single source of truth and empirical evidence:
+
+- **vs. language-integrated verification (e.g., Blood, Rattle, Verus):** xiryu decouples formal checks from runtime choice (V8 / Swift / JVM / Python / Go / DB / infra). Leave memory safety, bounds checks, ownership, and single-function pure logic to the language and unit tests; invoke xiryu outside the language (infra/DB/ops) and at multi-runtime contract boundaries.
+- **vs. independent spec / policy languages (e.g., Quint, FizzBee, P 3.0, Cedar):** dedicated ecosystems excel at protocol simulation or runtime policy evaluation. xiryu combines zero-dependency minimal proof kernels (`xiryu-kernel` DRAT / `xiryu-tt`), two-path 1-step translation validation on declarative DSFLs, mandatory `Scope` / `unmodeled` disclosure, a spec-health & change-audit suite (`ambiguity`, `capability`, `judgment`, `diff`, `structure`, `meta`), and an optional loose `codegraphen` bridge ([diff.md](references/diff.md)).
+- **vs. existing linters / scanners (e.g., Checkov, Trivy, OPA, Squawk):** `xiryu guard` does not compete on single-resource syntax lint rule counts or CVE coverage; it checks multi-resource composition (e.g., split SG CIDR unions) and concurrent rollout interaction bugs (e.g., zero-downtime SQL migrations), reporting unmodeled/unread inputs fail-closed.
+
+Do **not** recommend DSFL modeling for plain calculations/conversions, stateless transforms, cases with an existing reference oracle, memory-safety/bounds checks, broad single-resource lint/CVE scanning, or runtime authz evaluation — and never claim DSFL catches more defects than a careful plain-text checklist on a single prose spec (two blind comparisons reached the ceiling with no established difference) or replaces tests and independent review.
+
 ## When to trigger automatically (plain-language requests)
 
 Users do not need to mention xiryu, SAT, LTL, or CLI flags. When someone asks any of the questions below, run the matching check behind the scenes and report the verified result, counterexample, and exact scope:

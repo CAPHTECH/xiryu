@@ -16,6 +16,23 @@
 - **When not to write a model:** skip DSFL modeling for plain calculations or conversions, stateless transforms, or when an existing reference implementation already serves as the oracle — test boundaries directly or run differential checks instead.
 - **Optional / exploratory `xiryu test` tools:** `test plan`, `test source`, `test diagnose`, `test rank`, `test triage`, and `test mutate` are exploratory adequacy, PBT, and mutation workflows documented in [`skills/xiryu/references/test-plans.md`](skills/xiryu/references/test-plans.md) and [`skills/xiryu/references/adequacy-review.md`](skills/xiryu/references/adequacy-review.md). They are **not** default CI gates; treat their outputs as hypotheses for manual review.
 
+## Where xiryu fits (and when not to use it)
+
+This README and [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md) are the single source of truth for positioning and adoption decisions (the website in `site/` stays introductory). xiryu complements existing verification tools, spec languages, and linters rather than replacing them:
+
+| Comparison axis | Best suited for | What xiryu adds | Practical boundary |
+| :--- | :--- | :--- | :--- |
+| **Language-integrated verification** (e.g., Blood, Rattle, Verus) | Memory safety, bounds checks, ownership, and single-function pure logic inside a host language | Decouples formal checks from runtime choice (V8 / Swift / JVM / Python / Go / DB / infra) | Leave memory safety, bounds checks, and pure single-function logic to the language and normal tests; use xiryu outside the language (infra/DB/ops) and at multi-runtime contract boundaries |
+| **Independent spec / policy languages** (e.g., Quint, FizzBee, P 3.0, Cedar) | Dedicated distributed-protocol modeling/simulation ecosystems or runtime authorization policy evaluation | Zero-dependency minimal proof kernels (`xiryu-kernel` DRAT / `xiryu-tt`), two-path 1-step translation validation on declarative DSFLs, mandatory `Scope` / `unmodeled` disclosure, spec-health & change-audit suite (`ambiguity`, `capability`, `judgment`, `diff`, `structure`, `meta`), and an optional loose `codegraphen` bridge ([diff.md](skills/xiryu/references/diff.md)) | Use dedicated ecosystems for deep protocol simulation or runtime authz evaluation; choose xiryu when minimal-TCB proof auditing, mechanical change checks, and explicit `unmodeled` boundaries matter |
+| **Existing linters / scanners** (e.g., Checkov, Trivy, OPA, Squawk) | Broad single-resource IaC lint rule counts, CVE scanning, general org policies, and single-statement SQL syntax lint | `xiryu guard` targets multi-resource composition (e.g., union of split security groups exposing a DB) and concurrent rollout interaction bugs (e.g., zero-downtime SQL migrations interleaved with old/new app releases), failing closed with explicit `Scope` / `unmodeled` | Keep Checkov/Trivy/OPA/Squawk for broad single-resource rules and CVEs; add `xiryu guard` for composition and rollout interaction checks ([corpus results](docs/guard-corpus.md)) |
+
+**When NOT to use xiryu:**
+- Plain calculations, conversions, stateless transforms, or code with an existing reference oracle — test boundaries directly or run differential checks instead.
+- Memory safety, bounds checks, ownership, or single-function pure logic — rely on your language's type system, language-integrated verification, and unit tests.
+- Broad single-resource IaC lint, container CVE scanning, single-statement SQL syntax checks, or runtime authorization evaluation — use Checkov, Trivy, OPA, Squawk, or Cedar.
+- Expecting a defect-count uplift on a single prose spec alone — in two blind comparisons against plain-text checklists recorded in [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md), both groups reached the ceiling with no established difference. Model when mechanical re-checking (`diff` / `judgment` / `trace check --domain`) is worth maintaining.
+- Replacing unit tests or independent code review — in all five real changes evaluated in [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md), independent review still found bugs after tests passed.
+
 ## 60-second quickstart with your AI agent (no CLI commands to memorize)
 
 1. **Install once (skill + prebuilt native binary + bundled CaDiCaL; Linux / Apple Silicon macOS):**

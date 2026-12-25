@@ -49,6 +49,14 @@ ask "$new"                             # NO_DIVERGENCE, exit 0
 "$x" capability --domain workflow --capability "recv_payment_ok -> ship_order -> recv_payment_ok -> dedup_ignore" "$new"  # SATISFIED, exit 0
 ```
 
+## Choosing the right tool
+
+xiryu is meant to complement other verification approaches rather than replace them (canonical record: [adoption guidance](https://github.com/CAPHTECH/xiryu/blob/main/docs/dsfl-adoption.ja.md)):
+
+- **Language-integrated verification (e.g., Blood, Rattle, Verus):** leave memory safety, bounds checks, ownership, and single-function pure logic to the language and unit tests. Use xiryu outside the language (infra, DB, ops) and at multi-runtime contract boundaries (V8 / Swift / JVM / Python / Go).
+- **Independent spec / policy languages (e.g., Quint, FizzBee, P 3.0, Cedar):** prefer dedicated tools for rich protocol-simulation ecosystems or runtime authorization evaluation. xiryu focuses on zero-dependency minimal proof kernels (`xiryu-kernel` DRAT / `xiryu-tt`), two-path 1-step translation validation, mandatory `Scope` / `unmodeled` disclosure, the spec-health and change-audit suite (`ambiguity`, `capability`, `judgment`, `diff`, `structure`, `meta`), and an optional loose `codegraphen` bridge ([diff.md](diff.md)).
+- **Existing linters / scanners (e.g., Checkov, Trivy, OPA, Squawk):** keep them for single-resource IaC lint rule counts, CVE scans, and single-statement SQL syntax checks. Use `xiryu guard` for multi-resource composition (e.g., split security group CIDR unions) and concurrent rollout interactions (e.g., zero-downtime SQL migrations).
+
 ## What this does not establish
 
 - `NO_DIVERGENCE` covers the modeled inputs within the search depth. It says nothing about a case that is not in the list.
