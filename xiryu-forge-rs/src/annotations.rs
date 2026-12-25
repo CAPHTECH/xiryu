@@ -1365,7 +1365,19 @@ pub fn read_dsl_annotations(
                 );
             }
         } else if e.target_kind == "action" {
-            if let Some(t) = &e.target_name {
+            if !e.var_names.is_empty() {
+                for an in &e.var_names {
+                    out.by_action.insert(
+                        an.clone(),
+                        TargetAnnotation {
+                            target_name: Some(an.clone()),
+                            prop_group: None,
+                            prop_index: None,
+                            ..ann.clone()
+                        },
+                    );
+                }
+            } else if let Some(t) = &e.target_name {
                 out.by_action.insert(t.clone(), ann.clone());
             }
         }
@@ -1511,6 +1523,25 @@ fn dsl_line(
                 return Ok(None);
             }
         }
+        if canon == Some("action")
+            && rest
+                .strip_prefix("first_match")
+                .is_some_and(|r| r.starts_with(py_isspace) || r.starts_with('{'))
+        {
+            if let Some(&(first, _)) = pending.first() {
+                return Err(AnnotationError::new(
+                    cur_file,
+                    first,
+                    "orphan `#:` annotation block (`action first_match` block cannot be annotated)",
+                ));
+            }
+            let opens = code.matches('{').count() as isize;
+            let closes = code.matches('}').count() as isize;
+            if opens > closes {
+                *block_depth = opens - closes;
+            }
+            return Ok(None);
+        }
         if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
             let opens = code.matches('{').count() as isize;
             let closes = code.matches('}').count() as isize;
@@ -1589,7 +1620,17 @@ fn dsl_line(
             }
             "transition" | "action" => {
                 let lhs = py_strip(rest.split_once(':').map_or(rest, |(l, _)| l));
-                if let Some(name) = ident_prefix(lhs) {
+                if canon == "action" && lhs.contains(',') && !lhs.contains('(') {
+                    let names: Vec<String> = lhs
+                        .split(',')
+                        .filter_map(|p| ident_prefix(py_strip(p)).map(str::to_owned))
+                        .collect();
+                    for name in &names {
+                        w.extra_forbidden.insert(name.clone());
+                    }
+                    target_name = names.first().cloned();
+                    var_names = names;
+                } else if let Some(name) = ident_prefix(lhs) {
                     w.extra_forbidden.insert(name.to_owned());
                     target_name = Some(name.to_owned());
                 }

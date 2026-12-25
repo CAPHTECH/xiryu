@@ -627,6 +627,175 @@ fn field_kind_to_var_decl_parts(kind: &PoolFieldKind) -> (VarKind, VarValues, Va
     }
 }
 
+#[derive(Clone)]
+struct RawKv {
+    ln: usize,
+    fn_opt: Option<String>,
+    head: String,
+    rest: String,
+}
+
+fn is_first_match_header(rest: &str) -> bool {
+    rest.strip_prefix("first_match")
+        .is_some_and(|r| r.starts_with(char::is_whitespace) || r.starts_with('{'))
+}
+
+fn expand_first_match_block(
+    block_text: &str,
+    ln: usize,
+    fn_opt: Option<&str>,
+    head: &str,
+    max_transitions: usize,
+    act_raw: &mut Vec<RawKv>,
+) -> Result<(), DeclError> {
+    let after = block_text
+        .strip_prefix("first_match")
+        .unwrap_or(block_text)
+        .trim();
+    let (hdr, body) = split_last_brace_block(after, "action first_match", ln, fn_opt)?;
+    let header_guard = hdr.trim();
+    let mut prior_guards: Vec<String> = Vec::new();
+    let mut branch_count = 0usize;
+    for raw_line in body.lines() {
+        let line = strip_line_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((name_raw, rest)) = line.split_once(':') else {
+            return Err(spec_err(
+                "`action first_match` branch requires `<name>: <guard> => <effect>`",
+                Some(ln),
+                fn_opt,
+            ));
+        };
+        let name = name_raw.trim();
+        if name.contains(',') || name.contains('(') || name.contains(')') {
+            return Err(spec_err(
+                &format!("`action first_match` branch name {name:?} must be a single plain identifier"),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        if !is_ident(name) {
+            return Err(spec_err(
+                &format!("invalid action name {name:?} in `action first_match`"),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        let Some((guard_raw, eff_raw)) = rest.split_once("=>") else {
+            return Err(spec_err(
+                &format!("`action first_match` branch {name:?} requires `<guard> => <effect>`"),
+                Some(ln),
+                fn_opt,
+            ));
+        };
+        let guard = guard_raw.trim();
+        let eff = eff_raw.trim();
+        if guard.is_empty() || eff.is_empty() {
+            return Err(spec_err(
+                &format!("`action first_match` branch {name:?} requires non-empty guard and effect"),
+                Some(ln),
+                fn_opt,
+            ));
+        }
+        if act_raw.len() >= max_transitions {
+            return Err(DeclError::limit(format!(
+                "expanded `action first_match` exceeds `max_transitions`={max_transitions}"
+            )));
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if !header_guard.is_empty() {
+            parts.push(format!("({header_guard})"));
+        }
+        for prev in &prior_guards {
+            parts.push(format!("not ({prev})"));
+        }
+        parts.push(format!("({guard})"));
+        act_raw.push(RawKv {
+            ln,
+            fn_opt: fn_opt.map(str::to_owned),
+            head: head.to_owned(),
+            rest: format!("{name}: {} => {eff}", parts.join(" and ")),
+        });
+        prior_guards.push(guard.to_owned());
+        branch_count += 1;
+    }
+    if branch_count == 0 {
+        return Err(spec_err(
+            "`action first_match` requires at least one branch",
+            Some(ln),
+            fn_opt,
+        ));
+    }
+    Ok(())
+}
+
+fn expand_grouped_actions(act: &RawKv, max_transitions: usize) -> Result<Vec<RawKv>, DeclError> {
+    let Some((hdr_r, rest_r)) = act.rest.split_once(':') else {
+        return Ok(vec![act.clone()]);
+    };
+    let hdr = hdr_r.trim();
+    let mut depth = 0usize;
+    let mut has_top_comma = false;
+    for ch in hdr.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                has_top_comma = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    if !has_top_comma {
+        return Ok(vec![act.clone()]);
+    }
+    if hdr.contains('(') || hdr.contains(')') {
+        return Err(spec_err(
+            "cannot combine comma-separated action names with parameterized action syntax",
+            Some(act.ln),
+            act.fn_opt.as_deref(),
+        ));
+    }
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut names: Vec<&str> = Vec::new();
+    for part in hdr.split(',') {
+        let name = part.trim();
+        if name.is_empty() || !is_ident(name) {
+            return Err(spec_err(
+                &format!("invalid action name {name:?} in grouped `action` declaration"),
+                Some(act.ln),
+                act.fn_opt.as_deref(),
+            ));
+        }
+        if !seen.insert(name) {
+            return Err(spec_err(
+                &format!("duplicate action name {name:?} in grouped `action` declaration"),
+                Some(act.ln),
+                act.fn_opt.as_deref(),
+            ));
+        }
+        names.push(name);
+    }
+    if names.len() > max_transitions {
+        return Err(DeclError::limit(format!(
+            "{} expanded actions exceeds `max_transitions`={max_transitions}",
+            names.len()
+        )));
+    }
+    Ok(names
+        .into_iter()
+        .map(|name| RawKv {
+            ln: act.ln,
+            fn_opt: act.fn_opt.clone(),
+            head: act.head.clone(),
+            rest: format!("{name}: {rest_r}"),
+        })
+        .collect())
+}
+
 pub fn parse_declarative_spec(
     schema: &DeclarativeSchema,
     text: &str,
@@ -678,13 +847,6 @@ pub fn parse_declarative_spec(
         head: String,
         rest: String,
     }
-    struct RawKv {
-        ln: usize,
-        fn_opt: Option<String>,
-        head: String,
-        rest: String,
-    }
-
     let mut init_raw: Vec<RawLine> = Vec::new();
     let mut assume_raw: Vec<RawLine> = Vec::new();
     let mut tr_raw: Vec<RawKv> = Vec::new();
@@ -1273,6 +1435,14 @@ pub fn parse_declarative_spec(
                     "type" => parse_type_decl(&taken, b_ln, saved_fn.as_deref(), &mut types)?,
                     "struct" => parse_struct_decl(&taken, b_ln, saved_fn.as_deref(), &types, &mut structs, &mut struct_map)?,
                     "map" => parse_map_decl(&taken, b_ln, saved_fn.as_deref(), &types, &mut maps, &mut map_map)?,
+                    "action_first_match" => expand_first_match_block(
+                        &taken,
+                        b_ln,
+                        saved_fn.as_deref(),
+                        "action",
+                        schema.limits.max_transitions,
+                        &mut act_raw,
+                    )?,
                     _ => unreachable!(),
                 }
             }
@@ -1837,7 +2007,36 @@ pub fn parse_declarative_spec(
             }
             "deny" => deny_raw.push(RawKv { ln, fn_opt: sl.file.clone(), head: head.to_string(), rest: rest.to_string() }),
             "transition" => tr_raw.push(RawKv { ln, fn_opt: sl.file.clone(), head: head.to_string(), rest: rest.to_string() }),
-            "action" => act_raw.push(RawKv { ln, fn_opt: sl.file.clone(), head: head.to_string(), rest: rest.to_string() }),
+            "action" => {
+                if is_first_match_header(rest) {
+                    let bal = brace_balance(rest).map_err(|msg| {
+                        spec_err(&format!("{msg} inside `action first_match` body"), Some(ln), fn_opt)
+                    })?;
+                    if rest.contains('{') && bal == 0 {
+                        expand_first_match_block(
+                            rest,
+                            ln,
+                            fn_opt,
+                            head,
+                            schema.limits.max_transitions,
+                            &mut act_raw,
+                        )?;
+                    } else if bal > 0 {
+                        block_acc = Some(("action_first_match", ln, sl.file.clone(), rest.to_string()));
+                    } else {
+                        return Err(spec_err(
+                            "`action first_match` requires `{ <branches> }`",
+                            Some(ln),
+                            fn_opt,
+                        ));
+                    }
+                } else {
+                    let raw_kv = RawKv { ln, fn_opt: sl.file.clone(), head: head.to_string(), rest: rest.to_string() };
+                    for expanded in expand_grouped_actions(&raw_kv, schema.limits.max_transitions)? {
+                        act_raw.push(expanded);
+                    }
+                }
+            }
             "trans" => {
                 if rest.is_empty() {
                     return Err(spec_err(&format!("`{head}` requires an expression"), Some(ln), fn_opt));

@@ -65,6 +65,7 @@ SMOKE_TESTS = (
     "test_capability",
     "test_ambiguity",
     "test_judgment",
+    "test_requirement_workflow_sugar",
     "test_distinguish",
     "test_dsfl_plan",
     "test_plan_evidence",

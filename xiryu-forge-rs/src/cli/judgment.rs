@@ -966,7 +966,7 @@ fn import_from_ambiguity(
     spec_override: Option<&str>,
     domain_override: Option<&str>,
     title_override: Option<&str>,
-) -> Result<JudgmentEntry, CliErr> {
+) -> Result<Vec<JudgmentEntry>, CliErr> {
     let raw = read_utf8_file(amb_path)?;
     let label = py_path_str(amb_path);
     let doc = parse_json(&raw).map_err(|e| CliErr::spec(format!("{label}: invalid JSON: {e}")))?;
@@ -985,92 +985,115 @@ fn import_from_ambiguity(
     }
     let observed_vars = opt_str_list(obj, "observed", &label)?;
     let comparison_point = opt_str(obj, "comparison_point", &label)?;
-    let initial_state = match obj_get(obj, "initial_state") {
-        Some(Json::Object(fields)) => fields.clone(),
-        _ => return Err(CliErr::spec(format!("{label}: missing initial_state"))),
-    };
-    let common_inputs = match obj_get(obj, "common_inputs") {
-        Some(Json::Array(arr)) => arr.clone(),
-        _ => Vec::new(),
-    };
-    let obs_a = match obj_get(obj, "observation_a") {
-        Some(Json::Object(fields)) => fields.clone(),
-        _ => return Err(CliErr::spec(format!("{label}: missing observation_a"))),
-    };
-    let obs_b = match obj_get(obj, "observation_b") {
-        Some(Json::Object(fields)) => fields.clone(),
-        _ => return Err(CliErr::spec(format!("{label}: missing observation_b"))),
-    };
-    let trace_a = match obj_get(obj, "trace_a") {
-        Some(Json::Array(arr)) => arr.clone(),
-        _ => return Err(CliErr::spec(format!("{label}: missing trace_a"))),
-    };
-    let trace_b = match obj_get(obj, "trace_b") {
-        Some(Json::Array(arr)) => arr.clone(),
-        _ => return Err(CliErr::spec(format!("{label}: missing trace_b"))),
-    };
-    let acts_a = extract_actions_from_trace(&trace_a, &format!("{label}.trace_a"))?;
-    let acts_b = extract_actions_from_trace(&trace_b, &format!("{label}.trace_b"))?;
 
-    let obs_summary_a = Json::Object(obs_a.clone()).to_json_string();
-    let obs_summary_b = Json::Object(obs_b.clone()).to_json_string();
-    let id = store.next_id();
-    let title = title_override.map(str::to_string).unwrap_or_else(|| {
-        format!(
-            "Diverging observations on {}: {} vs {}",
-            observed_vars.join(","),
-            obs_summary_a,
-            obs_summary_b
-        )
-    });
-    let entry = JudgmentEntry {
-        id,
-        title,
-        status: "undecided".into(),
-        kind: None,
-        provenance: Provenance {
-            source_tool: "ambiguity".into(),
-            source_spec: spec_override.map(str::to_string).or_else(|| store.spec.clone()),
-            source_domain: domain_override
-                .map(str::to_string)
-                .or_else(|| store.domain.clone()),
-            source_ref: Some(label),
-            comparison_point,
-            diff_status: None,
-            observed_vars,
-        },
-        precondition: Precondition {
-            initial_state: Some(initial_state),
-            when: None,
-        },
-        action_sequence: Vec::new(),
-        common_inputs,
-        choices: vec![
-            ChoiceOption {
-                choice_id: "A".into(),
-                label: format!("Outcome A ({obs_summary_a})"),
-                observation: Some(obs_a),
-                action_sequence: acts_a,
-                trace: Some(trace_a),
-            },
-            ChoiceOption {
-                choice_id: "B".into(),
-                label: format!("Outcome B ({obs_summary_b})"),
-                observation: Some(obs_b),
-                action_sequence: acts_b,
-                trace: Some(trace_b),
-            },
-        ],
-        decision: DecisionSpec::empty(),
+    let items: Vec<(&[(String, Json)], String)> = match obj_get(obj, "findings") {
+        Some(Json::Array(arr)) if !arr.is_empty() => {
+            let mut out = Vec::with_capacity(arr.len());
+            for (idx, it) in arr.iter().enumerate() {
+                let loc = format!("{label}.findings[{idx}]");
+                out.push((as_obj(it, &loc)?, loc));
+            }
+            out
+        }
+        _ => vec![(obj, label.clone())],
     };
-    if store.spec.is_none() {
-        store.spec = entry.provenance.source_spec.clone();
+
+    let mut entries = Vec::with_capacity(items.len());
+    let multi = items.len() > 1;
+    for (idx, (item, loc)) in items.into_iter().enumerate() {
+        let initial_state = match obj_get(item, "initial_state") {
+            Some(Json::Object(fields)) => fields.clone(),
+            _ => return Err(CliErr::spec(format!("{loc}: missing initial_state"))),
+        };
+        let common_inputs = match obj_get(item, "common_inputs") {
+            Some(Json::Array(arr)) => arr.clone(),
+            _ => Vec::new(),
+        };
+        let obs_a = match obj_get(item, "observation_a") {
+            Some(Json::Object(fields)) => fields.clone(),
+            _ => return Err(CliErr::spec(format!("{loc}: missing observation_a"))),
+        };
+        let obs_b = match obj_get(item, "observation_b") {
+            Some(Json::Object(fields)) => fields.clone(),
+            _ => return Err(CliErr::spec(format!("{loc}: missing observation_b"))),
+        };
+        let trace_a = match obj_get(item, "trace_a") {
+            Some(Json::Array(arr)) => arr.clone(),
+            _ => return Err(CliErr::spec(format!("{loc}: missing trace_a"))),
+        };
+        let trace_b = match obj_get(item, "trace_b") {
+            Some(Json::Array(arr)) => arr.clone(),
+            _ => return Err(CliErr::spec(format!("{loc}: missing trace_b"))),
+        };
+        let acts_a = extract_actions_from_trace(&trace_a, &format!("{loc}.trace_a"))?;
+        let acts_b = extract_actions_from_trace(&trace_b, &format!("{loc}.trace_b"))?;
+
+        let obs_summary_a = Json::Object(obs_a.clone()).to_json_string();
+        let obs_summary_b = Json::Object(obs_b.clone()).to_json_string();
+        let id = store.next_id();
+        let q_title = opt_str(item, "question", &loc)?;
+        let title = match title_override {
+            Some(t) if multi => format!("{t} ({})", idx + 1),
+            Some(t) => t.to_string(),
+            None => q_title.unwrap_or_else(|| {
+                format!(
+                    "Diverging observations on {}: {} vs {}",
+                    observed_vars.join(","),
+                    obs_summary_a,
+                    obs_summary_b
+                )
+            }),
+        };
+        let entry = JudgmentEntry {
+            id,
+            title,
+            status: "undecided".into(),
+            kind: None,
+            provenance: Provenance {
+                source_tool: "ambiguity".into(),
+                source_spec: spec_override.map(str::to_string).or_else(|| store.spec.clone()),
+                source_domain: domain_override
+                    .map(str::to_string)
+                    .or_else(|| store.domain.clone()),
+                source_ref: Some(label.clone()),
+                comparison_point: comparison_point.clone(),
+                diff_status: None,
+                observed_vars: observed_vars.clone(),
+            },
+            precondition: Precondition {
+                initial_state: Some(initial_state),
+                when: None,
+            },
+            action_sequence: Vec::new(),
+            common_inputs,
+            choices: vec![
+                ChoiceOption {
+                    choice_id: "A".into(),
+                    label: format!("Outcome A ({obs_summary_a})"),
+                    observation: Some(obs_a),
+                    action_sequence: acts_a,
+                    trace: Some(trace_a),
+                },
+                ChoiceOption {
+                    choice_id: "B".into(),
+                    label: format!("Outcome B ({obs_summary_b})"),
+                    observation: Some(obs_b),
+                    action_sequence: acts_b,
+                    trace: Some(trace_b),
+                },
+            ],
+            decision: DecisionSpec::empty(),
+        };
+        if store.spec.is_none() {
+            store.spec = entry.provenance.source_spec.clone();
+        }
+        if store.domain.is_none() {
+            store.domain = entry.provenance.source_domain.clone();
+        }
+        store.entries.push(entry.clone());
+        entries.push(entry);
     }
-    if store.domain.is_none() {
-        store.domain = entry.provenance.source_domain.clone();
-    }
-    store.entries.push(entry.clone());
-    Ok(entry)
+    Ok(entries)
 }
 
 fn import_from_diff(
@@ -4138,7 +4161,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 spec_opt.clone(),
                 domain.clone(),
             )?;
-            let entry = import_from_ambiguity(
+            let entries = import_from_ambiguity(
                 Path::new(&amb_file),
                 &mut store,
                 spec_opt.as_deref(),
@@ -4146,15 +4169,49 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 title.as_deref(),
             )?;
             store.save_file(store_p)?;
-            if json {
-                emit_simple_json("from_ambiguity", "RECORDED", &store_file, &store, Some(&entry));
+            if entries.len() == 1 {
+                let entry = &entries[0];
+                if json {
+                    emit_simple_json("from_ambiguity", "RECORDED", &store_file, &store, Some(entry));
+                } else {
+                    println!("[xiryu] Result: RECORDED");
+                    println!(
+                        "[xiryu] Detail: recorded undecided judgment {} from ambiguity output {} into {}",
+                        entry.id, amb_file, store_file
+                    );
+                    print_entry_for_stakeholder(entry);
+                }
+            } else if json {
+                let undecided_count = store.entries.iter().filter(|e| e.status == "undecided").count();
+                let doc = Json::Object(vec![
+                    ("schema".into(), Json::Str(REPORT_SCHEMA.into())),
+                    ("mode".into(), Json::Str("from_ambiguity".into())),
+                    ("status".into(), Json::Str("RECORDED".into())),
+                    ("scope".into(), Json::Str(SCOPE.into())),
+                    ("store".into(), Json::Str(store_file.clone())),
+                    ("undecided_count".into(), Json::Int(undecided_count as i64)),
+                    ("recorded_count".into(), Json::Int(entries.len() as i64)),
+                    ("entry".into(), entries[0].to_json()),
+                    (
+                        "entries".into(),
+                        Json::Array(entries.iter().map(JudgmentEntry::to_json).collect()),
+                    ),
+                    ("store_doc".into(), store.to_json()),
+                ]);
+                println!("{}", doc.to_json_string());
             } else {
+                let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
                 println!("[xiryu] Result: RECORDED");
                 println!(
-                    "[xiryu] Detail: recorded undecided judgment {} from ambiguity output {} into {}",
-                    entry.id, amb_file, store_file
+                    "[xiryu] Detail: recorded {} undecided judgments ({}) from ambiguity output {} into {}",
+                    entries.len(),
+                    ids.join(", "),
+                    amb_file,
+                    store_file
                 );
-                print_entry_for_stakeholder(&entry);
+                for entry in &entries {
+                    print_entry_for_stakeholder(entry);
+                }
             }
             Ok(0)
         }

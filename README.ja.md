@@ -239,7 +239,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `compose` | ネイティブ | 宣言的 DSFL・Boolean .xry を TOML / JSON で合成。退行の分岐点を確認し、SAFE の場合は `test plan generate --compose MODEL [--depth N] [--max-tuples N] --out DIR` でテストを生成。[決済と在庫の例](skills/xiryu/references/composition.md) |
 | `diff` | ネイティブ | 宣言的 DSFL の新旧仕様比較（`--domain`）、または同一仕様の新旧 `--old-domain` / `--new-domain` 定義間の到達可能振る舞い比較（`--allow` と DRAT 証明検査に対応） |
 | `capability` | ネイティブ | 宣言的 DSFL 単体での操作列到達可能性（`capability`）と条件付き実行可能性（`must_enable`）検査 |
-| `ambiguity` | ネイティブ | 単一の有限状態安全モデル（`.xry`・宣言的 DSFL）で同一初期状態・同一外部入力列から観測結果が分かれる実行対を探索 |
+| `ambiguity` | ネイティブ | 単一の有限状態安全モデル（`.xry`・宣言的 DSFL）で同一初期状態・同一外部入力列から観測結果が分かれる実行対を探索（`--max-findings N` で複数の未決分岐を `judgment --from-ambiguity` 向けに一括抽出） |
 | `judgment` | ネイティブ | `diff`/`ambiguity` の具体例を人間判断用に提示・保存（`xiryu-judgments/v1`）し、将来の仕様変更での再検査とベースライン改ざん検知（`--baseline`）を実行 |
 | `refine` | ネイティブ | `.xry` と宣言的 DSFL。ランキング関数・デッドロック・活性の検査を含む |
 | `structure` | ネイティブ | `.xry` と宣言的 DSFL。Python DSFL は終了コード 2: `check --domain NAME --emit-xry` の `.xry` を監査 |
