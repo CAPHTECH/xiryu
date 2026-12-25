@@ -155,8 +155,12 @@ steps. A budget cutoff can interrupt a layer earlier.
 
 `--json` emits one `xiryu-diff/v1` object with `schema`, `status`, `detail`,
 `scope`, `evidence`, `changes`, `step`, `old_trace`, `new_trace`, `bounds`,
-`assumptions`, `kernel_proof`, `allowances` and `unused_allowances`.
-Absent witnesses and their step are null. Each trace starts with a full
+`assumptions`, `kernel_proof`, `allowances`, `unused_allowances`,
+`old_spec_sha256`, `new_spec_sha256`, `affected_actions`, `affected_vars`,
+`affected_properties`, and `code_refs` (merged non-URL `#: src:` annotations
+from both sides, sorted and deduplicated). `code_refs` are author-declared
+references, not proof that code matches the model. Absent witnesses and their
+step are null. Each trace starts with a full
 `state`, then records `action` and resulting `state` using domain labels.
 For another domain supply its own observation map when replaying JSONL.
 
@@ -218,3 +222,31 @@ with `--allow`, check `kernel_proof.status == "ACCEPTED"` and `bounds.complete =
 before claiming closure, and remember that post-allowance paths, requirements,
 infinite fair runs, and deployed code remain unchecked. Check each model
 separately for safety and liveness.
+
+## Cross-checking contract drift with `codegraphen` (optional)
+
+When `codegraphen` is installed and indexes the repository's language (with
+`.dsl` / `.aflow` / `.sqlm` listed under `[spec] extensions` in
+`.codegraphen.toml`), feed `xiryu`'s JSON reports directly into `codegraphen`
+to flag unmodeled side-effect boundaries, stale verification evidence, and
+asymmetric code-vs-spec changes (without adding any dependency to `xiryu`):
+
+```bash
+# Step 1: check + structured evidence (spec_sha256, scope_kind, bound_steps, kernel_certified, code_refs)
+xiryu check --domain workflow --json --evidence spec.dsl > /tmp/check.json
+codegraphen evidence --action ingest --format xiryu --path /tmp/check.json
+codegraphen audit --check-test-coverage
+
+# Step 2: spec diff + affected declarations and code_refs
+xiryu diff --domain workflow --json old.dsl new.dsl > /tmp/diff.json
+codegraphen evidence --action ingest --format xiryu --path /tmp/diff.json
+codegraphen diff-impact --git-diff
+```
+
+- `code_refs` are extracted from non-URL `#: src:` annotations and are
+  author-declared hints, not proof that the code matches the model.
+- Ingested `xiryu` evidence remains unreviewed (`ReviewStatus::Unreviewed`);
+  check `scope_kind`, `scope`, and `unmodeled` verbatim before relying on it.
+- When `codegraphen` is unavailable or the target language is unsupported
+  (for example Elixir), fall back to a manual boundary inventory or the
+  existing `project-adapter` workflow.

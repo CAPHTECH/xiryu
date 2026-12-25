@@ -53,6 +53,9 @@ struct Model {
     decl: DeclarativeSpec,
     sem: BSemantics,
     actions: BTreeMap<String, usize>,
+    spec_sha256: String,
+    code_refs: Vec<crate::evidence::CodeRef>,
+    prop_ids: BTreeMap<(String, usize), String>,
 }
 
 // Mirror trace refine's name resolution. An alias may repeat for the same
@@ -78,6 +81,9 @@ struct ValidatedSide {
     spec: Spec,
     decl: DeclarativeSpec,
     sem: BSemantics,
+    spec_sha256: String,
+    code_refs: Vec<crate::evidence::CodeRef>,
+    prop_ids: BTreeMap<(String, usize), String>,
 }
 
 enum SideLoad {
@@ -225,7 +231,27 @@ fn load_side_independently(
             schema.name,
         ));
     }
-    SideLoad::Validated(ValidatedSide { spec, decl, sem })
+    let spec_sha256 = crate::sha256::sha256_hex(text.as_bytes());
+    let (code_refs, prop_ids) =
+        crate::annotations::read_dsl_annotations(text, schema, base.as_deref(), source.as_deref())
+            .map(|anns| {
+                let refs = crate::evidence::extract_code_refs(&anns);
+                let ids = anns
+                    .by_property
+                    .into_iter()
+                    .filter_map(|(k, v)| v.id.map(|id| (k, id)))
+                    .collect();
+                (refs, ids)
+            })
+            .unwrap_or_default();
+    SideLoad::Validated(ValidatedSide {
+        spec,
+        decl,
+        sem,
+        spec_sha256,
+        code_refs,
+        prop_ids,
+    })
 }
 
 fn load_validated_for_diff(
@@ -245,7 +271,14 @@ fn load_validated_for_diff(
 
 impl Model {
     fn from_validated(v: ValidatedSide) -> Result<Self, String> {
-        let ValidatedSide { spec, decl, sem } = v;
+        let ValidatedSide {
+            spec,
+            decl,
+            sem,
+            spec_sha256,
+            code_refs,
+            prop_ids,
+        } = v;
         if sem.transitions.is_empty() {
             return Err("diff requires named operations".into());
         }
@@ -306,6 +339,9 @@ impl Model {
             decl,
             sem,
             actions,
+            spec_sha256,
+            code_refs,
+            prop_ids,
         })
     }
 
@@ -1104,6 +1140,216 @@ fn check_model_correspondence(old: &Model, new: &Model) -> Result<(), String> {
     check_spec_atom_alignment(&old.spec, &new.spec)
 }
 
+fn diff_last_action(trace: &Json) -> Option<&str> {
+    trace
+        .as_array()
+        .and_then(|arr| arr.last())
+        .and_then(|node| node.get("action"))
+        .and_then(Json::as_str)
+}
+
+fn diff_last_state(trace: &Json) -> Option<&[(String, Json)]> {
+    match trace.as_array().and_then(|arr| arr.last()).and_then(|n| n.get("state")) {
+        Some(Json::Object(fields)) => Some(fields.as_slice()),
+        _ => None,
+    }
+}
+
+fn prop_label(
+    old_ids: &BTreeMap<(String, usize), String>,
+    new_ids: &BTreeMap<(String, usize), String>,
+    group: &str,
+    idx: usize,
+) -> String {
+    let key = (group.to_owned(), idx);
+    new_ids
+        .get(&key)
+        .or_else(|| old_ids.get(&key))
+        .cloned()
+        .unwrap_or_else(|| format!("{group}:{idx}"))
+}
+
+fn merge_code_refs(
+    old_refs: &[crate::evidence::CodeRef],
+    new_refs: &[crate::evidence::CodeRef],
+) -> Vec<crate::evidence::CodeRef> {
+    let mut merged = Vec::with_capacity(old_refs.len() + new_refs.len());
+    merged.extend_from_slice(old_refs);
+    merged.extend_from_slice(new_refs);
+    crate::evidence::sort_and_dedup_code_refs(&mut merged);
+    merged
+}
+
+struct AffectedElements {
+    actions: Vec<String>,
+    vars: Vec<String>,
+    properties: Vec<String>,
+    code_refs: Vec<crate::evidence::CodeRef>,
+}
+
+fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> AffectedElements {
+    let mut actions = BTreeSet::new();
+    let old_acts: BTreeMap<&str, &xiryu_decl_ir::ActionDef> =
+        old.decl.actions.iter().map(|a| (a.label.as_str(), a)).collect();
+    let new_acts: BTreeMap<&str, &xiryu_decl_ir::ActionDef> =
+        new.decl.actions.iter().map(|a| (a.label.as_str(), a)).collect();
+    let mut act_names: BTreeSet<&str> = old_acts.keys().copied().collect();
+    act_names.extend(new_acts.keys().copied());
+    for name in act_names {
+        if old_acts.get(name) != new_acts.get(name) {
+            actions.insert(name.to_owned());
+        }
+    }
+    for tr in [&outcome.old, &outcome.new] {
+        if let Some(a) = diff_last_action(tr) {
+            actions.insert(a.to_owned());
+        }
+    }
+
+    let mut vars = BTreeSet::new();
+    fn display_by_var_key(m: &Model) -> BTreeMap<&str, String> {
+        let mut map = BTreeMap::new();
+        for d in &m.decl.decls {
+            let disp = decl_expr::display_name(d);
+            map.insert(d.xry_name.as_str(), disp.clone());
+            map.insert(d.domain_name.as_str(), disp);
+        }
+        map
+    }
+    let old_disp = display_by_var_key(old);
+    let new_disp = display_by_var_key(new);
+
+    let old_decls: BTreeMap<String, &xiryu_decl_ir::VarDecl> = old
+        .decl
+        .decls
+        .iter()
+        .map(|d| (decl_expr::display_name(d), d))
+        .collect();
+    let new_decls: BTreeMap<String, &xiryu_decl_ir::VarDecl> = new
+        .decl
+        .decls
+        .iter()
+        .map(|d| (decl_expr::display_name(d), d))
+        .collect();
+    for vname in old_decls.keys().chain(new_decls.keys()) {
+        if old_decls.get(vname) != new_decls.get(vname) {
+            vars.insert(vname.clone());
+        }
+    }
+    for aname in &actions {
+        if let Some(act) = old_acts.get(aname.as_str()) {
+            for mod_v in &act.modified {
+                vars.insert(
+                    old_disp
+                        .get(mod_v.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| mod_v.clone()),
+                );
+            }
+        }
+        if let Some(act) = new_acts.get(aname.as_str()) {
+            for mod_v in &act.modified {
+                vars.insert(
+                    new_disp
+                        .get(mod_v.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| mod_v.clone()),
+                );
+            }
+        }
+    }
+    if let (Some(os), Some(ns)) = (diff_last_state(&outcome.old), diff_last_state(&outcome.new)) {
+        let om: BTreeMap<&str, &Json> = os.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        let nm: BTreeMap<&str, &Json> = ns.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        for k in om.keys().chain(nm.keys()) {
+            if om.get(k) != nm.get(k) {
+                vars.insert((*k).to_owned());
+            }
+        }
+    }
+
+    let mut properties = BTreeSet::new();
+    for (i, pair) in old.decl.forbids.iter().zip(&new.decl.forbids).enumerate() {
+        if pair.0 != pair.1 {
+            properties.insert(prop_label(&old.prop_ids, &new.prop_ids, "forbid", i));
+        }
+    }
+    for i in old.decl.forbids.len().min(new.decl.forbids.len())
+        ..old.decl.forbids.len().max(new.decl.forbids.len())
+    {
+        properties.insert(prop_label(&old.prop_ids, &new.prop_ids, "forbid", i));
+    }
+    for (i, pair) in old
+        .decl
+        .eventuallies
+        .iter()
+        .zip(&new.decl.eventuallies)
+        .enumerate()
+    {
+        if pair.0 != pair.1 {
+            properties.insert(prop_label(&old.prop_ids, &new.prop_ids, "eventually", i));
+        }
+    }
+    for i in old.decl.eventuallies.len().min(new.decl.eventuallies.len())
+        ..old.decl.eventuallies.len().max(new.decl.eventuallies.len())
+    {
+        properties.insert(prop_label(&old.prop_ids, &new.prop_ids, "eventually", i));
+    }
+    for (i, pair) in old
+        .decl
+        .always_eventuallies
+        .iter()
+        .zip(&new.decl.always_eventuallies)
+        .enumerate()
+    {
+        if pair.0 != pair.1 {
+            properties.insert(prop_label(
+                &old.prop_ids,
+                &new.prop_ids,
+                "always_eventually",
+                i,
+            ));
+        }
+    }
+    for i in old
+        .decl
+        .always_eventuallies
+        .len()
+        .min(new.decl.always_eventuallies.len())
+        ..old
+            .decl
+            .always_eventuallies
+            .len()
+            .max(new.decl.always_eventuallies.len())
+    {
+        properties.insert(prop_label(
+            &old.prop_ids,
+            &new.prop_ids,
+            "always_eventually",
+            i,
+        ));
+    }
+
+    AffectedElements {
+        actions: actions.into_iter().collect(),
+        vars: vars.into_iter().collect(),
+        properties: properties.into_iter().collect(),
+        code_refs: merge_code_refs(&old.code_refs, &new.code_refs),
+    }
+}
+
+fn str_list_json(items: &[String]) -> Json {
+    Json::Array(items.iter().cloned().map(Json::Str).collect())
+}
+
+fn opt_str_json(s: Option<&str>) -> Json {
+    s.map_or(Json::Null, |v| Json::Str(v.to_owned()))
+}
+
+fn code_refs_json(refs: &[crate::evidence::CodeRef]) -> Json {
+    Json::Array(refs.iter().map(crate::evidence::code_ref_to_json).collect())
+}
+
 #[derive(Default)]
 struct NonSearchContext<'a> {
     depth_limit: Option<usize>,
@@ -1113,6 +1359,12 @@ struct NonSearchContext<'a> {
     new_assumes: &'a [String],
     assumes_changed: bool,
     allowances: &'a [Allowance],
+    old_spec_sha256: Option<&'a str>,
+    new_spec_sha256: Option<&'a str>,
+    affected_actions: &'a [String],
+    affected_vars: &'a [String],
+    affected_properties: &'a [String],
+    code_refs: &'a [crate::evidence::CodeRef],
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1183,6 +1435,15 @@ fn emit_non_search_outcome(
                 "unused_allowances".into(),
                 Json::Array(unused_ids.into_iter().map(Json::Str).collect()),
             ),
+            ("old_spec_sha256".into(), opt_str_json(ctx.old_spec_sha256)),
+            ("new_spec_sha256".into(), opt_str_json(ctx.new_spec_sha256)),
+            ("affected_actions".into(), str_list_json(ctx.affected_actions)),
+            ("affected_vars".into(), str_list_json(ctx.affected_vars)),
+            (
+                "affected_properties".into(),
+                str_list_json(ctx.affected_properties),
+            ),
+            ("code_refs".into(), code_refs_json(ctx.code_refs)),
         ];
         if let Some(dc) = domain_comp {
             fields.push(("domain_comparison".into(), dc.to_json()));
@@ -1653,6 +1914,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                         new_assumes: &new_assumes,
                         assumes_changed,
                         allowances: &[],
+                        ..Default::default()
                     };
                     return emit_non_search_outcome(
                         json,
@@ -1679,6 +1941,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     let old_assumes = format_decl_assumptions(&old.decl);
     let new_assumes = format_decl_assumptions(&new.decl);
     let assumes_changed = old.decl.assumes != new.decl.assumes;
+    let merged_refs = merge_code_refs(&old.code_refs, &new.code_refs);
     let post_load_ctx = NonSearchContext {
         depth_limit: depth,
         max_states: Some(cap),
@@ -1687,6 +1950,10 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         new_assumes: &new_assumes,
         assumes_changed,
         allowances: &allowances,
+        old_spec_sha256: Some(&old.spec_sha256),
+        new_spec_sha256: Some(&new.spec_sha256),
+        code_refs: &merged_refs,
+        ..Default::default()
     };
 
     let mut report = match search(&old, &new, depth, cap, &allowances) {
@@ -1847,6 +2114,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     let (allowances_json, unused_ids) =
         allowances_json_and_unused(&allowances, &report.matched_counts);
 
+    let affected = extract_affected_elements(&old, &new, &report.outcome);
     if json {
         let step = match (&report.outcome.old, &report.outcome.new) {
             (Json::Array(t), _) | (_, Json::Array(t)) => Json::Int((t.len() - 1) as i64),
@@ -1909,6 +2177,24 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 "unused_allowances".into(),
                 Json::Array(unused_ids.into_iter().map(Json::Str).collect()),
             ),
+            (
+                "old_spec_sha256".into(),
+                Json::Str(old.spec_sha256.clone()),
+            ),
+            (
+                "new_spec_sha256".into(),
+                Json::Str(new.spec_sha256.clone()),
+            ),
+            (
+                "affected_actions".into(),
+                str_list_json(&affected.actions),
+            ),
+            ("affected_vars".into(), str_list_json(&affected.vars)),
+            (
+                "affected_properties".into(),
+                str_list_json(&affected.properties),
+            ),
+            ("code_refs".into(), code_refs_json(&affected.code_refs)),
         ];
         if let Some(ref info) = domain_comp {
             doc_fields.push(("domain_comparison".into(), info.to_json()));

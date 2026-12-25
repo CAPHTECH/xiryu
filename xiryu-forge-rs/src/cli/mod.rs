@@ -457,7 +457,7 @@ fn check_decl_specs(
                     CliErr::Msg(m) | CliErr::Spec(m) => m,
                 });
                 let ev = evidence.then(|| {
-                    crate::evidence::decl_evidence(
+                    let mut e = crate::evidence::decl_evidence(
                         "failed",
                         &crate::evidence::DeclTvEvidence::NotRun,
                         false,
@@ -467,7 +467,9 @@ fn check_decl_specs(
                         false,
                         false,
                         &crate::evidence::ExplicitOutcome::NotRun,
-                    )
+                    );
+                    crate::evidence::attach_bridge_metadata(&mut e, "ERROR", None, None, None, &[]);
+                    e
                 });
                 report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
                 worst = worst.max(2);
@@ -475,6 +477,7 @@ fn check_decl_specs(
                 continue;
             }
         };
+        let spec_sha = evidence.then(|| crate::sha256::sha256_hex(spec_text.as_bytes()));
         let cfg = match solver.as_ref() {
             Ok(cfg) => cfg,
             Err(e) => {
@@ -482,7 +485,7 @@ fn check_decl_specs(
                     CliErr::Msg(m) | CliErr::Spec(m) => m,
                 });
                 let ev = evidence.then(|| {
-                    crate::evidence::decl_evidence(
+                    let mut e = crate::evidence::decl_evidence(
                         "not_run",
                         &crate::evidence::DeclTvEvidence::NotRun,
                         false,
@@ -492,7 +495,16 @@ fn check_decl_specs(
                         true,
                         false,
                         &crate::evidence::ExplicitOutcome::NotRun,
-                    )
+                    );
+                    crate::evidence::attach_bridge_metadata(
+                        &mut e,
+                        "ERROR",
+                        None,
+                        None,
+                        spec_sha.as_deref(),
+                        &[],
+                    );
+                    e
                 });
                 report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
                 worst = worst.max(2);
@@ -561,7 +573,7 @@ fn check_decl_specs(
                 _ => "ERROR",
             };
             let ev = evidence.then(|| {
-                resp.get("evidence").cloned().unwrap_or_else(|| {
+                let mut e = resp.get("evidence").cloned().unwrap_or_else(|| {
                     crate::evidence::decl_evidence(
                         "not_run",
                         &crate::evidence::DeclTvEvidence::NotRun,
@@ -573,7 +585,16 @@ fn check_decl_specs(
                         false,
                         &crate::evidence::ExplicitOutcome::NotRun,
                     )
-                })
+                });
+                crate::evidence::attach_bridge_metadata(
+                    &mut e,
+                    status_label,
+                    None,
+                    None,
+                    spec_sha.as_deref(),
+                    &[],
+                );
+                e
             });
             report_domain_error(&mut output, multi, &safe_path, status_label, &line, ev);
             worst = worst.max(2);
@@ -607,7 +628,7 @@ fn check_decl_specs(
                     crate::py_text::py_strerror(&e)
                 ));
                 let ev = evidence.then(|| {
-                    resp.get("evidence").cloned().unwrap_or_else(|| {
+                    let mut e = resp.get("evidence").cloned().unwrap_or_else(|| {
                         crate::evidence::decl_evidence(
                             "not_run",
                             &crate::evidence::DeclTvEvidence::NotRun,
@@ -619,7 +640,16 @@ fn check_decl_specs(
                             false,
                             &crate::evidence::ExplicitOutcome::NotRun,
                         )
-                    })
+                    });
+                    crate::evidence::attach_bridge_metadata(
+                        &mut e,
+                        "ERROR",
+                        None,
+                        None,
+                        spec_sha.as_deref(),
+                        &[],
+                    );
+                    e
                 });
                 report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
                 worst = 2;
@@ -995,12 +1025,41 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
                 full_trace,
             );
             if evidence {
-                let ev = match &staged {
+                let mut ev = match &staged {
                     Ok((s, v)) => crate::evidence::core_xry_success(s, v),
                     Err((stage, parsed_spec, _)) => {
                         crate::evidence::core_xry_error(*stage, parsed_spec.as_ref())
                     }
                 };
+                let spec_sha = text
+                    .as_ref()
+                    .ok()
+                    .map(|t| crate::sha256::sha256_hex(t.as_bytes()));
+                let code_refs = match (&staged, text.as_deref()) {
+                    (Ok((s, _)), Ok(t)) => crate::annotations::read_xry_annotations(
+                        t,
+                        base.as_deref(),
+                        name.as_deref(),
+                        s,
+                    )
+                    .map(|anns| crate::evidence::extract_code_refs(&anns))
+                    .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let status = rec.get("status").and_then(Json::as_str).unwrap_or("ERROR");
+                let mode = rec.get("mode").and_then(Json::as_str);
+                let steps = rec
+                    .get("steps")
+                    .and_then(Json::as_i64)
+                    .map(|n| n as usize);
+                crate::evidence::attach_bridge_metadata(
+                    &mut ev,
+                    status,
+                    mode,
+                    steps,
+                    spec_sha.as_deref(),
+                    &code_refs,
+                );
                 check_json::push_evidence(&mut rec, ev);
             }
             if let Some(line) = warning {
@@ -1272,6 +1331,34 @@ fn cmd_check_export_bundle(
             if let Some(ref sum) = export_summary {
                 crate::evidence::attach_proof_bundle_export(&mut ev, sum);
             }
+            let spec_sha = text_opt
+                .as_deref()
+                .map(|t| crate::sha256::sha256_hex(t.as_bytes()));
+            let code_refs = match (&staged, text_opt.as_deref()) {
+                (Ok((s, _)), Some(t)) => crate::annotations::read_xry_annotations(
+                    t,
+                    base.as_deref(),
+                    name.as_deref(),
+                    s,
+                )
+                .map(|anns| crate::evidence::extract_code_refs(&anns))
+                .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            let status = rec.get("status").and_then(Json::as_str).unwrap_or("ERROR");
+            let mode = rec.get("mode").and_then(Json::as_str);
+            let steps = rec
+                .get("steps")
+                .and_then(Json::as_i64)
+                .map(|n| n as usize);
+            crate::evidence::attach_bridge_metadata(
+                &mut ev,
+                status,
+                mode,
+                steps,
+                spec_sha.as_deref(),
+                &code_refs,
+            );
             check_json::push_evidence(&mut rec, ev);
         }
         if let Some(line) = warning {

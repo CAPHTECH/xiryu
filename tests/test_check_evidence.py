@@ -597,6 +597,117 @@ must_settle s0 -> s1
             self.assertIn("shared_declarative_frontend_unproved", s_d0["assumptions"])
             self.assertNotIn("cnf_reflects_spec", s_d0["assumptions"])
 
+    def test_bridge_metadata_across_core_statuses_and_code_refs(self) -> None:
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ind_ok_text = (
+                "mode induction\nsteps 0\n"
+                "#: src: src/escrow.rs:5#Escrow::ok\n"
+                "var ok\n"
+                "init ok\n"
+                "#: src: src/escrow.rs:42#Escrow::keep, https://example.com/doc\n"
+                "action keep: ok => next.ok\n"
+                "#: id: prop_ok\n"
+                "#: src: src/escrow.rs:10#Escrow::invariant\n"
+                "forbid not ok\n"
+            )
+            ind_ok = _write(tmp, "ind_ok.xry", ind_ok_text)
+            bmc_ok = _write(tmp, "bmc_ok.xry", MINIMAL_BOOL_1STEP_XRY)
+            viol = _write(tmp, "viol.xry", VIOLATION_XRY)
+            vac = _write(tmp, "vac.xry", VACUOUS_XRY)
+            cti = _write(tmp, "cti.xry", INDUCTION_CTI_XRY)
+
+            proc = run_xiryu("check", "--json", "--evidence", ind_ok, bmc_ok, viol, vac, cti)
+            self.assertEqual(proc.returncode, 3, proc.stderr)
+            results = json.loads(proc.stdout)["results"]
+            self.assertEqual([r["status"] for r in results], ["VERIFIED", "VERIFIED", "VIOLATION", "VACUOUS", "INCONCLUSIVE"])
+
+            ev_ind, ev_bmc, ev_viol, ev_vac, ev_cti = [r["evidence"] for r in results]
+            self.assertEqual(ev_ind["spec_sha256"], hashlib.sha256(ind_ok_text.encode("utf-8")).hexdigest())
+            self.assertEqual(ev_ind["scope_kind"], "unbounded_proof")
+            self.assertEqual(ev_ind["bound_steps"], 0)
+            self.assertTrue(ev_ind["kernel_certified"])
+            self.assertEqual(
+                ev_ind["code_refs"],
+                [
+                    {"path": "src/escrow.rs", "symbol": "Escrow::ok", "line": 5, "role": "var", "decl": "ok", "id": None},
+                    {"path": "src/escrow.rs", "symbol": "Escrow::invariant", "line": 10, "role": "invariant", "decl": None, "id": "prop_ok"},
+                    {"path": "src/escrow.rs", "symbol": "Escrow::keep", "line": 42, "role": "action", "decl": "keep", "id": None},
+                ],
+            )
+
+            self.assertEqual(ev_bmc["spec_sha256"], hashlib.sha256(MINIMAL_BOOL_1STEP_XRY.encode("utf-8")).hexdigest())
+            self.assertEqual(ev_bmc["scope_kind"], "bounded_check")
+            self.assertEqual(ev_bmc["bound_steps"], 1)
+            self.assertTrue(ev_bmc["kernel_certified"])
+            self.assertEqual(ev_bmc["code_refs"], [])
+
+            self.assertEqual(ev_viol["scope_kind"], "single_trace")
+            self.assertFalse(ev_viol["kernel_certified"])
+            self.assertEqual(ev_vac["scope_kind"], "no_verdict")
+            self.assertFalse(ev_vac["kernel_certified"])
+            self.assertEqual(ev_cti["scope_kind"], "no_verdict")
+            self.assertFalse(ev_cti["kernel_certified"])
+
+    def test_bridge_metadata_declarative_dsl_and_recheck_bundle(self) -> None:
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dsl_text = (
+                "mode bmc\nhorizon 1\n"
+                "states idle, done\n"
+                "initial idle\n"
+                "flags a, b\n"
+                "#: src: src/flow.rs:12#Flow::guard\n"
+                "assume not (a and b)\n"
+                "#: src: src/flow.rs:30#Flow::allow\n"
+                "transition allow_a: idle -> done when not a and not b set a\n"
+                "#: id: inv_ab\n"
+                "#: src: src/flow.rs:50#Flow::invariant\n"
+                "forbid a and b\n"
+            )
+            dsl_path = _write(tmp, "flow.dsl", dsl_text)
+            proc = run_xiryu("check", "--json", "--evidence", "--domain", "workflow", dsl_path)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            ev = json.loads(proc.stdout)["results"][0]["evidence"]
+            self.assertEqual(ev["spec_sha256"], hashlib.sha256(dsl_text.encode("utf-8")).hexdigest())
+            self.assertEqual(ev["scope_kind"], "bounded_check")
+            self.assertEqual(ev["bound_steps"], 1)
+            self.assertTrue(ev["kernel_certified"])
+            self.assertEqual(
+                ev["code_refs"],
+                [
+                    {"path": "src/flow.rs", "symbol": "Flow::guard", "line": 12, "role": "guard", "decl": None, "id": None},
+                    {"path": "src/flow.rs", "symbol": "Flow::allow", "line": 30, "role": "action", "decl": "allow_a", "id": None},
+                    {"path": "src/flow.rs", "symbol": "Flow::invariant", "line": 50, "role": "invariant", "decl": None, "id": "inv_ab"},
+                ],
+            )
+
+            xry_path = _write(tmp, "b.xry", MINIMAL_BOOL_1STEP_XRY)
+            bdir = Path(tmp) / "bundle"
+            exp = run_xiryu("check", "--proof-bundle", str(bdir), xry_path)
+            self.assertEqual(exp.returncode, 0, exp.stderr)
+            manifest_sha = hashlib.sha256((bdir / "manifest.json").read_bytes()).hexdigest()
+            rec = run_xiryu(
+                "check",
+                "--recheck-bundle",
+                "--manifest-sha256",
+                manifest_sha,
+                "--kernel",
+                str(KERNEL_BIN),
+                "--json",
+                "--evidence",
+                str(bdir),
+            )
+            self.assertEqual(rec.returncode, 0, rec.stderr)
+            rec_ev = json.loads(rec.stdout)["results"][0]["evidence"]
+            self.assertEqual(rec_ev["spec_sha256"], hashlib.sha256(MINIMAL_BOOL_1STEP_XRY.encode("utf-8")).hexdigest())
+            self.assertEqual(rec_ev["scope_kind"], "bounded_check")
+            self.assertEqual(rec_ev["bound_steps"], 1)
+            self.assertTrue(rec_ev["kernel_certified"])
+            self.assertEqual(rec_ev["code_refs"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
