@@ -1042,6 +1042,279 @@ struct K8sWorkloadInfo {
     max_unavailable: i64,
     labels: Vec<(String, Val)>,
     has_pdb: bool,
+    pdb_min_required: Option<i64>,
+    pdb_allows_disruption: Option<bool>,
+}
+
+pub struct K8sExtractOutput {
+    pub dsl: String,
+    pub warnings: Vec<String>,
+    pub unmodeled_kinds: BTreeMap<String, usize>,
+    pub empty_reason: Option<String>,
+}
+
+struct IngressBackendRef {
+    service_name: String,
+    port_number: Option<i64>,
+    port_name: Option<String>,
+}
+
+fn match_expression_satisfied(expr: &[(String, Val)], target_labels: &[(String, Val)]) -> bool {
+    let Some(key) = map_get(expr, "key").and_then(Val::as_str) else {
+        return false;
+    };
+    let Some(op) = map_get(expr, "operator").and_then(Val::as_str) else {
+        return false;
+    };
+    let actual = map_get(target_labels, key).and_then(Val::as_str);
+    let values: Vec<&str> = match map_get(expr, "values") {
+        Some(Val::List(l)) => l.iter().filter_map(Val::as_str).collect(),
+        _ => Vec::new(),
+    };
+    match op {
+        "Exists" => actual.is_some(),
+        "DoesNotExist" => actual.is_none(),
+        "In" => actual.is_some_and(|v| values.contains(&v)),
+        "NotIn" => actual.is_none_or(|v| !values.contains(&v)),
+        _ => false,
+    }
+}
+
+fn selector_matches_labels(sel: Option<&Val>, target_labels: &[(String, Val)]) -> bool {
+    if is_empty_k8s_selector(sel) {
+        return true;
+    }
+    let Some(Val::Map(m)) = sel else {
+        return false;
+    };
+    if let Some(Val::Map(ml)) = map_get(m, "matchLabels") {
+        if !ml.is_empty() && !labels_match(ml, target_labels) {
+            return false;
+        }
+    }
+    if let Some(Val::List(me)) = map_get(m, "matchExpressions") {
+        for entry in me {
+            let Some(em) = entry.as_map() else {
+                return false;
+            };
+            if !match_expression_satisfied(em, target_labels) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn k8s_netpol_allows_workload(spec: &[(String, Val)], workload_labels: &[(String, Val)]) -> bool {
+    let policy_types = map_get(spec, "policyTypes");
+    let has_ingress_type = matches!(
+        policy_types,
+        Some(Val::List(pts)) if pts.iter().any(|x| matches!(x, Val::Str(s) if s == "Ingress"))
+    );
+    let ingress_rules = match map_get(spec, "ingress") {
+        Some(Val::List(l)) if !l.is_empty() => l,
+        _ => return false,
+    };
+    if let Some(Val::List(_)) = policy_types {
+        if !has_ingress_type {
+            return false;
+        }
+    }
+    if ingress_rules.is_empty() {
+        return false;
+    }
+    let pod_sel = map_get(spec, "podSelector").filter(|v| !matches!(v, Val::Null));
+    selector_matches_labels(pod_sel, workload_labels)
+}
+
+fn extract_backend_ref(backend: &[(String, Val)]) -> Option<IngressBackendRef> {
+    if let Some(Val::Map(svc)) = map_get(backend, "service") {
+        let name = map_get(svc, "name").and_then(Val::as_str)?.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let port_map = map_get(svc, "port").and_then(Val::as_map);
+        let port_number = port_map
+            .and_then(|pm| map_get(pm, "number"))
+            .and_then(Val::as_int_strict)
+            .and_then(|n| i64::try_from(n).ok());
+        let port_name = port_map
+            .and_then(|pm| map_get(pm, "name"))
+            .and_then(Val::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        return Some(IngressBackendRef {
+            service_name: name.to_string(),
+            port_number,
+            port_name,
+        });
+    }
+    if let Some(Val::Str(legacy_name)) = map_get(backend, "serviceName") {
+        let name = legacy_name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let (port_number, port_name) = match map_get(backend, "servicePort") {
+            Some(v) => {
+                if let Some(n) = v.as_int_strict().and_then(|n| i64::try_from(n).ok()) {
+                    (Some(n), None)
+                } else if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    (None, Some(s.to_string()))
+                } else {
+                    (None, None)
+                }
+            }
+            None => (None, None),
+        };
+        return Some(IngressBackendRef {
+            service_name: name.to_string(),
+            port_number,
+            port_name,
+        });
+    }
+    None
+}
+
+fn k8s_ingress_backend_refs(spec: &[(String, Val)]) -> Result<Vec<IngressBackendRef>, ConfigExtractError> {
+    let mut out = Vec::new();
+    for key in ["defaultBackend", "backend"] {
+        if let Some(Val::Map(bm)) = map_get(spec, key) {
+            if let Some(r) = extract_backend_ref(bm) {
+                out.push(r);
+            }
+        }
+    }
+    if let Some(Val::List(rules)) = map_get(spec, "rules") {
+        for rule_val in rules {
+            let Some(rule) = rule_val.as_map() else {
+                continue;
+            };
+            let Some(Val::Map(http)) = map_get(rule, "http") else {
+                continue;
+            };
+            let Some(Val::List(paths)) = map_get(http, "paths") else {
+                continue;
+            };
+            for path_val in paths {
+                let Some(path) = path_val.as_map() else {
+                    continue;
+                };
+                if let Some(Val::Map(bm)) = map_get(path, "backend") {
+                    if let Some(r) = extract_backend_ref(bm) {
+                        out.push(r);
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn k8s_service_matches_port(
+    svc_spec: &[(String, Val)],
+    port_number: Option<i64>,
+    port_name: Option<&str>,
+) -> bool {
+    let stype = match map_get(svc_spec, "type") {
+        Some(v) if v.is_truthy() => v.as_str().unwrap_or(""),
+        _ => "ClusterIP",
+    };
+    if stype == "ExternalName" {
+        return true;
+    }
+    if port_number.is_none() && port_name.is_none() {
+        return true;
+    }
+    let Some(Val::List(ports)) = map_get(svc_spec, "ports") else {
+        return false;
+    };
+    for p_val in ports {
+        let Some(pm) = p_val.as_map() else {
+            continue;
+        };
+        if let Some(num) = port_number {
+            if map_get(pm, "port").and_then(Val::as_int_strict) == Some(num as i128) {
+                return true;
+            }
+        }
+        if let Some(name) = port_name {
+            if map_get(pm, "name").and_then(Val::as_str) == Some(name) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn k8s_pdb_min_required(
+    spec: &[(String, Val)],
+    replicas: i64,
+    pdb_name: &str,
+) -> Result<Option<i64>, ConfigExtractError> {
+    if replicas <= 0 {
+        return Ok(None);
+    }
+    if let Some(rv) = map_get(spec, "minAvailable").filter(|v| !matches!(v, Val::Null)) {
+        let (val, is_pct) = parse_k8s_int_or_pct_raw(
+            rv,
+            &format!("PodDisruptionBudget {} minAvailable", py_repr(pdb_name)),
+        )?;
+        let req = if is_pct {
+            ceil_pct_of(replicas, val)
+        } else {
+            i64::try_from(val).unwrap_or(i64::MAX)
+        };
+        return Ok(Some(req));
+    }
+    if let Some(rv) = map_get(spec, "maxUnavailable").filter(|v| !matches!(v, Val::Null)) {
+        let (val, is_pct) = parse_k8s_int_or_pct_raw(
+            rv,
+            &format!("PodDisruptionBudget {} maxUnavailable", py_repr(pdb_name)),
+        )?;
+        let max_u = if is_pct {
+            ceil_pct_of(replicas, val)
+        } else {
+            i64::try_from(val).unwrap_or(i64::MAX)
+        };
+        return Ok(Some((replicas - max_u).max(0)));
+    }
+    Ok(None)
+}
+
+fn k8s_pdb_allows_disruption(
+    spec: &[(String, Val)],
+    replicas: i64,
+    pdb_name: &str,
+) -> Result<bool, ConfigExtractError> {
+    if replicas <= 0 {
+        return Ok(true);
+    }
+    if let Some(rv) = map_get(spec, "minAvailable").filter(|v| !matches!(v, Val::Null)) {
+        let (val, is_pct) = parse_k8s_int_or_pct_raw(
+            rv,
+            &format!("PodDisruptionBudget {} minAvailable", py_repr(pdb_name)),
+        )?;
+        let req = if is_pct {
+            ceil_pct_of(replicas, val)
+        } else {
+            i64::try_from(val).unwrap_or(i64::MAX)
+        };
+        return Ok(req < replicas);
+    }
+    if let Some(rv) = map_get(spec, "maxUnavailable").filter(|v| !matches!(v, Val::Null)) {
+        let (val, is_pct) = parse_k8s_int_or_pct_raw(
+            rv,
+            &format!("PodDisruptionBudget {} maxUnavailable", py_repr(pdb_name)),
+        )?;
+        let max_u = if is_pct {
+            ceil_pct_of(replicas, val)
+        } else {
+            i64::try_from(val).unwrap_or(i64::MAX)
+        };
+        return Ok(max_u >= 1);
+    }
+    Ok(true)
 }
 
 pub fn extract_k8s(
@@ -1050,6 +1323,21 @@ pub fn extract_k8s(
     emit_pools: bool,
     ignore_kinds: &[String],
 ) -> Result<(String, Vec<String>), ConfigExtractError> {
+    let out = extract_k8s_with_options(text, max_replicas, emit_pools, ignore_kinds, false, false)?;
+    if let Some(reason) = out.empty_reason {
+        return Err(ConfigExtractError::new(reason));
+    }
+    Ok((out.dsl, out.warnings))
+}
+
+pub fn extract_k8s_with_options(
+    text: &str,
+    max_replicas: i64,
+    emit_pools: bool,
+    ignore_kinds: &[String],
+    skip_unmodeled_kinds: bool,
+    emit_interaction_facts: bool,
+) -> Result<K8sExtractOutput, ConfigExtractError> {
     validate_max_replicas(max_replicas)?;
     let normalized_ignore: HashSet<String> = normalize_ignore_kinds(ignore_kinds)?.into_iter().collect();
     let docs = try_parse_json_or_yaml(text)?;
@@ -1066,6 +1354,7 @@ pub fn extract_k8s(
     let mut pdbs: Vec<(String, String, Vec<(String, Val)>)> = Vec::new();
     let mut netpols: Vec<(String, String, Vec<(String, Val)>)> = Vec::new();
     let mut ignored_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut unmodeled_counts: BTreeMap<String, usize> = BTreeMap::new();
 
     for m in manifests {
         let kind = match map_get(&m, "kind") {
@@ -1076,6 +1365,24 @@ pub fn extract_k8s(
             if normalized_ignore.contains(&kind) {
                 validate_ignored_k8s_api_version(&kind, map_get(&m, "apiVersion"))?;
                 *ignored_counts.entry(kind).or_insert(0) += 1;
+                continue;
+            }
+            if skip_unmodeled_kinds {
+                let lowered = kind.to_ascii_lowercase();
+                if K8S_SUPPORTED_KINDS
+                    .iter()
+                    .any(|k| k.to_ascii_lowercase() == lowered)
+                {
+                    let mut supported_sorted: Vec<&str> = K8S_SUPPORTED_KINDS.to_vec();
+                    supported_sorted.sort();
+                    return Err(ConfigExtractError::new(format!(
+                        "unsupported Kubernetes kind {} (supported: {})",
+                        py_repr(&kind),
+                        supported_sorted.join(", ")
+                    )));
+                }
+                validate_raw_name(&kind, "Kubernetes kind")?;
+                *unmodeled_counts.entry(kind).or_insert(0) += 1;
                 continue;
             }
             let mut supported_sorted: Vec<&str> = K8S_SUPPORTED_KINDS.to_vec();
@@ -1185,11 +1492,31 @@ pub fn extract_k8s(
         && pdbs.is_empty()
         && netpols.is_empty()
     {
+        if !unmodeled_counts.is_empty() {
+            let unmodeled_summary = unmodeled_counts
+                .iter()
+                .map(|(k, v)| format!("{k}: {v}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Ok(K8sExtractOutput {
+                dsl: String::new(),
+                warnings: Vec::new(),
+                unmodeled_kinds: unmodeled_counts,
+                empty_reason: Some(format!(
+                    "Kubernetes config contains no modeled resources; unmodeled kinds skipped (not checked): {unmodeled_summary}"
+                )),
+            });
+        }
         if !ignored_counts.is_empty() {
             let ignored_str = ignored_counts.keys().cloned().collect::<Vec<_>>().join(", ");
-            return Err(ConfigExtractError::new(format!(
-                "Kubernetes config contains no modeled resources after ignoring kinds: {ignored_str}"
-            )));
+            return Ok(K8sExtractOutput {
+                dsl: String::new(),
+                warnings: Vec::new(),
+                unmodeled_kinds: unmodeled_counts,
+                empty_reason: Some(format!(
+                    "Kubernetes config contains no modeled resources after ignoring kinds: {ignored_str}"
+                )),
+            });
         }
         return Err(ConfigExtractError::new(
             "Kubernetes config contains no manifest resources",
@@ -1315,6 +1642,8 @@ pub fn extract_k8s(
             max_unavailable: max_unavail,
             labels: tpl_labels,
             has_pdb: false,
+            pdb_min_required: None,
+            pdb_allows_disruption: None,
         });
     }
 
@@ -1436,9 +1765,17 @@ pub fn extract_k8s(
 
         if !matched_indices.is_empty() {
             for &idx in &matched_indices {
-                if k8s_pdb_is_effective(spec, workload_infos[idx].replicas, pdb_name)? {
+                let rep = workload_infos[idx].replicas;
+                if k8s_pdb_is_effective(spec, rep, pdb_name)? {
                     workload_infos[idx].has_pdb = true;
                 }
+                if let Some(req) = k8s_pdb_min_required(spec, rep, pdb_name)? {
+                    let prev = workload_infos[idx].pdb_min_required.unwrap_or(0);
+                    workload_infos[idx].pdb_min_required = Some(prev.max(req));
+                }
+                let allows = k8s_pdb_allows_disruption(spec, rep, pdb_name)?;
+                let prev_allows = workload_infos[idx].pdb_allows_disruption.unwrap_or(true);
+                workload_infos[idx].pdb_allows_disruption = Some(prev_allows && allows);
             }
         } else if workload_infos.is_empty() {
             if k8s_pdb_is_effective(spec, 1, pdb_name)? {
@@ -1587,7 +1924,155 @@ pub fn extract_k8s(
         }
     }
 
+    if emit_interaction_facts {
+        // Track namespaces with a default-deny ingress policy (excluding allow-all override).
+        let mut deny_namespaces: BTreeSet<String> = BTreeSet::new();
+        let netpol_namespaces: BTreeSet<String> =
+            netpols.iter().map(|(_, ns, _)| ns.clone()).collect();
+        for ns in &netpol_namespaces {
+            let ns_specs: Vec<&[(String, Val)]> = netpols
+                .iter()
+                .filter(|(_, np_ns, _)| np_ns == ns)
+                .map(|(_, _, sp)| sp.as_slice())
+                .collect();
+            let (has_deny, has_allow_all, _, _) = analyze_namespace_netpols(&ns_specs)?;
+            if has_deny && !has_allow_all {
+                deny_namespaces.insert(ns.clone());
+            }
+        }
+
+        // Index Services by (namespace, name) for Ingress backend resolution and exposure tracing.
+        let mut svc_by_ns_name: HashMap<(&str, &str), &[(String, Val)]> = HashMap::new();
+        for (sname, sns, sspec) in &services {
+            svc_by_ns_name.insert((sns.as_str(), sname.as_str()), sspec.as_slice());
+        }
+
+        let mut exposed_workloads: BTreeSet<usize> = BTreeSet::new();
+        for (_sname, sns, sspec) in &services {
+            let stype = match map_get(sspec, "type") {
+                Some(v) if v.is_truthy() => v.as_str().unwrap_or(""),
+                _ => "ClusterIP",
+            };
+            let ext_ips = matches!(map_get(sspec, "externalIPs"), Some(Val::List(l)) if !l.is_empty());
+            if stype == "LoadBalancer" || stype == "NodePort" || ext_ips {
+                if let Some(Val::Map(sel)) = map_get(sspec, "selector") {
+                    if !sel.is_empty() {
+                        for (idx, wi) in workload_infos.iter().enumerate() {
+                            if &wi.namespace == sns && labels_match(sel, &wi.labels) {
+                                exposed_workloads.insert(idx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut ing_sorted: Vec<(&str, &str, &[(String, Val)])> = ingresses
+            .iter()
+            .map(|(n, ns, sp)| (n.as_str(), ns.as_str(), sp.as_slice()))
+            .collect();
+        ing_sorted.sort_by(|a, b| {
+            let da = dsl_ident(a.0).unwrap_or_default();
+            let db = dsl_ident(b.0).unwrap_or_default();
+            (da, a.0, a.1).cmp(&(db, b.0, b.1))
+        });
+        let mut used_ing_idents: HashMap<String, String> = HashMap::new();
+        let mut ing_interaction_facts: Vec<(String, String, bool)> = Vec::new();
+        for (iname, ins, ispec) in ing_sorted {
+            let refs = k8s_ingress_backend_refs(ispec)?;
+            if refs.is_empty() {
+                continue;
+            }
+            let raw_key = if ins == "default" {
+                iname.to_string()
+            } else {
+                format!("{ins}_{iname}")
+            };
+            let i_ident = register_ident(&raw_key, &mut used_ing_idents, "Kubernetes Ingress")?;
+            let mut all_resolved = true;
+            for r in &refs {
+                let Some(sspec) = svc_by_ns_name.get(&(ins, r.service_name.as_str())) else {
+                    all_resolved = false;
+                    continue;
+                };
+                if !k8s_service_matches_port(sspec, r.port_number, r.port_name.as_deref()) {
+                    all_resolved = false;
+                }
+                if let Some(Val::Map(sel)) = map_get(sspec, "selector") {
+                    if !sel.is_empty() {
+                        for (idx, wi) in workload_infos.iter().enumerate() {
+                            if wi.namespace == ins && labels_match(sel, &wi.labels) {
+                                exposed_workloads.insert(idx);
+                            }
+                        }
+                    }
+                }
+            }
+            ing_interaction_facts.push((iname.to_string(), i_ident, all_resolved));
+        }
+
+        if !workload_infos.is_empty() || !ing_interaction_facts.is_empty() {
+            lines.push("# multi-resource interactions".to_string());
+        }
+        for (idx, wi) in workload_infos.iter().enumerate() {
+            let w = &wi.ident;
+            let avail_during_rollout = (wi.replicas - wi.max_unavailable).max(0);
+            let rollout_safe = wi.replicas == 0
+                || (avail_during_rollout >= 1
+                    && wi
+                        .pdb_min_required
+                        .is_none_or(|req| avail_during_rollout >= req));
+            lines.extend(bool_assume(
+                &format!("cfg_{w}_rollout_safe"),
+                rollout_safe,
+                Some(&mut used_dsl_vars),
+            )?);
+            if let Some(allows) = wi.pdb_allows_disruption {
+                lines.extend(bool_assume(
+                    &format!("cfg_{w}_pdb_allows_disruption"),
+                    allows,
+                    Some(&mut used_dsl_vars),
+                )?);
+            }
+            if exposed_workloads.contains(&idx) && deny_namespaces.contains(&wi.namespace) {
+                let allowed = netpols
+                    .iter()
+                    .filter(|(_, np_ns, _)| np_ns == &wi.namespace)
+                    .any(|(_, _, np_spec)| k8s_netpol_allows_workload(np_spec, &wi.labels));
+                lines.extend(bool_assume(
+                    &format!("cfg_{w}_exposed_netpol_allowed"),
+                    allowed,
+                    Some(&mut used_dsl_vars),
+                )?);
+            }
+        }
+        for (iname, i_ident, all_resolved) in ing_interaction_facts {
+            lines.push(format!("# Ingress: {}", sanitize_comment(&iname)));
+            lines.extend(bool_assume(
+                &format!("ing_{i_ident}_backends_resolved"),
+                all_resolved,
+                Some(&mut used_dsl_vars),
+            )?);
+        }
+    }
+
+    if !unmodeled_counts.is_empty() {
+        let keys_joined = unmodeled_counts
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(sanitize_comment(&format!(
+            "# WARNING: unmodeled K8s kinds skipped (not checked): {keys_joined}"
+        )));
+    }
+
     let mut out = lines.join("\n");
     out.push('\n');
-    Ok((out, warnings))
+    Ok(K8sExtractOutput {
+        dsl: out,
+        warnings,
+        unmodeled_kinds: unmodeled_counts,
+        empty_reason: None,
+    })
 }

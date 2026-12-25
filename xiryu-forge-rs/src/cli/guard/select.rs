@@ -114,6 +114,7 @@ pub(super) struct Selection {
     pub unreadable: BTreeSet<String>,
     pub excluded: usize,
     pub notes: Vec<String>,
+    pub unmodeled_kinds: BTreeMap<String, usize>,
 }
 
 struct Walk<'a> {

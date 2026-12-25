@@ -9,6 +9,7 @@ pub(super) struct Pack {
     pub dir: bool,
     pub ignore: Vec<String>,
     pub replicas: i64,
+    pub skip_unmodeled: bool,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
     pub checks: Vec<Check>,
@@ -253,7 +254,7 @@ pub(super) fn load(arg: &str) -> Result<Option<Pack>, String> {
     let pa = format!("{at} [pack]");
     keys(
         p, &pa,
-        "name description extractor format unit ignore_kinds max_replicas dialect releases allow_rollback horizon",
+        "name description extractor format unit ignore_kinds max_replicas skip_unmodeled_kinds dialect releases allow_rollback horizon",
         "name extractor",
     )?;
     if choice(p, &pa, "extractor", "", "config_policy, sql_migration")? == "sql_migration" {
@@ -299,6 +300,17 @@ pub(super) fn load(arg: &str) -> Result<Option<Pack>, String> {
             .filter(|i| (1..=64).contains(i))
             .ok_or_else(|| format!("{pa}.max_replicas: expected an integer in 1..64, got {v:?}"))?,
     };
+    let skip_unmodeled = match p.get("skip_unmodeled_kinds") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| {
+            format!("{pa}.skip_unmodeled_kinds: expected true or false, got {v:?}")
+        })?,
+    };
+    if p.get("skip_unmodeled_kinds").is_some() && !matches!(fmt.as_str(), "auto" | "k8s") {
+        return Err(format!(
+            "{pa}.skip_unmodeled_kinds: only applies to format 'k8s' or 'auto'"
+        ));
+    }
     let t = doc
         .get("target")
         .ok_or_else(|| format!("{at}: missing [target] table"))?;
@@ -387,6 +399,7 @@ pub(super) fn load(arg: &str) -> Result<Option<Pack>, String> {
         dir,
         ignore,
         replicas,
+        skip_unmodeled,
         include,
         exclude,
         checks,

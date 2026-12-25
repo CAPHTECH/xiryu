@@ -196,6 +196,8 @@ class PackSecurityTest(_Tmp):
         "domain key": ('domain = "../../evil"', "unknown key"),
         "policy file key": ('policy = "/etc/passwd"', "unknown key"),
         "ignore modeled kind": ('ignore_kinds = ["Deployment"]', "cannot be ignored"),
+        "skip_unmodeled on compose": ('skip_unmodeled_kinds = true', "only applies to format 'k8s' or 'auto'"),
+        "skip_unmodeled non-bool": ('skip_unmodeled_kinds = "yes"', "expected true or false"),
         "sql key on config pack": ('releases = "releases.toml"', "do not apply"),
         "wrong schema": ('schema = "xiryu-guard-pack/v2"', "schema must be"),
     }
@@ -216,7 +218,7 @@ class PackSecurityTest(_Tmp):
             if case == "check exec":
                 return base + frag + "\n"
             return base.replace('expr = "has_public_port"', frag)
-        if case in ("domain key", "policy file key", "ignore modeled kind", "sql key on config pack"):
+        if case in ("domain key", "policy file key", "ignore modeled kind", "skip_unmodeled on compose", "skip_unmodeled non-bool", "sql key on config pack"):
             return base.replace('format = "compose"\n', f'format = "compose"\n{frag}\n')
         if case == "wrong schema":
             return base.replace('schema = "xiryu-guard-pack/v1"', frag)
@@ -410,8 +412,9 @@ class GuardVerdictTest(_Tmp):
         shutil.copy(FIX / "k8s_deploy_unsafe.yml", self.write("k/unsafe/app.yml", ""))
         p = run_guard("k8s", "k", "-v", cwd=self.t)
         self.assertEqual(p.returncode, 1, p.stdout)
-        self.assertIn("[guard] ok k/safe: 3 check(s) VERIFIED", p.stdout)
+        self.assertIn("[guard] ok k/safe: 5 check(s) VERIFIED", p.stdout)
         self.assertIn("[guard] FAIL k/unsafe: k8s.pdb [cfg_web_api_has_pdb]:", p.stdout)
+        self.assertIn("[guard] FAIL k/unsafe: k8s.rolling-update-pdb [cfg_web_api_rollout_safe]:", p.stdout)
 
     def test_k8s_unit_is_a_directory_across_files(self):
         # Deployment and its PDB / default-deny NetworkPolicy in separate files of one directory: no finding.
@@ -424,8 +427,33 @@ class GuardVerdictTest(_Tmp):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_unmodeled_input_is_an_error_with_a_hint_never_a_pass(self):
+        # An unmodeled-only k8s directory still fails closed with exit 2 (nothing checked)
+        # while explicitly naming the skipped unmodeled kind in notes / Scope / unmodeled.
         self.write("ds/daemonset.yaml", "apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: agent\nspec:\n  selector: {}\n")
         p = run_guard("k8s", "ds", cwd=self.t)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("NOTE ds: skipped 1 unmodeled Kubernetes resource(s) (not checked): DaemonSet: 1", p.stdout)
+        self.assertIn("unmodeled resources skipped (not checked): 1 resource(s) (DaemonSet: 1)", p.stdout)
+        self.assertIn("[guard] ERROR nothing was checked", p.stdout)
+        self.assertIn("[guard] Result: ERROR", p.stdout)
+        # A custom pack with default skip_unmodeled_kinds = false still refuses DaemonSet at extraction.
+        strict_pack = self.write("strict_k8s.toml", textwrap.dedent("""\
+            schema = "xiryu-guard-pack/v1"
+            [pack]
+            name = "strict-k8s"
+            extractor = "config_policy"
+            format = "k8s"
+            unit = "directory"
+            [target]
+            include = ["**/*.yaml"]
+            [[check]]
+            id = "k8s.no-nodeport"
+            property = "forbid_flag"
+            expr = "has_nodeport"
+            message = "NodePort"
+            hint = "use ClusterIP"
+            """))
+        p = run_guard(str(strict_pack), "ds", cwd=self.t)
         self.assertEqual(p.returncode, 2, p.stdout)
         self.assertIn("[guard] ERROR ds: extract: ds/daemonset.yaml: unsupported Kubernetes kind 'DaemonSet'", p.stdout)
         self.assertIn("[guard]   hint: the extractor does not model this kind", p.stdout)
@@ -437,6 +465,235 @@ class GuardVerdictTest(_Tmp):
         self.assertEqual(p.returncode, 2, p.stdout)
         self.assertIn("[guard] FAIL bad/compose.yml", p.stdout)
         self.assertIn("[guard] ERROR broken/compose.yml: extract:", p.stdout)
+
+    def test_k8s_unmodeled_kinds_mixed_directory_reports_explicitly(self):
+        # Mixed directory with Deployment + Service + PDB + NetPol AND unmodeled workload/auxiliary/CRD kinds.
+        shutil.copy(FIX / "k8s_deploy_safe.yml", self.write("app/a-app.yml", ""))
+        self.write("app/b-aux.yaml", textwrap.dedent("""\
+            apiVersion: apps/v1
+            kind: DaemonSet
+            metadata: {name: node-agent}
+            spec: {selector: {matchLabels: {app: agent}}, template: {metadata: {labels: {app: agent}}, spec: {containers: [{name: a, image: img}]}}}
+            ---
+            apiVersion: batch/v1
+            kind: Job
+            metadata: {name: migrate}
+            ---
+            apiVersion: batch/v1
+            kind: CronJob
+            metadata: {name: nightly}
+            ---
+            apiVersion: v1
+            kind: Pod
+            metadata: {name: debug}
+            ---
+            apiVersion: autoscaling/v2
+            kind: HorizontalPodAutoscaler
+            metadata: {name: web-hpa}
+            ---
+            apiVersion: networking.istio.io/v1
+            kind: Gateway
+            metadata: {name: edge-gw}
+            ---
+            apiVersion: argoproj.io/v1alpha1
+            kind: Application
+            metadata: {name: web-argo}
+            """))
+        # Unmodeled-only sibling directory must be NOT_APPLICABLE instead of crashing the whole run.
+        self.write("jobs/cron.yaml", "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: cleanup\n")
+        p = run_guard("k8s", "app", "jobs", "--json", cwd=self.t)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        doc = json.loads(p.stdout)
+        self.assertEqual(doc["result"], "PASS")
+        self.assertEqual({u["unit"]: u["outcome"] for u in doc["units"]}, {"app": "verdict", "jobs": "not_applicable"})
+        for want in (
+            "Application: 1", "CronJob: 2", "DaemonSet: 1",
+            "Gateway: 1", "HorizontalPodAutoscaler: 1", "Job: 1", "Pod: 1",
+        ):
+            self.assertIn(want, doc["scope"])
+            self.assertIn(want, doc["unmodeled"])
+        self.assertTrue(any("NOTE app:" in n for n in doc["notes"]))
+        self.assertTrue(any("NOTE jobs:" in n for n in doc["notes"]))
+
+        # Casing spoof of a security-modeled kind must still fail closed.
+        self.write("spoof/bad.yaml", "apiVersion: apps/v1\nkind: deployment\nmetadata:\n  name: web\n")
+        p = run_guard("k8s", "spoof", cwd=self.t)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("unsupported Kubernetes kind 'deployment'", p.stdout)
+
+        # Spoofed apiVersion on an allowlisted passive kind must still fail closed.
+        self.write("cm_spoof/cm.yaml", "apiVersion: evil.io/v1\nkind: ConfigMap\nmetadata:\n  name: fake\n")
+        p = run_guard("k8s", "cm_spoof", cwd=self.t)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("evil.io/v1", p.stdout)
+
+    def test_k8s_multi_resource_interactions(self):
+        # 1. PDB drain deadlock (minAvailable == replicas) and maxUnavailable: 0
+        self.write("deadlock_min/app.yaml", textwrap.dedent("""\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: web, namespace: prod}
+            spec:
+              replicas: 2
+              selector: {matchLabels: {app: web}}
+              template: {metadata: {labels: {app: web}}, spec: {containers: [{name: w, image: nginx}]}}
+            ---
+            apiVersion: policy/v1
+            kind: PodDisruptionBudget
+            metadata: {name: web-pdb, namespace: prod}
+            spec: {minAvailable: 2, selector: {matchLabels: {app: web}}}
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata: {name: deny, namespace: prod}
+            spec: {podSelector: {}, policyTypes: [Ingress], ingress: []}
+            """))
+        p = run_guard("k8s", "deadlock_min", "--json", cwd=self.t)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        st = {r["check"]: r["status"] for r in json.loads(p.stdout)["results"]}
+        self.assertEqual(st["k8s.pdb-allows-disruption"], "VIOLATION")
+
+        self.write("deadlock_zero/app.yaml", textwrap.dedent("""\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: web, namespace: prod}
+            spec:
+              replicas: 3
+              selector: {matchLabels: {app: web}}
+              template: {metadata: {labels: {app: web}}, spec: {containers: [{name: w, image: nginx}]}}
+            ---
+            apiVersion: policy/v1
+            kind: PodDisruptionBudget
+            metadata: {name: web-pdb, namespace: prod}
+            spec: {maxUnavailable: 0, selector: {matchLabels: {app: web}}}
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata: {name: deny, namespace: prod}
+            spec: {podSelector: {}, policyTypes: [Ingress], ingress: []}
+            """))
+        p = run_guard("k8s", "deadlock_zero", "--json", cwd=self.t)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        st = {r["check"]: r["status"] for r in json.loads(p.stdout)["results"]}
+        self.assertEqual(st["k8s.pdb-allows-disruption"], "VIOLATION")
+
+        # 2. RollingUpdate drops below PDB minAvailable & Recreate strategy
+        self.write("rollout_conflict/app.yaml", textwrap.dedent("""\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: web, namespace: prod}
+            spec:
+              replicas: 3
+              strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 2}}
+              selector: {matchLabels: {app: web}}
+              template: {metadata: {labels: {app: web}}, spec: {containers: [{name: w, image: nginx}]}}
+            ---
+            apiVersion: policy/v1
+            kind: PodDisruptionBudget
+            metadata: {name: web-pdb, namespace: prod}
+            spec: {minAvailable: 2, selector: {matchLabels: {app: web}}}
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata: {name: deny, namespace: prod}
+            spec: {podSelector: {}, policyTypes: [Ingress], ingress: []}
+            """))
+        p = run_guard("k8s", "rollout_conflict", "--json", cwd=self.t)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        st = {r["check"]: r["status"] for r in json.loads(p.stdout)["results"]}
+        self.assertEqual(st["k8s.rolling-update-pdb"], "VIOLATION")
+        self.assertEqual(st["k8s.pdb-allows-disruption"], "VERIFIED")
+
+        # 3. Ingress -> missing Service or cross-namespace mismatch or wrong port name
+        self.write("ing_missing/app.yaml", textwrap.dedent("""\
+            apiVersion: networking.k8s.io/v1
+            kind: Ingress
+            metadata: {name: edge, namespace: prod}
+            spec:
+              rules:
+                - http:
+                    paths:
+                      - path: /
+                        pathType: Prefix
+                        backend: {service: {name: api, port: {number: 80}}}
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata: {name: api, namespace: other}
+            spec: {type: ClusterIP, ports: [{port: 80}]}
+            """))
+        p = run_guard("k8s", "ing_missing", "--json", cwd=self.t)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        st = {r["check"]: r["status"] for r in json.loads(p.stdout)["results"]}
+        self.assertEqual(st["k8s.ingress-service-backend"], "VIOLATION")
+
+        self.write("ing_port_name/app.yaml", textwrap.dedent("""\
+            apiVersion: networking.k8s.io/v1
+            kind: Ingress
+            metadata: {name: edge, namespace: prod}
+            spec:
+              rules:
+                - http:
+                    paths:
+                      - path: /
+                        pathType: Prefix
+                        backend: {service: {name: api, port: {name: http}}}
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata: {name: api, namespace: prod}
+            spec: {type: ClusterIP, ports: [{name: http, port: 80}]}
+            """))
+        p = run_guard("k8s", "ing_port_name", "--json", cwd=self.t)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        st = {r["check"]: r["status"] for r in json.loads(p.stdout)["results"]}
+        self.assertEqual(st["k8s.ingress-service-backend"], "VERIFIED")
+
+        # 4. LoadBalancer Service + default-deny NetworkPolicy with no allow policy
+        self.write("lb_blocked/app.yaml", textwrap.dedent("""\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: web, namespace: prod}
+            spec:
+              replicas: 3
+              selector: {matchLabels: {app: web}}
+              template: {metadata: {labels: {app: web}}, spec: {containers: [{name: w, image: nginx}]}}
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata: {name: web, namespace: prod}
+            spec: {type: LoadBalancer, selector: {app: web}, ports: [{port: 80}]}
+            ---
+            apiVersion: policy/v1
+            kind: PodDisruptionBudget
+            metadata: {name: web-pdb, namespace: prod}
+            spec: {minAvailable: 2, selector: {matchLabels: {app: web}}}
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata: {name: deny, namespace: prod}
+            spec: {podSelector: {}, policyTypes: [Ingress], ingress: []}
+            """))
+        p = run_guard("k8s", "lb_blocked", "--json", cwd=self.t)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        st = {r["check"]: r["status"] for r in json.loads(p.stdout)["results"]}
+        self.assertEqual(st["k8s.default-deny-ingress"], "VERIFIED")
+        self.assertEqual(st["k8s.exposed-netpol-allow"], "VIOLATION")
+
+        # Adding an allow policy for app=web fixes k8s.exposed-netpol-allow.
+        self.write("lb_blocked/allow.yaml", textwrap.dedent("""\
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata: {name: allow-web, namespace: prod}
+            spec:
+              podSelector: {matchLabels: {app: web}}
+              policyTypes: [Ingress]
+              ingress: [{from: [{namespaceSelector: {matchLabels: {env: edge}}}]}]
+            """))
+        p = run_guard("k8s", "lb_blocked", "--json", cwd=self.t)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        st = {r["check"]: r["status"] for r in json.loads(p.stdout)["results"]}
+        self.assertEqual(st["k8s.exposed-netpol-allow"], "VERIFIED")
 
     def test_helm_charts_and_symlinks_are_skipped_visibly(self):
         self.write("chart/Chart.yaml", "apiVersion: v2\nname: c\nversion: 0.1.0\n")
@@ -520,9 +777,31 @@ class CorpusRegressionTest(_Tmp):
 
     def test_directory_unit_error_names_the_file(self):
         # Seen in microservices-demo / istio samples: "unsupported kind" for a directory without the file name.
+        # Built-in k8s pack skips CRDs cleanly with explicit unmodeled reporting; a strict pack (default
+        # skip_unmodeled_kinds = false) still fails closed and names the offending file.
         shutil.copy(FIX / "k8s_deploy_safe.yml", self.write("app/a-app.yml", ""))
         self.write("app/b-entry.yaml", "apiVersion: networking.istio.io/v1\nkind: ServiceEntry\nmetadata:\n  name: e\n")
         p = run_guard("k8s", ".", cwd=self.t)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("NOTE app: skipped 1 unmodeled Kubernetes resource(s) (not checked): ServiceEntry: 1", p.stdout)
+        self.assertIn("unmodeled resources skipped (not checked): 1 resource(s) (ServiceEntry: 1)", p.stdout)
+        strict_pack = self.write("strict_k8s.toml", textwrap.dedent("""\
+            schema = "xiryu-guard-pack/v1"
+            [pack]
+            name = "strict-k8s"
+            extractor = "config_policy"
+            format = "k8s"
+            unit = "directory"
+            [target]
+            include = ["**/*.yaml", "**/*.yml"]
+            [[check]]
+            id = "k8s.no-nodeport"
+            property = "forbid_flag"
+            expr = "has_nodeport"
+            message = "NodePort"
+            hint = "use ClusterIP"
+            """))
+        p = run_guard(str(strict_pack), "app", cwd=self.t)
         self.assertEqual(p.returncode, 2, p.stdout)
         self.assertIn("[guard] ERROR app: extract: app/b-entry.yaml: unsupported Kubernetes kind 'ServiceEntry'", p.stdout)
 
@@ -999,6 +1278,8 @@ class GuardExamplesTest(unittest.TestCase):
         for argv, code in (
             (["compose", "examples/guard/compose_safe"], 0),
             (["compose", "examples/guard/compose_unsafe"], 1),
+            (["k8s", "examples/guard/k8s_safe"], 0),
+            (["k8s", "examples/guard/k8s_unsafe"], 1),
             (["compose", "examples/guard", "--waivers", "examples/guard/waivers.toml", "--strict"], 0),
             (["examples/guard/custom_pack.toml", "examples/guard"], 1),
         ):

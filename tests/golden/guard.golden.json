@@ -82,16 +82,24 @@
    "level": "exact",
    "rc": 1,
    "stderr": "",
-   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":1,\"result\":\"FAIL\",\"pack\":{\"name\":\"k8s\",\"source\":\"builtin:k8s\",\"extractor\":\"config_policy\",\"format\":\"k8s\",\"dialect\":null,\"unit\":\"directory\",\"checks\":[\"k8s.no-nodeport\",\"k8s.default-deny-ingress\",\"k8s.pdb\"]},\"scope\":\"guard pack k8s (3 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold)\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":1,\"units_with_verdict\":1,\"units_without_verdict\":0,\"units_not_applicable\":0,\"files_skipped\":0,\"files_excluded\":0,\"nothing_checked\":false,\"results\":{\"VERIFIED\":1,\"VIOLATION\":2}},\"waivers\":null,\"notes\":[],\"units\":[{\"unit\":\".\",\"files\":[\"k8s_deploy_unsafe.yml\"],\"files_not_applicable\":[],\"files_skipped\":[],\"outcome\":\"verdict\",\"exit_code\":1}],\"skipped\":[],\"results\":[{\"unit\":\".\",\"check\":\"k8s.no-nodeport\",\"entity\":null,\"status\":\"VERIFIED\",\"exit_code\":0,\"message\":\"VERIFIED: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)\",\"hint\":null,\"location\":{\"path\":\"k8s_deploy_unsafe.yml\",\"line\":1},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\".\",\"check\":\"k8s.default-deny-ingress\",\"entity\":null,\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"No default-deny ingress NetworkPolicy covers the namespaces of the workloads\",\"hint\":\"add a NetworkPolicy with podSelector: {} and policyTypes: [Ingress] (no ingress rules) in each workload namespace\",\"location\":{\"path\":\"k8s_deploy_unsafe.yml\",\"line\":3},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\".\",\"check\":\"k8s.pdb\",\"entity\":\"cfg_web_api_has_pdb\",\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"A Deployment/StatefulSet has no effective PodDisruptionBudget\",\"hint\":\"add a PodDisruptionBudget selecting the workload with minAvailable >= 1 (or maxUnavailable below its replicas)\",\"location\":{\"path\":\"k8s_deploy_unsafe.yml\",\"line\":3},\"waiver\":null,\"expired_waiver\":null}],\"error\":null}\n",
+   "stdout": "{\"schema\":\"xiryu-guard/v1\",\"exit_code\":1,\"result\":\"FAIL\",\"pack\":{\"name\":\"k8s\",\"source\":\"builtin:k8s\",\"extractor\":\"config_policy\",\"format\":\"k8s\",\"dialect\":null,\"unit\":\"directory\",\"checks\":[\"k8s.no-nodeport\",\"k8s.default-deny-ingress\",\"k8s.pdb\",\"k8s.rolling-update-pdb\",\"k8s.pdb-allows-disruption\",\"k8s.ingress-service-backend\",\"k8s.exposed-netpol-allow\"]},\"scope\":\"guard pack k8s (7 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s), 3 check result(s) in other units; skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold)\",\"unmodeled\":\"properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs\",\"summary\":{\"units_selected\":1,\"units_with_verdict\":1,\"units_without_verdict\":0,\"units_not_applicable\":0,\"files_skipped\":0,\"files_excluded\":0,\"nothing_checked\":false,\"results\":{\"VERIFIED\":1,\"VIOLATION\":3,\"NOT_APPLICABLE\":3}},\"waivers\":null,\"notes\":[],\"units\":[{\"unit\":\".\",\"files\":[\"k8s_deploy_unsafe.yml\"],\"files_not_applicable\":[],\"files_skipped\":[],\"outcome\":\"verdict\",\"exit_code\":1}],\"skipped\":[],\"results\":[{\"unit\":\".\",\"check\":\"k8s.pdb-allows-disruption\",\"entity\":null,\"status\":\"NOT_APPLICABLE\",\"exit_code\":0,\"message\":\"no fact matches cfg_*_pdb_allows_disruption\",\"hint\":null,\"location\":null,\"waiver\":null,\"expired_waiver\":null},{\"unit\":\".\",\"check\":\"k8s.ingress-service-backend\",\"entity\":null,\"status\":\"NOT_APPLICABLE\",\"exit_code\":0,\"message\":\"no fact matches ing_*_backends_resolved\",\"hint\":null,\"location\":null,\"waiver\":null,\"expired_waiver\":null},{\"unit\":\".\",\"check\":\"k8s.exposed-netpol-allow\",\"entity\":null,\"status\":\"NOT_APPLICABLE\",\"exit_code\":0,\"message\":\"no fact matches cfg_*_exposed_netpol_allowed\",\"hint\":null,\"location\":null,\"waiver\":null,\"expired_waiver\":null},{\"unit\":\".\",\"check\":\"k8s.no-nodeport\",\"entity\":null,\"status\":\"VERIFIED\",\"exit_code\":0,\"message\":\"VERIFIED: VERIFIED UP TO 0 STEPS (BMC); cross-checked by explicit search (1 states); 1-step TV passed (3 obligations kernel-checked in <T>s)\",\"hint\":null,\"location\":{\"path\":\"k8s_deploy_unsafe.yml\",\"line\":1},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\".\",\"check\":\"k8s.default-deny-ingress\",\"entity\":null,\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"No default-deny ingress NetworkPolicy covers the namespaces of the workloads\",\"hint\":\"add a NetworkPolicy with podSelector: {} and policyTypes: [Ingress] (no ingress rules) in each workload namespace\",\"location\":{\"path\":\"k8s_deploy_unsafe.yml\",\"line\":3},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\".\",\"check\":\"k8s.pdb\",\"entity\":\"cfg_web_api_has_pdb\",\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"A Deployment/StatefulSet has no effective PodDisruptionBudget\",\"hint\":\"add a PodDisruptionBudget selecting the workload with minAvailable >= 1 (or maxUnavailable below its replicas)\",\"location\":{\"path\":\"k8s_deploy_unsafe.yml\",\"line\":3},\"waiver\":null,\"expired_waiver\":null},{\"unit\":\".\",\"check\":\"k8s.rolling-update-pdb\",\"entity\":\"cfg_web_api_rollout_safe\",\"status\":\"VIOLATION\",\"exit_code\":1,\"message\":\"RollingUpdate/Recreate strategy drops available pods to 0 or below the matching PodDisruptionBudget minAvailable\",\"hint\":\"increase replicas, lower rollingUpdate.maxUnavailable, switch off Recreate, or align PDB minAvailable with replicas - maxUnavailable\",\"location\":{\"path\":\"k8s_deploy_unsafe.yml\",\"line\":13},\"waiver\":null,\"expired_waiver\":null}],\"error\":null}\n",
    "verdict": [
     "json:/exit_code=1",
     "json:/result=\"FAIL\"",
     "json:/results[0]/exit_code=0",
-    "json:/results[0]/status=\"VERIFIED\"",
-    "json:/results[1]/exit_code=1",
-    "json:/results[1]/status=\"VIOLATION\"",
-    "json:/results[2]/exit_code=1",
-    "json:/results[2]/status=\"VIOLATION\"",
+    "json:/results[0]/status=\"NOT_APPLICABLE\"",
+    "json:/results[1]/exit_code=0",
+    "json:/results[1]/status=\"NOT_APPLICABLE\"",
+    "json:/results[2]/exit_code=0",
+    "json:/results[2]/status=\"NOT_APPLICABLE\"",
+    "json:/results[3]/exit_code=0",
+    "json:/results[3]/status=\"VERIFIED\"",
+    "json:/results[4]/exit_code=1",
+    "json:/results[4]/status=\"VIOLATION\"",
+    "json:/results[5]/exit_code=1",
+    "json:/results[5]/status=\"VIOLATION\"",
+    "json:/results[6]/exit_code=1",
+    "json:/results[6]/status=\"VIOLATION\"",
     "json:/units[0]/exit_code=1"
    ]
   },
@@ -335,6 +343,14 @@
     "waiver_2099"
    ],
    "reason": "Release 0.10.0: the tool version in the SARIF reports",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "k8s"
+   ],
+   "reason": "Issue #375 Phase 1: add k8s multi-resource interaction checks (k8s.rolling-update-pdb, k8s.pdb-allows-disruption, k8s.ingress-service-backend, k8s.exposed-netpol-allow) and explicit unmodeled kind reporting",
    "removed": []
   }
  ]

@@ -106,12 +106,13 @@ PACK_TABLE_KEYS = {
     "format",
     "ignore_kinds",
     "max_replicas",
+    "skip_unmodeled_kinds",
     "dialect",
     "releases",
     "allow_rollback",
     "horizon",
 }
-CONFIG_ONLY_KEYS = {"format", "ignore_kinds", "max_replicas"}
+CONFIG_ONLY_KEYS = {"format", "ignore_kinds", "max_replicas", "skip_unmodeled_kinds"}
 SQL_ONLY_KEYS = {"dialect", "releases", "allow_rollback", "horizon"}
 TARGET_KEYS = {"include", "exclude"}
 CHECK_KEYS = {"id", "property", "expr", "each", "requires_any", "message", "hint", "locate"}
@@ -149,6 +150,7 @@ class Pack:
     format: str = "auto"
     ignore_kinds: tuple[str, ...] = ()
     max_replicas: int = 4
+    skip_unmodeled_kinds: bool = False
     dialect: str | None = None
     releases: str | None = None
     allow_rollback: bool = False
@@ -326,6 +328,10 @@ def parse_pack(doc: dict, source: str) -> Pack:
             kw["ignore_kinds"] = kinds
         if "max_replicas" in p:
             kw["max_replicas"] = _int(f"{where} [pack].max_replicas", p["max_replicas"], 1, 64)
+        if "skip_unmodeled_kinds" in p:
+            kw["skip_unmodeled_kinds"] = _bool(f"{where} [pack].skip_unmodeled_kinds", p["skip_unmodeled_kinds"])
+            if kw["format"] not in ("auto", "k8s"):
+                raise _err(f"{where} [pack].skip_unmodeled_kinds", "only applies to format 'k8s' or 'auto'")
     else:
         if "dialect" in p:
             kw["dialect"] = _choice(f"{where} [pack].dialect", p["dialect"], SQL_DIALECTS)
