@@ -1,0 +1,104 @@
+name: "xiryu contract gate"
+description: "Check spec health, change drift (diff + judgment baseline), and runtime log conformance from xiryu-contract.toml with SARIF and evidence output"
+author: "CAPH TECH"
+branding:
+  icon: "check-circle"
+  color: "blue"
+
+# Pin this action to a full commit SHA (uses: CAPHTECH/xiryu/contract@<sha> # v1.x.y) and pin `version`
+# to an exact release tag. Inputs reach the shell only through environment variables (no ${{ }} inside `run:`).
+inputs:
+  version:
+    description: "xiryu release tag to install, e.g. v0.10.0 (required; exact vMAJOR.MINOR.PATCH, no ranges or latest)"
+    required: true
+  manifest:
+    description: "Path to xiryu-contract.toml or a directory containing it"
+    required: false
+    default: "xiryu-contract.toml"
+  base-ref:
+    description: "Git commit/ref to diff contracts against and pass as judgment --baseline (default: pull request base SHA when present; needs fetch-depth: 0)"
+    required: false
+    default: ""
+  json-file:
+    description: "Where to write the xiryu-contract-report/v1 JSON report"
+    required: false
+    default: "xiryu-contract.json"
+  evidence-file:
+    description: "Where to write the xiryu-contract-evidence/v1 JSON envelope containing xiryu-evidence/v1 records"
+    required: false
+    default: "xiryu-contract-evidence.json"
+  sarif-file:
+    description: "Where to write the SARIF 2.1.0 report"
+    required: false
+    default: "xiryu-contract.sarif"
+  markdown-file:
+    description: "Where to write the PR-friendly Markdown summary"
+    required: false
+    default: "xiryu-contract.md"
+  upload-sarif:
+    description: "true: upload the SARIF report to code scanning (needs permissions: security-events: write; skipped for pull requests from forks)"
+    required: false
+    default: "true"
+  xiryu-path:
+    description: "Use this xiryu executable instead of installing `version` (self-tests, preinstalled runners)"
+    required: false
+    default: ""
+
+outputs:
+  exit-code:
+    description: "Exit code of xiryu contract check (0 pass, 1 fail, 2 error, 3 inconclusive, 4 rejected, 5 invalid trace)"
+    value: ${{ steps.contract.outputs.exit-code }}
+  json-file:
+    description: "Path of the JSON report (empty if none was written)"
+    value: ${{ steps.contract.outputs.json-file }}
+  evidence-file:
+    description: "Path of the evidence envelope JSON (empty if none was written)"
+    value: ${{ steps.contract.outputs.evidence-file }}
+  sarif-file:
+    description: "Path of the SARIF report (empty if none was written)"
+    value: ${{ steps.contract.outputs.sarif-file }}
+  markdown-file:
+    description: "Path of the Markdown summary (empty if none was written)"
+    value: ${{ steps.contract.outputs.markdown-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install xiryu
+      if: ${{ inputs.xiryu-path == '' }}
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: '"$GITHUB_ACTION_PATH/../action/contract-action.sh" install'
+
+    - name: Run xiryu contract check
+      id: contract
+      shell: bash
+      env:
+        INPUT_XIRYU_PATH: ${{ inputs.xiryu-path }}
+        INPUT_MANIFEST: ${{ inputs.manifest }}
+        INPUT_BASE_REF: ${{ inputs.base-ref }}
+        INPUT_JSON_FILE: ${{ inputs.json-file }}
+        INPUT_EVIDENCE_FILE: ${{ inputs.evidence-file }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_MARKDOWN_FILE: ${{ inputs.markdown-file }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: '"$GITHUB_ACTION_PATH/../action/contract-action.sh" run'
+
+    - name: Upload SARIF to code scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.contract.outputs.sarif-file != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      with:
+        sarif_file: ${{ steps.contract.outputs.sarif-file }}
+        category: xiryu-contract
+
+    - name: Fail if contract gate did not pass
+      shell: bash
+      env:
+        CONTRACT_EXIT: ${{ steps.contract.outputs.exit-code }}
+      run: |
+        case "$CONTRACT_EXIT" in
+          0) echo "[xiryu-contract-action] contract gate passed" ;;
+          ''|*[!0-9]*) echo "::error title=xiryu contract::no exit code from the contract step"; exit 2 ;;
+          *) echo "::error title=xiryu contract::xiryu contract check exited $CONTRACT_EXIT (see the log, Markdown summary, and SARIF report)"; exit "$CONTRACT_EXIT" ;;
+        esac

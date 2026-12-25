@@ -106,6 +106,7 @@ SMOKE_TESTS = (
     "test_trace_check_map",
     "test_agent_ops_examples",
     "test_trace_recipes",
+    "test_contract_gate",
     "test_prove",
     "test_annotations",
     "test_forge",

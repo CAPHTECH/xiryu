@@ -296,6 +296,16 @@ GUARD_EXAMPLES = {
     "guard/custom_pack.toml",
 }
 
+# `xiryu contract check` inputs (Issue #377); exercised in tests/test_contract_gate.py.
+CONTRACT_GATE_EXAMPLES = {
+    "contract_gate/xiryu-contract.toml",
+    "contract_gate/payment.dsl",
+    "contract_gate/capabilities.txt",
+    "contract_gate/payment.judgments.json",
+    "contract_gate/trace_map.toml",
+    "contract_gate/payment_ok.jsonl",
+}
+
 
 class ExampleInventoryTest(unittest.TestCase):
     def test_every_example_file_has_an_expectation(self):
@@ -313,6 +323,7 @@ class ExampleInventoryTest(unittest.TestCase):
             | PYTHON_DSFL_EXAMPLES
             | DOCS
             | GUARD_EXAMPLES
+            | CONTRACT_GATE_EXAMPLES
         )
         for cnf, drat in KERNEL_EXPECTED:
             known |= {cnf, drat}

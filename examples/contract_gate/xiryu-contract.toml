@@ -1,0 +1,24 @@
+schema = "xiryu-contract/v1"
+name = "payment-boundary-demo"
+
+[[contract]]
+name = "payment_auth"
+description = "Payment authorization, retry budget, and charge boundary"
+spec = "payment.dsl"
+domain = "workflow"
+code_refs = ["src/payments.rs#approve", "src/payments.rs#charge"]
+
+[contract.capability]
+req = "capabilities.txt"
+
+[contract.structure]
+checks = ["coverage", "determinism"]
+
+[contract.judgment]
+store = "payment.judgments.json"
+
+[contract.trace_check]
+log = "payment_ok.jsonl"
+map = "trace_map.toml"
+jsonl = true
+require_actions = ["start_auth", "approve", "charge"]

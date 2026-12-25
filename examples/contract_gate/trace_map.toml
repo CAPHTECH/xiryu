@@ -1,0 +1,18 @@
+schema = "xiryu-trace-map/v1"
+action = "$.event"
+init_action = "received"
+require_actions = ["start_auth", "approve", "charge"]
+ignore = ["$.ts"]
+
+[actions]
+begin = "start_auth"
+auth_ok = "approve"
+auth_retry = "retry"
+captured = "charge"
+declined = "fail"
+
+[map]
+state = "$.phase"
+retries = "$.attempt"
+approved = "$.approved"
+charged = "$.charged"

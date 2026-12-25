@@ -1,0 +1,82 @@
+{
+  "schema": "xiryu-judgments/v1",
+  "spec": "examples/contract_gate/payment.dsl",
+  "domain": "workflow",
+  "entries": [
+    {
+      "id": "J1",
+      "title": "Approved payment can be charged",
+      "status": "confirmed",
+      "kind": "must_enable",
+      "provenance": {
+        "source_tool": "manual",
+        "source_spec": "examples/contract_gate/payment.dsl",
+        "source_domain": "workflow",
+        "source_ref": "examples/contract_gate/capabilities.txt",
+        "comparison_point": null,
+        "diff_status": null,
+        "observed_vars": ["state", "approved", "charged"]
+      },
+      "precondition": {
+        "initial_state": null,
+        "when": "state == authorizing and approved and not charged"
+      },
+      "action_sequence": [],
+      "common_inputs": [],
+      "choices": [],
+      "decision": {
+        "selected_choice": null,
+        "observation": null,
+        "generalization": "all_states_matching",
+        "generalize_scope": "state == authorizing and approved and not charged",
+        "spec_expr": null,
+        "spec_expr_kind": null,
+        "capability_spec": null,
+        "must_enable_spec": "charge when state == authorizing and approved and not charged",
+        "annotation_id": "no_charge_without_approval",
+        "decided_by": "payments-owner",
+        "rationale": "An approved, uncharged payment must remain chargeable."
+      }
+    },
+    {
+      "id": "J2",
+      "title": "Two authorization retries remain allowed before failure",
+      "status": "confirmed",
+      "kind": "capability",
+      "provenance": {
+        "source_tool": "manual",
+        "source_spec": "examples/contract_gate/payment.dsl",
+        "source_domain": "workflow",
+        "source_ref": "examples/contract_gate/capabilities.txt",
+        "comparison_point": null,
+        "diff_status": null,
+        "observed_vars": ["retries"]
+      },
+      "precondition": {
+        "initial_state": {
+          "state": "received",
+          "retries": 0,
+          "approved": false,
+          "charged": false
+        },
+        "when": null
+      },
+      "action_sequence": ["start_auth", "retry", "retry", "fail"],
+      "common_inputs": [],
+      "choices": [],
+      "decision": {
+        "selected_choice": null,
+        "observation": null,
+        "generalization": "exact",
+        "generalize_scope": null,
+        "spec_expr": null,
+        "spec_expr_kind": null,
+        "capability_spec": "start_auth -> retry -> retry -> fail",
+        "must_enable_spec": null,
+        "annotation_id": "retry_budget",
+        "decided_by": "payments-owner",
+        "rationale": "Payment must be able to retry twice before failing."
+      }
+    }
+  ]
+}
