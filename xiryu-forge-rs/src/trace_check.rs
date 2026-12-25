@@ -1010,6 +1010,7 @@ pub fn check_trace_mapped(
     trace_text: &str,
     map_text: &str,
     map_source: &str,
+    cli_require_actions: &[String],
     base_dir: Option<&Path>,
     source_name: Option<&str>,
     opts: CheckOptions,
@@ -1028,7 +1029,7 @@ pub fn check_trace_mapped(
     let annotations = read_xry_annotations(spec_text, base_dir, source_name, &spec)
         .map_err(|a| if a.recursion_limit { TraceError::Error(RECURSION_LIMIT.into()) } else { TraceError::Annotation(a) })?;
     let names = crate::conformance::Names::xry(&spec);
-    let map = crate::trace_map::TraceMap::load(map_text, map_source, &names)?;
+    let map = crate::trace_map::TraceMap::load(map_text, map_source, &names, cli_require_actions)?;
     let ltl = is_ltl(spec.mode);
     map.check_with(trace_text, &names, ltl, opts, |parsed, run_opts| {
         let parsed_internal = if spec.public_names.is_empty() {
@@ -1485,6 +1486,63 @@ fn trace_scope_contract(report: &Out) -> (String, String) {
         Some(Out::Int(total)) => format!("{total} partition(s), "),
         _ => String::new(),
     };
+    let cov_suffix = match report.get("coverage") {
+        Some(cov @ Out::Obj(_)) => {
+            let total = match cov.get("declared_actions") {
+                Some(Out::List(xs)) => xs.len(),
+                _ => 0,
+            };
+            let unobs = match cov.get("unobserved_actions") {
+                Some(Out::List(xs)) => xs.iter().filter_map(Out::as_str).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
+            let missing_req = match cov.get("missing_required_actions") {
+                Some(Out::List(xs)) => xs.iter().filter_map(Out::as_str).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
+            let inferred = match cov.get("inferred_action_steps") {
+                Some(Out::Int(i)) if *i > 0 => *i,
+                _ => 0,
+            };
+            let unmatched = match report.get("projection") {
+                Some(p @ Out::Obj(_))
+                    if matches!(p.get("action_mapped"), Some(Out::Bool(true))) =>
+                {
+                    match p.get("unmatched_action_records") {
+                        Some(Out::Int(i)) if *i > 0 => *i,
+                        _ => 0,
+                    }
+                }
+                _ => 0,
+            };
+            let mut scope_bits = Vec::new();
+            if !unobs.is_empty() {
+                scope_bits.push(format!("unobserved actions: {}/{total} (unverified)", unobs.len()));
+                unmodeled.push_str(&format!("; unobserved action(s): {}", unobs.join(", ")));
+            }
+            if !missing_req.is_empty() {
+                scope_bits.push(format!("missing required action(s): {}", missing_req.join(", ")));
+            }
+            if unmatched > 0 {
+                scope_bits.push(format!("unmatched action record(s): {unmatched}"));
+                unmodeled.push_str(&format!("; {unmatched} transition record(s) without mapped action"));
+            } else if inferred > 0 && !matches!(report.get("projection").and_then(|p| p.get("action_mapped")), Some(Out::Bool(true))) {
+                unmodeled.push_str(&format!("; {inferred} action step(s) inferred from state deltas"));
+            }
+            if let Some(Out::List(unobs_st)) = cov.get("unobserved_states") {
+                let st_names: Vec<&str> = unobs_st.iter().filter_map(Out::as_str).collect();
+                if !st_names.is_empty() {
+                    unmodeled.push_str(&format!("; unobserved state(s): {}", st_names.join(", ")));
+                }
+            }
+            if scope_bits.is_empty() {
+                String::new()
+            } else {
+                format!("; {}", scope_bits.join(", "))
+            }
+        }
+        _ => String::new(),
+    };
     if !check_init && matches!(status, Some("CONFORMS" | "PROPERTY_VIOLATED")) {
         unmodeled = format!("whether the first state satisfies init or is reachable, {unmodeled}");
         let head = format!(
@@ -1492,21 +1550,34 @@ fn trace_scope_contract(report: &Out) -> (String, String) {
              (--no-check-init: init and reachability not established)"
         );
         return if status == Some("CONFORMS") {
-            (format!("{head}, not a proof about other runs"), unmodeled)
+            (format!("{head}, not a proof about other runs{cov_suffix}"), unmodeled)
         } else {
-            (format!("{head} and violates a property, not a proof about other runs"), unmodeled)
+            (format!("{head} and violates a property, not a proof about other runs{cov_suffix}"), unmodeled)
         };
     }
     match status {
         Some("CONFORMS") => (
-            format!("{part_prefix}this one trace ({n} states) conforms to the spec, not a proof about other runs"),
+            format!("{part_prefix}this one trace ({n} states) conforms to the spec, not a proof about other runs{cov_suffix}"),
             unmodeled,
         ),
         Some("PROPERTY_VIOLATED") => (
-            format!("{part_prefix}this one trace ({n} states) is a run of the spec that violates a property, not a proof about other runs"),
+            format!("{part_prefix}this one trace ({n} states) is a run of the spec that violates a property, not a proof about other runs{cov_suffix}"),
             unmodeled,
         ),
         Some("INVALID_TRACE") => {
+            let reason = report.get("reason_code").and_then(Out::as_str);
+            if reason == Some("MISSING_REQUIRED_ACTION") {
+                return (
+                    format!("not a proof: {part_prefix}this trace conforms to transitions checked but is missing required action(s){cov_suffix}"),
+                    unmodeled,
+                );
+            }
+            if reason == Some("NO_MATCHED_EVENTS") {
+                return (
+                    format!("not a proof: {part_prefix}0 transition records matched a declared action (possible log schema drift){cov_suffix}"),
+                    unmodeled,
+                );
+            }
             let step = match report.get("invalid_step") {
                 Some(Out::Int(i)) => i.to_string(),
                 _ => "None".to_owned(),
@@ -1519,7 +1590,7 @@ fn trace_scope_contract(report: &Out) -> (String, String) {
                 _ => "not judged",
             };
             (
-                format!("not a proof: {part_prefix}this trace is not a run of the spec (invalid at step {step}), properties {judged}"),
+                format!("not a proof: {part_prefix}this trace is not a run of the spec (invalid at step {step}), properties {judged}{cov_suffix}"),
                 unmodeled,
             )
         }
@@ -1618,6 +1689,81 @@ pub fn format_text_report(report: &Out) -> String {
             None => String::new(),
         };
         lines.push(format!("[trace] Partitions: {conformed}/{total} conformed{suffix}"));
+    }
+    if let Some(proj @ Out::Obj(_)) = report.get("projection") {
+        let pi = |k: &str| match proj.get(k) {
+            Some(Out::Int(i)) => *i,
+            _ => 0,
+        };
+        let action_mapped = matches!(proj.get("action_mapped"), Some(Out::Bool(true)));
+        let action_part = if action_mapped {
+            let matched = pi("matched_action_records");
+            let total_tr = pi("transition_records");
+            let unmatched = pi("unmatched_action_records");
+            if unmatched > 0 {
+                format!("{matched}/{total_tr} transition action(s) matched ({unmatched} unmatched)")
+            } else {
+                format!("{matched}/{total_tr} transition action(s) matched")
+            }
+        } else {
+            format!("action not mapped ({} inferred transition(s))", pi("transition_records"))
+        };
+        let part_part = match proj.get("partition_count") {
+            Some(Out::Int(n)) => format!(", {n} partition(s)"),
+            _ => String::new(),
+        };
+        lines.push(format!(
+            "[trace] Projection: {} input record(s), {} projected, {} skipped, {action_part}{part_part}",
+            pi("input_records"),
+            pi("projected_records"),
+            pi("skipped_records"),
+        ));
+    }
+    if let Some(cov @ Out::Obj(_)) = report.get("coverage") {
+        let str_vec = |k: &str| match cov.get(k) {
+            Some(Out::List(xs)) => xs.iter().filter_map(Out::as_str).map(printable).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        let declared = str_vec("declared_actions");
+        let observed = str_vec("observed_actions");
+        let unobserved = str_vec("unobserved_actions");
+        let missing_req = str_vec("missing_required_actions");
+        let inferred = match cov.get("inferred_action_steps") {
+            Some(Out::Int(i)) => *i,
+            _ => 0,
+        };
+        let action_mapped = matches!(
+            report.get("projection").and_then(|p| p.get("action_mapped")),
+            Some(Out::Bool(true))
+        );
+        let mut details = Vec::new();
+        if !unobserved.is_empty() {
+            details.push(format!("unobserved: {}", unobserved.join(", ")));
+        }
+        if !missing_req.is_empty() {
+            details.push(format!("missing required: {}", missing_req.join(", ")));
+        }
+        if action_mapped && inferred > 0 {
+            details.push(format!("{inferred} inferred"));
+        }
+        let action_str = if details.is_empty() {
+            format!("actions {}/{} observed", observed.len(), declared.len())
+        } else {
+            format!("actions {}/{} observed ({})", observed.len(), declared.len(), details.join("; "))
+        };
+        let state_str = match (cov.get("observed_states"), cov.get("unobserved_states")) {
+            (Some(Out::List(obs)), Some(Out::List(unobs))) => {
+                let total = obs.len() + unobs.len();
+                let unobs_names: Vec<String> = unobs.iter().filter_map(Out::as_str).map(printable).collect();
+                if unobs_names.is_empty() {
+                    format!(", states {}/{} observed", obs.len(), total)
+                } else {
+                    format!(", states {}/{} observed (unobserved: {})", obs.len(), total, unobs_names.join(", "))
+                }
+            }
+            _ => String::new(),
+        };
+        lines.push(format!("[trace] Coverage: {action_str}{state_str}"));
     }
     if let Some(domain) = report.get("spec_domain").and_then(Out::as_str) {
         lines.push(format!(

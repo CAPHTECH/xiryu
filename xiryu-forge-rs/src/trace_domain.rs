@@ -158,9 +158,10 @@ impl TracedSpec {
         trace_text: &str,
         map_text: &str,
         map_source: &str,
+        cli_require_actions: &[String],
         opts: CheckOptions,
     ) -> Result<Out, TraceError> {
-        let map = crate::trace_map::TraceMap::load(map_text, map_source, &self.names)?;
+        let map = crate::trace_map::TraceMap::load(map_text, map_source, &self.names, cli_require_actions)?;
         let ltl = crate::trace_input::is_ltl(self.spec.mode);
         let mut report = map.check_with(trace_text, &self.names, ltl, opts, |parsed, run_opts| {
             self.steps_covered(parsed)?;

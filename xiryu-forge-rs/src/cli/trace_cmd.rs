@@ -20,8 +20,9 @@ use super::fired_spec::{traced, Source};
 use super::{include_base_for_path, py_path_str};
 
 const USAGE: &str = "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]
-                         [--jsonl | --from-cex] [--json-out PATH] [--json]
-                         [--expect-violation] [--no-check-init]
+                         [--require-action ACTION] [--jsonl | --from-cex]
+                         [--json-out PATH] [--json] [--expect-violation]
+                         [--no-check-init]
                          SPEC TRACE
 ";
 
@@ -39,6 +40,10 @@ options:
   --map PATH            Project structured JSON / JSONL logs into spec names
                         with a `xiryu-trace-map/v1` TOML file (cannot be used
                         with --from-cex)
+  --require-action ACTION
+                        Fail closed (exit 5 INVALID_TRACE /
+                        MISSING_REQUIRED_ACTION) unless ACTION is observed
+                        (requires --map; repeatable)
   --jsonl               Parse TRACE as JSON-lines instead of JSON
   --from-cex            Parse TRACE as the counterexample that `xiryu check`
                         prints for the same kind of spec (rejects non-
@@ -61,6 +66,7 @@ enum Act {
     Help,
     Domain,
     Map,
+    RequireAction,
     Jsonl,
     FromCex,
     JsonOut,
@@ -70,11 +76,12 @@ enum Act {
 }
 
 /// `_option_string_actions`, in the order the options were added.
-const OPTION_STRINGS: [(&str, Act); 10] = [
+const OPTION_STRINGS: [(&str, Act); 11] = [
     ("-h", Act::Help),
     ("--help", Act::Help),
     ("--domain", Act::Domain),
     ("--map", Act::Map),
+    ("--require-action", Act::RequireAction),
     ("--jsonl", Act::Jsonl),
     ("--from-cex", Act::FromCex),
     ("--json-out", Act::JsonOut),
@@ -88,6 +95,7 @@ fn act_name(a: Act) -> &'static str {
         Act::Help => "-h/--help",
         Act::Domain => "--domain",
         Act::Map => "--map",
+        Act::RequireAction => "--require-action",
         Act::Jsonl => "--jsonl",
         Act::FromCex => "--from-cex",
         Act::JsonOut => "--json-out",
@@ -175,6 +183,7 @@ struct Args {
     trace: Option<String>,
     domain: Option<String>,
     map: Option<String>,
+    require_actions: Vec<String>,
     jsonl: bool,
     from_cex: bool,
     json_out: Option<String>,
@@ -268,6 +277,11 @@ fn parse_args(argv: &[String]) -> Parse {
             Act::Help => return Err(None),
             Act::Domain => args.domain = vals.first().cloned(),
             Act::Map => args.map = vals.first().cloned(),
+            Act::RequireAction => {
+                if let Some(v) = vals.first() {
+                    args.require_actions.push(v.clone());
+                }
+            }
             Act::Jsonl => args.jsonl = true,
             Act::FromCex => args.from_cex = true,
             Act::JsonOut => args.json_out = vals.first().cloned(),
@@ -337,7 +351,7 @@ fn parse_args(argv: &[String]) -> Parse {
                 stop = start + 1;
                 break;
             };
-            let nargs = usize::from(matches!(a, Act::JsonOut | Act::Domain | Act::Map));
+            let nargs = usize::from(matches!(a, Act::JsonOut | Act::Domain | Act::Map | Act::RequireAction));
             if let Some(ex) = explicit.clone() {
                 if nargs == 0 && !opt[1..].starts_with('-') && !ex.is_empty() {
                     if sep.as_deref().is_some_and(|s| !s.is_empty()) || ex.starts_with('-') {
@@ -593,6 +607,9 @@ pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
             return fail("ERROR", "--map cannot share stdin with SPEC or TRACE");
         }
     }
+    if !args.require_actions.is_empty() && args.map.is_none() {
+        return fail("ERROR", "--require-action requires --map");
+    }
     let spec_text = match read_input(spec_arg) {
         Ok(t) => t,
         Err(m) => return fail("ERROR", &m),
@@ -619,7 +636,13 @@ pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
     let opts = CheckOptions { fmt, expect_violation: args.expect_violation, check_init: !args.no_check_init };
     let source = Source { text: &spec_text, base: base_dir.as_deref(), name: source_name.as_deref() };
     let checked = match (args.domain.as_deref().map(|d| traced(d, source)), map_text.as_deref()) {
-        (Some(Ok(spec)), Some(mt)) => spec.check_mapped(&trace_text, mt, args.map.as_deref().unwrap_or("--map"), opts),
+        (Some(Ok(spec)), Some(mt)) => spec.check_mapped(
+            &trace_text,
+            mt,
+            args.map.as_deref().unwrap_or("--map"),
+            &args.require_actions,
+            opts,
+        ),
         (Some(Ok(spec)), None) => spec.check(&trace_text, opts),
         (Some(Err(e)), _) => return super::options::finish(Err(e)),
         (None, Some(mt)) => check_trace_mapped(
@@ -627,6 +650,7 @@ pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
             &trace_text,
             mt,
             args.map.as_deref().unwrap_or("--map"),
+            &args.require_actions,
             source.base,
             source.name,
             opts,
@@ -713,6 +737,14 @@ mod tests {
         assert_eq!(p(&["--from-cex", "--map", "m.toml", "s", "t"]), "error argument --map: not allowed with argument --from-cex");
         assert_eq!(p(&["--map", "m.toml", "--from-cex", "s", "t"]), "error argument --from-cex: not allowed with argument --map");
         assert_eq!(p(&["--map", "m.toml", "--jsonl", "s", "t"]), "run Some(\"s\") Some(\"t\") None");
+        assert_eq!(
+            p(&["--map", "m.toml", "--require-action", "a", "--require-action", "b", "s", "t"]),
+            "run Some(\"s\") Some(\"t\") None"
+        );
+        assert_eq!(
+            p(&["--require-action", "--help"]),
+            "error argument --require-action: expected one argument"
+        );
         assert_eq!(p(&["--json-out=", "s", "t"]), "run Some(\"s\") Some(\"t\") Some(\"\")");
         assert_eq!(p(&["s", "--json", "t"]), "run Some(\"s\") Some(\"t\") None");
         assert_eq!(p(&["a", "--", "b"]), "run Some(\"a\") Some(\"b\") None");
