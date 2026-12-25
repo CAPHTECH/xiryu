@@ -100,11 +100,12 @@ Inputs are passed to `action/contract-action.sh` strictly through environment va
 
 `xiryu contract check` has zero dependency on `higher-graphen` or `codegraphen`. Integration is strictly via:
 - `code_refs` declared in `xiryu-contract.toml` and merged with non-URL `#: src:` annotations from `check --evidence` and `diff --json`.
-- `xiryu-contract-evidence/v1` (`--evidence-out`), which embeds each contract's verbatim `xiryu-evidence/v1` record.
+- `xiryu-contract-evidence/v1` (`--evidence-out`), which embeds each contract's verbatim `xiryu-evidence/v1` record. `codegraphen` (since `CAPHTECH/codegraphen#9`, `417d7ea`) ingests this envelope directly with `evidence --action ingest --format xiryu`, keeping all records `ReviewStatus::Unreviewed`.
 
 ## What remains unchecked
 
 - Author-declared `code_refs` are hints for triage; they do **not** prove that the implementation matches the model.
+- **Code-only changes outside logs and spec:** In the synthetic multi-runtime v1→v2 evaluation (`research/contract-gate-v2/README.md`, `#381`), `xiryu contract check --base-ref` caught unauthorized `judgment` relaxation (`C1`), spec-only drift (`C3`), and log schema drift (`C4`) with zero false alarms on benign refactors (`C5`, with `unmapped_fields = "allow"`), but passed (`exit 0`) when only implementation code changed (`C2`). Pair with `codegraphen` (which caught `C2` via `target_code_sha256`) to flag code-only drift; treat `codegraphen`'s `unmodeled_code_boundary` alerts on internal helpers as non-blocking review hints (`ReviewStatus::Unreviewed`) rather than a hard CI fail gate.
 - Without `--base-ref`, behavioral `diff` and `judgment --baseline` tampering checks are skipped (disclosed in `Scope` and `unmodeled`).
 - Newly added contracts or judgment stores absent at `--base-ref` report `NEW_CONTRACT` / skipped baseline check rather than a historical diff.
 - Unobserved actions reported by `trace check --map` remain unverified unless listed in `require_actions`.
