@@ -181,8 +181,8 @@ forbid_state captured when not auth_ok
 """
 
 CAPABILITIES_V1 = """\
-submit_order -> verify_idempotency -> authorize -> capture
-submit_order -> verify_idempotency -> retry_auth -> retry_auth -> authorize -> capture
+capability happy_path: submit_order -> verify_idempotency -> authorize -> capture
+capability two_retries: submit_order -> verify_idempotency -> retry_auth -> retry_auth -> authorize -> capture
 """
 
 JUDGMENTS_V1 = {
@@ -380,7 +380,7 @@ def _apply_scenario(root: Path, scenario: str) -> bool:
         _write(root / "contracts/checkout.dsl", dsl)
         api = (root / "services/api/payment.py").read_text(encoding="utf-8")
         _write(root / "services/api/payment.py", api.replace("MAX_AUTH_RETRIES = 2", "MAX_AUTH_RETRIES = 1"))
-        _write(root / "contracts/capabilities.txt", "submit_order -> verify_idempotency -> authorize -> capture\n")
+        _write(root / "contracts/capabilities.txt", "capability happy_path: submit_order -> verify_idempotency -> authorize -> capture\n")
         j = json.loads((root / "contracts/judgments.json").read_text(encoding="utf-8"))
         j["entries"] = [e for e in j["entries"] if e["id"] != "J2"]
         _write(root / "contracts/judgments.json", json.dumps(j, indent=2) + "\n")
@@ -527,7 +527,7 @@ def run_scenario(
             rep = json.loads(out_b)
             for c in rep.get("contracts", []):
                 for chk in c.get("checks", []):
-                    check_statuses[chk["kind"]] = f"{chk['status']} ({chk['exit_code']})"
+                    check_statuses[chk["check"]] = f"{chk['status']} ({chk['exit_code']})"
         except json.JSONDecodeError:
             rep = {}
         arm_b = {
@@ -658,8 +658,9 @@ def main() -> int:
     ap.add_argument("--out", help="Write JSON results to this path")
     args = ap.parse_args()
 
+    xiryu_arg = str(Path(args.xiryu).resolve()) if Path(args.xiryu).exists() else args.xiryu
     cg = None if args.skip_codegraphen else args.codegraphen
-    results = [run_scenario(s, args.xiryu, cg) for s in SCENARIOS]
+    results = [run_scenario(s, xiryu_arg, cg) for s in SCENARIOS]
     payload = {
         "schema": "xiryu-contract-gate-eval/v1",
         "protocol": "research/contract-gate-v2/PROTOCOL.md",

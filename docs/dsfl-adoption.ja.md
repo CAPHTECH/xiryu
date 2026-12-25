@@ -59,6 +59,7 @@ ask "$new"
 |実装の前に、小さな DSFL で要求を固める|任意。決めた要求の `check` を残してよい|状態と操作順が関わる機能で勧める。利用者が決めるまで合格条件にしない|
 |再現を確認した不具合の固定 Plan|採用したプロジェクトでは、通常の回帰テストと同じ扱いで必須|修正のたびに追加する|
 |状態、再試行、権限、操作順の要求を実装で検査|任意。要求を確認してから固定 Plan にする|任意。要求を固めたモデルがあれば再利用する|
+|高リスク境界の PR 契約ゲート（`contract check --base-ref`）|任意。決済・認可・移行など変更の遅い境界に絞って推奨|仕様変更・`judgment` 無断緩和・ログ仕様ドリフトの確認に使う（コード単独変更は `codegraphen` 等で補う）|
 |DSFL を中心にしてユニットテストで補う構成|任意。標準にはしない|状態と操作順が中心の機能なら選んでよい|
 |別実装・旧版・標準ライブラリとの突き合わせ|任意。正解側の版を固定する|該当する実装があれば勧める|
 |状態を持つ PBT、実装の変異|任意。手動または QA で動かす|任意。通常テストが薄い箇所から使う|
@@ -134,6 +135,22 @@ xiryu の3件で、DSFL の誤りは5件だった。見つけた問題より少�
 - **両群とも天井付近に達した。** 十分な質問枠（v1 12問・v2 8問）が明示された単一仕様書では、平文チェックリスト群も DSFL 群もほぼ全件を見つけ、要求レビュー・v1 実装・v2 変更のいずれでも DSFL による優位差は確認できなかった。
 - **ベンチマーク側の矛盾が1件見つかった。** 実装〜v2変更の全6担当が落ちた唯一のテスト（`test_v2_regression_08`）は、`reference_v2.py:574` が `V1_D4` を無断で緩めていたことによるもので、6担当とも `V1_D4` を守っていた。
 - **主張できる範囲を絞る。** 「小さな DSFL を書けば単一文書の見落としが平文より多く見つかる」とは主張しない。DSFL を書く意味は、合意した契約を機械検査できる形で残し、後続の変更で無断緩和が起きないか `diff` / `judgment` で照合できる点、および実装ログやコード境界と突き合わせられる点（`trace check --domain` や任意の `codegraphen` 連携）にある。
+
+#### 複数ランタイム v1→v2 契約ゲートの評価（#381）
+
+[事前固定プロトコル](../research/contract-gate-v2/PROTOCOL.md)に沿って、TypeScript BFF × Python API の合成境界で 5 シナリオ × 3 群（Arm A: 通常テスト、Arm B: `xiryu contract check --base-ref v1`、Arm C: Arm B + `codegraphen` `417d7ea`）を測った（[詳細](../research/contract-gate-v2/README.md)）。
+
+|シナリオ|Arm A|Arm B（`xiryu`）|Arm C（`xiryu` + `codegraphen`）|
+|---|---:|---:|---:|
+|`C1` 無断緩和（`J2` 削除＋再試行 2→1）|未検出 (`0`)|**検出** (`1`: `REMOVED`/`TAMPERED`)|**検出**（`stale_verification_evidence`＋未リンク警告3件）|
+|`C2` コード単独変更（`capture()` バイパス）|未検出 (`0`)|未検出 (`0` `PASS`)|**検出**（`asymmetric_contract_drift` `code_only`）|
+|`C3` 仕様単独変更（`authorize` 条件削除）|未検出 (`0`)|**検出** (`1`: `ADDED`)|**検出**（`stale_verification_evidence`＋`asymmetric_contract_drift` `spec_only`）|
+|`C4` ログ項目改名（`event`→`event_name`）|未検出 (`0`)|**検出** (`5`: `INVALID_TRACE`)|**検出**（Arm B で検出）|
+|`C5` 無害リファクタ（`_event` 整理＋`trace_id`）|誤警報なし (`0`)|**誤警報なし** (`0` `PASS`)|**誤警報 1 件**（`unmodeled_code_boundary`）|
+
+- **Arm B は `C1`・`C3`・`C4` を検出し `C5` で誤警報 0 件**（各 0.09〜0.10秒）。ただし `C2` のように仕様もログも変えずコードだけ壊す変更は素通りする。
+- **Arm C は `C2` を `target_code_sha256` 不一致で補えた**（`codegraphen` `417d7ea` が `xiryu-contract-evidence/v1` 直接取込・`.dsl` 索引・`code_only` 検出に対応）。一方 `C5` の内部ヘルパー変更に `unmodeled_code_boundary` が出たため、**`unmodeled_code_boundary` は強制失敗にせずレビュー候補（`Unreviewed`）に留める**。
+- 契約アーティファクトは空行除く **154 行**（うち `judgments.json` が 94 行）。`C5` は `unmapped_fields = "allow"` 前提であり、既定の厳格モードでは無害ログ項目の追加でも exit `5` で止まる。
 
 #### 事前に試した3領域
 

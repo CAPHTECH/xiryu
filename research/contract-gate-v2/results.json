@@ -1,0 +1,338 @@
+{
+  "schema": "xiryu-contract-gate-eval/v1",
+  "protocol": "research/contract-gate-v2/PROTOCOL.md",
+  "contract_loc": {
+    "checkout.dsl": 23,
+    "capabilities.txt": 2,
+    "judgments.json": 94,
+    "trace_map.toml": 16,
+    "xiryu-contract.toml": 19,
+    "total_non_empty": 154
+  },
+  "codegraphen_enabled": true,
+  "scenarios": [
+    {
+      "scenario": "C1_unauthorized_relaxation",
+      "expected_detect": true,
+      "spec_changed": true,
+      "arm_a": {
+        "exit_code": 0,
+        "detected": false,
+        "wall_s": 0.027,
+        "summary": "OK"
+      },
+      "arm_b": {
+        "exit_code": 1,
+        "detected": true,
+        "wall_s": 0.088,
+        "result": "FAIL",
+        "checks": {
+          "check": "VERIFIED (0)",
+          "capability": "SATISFIED (0)",
+          "structure": "PASS (0)",
+          "diff": "REMOVED (1)",
+          "judgment": "TAMPERED (1)",
+          "trace_check": "CONFORMS (0)"
+        },
+        "stderr": ""
+      },
+      "arm_c": {
+        "setup": {
+          "evidence_v1_rc": 0,
+          "index_rc": 0,
+          "ingest_rc": 0,
+          "ingest_out": "[evidence:ingest] records=9 distinct_symbols=6 | xiryu=9\n  [xiryu] CheckoutAPI::check_idempotency (conf=0.95)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.95)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.95)\n  [xiryu] CheckoutAPI::authorize (conf=0.95)\n  [xiryu] CheckoutAPI::capture (conf=0.95)\n  [xiryu] ",
+          "setup_s": 0.065,
+          "index_note": "files: +4 ~0 -0 (=0 unchanged) | cells: +38 ~0 -0 | incidences: +58 ~0 -0 | unresolved: 11",
+          "evidence_v1_err": "",
+          "index_err": ""
+        },
+        "diff_ingest_rc": 0,
+        "diff_ingest_msg": "[evidence:ingest] records=9 distinct_symbols=6 | xiryu=18\n  [xiryu] CheckoutAPI::check_idempotency (conf=0.80)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.80)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.8",
+        "sync_rc": 0,
+        "sync_out": "files: +0 ~2 -0 (=2 unchanged) | cells: +0 ~0 -0 | incidences: +1 ~0 -0 | unresolved: 11",
+        "diff_impact_rc": 0,
+        "diff_impact_err": "",
+        "audit_rc": 0,
+        "audit_err": "",
+        "targets": [
+          "CheckoutAPI::__init__",
+          "CheckoutAPI::submit_order",
+          "CheckoutAPI::check_idempotency",
+          "CheckoutAPI::retry_auth",
+          "CheckoutAPI::authorize",
+          "CheckoutAPI::capture",
+          "CheckoutAPI::_event"
+        ],
+        "diff_impact_contract_obstructions": [
+          {
+            "type": "custom:stale_verification_evidence",
+            "summary": "Stale xiryu evidence for `contracts/checkout.dsl`: indexed sha256 (c48ecdfc5925) != evidence spec_sha256 (96c2f9d585a3)"
+          },
+          {
+            "type": "custom:unmodeled_code_boundary",
+            "summary": "Unmodeled changed boundary `CheckoutAPI::__init__` (services/api/payment.py) has 0 `corresponds_to` links and 0 valid xiryu evidence records"
+          },
+          {
+            "type": "custom:unmodeled_code_boundary",
+            "summary": "Unmodeled changed boundary `CheckoutAPI::check_idempotency` (services/api/payment.py) has 0 `corresponds_to` links and 0 valid xiryu evidence records"
+          },
+          {
+            "type": "custom:unmodeled_code_boundary",
+            "summary": "Unmodeled changed boundary `CheckoutAPI::_event` (services/api/payment.py) has 0 `corresponds_to` links and 0 valid xiryu evidence records"
+          }
+        ],
+        "audit_contract_obstructions": [
+          {
+            "type": "custom:stale_verification_evidence",
+            "summary": "Stale xiryu evidence for `contracts/checkout.dsl`: indexed sha256 (c48ecdfc5925) != evidence spec_sha256 (96c2f9d585a3)"
+          }
+        ],
+        "codegraphen_detected_alone": true,
+        "detected": true,
+        "extra_wall_s": 0.073,
+        "total_wall_s": 0.161
+      }
+    },
+    {
+      "scenario": "C2_asymmetric_code_only",
+      "expected_detect": true,
+      "spec_changed": false,
+      "arm_a": {
+        "exit_code": 0,
+        "detected": false,
+        "wall_s": 0.027,
+        "summary": "OK"
+      },
+      "arm_b": {
+        "exit_code": 0,
+        "detected": false,
+        "wall_s": 0.086,
+        "result": "PASS",
+        "checks": {
+          "check": "VERIFIED (0)",
+          "capability": "SATISFIED (0)",
+          "structure": "PASS (0)",
+          "diff": "MATCH (0)",
+          "judgment": "SATISFIED (0)",
+          "trace_check": "CONFORMS (0)"
+        },
+        "stderr": ""
+      },
+      "arm_c": {
+        "setup": {
+          "evidence_v1_rc": 0,
+          "index_rc": 0,
+          "ingest_rc": 0,
+          "ingest_out": "[evidence:ingest] records=9 distinct_symbols=6 | xiryu=9\n  [xiryu] CheckoutAPI::check_idempotency (conf=0.95)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.95)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.95)\n  [xiryu] CheckoutAPI::authorize (conf=0.95)\n  [xiryu] CheckoutAPI::capture (conf=0.95)\n  [xiryu] ",
+          "setup_s": 0.072,
+          "index_note": "files: +4 ~0 -0 (=0 unchanged) | cells: +38 ~0 -0 | incidences: +58 ~0 -0 | unresolved: 11",
+          "evidence_v1_err": "",
+          "index_err": ""
+        },
+        "diff_ingest_rc": null,
+        "diff_ingest_msg": "",
+        "sync_rc": 0,
+        "sync_out": "files: +0 ~1 -0 (=3 unchanged) | cells: +0 ~0 -0 | incidences: +0 ~0 -0 | unresolved: 11",
+        "diff_impact_rc": 0,
+        "diff_impact_err": "",
+        "audit_rc": 0,
+        "audit_err": "",
+        "targets": [
+          "CheckoutAPI::capture"
+        ],
+        "diff_impact_contract_obstructions": [
+          {
+            "type": "custom:asymmetric_contract_drift",
+            "summary": "Asymmetric contract drift (code changed since last xiryu evidence ingest): `CheckoutAPI::capture` changed while recorded `target_code_sha256` no longer matches current source"
+          }
+        ],
+        "audit_contract_obstructions": [],
+        "codegraphen_detected_alone": true,
+        "detected": true,
+        "extra_wall_s": 0.036,
+        "total_wall_s": 0.122
+      }
+    },
+    {
+      "scenario": "C3_asymmetric_spec_only",
+      "expected_detect": true,
+      "spec_changed": true,
+      "arm_a": {
+        "exit_code": 0,
+        "detected": false,
+        "wall_s": 0.029,
+        "summary": "OK"
+      },
+      "arm_b": {
+        "exit_code": 1,
+        "detected": true,
+        "wall_s": 0.086,
+        "result": "FAIL",
+        "checks": {
+          "check": "VERIFIED (0)",
+          "capability": "SATISFIED (0)",
+          "structure": "PASS (0)",
+          "diff": "ADDED (1)",
+          "judgment": "SATISFIED (0)",
+          "trace_check": "CONFORMS (0)"
+        },
+        "stderr": ""
+      },
+      "arm_c": {
+        "setup": {
+          "evidence_v1_rc": 0,
+          "index_rc": 0,
+          "ingest_rc": 0,
+          "ingest_out": "[evidence:ingest] records=9 distinct_symbols=6 | xiryu=9\n  [xiryu] CheckoutAPI::check_idempotency (conf=0.95)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.95)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.95)\n  [xiryu] CheckoutAPI::authorize (conf=0.95)\n  [xiryu] CheckoutAPI::capture (conf=0.95)\n  [xiryu] ",
+          "setup_s": 0.07,
+          "index_note": "files: +4 ~0 -0 (=0 unchanged) | cells: +38 ~0 -0 | incidences: +58 ~0 -0 | unresolved: 11",
+          "evidence_v1_err": "",
+          "index_err": ""
+        },
+        "diff_ingest_rc": 0,
+        "diff_ingest_msg": "[evidence:ingest] records=9 distinct_symbols=6 | xiryu=18\n  [xiryu] CheckoutAPI::check_idempotency (conf=0.80)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.80)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.8",
+        "sync_rc": 0,
+        "sync_out": "files: +0 ~1 -0 (=3 unchanged) | cells: +0 ~0 -0 | incidences: +1 ~0 -0 | unresolved: 11",
+        "diff_impact_rc": 0,
+        "diff_impact_err": "",
+        "audit_rc": 0,
+        "audit_err": "",
+        "targets": [],
+        "diff_impact_contract_obstructions": [
+          {
+            "type": "custom:stale_verification_evidence",
+            "summary": "Stale xiryu evidence for `contracts/checkout.dsl`: indexed sha256 (025803863305) != evidence spec_sha256 (96c2f9d585a3)"
+          },
+          {
+            "type": "custom:asymmetric_contract_drift",
+            "summary": "Asymmetric contract drift (spec changed, code untouched): xiryu-diff `ADDED` affected `action` (`authorize`) linked to `CheckoutAPI::authorize`, which is not in diff targets"
+          }
+        ],
+        "audit_contract_obstructions": [
+          {
+            "type": "custom:stale_verification_evidence",
+            "summary": "Stale xiryu evidence for `contracts/checkout.dsl`: indexed sha256 (025803863305) != evidence spec_sha256 (96c2f9d585a3)"
+          }
+        ],
+        "codegraphen_detected_alone": true,
+        "detected": true,
+        "extra_wall_s": 0.065,
+        "total_wall_s": 0.151
+      }
+    },
+    {
+      "scenario": "C4_log_schema_drift",
+      "expected_detect": true,
+      "spec_changed": false,
+      "arm_a": {
+        "exit_code": 0,
+        "detected": false,
+        "wall_s": 0.028,
+        "summary": "OK"
+      },
+      "arm_b": {
+        "exit_code": 5,
+        "detected": true,
+        "wall_s": 0.093,
+        "result": "INVALID_TRACE",
+        "checks": {
+          "check": "VERIFIED (0)",
+          "capability": "SATISFIED (0)",
+          "structure": "PASS (0)",
+          "diff": "MATCH (0)",
+          "judgment": "SATISFIED (0)",
+          "trace_check": "INVALID_TRACE (5)"
+        },
+        "stderr": ""
+      },
+      "arm_c": {
+        "setup": {
+          "evidence_v1_rc": 0,
+          "index_rc": 0,
+          "ingest_rc": 0,
+          "ingest_out": "[evidence:ingest] records=9 distinct_symbols=6 | xiryu=9\n  [xiryu] CheckoutAPI::check_idempotency (conf=0.95)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.95)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.95)\n  [xiryu] CheckoutAPI::authorize (conf=0.95)\n  [xiryu] CheckoutAPI::capture (conf=0.95)\n  [xiryu] ",
+          "setup_s": 0.072,
+          "index_note": "files: +4 ~0 -0 (=0 unchanged) | cells: +38 ~0 -0 | incidences: +58 ~0 -0 | unresolved: 11",
+          "evidence_v1_err": "",
+          "index_err": ""
+        },
+        "diff_ingest_rc": null,
+        "diff_ingest_msg": "",
+        "sync_rc": 0,
+        "sync_out": "files: +0 ~0 -0 (=4 unchanged) | cells: +0 ~0 -0 | incidences: +0 ~0 -0 | unresolved: 11",
+        "diff_impact_rc": 0,
+        "diff_impact_err": "",
+        "audit_rc": 0,
+        "audit_err": "",
+        "targets": [],
+        "diff_impact_contract_obstructions": [],
+        "audit_contract_obstructions": [],
+        "codegraphen_detected_alone": false,
+        "detected": true,
+        "extra_wall_s": 0.01,
+        "total_wall_s": 0.103
+      }
+    },
+    {
+      "scenario": "C5_benign_refactor_noise",
+      "expected_detect": false,
+      "spec_changed": false,
+      "arm_a": {
+        "exit_code": 0,
+        "detected": false,
+        "wall_s": 0.03,
+        "summary": "OK"
+      },
+      "arm_b": {
+        "exit_code": 0,
+        "detected": false,
+        "wall_s": 0.102,
+        "result": "PASS",
+        "checks": {
+          "check": "VERIFIED (0)",
+          "capability": "SATISFIED (0)",
+          "structure": "PASS (0)",
+          "diff": "MATCH (0)",
+          "judgment": "SATISFIED (0)",
+          "trace_check": "CONFORMS (0)"
+        },
+        "stderr": ""
+      },
+      "arm_c": {
+        "setup": {
+          "evidence_v1_rc": 0,
+          "index_rc": 0,
+          "ingest_rc": 0,
+          "ingest_out": "[evidence:ingest] records=9 distinct_symbols=6 | xiryu=9\n  [xiryu] CheckoutAPI::check_idempotency (conf=0.95)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.95)\n  [xiryu] CheckoutAPI::retry_auth (conf=0.95)\n  [xiryu] CheckoutAPI::authorize (conf=0.95)\n  [xiryu] CheckoutAPI::capture (conf=0.95)\n  [xiryu] ",
+          "setup_s": 0.073,
+          "index_note": "files: +4 ~0 -0 (=0 unchanged) | cells: +38 ~0 -0 | incidences: +58 ~0 -0 | unresolved: 11",
+          "evidence_v1_err": "",
+          "index_err": ""
+        },
+        "diff_ingest_rc": null,
+        "diff_ingest_msg": "",
+        "sync_rc": 0,
+        "sync_out": "files: +0 ~1 -0 (=3 unchanged) | cells: +0 ~0 -0 | incidences: +0 ~0 -0 | unresolved: 11",
+        "diff_impact_rc": 0,
+        "diff_impact_err": "",
+        "audit_rc": 0,
+        "audit_err": "",
+        "targets": [
+          "CheckoutAPI::_event"
+        ],
+        "diff_impact_contract_obstructions": [
+          {
+            "type": "custom:unmodeled_code_boundary",
+            "summary": "Unmodeled changed boundary `CheckoutAPI::_event` (services/api/payment.py) has 0 `corresponds_to` links and 0 valid xiryu evidence records"
+          }
+        ],
+        "audit_contract_obstructions": [],
+        "codegraphen_detected_alone": true,
+        "detected": true,
+        "extra_wall_s": 0.052,
+        "total_wall_s": 0.154
+      }
+    }
+  ]
+}
