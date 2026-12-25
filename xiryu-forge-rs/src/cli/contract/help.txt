@@ -1,0 +1,25 @@
+usage: xiryu contract check [-h] [--base-ref REF] [--json] [--json-out PATH]
+                            [--evidence-out PATH] [--sarif-out PATH]
+                            [--markdown-out PATH]
+                            [PATH]
+
+Run spec health, change drift (diff + judgment), and runtime trace checks
+declared in a `xiryu-contract/v1` manifest (`xiryu-contract.toml`).
+
+positional arguments:
+  PATH                 Path to xiryu-contract.toml or a directory containing it
+                       (default: .)
+
+options:
+  -h, --help           show this help message and exit
+  --base-ref REF       Git commit/ref to diff contracts against and pass as
+                       `judgment --baseline` (fail closed if missing)
+  --json               Print one compact single-line JSON document (schema
+                       xiryu-contract-report/v1) instead of text output
+  --json-out PATH      Also write the compact JSON report to PATH ('-' = stdout,
+                       same as --json)
+  --evidence-out PATH  Write collected `xiryu-evidence/v1` records
+                       (`xiryu-contract-evidence/v1`) to PATH
+  --sarif-out PATH     Write a SARIF 2.1.0 report to PATH
+  --markdown-out PATH  Write a PR-comment/step-summary-friendly Markdown report
+                       to PATH

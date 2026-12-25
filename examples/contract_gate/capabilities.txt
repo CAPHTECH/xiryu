@@ -1,0 +1,3 @@
+capability happy_path: start_auth -> approve -> charge
+capability second_retry: start_auth -> retry -> retry -> fail
+must_enable charge_when_approved: charge when state == authorizing and approved and not charged

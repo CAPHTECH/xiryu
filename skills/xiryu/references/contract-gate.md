@@ -1,0 +1,111 @@
+# PR Contract Gate (`xiryu contract check` & `contract/action.yml`)
+
+Use `xiryu contract check` to run a repository's high-value boundary contracts together in a single PR gate:
+
+1. **Spec health**: `xiryu check --json --evidence` (DRAT kernel-certified where applicable, emitting `xiryu-evidence/v1`), plus optional `capability` / `must_enable` and `structure` checks.
+2. **Change drift** (when `--base-ref REF` is given): `xiryu diff` against the git base commit and `xiryu judgment --baseline REF` to catch breaking contract changes or unauthorized deletion/relaxation of saved human judgments (reporting author-declared `code_refs`).
+3. **Runtime log verification**: `xiryu trace check --map` (including `#376` projection/coverage stats, zero-matched drift detection, and `--require-action`).
+
+Every check preserves its own `Assurance`, `Scope`, and `unmodeled` disclosure in text, JSON (`xiryu-contract-report/v1`), SARIF 2.1.0, Markdown, and the collected evidence envelope (`xiryu-contract-evidence/v1`).
+
+## Manifest format (`xiryu-contract.toml`, schema `xiryu-contract/v1`)
+
+Place `xiryu-contract.toml` at the repository root (or pass its path to `xiryu contract check PATH`). Relative paths resolve relative to the directory containing the manifest. Unknown keys and missing required files fail closed (exit 2).
+
+```toml
+schema = "xiryu-contract/v1"
+name = "payment-boundary-demo"
+
+[[contract]]
+name = "payment_auth"
+description = "Payment authorization, retry budget, and charge boundary"
+spec = "payment.dsl"
+domain = "workflow"
+code_refs = ["src/payments.rs#approve", "src/payments.rs#charge"]
+
+[contract.capability]
+req = "capabilities.txt"
+
+[contract.structure]
+checks = ["coverage", "determinism"]
+
+[contract.judgment]
+store = "payment.judgments.json"
+
+[contract.trace_check]
+log = "payment_ok.jsonl"
+map = "trace_map.toml"
+jsonl = true
+require_actions = ["start_auth", "approve", "charge"]
+```
+
+Optional sections per `[[contract]]`:
+
+- `capability`: `req`, `capabilities`, `must_enable`, `depth`, `max_states` (requires `domain`).
+- `structure`: `checks`, `max_states`.
+- `diff`: `allow` (`xiryu-diff-allow/v1` TOML), `depth`, `max_states` (applied when `--base-ref` is passed).
+- `judgment`: `store` (`xiryu-judgments/v1` JSON), `allow_judgment_change` (default `false`), `depth`, `max_states` (requires `domain`).
+- `trace_check`: `log`, `map` (`xiryu-trace-map/v1` TOML), `jsonl`, `require_actions` (requires `map`), `expect_violation`, `no_check_init`.
+
+`domain` must be a declarative DSFL template or `.toml` schema path. Python DSFLs (such as `sql_migration`) fail closed with exit 2; run `xiryu guard postgres|mysql` or `xiryu check --domain sql_migration` separately.
+
+## CLI usage
+
+```bash
+# Run the bundled example manifest (spec health + capability + structure + judgment + mapped trace check)
+xiryu contract check examples/contract_gate/xiryu-contract.toml
+
+# PR mode: diff each contract against a base git commit and audit judgment baseline tampering
+xiryu contract check --base-ref origin/main \
+  --json-out xiryu-contract.json \
+  --evidence-out xiryu-contract-evidence.json \
+  --sarif-out xiryu-contract.sarif \
+  --markdown-out xiryu-contract.md \
+  xiryu-contract.toml
+```
+
+Exit codes (maximum across all executed checks):
+
+| Exit | Result | Meaning |
+| :---: | :--- | :--- |
+| `0` | `PASS` | Every check across every contract passed (`VERIFIED`, `SATISFIED`, `PASS`, `MATCH`, `ALLOWED`, `NEW_CONTRACT`, `CONFORMS`) |
+| `1` | `FAIL` | Violation, capability failure, behavioral drift, judgment collision/contradiction/tampering, or trace property violation |
+| `2` | `ERROR` | Invalid manifest, unknown key, missing file, missing `--base-ref` commit, Python DSFL, output collision, or tool/`DOMAIN MISMATCH` error |
+| `3` | `INCONCLUSIVE` | `INCONCLUSIVE`, `VACUOUS`, `UNREACHABLE`, `UNDECIDED`, or `INCOMPLETE` |
+| `4` | `REJECTED` | `xiryu-kernel` refused a DRAT proof |
+| `5` | `INVALID_TRACE` | Trace projection failure, zero-matched event drift, or missing required action |
+
+## GitHub Action (`contract/action.yml`)
+
+Use the separate composite action `CAPHTECH/xiryu/contract@<sha>` (existing `action.yml` for `xiryu guard` is unchanged):
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+
+steps:
+  - uses: actions/checkout@v4
+    with:
+      fetch-depth: 0 # required for --base-ref diff and judgment --baseline
+  - uses: CAPHTECH/xiryu/contract@<full-commit-sha> # v0.10.0+
+    with:
+      version: v0.10.0
+      manifest: xiryu-contract.toml
+```
+
+Inputs are passed to `action/contract-action.sh` strictly through environment variables (never interpolated into shell code). On pull requests, `base-ref` defaults to `github.event.pull_request.base.sha`.
+
+## External integration (loosely coupled)
+
+`xiryu contract check` has zero dependency on `higher-graphen` or `codegraphen`. Integration is strictly via:
+- `code_refs` declared in `xiryu-contract.toml` and merged with non-URL `#: src:` annotations from `check --evidence` and `diff --json`.
+- `xiryu-contract-evidence/v1` (`--evidence-out`), which embeds each contract's verbatim `xiryu-evidence/v1` record.
+
+## What remains unchecked
+
+- Author-declared `code_refs` are hints for triage; they do **not** prove that the implementation matches the model.
+- Without `--base-ref`, behavioral `diff` and `judgment --baseline` tampering checks are skipped (disclosed in `Scope` and `unmodeled`).
+- Newly added contracts or judgment stores absent at `--base-ref` report `NEW_CONTRACT` / skipped baseline check rather than a historical diff.
+- Unobserved actions reported by `trace check --map` remain unverified unless listed in `require_actions`.
+- Deployed code outside modeled transitions and recorded logs is unchecked.

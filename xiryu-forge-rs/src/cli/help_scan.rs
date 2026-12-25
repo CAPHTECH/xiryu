@@ -120,6 +120,7 @@ pub(crate) const TOP: Cmd = Cmd {
         ("judgment", &JUDGMENT),
         ("structure", &STRUCTURE),
         ("conformance", &CONFORMANCE),
+        ("contract", &CONTRACT),
         ("distinguish", &DISTINGUISH),
         ("domain", &DOMAIN),
     ],
@@ -491,6 +492,25 @@ Exit 0 nothing left to review, 1 or 5 the original fails, 2 error, 3 review; an 
         val(&["--boundaries"]),
     ],
 );
+pub(crate) const CONTRACT: Cmd = Cmd {
+    usage: "usage: xiryu contract [-h] {check} ...",
+    opts: &[],
+    positional_choices: &[],
+    subcommands: &[("check", &CONTRACT_CHECK)],
+};
+
+const CONTRACT_CHECK: Cmd = cmd(
+    include_str!("contract/help.txt"),
+    &[
+        val(&["--base-ref"]),
+        flag(&["--json"]),
+        val(&["--json-out"]),
+        val(&["--evidence-out"]),
+        val(&["--sarif-out"]),
+        val(&["--markdown-out"]),
+    ],
+);
+
 pub(crate) const DISTINGUISH: Cmd = cmd(
     r#"usage: xiryu distinguish [-h] [--domain DOMAIN_OR_TOML] (--compare OTHER | --mutant ID | --list-mutants) [options] SPEC [OBS]
 

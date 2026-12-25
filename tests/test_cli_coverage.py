@@ -309,6 +309,7 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`distinguish`": Probe(["distinguish", spec, "--list-mutants"]),
         "`guard`": Probe(["guard", "compose", "--from-stdin"], stdin="services:\n  web:\n    image: nginx\n"),
         "`guard <SQL pack>`": Probe(["guard", "postgres", str(work)]),
+        "`contract`": Probe(["contract", "check", str(EXAMPLES / "contract_gate" / "xiryu-contract.toml")]),
         "`domain list`": Probe(["domain", "list"]),
         "`domain list` (checkout has Python DSFLs)": Probe(["domain", "list"], home="py"),
         "`domain check`": Probe(["domain", "check", "workflow"]),

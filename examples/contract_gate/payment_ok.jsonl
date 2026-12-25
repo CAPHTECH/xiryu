@@ -1,0 +1,4 @@
+{"ts": "2026-01-01T00:00:00Z", "event": "received", "phase": "received", "attempt": 0, "approved": false, "charged": false}
+{"ts": "2026-01-01T00:00:01Z", "event": "begin", "phase": "authorizing", "attempt": 0, "approved": false, "charged": false}
+{"ts": "2026-01-01T00:00:02Z", "event": "auth_ok", "phase": "authorizing", "attempt": 0, "approved": true, "charged": false}
+{"ts": "2026-01-01T00:00:03Z", "event": "captured", "phase": "settled", "attempt": 0, "approved": true, "charged": true}

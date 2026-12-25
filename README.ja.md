@@ -243,6 +243,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `distinguish` | ネイティブ | `obs.toml` 下で 2 つの決定論的モデルや `#4` `meta` 変異を観測で区別する最短入力列を生成し、`#29` stdio で再生（Issue #163）。訪問状態数が上限に達しても、現在の深さで実行対象の操作をすべて確認してから識別入力列を返す。 |
 | `guard` | ネイティブ | 組み込み・カスタムの `config_policy` パック（Compose、Kubernetes、Terraform）。JSON、SARIF、免除に対応。[guard](docs/guard.en.md) を参照。 |
 | `guard <SQL pack>` | 委譲 | `postgres`、`mysql` と `sql_migration` のカスタムパックは Python DSFL とその受け入れゲートを使用。 |
+| `contract` | ネイティブ | PR 契約ゲート（`contract check [PATH]`）: `xiryu-contract.toml`（`xiryu-contract/v1`）を読み、仕様健全性（`check --evidence` と任意の `capability` / `structure`）・変更ドリフト（`--base-ref` 指定時の `diff` + `judgment --baseline`）・`trace check --map` を束ねて実行し、`xiryu-contract-report/v1`・`xiryu-contract-evidence/v1`・SARIF 2.1.0・Markdown を出力。[契約ゲート](skills/xiryu/references/contract-gate.md) を参照。 |
 | `domain list` | ネイティブ | 組み込みテンプレートと宣言的 `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | 委譲 | Python DSFL のゲート状態を表示するため。Python が見つからなければネイティブで一覧 |
 | `domain check` | ネイティブ | 宣言的 DSFL |
@@ -291,6 +292,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `conformance` | `CONFORMS`（`--export-contracts`: 書き出し完了） | `CONFORMANCE_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` / `INCOMPLETE` | | `INVALID_TRACE` |
 | `distinguish` | `DISTINGUISHED` / `MUTANTS_LISTED` | `REPLAY_MISMATCH` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `NO_DIFFERENCE` / `INCOMPLETE` | | `INVALID_TRACE` |
 | `guard` | `PASS`（全検査が `VERIFIED`、または有効な waiver が付いた `VIOLATION`） | `FAIL`（`VIOLATION`、`WAIVER EXPIRED`） | `ERROR` / `SPEC ERROR` / `DOMAIN MISMATCH`（抽出・パック・waiver ファイルのエラーを含む） | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
+| `contract` | `PASS`（全契約の全検査が合格） | `FAIL` | `ERROR`（無効なマニフェスト、ファイル・`--base-ref` 欠落、Python DSFL、出力先衝突を含む） | `INCONCLUSIVE` | `REJECTED` | `INVALID_TRACE` |
 | `domain check`, `domain new` | ゲート合格 | ゲート不合格 | エラー | | | |
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | 完了 | | エラー | | | |
 | `test` | 生成・検査完了 | 要求不成立・実装違反 | `ERROR` | 要レビュー・未完了 | | `INVALID_TRACE` |

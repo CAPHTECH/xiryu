@@ -306,6 +306,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `distinguish` | native | Shortest observationally distinguishing input sequence for two deterministic models or `#4` `meta` mutations under `obs.toml`, plus `#29` stdio replay (Issue #163). The search checks all driven actions at the current depth before returning a witness, even when the visited-state budget fills. |
 | `guard` | native | Built-in and custom `config_policy` packs (Compose, Kubernetes, Terraform), including JSON, SARIF and waivers. See [guard](docs/guard.en.md). |
 | `guard <SQL pack>` | delegated | `postgres`, `mysql` and custom `sql_migration` packs use the Python DSFL and its acceptance gate. |
+| `contract` | native | PR contract gate (`contract check [PATH]`): reads `xiryu-contract.toml` (`xiryu-contract/v1`) and runs spec health (`check --evidence` + optional `capability` / `structure`), change drift (`diff` + `judgment --baseline` with `--base-ref`), and mapped `trace check`, emitting `xiryu-contract-report/v1`, `xiryu-contract-evidence/v1`, SARIF 2.1.0, and Markdown. See [contract gate](skills/xiryu/references/contract-gate.md). |
 | `domain list` | native | built-in templates and declarative `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | delegated | so their gate status is shown; native listing if Python is not found |
 | `domain check` | native | declarative DSFLs |
@@ -374,6 +375,7 @@ Read the status line (`[xiryu] Result: ...`) as well. Details per status: [Resul
 | `conformance` | `CONFORMS` (`--export-contracts`: written) | `CONFORMANCE_VIOLATED` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `COVERAGE_INSUFFICIENT` / `INCOMPLETE` | | `INVALID_TRACE` |
 | `distinguish` | `DISTINGUISHED` / `MUTANTS_LISTED` | `REPLAY_MISMATCH` | `SPEC ERROR` / `ANNOTATION ERROR` / `ERROR` | `NO_DIFFERENCE` / `INCOMPLETE` | | `INVALID_TRACE` |
 | `guard` | `PASS` (every check `VERIFIED`, or `VIOLATION` covered by a valid waiver) | `FAIL` (`VIOLATION`, `WAIVER EXPIRED`) | `ERROR` / `SPEC ERROR` / `DOMAIN MISMATCH` (incl. extraction, pack, waiver file errors) | `INCONCLUSIVE` / `VACUOUS` | `REJECTED` | |
+| `contract` | `PASS` (every check across every contract passed) | `FAIL` | `ERROR` (incl. invalid manifest, missing file or `--base-ref`, Python DSFL, output collision) | `INCONCLUSIVE` | `REJECTED` | `INVALID_TRACE` |
 | `domain check`, `domain new` | gate passed | gate failed | error | | | |
 | `domain list`, `domain init`, `domain extract`, `domain sql-extract` | done | | error | | | |
 | `test` | generated or complete | unsatisfied requirement or violation | `ERROR` | review or incomplete | | `INVALID_TRACE` |

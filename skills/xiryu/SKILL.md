@@ -48,6 +48,7 @@ Users do not need to mention xiryu, SAT, LTL, or CLI flags. When someone asks an
 | "Are there ambiguous edge cases or conflicting requirements?" / 「この要件に曖昧な箇所やエッジケースない？」 | `ambiguity` + `capability` |
 | "Does our actual implementation match the spec or an existing implementation?" / 「実装がこの仕様どおり動くか確かめて」「旧版や標準ライブラリと同じ結果になるか」 | `trace check --domain`, fixed `conformance --plan`, or [differential comparison against an existing implementation](references/adequacy-review.md#compare-with-an-existing-implementation) |
 | "Check AI agent tool permissions, human approval, retry bounds, or tool-call audit logs" / 「AI エージェントのツール権限・人間承認・リトライ・監査ログを検証して」 | `check --domain workflow\|state_machine`, `capability`, `structure`, and `trace check --map` — see [AI agent operations pack](references/trace-check.md#ai-agent-operations-pack-examplesagent_ops) (does **not** prevent natural-language prompt injection) |
+| "Gate this PR on spec health, behavioral drift, judgment baselines, and runtime logs" / 「仕様・変更ドリフト・判断台帳・ログをまとめて PR ゲートで検査したい」 | `contract check` ([contract-gate.md](references/contract-gate.md)) and `contract/action.yml` |
 | "Prove this algebraic / invariant law for all `n`" / 「この不変条件・法則を全ケースで証明して」 | `prove` |
 
 ### Exploratory / adequacy-review workflows (optional — not default CI gates)
@@ -134,6 +135,7 @@ Pick the command by input. Native `xiryu` runs `trace check` and core and declar
 | two deterministic models (or a `#4` `meta` mutant) under `obs.toml` + optional `#29` stdio replay | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" distinguish [--domain NAME_OR_TOML] (--compare OTHER \| --mutant ID \| --list-mutants) [--cmd CMD] [--json] SPEC [OBS]` |
 | runtime trace or a `check` counterexample ([full states](references/trace-check.md)) | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" trace check [--domain NAME_OR_TOML] [--json] [--map PATH] [--require-action ACTION] [--jsonl \| --from-cex] SPEC TRACE` |
 | Compose / Kubernetes / Terraform plan JSON / SQL migrations in CI, with a data-only pack (`compose`, `k8s`, `terraform`, `postgres`, `mysql` or a `.toml`) | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" guard [--json] [--json-out PATH] [--sarif PATH] [--waivers FILE] [--checks IDS] PACK [TARGET ...]` |
+| PR contract gate (`xiryu-contract.toml`, schema `xiryu-contract/v1`: spec health + `diff` + `judgment --baseline` + mapped `trace check`) | `"$XIRYU/xiryu-forge-rs/target/release/xiryu" contract check [--base-ref REF] [--json] [--json-out PATH] [--evidence-out PATH] [--sarif-out PATH] [--markdown-out PATH] [PATH]` |
 
 Exit codes (quote the status, not just the code):
 
