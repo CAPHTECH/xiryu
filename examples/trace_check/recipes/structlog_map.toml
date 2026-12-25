@@ -1,0 +1,21 @@
+# Python `structlog` (`JSONRenderer`) -> `examples/trace_refine/approval.dsl`
+# Partitions multi-case logs by `request_id` and enforces required action coverage via `require_actions`.
+schema = "xiryu-trace-map/v1"
+partition_by = "$.request_id"
+action = "$.event"
+init_action = "init"
+require_actions = ["submit", "approve", "audit", "pay"]
+ignore = ["$.timestamp", "$.level", "$.logger"]
+unmapped_fields = "reject"
+
+[actions]
+req_submit = "submit"
+req_reject = "reject"
+mgr_approve = "approve"
+sec_audit = "audit"
+disburse = "pay"
+
+[map]
+state = "$.status"
+sod_ok = "$.sod_verified"
+audited = "$.audit_done"

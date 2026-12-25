@@ -1,0 +1,14 @@
+# Go `log/slog` (`slog.NewJSONHandler` with `slog.Group("order", ...)`) -> `examples/declarative/order_unsafe.dsl`
+# Demonstrates `PROPERTY_VIOLATED` (exit 1) when a valid transition breaks `require_before paid inventory_ok`.
+schema = "xiryu-trace-map/v1"
+action = "$.action"
+init_action = "order_init"
+ignore = ["$.time", "$.level", "$.msg"]
+unmapped_fields = "reject"
+
+[actions]
+"order.skip_reserve" = "skip_reserve"
+
+[map]
+state = "$.order.state"
+inventory_ok = "$.order.inventory_ok"

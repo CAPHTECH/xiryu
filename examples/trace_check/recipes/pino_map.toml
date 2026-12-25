@@ -1,0 +1,19 @@
+# TypeScript `pino` JSONL -> `examples/trace_refine/approval.dsl`
+# Ignores standard pino transport metadata and rejects any unmapped domain field.
+schema = "xiryu-trace-map/v1"
+action = "$.event"
+init_action = "init"
+ignore = ["$.level", "$.time", "$.pid", "$.hostname", "$.msg"]
+unmapped_fields = "reject"
+
+[actions]
+req_submit = "submit"
+req_reject = "reject"
+mgr_approve = "approve"
+sec_audit = "audit"
+disburse = "pay"
+
+[map]
+state = "$.state"
+sod_ok = "$.sod_ok"
+audited = "$.audited"

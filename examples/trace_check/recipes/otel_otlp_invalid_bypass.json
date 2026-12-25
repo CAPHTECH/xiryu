@@ -1,0 +1,78 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          { "key": "service.name", "value": { "stringValue": "approval-service" } }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": { "name": "billing.approval" },
+          "spans": [
+            {
+              "traceId": "9bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "00f067aa0ba902c1",
+              "parentSpanId": "",
+              "name": "approval.init",
+              "kind": "SPAN_KIND_INTERNAL",
+              "startTimeUnixNano": "1735094400000000000",
+              "endTimeUnixNano": "1735094400001000000",
+              "status": { "code": "STATUS_CODE_OK" },
+              "attributes": [
+                { "key": "approval.state", "value": { "stringValue": "draft" } },
+                { "key": "approval.sod_ok", "value": { "boolValue": false } },
+                { "key": "approval.audited", "value": { "boolValue": false } }
+              ]
+            },
+            {
+              "traceId": "9bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "11f067aa0ba902c1",
+              "parentSpanId": "00f067aa0ba902c1",
+              "name": "approval.submit",
+              "kind": "SPAN_KIND_SERVER",
+              "startTimeUnixNano": "1735094401000000000",
+              "endTimeUnixNano": "1735094401005000000",
+              "status": { "code": "STATUS_CODE_OK" },
+              "attributes": [
+                { "key": "approval.state", "value": { "stringValue": "submitted" } },
+                { "key": "approval.sod_ok", "value": { "boolValue": false } },
+                { "key": "approval.audited", "value": { "boolValue": false } }
+              ]
+            },
+            {
+              "traceId": "9bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "22f067aa0ba902c1",
+              "parentSpanId": "11f067aa0ba902c1",
+              "name": "approval.approve",
+              "kind": "SPAN_KIND_SERVER",
+              "startTimeUnixNano": "1735094402000000000",
+              "endTimeUnixNano": "1735094402005000000",
+              "status": { "code": "STATUS_CODE_OK" },
+              "attributes": [
+                { "key": "approval.state", "value": { "stringValue": "approved" } },
+                { "key": "approval.sod_ok", "value": { "boolValue": true } },
+                { "key": "approval.audited", "value": { "boolValue": false } }
+              ]
+            },
+            {
+              "traceId": "9bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "33f067aa0ba902c1",
+              "parentSpanId": "22f067aa0ba902c1",
+              "name": "approval.pay",
+              "kind": "SPAN_KIND_CLIENT",
+              "startTimeUnixNano": "1735094403000000000",
+              "endTimeUnixNano": "1735094403010000000",
+              "status": { "code": "STATUS_CODE_OK" },
+              "attributes": [
+                { "key": "approval.state", "value": { "stringValue": "paid" } },
+                { "key": "approval.sod_ok", "value": { "boolValue": true } },
+                { "key": "approval.audited", "value": { "boolValue": false } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

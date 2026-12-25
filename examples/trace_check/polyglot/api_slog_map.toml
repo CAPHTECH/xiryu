@@ -1,0 +1,19 @@
+# Go API (`log/slog` JSONL) -> shared `checkout_v1.dsl` (`--domain workflow`)
+schema = "xiryu-trace-map/v1"
+action = "$.op"
+init_action = "init"
+ignore = ["$.time", "$.level", "$.msg"]
+unmapped_fields = "reject"
+
+[actions]
+"submit" = "submit_order"
+"check_idempotency" = "verify_idempotency"
+"retry_gateway" = "retry_auth"
+"auth_complete" = "authorize"
+"capture_funds" = "capture"
+
+[map]
+state = "$.payment.phase"
+idempotency_checked = "$.payment.idempotent"
+auth_ok = "$.payment.auth_ok"
+auth_retries = "$.payment.retry_count"

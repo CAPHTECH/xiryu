@@ -100,7 +100,7 @@ TRACE_REFINE_EXAMPLE = {
     "trace_refine/counter_linearizable.jsonl",
     "trace_refine/counter_lost_update.jsonl",
 }
-# Logs checked by tests/test_trace_check_domain.py (`xiryu trace check --domain`).
+# Logs checked by tests/test_trace_check_domain.py (`xiryu trace check --domain`) and tests/test_trace_recipes.py.
 TRACE_CHECK_EXAMPLE = {
     "trace_check/approval_paid.jsonl",
     "trace_check/approval_not_audited.jsonl",
@@ -113,6 +113,24 @@ TRACE_CHECK_EXAMPLE = {
     "agent_ops/tool_call_conforming.jsonl",
     "agent_ops/tool_call_bypass_violation.jsonl",
     "agent_ops/tool_call_tampered_invalid.jsonl",
+    "trace_check/recipes/otel_otlp_map.toml",
+    "trace_check/recipes/otel_otlp_conforms.json",
+    "trace_check/recipes/otel_otlp_invalid_bypass.json",
+    "trace_check/recipes/pino_map.toml",
+    "trace_check/recipes/pino_allow_extra_map.toml",
+    "trace_check/recipes/pino_conforms.jsonl",
+    "trace_check/recipes/pino_drifted.jsonl",
+    "trace_check/recipes/slog_order_map.toml",
+    "trace_check/recipes/slog_order_violation.jsonl",
+    "trace_check/recipes/structlog_map.toml",
+    "trace_check/recipes/structlog_cases.jsonl",
+    "trace_check/recipes/structlog_missing_audit.jsonl",
+    "trace_check/polyglot/checkout_v1.dsl",
+    "trace_check/polyglot/checkout_v2.dsl",
+    "trace_check/polyglot/bff_pino_map.toml",
+    "trace_check/polyglot/bff_pino.jsonl",
+    "trace_check/polyglot/api_slog_map.toml",
+    "trace_check/polyglot/api_slog.jsonl",
 }
 # Source-execution attestation example exercised by tests/test_source_attest.py (`xiryu-forge/delegate.py trace attest`).
 SOURCE_ATTEST_EXAMPLE = {
@@ -218,6 +236,8 @@ KERNEL_EXPECTED = {
 DOCS = {
     "README.md",
     "agent_ops/README.md",
+    "trace_check/recipes/README.md",
+    "trace_check/polyglot/README.md",
     "poc_approval/requirements.md",
     "poc_peterson/peterson_model.xry",
     "infra/fixtures/compose_safe.yml",

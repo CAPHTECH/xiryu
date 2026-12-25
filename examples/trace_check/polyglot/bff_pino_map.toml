@@ -1,0 +1,19 @@
+# TypeScript BFF (`pino` JSONL) -> shared `checkout_v1.dsl` (`--domain workflow`)
+schema = "xiryu-trace-map/v1"
+action = "$.event"
+init_action = "checkout_init"
+ignore = ["$.level", "$.time", "$.pid", "$.hostname", "$.msg"]
+unmapped_fields = "reject"
+
+[actions]
+"bff.submit" = "submit_order"
+"api.idempotency_ok" = "verify_idempotency"
+"api.auth_retry" = "retry_auth"
+"api.authorized" = "authorize"
+"api.captured" = "capture"
+
+[map]
+state = "$.checkout_state"
+idempotency_checked = "$.idem_ok"
+auth_ok = "$.authorized"
+auth_retries = "$.retries"

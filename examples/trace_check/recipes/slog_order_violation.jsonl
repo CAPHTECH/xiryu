@@ -1,0 +1,2 @@
+{"time":"2026-12-25T03:00:00Z","level":"INFO","msg":"order created","action":"order_init","order":{"state":"created","inventory_ok":false}}
+{"time":"2026-12-25T03:00:01Z","level":"WARN","msg":"order paid without reservation","action":"order.skip_reserve","order":{"state":"paid","inventory_ok":false}}
