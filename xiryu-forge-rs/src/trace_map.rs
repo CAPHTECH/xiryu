@@ -20,13 +20,14 @@ use crate::trace_json::{jrepr, loads, Out, PyVal};
 
 pub const TRACE_MAP_SCHEMA: &str = "xiryu-trace-map/v1";
 
-const TOP_KEYS: [&str; 12] = [
+const TOP_KEYS: [&str; 13] = [
     "schema",
     "records",
     "partition_by",
     "action",
     "init_action",
     "actions",
+    "require_actions",
     "unmapped_fields",
     "ignore",
     "map",
@@ -42,6 +43,112 @@ fn conf_err_text(e: ConfErr) -> String {
     }
 }
 
+#[derive(Default, Clone)]
+struct ProjectionStats {
+    input_records: usize,
+    projected_records: usize,
+    skipped_records: usize,
+    action_mapped: bool,
+    transition_records: usize,
+    matched_action_records: usize,
+    unmatched_action_records: usize,
+    partition_count: Option<usize>,
+}
+
+impl ProjectionStats {
+    fn to_out(&self) -> Out {
+        Out::Obj(vec![
+            ("input_records", Out::Int(self.input_records as i64)),
+            ("projected_records", Out::Int(self.projected_records as i64)),
+            ("skipped_records", Out::Int(self.skipped_records as i64)),
+            ("action_mapped", Out::Bool(self.action_mapped)),
+            ("transition_records", Out::Int(self.transition_records as i64)),
+            ("matched_action_records", Out::Int(self.matched_action_records as i64)),
+            ("unmatched_action_records", Out::Int(self.unmatched_action_records as i64)),
+            ("partition_count", Out::opt_int(self.partition_count)),
+        ])
+    }
+}
+
+#[derive(Clone)]
+struct CoverageStats {
+    declared_actions: Vec<String>,
+    observed_actions: BTreeSet<String>,
+    inferred_action_steps: usize,
+    required_actions: Vec<String>,
+    declared_states: Option<Vec<String>>,
+    observed_states: BTreeSet<String>,
+}
+
+impl CoverageStats {
+    fn empty(names: &Names, required_actions: &[String]) -> Self {
+        let declared_states = names.vars.iter().position(|v| v == "state").and_then(|i| match &names.targets[i] {
+            Target::Enum { shown, .. } => Some(shown.clone()),
+            _ => None,
+        });
+        Self {
+            declared_actions: names.actions.clone(),
+            observed_actions: BTreeSet::new(),
+            inferred_action_steps: 0,
+            required_actions: required_actions.to_vec(),
+            declared_states,
+            observed_states: BTreeSet::new(),
+        }
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.observed_actions.extend(other.observed_actions.iter().cloned());
+        self.inferred_action_steps += other.inferred_action_steps;
+        self.observed_states.extend(other.observed_states.iter().cloned());
+    }
+
+    fn unobserved_actions(&self) -> Vec<String> {
+        self.declared_actions
+            .iter()
+            .filter(|a| !self.observed_actions.contains(*a))
+            .cloned()
+            .collect()
+    }
+
+    fn observed_actions_ordered(&self) -> Vec<String> {
+        self.declared_actions
+            .iter()
+            .filter(|a| self.observed_actions.contains(*a))
+            .cloned()
+            .collect()
+    }
+
+    fn missing_required_actions(&self) -> Vec<String> {
+        self.required_actions
+            .iter()
+            .filter(|a| !self.observed_actions.contains(*a))
+            .cloned()
+            .collect()
+    }
+
+    fn to_out(&self) -> Out {
+        let str_list = |xs: &[String]| Out::List(xs.iter().map(|s| Out::Str(s.clone())).collect());
+        let (obs_states, unobs_states) = match &self.declared_states {
+            Some(declared) => {
+                let obs: Vec<String> = declared.iter().filter(|s| self.observed_states.contains(*s)).cloned().collect();
+                let unobs: Vec<String> = declared.iter().filter(|s| !self.observed_states.contains(*s)).cloned().collect();
+                (str_list(&obs), str_list(&unobs))
+            }
+            None => (Out::Null, Out::Null),
+        };
+        Out::Obj(vec![
+            ("declared_actions", str_list(&self.declared_actions)),
+            ("observed_actions", str_list(&self.observed_actions_ordered())),
+            ("unobserved_actions", str_list(&self.unobserved_actions())),
+            ("inferred_action_steps", Out::Int(self.inferred_action_steps as i64)),
+            ("required_actions", str_list(&self.required_actions)),
+            ("missing_required_actions", str_list(&self.missing_required_actions())),
+            ("observed_states", obs_states),
+            ("unobserved_states", unobs_states),
+        ])
+    }
+}
+
 pub struct TraceMap {
     obs: Obs,
     records: Option<JPath>,
@@ -49,10 +156,11 @@ pub struct TraceMap {
     action: Option<Expr>,
     init_action: Option<String>,
     actions: Option<HashMap<String, String>>,
+    require_actions: Vec<String>,
 }
 
 impl TraceMap {
-    pub fn load(text: &str, source: &str, names: &Names) -> Result<Self, TraceError> {
+    pub fn load(text: &str, source: &str, names: &Names, cli_require_actions: &[String]) -> Result<Self, TraceError> {
         let doc = parse_toml(text.strip_prefix('\u{feff}').unwrap_or(text))
             .map_err(|e| TraceError::Error(format!("{source}: invalid TOML ({} at line {})", e.msg, e.line)))?;
         let top = doc.as_table().unwrap_or(&[]);
@@ -180,10 +288,43 @@ impl TraceMap {
             }
         };
 
+        let mut require_actions: Vec<String> = Vec::new();
+        let mut add_required = |raw: &str, origin: &str| -> Result<(), TraceError> {
+            let Some(&idx) = names.action_in.get(raw) else {
+                return Err(TraceError::Error(format!(
+                    "{origin}: undeclared spec action {}",
+                    jrepr(raw)
+                )));
+            };
+            let canon = &names.actions[idx];
+            if !require_actions.contains(canon) {
+                require_actions.push(canon.clone());
+            }
+            Ok(())
+        };
+        if let Some(v) = doc.get("require_actions") {
+            let Some(arr) = v.as_array() else {
+                return Err(TraceError::Error(format!(
+                    "{source}: `require_actions` must be an array of action name strings"
+                )));
+            };
+            for (i, item) in arr.iter().enumerate() {
+                let Some(s) = item.as_str() else {
+                    return Err(TraceError::Error(format!(
+                        "{source}: `require_actions[{i}]` must be a string"
+                    )));
+                };
+                add_required(s, &format!("{source}: `require_actions`"))?;
+            }
+        }
+        for raw in cli_require_actions {
+            add_required(raw, "--require-action")?;
+        }
+
         let obs = Obs::load_from_doc(&doc, source, names, false, extra_cover)
             .map_err(|e| TraceError::Error(conf_err_text(e)))?;
 
-        Ok(Self { obs, records, partition_by, action, init_action, actions })
+        Ok(Self { obs, records, partition_by, action, init_action, actions, require_actions })
     }
 
     /// Parse raw JSON / JSONL records and run projection + `check_fn` per trace/partition.
@@ -201,7 +342,11 @@ impl TraceMap {
         let (records, loop_start) = match self.parse_raw_records(trace_text, opts.fmt)? {
             RawInput::Records(recs, ls) => (recs, ls),
             RawInput::Invalid { reason, step, detail } => {
-                return Ok(projection_invalid_report(reason, step, detail, opts.check_init, ltl));
+                let mut rep = projection_invalid_report(reason, step, detail, opts.check_init, ltl);
+                let proj = ProjectionStats { action_mapped: self.action.is_some(), ..ProjectionStats::default() };
+                let cov = CoverageStats::empty(names, &self.require_actions);
+                attach_projection_and_coverage(&mut rep, &proj, &cov);
+                return Ok(rep);
             }
         };
 
@@ -211,22 +356,44 @@ impl TraceMap {
                     "trace JSON: `loop_start` cannot be combined with `partition_by`".to_owned(),
                 ));
             }
+            let total_input = records.len();
             let partitions = match split_partitions(records, part_path) {
                 Ok(ps) => ps,
                 Err((reason, step, detail)) => {
-                    return Ok(projection_invalid_report(reason, step, detail, opts.check_init, ltl));
+                    let mut rep = projection_invalid_report(reason, step, detail, opts.check_init, ltl);
+                    let proj = ProjectionStats {
+                        input_records: total_input,
+                        skipped_records: total_input,
+                        action_mapped: self.action.is_some(),
+                        partition_count: Some(0),
+                        ..ProjectionStats::default()
+                    };
+                    let cov = CoverageStats::empty(names, &self.require_actions);
+                    attach_projection_and_coverage(&mut rep, &proj, &cov);
+                    return Ok(rep);
                 }
             };
             let raw_opts = CheckOptions { expect_violation: false, ..opts };
-            let mut results: Vec<(String, Out)> = Vec::with_capacity(partitions.len());
+            let mut results: Vec<(String, Out, ProjectionStats, CoverageStats)> =
+                Vec::with_capacity(partitions.len());
             for (pid, recs) in partitions {
-                let rep = self.check_one_sequence(&recs, None, names, ltl, raw_opts, &check_fn, Some(&pid))?;
-                results.push((pid, rep));
+                let (rep, proj, cov) =
+                    self.check_one_sequence(&recs, None, names, ltl, raw_opts, &check_fn, Some(&pid), false)?;
+                results.push((pid, rep, proj, cov));
             }
-            return Ok(aggregate_partitions(results, opts.expect_violation));
+            return Ok(aggregate_partitions(
+                results,
+                opts.expect_violation,
+                names,
+                &self.require_actions,
+                self.action.is_some(),
+            ));
         }
 
-        self.check_one_sequence(&records, loop_start, names, ltl, opts, &check_fn, None)
+        let (mut rep, proj, cov) =
+            self.check_one_sequence(&records, loop_start, names, ltl, opts, &check_fn, None, true)?;
+        attach_projection_and_coverage(&mut rep, &proj, &cov);
+        Ok(rep)
     }
 
     fn parse_raw_records(&self, trace_text: &str, fmt: Fmt) -> Result<RawInput, TraceError> {
@@ -371,10 +538,27 @@ impl TraceMap {
         opts: CheckOptions,
         check_fn: &F,
         partition_id: Option<&str>,
-    ) -> Result<Out, TraceError>
+        check_required: bool,
+    ) -> Result<(Out, ProjectionStats, CoverageStats), TraceError>
     where
         F: Fn(&ParsedTrace, CheckOptions) -> R<Out>,
     {
+        let mut proj = ProjectionStats {
+            input_records: records.len(),
+            projected_records: 0,
+            skipped_records: 0,
+            action_mapped: self.action.is_some(),
+            transition_records: records.len().saturating_sub(1),
+            matched_action_records: 0,
+            unmatched_action_records: 0,
+            partition_count: None,
+        };
+        let mut cov = CoverageStats::empty(names, &self.require_actions);
+        let state_var_idx = names.vars.iter().position(|v| v == "state").filter(|&i| {
+            matches!(names.targets[i], Target::Enum { .. })
+        });
+        let mut step_states: Vec<String> = Vec::with_capacity(if state_var_idx.is_some() { records.len() } else { 0 });
+
         let mut steps = Vec::with_capacity(records.len());
         let mut prev_state: Option<(&PyVal, Ghosts)> = None;
         for (t, raw) in records.iter().enumerate() {
@@ -386,34 +570,93 @@ impl TraceMap {
             let image = match self.obs.project(raw, prev_ref, names, &at) {
                 Ok(img) => img,
                 Err(Miss::Step(reason, detail)) => {
-                    return Ok(projection_invalid_report(
+                    proj.skipped_records = proj.input_records.saturating_sub(proj.projected_records);
+                    record_valid_states(&mut cov, &step_states, proj.projected_records);
+                    let rep = projection_invalid_report(
                         reason,
                         t,
                         format!("{at}: {detail}"),
                         opts.check_init,
                         ltl,
-                    ));
+                    );
+                    return Ok((rep, proj, cov));
                 }
                 Err(Miss::Error(detail)) => return Err(TraceError::Error(detail)),
             };
             let action = match self.project_action(raw, t, names, &at)? {
                 ActionProj::Ok(a) => a,
                 ActionProj::Invalid(reason, detail) => {
-                    return Ok(projection_invalid_report(
+                    proj.skipped_records = proj.input_records.saturating_sub(proj.projected_records);
+                    record_valid_states(&mut cov, &step_states, proj.projected_records);
+                    let rep = projection_invalid_report(
                         reason,
                         t,
                         format!("{at}: {detail}"),
                         opts.check_init,
                         ltl,
-                    ));
+                    );
+                    return Ok((rep, proj, cov));
                 }
             };
+            if t >= 1 && self.action.is_some() {
+                if action.is_some() {
+                    proj.matched_action_records += 1;
+                } else {
+                    proj.unmatched_action_records += 1;
+                }
+            }
+            if let Some(si) = state_var_idx {
+                if let Target::Enum { shown, .. } = &names.targets[si] {
+                    if let Some(label) = shown.get(image.state[si] as usize) {
+                        step_states.push(label.clone());
+                    }
+                }
+            }
+            proj.projected_records += 1;
             let state = image_to_raw_state(&image.state, names);
             prev_state = Some((raw, image.ghosts));
             steps.push(RawStep { state, action });
         }
         let parsed = ParsedTrace { steps, loop_start };
-        check_fn(&parsed, opts).map_err(TraceError::from)
+        let mut rep = check_fn(&parsed, opts).map_err(TraceError::from)?;
+        let invalid_at = rep.get("invalid_step").and_then(|v| match v {
+            Out::Int(i) if *i >= 0 => Some(*i as usize),
+            _ => None,
+        });
+        let valid_state_count = invalid_at.map_or(proj.projected_records, |inv| inv.min(proj.projected_records));
+        record_valid_states(&mut cov, &step_states, valid_state_count);
+        record_valid_actions(&mut cov, &rep, invalid_at, self.action.is_some());
+
+        // Fail closed on 0 matched action events when `action` is explicitly mapped (schema drift).
+        if self.action.is_some()
+            && rep.get("status").and_then(Out::as_str) == Some("CONFORMS")
+            && proj.transition_records > 0
+            && proj.matched_action_records == 0
+        {
+            let detail = match partition_id {
+                Some(pid) => format!(
+                    "partition {}: 0 of {} transition record(s) matched a declared action (possible log field rename or schema drift)",
+                    jrepr(pid),
+                    proj.transition_records
+                ),
+                None => format!(
+                    "0 of {} transition record(s) matched a declared action (possible log field rename or schema drift)",
+                    proj.transition_records
+                ),
+            };
+            override_invalid_report(&mut rep, "NO_MATCHED_EVENTS", Some(1), detail);
+        } else if check_required && rep.get("status").and_then(Out::as_str) == Some("CONFORMS") {
+            let missing = cov.missing_required_actions();
+            if !missing.is_empty() {
+                override_invalid_report(
+                    &mut rep,
+                    "MISSING_REQUIRED_ACTION",
+                    None,
+                    format!("required action(s) not observed: {}", missing.join(", ")),
+                );
+            }
+        }
+        Ok((rep, proj, cov))
     }
 
     fn project_action(&self, raw: &PyVal, t: usize, names: &Names, at: &str) -> Result<ActionProj, TraceError> {
@@ -555,24 +798,117 @@ fn split_partitions(
     Ok(order.into_iter().map(|k| { let v = by_id.remove(&k).unwrap_or_default(); (k, v) }).collect())
 }
 
-fn aggregate_partitions(results: Vec<(String, Out)>, expect_violation: bool) -> Out {
-    let total = results.len() as i64;
-    let first_invalid = results.iter().find(|(_, r)| r.get("status").and_then(Out::as_str) == Some("INVALID_TRACE"));
-    let first_violated = results.iter().find(|(_, r)| r.get("status").and_then(Out::as_str) == Some("PROPERTY_VIOLATED"));
+fn record_valid_states(cov: &mut CoverageStats, step_states: &[String], valid_count: usize) {
+    if cov.declared_states.is_none() {
+        return;
+    }
+    for st in step_states.iter().take(valid_count) {
+        cov.observed_states.insert(st.clone());
+    }
+}
 
-    let (chosen_idx, exit_code, failed_partition) = if let Some((pid, _)) = first_invalid {
-        let idx = results.iter().position(|(k, _)| k == pid).unwrap_or(0);
-        (idx, 5i64, Some(pid.clone()))
-    } else if let Some((pid, _)) = first_violated {
-        let idx = results.iter().position(|(k, _)| k == pid).unwrap_or(0);
-        (idx, if expect_violation { 0i64 } else { 1i64 }, Some(pid.clone()))
+fn record_valid_actions(
+    cov: &mut CoverageStats,
+    rep: &Out,
+    invalid_at: Option<usize>,
+    action_mapped: bool,
+) {
+    let Some(Out::List(steps)) = rep.get("steps") else { return };
+    for st in steps {
+        let Some(Out::Int(idx)) = st.get("index") else { continue };
+        if *idx < 1 {
+            continue;
+        }
+        if invalid_at.is_some_and(|inv| (*idx as usize) >= inv) {
+            continue;
+        }
+        let inferred = matches!(st.get("inferred"), Some(Out::Bool(true)));
+        if inferred {
+            cov.inferred_action_steps += 1;
+        }
+        // When `action` is explicitly mapped in the map file, only explicitly matched
+        // actions count as observed (silently inferred actions from dropped fields do not).
+        if inferred && action_mapped {
+            continue;
+        }
+        if let Some(act) = st.get("action").and_then(Out::as_str) {
+            cov.observed_actions.insert(act.to_owned());
+        }
+    }
+}
+
+fn override_invalid_report(rep: &mut Out, reason_code: &'static str, invalid_step: Option<usize>, detail: String) {
+    let Out::Obj(items) = rep else { return };
+    let set = |items: &mut Vec<(&'static str, Out)>, key: &'static str, val: Out| {
+        if let Some((_, slot)) = items.iter_mut().find(|(k, _)| *k == key) {
+            *slot = val;
+        }
+    };
+    set(items, "status", Out::Str("INVALID_TRACE".to_owned()));
+    set(items, "exit_code", Out::Int(5));
+    set(items, "reason_code", Out::Str(reason_code.to_owned()));
+    set(items, "invalid_step", Out::opt_int(invalid_step));
+    set(
+        items,
+        "diagnostic",
+        Out::Obj(vec![
+            ("detail", Out::Str(detail)),
+            ("guard_holds", Out::Null),
+            ("fireable", Out::Null),
+        ]),
+    );
+}
+
+fn attach_projection_and_coverage(rep: &mut Out, proj: &ProjectionStats, cov: &CoverageStats) {
+    if let Out::Obj(items) = rep {
+        items.push(("projection", proj.to_out()));
+        items.push(("coverage", cov.to_out()));
+    }
+}
+
+fn aggregate_partitions(
+    results: Vec<(String, Out, ProjectionStats, CoverageStats)>,
+    expect_violation: bool,
+    names: &Names,
+    required_actions: &[String],
+    action_mapped: bool,
+) -> Out {
+    let total = results.len();
+    let mut agg_proj = ProjectionStats {
+        action_mapped,
+        partition_count: Some(total),
+        ..ProjectionStats::default()
+    };
+    let mut agg_cov = CoverageStats::empty(names, required_actions);
+    for (_, _, p, c) in &results {
+        agg_proj.input_records += p.input_records;
+        agg_proj.projected_records += p.projected_records;
+        agg_proj.skipped_records += p.skipped_records;
+        agg_proj.transition_records += p.transition_records;
+        agg_proj.matched_action_records += p.matched_action_records;
+        agg_proj.unmatched_action_records += p.unmatched_action_records;
+        agg_cov.merge(c);
+    }
+
+    let first_invalid = results.iter().find(|(_, r, _, _)| r.get("status").and_then(Out::as_str) == Some("INVALID_TRACE"));
+    let first_violated = results.iter().find(|(_, r, _, _)| r.get("status").and_then(Out::as_str) == Some("PROPERTY_VIOLATED"));
+    let missing_req = agg_cov.missing_required_actions();
+
+    let (chosen_idx, exit_code, failed_partition, missing_override) = if let Some((pid, _, _, _)) = first_invalid {
+        let idx = results.iter().position(|(k, _, _, _)| k == pid).unwrap_or(0);
+        (idx, 5i64, Some(pid.clone()), false)
+    } else if let Some((pid, _, _, _)) = first_violated {
+        let idx = results.iter().position(|(k, _, _, _)| k == pid).unwrap_or(0);
+        (idx, if expect_violation { 0i64 } else { 1i64 }, Some(pid.clone()), false)
+    } else if !missing_req.is_empty() {
+        (0, 5i64, None, true)
     } else {
-        (0, if expect_violation { 1i64 } else { 0i64 }, None)
+        (0, if expect_violation { 1i64 } else { 0i64 }, None, false)
     };
 
     let summaries: Vec<Out> = results
         .iter()
-        .map(|(pid, r)| {
+        .map(|(pid, r, _, _)| {
             let n_steps = match r.get("steps") {
                 Some(Out::List(xs)) => xs.len() as i64,
                 _ => 0,
@@ -596,14 +932,163 @@ fn aggregate_partitions(results: Vec<(String, Out)>, expect_violation: bool) -> 
         })
         .collect();
 
-    let mut base = results.into_iter().nth(chosen_idx).map(|(_, r)| r).unwrap_or(Out::Obj(vec![]));
+    let mut base = results.into_iter().nth(chosen_idx).map(|(_, r, _, _)| r).unwrap_or(Out::Obj(vec![]));
+    if missing_override {
+        override_invalid_report(
+            &mut base,
+            "MISSING_REQUIRED_ACTION",
+            None,
+            format!("required action(s) not observed across {total} partition(s): {}", missing_req.join(", ")),
+        );
+    }
     if let Out::Obj(items) = &mut base {
         if let Some((_, slot)) = items.iter_mut().find(|(k, _)| *k == "exit_code") {
             *slot = Out::Int(exit_code);
         }
-        items.push(("partition_count", Out::Int(total)));
+        items.push(("partition_count", Out::Int(total as i64)));
         items.push(("failed_partition", Out::opt_str(failed_partition.as_deref())));
         items.push(("partitions", Out::List(summaries)));
+        items.push(("projection", agg_proj.to_out()));
+        items.push(("coverage", agg_cov.to_out()));
     }
     base
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cnf::{ActionSpec, BoolAst, Decl, DeclKind, Mode, Spec, Val};
+
+    fn make_spec_and_names() -> (Spec, Names) {
+        let spec = Spec {
+            mode: Mode::Bmc,
+            steps: 3,
+            decls: vec![Decl {
+                name: "state".to_owned(),
+                kind: DeclKind::Enum,
+                values: vec![Val::Enum("idle".to_owned()), Val::Enum("done".to_owned())],
+                atom_slots: vec![0, 1],
+            }],
+            num_atoms: 2,
+            inits: vec![],
+            rules: vec![],
+            transitions: vec![],
+            actions: vec![
+                ActionSpec { name: "go".to_owned(), guard: BoolAst::Const(true), effect: BoolAst::Const(true) },
+                ActionSpec { name: "reset".to_owned(), guard: BoolAst::Const(true), effect: BoolAst::Const(true) },
+            ],
+            forbids: vec![],
+            eventuallies: vec![],
+            always_eventuallies: vec![],
+            justices: vec![],
+            compassions: vec![],
+            maps: vec![],
+            public_names: std::collections::BTreeMap::new(),
+            action_origins: std::collections::BTreeMap::new(),
+            init_origins: vec![],
+            used_havoc_or_unchanged: false,
+        };
+        let names = Names::xry(&spec);
+        (spec, names)
+    }
+
+    #[test]
+    fn load_rejects_bad_require_actions() {
+        let (_, names) = make_spec_and_names();
+        let bad_type = "schema = \"xiryu-trace-map/v1\"\nrequire_actions = \"go\"\n[map]\nstate = \"$.s\"\n";
+        assert!(TraceMap::load(bad_type, "m.toml", &names, &[]).is_err());
+
+        let bad_elem = "schema = \"xiryu-trace-map/v1\"\nrequire_actions = [1]\n[map]\nstate = \"$.s\"\n";
+        assert!(TraceMap::load(bad_elem, "m.toml", &names, &[]).is_err());
+
+        let bad_act = "schema = \"xiryu-trace-map/v1\"\nrequire_actions = [\"missing\"]\n[map]\nstate = \"$.s\"\n";
+        let err = TraceMap::load(bad_act, "m.toml", &names, &[]).err().unwrap();
+        assert!(matches!(err, TraceError::Error(ref m) if m.contains("undeclared spec action")));
+
+        let bad_cli = "schema = \"xiryu-trace-map/v1\"\n[map]\nstate = \"$.s\"\n";
+        let err = TraceMap::load(bad_cli, "m.toml", &names, &["missing".to_owned()]).err().unwrap();
+        assert!(matches!(err, TraceError::Error(ref m) if m.contains("--require-action")));
+    }
+
+    #[test]
+    fn detects_zero_matched_events_and_missing_required_action() {
+        let (_, names) = make_spec_and_names();
+        let map_toml = "schema = \"xiryu-trace-map/v1\"\naction = \"$.event\"\nunmapped_fields = \"allow\"\n[map]\nstate = \"$.s\"\n";
+        let map = TraceMap::load(map_toml, "m.toml", &names, &[]).unwrap();
+        let drifted = "{\"s\":\"idle\"}\n{\"evt\":\"go\",\"s\":\"done\"}\n";
+        let opts = CheckOptions { fmt: Fmt::Jsonl, expect_violation: false, check_init: true };
+        let rep = map
+            .check_with(drifted, &names, false, opts, |parsed, _| {
+                Ok(Out::Obj(vec![
+                    ("status", Out::Str("CONFORMS".to_owned())),
+                    ("exit_code", Out::Int(0)),
+                    ("reason_code", Out::Null),
+                    ("invalid_step", Out::Null),
+                    ("diagnostic", Out::Null),
+                    (
+                        "steps",
+                        Out::List(
+                            parsed
+                                .steps
+                                .iter()
+                                .enumerate()
+                                .map(|(i, s)| {
+                                    Out::Obj(vec![
+                                        ("index", Out::Int(i as i64)),
+                                        ("action", Out::opt_str(s.action.as_deref().or(if i == 0 { None } else { Some("go") }))),
+                                        ("inferred", Out::Bool(i > 0 && s.action.is_none())),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ]))
+            })
+            .unwrap();
+        assert_eq!(rep.get("status").and_then(Out::as_str), Some("INVALID_TRACE"));
+        assert_eq!(rep.get("reason_code").and_then(Out::as_str), Some("NO_MATCHED_EVENTS"));
+        let proj = rep.get("projection").unwrap();
+        assert_eq!(proj.get("matched_action_records"), Some(&Out::Int(0)));
+        assert_eq!(proj.get("unmatched_action_records"), Some(&Out::Int(1)));
+        let cov = rep.get("coverage").unwrap();
+        assert_eq!(cov.get("observed_actions"), Some(&Out::List(vec![])));
+        assert_eq!(cov.get("inferred_action_steps"), Some(&Out::Int(1)));
+
+        let req_map = TraceMap::load(map_toml, "m.toml", &names, &["reset".to_owned()]).unwrap();
+        let ok_trace = "{\"s\":\"idle\"}\n{\"event\":\"go\",\"s\":\"done\"}\n";
+        let rep2 = req_map
+            .check_with(ok_trace, &names, false, opts, |parsed, _| {
+                Ok(Out::Obj(vec![
+                    ("status", Out::Str("CONFORMS".to_owned())),
+                    ("exit_code", Out::Int(0)),
+                    ("reason_code", Out::Null),
+                    ("invalid_step", Out::Null),
+                    ("diagnostic", Out::Null),
+                    (
+                        "steps",
+                        Out::List(
+                            parsed
+                                .steps
+                                .iter()
+                                .enumerate()
+                                .map(|(i, s)| {
+                                    Out::Obj(vec![
+                                        ("index", Out::Int(i as i64)),
+                                        ("action", Out::opt_str(s.action.as_deref())),
+                                        ("inferred", Out::Bool(false)),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ]))
+            })
+            .unwrap();
+        assert_eq!(rep2.get("status").and_then(Out::as_str), Some("INVALID_TRACE"));
+        assert_eq!(rep2.get("reason_code").and_then(Out::as_str), Some("MISSING_REQUIRED_ACTION"));
+        assert_eq!(
+            rep2.get("coverage").unwrap().get("missing_required_actions"),
+            Some(&Out::List(vec![Out::Str("reset".to_owned())]))
+        );
+    }
 }

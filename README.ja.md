@@ -236,7 +236,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `judgment` | ネイティブ | `diff`/`ambiguity` の具体例を人間判断用に提示・保存（`xiryu-judgments/v1`）し、将来の仕様変更での再検査とベースライン改ざん検知（`--baseline`）を実行 |
 | `refine` | ネイティブ | `.xry` と宣言的 DSFL。ランキング関数・デッドロック・活性の検査を含む |
 | `structure` | ネイティブ | `.xry` と宣言的 DSFL。Python DSFL は終了コード 2: `check --domain NAME --emit-xry` の `.xry` を監査 |
-| `trace check` | ネイティブ | トレース照合（Issue #13、`--map` の宣言的 `xiryu-trace-map/v1` ログ射影を含む）。Issue #137 P4b からネイティブ。`--help` と使い方の誤り（`trace check --bogus`）もネイティブ。`trace check` または `trace -- check` で始まらない `trace` の行（`xiryu trace --help`、サブコマンドの欠落・不明、その前のオプション）は引き続き `xiryu-forge/delegate.py` 経由 |
+| `trace check` | ネイティブ | トレース照合（Issue #13、`--map` の宣言的 `xiryu-trace-map/v1` ログ射影・射影/カバレッジ統計・未観測/ドリフト検知・`--require-action` を含む）。Issue #137 P4b からネイティブ。`--help` と使い方の誤り（`trace check --bogus`）もネイティブ。`trace check` または `trace -- check` で始まらない `trace` の行（`xiryu trace --help`、サブコマンドの欠落・不明、その前のオプション）は引き続き `xiryu-forge/delegate.py` 経由 |
 | `trace refine` | 委譲 | Rust で仕様を解析し、Python で行うトレース詳細化 |
 | `trace attest` | 委譲 | Rust で仕様を解析し、Python で行う `#: src:` × LCOV によるソース実行証跡ゲート（Issue #29 Phase 2） |
 | `conformance` | ネイティブ | 逐次と並行の stdio 適合ドライバと、アクション契約の書き出し（Issue #29 Phase 4、Issue #163。`--domain` は 1-step DRAT 翻訳検証付き） |

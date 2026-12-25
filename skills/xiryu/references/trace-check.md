@@ -64,8 +64,9 @@ directly against a `.xry` or declarative `--domain` `.dsl` without writing a cus
 by default).
 
 ```sh
-xiryu trace check --domain state_machine --map examples/trace_check/approval_map.toml --jsonl examples/trace_refine/approval.dsl examples/trace_check/approval_raw_events.jsonl   # CONFORMS, exit 0
-xiryu trace check --domain state_machine --map examples/trace_check/approval_cases_map.toml --jsonl examples/trace_refine/approval.dsl examples/trace_check/approval_cases.jsonl # 2/2 conformed, exit 0
+xiryu trace check --domain state_machine --map examples/trace_check/approval_map.toml --jsonl examples/trace_refine/approval.dsl examples/trace_check/approval_raw_events.jsonl   # CONFORMS, exit 0 (4/5 actions observed; reject unobserved)
+xiryu trace check --domain state_machine --map examples/trace_check/approval_map.toml --require-action reject --jsonl examples/trace_refine/approval.dsl examples/trace_check/approval_raw_events.jsonl   # INVALID_TRACE (MISSING_REQUIRED_ACTION), exit 5
+xiryu trace check --domain state_machine --map examples/trace_check/approval_cases_map.toml --require-action reject --require-action pay --jsonl examples/trace_refine/approval.dsl examples/trace_check/approval_cases.jsonl # 2/2 conformed, 5/5 actions observed, exit 0
 ```
 
 Supported top-level keys in `xiryu-trace-map/v1`:
@@ -76,14 +77,21 @@ Supported top-level keys in `xiryu-trace-map/v1`:
 - `action = "$.event"` (optional expression; paths read by `action` and `partition_by` are covered automatically)
 - `init_action = "init"` (optional; requires `action`; allows this raw value on step 0 and discards it)
 - `[actions]` (optional table `raw_event = "spec_action"`; requires `action`; every target must exist in the spec)
+- `require_actions = ["submit", "pay"]` (optional array of declared spec action names; merged with repeatable CLI `--require-action ACTION`; checked across the whole batch when `partition_by` is set)
 - `unmapped_fields = "reject" | "allow"` (default `"reject"`) and `ignore = ["$.ts"]`
 - `[ghost.<name>]` (optional, same syntax as `xiryu-obs/v1`)
 - `[map]` (required; must map **every** declared variable of the spec — `hidden` and `rank` are rejected with exit 2)
 
+Projection and coverage reporting (added on `--map` runs in text output and `xiryu-trace-check/v1` JSON):
+
+- `projection`: `input_records`, `projected_records`, `skipped_records`, `action_mapped`, `transition_records`, `matched_action_records`, `unmatched_action_records`, and `partition_count` (`null` unless `partition_by` is set).
+- `coverage`: `declared_actions`, `observed_actions`, `unobserved_actions`, `inferred_action_steps`, `required_actions`, `missing_required_actions`, and `observed_states` / `unobserved_states` (values of an `enum` variable named `state`, or `null` when the spec has none). Unobserved actions are never automatically treated as bugs — they are reported as unverified in `scope` and `unmodeled` unless required via `require_actions` / `--require-action`.
+- When `action` is configured in the map file, only explicitly matched action records (`inferred: false`) count as observed for `coverage` and `require_actions`; silently inferred actions from dropped fields do not mask drift.
+
 Fail-closed outcomes:
 
-- Exit `2`: invalid TOML/schema, unknown top-level key, `hidden`/`rank`, missing or undeclared variable in `[map]`, undeclared action target in `[actions]`, `--map` combined with `--from-cex`, `--json-out` pointing to `--map`, undefined `$` path outside `exists`/`coalesce`, or type error.
-- Exit `5` (`INVALID_TRACE`, never flipped by `--expect-violation`): `UNMAPPED_FIELD` (extra JSON field not covered or ignored), `MAP_NOT_TOTAL` (out-of-domain enum/int, missing/non-scalar `partition_by` key, missing/non-array `records`), `UNMAPPED_ACTION`, or `UNEXPECTED_INIT_ACTION`.
+- Exit `2`: invalid TOML/schema, unknown top-level key, `hidden`/`rank`, missing or undeclared variable in `[map]`, undeclared action target in `[actions]`, invalid/undeclared entry in `require_actions` or `--require-action`, `--require-action` without `--map`, `--map` combined with `--from-cex`, `--json-out` pointing to `--map`, empty input traces, undefined `$` path outside `exists`/`coalesce`, or type error.
+- Exit `5` (`INVALID_TRACE`, never flipped by `--expect-violation`): `UNMAPPED_FIELD` (extra JSON field not covered or ignored), `MAP_NOT_TOTAL` (out-of-domain enum/int, missing/non-scalar `partition_by` key, missing/non-array `records`), `UNMAPPED_ACTION`, `UNEXPECTED_INIT_ACTION`, `NO_MATCHED_EVENTS` (`action` is mapped, there is at least 1 transition record, and 0 matched a declared action — e.g. renamed log field), or `MISSING_REQUIRED_ACTION` (one or more actions in `require_actions` / `--require-action` were not observed on valid steps; does not overwrite `PROPERTY_VIOLATED` exit 1 or step-level `INVALID_TRACE`).
 
 Table-driven workflow: generate candidate paths with `capability --domain ... --test-paths --json`, run your
 existing tests emitting one JSONL file with `case_id`, and check all cases in one command with `--map ... --jsonl`.
