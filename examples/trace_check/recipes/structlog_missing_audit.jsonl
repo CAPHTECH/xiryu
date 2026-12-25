@@ -1,0 +1,3 @@
+{"request_id":"req-incomplete","timestamp":"2026-12-25T03:02:00Z","level":"info","logger":"billing.approval","event":"init","status":"draft","sod_verified":false,"audit_done":false}
+{"request_id":"req-incomplete","timestamp":"2026-12-25T03:02:01Z","level":"info","logger":"billing.approval","event":"req_submit","status":"submitted","sod_verified":false,"audit_done":false}
+{"request_id":"req-incomplete","timestamp":"2026-12-25T03:02:02Z","level":"info","logger":"billing.approval","event":"mgr_approve","status":"approved","sod_verified":true,"audit_done":false}

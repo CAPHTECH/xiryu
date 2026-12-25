@@ -1,0 +1,3 @@
+{"level":30,"time":1735094400000,"pid":4210,"hostname":"bff-1","msg":"approval initialized","event_name":"init","state":"draft","sod_ok":false,"audited":false}
+{"level":30,"time":1735094401000,"pid":4210,"hostname":"bff-1","msg":"approval submitted","event_name":"req_submit","state":"submitted","sod_ok":false,"audited":false}
+{"level":30,"time":1735094402000,"pid":4210,"hostname":"bff-1","msg":"approval approved","event_name":"mgr_approve","state":"approved","sod_ok":true,"audited":false}

@@ -1,0 +1,5 @@
+{"level":30,"time":1735094400000,"pid":101,"hostname":"bff-1","msg":"checkout started","event":"checkout_init","checkout_state":"idle","idem_ok":false,"authorized":false,"retries":0}
+{"level":30,"time":1735094400100,"pid":101,"hostname":"bff-1","msg":"order submitted","event":"bff.submit","checkout_state":"requested","idem_ok":false,"authorized":false,"retries":0}
+{"level":30,"time":1735094400200,"pid":101,"hostname":"bff-1","msg":"idempotency verified","event":"api.idempotency_ok","checkout_state":"requested","idem_ok":true,"authorized":false,"retries":0}
+{"level":30,"time":1735094400300,"pid":101,"hostname":"bff-1","msg":"payment authorized","event":"api.authorized","checkout_state":"authorized","idem_ok":true,"authorized":true,"retries":0}
+{"level":30,"time":1735094400400,"pid":101,"hostname":"bff-1","msg":"payment captured","event":"api.captured","checkout_state":"captured","idem_ok":true,"authorized":true,"retries":0}

@@ -1,0 +1,19 @@
+# Same pino recipe with `unmapped_fields = "allow"` to show that #376 still
+# fails closed (`NO_MATCHED_EVENTS`, exit 5) when `$.event` is renamed.
+schema = "xiryu-trace-map/v1"
+action = "$.event"
+init_action = "init"
+ignore = ["$.level", "$.time", "$.pid", "$.hostname", "$.msg"]
+unmapped_fields = "allow"
+
+[actions]
+req_submit = "submit"
+req_reject = "reject"
+mgr_approve = "approve"
+sec_audit = "audit"
+disburse = "pay"
+
+[map]
+state = "$.state"
+sod_ok = "$.sod_ok"
+audited = "$.audited"

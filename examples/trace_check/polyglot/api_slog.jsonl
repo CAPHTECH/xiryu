@@ -1,0 +1,7 @@
+{"time":"2026-12-25T03:00:00Z","level":"INFO","msg":"init","op":"init","payment":{"phase":"idle","idempotent":false,"auth_ok":false,"retry_count":0}}
+{"time":"2026-12-25T03:00:01Z","level":"INFO","msg":"received","op":"submit","payment":{"phase":"requested","idempotent":false,"auth_ok":false,"retry_count":0}}
+{"time":"2026-12-25T03:00:02Z","level":"INFO","msg":"idempotency ok","op":"check_idempotency","payment":{"phase":"requested","idempotent":true,"auth_ok":false,"retry_count":0}}
+{"time":"2026-12-25T03:00:03Z","level":"WARN","msg":"gateway retry 1","op":"retry_gateway","payment":{"phase":"requested","idempotent":true,"auth_ok":false,"retry_count":1}}
+{"time":"2026-12-25T03:00:04Z","level":"WARN","msg":"gateway retry 2","op":"retry_gateway","payment":{"phase":"requested","idempotent":true,"auth_ok":false,"retry_count":2}}
+{"time":"2026-12-25T03:00:05Z","level":"INFO","msg":"authorized","op":"auth_complete","payment":{"phase":"authorized","idempotent":true,"auth_ok":true,"retry_count":2}}
+{"time":"2026-12-25T03:00:06Z","level":"INFO","msg":"captured","op":"capture_funds","payment":{"phase":"captured","idempotent":true,"auth_ok":true,"retry_count":2}}

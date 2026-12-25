@@ -124,10 +124,31 @@ the modeled policy and fails closed on extra unmapped fields (`UNMAPPED_FIELD`, 
 semantic faithfulness to user intent, unlogged side-channel tool calls or tampered log files, external APIs that
 ignore idempotency keys, real clock timeouts, or runs other than the checked trace.
 
+## Real-runtime recipes and polyglot contract demo
+
+Copy-ready `xiryu-trace-map/v1` mappings and fixtures live under `examples/trace_check/recipes/` (no custom agent SDK or `xiryu-stdio/v1` driver needed):
+
+| Format | Map | Demonstrates |
+| :--- | :--- | :--- |
+| OpenTelemetry OTLP JSON (`ExportTraceServiceRequest`) | `recipes/otel_otlp_map.toml` | `records = "$.resourceSpans[0].scopeSpans[0].spans"`, order-independent `any(...)`, fail-closed `case { ... }` without `else`; `CONFORMS` (0), `--require-action reject` → `MISSING_REQUIRED_ACTION` (5), skipped audit → `GUARD_FALSE` (5) |
+| TypeScript `pino` JSONL | `recipes/pino_map.toml` / `recipes/pino_allow_extra_map.toml` | Strict `unmapped_fields = "reject"` (`CONFORMS` 0, renamed field → `UNMAPPED_FIELD` 5) vs `"allow"` (renamed `action` → `NO_MATCHED_EVENTS` 5) |
+| Go `log/slog` JSONL (`slog.Group`) | `recipes/slog_order_map.toml` | Nested group mapping against `examples/declarative/order_unsafe.dsl` (`order_flow.toml`); valid step breaking `require_before` → `PROPERTY_VIOLATED` (1) |
+| Python `structlog` JSONL | `recipes/structlog_map.toml` | `partition_by` + map-level `require_actions`; 2/2 partitions & 5/5 actions → `CONFORMS` (0), missing `audit`/`pay` → `MISSING_REQUIRED_ACTION` (5) |
+
+For a multi-runtime end-to-end demo (`examples/trace_check/polyglot/README.md`), both TypeScript `pino` (`bff_pino.jsonl`) and Go `log/slog` (`api_slog.jsonl`) verify against the same `checkout_v1.dsl` (`--domain workflow`, `CONFORMS` 0). Running `xiryu diff --domain workflow --json checkout_v1.dsl checkout_v2.dsl` exits `1` (`REMOVED`) and surfaces author-declared `code_refs` across both `services/bff/src/checkout.ts` and `services/api/payment/handler.go`; re-checking `api_slog.jsonl` against `checkout_v2.dsl` fails with `INVALID_TRACE` (`GUARD_FALSE`, exit `5`).
+
+## Applicability boundaries
+
+- **When to use `--map`:** an existing service or test suite already emits structured JSON/JSONL covering every variable in a small stateful DSFL (workflow, retries, permissions, ordering).
+- **When NOT to write a DSFL:** plain calculations, stateless transforms, or a 1:1 rewrite where the old implementation already serves as the oracle — prefer differential testing over DSFL (see `docs/dsfl-adoption.ja.md`).
+- **When to use `trace refine` instead:** the log omits spec variables (`hidden`) or needs stutter `rank`.
+
 ## What stays unchecked
 
 - One log says nothing about other runs. Use `check` for the spec.
 - Whether the log tells what the implementation did.
+- `unmodeled` scope: unlogged paths, fields listed in `ignore` (or allowed via `unmapped_fields = "allow"`), and unobserved actions/states (reported in `coverage` and `unmodeled`; they stay unverified unless gated by `require_actions` / `--require-action`).
+- `#: src:` entries in `diff --json` `code_refs` are author-declared hints showing which files/runtimes to inspect, not proof that code matches the model.
 - `mode ltl` / `ltl_complete` without `loop_start`: liveness is `not_checked` and the exit is 0.
 - Two things with one name, such as an action `idle` in a domain with `stutter = true`: `--domain` exits 2 (`is ambiguous`).
 - `mode bmc` with `steps 0`, such as most `config_policy` specs: with `--domain` only a trace of one state gets a verdict.

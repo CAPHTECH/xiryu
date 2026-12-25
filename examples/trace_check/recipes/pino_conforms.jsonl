@@ -1,0 +1,5 @@
+{"level":30,"time":1735094400000,"pid":4210,"hostname":"bff-1","msg":"approval initialized","event":"init","state":"draft","sod_ok":false,"audited":false}
+{"level":30,"time":1735094401000,"pid":4210,"hostname":"bff-1","msg":"approval submitted","event":"req_submit","state":"submitted","sod_ok":false,"audited":false}
+{"level":30,"time":1735094402000,"pid":4210,"hostname":"bff-1","msg":"approval approved","event":"mgr_approve","state":"approved","sod_ok":true,"audited":false}
+{"level":30,"time":1735094403000,"pid":4210,"hostname":"bff-1","msg":"approval audited","event":"sec_audit","state":"approved","sod_ok":true,"audited":true}
+{"level":30,"time":1735094404000,"pid":4210,"hostname":"bff-1","msg":"approval paid","event":"disburse","state":"paid","sod_ok":true,"audited":true}

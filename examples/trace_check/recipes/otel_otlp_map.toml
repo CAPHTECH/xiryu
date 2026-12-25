@@ -1,0 +1,41 @@
+# OpenTelemetry OTLP JSON (`ExportTraceServiceRequest`) -> `examples/trace_refine/approval.dsl`
+# Uses `records` to unwrap `resourceSpans[0].scopeSpans[0].spans`, order-independent `any(...)`
+# lookups over OTLP `attributes`, and fail-closed `case { ... }` without `else` so missing or
+# duplicated attributes fail with `INVALID_TRACE` (`MAP_NOT_TOTAL`, exit 5).
+schema = "xiryu-trace-map/v1"
+records = "$.resourceSpans[0].scopeSpans[0].spans"
+action = "$.name"
+init_action = "approval.init"
+ignore = [
+  "$.traceId",
+  "$.spanId",
+  "$.parentSpanId",
+  "$.kind",
+  "$.startTimeUnixNano",
+  "$.endTimeUnixNano",
+  "$.status",
+]
+unmapped_fields = "reject"
+
+[actions]
+"approval.submit" = "submit"
+"approval.reject" = "reject"
+"approval.approve" = "approve"
+"approval.audit" = "audit"
+"approval.pay" = "pay"
+
+[map]
+state = '''case {
+  any($.attributes, @.key == "approval.state" and @.value.stringValue == "draft") -> draft;
+  any($.attributes, @.key == "approval.state" and @.value.stringValue == "submitted") -> submitted;
+  any($.attributes, @.key == "approval.state" and @.value.stringValue == "approved") -> approved;
+  any($.attributes, @.key == "approval.state" and @.value.stringValue == "paid") -> paid
+}'''
+sod_ok = '''case {
+  any($.attributes, @.key == "approval.sod_ok" and @.value.boolValue == true) -> true;
+  any($.attributes, @.key == "approval.sod_ok" and @.value.boolValue == false) -> false
+}'''
+audited = '''case {
+  any($.attributes, @.key == "approval.audited" and @.value.boolValue == true) -> true;
+  any($.attributes, @.key == "approval.audited" and @.value.boolValue == false) -> false
+}'''

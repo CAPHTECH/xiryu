@@ -1,0 +1,8 @@
+{"request_id":"req-1","timestamp":"2026-12-25T03:00:00Z","level":"info","logger":"billing.approval","event":"init","status":"draft","sod_verified":false,"audit_done":false}
+{"request_id":"req-1","timestamp":"2026-12-25T03:00:01Z","level":"info","logger":"billing.approval","event":"req_submit","status":"submitted","sod_verified":false,"audit_done":false}
+{"request_id":"req-1","timestamp":"2026-12-25T03:00:02Z","level":"info","logger":"billing.approval","event":"mgr_approve","status":"approved","sod_verified":true,"audit_done":false}
+{"request_id":"req-1","timestamp":"2026-12-25T03:00:03Z","level":"info","logger":"billing.approval","event":"sec_audit","status":"approved","sod_verified":true,"audit_done":true}
+{"request_id":"req-1","timestamp":"2026-12-25T03:00:04Z","level":"info","logger":"billing.approval","event":"disburse","status":"paid","sod_verified":true,"audit_done":true}
+{"request_id":"req-2","timestamp":"2026-12-25T03:01:00Z","level":"info","logger":"billing.approval","event":"init","status":"draft","sod_verified":false,"audit_done":false}
+{"request_id":"req-2","timestamp":"2026-12-25T03:01:01Z","level":"info","logger":"billing.approval","event":"req_submit","status":"submitted","sod_verified":false,"audit_done":false}
+{"request_id":"req-2","timestamp":"2026-12-25T03:01:02Z","level":"info","logger":"billing.approval","event":"req_reject","status":"draft","sod_verified":false,"audit_done":false}
