@@ -1,0 +1,5 @@
+{"trace_id": "run-tamper-1", "ts": 1, "event": "init", "phase": "idle", "read_completed": false, "human_approved": false, "payload_digest": "unset", "approved_digest": "unset", "proposed_by": "none", "approved_by": "none"}
+{"trace_id": "run-tamper-1", "ts": 2, "event": "tool_propose", "phase": "proposed", "read_completed": false, "human_approved": false, "payload_digest": "v1", "approved_digest": "unset", "proposed_by": "llm_agent", "approved_by": "none"}
+{"trace_id": "run-tamper-1", "ts": 3, "event": "human_approve", "phase": "approved", "read_completed": false, "human_approved": true, "payload_digest": "v1", "approved_digest": "v1", "proposed_by": "llm_agent", "approved_by": "reviewer"}
+{"trace_id": "run-tamper-1", "ts": 4, "event": "args_modified", "phase": "approved", "read_completed": false, "human_approved": true, "payload_digest": "v2", "approved_digest": "v1", "proposed_by": "llm_agent", "approved_by": "reviewer"}
+{"trace_id": "run-tamper-1", "ts": 5, "event": "tool_exec", "phase": "executed", "read_completed": false, "human_approved": true, "payload_digest": "v2", "approved_digest": "v1", "proposed_by": "llm_agent", "approved_by": "reviewer"}

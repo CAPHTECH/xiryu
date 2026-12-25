@@ -1,0 +1,26 @@
+# Declarative projection for AI agent tool-call audit logs (xiryu-trace-map/v1).
+# Use with: xiryu trace check --domain workflow --map examples/agent_ops/tool_call_map.toml --jsonl SPEC LOG
+schema = "xiryu-trace-map/v1"
+action = "$.event"
+init_action = "init"
+ignore = ["$.ts", "$.trace_id"]
+unmapped_fields = "reject"
+
+[actions]
+tool_read = "run_readonly by llm_agent"
+tool_propose = "propose_destructive by llm_agent"
+human_approve = "approve_destructive by reviewer"
+human_reject = "reject_destructive by reviewer"
+args_modified = "tamper_args by llm_agent"
+tool_exec = "execute_destructive by llm_agent"
+tool_abort = "abort_tampered by llm_agent"
+workflow_reset = "reset by llm_agent"
+
+[map]
+state = "$.phase"
+read_done = "$.read_completed"
+approved_ok = "$.human_approved"
+args_digest = "$.payload_digest"
+approved_digest = "$.approved_digest"
+proposer = "$.proposed_by"
+approver_rec = "$.approved_by"

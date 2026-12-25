@@ -96,6 +96,34 @@ Fail-closed outcomes:
 Table-driven workflow: generate candidate paths with `capability --domain ... --test-paths --json`, run your
 existing tests emitting one JSONL file with `case_id`, and check all cases in one command with `--map ... --jsonl`.
 
+## AI agent operations pack (`examples/agent_ops/`)
+
+Use the `workflow` and `state_machine` declarative templates (zero Python, no LLM-framework SDK) to model and
+audit tool-call execution policies: read-only vs. destructive permissions, mandatory non-self human approval bound
+to an argument digest (`args_digest == approved_digest`), at-most-once execution for irreversible actions via
+idempotency keys, and crash/retry bounds.
+
+```sh
+xiryu check --domain workflow examples/agent_ops/tool_approval_unsafe.dsl          # VIOLATION, exit 1
+xiryu check --domain workflow examples/agent_ops/tool_approval_safe.dsl            # VERIFIED (k-induction), exit 0
+xiryu check --domain state_machine examples/agent_ops/retry_idempotency_unsafe.dsl # VIOLATION, exit 1
+xiryu check --domain state_machine examples/agent_ops/retry_idempotency_safe.dsl   # VERIFIED (k-induction), exit 0
+xiryu capability --domain workflow --capability "run_readonly by llm_agent" --capability "propose_destructive by llm_agent -> approve_destructive by reviewer -> execute_destructive by llm_agent" examples/agent_ops/tool_approval_safe.dsl # SATISFIED, exit 0
+xiryu structure --domain state_machine --checks idempotence,scc --terminal "state == done or state == failed" --monotone exec_count --monotone retries examples/agent_ops/retry_idempotency_safe.dsl # PASS, exit 0
+xiryu trace check --domain workflow --map examples/agent_ops/tool_call_map.toml --jsonl examples/agent_ops/tool_approval_safe.dsl examples/agent_ops/tool_call_conforming.jsonl         # CONFORMS, exit 0
+xiryu trace check --domain workflow --map examples/agent_ops/tool_call_map.toml --jsonl examples/agent_ops/tool_approval_unsafe.dsl examples/agent_ops/tool_call_tampered_invalid.jsonl # PROPERTY_VIOLATED, exit 1
+xiryu trace check --domain workflow --map examples/agent_ops/tool_call_map.toml --jsonl examples/agent_ops/tool_approval_safe.dsl examples/agent_ops/tool_call_tampered_invalid.jsonl   # INVALID_TRACE, exit 5
+```
+
+What this establishes: `VERIFIED` proves the modeled safety invariants for all reachable states (`k-induction`,
+`declarative+tv+explore`); `capability` confirms legitimate paths remain enabled; `structure` audits idempotence,
+deadlocks/traps, and monotonicity; `trace check --map` checks whether a single structured JSONL audit log obeys
+the modeled policy and fails closed on extra unmapped fields (`UNMAPPED_FIELD`, exit 5).
+
+**Unmodeled (do not claim):** natural-language prompt injection or indirect prompt injection in tool outputs,
+semantic faithfulness to user intent, unlogged side-channel tool calls or tampered log files, external APIs that
+ignore idempotency keys, real clock timeouts, or runs other than the checked trace.
+
 ## What stays unchecked
 
 - One log says nothing about other runs. Use `check` for the spec.
