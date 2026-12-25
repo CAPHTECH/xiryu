@@ -16,6 +16,23 @@
 - **モデルを書かないケース:** 単純な計算・変換、状態を持たない処理、正解にできる既存実装がすでにある処理では DSFL を書かず、境界値の通常テストや差分照合を優先します。
 - **任意・探索/研究用の `xiryu test` ツール群:** `test plan`・`test source`・`test diagnose`・`test rank`・`test triage`・`test mutate` は、テスト不足や変異を調べる探索的ワークフローです（[`skills/xiryu/references/test-plans.md`](skills/xiryu/references/test-plans.md)・[`skills/xiryu/references/adequacy-review.md`](skills/xiryu/references/adequacy-review.md)）。CI の標準ゲートにはせず、提案は必ず再生と人間確認を経た仮説として扱ってください。
 
+## 他手法・既存ツールとの棲み分け（使わない場面を含む）
+
+棲み分けと導入判断の正本は本文書と [docs/dsfl-adoption.ja.md](docs/dsfl-adoption.ja.md) です（公式サイト `site/` は入門・デモ紹介に留めます）。xiryu は既存の検証系・仕様言語・リンターを置き換えるものではありません。
+
+| 比較軸 | 主な得意領域 | xiryu が補う領域 | 使い分けの目安 |
+| :--- | :--- | :--- | :--- |
+| **言語統合型の検証**（Blood / Rattle / Verus など） | 対象言語のメモリ安全性、境界検査、所有権、単一関数の純粋ロジック | 実行系（V8 / Swift / JVM / Python / Go / DB / インフラ）から検証を切り離し、言語の外側と複数ランタイムの契約境界を扱う | 関数内部やメモリ安全性は言語側と通常テストに任せ、インフラ・DB・運用手順やサービス間契約に xiryu を使う |
+| **独立仕様言語・ポリシー言語**（Quint / FizzBee / P 3.0 / Cedar など） | 分散プロトコルや状態機械の探索エコシステム、実行時の認可ポリシー評価 | 外部依存ゼロの極小カーネル（`xiryu-kernel` DRAT / `xiryu-tt`）＋宣言的 DSFL の 2 経路 1 ステップ翻訳検証＋必須の `Scope` / `unmodeled` 明示＋仕様健全性・変更監査スイート（`ambiguity`・`capability`・`judgment`・`diff`・`structure`・`meta`）＋任意の `codegraphen` 疎結合連携（[diff.md](skills/xiryu/references/diff.md)） | 専用の探索基盤や実行時認可評価が目的なら各言語を使う。最小 TCB の証明書監査・変更差分の機械照合・未モデル化範囲の明示を重視するときに xiryu を選ぶ |
+| **既存リンター・構成スキャナー**（Checkov / Trivy / OPA / Squawk など） | 単一リソースの IaC 規約、CVE スキャン、汎用ポリシー、単一 SQL 文の構文 lint ルール数 | `xiryu guard` で複数リソースの合成結果（例: 分割された SG の CIDR 和集合）やロールアウト相互作用の不具合（例: 無停止 SQL マイグレーション）を扱い、未モデル化範囲をフェイルクローズで明示する | 単一リソースの網羅的 lint や脆弱性検出は既存リンターを使い、`guard` は合成条件とデプロイ手順の相互作用チェックとして併用する（[実リポジトリ結果](docs/guard-corpus.md)） |
+
+**使わない場面:**
+- 単純な計算や変換、状態を持たない処理、正解にできる既存実装・標準ライブラリがある処理（境界値の通常テストや差分照合で足りる）。
+- メモリ安全性・境界検査・所有権・単一関数の純粋ロジック（言語機能・言語統合型検証・ユニットテストに任せる）。
+- 単一リソースの IaC 規約チェック、CVE スキャン、単一 SQL 文の構文 lint、実行時の認可ポリシー評価（Checkov / Trivy / OPA / Squawk / Cedar 等を使う）。
+- 単一の散文仕様書を読むだけで欠陥検出数を増やしたい場合（平文チェックリストとの盲検比較 2 本では天井付近で優位差は確認できていない。根拠は [docs/dsfl-adoption.ja.md](docs/dsfl-adoption.ja.md)）。
+- 通常テストや独立したコードレビューの代わりを期待する場合（実際の変更 5 件とも、全テスト通過後の独立レビューで不具合が見つかった）。
+
 ## AI エージェントで 60 秒体験（コマンドを覚える必要なし）
 
 1. **初回だけ 1 行で導入（スキル＋ビルド済みネイティブバイナリ＋同梱 CaDiCaL。Linux / Apple Silicon Mac）:**
