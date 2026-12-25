@@ -47,6 +47,7 @@ Users do not need to mention xiryu, SAT, LTL, or CLI flags. When someone asks an
 | "What behavior changed between v1 and v2 of this spec or policy?" / 「v1 と v2 の仕様変更で意図しない挙動差はない？」 | `diff` + `judgment` |
 | "Are there ambiguous edge cases or conflicting requirements?" / 「この要件に曖昧な箇所やエッジケースない？」 | `ambiguity` + `capability` |
 | "Does our actual implementation match the spec or an existing implementation?" / 「実装がこの仕様どおり動くか確かめて」「旧版や標準ライブラリと同じ結果になるか」 | `trace check --domain`, fixed `conformance --plan`, or [differential comparison against an existing implementation](references/adequacy-review.md#compare-with-an-existing-implementation) |
+| "Check AI agent tool permissions, human approval, retry bounds, or tool-call audit logs" / 「AI エージェントのツール権限・人間承認・リトライ・監査ログを検証して」 | `check --domain workflow\|state_machine`, `capability`, `structure`, and `trace check --map` — see [AI agent operations pack](references/trace-check.md#ai-agent-operations-pack-examplesagent_ops) (does **not** prevent natural-language prompt injection) |
 | "Prove this algebraic / invariant law for all `n`" / 「この不変条件・法則を全ケースで証明して」 | `prove` |
 
 ### Exploratory / adequacy-review workflows (optional — not default CI gates)

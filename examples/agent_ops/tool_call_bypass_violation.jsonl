@@ -1,0 +1,3 @@
+{"trace_id": "run-bypass-1", "ts": 1, "event": "init", "phase": "idle", "read_completed": false, "human_approved": false, "payload_digest": "unset", "approved_digest": "unset", "proposed_by": "none", "approved_by": "none"}
+{"trace_id": "run-bypass-1", "ts": 2, "event": "tool_propose", "phase": "proposed", "read_completed": false, "human_approved": false, "payload_digest": "v1", "approved_digest": "unset", "proposed_by": "llm_agent", "approved_by": "none"}
+{"trace_id": "run-bypass-1", "ts": 3, "event": "tool_exec", "phase": "executed", "read_completed": false, "human_approved": false, "payload_digest": "v1", "approved_digest": "unset", "proposed_by": "llm_agent", "approved_by": "none"}

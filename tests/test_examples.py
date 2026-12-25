@@ -109,6 +109,10 @@ TRACE_CHECK_EXAMPLE = {
     "trace_check/approval_cases_map.toml",
     "trace_check/approval_cases.jsonl",
     "trace_check/order_not_reserved.jsonl",
+    "agent_ops/tool_call_map.toml",
+    "agent_ops/tool_call_conforming.jsonl",
+    "agent_ops/tool_call_bypass_violation.jsonl",
+    "agent_ops/tool_call_tampered_invalid.jsonl",
 }
 # Source-execution attestation example exercised by tests/test_source_attest.py (`xiryu-forge/delegate.py trace attest`).
 SOURCE_ATTEST_EXAMPLE = {
@@ -201,6 +205,10 @@ DECLARATIVE_EXAMPLES = {
     "mobile/token_refresh_unsafe.dsl",
     "web/checkout_race_safe.dsl",
     "web/checkout_race_unsafe.dsl",
+    "agent_ops/tool_approval_unsafe.dsl",
+    "agent_ops/tool_approval_safe.dsl",
+    "agent_ops/retry_idempotency_unsafe.dsl",
+    "agent_ops/retry_idempotency_safe.dsl",
 }
 # Raw CNF/DRAT pairs checked directly by the kernel.
 KERNEL_EXPECTED = {
@@ -209,6 +217,7 @@ KERNEL_EXPECTED = {
 # Non-executable documents / shared include fragments / config & SQL PR extraction fixtures.
 DOCS = {
     "README.md",
+    "agent_ops/README.md",
     "poc_approval/requirements.md",
     "poc_peterson/peterson_model.xry",
     "infra/fixtures/compose_safe.yml",
