@@ -282,7 +282,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `judgment` | native | Present `diff`/`ambiguity` examples to stakeholders, store explicit human decisions (`xiryu-judgments/v1`), re-check against future specs, and detect baseline tampering (`--baseline`) |
 | `refine` | native | `.xry` and declarative DSFLs, including ranking, deadlock freedom and liveness |
 | `structure` | native | `.xry` and declarative DSFLs. A Python DSFL exits 2: audit the `.xry` of `check --domain NAME --emit-xry` |
-| `trace check` | native | trace conformance (Issue #13), native since Issue #137 P4b, including its `--help` and usage errors (`trace check --bogus`); every other `trace` line, i.e. one that does not start `trace check` or `trace -- check` (`xiryu trace --help`, a missing or unknown subcommand, an option before it), still goes through `xiryu-forge/delegate.py` |
+| `trace check` | native | trace conformance (Issue #13, plus `--map` declarative `xiryu-trace-map/v1` log projection), native since Issue #137 P4b, including its `--help` and usage errors (`trace check --bogus`); every other `trace` line, i.e. one that does not start `trace check` or `trace -- check` (`xiryu trace --help`, a missing or unknown subcommand, an option before it), still goes through `xiryu-forge/delegate.py` |
 | `trace refine` | delegated | Python (Rust spec parser) trace refinement |
 | `trace attest` | delegated | Python (Rust spec parser) `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
 | `conformance` | native | stdio conformance driver, serial and parallel, and action-contract export (Issue #29 Phase 4, Issue #163; 1-step DRAT TV for `--domain`) |

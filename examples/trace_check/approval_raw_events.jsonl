@@ -1,0 +1,5 @@
+{"ts": 1, "event": "init", "status": "draft", "sod_verified": false, "audit_done": false}
+{"ts": 2, "event": "req_submit", "status": "submitted", "sod_verified": false, "audit_done": false}
+{"ts": 3, "event": "mgr_approve", "status": "approved", "sod_verified": true, "audit_done": false}
+{"ts": 4, "event": "sec_audit", "status": "approved", "sod_verified": true, "audit_done": true}
+{"ts": 5, "event": "disburse", "status": "paid", "sod_verified": true, "audit_done": true}

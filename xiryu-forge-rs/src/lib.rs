@@ -25,6 +25,7 @@ pub mod trace_check;
 pub mod trace_domain;
 pub mod trace_input;
 pub mod trace_json;
+pub mod trace_map;
 pub mod tt_bridge;
 pub mod tv;
 pub mod verify;

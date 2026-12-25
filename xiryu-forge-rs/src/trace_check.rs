@@ -971,6 +971,84 @@ fn check_parsed(
     check_states(spec, &prop_meta, &annotations, &parsed, opts.fmt == Fmt::Cex, opts)
 }
 
+pub(crate) fn projection_invalid_report(
+    reason_code: &'static str,
+    step: usize,
+    detail: String,
+    check_init: bool,
+    ltl: bool,
+) -> Out {
+    let ctx = ReportCtx {
+        check_init,
+        action_inference_used: false,
+        default_liveness: if ltl { "not_checked" } else { "not_applicable" },
+    };
+    let diagnostic = Out::Obj(vec![
+        ("detail", Out::Str(detail)),
+        ("guard_holds", Out::Null),
+        ("fireable", Out::Null),
+    ]);
+    report(
+        &ctx,
+        "INVALID_TRACE",
+        5,
+        Some(reason_code),
+        Some(step),
+        None,
+        None,
+        ctx.default_liveness,
+        None,
+        diagnostic,
+        Out::List(Vec::new()),
+        Vec::new(),
+        Out::Null,
+    )
+}
+
+pub fn check_trace_mapped(
+    spec_text: &str,
+    trace_text: &str,
+    map_text: &str,
+    map_source: &str,
+    base_dir: Option<&Path>,
+    source_name: Option<&str>,
+    opts: CheckOptions,
+) -> Result<Out, TraceError> {
+    let lines = resolve_includes_bounded(spec_text, "include", true, base_dir, source_name, Some(MAX_SPEC_INCLUDE_DEPTH))
+        .map_err(|e| match e.kind {
+            DeclErrorKind::Limit if e.message == INCLUDE_DEPTH_EXCEEDED => TraceError::Error(RECURSION_LIMIT.into()),
+            _ => TraceError::Spec(e.message),
+        })?;
+    let xl: Vec<XryLine<'_>> = lines
+        .iter()
+        .map(|l| XryLine { text: &l.text, file: l.file.as_deref(), line_no: l.line_no })
+        .collect();
+    let spec = parse_xry_resolved(&xl).map_err(TraceError::Spec)?;
+    let prop_meta = extract_xry_properties(&lines);
+    let annotations = read_xry_annotations(spec_text, base_dir, source_name, &spec)
+        .map_err(|a| if a.recursion_limit { TraceError::Error(RECURSION_LIMIT.into()) } else { TraceError::Annotation(a) })?;
+    let names = crate::conformance::Names::xry(&spec);
+    let map = crate::trace_map::TraceMap::load(map_text, map_source, &names)?;
+    let ltl = is_ltl(spec.mode);
+    map.check_with(trace_text, &names, ltl, opts, |parsed, run_opts| {
+        let parsed_internal = if spec.public_names.is_empty() {
+            ParsedTrace {
+                steps: parsed.steps.iter().map(|s| crate::trace_input::RawStep { state: s.state.clone(), action: s.action.clone() }).collect(),
+                loop_start: parsed.loop_start.clone(),
+            }
+        } else {
+            to_internal(
+                ParsedTrace {
+                    steps: parsed.steps.iter().map(|s| crate::trace_input::RawStep { state: s.state.clone(), action: s.action.clone() }).collect(),
+                    loop_start: parsed.loop_start.clone(),
+                },
+                &spec,
+            )?
+        };
+        check_states(&spec, &prop_meta, &annotations, &parsed_internal, false, run_opts)
+    })
+}
+
 /// Check the parsed steps. `inferred_actions`: the form of the trace names no actions.
 pub(crate) fn check_states(
     spec: &Spec,
@@ -1403,10 +1481,14 @@ fn trace_scope_contract(report: &Out) -> (String, String) {
     if report.get("spec_domain").is_some() {
         unmodeled += " or not modeled by the DSFL";
     }
+    let part_prefix = match report.get("partition_count") {
+        Some(Out::Int(total)) => format!("{total} partition(s), "),
+        _ => String::new(),
+    };
     if !check_init && matches!(status, Some("CONFORMS" | "PROPERTY_VIOLATED")) {
         unmodeled = format!("whether the first state satisfies init or is reachable, {unmodeled}");
         let head = format!(
-            "this one trace ({n} states) follows the spec's transitions from an unchecked first state \
+            "{part_prefix}this one trace ({n} states) follows the spec's transitions from an unchecked first state \
              (--no-check-init: init and reachability not established)"
         );
         return if status == Some("CONFORMS") {
@@ -1416,9 +1498,12 @@ fn trace_scope_contract(report: &Out) -> (String, String) {
         };
     }
     match status {
-        Some("CONFORMS") => (format!("this one trace ({n} states) conforms to the spec, not a proof about other runs"), unmodeled),
+        Some("CONFORMS") => (
+            format!("{part_prefix}this one trace ({n} states) conforms to the spec, not a proof about other runs"),
+            unmodeled,
+        ),
         Some("PROPERTY_VIOLATED") => (
-            format!("this one trace ({n} states) is a run of the spec that violates a property, not a proof about other runs"),
+            format!("{part_prefix}this one trace ({n} states) is a run of the spec that violates a property, not a proof about other runs"),
             unmodeled,
         ),
         Some("INVALID_TRACE") => {
@@ -1434,7 +1519,7 @@ fn trace_scope_contract(report: &Out) -> (String, String) {
                 _ => "not judged",
             };
             (
-                format!("not a proof: this trace is not a run of the spec (invalid at step {step}), properties {judged}"),
+                format!("not a proof: {part_prefix}this trace is not a run of the spec (invalid at step {step}), properties {judged}"),
                 unmodeled,
             )
         }
@@ -1520,6 +1605,20 @@ pub fn format_text_report(report: &Out) -> String {
         flag("action_inference_used"),
         s("liveness"),
     ));
+    if let Some(Out::Int(total)) = report.get("partition_count") {
+        let conformed = match report.get("partitions") {
+            Some(Out::List(xs)) => xs
+                .iter()
+                .filter(|p| p.get("status").and_then(Out::as_str) == Some("CONFORMS"))
+                .count(),
+            _ => 0,
+        };
+        let suffix = match report.get("failed_partition").and_then(Out::as_str) {
+            Some(pid) => format!(", first failure: {}", printable(pid)),
+            None => String::new(),
+        };
+        lines.push(format!("[trace] Partitions: {conformed}/{total} conformed{suffix}"));
+    }
     if let Some(domain) = report.get("spec_domain").and_then(Out::as_str) {
         lines.push(format!(
             "[trace] Domain: {} (1-step translation validation passed, {} obligations kernel-checked)",

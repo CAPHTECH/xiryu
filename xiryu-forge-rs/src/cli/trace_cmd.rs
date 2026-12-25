@@ -13,15 +13,15 @@ use std::process::ExitCode;
 use crate::annotations::posix_normpath;
 use crate::meta_common::printable;
 use crate::py_text::{py_decimal, py_isspace, py_repr, py_strerror, py_utf8_reason};
-use crate::trace_check::{check_trace, format_text_report, with_trace_scope, CheckOptions, Fmt, TraceError};
+use crate::trace_check::{check_trace, check_trace_mapped, format_text_report, with_trace_scope, CheckOptions, Fmt, TraceError};
 use crate::trace_json::{jprintable, Out};
 
 use super::fired_spec::{traced, Source};
 use super::{include_base_for_path, py_path_str};
 
-const USAGE: &str = "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--jsonl | --from-cex]
-                         [--json-out PATH] [--json] [--expect-violation]
-                         [--no-check-init]
+const USAGE: &str = "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]
+                         [--jsonl | --from-cex] [--json-out PATH] [--json]
+                         [--expect-violation] [--no-check-init]
                          SPEC TRACE
 ";
 
@@ -36,6 +36,9 @@ options:
   --domain NAME_OR_TOML
                         Read SPEC as a declarative DSFL spec and TRACE in its
                         names (built-in domain or .toml file)
+  --map PATH            Project structured JSON / JSONL logs into spec names
+                        with a `xiryu-trace-map/v1` TOML file (cannot be used
+                        with --from-cex)
   --jsonl               Parse TRACE as JSON-lines instead of JSON
   --from-cex            Parse TRACE as the counterexample that `xiryu check`
                         prints for the same kind of spec (rejects non-
@@ -57,6 +60,7 @@ pub(super) const TOP_USAGE: &str = "usage: xiryu [-h] [--version] {check,domain,
 enum Act {
     Help,
     Domain,
+    Map,
     Jsonl,
     FromCex,
     JsonOut,
@@ -66,10 +70,11 @@ enum Act {
 }
 
 /// `_option_string_actions`, in the order the options were added.
-const OPTION_STRINGS: [(&str, Act); 9] = [
+const OPTION_STRINGS: [(&str, Act); 10] = [
     ("-h", Act::Help),
     ("--help", Act::Help),
     ("--domain", Act::Domain),
+    ("--map", Act::Map),
     ("--jsonl", Act::Jsonl),
     ("--from-cex", Act::FromCex),
     ("--json-out", Act::JsonOut),
@@ -82,6 +87,7 @@ fn act_name(a: Act) -> &'static str {
     match a {
         Act::Help => "-h/--help",
         Act::Domain => "--domain",
+        Act::Map => "--map",
         Act::Jsonl => "--jsonl",
         Act::FromCex => "--from-cex",
         Act::JsonOut => "--json-out",
@@ -168,6 +174,7 @@ struct Args {
     spec: Option<String>,
     trace: Option<String>,
     domain: Option<String>,
+    map: Option<String>,
     jsonl: bool,
     from_cex: bool,
     json_out: Option<String>,
@@ -246,12 +253,13 @@ fn parse_args(argv: &[String]) -> Parse {
     // `take_action` for an option; Err(None) is the help request.
     let mut take = |a: Act, vals: &[String], args: &mut Args| -> Result<(), Option<String>> {
         seen_non_default.push(a);
-        let conflict = match a {
-            Act::Jsonl => Some(Act::FromCex),
-            Act::FromCex => Some(Act::Jsonl),
-            _ => None,
+        let conflicts: &[Act] = match a {
+            Act::Jsonl => &[Act::FromCex],
+            Act::FromCex => &[Act::Jsonl, Act::Map],
+            Act::Map => &[Act::FromCex],
+            _ => &[],
         };
-        if let Some(c) = conflict {
+        for &c in conflicts {
             if seen_non_default.contains(&c) {
                 return Err(Some(format!("argument {}: not allowed with argument {}", act_name(a), act_name(c))));
             }
@@ -259,6 +267,7 @@ fn parse_args(argv: &[String]) -> Parse {
         match a {
             Act::Help => return Err(None),
             Act::Domain => args.domain = vals.first().cloned(),
+            Act::Map => args.map = vals.first().cloned(),
             Act::Jsonl => args.jsonl = true,
             Act::FromCex => args.from_cex = true,
             Act::JsonOut => args.json_out = vals.first().cloned(),
@@ -328,7 +337,7 @@ fn parse_args(argv: &[String]) -> Parse {
                 stop = start + 1;
                 break;
             };
-            let nargs = usize::from(matches!(a, Act::JsonOut | Act::Domain));
+            let nargs = usize::from(matches!(a, Act::JsonOut | Act::Domain | Act::Map));
             if let Some(ex) = explicit.clone() {
                 if nargs == 0 && !opt[1..].starts_with('-') && !ex.is_empty() {
                     if sep.as_deref().is_some_and(|s| !s.is_empty()) || ex.starts_with('-') {
@@ -579,9 +588,21 @@ pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
     if is_stdin_target(spec_arg) && is_stdin_target(trace_arg) {
         return fail("ERROR", "SPEC and TRACE cannot both point to stdin");
     }
+    if let Some(map_arg) = args.map.as_deref() {
+        if is_stdin_target(map_arg) && (is_stdin_target(spec_arg) || is_stdin_target(trace_arg)) {
+            return fail("ERROR", "--map cannot share stdin with SPEC or TRACE");
+        }
+    }
     let spec_text = match read_input(spec_arg) {
         Ok(t) => t,
         Err(m) => return fail("ERROR", &m),
+    };
+    let map_text = match args.map.as_deref() {
+        Some(p) => match read_input(p) {
+            Ok(t) => Some(t),
+            Err(m) => return fail("ERROR", &m),
+        },
+        None => None,
     };
     let (base_dir, source_name) = include_base_for_path(Path::new(&py_path_str(Path::new(spec_arg))));
     let trace_text = match if trace_arg == "-" { read_stdin_trace() } else { read_input(trace_arg) } {
@@ -597,12 +618,23 @@ pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
     };
     let opts = CheckOptions { fmt, expect_violation: args.expect_violation, check_init: !args.no_check_init };
     let source = Source { text: &spec_text, base: base_dir.as_deref(), name: source_name.as_deref() };
-    let checked = match args.domain.as_deref().map(|d| traced(d, source)) {
-        Some(Ok(spec)) => spec.check(&trace_text, opts),
-        Some(Err(e)) => return super::options::finish(Err(e)),
-        None => check_trace(source.text, &trace_text, source.base, source.name, opts),
+    let checked = match (args.domain.as_deref().map(|d| traced(d, source)), map_text.as_deref()) {
+        (Some(Ok(spec)), Some(mt)) => spec.check_mapped(&trace_text, mt, args.map.as_deref().unwrap_or("--map"), opts),
+        (Some(Ok(spec)), None) => spec.check(&trace_text, opts),
+        (Some(Err(e)), _) => return super::options::finish(Err(e)),
+        (None, Some(mt)) => check_trace_mapped(
+            source.text,
+            &trace_text,
+            mt,
+            args.map.as_deref().unwrap_or("--map"),
+            source.base,
+            source.name,
+            opts,
+        ),
+        (None, None) => check_trace(source.text, &trace_text, source.base, source.name, opts),
     };
-    let report = match checked {        Ok(r) => with_trace_scope(r),
+    let report = match checked {
+        Ok(r) => with_trace_scope(r),
         Err(TraceError::Spec(m)) => return fail("SPEC ERROR", &m),
         Err(TraceError::Annotation(a)) => return fail("ANNOTATION ERROR", &a.to_string()),
         Err(TraceError::Error(m)) => return fail_trace(&m),
@@ -610,7 +642,14 @@ pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
     let payload = report.dumps_indented() + "\n";
     let json_out = args.json_out.as_deref();
     let domain_file = args.domain.as_deref().map(super::options::domain_file);
-    let inputs: Vec<&str> = args.spec.iter().chain(&args.trace).chain(&domain_file).map(String::as_str).collect();
+    let inputs: Vec<&str> = args
+        .spec
+        .iter()
+        .chain(&args.trace)
+        .chain(&args.map)
+        .chain(&domain_file)
+        .map(String::as_str)
+        .collect();
     if let Err(m) = super::options::keep_inputs(&[("--json-out", json_out)], &inputs) {
         return fail("ERROR", &m);
     }
@@ -671,6 +710,9 @@ mod tests {
         assert_eq!(p(&["s", "--bogus"]), "error the following arguments are required: TRACE");
         assert_eq!(p(&["--js", "s", "t"]), "error ambiguous option: --js could match --jsonl, --json-out, --json");
         assert_eq!(p(&["--from-cex", "--jsonl", "s", "t"]), "error argument --jsonl: not allowed with argument --from-cex");
+        assert_eq!(p(&["--from-cex", "--map", "m.toml", "s", "t"]), "error argument --map: not allowed with argument --from-cex");
+        assert_eq!(p(&["--map", "m.toml", "--from-cex", "s", "t"]), "error argument --from-cex: not allowed with argument --map");
+        assert_eq!(p(&["--map", "m.toml", "--jsonl", "s", "t"]), "run Some(\"s\") Some(\"t\") None");
         assert_eq!(p(&["--json-out=", "s", "t"]), "run Some(\"s\") Some(\"t\") Some(\"\")");
         assert_eq!(p(&["s", "--json", "t"]), "run Some(\"s\") Some(\"t\") None");
         assert_eq!(p(&["a", "--", "b"]), "run Some(\"a\") Some(\"b\") None");

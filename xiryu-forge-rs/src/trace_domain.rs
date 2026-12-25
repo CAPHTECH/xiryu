@@ -152,6 +152,35 @@ impl TracedSpec {
         Ok(report)
     }
 
+    /// Check a structured JSON / JSONL log projected through a `xiryu-trace-map/v1` TOML file.
+    pub fn check_mapped(
+        &self,
+        trace_text: &str,
+        map_text: &str,
+        map_source: &str,
+        opts: CheckOptions,
+    ) -> Result<Out, TraceError> {
+        let map = crate::trace_map::TraceMap::load(map_text, map_source, &self.names)?;
+        let ltl = crate::trace_input::is_ltl(self.spec.mode);
+        let mut report = map.check_with(trace_text, &self.names, ltl, opts, |parsed, run_opts| {
+            self.steps_covered(parsed)?;
+            let copied = ParsedTrace {
+                steps: parsed
+                    .steps
+                    .iter()
+                    .map(|s| RawStep { state: s.state.clone(), action: s.action.clone() })
+                    .collect(),
+                loop_start: parsed.loop_start.clone(),
+            };
+            check_states(&self.spec, &self.props, &self.annotations, &self.shown(copied)?, false, run_opts)
+        })?;
+        if let Out::Obj(items) = &mut report {
+            items.push(("spec_domain", Out::Str(self.domain.clone())));
+            items.push(("tv_obligations_checked", Out::Int(self.obligations as i64)));
+        }
+        Ok(report)
+    }
+
     /// A spec with `steps 0` is about single states. Its translation is validated without the transitions.
     fn steps_covered(&self, parsed: &ParsedTrace) -> R<()> {
         if self.spec.mode == Mode::Bmc && self.spec.steps == 0 && parsed.steps.len() > 1 {

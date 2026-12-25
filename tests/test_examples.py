@@ -104,6 +104,10 @@ TRACE_REFINE_EXAMPLE = {
 TRACE_CHECK_EXAMPLE = {
     "trace_check/approval_paid.jsonl",
     "trace_check/approval_not_audited.jsonl",
+    "trace_check/approval_map.toml",
+    "trace_check/approval_raw_events.jsonl",
+    "trace_check/approval_cases_map.toml",
+    "trace_check/approval_cases.jsonl",
     "trace_check/order_not_reserved.jsonl",
 }
 # Source-execution attestation example exercised by tests/test_source_attest.py (`xiryu-forge/delegate.py trace attest`).

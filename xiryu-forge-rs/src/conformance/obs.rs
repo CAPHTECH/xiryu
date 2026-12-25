@@ -257,12 +257,35 @@ impl Obs {
         if doc.get("schema").and_then(TomlVal::as_str) != Some(OBS_SCHEMA) {
             return bad(format!("{source}: `schema = \"{OBS_SCHEMA}\"` is required"));
         }
+        Self::load_from_doc(&doc, source, names, true, vec![])
+    }
+
+    pub(crate) fn load_from_doc(
+        doc: &TomlVal,
+        source: &str,
+        names: &Names,
+        allow_hidden_and_rank: bool,
+        extra_cover: Vec<Vec<Seg>>,
+    ) -> L<Obs> {
         let list = |key: &str, what: &str| -> L<Vec<&str>> {
             let Some(v) = doc.get(key) else { return Ok(vec![]) };
             let all: Option<Vec<&str>> = v.as_array().and_then(|xs| xs.iter().map(TomlVal::as_str).collect());
             all.map_or_else(|| bad(format!("{source}: `{key}` must be a list of {what}")), Ok)
         };
 
+        if !allow_hidden_and_rank {
+            if doc.get("hidden").is_some() {
+                return bad(format!(
+                    "{source}: `hidden` is not supported in `xiryu-trace-map/v1` (every variable must be mapped; \
+                     use `xiryu trace refine` with `obs.toml` for hidden variables)"
+                ));
+            }
+            if doc.get("rank").is_some() || doc.get("@rank").is_some() {
+                return bad(format!(
+                    "{source}: `rank` is not supported in `xiryu-trace-map/v1` (use `xiryu trace refine` with `obs.toml`)"
+                ));
+            }
+        }
         let mut hidden = BTreeSet::new();
         for h in list("hidden", "abstract variable names")? {
             if names.whole.iter().any(|w| w.name == h) || names.multi.contains(h) || names.records.contains(h) {
@@ -412,6 +435,7 @@ impl Obs {
         };
 
         let mut cover = Coverage::default();
+        cover.subtree.extend(extra_cover);
         scalars.iter().for_each(|s| cover.read(&s.1));
         ghosts.iter().for_each(|g| [&g.init, &g.next].into_iter().for_each(|x| cover.read(x)));
         rank.iter().for_each(|x| cover.read(x));

@@ -1,0 +1,9 @@
+{"case_id": "happy_paid", "ts": 1, "event": "init", "status": "draft", "sod_verified": false, "audit_done": false}
+{"case_id": "happy_paid", "ts": 2, "event": "req_submit", "status": "submitted", "sod_verified": false, "audit_done": false}
+{"case_id": "happy_paid", "ts": 3, "event": "mgr_approve", "status": "approved", "sod_verified": true, "audit_done": false}
+{"case_id": "happy_paid", "ts": 4, "event": "sec_audit", "status": "approved", "sod_verified": true, "audit_done": true}
+{"case_id": "happy_paid", "ts": 5, "event": "disburse", "status": "paid", "sod_verified": true, "audit_done": true}
+{"case_id": "reject_retry", "ts": 1, "event": "init", "status": "draft", "sod_verified": false, "audit_done": false}
+{"case_id": "reject_retry", "ts": 2, "event": "req_submit", "status": "submitted", "sod_verified": false, "audit_done": false}
+{"case_id": "reject_retry", "ts": 3, "event": "req_reject", "status": "draft", "sod_verified": false, "audit_done": false}
+{"case_id": "reject_retry", "ts": 4, "event": "req_submit", "status": "submitted", "sod_verified": false, "audit_done": false}
