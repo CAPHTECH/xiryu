@@ -62,6 +62,7 @@ SMOKE_TESTS = (
     "test_contract_gate_eval",
     "test_procedural_concurrency",
     "test_security_protocol",
+    "test_security_code_logic",
     "test_openapi_guard",
     "test_rbac_iam_guard",
     "test_differential_example",

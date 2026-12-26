@@ -1,0 +1,22 @@
+{
+  "schema": "xiryu-test-plan/v1",
+  "domain": "security_protocol",
+  "cases": [
+    {
+      "id": "allow_owner_read",
+      "purpose": "required_path",
+      "steps": [
+        {"action": "set_caller_a"},
+        {"action": "read_order_a"}
+      ]
+    },
+    {
+      "id": "reject_cross_tenant_read",
+      "purpose": "probe",
+      "steps": [
+        {"action": "set_caller_b"},
+        {"action": "read_order_a"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+schema = "xiryu-obs/v1"
+ignore = ["$.order_id"]
+
+[map]
+caller = "$.caller"
+order_a_read = "$.order_a_read"

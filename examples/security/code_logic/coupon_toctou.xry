@@ -1,0 +1,13 @@
+# Single-use coupon redemption model for parallel TOCTOU conformance (Issue #398).
+mode bmc
+steps 4
+int remaining 0..1
+int redeemed 0..2
+
+init remaining == 1 and redeemed == 0
+
+#: Redeem a single-use coupon atomically.
+#: x.conformance.role: input
+action redeem: remaining > 0 => next.remaining == remaining - 1 and next.redeemed == redeemed + 1
+
+invariant redeemed <= 1
