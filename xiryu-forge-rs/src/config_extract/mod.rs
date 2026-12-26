@@ -1,8 +1,12 @@
 //! Infrastructure configuration extractors (`compose`, `k8s`, `terraform`) lowering to `.dsl`.
 //! Canonical implementation (ported from the pure-Python `config_extract.py`, deleted in Issue #137 P2a); zero external dependencies.
 
+pub mod aws_iam_impl;
+pub mod aws_iam_spec;
 pub mod cidr;
 pub mod compose_k8s;
+pub mod k8s_rbac_impl;
+pub mod k8s_rbac_spec;
 pub mod openapi_impl;
 pub mod openapi_spec;
 pub mod terraform;
