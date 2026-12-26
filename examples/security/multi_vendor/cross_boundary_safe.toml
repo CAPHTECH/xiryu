@@ -1,0 +1,16 @@
+# Scenario 3 (Safe): Cross-boundary IdP x Payment x App (Fail-Closed + revocation + refund guard).
+require = ["idp.revoke_alice", "pay.charge_api", "pay.refund", "app.grant", "app.deny"]
+external = ["idp.revoke_alice", "pay.charge_api", "pay.refund"]
+
+[components]
+idp = { domain = "security_protocol", spec = "cb_idp.dsl" }
+pay = { domain = "security_protocol", spec = "cb_pay.dsl" }
+app = { domain = "security_protocol", spec = "cb_app.dsl" }
+
+[guards]
+"app.grant" = { "idp.revoked[alice]" = false, "pay.resp" = "ok", "app.cfg.fail_closed" = true }
+"pay.refund" = { "app.access" = false }
+
+[forbid]
+fail_open_timeout = { "pay.resp" = "timeout", "app.access" = true }
+access_after_refund = { "pay.resp" = "refunded", "app.access" = true }

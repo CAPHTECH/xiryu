@@ -1,0 +1,1 @@
+capability normal_paid_then_ship: receive_paid -> ship_order
