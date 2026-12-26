@@ -1,0 +1,42 @@
+{
+  "schema": "xiryu-judgments/v1",
+  "spec": "examples/security/governance/release_control_safe.dsl",
+  "domain": "security_protocol",
+  "entries": [
+    {
+      "id": "REL-J1",
+      "title": "Production promotion stays blocked without signature verification",
+      "status": "confirmed",
+      "kind": "forbidden",
+      "provenance": {
+        "source_tool": "manual",
+        "source_spec": "examples/security/governance/release_control_safe.dsl",
+        "source_domain": "security_protocol",
+        "source_ref": null,
+        "comparison_point": null,
+        "diff_status": null,
+        "observed_vars": ["promoted", "tagged", "sig_verified"]
+      },
+      "precondition": {
+        "initial_state": null,
+        "when": "promoted and (not tagged or not sig_verified)"
+      },
+      "action_sequence": [],
+      "common_inputs": [],
+      "choices": [],
+      "decision": {
+        "selected_choice": null,
+        "observation": null,
+        "generalization": "all_states_matching",
+        "generalize_scope": "promoted and (not tagged or not sig_verified)",
+        "spec_expr": "promoted and (not tagged or not sig_verified)",
+        "spec_expr_kind": "forbid",
+        "capability_spec": null,
+        "must_enable_spec": null,
+        "annotation_id": null,
+        "decided_by": "release-engineering",
+        "rationale": "Unsigned artifacts must never reach production."
+      }
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+capability emergency_two_person_activation: request_access -> approve_first -> approve_second -> activate_priv -> tick_ttl -> tick_ttl -> expire_access

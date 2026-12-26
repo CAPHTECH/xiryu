@@ -1,0 +1,13 @@
+# Example CODEOWNERS to prevent policy tampering (Issue #405).
+# Pair with GitHub Branch Protection:
+#   - Require pull request reviews from Code Owners
+#   - Require status checks to pass before merging (guard + contract check)
+#   - Disallow bypassing rules (including administrators, except audited break-glass)
+*.dsl                   @org/security-governance
+*.xry                   @org/security-governance
+xiryu-contract.toml     @org/security-governance
+*.judgments.json        @org/security-governance
+*allow*.toml            @org/security-governance
+*waivers*.toml          @org/security-governance
+*trace_map*.toml        @org/security-governance
+.github/workflows/      @org/platform-security

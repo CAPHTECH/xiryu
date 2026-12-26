@@ -110,3 +110,15 @@ Inputs are passed to `action/contract-action.sh` strictly through environment va
 - Newly added contracts or judgment stores absent at `--base-ref` report `NEW_CONTRACT` / skipped baseline check rather than a historical diff.
 - Unobserved actions reported by `trace check --map` remain unverified unless listed in `require_actions`.
 - Deployed code outside modeled transitions and recorded logs is unchecked.
+
+## Governance, Policy-Tampering Defense & Proof-Bundle Audit (`examples/security/governance/`)
+
+For Break-glass emergency privilege operations, CI/CD release governance, and third-party audit packets (Issue #405):
+
+- **Two-person Break-glass & CI/CD release controls**: `examples/security/governance/` bundles `break_glass_{safe,unsafe}.dsl` (2-person approval, TTL expiry, forbidden audit deletion), `release_control_{safe,unsafe}.dsl` (review + QA + signature verification before production promotion), `xiryu-contract.toml` (`contract check --json --evidence-out` -> `PASS`, exit `0`, 2 contracts / 10 checks), and mapped audit logs (`trace check --map`).
+- **Policy-tampering defense**:
+  - Protect `.dsl`, `.xry`, `xiryu-contract.toml`, `*.judgments.json`, `*allow*.toml`, `*waivers*.toml`, `*trace_map*.toml`, and `.github/workflows/` via `CODEOWNERS` ([CODEOWNERS.example](../../../examples/security/governance/CODEOWNERS.example)) + Branch Protection (required code-owner reviews & required status checks).
+  - Run `judgment --baseline` (`TAMPERED`, exit `1` on silent deletion or downgrade to `undecided`) and keep `guard --waivers` time-bounded (expired waivers fail; `ERROR` / `VACUOUS` / `INCONCLUSIVE` / `REJECTED` can never be waived).
+  - Pair `trace check` with WORM audit log storage, mandatory access proxies, and `trace attest` to detect unlogged or mock bypasses.
+- **Third-party audit proof bundle**: export with `check --proof-bundle DIR SPEC.xry` and re-verify solver-free / AI-free using `xiryu-kernel` only (`check --recheck-bundle --manifest-sha256 HEX --kernel PATH --json --evidence BUNDLE_DIR` -> `unsat_drat_kernel_rechecked`, exit `0`).
+- **Honest audit boundary (non-compliance claim)**: these controls do **not** guarantee legal compliance with SOC 2, ISO 27001, or PCI-DSS. `--recheck-bundle` certifies **only** UNSAT of the saved CNF formulas under the pinned manifest SHA-256 — not spec-to-CNF soundness, producer authenticity, `init` non-vacuity, spec-to-code equivalence, or absence of unlogged bypasses.

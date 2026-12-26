@@ -1,0 +1,22 @@
+schema = "xiryu-trace-map/v1"
+action = "$.event"
+init_action = "init"
+ignore = ["$.ts"]
+unmapped_fields = "reject"
+
+[actions]
+request_access = "request_access"
+approve_first = "approve_first"
+approve_second = "approve_second"
+activate_priv = "activate_priv"
+tick_ttl = "tick_ttl"
+expire_access = "expire_access"
+
+[map]
+requested = "$.requested"
+approved_1 = "$.approved_1"
+approved_2 = "$.approved_2"
+active = "$.active"
+expired = "$.expired"
+audit_deleted = "$.audit_deleted"
+ttl = "$.ttl"

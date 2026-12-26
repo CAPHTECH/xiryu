@@ -1,0 +1,44 @@
+schema = "xiryu-contract/v1"
+name = "org-governance-controls"
+
+[[contract]]
+name = "break_glass"
+description = "Emergency break-glass 2-person approval, TTL expiry, and audit retention"
+spec = "break_glass_safe.dsl"
+domain = "security_protocol"
+
+[contract.capability]
+req = "break_glass_capabilities.txt"
+
+[contract.structure]
+checks = ["coverage", "determinism"]
+
+[contract.judgment]
+store = "break_glass.judgments.json"
+
+[contract.trace_check]
+log = "break_glass_audit_ok.jsonl"
+map = "break_glass_trace_map.toml"
+jsonl = true
+require_actions = ["request_access", "approve_first", "approve_second", "activate_priv"]
+
+[[contract]]
+name = "release_control"
+description = "CI/CD release governance: review + QA + signed artifact before prod promotion"
+spec = "release_control_safe.dsl"
+domain = "security_protocol"
+
+[contract.capability]
+req = "release_control_capabilities.txt"
+
+[contract.structure]
+checks = ["coverage", "determinism"]
+
+[contract.judgment]
+store = "release_control.judgments.json"
+
+[contract.trace_check]
+log = "release_control_audit_ok.jsonl"
+map = "release_control_trace_map.toml"
+jsonl = true
+require_actions = ["approve_review", "pass_qa", "tag_release", "verify_sig", "promote_prod"]

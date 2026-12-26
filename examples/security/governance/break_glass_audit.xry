@@ -1,0 +1,19 @@
+# Core .xry model for solver-free proof-bundle export and kernel-only recheck (Issue #405).
+mode bmc
+steps 4
+
+var requested
+var approved_1
+var approved_2
+var active
+var audit_deleted
+
+init not requested and not approved_1 and not approved_2 and not active and not audit_deleted
+
+action request_access: not requested => next.requested
+action approve_first: requested and not approved_1 => next.approved_1
+action approve_second: requested and approved_1 and not approved_2 => next.approved_2
+action activate_priv: requested and approved_1 and approved_2 and not active => next.active
+
+forbid active and (not approved_1 or not approved_2)
+forbid audit_deleted

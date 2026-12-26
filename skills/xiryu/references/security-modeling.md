@@ -83,3 +83,7 @@ Five paired unsafe/safe scenarios across asynchronous vendor boundaries (Issue #
 5. **API drift & key-rotation order** (`drift_{v1,v2}.dsl`, `drift_allow.toml`, `drift_judgments_{v1,tampered}.json`, `key_rotation_{unsafe,safe}.dsl`): `diff --allow` (`ALLOWED`, exit `0`), `judgment --baseline` (`TAMPERED`, exit `1`), and expand-switch-retire rotation ordering.
 
 - **Unmodeled**: live SaaS HTTP traffic, vendor SDKs, cryptographic algorithms, TLS termination, and JWT/signature parser bugs. `compose` uses bounded explicit product search (no liveness or DRAT product certificate).
+
+## Organization Governance & Proof-Bundle Audit (`examples/security/governance/`)
+
+For Break-glass 2-person approval, CI/CD release governance, `CODEOWNERS`/Branch Protection against policy tampering, and solver-free `--proof-bundle` / `--recheck-bundle` third-party audit packets, see [contract-gate.md](contract-gate.md#governance-policy-tampering-defense--proof-bundle-audit-examplessecuritygovernance) and `examples/security/governance/README.md` (Issue #405).

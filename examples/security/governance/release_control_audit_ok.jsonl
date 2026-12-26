@@ -1,0 +1,6 @@
+{"ts":"2026-12-26T00:00:00Z","event":"init","review_approved":false,"qa_green":false,"tagged":false,"sig_verified":false,"promoted":false}
+{"ts":"2026-12-26T00:00:01Z","event":"approve_review","review_approved":true,"qa_green":false,"tagged":false,"sig_verified":false,"promoted":false}
+{"ts":"2026-12-26T00:00:02Z","event":"pass_qa","review_approved":true,"qa_green":true,"tagged":false,"sig_verified":false,"promoted":false}
+{"ts":"2026-12-26T00:00:03Z","event":"tag_release","review_approved":true,"qa_green":true,"tagged":true,"sig_verified":false,"promoted":false}
+{"ts":"2026-12-26T00:00:04Z","event":"verify_sig","review_approved":true,"qa_green":true,"tagged":true,"sig_verified":true,"promoted":false}
+{"ts":"2026-12-26T00:00:05Z","event":"promote_prod","review_approved":true,"qa_green":true,"tagged":true,"sig_verified":true,"promoted":true}
