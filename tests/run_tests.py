@@ -60,6 +60,7 @@ SMOKE_TESTS = (
     "test_requirement_blind",
     "test_requirement_impl",
     "test_contract_gate_eval",
+    "test_procedural_concurrency",
     "test_differential_example",
     "test_adapter_session",
     "test_adapter_audit",

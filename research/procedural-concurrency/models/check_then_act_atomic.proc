@@ -1,0 +1,16 @@
+shared lock : bool = false
+
+process Worker(i in 0..1) {
+    loop {
+        atomic {
+            await !lock
+            lock = true
+        }
+        critical {
+            skip
+        }
+        lock = false
+    }
+}
+
+invariant count(Worker.critical) <= 1

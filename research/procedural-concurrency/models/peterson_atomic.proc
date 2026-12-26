@@ -1,0 +1,19 @@
+shared flag[2] : bool = false
+shared turn : 0..1 = 0
+
+process Worker(i in 0..1) {
+    const j = 1 - i
+    loop {
+        atomic {
+            flag[i] = true
+            turn = j
+        }
+        await !flag[j] or turn == i
+        critical {
+            skip
+        }
+        flag[i] = false
+    }
+}
+
+invariant count(Worker.critical) <= 1
