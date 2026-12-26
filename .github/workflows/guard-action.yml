@@ -84,6 +84,13 @@ jobs:
           sarif-file: guard-waived.sarif
           upload-sarif: "false"
 
+      - name: Stage SQL migration fixtures under migrations/ layout
+        run: |
+          set -euo pipefail
+          mkdir -p pg-smoke-safe pg-smoke-unsafe
+          cp -r examples/db/sql_pr_safe pg-smoke-safe/migrations
+          cp -r examples/db/sql_pr_unsafe pg-smoke-unsafe/migrations
+
       - name: Action on safe PostgreSQL migration (expect exit 0)
         id: pg-safe
         uses: ./
@@ -91,7 +98,7 @@ jobs:
           version: v0.0.0
           xiryu-path: xiryu-forge-rs/target/release/xiryu
           pack: postgres
-          targets: examples/db/sql_pr_safe
+          targets: pg-smoke-safe
           sarif-file: guard-pg-safe.sarif
           upload-sarif: "false"
 
@@ -103,7 +110,7 @@ jobs:
           version: v0.0.0
           xiryu-path: xiryu-forge-rs/target/release/xiryu
           pack: postgres
-          targets: examples/db/sql_pr_unsafe
+          targets: pg-smoke-unsafe
           sarif-file: guard-pg-unsafe.sarif
           upload-sarif: "false"
 
@@ -190,6 +197,7 @@ jobs:
               assert ev["schema"] == "xiryu-contract-evidence/v1", (ev_name, ev.get("schema"))
           print("SARIF and contract outputs ok")
           PY
+          rm -rf pg-smoke-safe pg-smoke-unsafe
 
       - name: Version input is validated before installing
         run: |
