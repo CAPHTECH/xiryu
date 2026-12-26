@@ -5,11 +5,16 @@ use xiryu_decl_ir::toml::{parse_toml, TomlVal as T};
 pub(super) struct Pack {
     pub name: String,
     pub source: String,
+    pub extractor: String,
     pub fmt: String,
     pub dir: bool,
     pub ignore: Vec<String>,
     pub replicas: i64,
     pub skip_unmodeled: bool,
+    pub dialect: String,
+    pub releases: String,
+    pub allow_rollback: bool,
+    pub horizon: Option<i64>,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
     pub checks: Vec<Check>,
@@ -192,7 +197,22 @@ fn schema(t: &T, at: &str, expected: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// None selects the SQL runner, which validates the complete SQL pack in Python.
+fn valid_releases_name(v: &str) -> bool {
+    let stem = if let Some(s) = v.strip_suffix(".toml") {
+        s
+    } else if let Some(s) = v.strip_suffix(".json") {
+        s
+    } else {
+        return false;
+    };
+    !stem.is_empty()
+        && stem.len() <= 100
+        && stem.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+
 fn builtin(name: &str) -> Option<&'static str> {
     macro_rules! file {
         ($name:literal) => {
@@ -228,12 +248,11 @@ pub(super) fn selects(arg: &str) -> Option<(Vec<String>, Vec<String>, String, St
     Some((list(t, "", "include").ok()?, list(t, "", "exclude").ok()?, format, word("releases")))
 }
 
-pub(super) fn load(arg: &str) -> Result<Option<Pack>, String> {
+pub(super) fn load(arg: &str) -> Result<Pack, String> {
     let (doc, source) = if tools::looks_like_schema_path(arg) {
         (document(arg, "pack file", 262144)?, arg.to_owned())
     } else {
         let raw = match builtin(arg) {
-            Some(_) if matches!(arg, "postgres" | "mysql") => return Ok(None),
             Some(raw) => raw,
             None => return Err(format!(
                 "unknown pack {}: use a built-in pack (compose, k8s, mysql, postgres, terraform) or a path to a .toml pack file",
@@ -257,60 +276,136 @@ pub(super) fn load(arg: &str) -> Result<Option<Pack>, String> {
         "name description extractor format unit ignore_kinds max_replicas skip_unmodeled_kinds dialect releases allow_rollback horizon",
         "name extractor",
     )?;
-    if choice(p, &pa, "extractor", "", "config_policy, sql_migration")? == "sql_migration" {
-        return Ok(None);
-    }
-    for k in ["dialect", "releases", "allow_rollback", "horizon"] {
-        if p.get(k).is_some() {
+    let extractor = choice(p, &pa, "extractor", "", "config_policy, sql_migration")?;
+    let is_sql = extractor == "sql_migration";
+    if is_sql {
+        let mut wrong: Vec<_> = ["format", "ignore_kinds", "max_replicas", "skip_unmodeled_kinds"]
+            .into_iter()
+            .filter(|k| p.get(k).is_some())
+            .map(py_repr)
+            .collect();
+        wrong.sort();
+        if !wrong.is_empty() {
             return Err(format!(
-                "{pa}: key(s) '{k}' do not apply to extractor 'config_policy'"
+                "{pa}: key(s) {} do not apply to extractor 'sql_migration'",
+                wrong.join(", ")
+            ));
+        }
+    } else {
+        let mut wrong: Vec<_> = ["dialect", "releases", "allow_rollback", "horizon"]
+            .into_iter()
+            .filter(|k| p.get(k).is_some())
+            .map(py_repr)
+            .collect();
+        wrong.sort();
+        if !wrong.is_empty() {
+            return Err(format!(
+                "{pa}: key(s) {} do not apply to extractor 'config_policy'",
+                wrong.join(", ")
             ));
         }
     }
     let name = text(p, &pa, "name", "")?;
     text(p, &pa, "description", "")?;
-    let dir = choice(p, &pa, "unit", "file", "file, directory")? == "directory";
-    let fmt = choice(p, &pa, "format", "auto", "auto, compose, k8s, terraform")?;
-    let ignore = list(p, &pa, "ignore_kinds")?;
-    for k in &ignore {
-        if !K8S_SAFE_IGNORABLE_KIND_API_GROUPS
-            .iter()
-            .any(|(name, _)| name == k)
-        {
-            return Err(format!(
-                "{pa}.ignore_kinds: {} cannot be ignored (only the passive kinds {})",
-                py_repr(k),
-                K8S_SAFE_IGNORABLE_KIND_API_GROUPS
+    let default_unit = if is_sql { "directory" } else { "file" };
+    let dir = choice(p, &pa, "unit", default_unit, "file, directory")? == "directory";
+    let (fmt, ignore, replicas, skip_unmodeled, dialect, releases, allow_rollback, horizon) =
+        if is_sql {
+            let dialect = if p.get("dialect").is_some() {
+                choice(p, &pa, "dialect", "", "postgres, mysql")?
+            } else {
+                String::new()
+            };
+            let releases = if p.get("releases").is_some() {
+                let r = text(p, &pa, "releases", "")?;
+                if !valid_releases_name(&r) {
+                    return Err(format!("{pa}.releases: invalid value {}", py_repr(&r)));
+                }
+                r
+            } else {
+                String::new()
+            };
+            let allow_rollback = match p.get("allow_rollback") {
+                None => false,
+                Some(v) => v.as_bool().ok_or_else(|| {
+                    format!("{pa}.allow_rollback: expected true or false, got {v:?}")
+                })?,
+            };
+            let horizon = match p.get("horizon") {
+                None => None,
+                Some(v) => Some(
+                    v.as_int()
+                        .filter(|i| (0..=32).contains(i))
+                        .ok_or_else(|| {
+                            format!("{pa}.horizon: expected an integer in 0..32, got {v:?}")
+                        })?,
+                ),
+            };
+            (
+                String::new(),
+                Vec::new(),
+                4,
+                false,
+                dialect,
+                releases,
+                allow_rollback,
+                horizon,
+            )
+        } else {
+            let fmt = choice(p, &pa, "format", "auto", "auto, compose, k8s, terraform")?;
+            let ignore = list(p, &pa, "ignore_kinds")?;
+            for k in &ignore {
+                if !K8S_SAFE_IGNORABLE_KIND_API_GROUPS
                     .iter()
-                    .map(|p| p.0)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-    }
-    if p.get("ignore_kinds").is_some() && !matches!(fmt.as_str(), "auto" | "k8s") {
-        return Err(format!(
-            "{pa}.ignore_kinds: only applies to format 'k8s' or 'auto'"
-        ));
-    }
-    let replicas = match p.get("max_replicas") {
-        None => 4,
-        Some(v) => v
-            .as_int()
-            .filter(|i| (1..=64).contains(i))
-            .ok_or_else(|| format!("{pa}.max_replicas: expected an integer in 1..64, got {v:?}"))?,
-    };
-    let skip_unmodeled = match p.get("skip_unmodeled_kinds") {
-        None => false,
-        Some(v) => v.as_bool().ok_or_else(|| {
-            format!("{pa}.skip_unmodeled_kinds: expected true or false, got {v:?}")
-        })?,
-    };
-    if p.get("skip_unmodeled_kinds").is_some() && !matches!(fmt.as_str(), "auto" | "k8s") {
-        return Err(format!(
-            "{pa}.skip_unmodeled_kinds: only applies to format 'k8s' or 'auto'"
-        ));
-    }
+                    .any(|(name, _)| name == k)
+                {
+                    return Err(format!(
+                        "{pa}.ignore_kinds: {} cannot be ignored (only the passive kinds {})",
+                        py_repr(k),
+                        K8S_SAFE_IGNORABLE_KIND_API_GROUPS
+                            .iter()
+                            .map(|p| p.0)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+            }
+            if p.get("ignore_kinds").is_some() && !matches!(fmt.as_str(), "auto" | "k8s") {
+                return Err(format!(
+                    "{pa}.ignore_kinds: only applies to format 'k8s' or 'auto'"
+                ));
+            }
+            let replicas = match p.get("max_replicas") {
+                None => 4,
+                Some(v) => v
+                    .as_int()
+                    .filter(|i| (1..=64).contains(i))
+                    .ok_or_else(|| {
+                        format!("{pa}.max_replicas: expected an integer in 1..64, got {v:?}")
+                    })?,
+            };
+            let skip_unmodeled = match p.get("skip_unmodeled_kinds") {
+                None => false,
+                Some(v) => v.as_bool().ok_or_else(|| {
+                    format!("{pa}.skip_unmodeled_kinds: expected true or false, got {v:?}")
+                })?,
+            };
+            if p.get("skip_unmodeled_kinds").is_some() && !matches!(fmt.as_str(), "auto" | "k8s") {
+                return Err(format!(
+                    "{pa}.skip_unmodeled_kinds: only applies to format 'k8s' or 'auto'"
+                ));
+            }
+            (
+                fmt,
+                ignore,
+                replicas,
+                skip_unmodeled,
+                String::new(),
+                String::new(),
+                false,
+                None,
+            )
+        };
     let t = doc
         .get("target")
         .ok_or_else(|| format!("{at}: missing [target] table"))?;
@@ -333,77 +428,111 @@ pub(super) fn load(arg: &str) -> Result<Option<Pack>, String> {
     let mut seen = BTreeSet::new();
     for (i, c) in raw.iter().enumerate() {
         let a = format!("{at} [[check]] #{}", i + 1);
+        let req = if is_sql {
+            "id property message hint"
+        } else {
+            "id property message hint expr"
+        };
         keys(
             c,
             &a,
             "id property expr each requires_any message hint locate",
-            "id property message hint expr",
+            req,
         )?;
         let get = |k| text(c, &a, k, "");
         let id = get("id")?;
         if !seen.insert(id.clone()) {
             return Err(format!("{a}: duplicate check id '{id}'"));
         }
-        let prop = choice(
-            c,
-            &a,
-            "property",
-            "",
-            concat!(
-                "forbid_flag, forbid_public_db, forbid_broad_public_db, forbid_external_db, ",
-                "require_auth, require_encryption, require_healthy, no_single_point_of_failure"
-            ),
-        )?;
-        let expr = get("expr")?;
-        if expr.replace("{var}", "").contains(['{', '}']) {
-            return Err(format!(
-                "{a}.expr: braces are only allowed as the `{{var}}` placeholder"
-            ));
-        }
-        if expr
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .any(|s| s == "when")
-        {
-            return Err(format!(
-                "{a}.expr: a `when` clause is not allowed: a guard check must hold unconditionally"
-            ));
-        }
-        let each = get("each")?;
-        if !each.is_empty() {
-            if !each.contains(['*', '?']) {
-                return Err(format!("{a}.each: must contain a `*` or `?` wildcard"));
-            }
-            if !expr.contains("{var}") {
+        let (prop, expr, each, requires) = if is_sql {
+            let prop = choice(
+                c,
+                &a,
+                "property",
+                "",
+                "read_write_safety, backfill_safety, zero_downtime_lock, fk_integrity, soft_delete_integrity",
+            )?;
+            let mut extra: Vec<_> = ["expr", "each", "requires_any"]
+                .into_iter()
+                .filter(|k| c.get(k).is_some())
+                .map(py_repr)
+                .collect();
+            extra.sort();
+            if !extra.is_empty() {
                 return Err(format!(
-                    "{a}.expr: an `each` check must use the `{{var}}` placeholder"
+                    "{a}: key(s) {} do not apply to extractor 'sql_migration'",
+                    extra.join(", ")
                 ));
             }
-        } else if expr.contains("{var}") {
-            return Err(format!("{a}.expr: `{{var}}` needs `each`"));
-        }
+            (prop, String::new(), String::new(), String::new())
+        } else {
+            let prop = choice(
+                c,
+                &a,
+                "property",
+                "",
+                concat!(
+                    "forbid_flag, forbid_public_db, forbid_broad_public_db, forbid_external_db, ",
+                    "require_auth, require_encryption, require_healthy, no_single_point_of_failure"
+                ),
+            )?;
+            let expr = get("expr")?;
+            if expr.replace("{var}", "").contains(['{', '}']) {
+                return Err(format!(
+                    "{a}.expr: braces are only allowed as the `{{var}}` placeholder"
+                ));
+            }
+            if expr
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|s| s == "when")
+            {
+                return Err(format!(
+                    "{a}.expr: a `when` clause is not allowed: a guard check must hold unconditionally"
+                ));
+            }
+            let each = get("each")?;
+            if !each.is_empty() {
+                if !each.contains(['*', '?']) {
+                    return Err(format!("{a}.each: must contain a `*` or `?` wildcard"));
+                }
+                if !expr.contains("{var}") {
+                    return Err(format!(
+                        "{a}.expr: an `each` check must use the `{{var}}` placeholder"
+                    ));
+                }
+            } else if expr.contains("{var}") {
+                return Err(format!("{a}.expr: `{{var}}` needs `each`"));
+            }
+            (prop, expr, each, get("requires_any")?)
+        };
         checks.push(Check {
             id,
             prop,
             expr,
             each,
-            requires: get("requires_any")?,
+            requires,
             msg: get("message")?,
             hint: get("hint")?,
             locate: get("locate")?,
         });
     }
-    Ok(Some(Pack {
+    Ok(Pack {
         name,
         source,
+        extractor,
         fmt,
         dir,
         ignore,
         replicas,
         skip_unmodeled,
+        dialect,
+        releases,
+        allow_rollback,
+        horizon,
         include,
         exclude,
         checks,
-    }))
+    })
 }
 
 fn days(year: u64, month: u64) -> u64 {

@@ -304,7 +304,12 @@ pub(super) fn discover(a: &Args, p: &Pack, cwd: &Path) -> Result<Selection, Stri
             ..Selection::default()
         });
     }
-    let w = find(a, &p.include, &p.exclude, &p.fmt, cwd)?;
+    let helm_fmt = if p.extractor == "sql_migration" {
+        "sql"
+    } else {
+        p.fmt.as_str()
+    };
+    let w = find(a, &p.include, &p.exclude, helm_fmt, cwd)?;
     let mut d = w.result;
     if p.dir {
         let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -369,8 +374,24 @@ pub(super) fn discover(a: &Args, p: &Pack, cwd: &Path) -> Result<Selection, Stri
             ))
         } else {
             let dirs: BTreeSet<_> = changed.iter().map(|c| parent(c)).collect();
-            let touched = |s: &str| changed.contains(s) || p.dir && dirs.contains(&parent(s));
-            d.units.retain(|u| u.files.iter().any(|s| touched(s)));
+            let releases_dirs: BTreeSet<_> = if !p.releases.is_empty() {
+                changed
+                    .iter()
+                    .filter(|c| Path::new(c).file_name().and_then(|n| n.to_str()) == Some(p.releases.as_str()))
+                    .map(|c| parent(c))
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+            let touched = |s: &str| {
+                let par = parent(s);
+                changed.contains(s)
+                    || (p.dir && dirs.contains(&par))
+                    || releases_dirs.contains(&par)
+            };
+            d.units.retain(|u| {
+                u.files.iter().any(|s| touched(s)) || (p.dir && dirs.contains(&u.name))
+            });
             d.skipped.retain(|(s, _)| {
                 touched(s)
                     || d.unreadable.contains(s)

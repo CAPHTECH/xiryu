@@ -151,14 +151,31 @@ pub(super) fn render(
     let kind = if p.dir { "directory" } else { "file" };
     let ids: Vec<_> = checks.iter().map(|c| c.id.clone()).collect();
     let n = d.units.len();
-    let mut out = vec![format!(
-        "[guard] Pack: {} ({}; extractor config_policy, format {}, unit {kind}; {} check(s): {})",
-        p.name,
-        p.source,
-        p.fmt,
-        ids.len(),
-        ids.join(", ")
-    )];
+    let is_sql = p.extractor == "sql_migration";
+    let head = if is_sql {
+        let dialect = if p.dialect.is_empty() {
+            "manifest/postgres"
+        } else {
+            p.dialect.as_str()
+        };
+        format!(
+            "[guard] Pack: {} ({}; extractor sql_migration, dialect {dialect}, unit {kind}; {} check(s): {})",
+            p.name,
+            p.source,
+            ids.len(),
+            ids.join(", ")
+        )
+    } else {
+        format!(
+            "[guard] Pack: {} ({}; extractor config_policy, format {}, unit {kind}; {} check(s): {})",
+            p.name,
+            p.source,
+            p.fmt,
+            ids.len(),
+            ids.join(", ")
+        )
+    };
+    let mut out = vec![head];
     out.extend(d.notes.iter().map(|v| format!("[guard] {v}")));
     human_findings(&mut out, fs, ws, a);
     let mut counts = BTreeMap::new();
@@ -275,7 +292,12 @@ pub(super) fn render(
     } else {
         String::new()
     };
-    scope += &format!("guard pack {} ({} check(s){subset}), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: {verdict} of {n} selected unit(s) with a verdict on every applicable check; no verdict: {no} unit(s)",p.name,ids.len());
+    let bound = if is_sql {
+        "on the bounded sql_migration model of the unit's migrations (bmc up to the model's horizon)"
+    } else {
+        "bounded at steps 0 (bmc) on the facts the config_policy extractor read"
+    };
+    scope += &format!("guard pack {} ({} check(s){subset}), per unit, each check {bound}: {verdict} of {n} selected unit(s) with a verdict on every applicable check; no verdict: {no} unit(s)",p.name,ids.len());
     if !parts.is_empty() {
         scope += &format!(" ({})", parts.join(", "))
     }
@@ -333,9 +355,9 @@ pub(super) fn render(
     let pack = obj! {
         "name": s(&p.name),
         "source": s(&p.source),
-        "extractor": s("config_policy"),
-        "format": s(&p.fmt),
-        "dialect": Json::Null,
+        "extractor": s(&p.extractor),
+        "format": if is_sql { Json::Null } else { s(&p.fmt) },
+        "dialect": if is_sql { opt(&p.dialect) } else { Json::Null },
         "unit": s(kind),
         "checks": strings(&ids),
     };

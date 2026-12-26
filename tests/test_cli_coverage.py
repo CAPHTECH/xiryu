@@ -142,19 +142,23 @@ def _argv_command(argv: list[str]) -> str:
 # group that argparse answers with help or rejects (`xiryu trace --help` lists `check`), and xiryu-forge/delegate.py refuses to run
 # them (exit 2; `test_usage_only_commands_do_not_run_in_xiryu_py`). Issue #137 P4b.
 PY_USAGE_ONLY = {"trace check"}
+# Subcommands that run natively in `xiryu` (`guard` config + SQL packs since #375) while
+# `xiryu-forge/delegate.py` keeps the Python reference implementation for parity / unit tests (`test_guard.py`).
+PY_REF_ONLY = {"guard"}
 
 
 def delegation_problems(rows: dict[str, str], probe_map: dict[str, "Probe"], py_tree: set[str]) -> list[str]:
     """`xiryu-forge/delegate.py` hosts exactly what the delegated rows hand to it (Issue #137 P2b): each delegated row's argv names
-    a command of `xiryu-forge/delegate.py --help`, and every command there but the usage-only ones is the target of a delegated
-    row; a usage-only command is documented native."""
+    a command of `xiryu-forge/delegate.py --help`, and every command there but the usage-only / reference-only ones is the target of a delegated
+    row; a usage-only / reference-only command is documented native."""
     targets = {_argv_command(probe_map[c].delegated_argv or probe_map[c].argv)
                for c, m in rows.items() if m == "delegated" and c in probe_map}
     native = {_argv_command(probe_map[c].argv) for c, m in rows.items() if m == "native" and c in probe_map}
     problems = [f"delegated target {t!r} is not a xiryu-forge/delegate.py subcommand" for t in sorted(targets - py_tree)]
     problems += [f"xiryu-forge/delegate.py subcommand {t!r} is the target of no delegated row"
-                 for t in sorted(py_tree - targets - PY_USAGE_ONLY)]
-    problems += [f"usage-only xiryu-forge/delegate.py subcommand {t!r} is not a native row" for t in sorted(PY_USAGE_ONLY - native)]
+                 for t in sorted(py_tree - targets - PY_USAGE_ONLY - PY_REF_ONLY)]
+    problems += [f"usage-only xiryu-forge/delegate.py subcommand {t!r} is not a native row"
+                 for t in sorted((PY_USAGE_ONLY | PY_REF_ONLY) - native)]
     return problems
 
 
@@ -308,7 +312,6 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         ),
         "`distinguish`": Probe(["distinguish", spec, "--list-mutants"]),
         "`guard`": Probe(["guard", "compose", "--from-stdin"], stdin="services:\n  web:\n    image: nginx\n"),
-        "`guard <SQL pack>`": Probe(["guard", "postgres", str(work)]),
         "`contract`": Probe(["contract", "check", str(EXAMPLES / "contract_gate" / "xiryu-contract.toml")]),
         "`domain list`": Probe(["domain", "list"]),
         "`domain list` (checkout has Python DSFLs)": Probe(["domain", "list"], home="py"),
@@ -478,7 +481,6 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
                 (["test", "source", "--help"], "`xiryu test`"),
                 (["test", "mutate", "--help"], "`xiryu test`"),
-                (["guard", "postgres", "."], "`xiryu guard` with a SQL pack"),
             ):
                 with self.subTest(argv=argv):
                     p = self._run_native(argv, env=env, cwd=t, exe=solo)
