@@ -346,6 +346,99 @@ class ActionScriptTest(unittest.TestCase):
         self.assertEqual(self.outputs()["exit-code"], "1", p.stdout)
         self.assertIn('[guard] FAIL q"x/compose.yml', p.stdout)
 
+    @requires_cadical
+    @requires_kernel
+    def test_include_and_exclude_globs_pass_to_guard(self):
+        native = find_native_xiryu()
+        sarif = self.t / "pg-include.sarif"
+        p = self.script(
+            "run",
+            {
+                "INPUT_XIRYU_PATH": str(native),
+                "INPUT_PACK": "postgres",
+                "INPUT_TARGETS": str(REPO / "examples/db/sql_pr_safe"),
+                "INPUT_INCLUDE": "**/*.sql",
+                "INPUT_SARIF_FILE": str(sarif),
+                "XIRYU_HOME": str(REPO),
+            },
+        )
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.outputs()["exit-code"], "0", p.stdout)
+        self.assertIn("[guard] Result: PASS", p.stdout)
+        self.assertFalse(sarif_problems(json.loads(sarif.read_text(encoding="utf-8"))))
+
+        work = self.t / "inc_exc"
+        (work / "custom").mkdir(parents=True)
+        (work / "skip").mkdir(parents=True)
+        (work / "custom" / "compose.yml").write_text(SAFE_COMPOSE, encoding="utf-8")
+        (work / "skip" / "compose.yml").write_text(UNSAFE_COMPOSE, encoding="utf-8")
+        self.gh_out.write_text("")
+        p_no_exc = self.script(
+            "run",
+            {
+                "INPUT_XIRYU_PATH": str(native),
+                "INPUT_PACK": "compose",
+                "INPUT_TARGETS": ".",
+                "INPUT_INCLUDE": "custom/*.yml\nskip/*.yml\n",
+                "INPUT_SARIF_FILE": "",
+                "XIRYU_HOME": str(REPO),
+            },
+            cwd=work,
+        )
+        self.assertEqual(p_no_exc.returncode, 0, p_no_exc.stdout + p_no_exc.stderr)
+        self.assertEqual(self.outputs()["exit-code"], "1", p_no_exc.stdout)
+
+        self.gh_out.write_text("")
+        p_exc = self.script(
+            "run",
+            {
+                "INPUT_XIRYU_PATH": str(native),
+                "INPUT_PACK": "compose",
+                "INPUT_TARGETS": ".",
+                "INPUT_INCLUDE": "custom/*.yml\nskip/*.yml\n",
+                "INPUT_EXCLUDE": "  \nskip/*.yml\n",
+                "INPUT_SARIF_FILE": "",
+                "XIRYU_HOME": str(REPO),
+            },
+            cwd=work,
+        )
+        self.assertEqual(p_exc.returncode, 0, p_exc.stdout + p_exc.stderr)
+        self.assertEqual(self.outputs()["exit-code"], "0", p_exc.stdout)
+        self.assertIn("[guard] Result: PASS", p_exc.stdout)
+
+    def test_include_and_exclude_reject_leading_dash_and_shell_metachars(self):
+        native = find_native_xiryu()
+        marker = self.t / "PWNED"
+        for field in ("INPUT_INCLUDE", "INPUT_EXCLUDE"):
+            for bad in ("--strict", "-v", "ok/*.sql\n--json"):
+                with self.subTest(field=field, bad=bad):
+                    p = self.script(
+                        "run",
+                        {
+                            "INPUT_XIRYU_PATH": str(native),
+                            "INPUT_PACK": "postgres",
+                            "INPUT_TARGETS": str(self.t),
+                            field: bad,
+                            "INPUT_SARIF_FILE": "",
+                        },
+                    )
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertIn("must not start with '-'", p.stderr)
+        p_meta = self.script(
+            "run",
+            {
+                "INPUT_XIRYU_PATH": str(native),
+                "INPUT_PACK": "postgres",
+                "INPUT_TARGETS": str(self.t),
+                "INPUT_INCLUDE": f"$(touch {marker})",
+                "INPUT_SARIF_FILE": "",
+                "XIRYU_HOME": str(REPO),
+            },
+        )
+        self.assertEqual(p_meta.returncode, 0, p_meta.stdout + p_meta.stderr)
+        self.assertEqual(self.outputs()["exit-code"], "2", p_meta.stdout)
+        self.assertFalse(marker.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

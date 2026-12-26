@@ -114,6 +114,18 @@ jobs:
           sarif-file: guard-pg-unsafe.sarif
           upload-sarif: "false"
 
+      - name: Action on SQL directory with include glob (expect exit 0)
+        id: pg-include
+        uses: ./
+        with:
+          version: v0.0.0
+          xiryu-path: xiryu-forge-rs/target/release/xiryu
+          pack: postgres
+          targets: examples/db/sql_pr_safe
+          include: "**/*.sql"
+          sarif-file: guard-pg-include.sarif
+          upload-sarif: "false"
+
       - name: Contract action on repo xiryu-contract.toml (expect exit 0)
         id: contract-repo
         uses: ./contract
@@ -149,6 +161,7 @@ jobs:
           PG_SAFE_CODE: ${{ steps.pg-safe.outputs.exit-code }}
           PG_UNSAFE_CODE: ${{ steps.pg-unsafe.outputs.exit-code }}
           PG_UNSAFE_OUTCOME: ${{ steps.pg-unsafe.outcome }}
+          PG_INCLUDE_CODE: ${{ steps.pg-include.outputs.exit-code }}
           CONTRACT_REPO_CODE: ${{ steps.contract-repo.outputs.exit-code }}
           CONTRACT_EXAMPLE_CODE: ${{ steps.contract-example.outputs.exit-code }}
         run: |
@@ -160,6 +173,7 @@ jobs:
           test "$PG_SAFE_CODE" = 0
           test "$PG_UNSAFE_CODE" = 1
           test "$PG_UNSAFE_OUTCOME" = failure
+          test "$PG_INCLUDE_CODE" = 0
           test "$CONTRACT_REPO_CODE" = 0
           test "$CONTRACT_EXAMPLE_CODE" = 0
           test -s guard-audit.jsonl
@@ -175,6 +189,7 @@ jobs:
               "guard-waived.sarif",
               "guard-pg-safe.sarif",
               "guard-pg-unsafe.sarif",
+              "guard-pg-include.sarif",
               "contract-repo.sarif",
               "contract-example.sarif",
           ):

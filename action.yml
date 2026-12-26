@@ -18,6 +18,14 @@ inputs:
     description: "Files or directories to check, one per line (default: the repository root)"
     required: false
     default: "."
+  include:
+    description: "Additional include globs passed to xiryu guard (--include), one per line (replaces the pack's default include globs, e.g. **/*.sql for non-migrations SQL layouts)"
+    required: false
+    default: ""
+  exclude:
+    description: "Additional exclude globs passed to xiryu guard (--exclude), one per line"
+    required: false
+    default: ""
   waivers:
     description: "Path to a waivers file (xiryu-guard-waivers/v1)"
     required: false
@@ -76,6 +84,8 @@ runs:
         INPUT_XIRYU_PATH: ${{ inputs.xiryu-path }}
         INPUT_PACK: ${{ inputs.pack }}
         INPUT_TARGETS: ${{ inputs.targets }}
+        INPUT_INCLUDE: ${{ inputs.include }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
         INPUT_WAIVERS: ${{ inputs.waivers }}
         INPUT_STRICT: ${{ inputs.strict }}
         INPUT_AUDIT_LOG: ${{ inputs.audit-log }}
