@@ -140,7 +140,13 @@ impl Product {
             }
             for (name, values) in &d.public {
                 let key = format!("{}.{name}", d.name);
-                if !identifier(name) || values.len() != d.states {
+                if import_spec::ComposeImportPolicy::validate_column_name(
+                    &import_impl::DefaultComposeImportPolicy,
+                    name,
+                )
+                .is_err()
+                    || values.len() != d.states
+                {
                     return Err(format!("{key}: invalid column name or length"));
                 }
                 let ty = std::mem::discriminant(&values[0]);

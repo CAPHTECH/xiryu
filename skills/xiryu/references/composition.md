@@ -1,6 +1,6 @@
 # Check interacting requirements
 
-Use native `compose` for scalar declarative DSFLs and Boolean .xry components, cross-component safety and
+Use native `compose` for declarative DSFLs (scalars plus finite `struct` / `map` / `rel` / `set` / `pool` cells and bounded nondeterministic actions) and Boolean .xry components, cross-component safety and
 changes to reachable operations. Use [diff](diff.md) for one declarative DSFL
 and [the Rust API](patch-analysis.md) for custom projections or fairness.
 `guard compose` checks Docker Compose files separately.
@@ -130,16 +130,42 @@ Other reasons include an initial state difference, missing operation group
 or local transition difference. This does not isolate a unique causal edit.
 
 Each declarative component goes through the same one-step translation validation
-as `diff`. Use BMC or induction with named deterministic operations and scalar
-Boolean, integer or enum fields. Global raw transitions, container internals,
-fairness and temporal obligations are unsupported. Components retain initial
-conditions, assumptions and local forbidden valuations, including those unreachable
-before a change. Each forbidden valuation becomes a named product rule.
-Compare matching field types, integer ranges and enum label sets. Changes to these domains exit 2 even if the same values are reachable. Component import errors
-(including rejected validation and local enumeration limits) stop with exit 2.
-Import has a 4096 enumeration budget, at most 4096 local reachable states and
-100000 state/action pairs per component. Product limits are separate.
-No induction or temporal claim transfers to the product.
+as `diff`. Use BMC or induction with named operations (deterministic or bounded
+nondeterministic such as `havoc` or disjunctive timeouts/errors) and scalar
+Boolean, integer, enum, or finite `struct` / `map` / `rel` / `set` / `pool` cell
+fields (using dotted/indexed display names like `idp.revoked[alice]`,
+`app.cfg.fail_closed`, `cluster.pods[0].healthy`, `acl.members[alice]`).
+Global raw transitions, `queue` / `bag` container internals
+(`is_container_internal`), fairness and temporal obligations are unsupported
+(`ERROR`, exit 2). Components retain initial conditions, assumptions and local
+forbidden valuations, including those unreachable before a change. Each forbidden
+valuation becomes a named product rule.
+Compare matching field types, integer ranges and enum label sets. Changes to
+these domains exit 2 even if the same values are reachable. Component import
+errors (including rejected validation, malformed dotted names, and local
+enumeration limits) stop with exit 2.
+Import enforces finite budgets: at most `4096` local reachable states, `100000`
+state/action pairs, `4096` forbidden valuations, and `256` nondeterministic
+successor branches per state/action step per component. Product limits
+(`--depth` / `--max-tuples`, exiting `3` `INCOMPLETE`) are separate.
+No induction, temporal, or DRAT kernel proof transfers to the product.
+
+Optional `external = ["owner.op", ...]` classifies partner or environment
+actions in TOML/JSON manifests (empty/malformed, duplicate, or unknown entries
+exit `2`). When `external` is omitted, `xiryu-compose/v1` preserves the exact
+baseline schema (no `external_actions` or `external` keys emitted). When at
+least one external action is declared, `model.external_actions`,
+`delta.impact.external_actions`, and `delta.impact.first_divergence.*.external`
+are included. See [`examples/composition/multi_vendor/`](../../../examples/composition/multi_vendor/README.md):
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+d=examples/composition/multi_vendor
+"$x" compose --json --graph "$d/safe.toml"          # SAFE, exit 0
+"$x" compose --json "$d/unsafe.toml"                # VIOLATION, exit 1
+"$x" compose --json "$d/safe.toml" "$d/unsafe.toml" # CHANGED, exit 1
+"$x" compose --json --depth 1 "$d/safe.toml"        # INCOMPLETE, exit 3
+```
 
 ## Generate implementation tests
 

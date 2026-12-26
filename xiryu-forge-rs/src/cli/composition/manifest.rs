@@ -1,4 +1,6 @@
 use super::*;
+use crate::compose::import_impl::DefaultComposeImportPolicy;
+use crate::compose::import_spec::{ComposeImportPolicy, ExternalActionPlan};
 use crate::compose::{Action, Domain, Kind, Pattern, Rule};
 use crate::json::parse_json;
 
@@ -91,7 +93,7 @@ fn declarative(
     } else {
         domain.to_owned()
     };
-    let local = super::super::diff::component::load(&path, &schema)?;
+    let local = super::super::diff::component::load(owner, &path, &schema)?;
     for (k, names) in local.columns {
         columns.insert(format!("{owner}.{k}"), names);
     }
@@ -151,7 +153,7 @@ fn action<'a>(product: &'a mut Product, key: &str) -> Result<&'a mut Action, Str
         .ok_or_else(|| format!("unknown operation {key}"))
 }
 
-pub(super) fn load(path: &Path) -> Result<(Product, Columns), String> {
+pub(super) fn load(path: &Path) -> Result<(Product, Columns, ExternalActionPlan), String> {
     let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
     let text = read(path)?;
     let root = if path.extension().is_some_and(|x| x == "toml") {
@@ -163,6 +165,7 @@ pub(super) fn load(path: &Path) -> Result<(Product, Columns), String> {
     let base = path.parent().unwrap();
     let fields = object(&root)?;
     let mut product = Product::default();
+    let mut requested_external = Vec::new();
     for (owner, file) in object(root.get("components").ok_or("missing components")?)? {
         if matches!(file, Json::Object(_)) {
             declarative(owner, file, base, &mut columns, &mut product)
@@ -176,6 +179,11 @@ pub(super) fn load(path: &Path) -> Result<(Product, Columns), String> {
     for (key, value) in fields {
         match key.as_str() {
             "components" => (),
+            "external" => {
+                for op in array(value)? {
+                    requested_external.push(string(op)?.to_owned());
+                }
+            }
             "initial" => product.initial = pattern(value, &columns)?,
             "guards" => {
                 for (op, p) in object(value)? {
@@ -217,5 +225,13 @@ pub(super) fn load(path: &Path) -> Result<(Product, Columns), String> {
     {
         return Err("provide at least one forbid rule or required operation".into());
     }
-    Ok((product, columns))
+    let declared_ops: BTreeSet<String> = product
+        .domains
+        .iter()
+        .flat_map(|d| d.actions.iter().map(|a| format!("{}.{}", d.name, a.name)))
+        .collect();
+    let external = DefaultComposeImportPolicy
+        .validate_external_actions(&declared_ops, &requested_external)
+        .map_err(|e| e.to_string())?;
+    Ok((product, columns, external))
 }

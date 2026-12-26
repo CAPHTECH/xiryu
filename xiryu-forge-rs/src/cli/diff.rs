@@ -383,6 +383,29 @@ impl Model {
         Ok(result)
     }
 
+    pub(super) fn successors(
+        &self,
+        state: &State,
+        label: &str,
+        max_branch: usize,
+    ) -> Search<Vec<State>> {
+        let tr = &self.sem.transitions[self.actions[label]];
+        let rel = subst(&tr.rel, Some(Layer::Cur), state);
+        let cap = max_branch.saturating_add(1);
+        let mut result = Vec::new();
+        for next in models(&self.sem, &rel, Layer::Next, cap, None)? {
+            if eval_b(&self.sem.assume, &next, None, None, &self.sem.transitions)
+                .map_err(SearchError::Tool)?
+            {
+                result.push(next);
+                if result.len() >= cap {
+                    break;
+                }
+            }
+        }
+        Ok(result)
+    }
+
     fn state_bits(&self, s: &State) -> Result<Vec<bool>, String> {
         let values = s
             .iter()

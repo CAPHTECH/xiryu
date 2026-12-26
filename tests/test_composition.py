@@ -455,3 +455,21 @@ class Composition(unittest.TestCase):
                         "--cmd", shlex.join([sys.executable, "-B", str(editor / "driver.py")]))
         self.assertEqual(run.returncode, 0, run)
         self.assertIn("24 episode(s), 64 step(s)", run.stdout)
+
+    @requires_cadical
+    @requires_kernel
+    def test_multi_vendor_containers_and_external_actions(self):
+        mv = ROOT / "multi_vendor"
+        safe = mv / "safe.toml"
+        unsafe = mv / "unsafe.toml"
+        doc_safe = self.check(0, "SAFE", "--graph", safe)
+        self.assertEqual(doc_safe["model"]["external_actions"], ["idp.revoke_alice", "pay.charge_api"])
+        doc_bad = self.check(1, "VIOLATION", unsafe)
+        trace = doc_bad["model"]["violations"]["fail_open_timeout"]
+        self.assertEqual(trace[-1]["state"]["pay.resp"], "timeout")
+        self.assertTrue(trace[-1]["state"]["app.access"])
+        diff = self.check(1, "CHANGED", safe, unsafe)
+        self.assertIn("external_actions", diff["delta"]["impact"])
+        self.assertIn("external", diff["delta"]["impact"]["first_divergence"]["violations"]["fail_open_timeout"])
+        inc = self.check(3, "INCOMPLETE", "--depth", "1", safe)
+        self.assertIsNone(inc["delta"])

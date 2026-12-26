@@ -1,6 +1,8 @@
 //! Reachable labelled graphs with full state observations.
 mod manifest;
 use super::{help_scan, split_flag, take_opt_val, CliErr, ExitCode, Json, Path};
+use crate::compose::import_impl::DefaultComposeImportPolicy;
+use crate::compose::import_spec::{ComposeImportPolicy, ExternalActionPlan};
 use crate::compose::{Limits, Product, Report, Status, Trace, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use xiryu_decl_ir::VarValues;
@@ -48,6 +50,7 @@ struct Side {
     model: Product,
     report: Report,
     columns: Columns,
+    external: ExternalActionPlan,
 }
 
 type State = BTreeMap<String, Value>;
@@ -62,7 +65,10 @@ fn edge(path: &Trace) -> Edge<'_> {
     )
 }
 impl Side {
-    fn explore((model, columns): (Product, Columns), limits: Limits) -> Result<Self, String> {
+    fn explore(
+        (model, columns, external): (Product, Columns, ExternalActionPlan),
+        limits: Limits,
+    ) -> Result<Self, String> {
         let report = model.graph_report(limits)?;
         if report.status == Status::ContradictoryInitial {
             return Err("no admissible initial state".into());
@@ -71,6 +77,7 @@ impl Side {
             model,
             report,
             columns,
+            external,
         })
     }
     fn complete(&self) -> bool {
@@ -106,17 +113,28 @@ impl Side {
             Status::TupleLimit => ("TupleLimit", vec![]),
             Status::ContradictoryInitial => unreachable!(),
         };
-        Ok(obj([
-            ("status", Json::Str(status.into())),
-            ("safe", Json::Bool(self.report.safe())),
-            ("states", Json::Int(self.report.states as i64)),
-            ("blocked", strings(&blocked)),
-            ("violations", Json::Object(violations)),
-        ]))
+        let mut fields = vec![
+            ("status".into(), Json::Str(status.into())),
+            ("safe".into(), Json::Bool(self.report.safe())),
+            ("states".into(), Json::Int(self.report.states as i64)),
+            ("blocked".into(), strings(&blocked)),
+            ("violations".into(), Json::Object(violations)),
+        ];
+        if !self.external.external_ops.is_empty() {
+            fields.push((
+                "external_actions".into(),
+                strings(&self.external.external_ops),
+            ));
+        }
+        Ok(Json::Object(fields))
     }
     // Rules only observe states. Recheck the old obligations on the new
     // graph even when the candidate deleted or weakened them.
-    fn regressions(&self, old: &Side) -> Result<(Json, Json), String> {
+    fn regressions(
+        &self,
+        old: &Side,
+        external_plan: Option<&ExternalActionPlan>,
+    ) -> Result<(Json, Json), String> {
         let mut violations = vec![];
         let mut blocked = vec![];
         let before = old.report.prefixes.iter().map(edge).collect();
@@ -142,7 +160,7 @@ impl Side {
             }) {
                 violations.push((
                     rule.name.clone(),
-                    divergence(path, &before, &guards, &groups)?,
+                    divergence(path, &before, &guards, &groups, external_plan)?,
                 ));
                 broken.push((rule.name.clone(), witness(self, path)?));
             }
@@ -173,7 +191,10 @@ impl Side {
                     name.clone(),
                     obj([
                         ("old_path", witness(old, path)?),
-                        ("divergence", divergence(path, &after, &guards, &groups)?),
+                        (
+                            "divergence",
+                            divergence(path, &after, &guards, &groups, external_plan)?,
+                        ),
                     ]),
                 ));
             }
@@ -269,6 +290,7 @@ fn divergence(
     other: &BTreeSet<Edge<'_>>,
     guards: &BTreeMap<String, crate::compose::Pattern>,
     groups: &[Vec<String>],
+    external_plan: Option<&ExternalActionPlan>,
 ) -> Result<Json, String> {
     for (i, step) in path.iter().enumerate() {
         let from = i.checked_sub(1).map(|j| &path[j].observations);
@@ -295,12 +317,19 @@ fn divergence(
         } else {
             "local_transition"
         };
-        return Ok(obj([
-            ("step", Json::Int(i as i64)),
-            ("actions", strings(&step.actions)),
-            ("reason", Json::Str(reason.into())),
-            ("failed_guards", strings(failed)),
-        ]));
+        let mut fields = vec![
+            ("step".into(), Json::Int(i as i64)),
+            ("actions".into(), strings(&step.actions)),
+            ("reason".into(), Json::Str(reason.into())),
+            ("failed_guards".into(), strings(failed)),
+        ];
+        if let Some(plan) = external_plan {
+            fields.push((
+                "external".into(),
+                Json::Bool(DefaultComposeImportPolicy.step_is_external(plan, &step.actions)),
+            ));
+        }
+        return Ok(Json::Object(fields));
     }
     Err("regression witness also replays on the other side".into())
 }
@@ -333,17 +362,31 @@ fn compare(old: &Side, new: &Side) -> Result<Json, String> {
         .filter(|k| left.get(*k) != right.get(*k))
         .collect();
     let groups = |side: &Side| side.model.sync.iter().cloned().collect::<BTreeSet<_>>();
-    let (regressions, divergences) = new.regressions(old)?;
-    let impact = obj([
-        ("first_divergence", divergences),
-        ("changed_guards", strings(guards)),
-        ("affected_actions", strings(&affected)),
-        ("sync_changed", Json::Bool(groups(old) != groups(new))),
+    let combined_ext: BTreeSet<String> = old
+        .external
+        .external_ops
+        .union(&new.external.external_ops)
+        .cloned()
+        .collect();
+    let external_plan = (!combined_ext.is_empty()).then_some(ExternalActionPlan {
+        external_ops: combined_ext,
+    });
+    let (regressions, divergences) = new.regressions(old, external_plan.as_ref())?;
+    let mut impact_fields = vec![
+        ("first_divergence".into(), divergences),
+        ("changed_guards".into(), strings(guards)),
+        ("affected_actions".into(), strings(&affected)),
+        ("sync_changed".into(), Json::Bool(groups(old) != groups(new))),
         (
-            "initial_filter_changed",
+            "initial_filter_changed".into(),
             Json::Bool(old.model.initial != new.model.initial),
         ),
-    ]);
+    ];
+    if let Some(plan) = &external_plan {
+        let affected_ext: BTreeSet<_> = affected.intersection(&plan.external_ops).collect();
+        impact_fields.push(("external_actions".into(), strings(affected_ext)));
+    }
+    let impact = Json::Object(impact_fields);
     Ok(obj([
         ("impact", impact),
         ("added", added),
