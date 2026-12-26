@@ -1,0 +1,22 @@
+schema = "xiryu-contract/v1"
+name = "xiryu-api-audit-contracts"
+
+[[contract]]
+name = "api_audit_evidence"
+description = "API audit evidence state-machine contract for scripts/api_audit/evidence.py"
+spec = "scripts/api_audit/evidence.dsl"
+domain = "workflow"
+code_refs = ["scripts/api_audit/evidence.py#decide", "scripts/api_audit/evidence.py#classify"]
+
+[contract.structure]
+checks = ["coverage", "determinism"]
+
+[[contract]]
+name = "api_audit_arguments"
+description = "API audit argument omission/value classification contract for scripts/api_audit/evidence.py"
+spec = "scripts/api_audit/arguments.dsl"
+domain = "workflow"
+code_refs = ["scripts/api_audit/evidence.py#facts"]
+
+[contract.structure]
+checks = ["coverage", "determinism"]
