@@ -1,0 +1,64 @@
+# Security Modeling with `security_protocol`
+
+Use the built-in zero-Python declarative template **`security_protocol`** (`xiryu-forge/declarative_templates/security_protocol.toml`, `extends = "protocol"`, `maps = true`, `pools = true`, `queues = true`, `bags = true`) to model trust boundaries, attacker/environment actions, dependency outages, TTL replay windows, post-compromise revocation, and explicit confidentiality labels.
+
+Runnable paired safe/unsafe examples live under `examples/security/` (`fail_open_{safe,unsafe}.dsl`, `ttl_replay_{safe,unsafe}.dsl`, `revocation_{safe,unsafe}.dsl`, `info_flow_{safe,unsafe}.dsl`).
+
+## How to Run
+
+```sh
+x=xiryu-forge-rs/target/release/xiryu
+
+# Validate the built-in template acceptance gate (9/9 examples, 1-step DRAT TV)
+"$x" domain check security_protocol
+
+# Verify safe (exit 0, VERIFIED) and unsafe (exit 1, VIOLATION) models
+"$x" check --domain security_protocol examples/security/fail_open_safe.dsl
+"$x" check --domain security_protocol examples/security/fail_open_unsafe.dsl
+
+# Confirm a Fail-Closed fix did not break legitimate access (exit 0, SATISFIED)
+"$x" capability --domain security_protocol \
+  --capability "legit_access: verify_ok -> grant_checked" \
+  examples/security/fail_open_safe.dsl
+
+# Check bounded observational uniqueness over safety-satisfying runs (exit 0, NO_DIVERGENCE)
+"$x" ambiguity --domain security_protocol \
+  --input-actions dep_outage,dep_recover \
+  --internal-actions verify_ok,grant_checked,revoke_access \
+  --observe access_granted \
+  examples/security/fail_open_safe.dsl
+
+# Run DRAT-certified structural audit
+"$x" structure --domain security_protocol examples/security/fail_open_safe.dsl
+```
+
+## Reusable Macros
+
+- **`[exprs.*]`**: `boundary_bypassed(granted, verified)`, `stale_cache_accept(token_age, cache_ttl)`
+- **`[properties.*]`**: `forbid_fail_open <access_granted> <dep_healthy> [when ...]`, `forbid_boundary_bypass <cond> [when ...]`, `forbid_secret_leak <leaked_cond> [when ...]`, `forbid_replay_accept <replay_cond> [when ...]`, `revocation_converges <revoked> -> <denied>`
+
+## Standard Attacker / Environment Patterns
+
+- **Replay / reorder / drop**: `bag net cap N of (...)` with attacker actions `duplicate net <tok>` and `drop net <tok>`.
+- **Parameter / session swap**: attacker-controlled index variable (`enum cur`) feeding symbolic reads/writes (`req_label[cur]`, `active_sess[u]`).
+- **Fail-Open on dependency outage/timeout**: `dep_healthy` transitions false at any step; require `forbid_fail_open` AND confirm positive access with `capability`.
+- **TTL inversion**: bounded `int token_age`, `token_ttl`, `cache_ttl` with `tick` to expose `cache_ttl < token_ttl` replay windows.
+- **Post-compromise revocation**: symbolic writes (`set revoked[u]`, `clear active_sess[u]`) with `weak_fair` propagation and `revocation_converges` in `mode ltl_complete`.
+
+## Threat Enumeration Checklist
+
+- [ ] Network attacker modeled (duplicate, reorder, drop via `bag`)?
+- [ ] Cross-session / cross-tenant index or parameter swap modeled?
+- [ ] Dependency timeout / outage modeled (Fail-Open checked + legitimate path verified with `capability`)?
+- [ ] Abstract clock / TTL eviction order modeled (`cache_ttl >= token_ttl`)?
+- [ ] Post-compromise revocation propagation and re-issuance blocking modeled (with honest fairness assumptions)?
+- [ ] Assumptions (`assume` / `rule` / `weak_fair`) audited with `xiryu meta` so they do not mask real violations?
+
+## What Output Establishes & What Remains Unchecked
+
+- **Establishes**: Path A (`.xry`) and Path B (`SemExpr`) agreed under kernel-certified 1-step DRAT TV (`Assurance: declarative+tv+explore`), and the stated `forbid_*` / `revocation_converges` properties hold (or are violated with a replayed counterexample) **within the modeled actions, bounds, and assumptions**.
+- **Unmodeled attack surfaces are invisible**: any attack path omitted from the `.dsl` model will never produce a counterexample (avoid false sense of security).
+- **Explicit vs. implicit information flow**:
+  - Explicit label leaks (`secret` data routed to a `public` egress) are 1-trace safety properties checked directly by `xiryu check`.
+  - **Implicit flows** (timing side channels, error-message oracles, user enumeration across two secret values) are **2-trace hyperproperties** and are **NOT** detected by standard 1-trace `check`. `xiryu ambiguity` can inspect bounded observable-output divergence among safety-satisfying runs with identical external inputs, but real-time timing and unmodeled side channels remain unchecked.
+- **Out of scope (`unmodeled`)**: cryptographic algorithm/implementation security, memory safety, SQLi/XSS string taint vulnerabilities, and natural-language prompt injection. Pair xiryu with SAST, DAST, fuzzing, and cryptographic review.

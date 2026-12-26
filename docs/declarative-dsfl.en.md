@@ -43,16 +43,19 @@ xiryu domain new my_flow requirements.md --declarative --llm-cmd "claude -p"
 
 ## Built-in Templates
 
-You can use any of the **6 built-in templates** directly (`--domain workflow`) or inherit from one via `extends = "workflow"`:
+You can use any of the **7 built-in templates** directly (`--domain workflow`) or inherit from one via `extends = "workflow"`:
 
 | Template | `state_machine` | Roles / Users / Records | `raw_trans` | Containers (`pool`/`queue`/`bag`) | Default Mode | Included Macros |
 | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
 | `workflow` | Yes (`state`) | Yes | No | No | `bmc` (`steps` aliased to `horizon`) | `forbid_state`, `forbid_flag`, `require_before`, `separate`, `eventually_state`, `eventually_reach` |
 | `state_machine` | Yes (`state`) | No | No | No | `induction` | `never`, `invariant`, `inevitable`, `leads_to` |
 | `protocol` | No | No | Yes | No | `ltl_complete` | `never`, `invariant`, `inevitable`, `leads_to` |
+| `security_protocol` | No (`extends = "protocol"`) | No | Yes | Yes (+ `maps = true`) | `bmc` (`default_steps = 4`) | Inherited `protocol` macros + `[exprs.*]` `boundary_bypassed`, `stale_cache_accept` + `[properties.*]` `forbid_fail_open`, `forbid_boundary_bypass`, `forbid_secret_leak`, `forbid_replay_accept`, `revocation_converges` |
 | `cluster` | No (`extends = "protocol"`) | No | Yes | Yes | `induction` | Inherited `protocol` macros + `single_leader`, `no_total_outage`, `quorum_ready`, `no_data_loss`, `always_recovers`, `queue_drains` |
 | `config_policy` | No (`extends = "cluster"`) | No | Yes | Yes | `bmc` (`default_steps = 0`) | Inherited `cluster` macros + `forbid_flag`, `forbid_public_db`, `forbid_broad_public_db`, `forbid_external_db`, `require_auth`, `require_encryption`, `require_healthy`, `no_single_point_of_failure` |
 | `db_migration` | No (`extends = "cluster"`) | No | Yes | Yes | `induction` (`default_steps = 1`) | Inherited `cluster` macros + `[exprs.*]` `has_legacy_writer`, `all_pods_cutover` + `[properties.*]` `no_broken_client_io`, `no_unmigrated_cutover`, `no_constraint_crash`, `migration_completes` |
+
+> **Security modeling & threat checklist (`security_protocol`):** See [`examples/security/README.md`](../examples/security/README.md) and [`skills/xiryu/references/security-modeling.md`](../skills/xiryu/references/security-modeling.md) for runnable Fail-Open, TTL replay, post-compromise revocation, and explicit info-flow label pairs, plus limits (`assume`/`rule` masking, explicit 1-trace vs. implicit 2-trace hyperproperties, and unmodeled crypto/memory/SQLi/XSS/prompt injection).
 
 > **Note (`inevitable`, deadlocks, and reachability):** In `state_machine` and `protocol` (and descendants `cluster`, `config_policy`, and `db_migration`), `inevitable <cond>` lowers to `kind = "eventually"` (`eventually <cond>`, i.e. $\mathbf{F}\,P$ / $\mathbf{A}\mathbf{F}\,P$ over infinite/fair runs in `ltl` / `ltl_complete`, not existential CTL reachability $\mathbf{E}\mathbf{F}\,P$). Because deadlocking runs are finite and are **never** LTL counterexamples, pair `inevitable` with `stutter = true` or transition-totality / reachability checks whenever deadlocks are possible. There is **no** legacy `reachable` macro alias: writing `reachable` fails with `SPEC ERROR: ... unknown directive 'reachable'`.
 
@@ -62,7 +65,7 @@ You can use any of the **6 built-in templates** directly (`--domain workflow`) o
 
 - **`[domain]`**:
   - `name`: identifier `[A-Za-z_][A-Za-z0-9_]*`.
-  - `extends` *(optional)*: `"workflow" | "state_machine" | "protocol" | "cluster" | "config_policy" | "db_migration"` or a relative `.toml` path. Inherits `[limits]`, `[features]`, `[keywords]`, `[exprs]`, `[effects]`, `[properties]`, `[defaults]` (never parent `[[examples]]`).
+  - `extends` *(optional)*: `"workflow" | "state_machine" | "protocol" | "security_protocol" | "cluster" | "config_policy" | "db_migration"` or a relative `.toml` path. Inherits `[limits]`, `[features]`, `[keywords]`, `[exprs]`, `[effects]`, `[properties]`, `[defaults]` (never parent `[[examples]]`).
   - `default_mode`: `"bmc" | "induction" | "ltl" | "ltl_complete"`.
   - `allowed_modes`: subset of those four modes allowed in spec files.
   - `default_steps`: non-negative integer default horizon/step bound (`>= 1` for LTL modes).

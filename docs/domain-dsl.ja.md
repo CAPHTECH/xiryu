@@ -18,9 +18,12 @@ xiryu で設計を検査するときは、まず **宣言的 DSFL（`.toml` + `.
 | `workflow` | 承認・決済・注文など状態が順に変わる処理 | `bmc`（`steps` の代わりに `horizon` と書く） | `forbid_state`、`forbid_flag`、`require_before`、`separate`、`eventually_state` |
 | `state_machine` | 役割やユーザーを伴わない単純な状態機械 | `induction` | `never`、`invariant`、`inevitable`、`leads_to` |
 | `protocol` | 複数プロセス・並行処理・再試行 | `ltl_complete` | `never`、`invariant`、`inevitable`、`leads_to` |
+| `security_protocol` | 信頼境界・攻撃者モデル・Fail-Open・TTL リプレイ・侵害後失効・明示的情報流ラベル（`maps = true`） | `bmc`（`steps 4`） | `boundary_bypassed`、`stale_cache_accept`、`forbid_fail_open`、`forbid_boundary_bypass`、`forbid_secret_leak`、`forbid_replay_accept`、`revocation_converges` |
 | `cluster` | 複数サーバーのロールアウトや冗長構成 | `induction` | `single_leader`、`no_total_outage`、`quorum_ready`、`no_data_loss`、`always_recovers`、`queue_drains` |
 | `config_policy` | `domain extract` で抽出した Compose / K8s / Terraform 設定 | `bmc`（`steps 0`） | `forbid_flag`、`forbid_public_db`、`forbid_broad_public_db`、`forbid_external_db`、`require_auth` |
 | `db_migration` | 旧版・新版が並存する無停止 DB マイグレーション | `induction`（`steps 1`） | `no_broken_client_io`、`no_unmigrated_cutover`、`no_constraint_crash`、`migration_completes` |
+
+> **セキュリティ検証と脅威列挙の限界（`security_protocol`）:** 実行可能な違反／修正例（Fail-Open・TTL 逆転リプレイ・侵害後失効・明示的情報流ラベル）と脅威列挙チェックリストは [examples/security/README.md](../examples/security/README.md) と [skills/xiryu/references/security-modeling.md](../skills/xiryu/references/security-modeling.md) を参照してください。モデルに書いていない攻撃面は見えず、`assume`/`rule` の誤記は違反を隠します。また、タイミング差・エラーオラクル・ユーザー列挙などの **暗黙的情報流（2-trace ハイパープロパティ）** は通常の 1-trace `check` では捉えられません（有界な観測差は `ambiguity` 等で補助確認可能）。暗号実装・メモリ安全性・SQLi/XSS・プロンプトインジェクションは対象外です。
 
 ## 2. モデル（`.dsl`）の基本構成
 
