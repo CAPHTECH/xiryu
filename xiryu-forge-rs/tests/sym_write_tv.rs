@@ -247,7 +247,7 @@ fn tv_and_verify_set_insert_remove() {
 mode bmc
 steps 2
 enum x = alice | bob
-set members of (alice, bob) = {}
+set members of (alice, bob)
 init x == alice
 action add: insert members x
 action del: remove members x
@@ -259,7 +259,7 @@ forbid members.has(bob)
 mode bmc
 steps 1
 enum x = alice | bob
-set members of (alice, bob) = {}
+set members of (alice, bob)
 init x == alice
 action add: insert members x
 forbid members.has(alice)
@@ -277,7 +277,7 @@ mode bmc
 steps 1
 enum u = alice | bob
 enum r = r1 | r2
-map rel : (alice | bob, r1 | r2) -> bool = false
+map rel : alice | bob, r1 | r2 -> bool = false
 init u == alice and r == r1
 action allow: true => next.rel[u, r]
 forbid rel[bob, r2]
@@ -289,7 +289,7 @@ mode bmc
 steps 1
 enum u = alice | bob
 enum v = alice | bob
-map rel : (alice | bob, r1 | r2) -> bool = false
+map rel : alice | bob, r1 | r2 -> bool = false
 init u == alice and v == bob
 action both: true => next.rel[u, r1] and not next.rel[v, r2]
 forbid rel[bob, r1]
@@ -300,7 +300,7 @@ forbid rel[bob, r1]
 mode bmc
 steps 1
 enum u = alice | bob
-map edge : (alice | bob, alice | bob) -> bool = false
+map edge : alice | bob, alice | bob -> bool = false
 init u == alice
 action self_loop: true => next.edge[u, u]
 forbid edge[alice, bob] or edge[bob, bob]
@@ -323,8 +323,8 @@ map acct : alice | bob -> {
     revoked: bool = true
 }
 init x == alice and y == bob
-action grant: true => next.acct[x].role == admin and next.acct[y].revoked == false
-forbid acct[bob].role == admin or acct[alice].revoked == false
+action grant: true => next.acct[x].role == admin and not next.acct[y].revoked
+forbid acct[bob].role == admin or not acct[alice].revoked
 "#;
     assert_eq!(check_tv_and_verify(&schema, record_map), "VERIFIED");
 
@@ -493,7 +493,7 @@ fn fail_closed_rejections() {
     let no_maps = load_schema(false, 64, 64);
     let err = parse_declarative_spec(
         &no_maps,
-        "mode bmc\nsteps 1\nint x 0..1\npool p 2 { ok: bool = true }\naction bad: true => next.p[x].ok == false\nforbid false\n",
+        "mode bmc\nsteps 1\nint x 0..1\npool p 2 { ok: bool = true }\naction bad: true => not next.p[x].ok\nforbid false\n",
         &ParseOptions::default(),
     )
     .expect_err("features.maps = false must reject symbolic write");
