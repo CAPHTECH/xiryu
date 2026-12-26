@@ -87,3 +87,7 @@ Five paired unsafe/safe scenarios across asynchronous vendor boundaries (Issue #
 ## Organization Governance & Proof-Bundle Audit (`examples/security/governance/`)
 
 For Break-glass 2-person approval, CI/CD release governance, `CODEOWNERS`/Branch Protection against policy tampering, and solver-free `--proof-bundle` / `--recheck-bundle` third-party audit packets, see [contract-gate.md](contract-gate.md#governance-policy-tampering-defense--proof-bundle-audit-examplessecuritygovernance) and `examples/security/governance/README.md` (Issue #405).
+
+## Empirical Evaluation & Blind Spots (`research/security-eval/`)
+
+See `research/security-eval/README.md` (Issue #406) for the reproducible 18-case security evaluation (`9/9` defects detected, `2/2` fail-closed refusals, `0/4` benign false alarms, `3/3` documented blind spots passing `exit 0` — implicit timing/error side channels, SQLi/XSS taint outside `obs.toml`, and unlogged bypasses absent from JSONL — total 0.82 s). Always route taint/secrets to SAST, single-resource IaC/CVE scans to Checkov/Trivy, and crashers to fuzzing/DAST.
