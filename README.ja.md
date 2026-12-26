@@ -2,7 +2,7 @@
 
 **Claude Code / Codex / Cursor / Antigravity に「数学的安全カーネル」を組み込む AI エージェント用スキル & 検証基盤。** 人間はコマンドを覚えず普通に頼むだけ — 信頼できない AI（龍）がモデル化・反例発見・修正・証明生成を自律実行し、外部依存ゼロの極小カーネル（犀：`xiryu-kernel` / `xiryu-tt`）がすべての証明を機械監査します。
 
-**初めての方は[公式サイト](https://caphtech.github.io/xiryu/ja/)からどうぞ。** 用途、3つの例、結果の読み方を順に説明しています。
+**初めての方は[公式サイト](https://caphtech.github.io/xiryu/ja/)からどうぞ。** 用途、3つの例、結果の読み方を順に説明しています（[セキュリティ検証ページ](https://caphtech.github.io/xiryu/ja/security/)も参照してください）。
 
 [English README](README.md) | [比較デモ](docs/demo-comparison.ja.md) | [AI エージェント用スキル](skills/xiryu/SKILL.md) | [Architecture (EN)](docs/architecture.en.md) | [DSL Reference (EN)](docs/dsl-reference.en.md) | [Declarative DSFLs (EN)](docs/declarative-dsfl.en.md) | [Python DSFLs (EN)](docs/domain-dsl.en.md) | [Refinement (EN)](docs/refinement.en.md)
 

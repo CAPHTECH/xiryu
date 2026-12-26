@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>xiryu のセキュリティ検証：状態機械の抜け道、多段 IAM、API ドリフトと限界</title>
+<meta name="description" content="SAST・DAST・Checkov・Trivy と役割分担しながら、状態機械のセキュリティ欠陥、AWS IAM / K8s RBAC の多段権限昇格、OpenAPI 認証漏れ、判断台帳の改ざんを検査する方法と限界。">
+<link rel="alternate" hreflang="en" href="../../security/">
+<link rel="alternate" hreflang="ja" href="./">
+<link rel="stylesheet" href="../../style.css">
+<script src="../../site.js" defer></script>
+</head>
+<body>
+<header class="sign">
+<nav class="bar" aria-label="サイト内"><a class="name" href="../">xiryu 犀龍</a><a href="#layers">層と役割分担</a><a href="#oauth">OAuth Mix-up</a><a href="#iam">AWS IAM</a><a href="#openapi">OpenAPI</a><a href="#audit">監査と証明書</a><a href="#eval">評価結果</a><a href="#more">その他の例</a><a href="https://github.com/CAPHTECH/xiryu">GitHub</a><a href="../../security/" lang="en" hreflang="en">English</a></nav>
+</header>
+<main>
+<section class="band sign hero"><div class="flow">
+<h1>手順のあいだや設定の重なりに隠れるセキュリティの穴を調べる</h1>
+<p>静的スキャナーは 1 つのファイルやパターンを調べるのが得意です。xiryu は操作の順番や設定の組み合わせを調べます。OAuth 2.0 コールバックの取り違え、障害時の Fail-Open、削除済み個人情報の復活、AWS IAM や Kubernetes RBAC の多段権限昇格、API Gateway の認証上書き、判断台帳の改ざんを機械的に検出します。SAST・DAST・IaC スキャナー・独立レビューの代わりではありません。</p>
+<div class="go"><a href="#oauth">OAuth Mix-up のデモを見る</a><a href="#eval">18 ケースの実測結果</a><a href="../#install">xiryu を導入する</a></div>
+</div></section>
+<div class="floor"><p>このページの出力は xiryu 0.12.0 で記録したものです。ブラウザ内で検証は実行していません。</p></div>
+<section class="band" id="layers"><div class="flow">
+<h2>セキュリティの各層における xiryu の位置づけ</h2>
+<p>セキュリティの不具合は複数の層にまたがって起き、1 つのツールだけで全部は防げません。状態・操作順・設定の合成・変更をまたぐ監査可能性が効く層に xiryu を使い、それ以外は得意なツールと併用します。</p>
+<ul class="uses">
+<li><b>コードの論理・並行性</b>BOLA/IDOR の認可抜け、並行 TOCTOU の二重消費、モック等で未実行のままのガードを <code>conformance</code>・<code>trace check --map --require-action</code>・<code>trace attest --lcov</code> で確認します。</li>
+<li><b>複数社 API 連携</b>Webhook の順序・TTL リプレイ、OAuth 2.0 / OIDC IdP Mix-up、Fail-Open、削除済み PII の復活、API ドリフトを <code>security_protocol</code>・<code>compose</code>・<code>diff --allow</code>・<code>judgment --baseline</code> で調べます。</li>
+<li><b>インフラ・クラウド・API 定義</b>OpenAPI 3.x の認証漏れ、Kubernetes RBAC と AWS IAM の多段権限昇格、分割された Terraform SG、Docker Compose ポート、SQL マイグレーションを <code>xiryu guard</code> で検査します。</li>
+<li><b>AI エージェント運用</b>ツール権限、人間の承認、リトライ上限、呼び出し監査ログを <code>workflow</code> / <code>state_machine</code>・<code>capability</code>・<code>trace check</code> で確かめます。自然言語の<strong>プロンプトインジェクションは防げません</strong>。</li>
+<li><b>組織ガバナンス・監査</b>Break-glass の職務分離、CI/CD リリース統制、ポリシー改ざん防止、ソルバー不要の第三者再検証を <code>contract check</code>・<code>judgment --baseline</code>・<code>--proof-bundle</code> で支えます。</li>
+<li><b>xiryu の外側に残る領域</b>タイミング差やエラー文言差の暗黙情報流、SQLi/XSS 等のテイント文字列、ハードコード秘密情報、コンテナ CVE、単一リソースの網羅的 lint、ログ未記録の帯域外バイパス。</li>
+</ul>
+<h3>既存セキュリティツールとの役割分担</h3>
+<table class="cmp eval-table">
+<thead><tr><th scope="col">ツールの分類</th><th scope="col">得意なこと</th><th scope="col">見落としやすいこと</th></tr></thead>
+<tbody>
+<tr>
+<th scope="row">SAST（CodeQL、Semgrep）</th>
+<td data-label="得意なこと">テイント追跡（SQLi・XSS・SSRF）、危険な API 呼び出し、秘密情報の混入、既知のコードパターン。</td>
+<td data-label="見落としやすいこと">複数ステップの業務ロジック欠陥、複数社プロトコルの順序、多段 IAM 連鎖。</td>
+</tr>
+<tr>
+<th scope="row">DAST / Fuzzing</th>
+<td data-label="得意なこと">実 HTTP 応答、パーサークラッシュ、ヘッダー・TLS 設定、実行時に観測できる副作用。</td>
+<td data-label="見落としやすいこと">起きにくい並行インターリーブ、障害時のフォールバック、到達しない管理分岐。</td>
+</tr>
+<tr>
+<th scope="row">IaC・コンテナスキャナー（Checkov、Trivy）</th>
+<td data-label="得意なこと">単一リソースの幅広い設定ミス規約、コンテナ CVE、SBOM・ライセンス検査。</td>
+<td data-label="見落としやすいこと">リソース間の合成（多段ロール引受け、分割 SG の CIDR 和集合）やロールアウト順序。</td>
+</tr>
+<tr>
+<th scope="row">言語統合型検証（Verus・型システム）</th>
+<td data-label="得意なこと">同一ランタイム内のメモリ安全性、境界検査、所有権、単一関数の不変条件。</td>
+<td data-label="見落としやすいこと">複数ランタイム間の契約、クラウド・API 設定、運用・ガバナンス手順。</td>
+</tr>
+<tr>
+<th scope="row">平文チェックリスト・人手レビュー</th>
+<td data-label="得意なこと">背景文脈、脅威モデリング、モデル外リスク、文章と現実の食い違い。</td>
+<td data-label="見落としやすいこと">後続 PR で機械的に再照合しないと起きるサイレントな回帰。</td>
+</tr>
+<tr>
+<th scope="row">xiryu</th>
+<td data-label="得意なこと">モデルが許す全操作順、多段ポリシーグラフ、<code>Scope</code> / <code>unmodeled</code> の明示、基準線ドリフト。</td>
+<td data-label="見落としやすいこと">モデルに書き漏らしたこと、暗黙情報流、テイント文字列、ログ未記録バイパス。</td>
+</tr>
+</tbody>
+</table>
+</div></section>
+<section class="band sep" id="oauth"><div class="two">
+<div class="flow"><h2>デモ 1：OAuth 2.0 / OIDC IdP Mix-up</h2><p>複数の IdP に対応するアプリで、利用者が <code>good_idp</code> からログインを始めます。コールバックが戻る前に、攻撃者が <code>iss=evil_idp</code> を付けてブラウザを戻します。コールバック処理が「<code>expected_idp</code> と一致するか」ではなく「何らかの <code>iss</code> が入っているか」しか確認しないと、別の IdP のままセッションを発行してしまいます。</p><p>モデル <code>oauth-mixup.dsl</code> は Python 不要の <code>security_protocol</code> テンプレートを使います。ルール <code>forbid_boundary_bypass</code> は「<code>callback_iss != expected_idp</code> の状態でセッションを発行しないこと」です。</p></div>
+<div class="file"><header><span>oauth-mixup.dsl</span><a href="../../security/oauth-mixup.dsl" download>ダウンロード</a><button type="button" hidden data-copy="oauth-mixup" data-done="コピーしました" data-select="選択しました。コピーしてください">コピー</button></header><pre id="oauth-mixup"># Multi-IdP OAuth 2.0 / OIDC callback fails to bind `iss` to `expected_idp`.
+mode induction
+steps 3
+
+enum expected_idp = none | good_idp | evil_idp
+enum callback_iss = none | good_idp | evil_idp
+var session_issued
+
+init expected_idp == none and callback_iss == none and not session_issued
+
+action start_login_good: expected_idp == none and not session_issued =&gt; next.expected_idp == good_idp
+action legitimate_callback_good: expected_idp == good_idp and callback_iss == none and not session_issued =&gt; next.callback_iss == good_idp
+action attacker_redirect_evil: expected_idp == good_idp and callback_iss == none and not session_issued =&gt; next.callback_iss == evil_idp
+action complete_callback: expected_idp != none and callback_iss != none and not session_issued =&gt; next.session_issued
+
+# Never issue a session when the callback issuer does not match the expected IdP.
+forbid_boundary_bypass session_issued and callback_iss != expected_idp
+</pre></div>
+</div></section>
+<section class="band next"><div class="two">
+<div class="flow"><h3>結果の読み方</h3><p class="verdict stop">VIOLATION（違反あり）、終了コード 1</p><div class="file"><header><span>xiryu 0.12.0 で実行した記録</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup.dsl
+[xiryu] Result: VIOLATION
+  Step 0: expected_idp=none callback_iss=none true={}
+  Step 1: --start_login_good--&gt; expected_idp=good_idp
+  Step 2: --attacker_redirect_evil--&gt; callback_iss=evil_idp
+  Step 3: --complete_callback--&gt; true={session_issued}</pre><details><summary>出力の全文</summary><pre data-output="oauth-mixup.dsl">[xiryu] Result: VIOLATION
+[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
+Counterexample (confirmed in domain terms): [diff: Step 0 is the full state, later steps list only changed fields; --full-trace for full states]
+  Step 0: expected_idp=none callback_iss=none true={}
+  Step 1: --start_login_good--&gt; expected_idp=good_idp
+  Step 2: --attacker_redirect_evil--&gt; callback_iss=evil_idp
+  Step 3: --complete_callback--&gt; true={session_issued}
+[xiryu] Detail: cross-checked by explicit search (6 states); 1-step TV passed (7 obligations kernel-checked in 0.00s)
+[xiryu] Scope: one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)</pre></details></div><dl class="read"><div><dt><code>Step 1 &rarr; Step 2</code></dt><dd><code>expected_idp=good_idp</code> でログインを開始したあと、攻撃者が <code>callback_iss=evil_idp</code> を返します。</dd></div><div><dt><code>Step 3</code></dt><dd><code>complete_callback</code> が <code>callback_iss != none</code> だけを見ているため <code>session_issued</code> が真になり、<code>forbid_boundary_bypass</code> 違反です。</dd></div></dl></div>
+<div class="flow"><h3 class="big">発行元（iss）を期待する IdP に縛って直す</h3><p><code>complete_callback</code> の <code>callback_iss != none</code> を <code>callback_iss == expected_idp</code> に変えます。<code>mode induction</code> で再検査すると、操作回数に上限なく全到達状態（5 状態）で違反が起きないことが証明されます。</p><div class="file"><header><span>oauth-mixup-fixed.dsl</span><a href="../../security/oauth-mixup-fixed.dsl" download>ダウンロード</a><button type="button" hidden data-copy="oauth-mixup-fixed" data-done="コピーしました" data-select="選択しました。コピーしてください">コピー</button></header><pre id="oauth-mixup-fixed"># Multi-IdP OAuth 2.0 / OIDC callback verifies `callback_iss == expected_idp`.
+mode induction
+steps 3
+
+enum expected_idp = none | good_idp | evil_idp
+enum callback_iss = none | good_idp | evil_idp
+var session_issued
+
+init expected_idp == none and callback_iss == none and not session_issued
+
+action start_login_good: expected_idp == none and not session_issued =&gt; next.expected_idp == good_idp
+action legitimate_callback_good: expected_idp == good_idp and callback_iss == none and not session_issued =&gt; next.callback_iss == good_idp
+action attacker_redirect_evil: expected_idp == good_idp and callback_iss == none and not session_issued =&gt; next.callback_iss == evil_idp
+action complete_callback: expected_idp != none and <mark>callback_iss == expected_idp</mark> and not session_issued =&gt; next.session_issued
+
+# Never issue a session when the callback issuer does not match the expected IdP.
+forbid_boundary_bypass session_issued and callback_iss != expected_idp
+</pre></div><p class="verdict">VERIFIED（検証済み）、終了コード 0</p><div class="file"><header><span>xiryu 0.12.0 で実行した記録</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup-fixed.dsl
+[xiryu] Result: VERIFIED</pre><details><summary>出力の全文</summary><pre data-output="oauth-mixup-fixed.dsl">[xiryu] Result: VERIFIED
+[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
+[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (5 states); 1-step TV passed (7 obligations kernel-checked in 0.00s)
+[xiryu] Scope: unbounded: every reachable state (k-induction, k=4, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)</pre></details></div></div>
+</div></section>
+<section class="band next">
+<div class="replay" id="replay-oauth" data-replay="oauth-mixup.dsl" tabindex="0" role="region" aria-label="oauth-mixup.dsl の反例ステップ再生">
+<div class="replay-head">
+<h3>OAuth Mix-up の反例を 1 ステップずつ再生する</h3>
+<p class="replay-note"><strong>記録済みの出力の再生:</strong> 「修正前」列は <code>xiryu 0.12.0</code> で記録した反例の再生です。「修正後」列は、同じステップで修正後モデルがどう振る舞うかの説明用サマリーです（修正後モデルの実出力は上の「出力の全文」にあります）。ブラウザ内で検証は実行していません。</p>
+</div>
+<div class="replay-controls" hidden>
+<button type="button" data-replay-act="first" aria-label="最初のステップ">最初</button>
+<button type="button" data-replay-act="prev" aria-label="前のステップ">前へ</button>
+<button type="button" data-replay-act="next" aria-label="次のステップ">次へ</button>
+<button type="button" data-replay-act="last" aria-label="最後のステップ">最後</button>
+<span class="replay-progress" data-replay-progress data-template="ステップ {n} / {max}">ステップ 0 / 3</span>
+<div class="replay-dots" role="group" aria-label="ステップを選択">
+<button type="button" class="replay-dot is-active" data-step-target="0" aria-pressed="true">0</button>
+<button type="button" class="replay-dot" data-step-target="1" aria-pressed="false">1</button>
+<button type="button" class="replay-dot" data-step-target="2" aria-pressed="false">2</button>
+<button type="button" class="replay-dot" data-step-target="3" aria-pressed="false">3</button>
+</div>
+</div>
+<p class="replay-status sr" aria-live="polite" aria-atomic="true"></p>
+<ol class="replay-steps">
+<li class="replay-step is-active" data-step="0" data-announce="ステップ 0 / 3: どちらのモデルも IdP 未選択・セッション未発行の初期状態です。">
+<div class="replay-step-title"><span>ステップ 0 — 開始</span><code>init</code></div>
+<div class="replay-compare">
+<div class="replay-pane">
+<div class="replay-pane-label"><span>修正前（<code>oauth-mixup.dsl</code>）</span><span>未発行</span></div>
+<div class="replay-chips"><span class="chip">expected_idp: none</span><span class="chip">callback_iss: none</span><span class="chip is-up">session_issued: false</span></div>
+<p>まだログインは始まっていません。</p>
+</div>
+<div class="replay-pane is-ok">
+<div class="replay-pane-label"><span>修正後（<code>oauth-mixup-fixed.dsl</code>）</span><span>未発行</span></div>
+<div class="replay-chips"><span class="chip">expected_idp: none</span><span class="chip">callback_iss: none</span><span class="chip is-up">session_issued: false</span></div>
+<p>同じ初期状態です。</p>
+</div>
+</div>
+<code class="replay-raw" data-replay-trace="oauth-mixup.dsl" data-step="0">Step 0: expected_idp=none callback_iss=none true={}</code>
+</li>
+<li class="replay-step" data-step="1" data-announce="ステップ 1 / 3: どちらのモデルでも利用者が good_idp でログインを開始します。">
+<div class="replay-step-title"><span>ステップ 1 — 利用者が good_idp でログイン開始</span><code>start_login_good</code></div>
+<div class="replay-compare">
+<div class="replay-pane">
+<div class="replay-pane-label"><span>修正前（<code>oauth-mixup.dsl</code>）</span><span>コールバック待ち</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip">callback_iss: none</span><span class="chip">session_issued: false</span></div>
+<p>セッション状態に <code>expected_idp=good_idp</code> を記録します。</p>
+</div>
+<div class="replay-pane is-ok">
+<div class="replay-pane-label"><span>修正後（<code>oauth-mixup-fixed.dsl</code>）</span><span>コールバック待ち</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip">callback_iss: none</span><span class="chip">session_issued: false</span></div>
+<p>セッション状態に <code>expected_idp=good_idp</code> を記録します。</p>
+</div>
+</div>
+<code class="replay-raw" data-replay-trace="oauth-mixup.dsl" data-step="1">Step 1: --start_login_good--&gt; expected_idp=good_idp</code>
+</li>
+<li class="replay-step" data-step="2" data-announce="ステップ 2 / 3: 攻撃者が evil_idp のコールバックを返します。">
+<div class="replay-step-title"><span>ステップ 2 — 攻撃者が evil_idp のコールバックを送信</span><code>attacker_redirect_evil</code></div>
+<div class="replay-compare">
+<div class="replay-pane">
+<div class="replay-pane-label"><span>修正前（<code>oauth-mixup.dsl</code>）</span><span>不一致</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip is-warn">callback_iss: evil_idp</span><span class="chip">session_issued: false</span></div>
+<p>コールバックの <code>iss</code> が期待した IdP と食い違っています。</p>
+</div>
+<div class="replay-pane is-ok">
+<div class="replay-pane-label"><span>修正後（<code>oauth-mixup-fixed.dsl</code>）</span><span>不一致</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip is-warn">callback_iss: evil_idp</span><span class="chip">session_issued: false</span></div>
+<p>同じ入力です。次の <code>complete_callback</code> で通るかが変わります。</p>
+</div>
+</div>
+<code class="replay-raw" data-replay-trace="oauth-mixup.dsl" data-step="2">Step 2: --attacker_redirect_evil--&gt; callback_iss=evil_idp</code>
+</li>
+<li class="replay-step" data-step="3" data-announce="ステップ 3 / 3: 修正前は不一致のままセッションを発行して VIOLATION、修正後は発行をブロックします。">
+<div class="replay-step-title"><span>ステップ 3 — コールバック完了処理</span><code>complete_callback</code></div>
+<div class="replay-compare">
+<div class="replay-pane is-bad">
+<div class="replay-pane-label"><span>修正前（<code>oauth-mixup.dsl</code>）</span><span class="stop">VIOLATION</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip is-down">callback_iss: evil_idp</span><span class="chip is-down">session_issued: true</span></div>
+<p><code>callback_iss != none</code> が真なので実行され、誤った IdP のままセッションが発行されます。</p>
+</div>
+<div class="replay-pane is-ok">
+<div class="replay-pane-label"><span>修正後（<code>oauth-mixup-fixed.dsl</code>）</span><span class="ok">ブロック — VERIFIED</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip is-warn">callback_iss: evil_idp</span><span class="chip is-up">session_issued: false</span></div>
+<p>条件 <code>callback_iss == expected_idp</code> が偽（<code>evil_idp != good_idp</code>）なので実行できません。k-induction で全到達状態（5 状態）の安全性を証明済みです。</p>
+</div>
+</div>
+<code class="replay-raw" data-replay-trace="oauth-mixup.dsl" data-step="3">Step 3: --complete_callback--&gt; true={session_issued}</code>
+</li>
+</ol>
+<p class="replay-kbd">キーボード操作: この枠にフォーカスして <code>&larr;</code> / <code>&rarr;</code>、<code>Home</code>、<code>End</code> で移動できます。</p>
+</div>
+</section>
+<section class="band sep" id="iam"><div class="two">
+<div class="flow"><h2>デモ 2：AWS IAM の多段権限昇格</h2><p>単体で見ると、<code>dev</code> は <code>hop</code> を引き受けられるだけで、<code>hop</code> は <code>admin</code> を引き受けられるだけです。合わせると <code>dev &rarr; hop &rarr; admin</code> の経路でワイルドカード管理者権限に到達します。<code>xiryu guard aws_iam</code> はプリンシパル間の到達可能性に加え、ワイルドカード管理者、無制限の <code>iam:PassRole</code>、公開 trust ポリシーを検査します。</p><p class="verdict stop">FAIL（問題あり）、終了コード 1</p><div class="file"><header><span>xiryu 0.12.0 で実行した記録</span></header><pre>$ xiryu guard aws_iam iam-escalation.json
+[guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_dev_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
+[guard] Result: FAIL</pre><details><summary>出力の全文</summary><pre data-output="iam-escalation.json">[guard] Pack: aws_iam (builtin:aws_iam; extractor config_policy, format aws_iam, unit file; 4 check(s): aws-iam.no-escalation-to-admin, aws-iam.no-wildcard-admin, aws-iam.no-unbounded-passrole, aws-iam.no-public-trust)
+[guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_admin_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
+[guard]   hint: restrict sts:AssumeRole trust policies, remove policy mutation permissions, narrow iam:PassRole, or add SCP/permission boundary guardrails
+[guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_dev_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
+[guard]   hint: restrict sts:AssumeRole trust policies, remove policy mutation permissions, narrow iam:PassRole, or add SCP/permission boundary guardrails
+[guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_hop_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
+[guard]   hint: restrict sts:AssumeRole trust policies, remove policy mutation permissions, narrow iam:PassRole, or add SCP/permission boundary guardrails
+[guard] FAIL iam-escalation.json: aws-iam.no-wildcard-admin: An IAM principal is effectively allowed wildcard Action '*' on Resource '*'
+[guard]   hint: replace wildcard admin allowances with explicit least-privilege actions and resource ARNs
+[guard] FAIL iam-escalation.json: aws-iam.no-unbounded-passrole: An IAM principal is effectively allowed iam:PassRole on Resource '*'
+[guard]   hint: restrict iam:PassRole Resource to the specific role ARNs the principal needs to pass
+[guard] FAIL iam-escalation.json: aws-iam.no-public-trust: An IAM role trust policy allows Principal '*' (or Principal.AWS '*')
+[guard]   hint: restrict the trust policy Principal to explicit account/role/user ARNs
+[guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 6 VIOLATION
+[xiryu] Scope: guard pack aws_iam (4 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); unmodeled: properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs
+[guard] Result: FAIL</pre></details></div><p><strong>フェイルクローズ設計:</strong> <code>Condition</code> 句などの未対応 IAM 構文は、安全と推測せず終了コード <code>2</code>（<code>ERROR</code>）で拒否します。SCP・Permissions Boundary と最小権限の trust ポリシーで <code>PASS</code> になる例は <a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/guard/aws_iam_safe"><code>examples/guard/aws_iam_safe/</code></a> にあります。</p></div>
+<div class="file"><header><span>iam-escalation.json</span><a href="../../security/iam-escalation.json" download>ダウンロード</a><button type="button" hidden data-copy="iam-escalation" data-done="コピーしました" data-select="選択しました。コピーしてください">コピー</button></header><pre id="iam-escalation">{
+  "schema": "xiryu-aws-iam/v1",
+  "principals": [
+    {
+      "name": "dev",
+      "arn": "arn:aws:iam::111111111111:user/dev",
+      "type": "user",
+      "policies": [
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": ["sts:AssumeRole"],
+              "Resource": ["arn:aws:iam::111111111111:role/hop"]
+            },
+            {
+              "Effect": "Allow",
+              "Action": ["iam:PassRole"],
+              "Resource": "*"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hop",
+      "arn": "arn:aws:iam::111111111111:role/hop",
+      "type": "role",
+      "trust_policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": { "AWS": "arn:aws:iam::111111111111:user/dev" },
+            "Action": "sts:AssumeRole"
+          }
+        ]
+      },
+      "policies": [
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": ["sts:AssumeRole"],
+              "Resource": ["arn:aws:iam::111111111111:role/admin"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "admin",
+      "arn": "arn:aws:iam::111111111111:role/admin",
+      "type": "role",
+      "trust_policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": "sts:AssumeRole"
+          }
+        ]
+      },
+      "policies": [
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "*",
+              "Resource": "*"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+</pre></div>
+</div></section>
+<section class="band sep" id="openapi"><div class="two">
+<div class="flow"><h2>デモ 3：OpenAPI 3.x と API Gateway の認証上書き</h2><p>OpenAPI 定義では、<code>security</code> の書き忘れ（<code>/admin/users</code>）、空オブジェクト <code>{}</code> による匿名許可（<code>/items</code>）、API Gateway 拡張による <code>NONE</code> 上書き（<code>/public-hook</code>）で認証が静かに外れます。<code>xiryu guard openapi</code> は平文 <code>http://</code> やクエリ文字列の <code>apiKey</code> と合わせてこれらを検出します。</p><p class="verdict stop">FAIL（問題あり）、終了コード 1</p><div class="file"><header><span>xiryu 0.12.0 で実行した記録</span></header><pre>$ xiryu guard openapi openapi-unsafe.yaml
+[guard] FAIL openapi-unsafe.yaml: openapi.require-auth [ep_post_public_hook_auth]: An endpoint allows unauthenticated access
+[guard] FAIL openapi-unsafe.yaml: openapi.no-unauth-admin: An admin/internal endpoint allows unauthenticated access
+[guard] Result: FAIL</pre><details><summary>出力の全文</summary><pre data-output="openapi-unsafe.yaml">[guard] Pack: openapi (builtin:openapi; extractor config_policy, format openapi, unit file; 4 check(s): openapi.require-auth, openapi.no-unauth-admin, openapi.no-http-server, openapi.no-query-apikey)
+[guard] FAIL openapi-unsafe.yaml: openapi.require-auth [ep_get_admin_users_auth]: An endpoint allows unauthenticated access
+[guard]   hint: require a security scheme on the operation (or root security), or waive intentional public endpoints such as /health
+[guard] FAIL openapi-unsafe.yaml: openapi.require-auth [ep_get_items_auth]: An endpoint allows unauthenticated access
+[guard]   hint: require a security scheme on the operation (or root security), or waive intentional public endpoints such as /health
+[guard] FAIL openapi-unsafe.yaml: openapi.require-auth [ep_post_public_hook_auth]: An endpoint allows unauthenticated access
+[guard]   hint: require a security scheme on the operation (or root security), or waive intentional public endpoints such as /health
+[guard] FAIL openapi-unsafe.yaml: openapi.no-unauth-admin: An admin/internal endpoint allows unauthenticated access
+[guard]   hint: require authentication on all admin, internal, debug, and metrics endpoints
+[guard] FAIL openapi-unsafe.yaml: openapi.no-http-server: A non-loopback server URL uses unencrypted http://
+[guard]   hint: change servers[].url to https:// (loopback localhost/127.0.0.1/[::1] is exempt)
+[guard] FAIL openapi-unsafe.yaml: openapi.no-query-apikey: An apiKey security scheme passes credentials in the query string
+[guard]   hint: move the apiKey from 'in: query' to 'in: header' or use Authorization bearer / OAuth2
+[guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 6 VIOLATION
+[xiryu] Scope: guard pack openapi (4 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); unmodeled: properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs
+[guard] Result: FAIL</pre></details></div><p><code>/health</code> のように意図して公開する経路は <code>waivers.toml</code> に明示的に記録できます（<a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/api/openapi_security"><code>examples/api/openapi_security/</code></a>）。外部 <code>$ref</code> はフェイルクローズで終了コード <code>2</code> を返します。</p></div>
+<div class="file"><header><span>openapi-unsafe.yaml</span><a href="../../security/openapi-unsafe.yaml" download>ダウンロード</a><button type="button" hidden data-copy="openapi-unsafe" data-done="コピーしました" data-select="選択しました。コピーしてください">コピー</button></header><pre id="openapi-unsafe">openapi: "3.0.3"
+info:
+  title: Orders API (Unsafe)
+  version: "1.0.0"
+servers:
+  - url: http://api.example.com/v1
+components:
+  securitySchemes:
+    qKey:
+      type: apiKey
+      in: query
+      name: api_key
+    bearerAuth:
+      type: http
+      scheme: bearer
+paths:
+  /admin/users:
+    get:
+      summary: List admin users (no auth)
+      responses:
+        "200":
+          description: ok
+  /items:
+    get:
+      summary: List items (empty object {} allows anonymous bypass)
+      security:
+        - {}
+        - bearerAuth: []
+      responses:
+        "200":
+          description: ok
+  /public-hook:
+    post:
+      summary: Webhook overridden to NONE by API Gateway extension
+      security:
+        - bearerAuth: []
+      x-amazon-apigateway-auth:
+        type: NONE
+      callbacks:
+        onEvent:
+          post:
+            responses:
+              "200":
+                description: ok
+      responses:
+        "200":
+          description: ok
+</pre></div>
+</div></section>
+<section class="band sign" id="audit"><div class="flow">
+<h2>監査可能性・説明責任・改ざん防止</h2>
+<p>セキュリティ検査は「何を検査し、何を仮定し、ルールが密かに緩められていないか」を後から確認できて初めて機能します。</p>
+<dl class="roles">
+<div><dt>必須の <code>Scope:</code> と <code>unmodeled:</code></dt><dd>すべての検査が <code>unbounded</code> か <code>bounded</code> か、未検査範囲は何かを表示します。<code>VERIFIED</code> は「本番で安全」や法令準拠の保証ではありません。</dd></div>
+<div><dt><code>judgment --baseline</code> と <code>CODEOWNERS</code></dt><dd>リスク受容の判断を基準線ファイルに記録します。後続 PR で密かに書き換えられると <code>judgment --baseline</code> が <code>TAMPERED</code>（終了コード <code>1</code>）を返します。<code>CODEOWNERS</code> による職務分離や <code>diff --allow</code> と併用します。</dd></div>
+<div><dt>ソルバー不要の Proof Bundle</dt><dd><code>xiryu check --proof-bundle</code> で DRAT 証明書を保存できます。第三者や監査役は <code>xiryu check --recheck-bundle</code> により、SAT ソルバーも AI も不要な極小 <code>xiryu-kernel</code> だけで再検証できます。</dd></div>
+</dl>
+</div></section>
+<section class="band sep" id="eval"><div class="flow">
+<h2>実測評価：セキュリティ 18 ケース</h2>
+<p>M1〜M3 のセキュリティパックを対象に再現可能な 18 ケース評価を実施しました（<a href="https://github.com/CAPHTECH/xiryu/blob/main/research/security-eval/README.md">README</a>・<a href="https://github.com/CAPHTECH/xiryu/blob/main/research/security-eval/RESULTS.md">全ケース結果表</a>・<a href="https://github.com/CAPHTECH/xiryu/blob/main/docs/dsfl-adoption.ja.md">導入判断</a>）。合計実行時間は <strong>0.82 秒</strong>です。</p>
+<table class="cmp eval-table">
+<thead><tr><th scope="col">区分</th><th scope="col">実測結果</th><th scope="col">示していること</th></tr></thead>
+<tbody>
+<tr>
+<th scope="row">合成欠陥（<code>S01</code>〜<code>S09</code>）</th>
+<td data-label="実測結果"><strong>9 / 9</strong> 検出</td>
+<td data-label="示していること">BOLA/IDOR、並行 TOCTOU、未実行ガード（<code>trace attest</code> 終了コード <code>4</code>）、Fail-Open、削除済み PII 復活、OpenAPI、K8s RBAC、AWS IAM、基準線改ざん（<code>TAMPERED</code>）。</td>
+</tr>
+<tr>
+<th scope="row">フェイルクローズ拒否（<code>F01</code>〜<code>F02</code>）</th>
+<td data-label="実測結果"><strong>2 / 2</strong> 拒否（exit <code>2</code>）</td>
+<td data-label="示していること">OpenAPI の外部 <code>$ref</code> と AWS IAM の <code>Condition</code> 句は安全と推測せず <code>ERROR</code> を返します。</td>
+</tr>
+<tr>
+<th scope="row">正常対照（<code>B01</code>〜<code>B04</code>）</th>
+<td data-label="実測結果"><strong>0 / 4</strong> 誤警報</td>
+<td data-label="示していること">修正済み BOLA、waiver 付き <code>/health</code>、SCP 付き IAM 安全例、ガバナンス契約ゲートはいずれも exit <code>0</code>。</td>
+</tr>
+<tr>
+<th scope="row">設計上の盲点対照（<code>M01</code>〜<code>M03</code>）</th>
+<td data-label="実測結果"><strong>3 / 3</strong> exit <code>0</code> で素通り（設計通り未検出）</td>
+<td data-label="示していること">タイミング・エラー文言差の暗黙情報流（2 トレース性質）、<code>obs.toml</code> 外の SQLi テイント文字列、JSONL に残らない帯域外バイパス。</td>
+</tr>
+</tbody>
+</table>
+<p><strong>限界:</strong> 18 ケースはパックと同一作者側が用意した合成フィクスチャであり、第三者による盲検ベンチマークではありません。本番設定での実欠陥検出率・誤警報率・法令適合性は未計測です。SAST（CodeQL / Semgrep）・DAST / Fuzzing・Checkov / Trivy・WORM 監査ログ・強制プロキシ・独立した人手レビューと必ず併用してください。</p>
+</div></section>
+<section class="band next" id="more"><div class="flow">
+<h2>GitHub 上のその他のセキュリティ例</h2>
+<p>リンク先はリポジトリの <code>main</code> ブランチです。脅威チェックリストとモデリング指針は <a href="https://github.com/CAPHTECH/xiryu/blob/main/skills/xiryu/references/security-modeling.md">security-modeling.md（英語）</a> にあります。</p>
+<ul class="uses">
+<li><b>コード層の BOLA・並行 TOCTOU</b>直列認可、クーポンの並行二重利用、モック等で未実行のガードに対する <code>trace attest</code>。<a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/security/code_logic">examples/security/code_logic/</a></li>
+<li><b>複数社 API 連携（5 シナリオ）</b>Webhook 順序と TTL リプレイ、OAuth Mix-up、IdP &times; Pay &times; App の Fail-Open、削除済み PII 復活、鍵移行ドリフト。<a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/security/multi_vendor">examples/security/multi_vendor/</a></li>
+<li><b>Kubernetes RBAC の多段権限昇格</b><code>guard k8s_rbac</code> による RoleBinding / ClusterRoleBinding の多段昇格検査。<a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/guard/k8s_rbac_unsafe">examples/guard/k8s_rbac_unsafe/</a></li>
+<li><b>ガバナンスと Proof Bundle</b>Break-glass の職務分離、CI/CD リリース統制、<code>CODEOWNERS.example</code>、ソルバー不要の <code>--recheck-bundle</code> 監査。<a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/security/governance">examples/security/governance/</a></li>
+<li><b>AI エージェント運用</b>ツール権限、人間の承認、リトライ上限、監査ログ（プロンプトインジェクションは対象外）。<a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/agent_ops">examples/agent_ops/</a></li>
+<li><b>再現可能な評価一式</b>18 ケースの評価規約、実行スクリプト、JSON 正本、ケース別時間。<a href="https://github.com/CAPHTECH/xiryu/tree/main/research/security-eval">research/security-eval/</a></li>
+</ul>
+</div></section>
+</main>
+<footer class="band sign foot"><p><a href="../">xiryu トップへ戻る</a><a href="https://github.com/CAPHTECH/xiryu">GitHub</a><a href="https://github.com/CAPHTECH/xiryu/blob/main/README.ja.md">README</a><a href="https://github.com/CAPHTECH/xiryu/blob/main/LICENSE">Apache-2.0</a></p></footer>
+</body>
+</html>

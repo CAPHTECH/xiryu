@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>xiryu for security: state-machine holes, multi-hop IAM, API drift and honest limits</title>
+<meta name="description" content="How xiryu complements SAST, DAST, Checkov and Trivy by checking state-machine security holes, multi-hop AWS IAM and K8s RBAC escalation, OpenAPI auth overrides and judgment baselines.">
+<link rel="alternate" hreflang="en" href="./">
+<link rel="alternate" hreflang="ja" href="../ja/security/">
+<link rel="stylesheet" href="../style.css">
+<script src="../site.js" defer></script>
+</head>
+<body>
+<header class="sign">
+<nav class="bar" aria-label="Site"><a class="name" href="../">xiryu 犀龍</a><a href="#layers">Layers &amp; tools</a><a href="#oauth">OAuth Mix-up</a><a href="#iam">AWS IAM</a><a href="#openapi">OpenAPI</a><a href="#audit">Audit &amp; proofs</a><a href="#eval">Evaluation</a><a href="#more">More examples</a><a href="https://github.com/CAPHTECH/xiryu">GitHub</a><a href="../ja/security/" lang="ja" hreflang="ja">日本語</a></nav>
+</header>
+<main>
+<section class="band sign hero"><div class="flow">
+<h1>Check security holes that hide between steps and policies</h1>
+<p>Static scanners inspect one file or pattern at a time. xiryu checks sequences of steps and combinations of policies: OAuth 2.0 callback mix-up, fail-open fallbacks, zombie PII after deletion, multi-hop AWS IAM and Kubernetes RBAC escalation, API Gateway auth overrides, and tampered judgment baselines. It does not replace SAST, DAST, IaC scanners, or independent review.</p>
+<div class="go"><a href="#oauth">See the OAuth Mix-up demo</a><a href="#eval">Read the 18-case evaluation</a><a href="../#install">Install xiryu</a></div>
+</div></section>
+<div class="floor"><p>Outputs on this page were recorded with xiryu 0.12.0. Nothing runs verification in your browser.</p></div>
+<section class="band" id="layers"><div class="flow">
+<h2>Where xiryu fits across security layers</h2>
+<p>Security bugs happen at different layers, and no single tool covers all of them. Use xiryu where state, operation order, policy composition, or cross-change auditability matter, and keep dedicated tools where they are stronger.</p>
+<ul class="uses">
+<li><b>Code logic &amp; concurrency</b>BOLA/IDOR authorization checks, parallel TOCTOU double-redemption, and unexecuted guards caught via <code>conformance</code>, <code>trace check --map --require-action</code>, and <code>trace attest --lcov</code>.</li>
+<li><b>Multi-vendor API integrations</b>Webhook ordering, replay TTL, OAuth 2.0 / OIDC IdP Mix-up, Fail-Open fallbacks, zombie PII resurrection, and API drift via <code>security_protocol</code>, <code>compose</code>, <code>diff --allow</code>, and <code>judgment --baseline</code>.</li>
+<li><b>Infra, Cloud &amp; API definitions</b>OpenAPI 3.x auth gaps, multi-hop Kubernetes RBAC and AWS IAM escalation, split Terraform security groups, Docker Compose ports, and SQL migrations via <code>xiryu guard</code>.</li>
+<li><b>AI agent operations</b>Tool permissions, required human approval, retry bounds, and tool-call audit logs via <code>workflow</code> / <code>state_machine</code>, <code>capability</code>, and <code>trace check</code>. Does <strong>not</strong> prevent natural-language prompt injection.</li>
+<li><b>Organization governance &amp; audit</b>Break-glass separation of duties, CI/CD release control, policy tampering defense, and solver-free third-party verification via <code>contract check</code>, <code>judgment --baseline</code>, and <code>--proof-bundle</code>.</li>
+<li><b>What stays outside xiryu</b>Implicit timing/error side channels, SQLi/XSS taint strings, hardcoded secrets, container CVEs, single-resource lint rule counts, and unlogged out-of-band bypasses.</li>
+</ul>
+<h3>Division of labor with existing tools</h3>
+<table class="cmp eval-table">
+<thead><tr><th scope="col">Tool category</th><th scope="col">What it catches well</th><th scope="col">What it tends to miss</th></tr></thead>
+<tbody>
+<tr>
+<th scope="row">SAST (CodeQL, Semgrep)</th>
+<td data-label="What it catches well">Taint flows (SQLi, XSS, SSRF), unsafe API calls, hardcoded secrets, known code patterns.</td>
+<td data-label="What it tends to miss">Multi-step business-logic holes, cross-vendor protocol ordering, multi-hop IAM chains.</td>
+</tr>
+<tr>
+<th scope="row">DAST / Fuzzing</th>
+<td data-label="What it catches well">Live HTTP responses, parser crashes, header/TLS issues, observable runtime side effects.</td>
+<td data-label="What it tends to miss">Rare interleavings, outage fallbacks, or unvisited admin/error branches.</td>
+</tr>
+<tr>
+<th scope="row">IaC / Container scanners (Checkov, Trivy)</th>
+<td data-label="What it catches well">Broad single-resource misconfiguration rules, container CVEs, SBOM/license checks.</td>
+<td data-label="What it tends to miss">Interactions across resources (multi-hop role assumption, split SG CIDR unions) and rollout timing.</td>
+</tr>
+<tr>
+<th scope="row">Language-integrated verification (Verus, type systems)</th>
+<td data-label="What it catches well">Memory safety, bounds checks, ownership, and single-function invariants inside one runtime.</td>
+<td data-label="What it tends to miss">Cross-runtime contracts, cloud/API configs, and operational/governance procedures.</td>
+</tr>
+<tr>
+<th scope="row">Plain-text checklists &amp; review</th>
+<td data-label="What it catches well">Context, threat modeling, unmodeled risks, and contradictions between prose and reality.</td>
+<td data-label="What it tends to miss">Silent regressions on later PRs without mechanical re-checking.</td>
+</tr>
+<tr>
+<th scope="row">xiryu</th>
+<td data-label="What it catches well">All model-allowed step sequences, multi-hop policy graphs, <code>Scope</code> / <code>unmodeled</code> gaps, and baseline drift.</td>
+<td data-label="What it tends to miss">Anything omitted from the model, implicit side channels, taint strings, and unlogged bypasses.</td>
+</tr>
+</tbody>
+</table>
+</div></section>
+<section class="band sep" id="oauth"><div class="two">
+<div class="flow"><h2>Demo 1: OAuth 2.0 / OIDC IdP Mix-up</h2><p>In a multi-IdP app, the user starts logging in with <code>good_idp</code>. Before the callback arrives, an attacker redirects the browser back with <code>iss=evil_idp</code>. If the callback handler only checks that <em>some</em> issuer is present instead of matching it to the <code>expected_idp</code> stored in the session state, it issues a session for the wrong identity provider.</p><p>The model <code>oauth-mixup.dsl</code> uses the zero-Python <code>security_protocol</code> domain. Notice the rule <code>forbid_boundary_bypass</code>: never issue a session when <code>callback_iss != expected_idp</code>.</p></div>
+<div class="file"><header><span>oauth-mixup.dsl</span><a href="oauth-mixup.dsl" download>Download</a><button type="button" hidden data-copy="oauth-mixup" data-done="Copied" data-select="Selected, copy it now">Copy</button></header><pre id="oauth-mixup"># Multi-IdP OAuth 2.0 / OIDC callback fails to bind `iss` to `expected_idp`.
+mode induction
+steps 3
+
+enum expected_idp = none | good_idp | evil_idp
+enum callback_iss = none | good_idp | evil_idp
+var session_issued
+
+init expected_idp == none and callback_iss == none and not session_issued
+
+action start_login_good: expected_idp == none and not session_issued =&gt; next.expected_idp == good_idp
+action legitimate_callback_good: expected_idp == good_idp and callback_iss == none and not session_issued =&gt; next.callback_iss == good_idp
+action attacker_redirect_evil: expected_idp == good_idp and callback_iss == none and not session_issued =&gt; next.callback_iss == evil_idp
+action complete_callback: expected_idp != none and callback_iss != none and not session_issued =&gt; next.session_issued
+
+# Never issue a session when the callback issuer does not match the expected IdP.
+forbid_boundary_bypass session_issued and callback_iss != expected_idp
+</pre></div>
+</div></section>
+<section class="band next"><div class="two">
+<div class="flow"><h3>How to read the result</h3><p class="verdict stop">VIOLATION, exit code 1</p><div class="file"><header><span>Recorded with xiryu 0.12.0</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup.dsl
+[xiryu] Result: VIOLATION
+  Step 0: expected_idp=none callback_iss=none true={}
+  Step 1: --start_login_good--&gt; expected_idp=good_idp
+  Step 2: --attacker_redirect_evil--&gt; callback_iss=evil_idp
+  Step 3: --complete_callback--&gt; true={session_issued}</pre><details><summary>Full output</summary><pre data-output="oauth-mixup.dsl">[xiryu] Result: VIOLATION
+[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
+Counterexample (confirmed in domain terms): [diff: Step 0 is the full state, later steps list only changed fields; --full-trace for full states]
+  Step 0: expected_idp=none callback_iss=none true={}
+  Step 1: --start_login_good--&gt; expected_idp=good_idp
+  Step 2: --attacker_redirect_evil--&gt; callback_iss=evil_idp
+  Step 3: --complete_callback--&gt; true={session_issued}
+[xiryu] Detail: cross-checked by explicit search (6 states); 1-step TV passed (7 obligations kernel-checked in 0.00s)
+[xiryu] Scope: one 3-step run from init in the model (solver model checked against the CNF, not kernel-checked); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: whether the implementation can take this run, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)</pre></details></div><dl class="read"><div><dt><code>Step 1 &rarr; Step 2</code></dt><dd>Login begins with <code>expected_idp=good_idp</code>, then the attacker supplies <code>callback_iss=evil_idp</code>.</dd></div><div><dt><code>Step 3</code></dt><dd><code>complete_callback</code> only checks <code>callback_iss != none</code>, so it sets <code>session_issued</code> and violates <code>forbid_boundary_bypass</code>.</dd></div></dl></div>
+<div class="flow"><h3 class="big">Bind the issuer to the expected IdP</h3><p>Replace <code>callback_iss != none</code> with <code>callback_iss == expected_idp</code> in <code>complete_callback</code>. Re-running with <code>mode induction</code> proves the rule holds across every reachable state (5 states), with no step limit.</p><div class="file"><header><span>oauth-mixup-fixed.dsl</span><a href="oauth-mixup-fixed.dsl" download>Download</a><button type="button" hidden data-copy="oauth-mixup-fixed" data-done="Copied" data-select="Selected, copy it now">Copy</button></header><pre id="oauth-mixup-fixed"># Multi-IdP OAuth 2.0 / OIDC callback verifies `callback_iss == expected_idp`.
+mode induction
+steps 3
+
+enum expected_idp = none | good_idp | evil_idp
+enum callback_iss = none | good_idp | evil_idp
+var session_issued
+
+init expected_idp == none and callback_iss == none and not session_issued
+
+action start_login_good: expected_idp == none and not session_issued =&gt; next.expected_idp == good_idp
+action legitimate_callback_good: expected_idp == good_idp and callback_iss == none and not session_issued =&gt; next.callback_iss == good_idp
+action attacker_redirect_evil: expected_idp == good_idp and callback_iss == none and not session_issued =&gt; next.callback_iss == evil_idp
+action complete_callback: expected_idp != none and <mark>callback_iss == expected_idp</mark> and not session_issued =&gt; next.session_issued
+
+# Never issue a session when the callback issuer does not match the expected IdP.
+forbid_boundary_bypass session_issued and callback_iss != expected_idp
+</pre></div><p class="verdict">VERIFIED, exit code 0</p><div class="file"><header><span>Recorded with xiryu 0.12.0</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup-fixed.dsl
+[xiryu] Result: VERIFIED</pre><details><summary>Full output</summary><pre data-output="oauth-mixup-fixed.dsl">[xiryu] Result: VERIFIED
+[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
+[xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (5 states); 1-step TV passed (7 obligations kernel-checked in 0.00s)
+[xiryu] Scope: unbounded: every reachable state (k-induction, k=4, kernel-certified); evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: anything not declared in the spec or not modeled by the DSFL, rule/assume are assumed, not checked, a mistake in the shared declarative frontend (both sides come from one parse)</pre></details></div></div>
+</div></section>
+<section class="band next">
+<div class="replay" id="replay-oauth" data-replay="oauth-mixup.dsl" tabindex="0" role="region" aria-label="Step-by-step replay of oauth-mixup.dsl counterexample">
+<div class="replay-head">
+<h3>Replay the OAuth Mix-up counterexample step by step</h3>
+<p class="replay-note"><strong>Recorded output replay:</strong> The &ldquo;Before&rdquo; column replays the sequence recorded from <code>xiryu 0.12.0</code>. The &ldquo;After&rdquo; column is an illustrative summary of how the fixed model behaves on the same step (recorded output for the fixed model is in &ldquo;Full output&rdquo; above). Verification does not run in your browser.</p>
+</div>
+<div class="replay-controls" hidden>
+<button type="button" data-replay-act="first" aria-label="First step">First</button>
+<button type="button" data-replay-act="prev" aria-label="Previous step">Prev</button>
+<button type="button" data-replay-act="next" aria-label="Next step">Next</button>
+<button type="button" data-replay-act="last" aria-label="Last step">Last</button>
+<span class="replay-progress" data-replay-progress data-template="Step {n} / {max}">Step 0 / 3</span>
+<div class="replay-dots" role="group" aria-label="Jump to step">
+<button type="button" class="replay-dot is-active" data-step-target="0" aria-pressed="true">0</button>
+<button type="button" class="replay-dot" data-step-target="1" aria-pressed="false">1</button>
+<button type="button" data-step-target="2" aria-pressed="false">2</button>
+<button type="button" class="replay-dot" data-step-target="3" aria-pressed="false">3</button>
+</div>
+</div>
+<p class="replay-status sr" aria-live="polite" aria-atomic="true"></p>
+<ol class="replay-steps">
+<li class="replay-step is-active" data-step="0" data-announce="Step 0 of 3: Initial state with no IdP selected and no session issued in both models.">
+<div class="replay-step-title"><span>Step 0 — Start</span><code>init</code></div>
+<div class="replay-compare">
+<div class="replay-pane">
+<div class="replay-pane-label"><span>Before (<code>oauth-mixup.dsl</code>)</span><span>No session</span></div>
+<div class="replay-chips"><span class="chip">expected_idp: none</span><span class="chip">callback_iss: none</span><span class="chip is-up">session_issued: false</span></div>
+<p>Login has not started yet.</p>
+</div>
+<div class="replay-pane is-ok">
+<div class="replay-pane-label"><span>After (<code>oauth-mixup-fixed.dsl</code>)</span><span>No session</span></div>
+<div class="replay-chips"><span class="chip">expected_idp: none</span><span class="chip">callback_iss: none</span><span class="chip is-up">session_issued: false</span></div>
+<p>Same initial state.</p>
+</div>
+</div>
+<code class="replay-raw" data-replay-trace="oauth-mixup.dsl" data-step="0">Step 0: expected_idp=none callback_iss=none true={}</code>
+</li>
+<li class="replay-step" data-step="1" data-announce="Step 1 of 3: User starts login with good_idp in both models.">
+<div class="replay-step-title"><span>Step 1 — User starts login with good_idp</span><code>start_login_good</code></div>
+<div class="replay-compare">
+<div class="replay-pane">
+<div class="replay-pane-label"><span>Before (<code>oauth-mixup.dsl</code>)</span><span>Awaiting callback</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip">callback_iss: none</span><span class="chip">session_issued: false</span></div>
+<p>Session state remembers <code>expected_idp=good_idp</code>.</p>
+</div>
+<div class="replay-pane is-ok">
+<div class="replay-pane-label"><span>After (<code>oauth-mixup-fixed.dsl</code>)</span><span>Awaiting callback</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip">callback_iss: none</span><span class="chip">session_issued: false</span></div>
+<p>Session state remembers <code>expected_idp=good_idp</code>.</p>
+</div>
+</div>
+<code class="replay-raw" data-replay-trace="oauth-mixup.dsl" data-step="1">Step 1: --start_login_good--&gt; expected_idp=good_idp</code>
+</li>
+<li class="replay-step" data-step="2" data-announce="Step 2 of 3: Attacker redirects the callback with evil_idp.">
+<div class="replay-step-title"><span>Step 2 — Attacker sends callback from evil_idp</span><code>attacker_redirect_evil</code></div>
+<div class="replay-compare">
+<div class="replay-pane">
+<div class="replay-pane-label"><span>Before (<code>oauth-mixup.dsl</code>)</span><span>Mismatch</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip is-warn">callback_iss: evil_idp</span><span class="chip">session_issued: false</span></div>
+<p>Callback issuer does not match the expected IdP.</p>
+</div>
+<div class="replay-pane is-ok">
+<div class="replay-pane-label"><span>After (<code>oauth-mixup-fixed.dsl</code>)</span><span>Mismatch</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip is-warn">callback_iss: evil_idp</span><span class="chip">session_issued: false</span></div>
+<p>Same incoming callback; now check whether <code>complete_callback</code> accepts it.</p>
+</div>
+</div>
+<code class="replay-raw" data-replay-trace="oauth-mixup.dsl" data-step="2">Step 2: --attacker_redirect_evil--&gt; callback_iss=evil_idp</code>
+</li>
+<li class="replay-step" data-step="3" data-announce="Step 3 of 3: Before accepts the mismatched issuer and violates forbid_boundary_bypass; After blocks session issuance.">
+<div class="replay-step-title"><span>Step 3 — Callback completes</span><code>complete_callback</code></div>
+<div class="replay-compare">
+<div class="replay-pane is-bad">
+<div class="replay-pane-label"><span>Before (<code>oauth-mixup.dsl</code>)</span><span class="stop">VIOLATION</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip is-down">callback_iss: evil_idp</span><span class="chip is-down">session_issued: true</span></div>
+<p>Allowed because <code>callback_iss != none</code> is true. Session issued for the wrong IdP.</p>
+</div>
+<div class="replay-pane is-ok">
+<div class="replay-pane-label"><span>After (<code>oauth-mixup-fixed.dsl</code>)</span><span class="ok">Blocked — VERIFIED</span></div>
+<div class="replay-chips"><span class="chip is-up">expected_idp: good_idp</span><span class="chip is-warn">callback_iss: evil_idp</span><span class="chip is-up">session_issued: false</span></div>
+<p>Guard <code>callback_iss == expected_idp</code> is false (<code>evil_idp != good_idp</code>). k-induction proves no step count violates the rule (5 reachable states).</p>
+</div>
+</div>
+<code class="replay-raw" data-replay-trace="oauth-mixup.dsl" data-step="3">Step 3: --complete_callback--&gt; true={session_issued}</code>
+</li>
+</ol>
+<p class="replay-kbd">Keyboard: focus this panel and press <code>&larr;</code> / <code>&rarr;</code>, <code>Home</code>, or <code>End</code>.</p>
+</div>
+</section>
+<section class="band sep" id="iam"><div class="two">
+<div class="flow"><h2>Demo 2: Multi-hop AWS IAM escalation</h2><p>Read in isolation, <code>dev</code> only has <code>sts:AssumeRole</code> to <code>hop</code>, and <code>hop</code> only assumes <code>admin</code>. Together, <code>dev &rarr; hop &rarr; admin</code> reaches wildcard admin permissions. <code>xiryu guard aws_iam</code> evaluates reachability across principals alongside wildcard admin, unbounded <code>iam:PassRole</code>, and public trust checks.</p><p class="verdict stop">FAIL, exit code 1</p><div class="file"><header><span>Recorded with xiryu 0.12.0</span></header><pre>$ xiryu guard aws_iam iam-escalation.json
+[guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_dev_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
+[guard] Result: FAIL</pre><details><summary>Full output</summary><pre data-output="iam-escalation.json">[guard] Pack: aws_iam (builtin:aws_iam; extractor config_policy, format aws_iam, unit file; 4 check(s): aws-iam.no-escalation-to-admin, aws-iam.no-wildcard-admin, aws-iam.no-unbounded-passrole, aws-iam.no-public-trust)
+[guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_admin_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
+[guard]   hint: restrict sts:AssumeRole trust policies, remove policy mutation permissions, narrow iam:PassRole, or add SCP/permission boundary guardrails
+[guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_dev_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
+[guard]   hint: restrict sts:AssumeRole trust policies, remove policy mutation permissions, narrow iam:PassRole, or add SCP/permission boundary guardrails
+[guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_hop_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
+[guard]   hint: restrict sts:AssumeRole trust policies, remove policy mutation permissions, narrow iam:PassRole, or add SCP/permission boundary guardrails
+[guard] FAIL iam-escalation.json: aws-iam.no-wildcard-admin: An IAM principal is effectively allowed wildcard Action '*' on Resource '*'
+[guard]   hint: replace wildcard admin allowances with explicit least-privilege actions and resource ARNs
+[guard] FAIL iam-escalation.json: aws-iam.no-unbounded-passrole: An IAM principal is effectively allowed iam:PassRole on Resource '*'
+[guard]   hint: restrict iam:PassRole Resource to the specific role ARNs the principal needs to pass
+[guard] FAIL iam-escalation.json: aws-iam.no-public-trust: An IAM role trust policy allows Principal '*' (or Principal.AWS '*')
+[guard]   hint: restrict the trust policy Principal to explicit account/role/user ARNs
+[guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 6 VIOLATION
+[xiryu] Scope: guard pack aws_iam (4 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); unmodeled: properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs
+[guard] Result: FAIL</pre></details></div><p><strong>Fail-closed by design:</strong> unsupported IAM policy constructs such as <code>Condition</code> clauses are refused with exit code <code>2</code> (<code>ERROR</code>) rather than silently skipped or guessed as safe. Add SCP or permission-boundary deny guardrails and least-privilege trust policies to reach <code>PASS</code> (see <a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/guard/aws_iam_safe"><code>examples/guard/aws_iam_safe/</code></a>).</p></div>
+<div class="file"><header><span>iam-escalation.json</span><a href="iam-escalation.json" download>Download</a><button type="button" hidden data-copy="iam-escalation" data-done="Copied" data-select="Selected, copy it now">Copy</button></header><pre id="iam-escalation">{
+  "schema": "xiryu-aws-iam/v1",
+  "principals": [
+    {
+      "name": "dev",
+      "arn": "arn:aws:iam::111111111111:user/dev",
+      "type": "user",
+      "policies": [
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": ["sts:AssumeRole"],
+              "Resource": ["arn:aws:iam::111111111111:role/hop"]
+            },
+            {
+              "Effect": "Allow",
+              "Action": ["iam:PassRole"],
+              "Resource": "*"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hop",
+      "arn": "arn:aws:iam::111111111111:role/hop",
+      "type": "role",
+      "trust_policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": { "AWS": "arn:aws:iam::111111111111:user/dev" },
+            "Action": "sts:AssumeRole"
+          }
+        ]
+      },
+      "policies": [
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": ["sts:AssumeRole"],
+              "Resource": ["arn:aws:iam::111111111111:role/admin"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "admin",
+      "arn": "arn:aws:iam::111111111111:role/admin",
+      "type": "role",
+      "trust_policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": "sts:AssumeRole"
+          }
+        ]
+      },
+      "policies": [
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "*",
+              "Resource": "*"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+</pre></div>
+</div></section>
+<section class="band sep" id="openapi"><div class="two">
+<div class="flow"><h2>Demo 3: OpenAPI 3.x &amp; API Gateway auth overrides</h2><p>In OpenAPI specs, authentication silently disappears through an omitted <code>security</code> block (<code>/admin/users</code>), an empty <code>{}</code> alternative (<code>/items</code>), or an API Gateway vendor extension overriding auth to <code>NONE</code> (<code>/public-hook</code>). <code>xiryu guard openapi</code> catches those alongside plain <code>http://</code> servers and query-string API keys.</p><p class="verdict stop">FAIL, exit code 1</p><div class="file"><header><span>Recorded with xiryu 0.12.0</span></header><pre>$ xiryu guard openapi openapi-unsafe.yaml
+[guard] FAIL openapi-unsafe.yaml: openapi.require-auth [ep_post_public_hook_auth]: An endpoint allows unauthenticated access
+[guard] FAIL openapi-unsafe.yaml: openapi.no-unauth-admin: An admin/internal endpoint allows unauthenticated access
+[guard] Result: FAIL</pre><details><summary>Full output</summary><pre data-output="openapi-unsafe.yaml">[guard] Pack: openapi (builtin:openapi; extractor config_policy, format openapi, unit file; 4 check(s): openapi.require-auth, openapi.no-unauth-admin, openapi.no-http-server, openapi.no-query-apikey)
+[guard] FAIL openapi-unsafe.yaml: openapi.require-auth [ep_get_admin_users_auth]: An endpoint allows unauthenticated access
+[guard]   hint: require a security scheme on the operation (or root security), or waive intentional public endpoints such as /health
+[guard] FAIL openapi-unsafe.yaml: openapi.require-auth [ep_get_items_auth]: An endpoint allows unauthenticated access
+[guard]   hint: require a security scheme on the operation (or root security), or waive intentional public endpoints such as /health
+[guard] FAIL openapi-unsafe.yaml: openapi.require-auth [ep_post_public_hook_auth]: An endpoint allows unauthenticated access
+[guard]   hint: require a security scheme on the operation (or root security), or waive intentional public endpoints such as /health
+[guard] FAIL openapi-unsafe.yaml: openapi.no-unauth-admin: An admin/internal endpoint allows unauthenticated access
+[guard]   hint: require authentication on all admin, internal, debug, and metrics endpoints
+[guard] FAIL openapi-unsafe.yaml: openapi.no-http-server: A non-loopback server URL uses unencrypted http://
+[guard]   hint: change servers[].url to https:// (loopback localhost/127.0.0.1/[::1] is exempt)
+[guard] FAIL openapi-unsafe.yaml: openapi.no-query-apikey: An apiKey security scheme passes credentials in the query string
+[guard]   hint: move the apiKey from 'in: query' to 'in: header' or use Authorization bearer / OAuth2
+[guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 6 VIOLATION
+[xiryu] Scope: guard pack openapi (4 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); unmodeled: properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs
+[guard] Result: FAIL</pre></details></div><p>Intentional public routes such as <code>/health</code> can be explicitly waived in <code>waivers.toml</code> (see <a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/api/openapi_security"><code>examples/api/openapi_security/</code></a>). External <code>$ref</code> pointers fail closed with exit code <code>2</code>.</p></div>
+<div class="file"><header><span>openapi-unsafe.yaml</span><a href="openapi-unsafe.yaml" download>Download</a><button type="button" hidden data-copy="openapi-unsafe" data-done="Copied" data-select="Selected, copy it now">Copy</button></header><pre id="openapi-unsafe">openapi: "3.0.3"
+info:
+  title: Orders API (Unsafe)
+  version: "1.0.0"
+servers:
+  - url: http://api.example.com/v1
+components:
+  securitySchemes:
+    qKey:
+      type: apiKey
+      in: query
+      name: api_key
+    bearerAuth:
+      type: http
+      scheme: bearer
+paths:
+  /admin/users:
+    get:
+      summary: List admin users (no auth)
+      responses:
+        "200":
+          description: ok
+  /items:
+    get:
+      summary: List items (empty object {} allows anonymous bypass)
+      security:
+        - {}
+        - bearerAuth: []
+      responses:
+        "200":
+          description: ok
+  /public-hook:
+    post:
+      summary: Webhook overridden to NONE by API Gateway extension
+      security:
+        - bearerAuth: []
+      x-amazon-apigateway-auth:
+        type: NONE
+      callbacks:
+        onEvent:
+          post:
+            responses:
+              "200":
+                description: ok
+      responses:
+        "200":
+          description: ok
+</pre></div>
+</div></section>
+<section class="band sign" id="audit"><div class="flow">
+<h2>Auditability, accountability &amp; tamper resistance</h2>
+<p>A security check is only useful if a reviewer or auditor can tell what was actually checked, what was assumed, and whether a rule was quietly weakened.</p>
+<dl class="roles">
+<div><dt>Mandatory <code>Scope:</code> and <code>unmodeled:</code></dt><dd>Every check prints whether the proof is <code>unbounded</code> or <code>bounded</code> and lists what was left out. <code>VERIFIED</code> never means &ldquo;secure in production&rdquo; or legal compliance.</dd></div>
+<div><dt><code>judgment --baseline</code> &amp; <code>CODEOWNERS</code></dt><dd>Record explicit risk decisions in a baseline file. If a later PR quietly changes a decision, <code>judgment --baseline</code> reports <code>TAMPERED</code> (exit <code>1</code>). Pair with <code>CODEOWNERS</code> separation of duties and <code>diff --allow</code>.</dd></div>
+<div><dt>Solver-free proof bundles</dt><dd>Export DRAT certificates with <code>xiryu check --proof-bundle</code>. An independent auditor can re-verify them with <code>xiryu check --recheck-bundle</code> using only the small <code>xiryu-kernel</code> — no SAT solver and no AI required.</dd></div>
+</dl>
+</div></section>
+<section class="band sep" id="eval"><div class="flow">
+<h2>Empirical evaluation: 18-case security benchmark</h2>
+<p>We ran a reproducible 18-case evaluation across the M1&ndash;M3 security packs (<a href="https://github.com/CAPHTECH/xiryu/blob/main/research/security-eval/README.md">README</a>, <a href="https://github.com/CAPHTECH/xiryu/blob/main/research/security-eval/RESULTS.md">full results table</a>, <a href="https://github.com/CAPHTECH/xiryu/blob/main/docs/dsfl-adoption.ja.md">adoption guidance</a>). Total wall-clock runtime was <strong>0.82 seconds</strong>.</p>
+<table class="cmp eval-table">
+<thead><tr><th scope="col">Category</th><th scope="col">Measured result</th><th scope="col">What it shows</th></tr></thead>
+<tbody>
+<tr>
+<th scope="row">Synthetic defects (<code>S01</code>&ndash;<code>S09</code>)</th>
+<td data-label="Measured result"><strong>9 / 9</strong> detected</td>
+<td data-label="What it shows">BOLA/IDOR, parallel TOCTOU, unexecuted guard (<code>trace attest</code> exit <code>4</code>), Fail-Open, zombie PII, OpenAPI, K8s RBAC, AWS IAM, and baseline tampering (<code>TAMPERED</code>).</td>
+</tr>
+<tr>
+<th scope="row">Fail-closed refusals (<code>F01</code>&ndash;<code>F02</code>)</th>
+<td data-label="Measured result"><strong>2 / 2</strong> refused (exit <code>2</code>)</td>
+<td data-label="What it shows">OpenAPI external <code>$ref</code> and AWS IAM <code>Condition</code> clauses return <code>ERROR</code> instead of guessing safe.</td>
+</tr>
+<tr>
+<th scope="row">Benign controls (<code>B01</code>&ndash;<code>B04</code>)</th>
+<td data-label="Measured result"><strong>0 / 4</strong> false alarms</td>
+<td data-label="What it shows">Correct BOLA fix, waived public <code>/health</code>, SCP-guarded IAM safe dir, and governance contract gate all exited <code>0</code>.</td>
+</tr>
+<tr>
+<th scope="row">Documented blind spots (<code>M01</code>&ndash;<code>M03</code>)</th>
+<td data-label="Measured result"><strong>3 / 3</strong> passed exit <code>0</code> (missed by design)</td>
+<td data-label="What it shows">Implicit timing/error side channel (2-trace hyperproperty), SQLi taint string outside <code>obs.toml</code>, and unlogged out-of-band bypass absent from JSONL.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Limits:</strong> All 18 cases are synthetic fixtures authored alongside the packs, not a blind third-party benchmark. Real-world defect rates, false-alarm rates on production configs, and compliance suitability are unmeasured. Pair xiryu with SAST (CodeQL / Semgrep), DAST / fuzzing, Checkov / Trivy, WORM audit logs, mandatory proxies, and independent human review.</p>
+</div></section>
+<section class="band next" id="more"><div class="flow">
+<h2>More security examples on GitHub</h2>
+<p>Links open the repository on <code>main</code>. See the <a href="https://github.com/CAPHTECH/xiryu/blob/main/skills/xiryu/references/security-modeling.md">security modeling guide</a> for threat checklists and modeling patterns.</p>
+<ul class="uses">
+<li><b>Code-level BOLA &amp; parallel TOCTOU</b>Serial authorization, concurrent coupon double-redemption, and <code>trace attest</code> for mock-trap unexecuted guards. <a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/security/code_logic">examples/security/code_logic/</a></li>
+<li><b>Multi-vendor API (5 scenarios)</b>Webhook ordering &amp; TTL replay, OAuth Mix-up, IdP &times; Pay &times; App Fail-Open, zombie PII, and API drift with key rotation. <a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/security/multi_vendor">examples/security/multi_vendor/</a></li>
+<li><b>Kubernetes RBAC escalation</b>Multi-hop RoleBinding / ClusterRoleBinding privilege escalation checks with <code>guard k8s_rbac</code>. <a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/guard/k8s_rbac_unsafe">examples/guard/k8s_rbac_unsafe/</a></li>
+<li><b>Governance &amp; proof bundles</b>Break-glass SoD, CI/CD release control, <code>CODEOWNERS.example</code>, and solver-free <code>--recheck-bundle</code> audit. <a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/security/governance">examples/security/governance/</a></li>
+<li><b>AI agent operations</b>Tool permissions, human approval, retry bounds, and tool-call audit logs (does not stop prompt injection). <a href="https://github.com/CAPHTECH/xiryu/tree/main/examples/agent_ops">examples/agent_ops/</a></li>
+<li><b>Reproducible evaluation</b>Protocol, runner script, JSON ground truth, and case-by-case timings for all 18 cases. <a href="https://github.com/CAPHTECH/xiryu/tree/main/research/security-eval">research/security-eval/</a></li>
+</ul>
+</div></section>
+</main>
+<footer class="band sign foot"><p><a href="../">Back to xiryu home</a><a href="https://github.com/CAPHTECH/xiryu">GitHub</a><a href="https://github.com/CAPHTECH/xiryu/blob/main/README.md">README</a><a href="https://github.com/CAPHTECH/xiryu/blob/main/LICENSE">Apache-2.0</a></p></footer>
+</body>
+</html>
