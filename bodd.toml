@@ -1,0 +1,30 @@
+lang = "rust"
+
+[boundary]
+spec_paths = [
+  "bodd.toml",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/ast.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/sym_write_spec.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/sym_write_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/tests/sym_write_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-xry/src/sym_write_spec.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-xry/tests/sym_write_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-semantics/src/sym_write_spec.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-semantics/tests/sym_write_conformance.rs",
+  "xiryu-forge-rs/tests/sym_write_tv.rs",
+]
+
+[volatile]
+impl_paths = [
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/sym_write_impl.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-xry/src/sym_write_impl.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-semantics/src/sym_write_impl.rs",
+]
+
+[commands]
+lint = "cargo check --manifest-path xiryu-forge-rs/Cargo.toml --workspace --all-targets"
+test = "cargo test --manifest-path xiryu-forge-rs/Cargo.toml --workspace"
+
+[gates]
+forbid = []
+skip_codegraph = false

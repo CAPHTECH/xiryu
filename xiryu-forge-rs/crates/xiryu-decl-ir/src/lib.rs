@@ -6,6 +6,9 @@ pub mod expr;
 pub mod parser;
 pub mod py_text;
 pub mod schema;
+pub mod sym_write_conformance;
+pub mod sym_write_impl;
+pub mod sym_write_spec;
 pub mod templates;
 pub mod toml;
 

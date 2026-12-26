@@ -1,8 +1,14 @@
 //! Path B independent `BSemantics` builder for declarative DSFL specs.
 //! Physically isolated from Path A (`xiryu-decl-xry`): depends ONLY on `xiryu-decl-ir`.
 
+pub mod sym_write_impl;
+pub mod sym_write_spec;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+
+use crate::sym_write_impl::DefaultPathBSymWriteLowerer;
+use crate::sym_write_spec::PathBSymWriteLowerer;
 
 use xiryu_decl_ir::expr::cmp_int_domain;
 use xiryu_decl_ir::schema::MAX_INT_CMP_PRODUCT;
@@ -196,7 +202,7 @@ fn subst_int_sym_b(
         },
         IntExpr::SymLookup(lk) => IntExpr::Var {
             name: lookup_cell_b(lk, all_axes, tuple_idx).to_string(),
-            is_next: false,
+            is_next: lk.is_next,
         },
         IntExpr::Neg(sub) => IntExpr::Neg(Box::new(subst_int_sym_b(sub, all_axes, tuple_idx))),
         IntExpr::Bin { op, lhs, rhs } => IntExpr::Bin {
@@ -471,10 +477,12 @@ pub fn expr_to_b(e: &BoolExpr, spec: &DeclarativeSpec) -> Result<SemExpr, DeclEr
             let axes: Vec<&SymIndexAxis> = lookup.axes.iter().collect();
             lower_sym_implications_b(&axes, spec, |tidx| {
                 let dn = lookup_cell_b(lookup, &axes, tidx);
-                Ok(SemExpr::Cur(
-                    spec.decl(dn).xry_name.clone(),
-                    SemVal::Bool(true),
-                ))
+                let xname = spec.decl(dn).xry_name.clone();
+                Ok(if lookup.is_next {
+                    SemExpr::Next(xname, SemVal::Bool(true))
+                } else {
+                    SemExpr::Cur(xname, SemVal::Bool(true))
+                })
             })?
         }
         BoolExpr::EnumEq {
@@ -501,7 +509,12 @@ pub fn expr_to_b(e: &BoolExpr, spec: &DeclarativeSpec) -> Result<SemExpr, DeclEr
             let target = SemVal::Str(format!("ev_{value}"));
             lower_sym_implications_b(&axes, spec, |tidx| {
                 let dn = lookup_cell_b(lookup, &axes, tidx);
-                let atom = SemExpr::Cur(spec.decl(dn).xry_name.clone(), target.clone());
+                let xname = spec.decl(dn).xry_name.clone();
+                let atom = if lookup.is_next {
+                    SemExpr::Next(xname, target.clone())
+                } else {
+                    SemExpr::Cur(xname, target.clone())
+                };
                 Ok(if *positive { atom } else { sem_not(atom) })
             })?
         }
@@ -526,11 +539,11 @@ pub fn expr_to_b(e: &BoolExpr, spec: &DeclarativeSpec) -> Result<SemExpr, DeclEr
             lower_sym_implications_b(&axes, spec, |tidx| {
                 let (v1, n1) = match lhs {
                     EnumOperand::Var { name, is_next } => (name.as_str(), *is_next),
-                    EnumOperand::Sym(lk) => (lookup_cell_b(lk, &axes, tidx), false),
+                    EnumOperand::Sym(lk) => (lookup_cell_b(lk, &axes, tidx), lk.is_next),
                 };
                 let (v2, n2) = match rhs {
                     EnumOperand::Var { name, is_next } => (name.as_str(), *is_next),
-                    EnumOperand::Sym(lk) => (lookup_cell_b(lk, &axes, tidx), false),
+                    EnumOperand::Sym(lk) => (lookup_cell_b(lk, &axes, tidx), lk.is_next),
                 };
                 Ok(lower_enum_eq_enum_b(v1, n1, v2, n2, *positive, spec))
             })?
@@ -722,10 +735,14 @@ pub fn build_semantics(spec: &DeclarativeSpec) -> Result<SemObject, DeclError> {
     let mut transitions: Vec<SemTransition> = Vec::with_capacity(spec.actions.len());
     for act in &spec.actions {
         let mod_set: HashSet<&str> = act.modified.iter().map(String::as_str).collect();
-        let mut rel_parts: Vec<SemExpr> = Vec::with_capacity(3 + spec.decls.len());
+        let mut rel_parts: Vec<SemExpr> = Vec::with_capacity(3 + spec.decls.len() + act.sym_writes.len());
         rel_parts.push(trans_b.clone());
         rel_parts.push(expr_to_b(&act.guard, spec)?);
         rel_parts.push(expr_to_b(&act.effect, spec)?);
+        if !act.sym_writes.is_empty() {
+            let lowerer = DefaultPathBSymWriteLowerer;
+            rel_parts.extend(lowerer.lower_action_sym_frames(spec, &act.sym_writes)?);
+        }
         for d in &spec.decls {
             if !mod_set.contains(d.xry_name.as_str()) {
                 rel_parts.push(unchanged_decl_b(d));
