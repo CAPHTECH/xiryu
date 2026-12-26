@@ -35,8 +35,10 @@ DRAT-certified BMC via `xiryu-kernel` + `cadical`. The Python DSFL (`domains/sql
 | Pack | Extractor / format | Unit | Checks |
 | :--- | :--- | :--- | :--- |
 | `k8s` | `config_policy` / Kubernetes YAML | directory (all manifests of one directory, like `kubectl apply -f DIR`) | `k8s.no-nodeport`, `k8s.default-deny-ingress` (only if the unit has workloads), `k8s.pdb` (per Deployment/StatefulSet), `k8s.rolling-update-pdb` (per Deployment/StatefulSet), `k8s.pdb-allows-disruption` (per Deployment/StatefulSet with a matching PDB), `k8s.ingress-service-backend` (per Ingress with a service backend), `k8s.exposed-netpol-allow` (per Ingress/LB/NodePort-exposed workload in a default-deny namespace) |
+| `k8s_rbac` | `config_policy` / Kubernetes RBAC YAML | directory (all manifests of one directory) | `k8s-rbac.no-escalation-to-admin` (per subject `subj_*_no_admin_escalation`), `k8s-rbac.no-wildcard-privilege`, `k8s-rbac.no-secret-read-escalation`, `k8s-rbac.no-unrestricted-impersonate` |
 | `compose` | `config_policy` / Docker Compose | file | `compose.no-public-port`, `compose.healthcheck` (per service) |
 | `openapi` | `config_policy` / OpenAPI 3.x YAML/JSON | file | `openapi.require-auth` (per endpoint `ep_*_auth`), `openapi.no-unauth-admin`, `openapi.no-http-server`, `openapi.no-query-apikey` |
+| `aws_iam` | `config_policy` / `xiryu-aws-iam/v1` YAML/JSON or Terraform plan JSON (`aws_iam_*`) | file | `aws-iam.no-escalation-to-admin` (per principal `iam_*_no_admin_escalation`), `aws-iam.no-wildcard-admin`, `aws-iam.no-unbounded-passrole`, `aws-iam.no-public-trust` |
 | `terraform` | `config_policy` / `terraform show -json` plan | file | `tf.no-public-db`, `tf.no-broad-public-db`, `tf.db-not-publicly-accessible`, `tf.encrypted-storage` |
 | `postgres`, `mysql` | `sql_migration` | directory of `*.sql` (sorted) + optional `releases.toml` | `sql.zero-downtime-lock`, `sql.read-write-safety`, `sql.backfill-safety`, `sql.fk-integrity`, `sql.soft-delete-integrity` |
 
@@ -69,6 +71,22 @@ and `domains/sql_migration/spec.md` (`domain sql-extract`).
     least one NetworkPolicy with non-empty `ingress` rules.
   Runnable fixtures: `examples/guard/k8s_safe` (`PASS`, exit 0) and `examples/guard/k8s_unsafe` (`FAIL`,
   exit 1).
+- `k8s_rbac` analyzes multi-hop Kubernetes RBAC privilege escalation across `ServiceAccount`, `Role`,
+  `ClusterRole`, `RoleBinding`, `ClusterRoleBinding`, and `*List` wrappers within each directory unit
+  (impersonation, `bind`/`escalate` and binding mutations, namespace-isolated `pods` creation,
+  `serviceaccounts/token` minting, wildcard `*/*/*`, and transitive `secrets` read). Shortest BFS hop
+  counts (`int subj_<id>_min_hops_to_admin 0..8`, `8` = unreachable) and `# escalation_path[<id>]:`
+  comments are emitted. Non-RBAC kinds are skipped with explicit `unmodeled` disclosure (`skip_unmodeled_kinds = true`);
+  `domain extract k8s_rbac` remains fail-closed on non-RBAC kinds. Dynamic `ClusterRole.aggregationRule`,
+  mismatched `apiVersion`, malformed bindings, and identifier collisions fail closed (exit `2`).
+  Runnable fixtures: `examples/guard/k8s_rbac_safe/` and `examples/guard/k8s_rbac_unsafe/`.
+- `aws_iam` evaluates single-account AWS IAM composite precedence (`!ExplicitDeny && (IdentityAllow || ResourceAllow) && SCP && PermissionBoundary`)
+  and multi-hop escalation (`sts:AssumeRole` gated by target `trust_policy`, `iam:PassRole` + compute
+  launch, and IAM policy mutations) on both `xiryu-aws-iam/v1` YAML/JSON policy graphs and Terraform plan
+  JSON (`aws_iam_*` and `aws_organizations_policy`). Fails closed (exit `2`) on `Condition` clauses,
+  `${...}` policy variables, `NotAction`/`NotResource`/`NotPrincipal`, unknown `Effect`, unresolved
+  references, and identifier collisions. Cross-account resource policies and session policies are
+  unmodeled. Runnable fixtures: `examples/guard/aws_iam_safe/` and `examples/guard/aws_iam_unsafe/`.
 - `openapi` reads OpenAPI `3.0.*` / `3.1.*` YAML and JSON files matching `**/openapi*.{yaml,yml,json}` and
   checks strict `security` inheritance, `security: []`, empty `{}` OR-branch bypasses,
   `x-amazon-apigateway-auth: { type: "NONE" }`, admin/internal endpoints (`admin`, `internal`, `debug`,
@@ -145,7 +163,7 @@ schema = "xiryu-guard-pack/v1"
 name = "compose-db-exposure"        # [a-z0-9_-]
 description = "..."
 extractor = "config_policy"         # or "sql_migration"
-format = "compose"                  # config_policy: auto | compose | k8s | openapi | terraform
+format = "compose"                  # config_policy: auto | aws_iam | compose | k8s | k8s_rbac | openapi | terraform
 unit = "file"                       # file | directory
 # config_policy only: ignore_kinds = [...], max_replicas = 4, skip_unmodeled_kinds = false
 # sql_migration only: dialect = "postgres" | "mysql", releases = "releases.toml", allow_rollback, horizon

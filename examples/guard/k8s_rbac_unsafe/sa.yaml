@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ci-runner
+  namespace: ci
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ops-helper
+  namespace: ci
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: admin-sa
+  namespace: kube-system

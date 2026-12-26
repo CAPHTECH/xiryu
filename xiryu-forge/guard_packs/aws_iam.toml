@@ -1,0 +1,46 @@
+# Built-in `xiryu guard` pack: AWS IAM privilege escalation (data only; schema xiryu-guard-pack/v1).
+schema = "xiryu-guard-pack/v1"
+
+[pack]
+name = "aws_iam"
+description = "AWS IAM policy graphs and Terraform plans: multi-hop escalation to admin, wildcard admin policies, unbounded iam:PassRole, and public trust policies"
+extractor = "config_policy"
+format = "aws_iam"
+unit = "file"
+
+[target]
+include = ["**/*.json", "**/*.yaml", "**/*.yml"]
+exclude = ["**/.github/**", "**/.vscode/**", "**/node_modules/**", "**/.terraform/**"]
+
+[[check]]
+id = "aws-iam.no-escalation-to-admin"
+property = "require_auth"
+each = "iam_*_no_admin_escalation"
+expr = "{var}"
+message = "An IAM principal can reach admin privileges directly or through a multi-hop escalation path"
+hint = "restrict sts:AssumeRole trust policies, remove policy mutation permissions, narrow iam:PassRole, or add SCP/permission boundary guardrails"
+locate = "Statement"
+
+[[check]]
+id = "aws-iam.no-wildcard-admin"
+property = "forbid_flag"
+expr = "has_wildcard_admin_policy"
+message = "An IAM principal is effectively allowed wildcard Action '*' on Resource '*'"
+hint = "replace wildcard admin allowances with explicit least-privilege actions and resource ARNs"
+locate = "\"*\""
+
+[[check]]
+id = "aws-iam.no-unbounded-passrole"
+property = "forbid_flag"
+expr = "has_unbounded_passrole"
+message = "An IAM principal is effectively allowed iam:PassRole on Resource '*'"
+hint = "restrict iam:PassRole Resource to the specific role ARNs the principal needs to pass"
+locate = "iam:PassRole"
+
+[[check]]
+id = "aws-iam.no-public-trust"
+property = "forbid_flag"
+expr = "has_public_trust_policy"
+message = "An IAM role trust policy allows Principal '*' (or Principal.AWS '*')"
+hint = "restrict the trust policy Principal to explicit account/role/user ARNs"
+locate = "trust_policy"

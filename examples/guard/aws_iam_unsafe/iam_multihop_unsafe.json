@@ -1,0 +1,81 @@
+{
+  "schema": "xiryu-aws-iam/v1",
+  "principals": [
+    {
+      "name": "dev",
+      "arn": "arn:aws:iam::111111111111:user/dev",
+      "type": "user",
+      "policies": [
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": ["sts:AssumeRole"],
+              "Resource": ["arn:aws:iam::111111111111:role/hop"]
+            },
+            {
+              "Effect": "Allow",
+              "Action": ["iam:PassRole"],
+              "Resource": "*"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hop",
+      "arn": "arn:aws:iam::111111111111:role/hop",
+      "type": "role",
+      "trust_policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": { "AWS": "arn:aws:iam::111111111111:user/dev" },
+            "Action": "sts:AssumeRole"
+          }
+        ]
+      },
+      "policies": [
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": ["sts:AssumeRole"],
+              "Resource": ["arn:aws:iam::111111111111:role/admin"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "admin",
+      "arn": "arn:aws:iam::111111111111:role/admin",
+      "type": "role",
+      "trust_policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": "sts:AssumeRole"
+          }
+        ]
+      },
+      "policies": [
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "*",
+              "Resource": "*"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

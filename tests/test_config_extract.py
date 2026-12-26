@@ -6027,7 +6027,7 @@ class TerraformExtractorTest(unittest.TestCase):
 
 class TopLevelApiAndDslIntegrationTest(unittest.TestCase):
     def test_detect_format_determinism_and_error_handling(self):
-        self.assertEqual(ce.SUPPORTED_FORMATS, ("auto", "compose", "k8s", "openapi", "terraform"))
+        self.assertEqual(ce.SUPPORTED_FORMATS, ("auto", "aws_iam", "compose", "k8s", "k8s_rbac", "openapi", "terraform"))
 
         for fname, expected_fmt in (
             ("compose_safe.yml", "compose"),

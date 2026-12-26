@@ -371,8 +371,14 @@ fn aws_iam_scp_mitigation_and_diff_detects_scp_removal() {
         ]);
         assert_eq!(r.status.code(), Some(0), "{}", String::from_utf8_lossy(&r.stderr));
     }
-    let m1 = dir.write("m1.dsl", "mode bmc\nsteps 0\ninclude v1_facts.dsl\nforbid false\n");
-    let m2 = dir.write("m2.dsl", "mode bmc\nsteps 0\ninclude v2_facts.dsl\nforbid false\n");
+    let m1 = dir.write(
+        "m1.dsl",
+        "mode bmc\nsteps 1\ninclude v1_facts.dsl\nvar escalated\ninit not escalated\naction assume_admin: not iam_dev_no_admin_escalation and not escalated => next.escalated\nforbid false\n",
+    );
+    let m2 = dir.write(
+        "m2.dsl",
+        "mode bmc\nsteps 1\ninclude v2_facts.dsl\nvar escalated\ninit not escalated\naction assume_admin: not iam_dev_no_admin_escalation and not escalated => next.escalated\nforbid false\n",
+    );
     let d = run_xiryu(&[
         "diff",
         "--domain",

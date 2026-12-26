@@ -1,0 +1,49 @@
+{
+  "schema": "xiryu-aws-iam/v1",
+  "principals": [
+    {
+      "name": "app-reader",
+      "arn": "arn:aws:iam::111111111111:role/app-reader",
+      "type": "role",
+      "policies": [
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": ["s3:GetObject"],
+              "Resource": ["arn:aws:s3:::app-data/*"]
+            }
+          ]
+        }
+      ],
+      "trust_policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": { "AWS": "arn:aws:iam::111111111111:role/frontend" },
+            "Action": "sts:AssumeRole"
+          }
+        ]
+      }
+    },
+    {
+      "name": "frontend",
+      "arn": "arn:aws:iam::111111111111:role/frontend",
+      "type": "role",
+      "policies": [
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": ["sts:AssumeRole"],
+              "Resource": ["arn:aws:iam::111111111111:role/app-reader"]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

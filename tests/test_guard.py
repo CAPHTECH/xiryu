@@ -196,7 +196,7 @@ class PackSecurityTest(_Tmp):
         "domain key": ('domain = "../../evil"', "unknown key"),
         "policy file key": ('policy = "/etc/passwd"', "unknown key"),
         "ignore modeled kind": ('ignore_kinds = ["Deployment"]', "cannot be ignored"),
-        "skip_unmodeled on compose": ('skip_unmodeled_kinds = true', "only applies to format 'k8s' or 'auto'"),
+        "skip_unmodeled on compose": ('skip_unmodeled_kinds = true', "only applies to format 'k8s', 'k8s_rbac' or 'auto'"),
         "skip_unmodeled non-bool": ('skip_unmodeled_kinds = "yes"', "expected true or false"),
         "sql key on config pack": ('releases = "releases.toml"', "do not apply"),
         "wrong schema": ('schema = "xiryu-guard-pack/v2"', "schema must be"),
@@ -305,7 +305,7 @@ class PackSecurityTest(_Tmp):
         import sql_extract
         import tomllib
 
-        self.assertEqual(guard.builtin_pack_names(), ["compose", "k8s", "mysql", "openapi", "postgres", "terraform"])
+        self.assertEqual(guard.builtin_pack_names(), ["aws_iam", "compose", "k8s", "k8s_rbac", "mysql", "openapi", "postgres", "terraform"])
         tmpl = tomllib.loads((REPO / "xiryu-forge" / "declarative_templates" / "config_policy.toml").read_text())
         self.assertEqual(set(guard.CONFIG_PROPERTIES), set(tmpl["properties"]))
         self.assertEqual(guard.SQL_POLICIES, sql_extract.SUPPORTED_POLICIES)

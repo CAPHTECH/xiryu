@@ -51,7 +51,7 @@ TOOL_URI = "https://github.com/CAPHTECH/xiryu"
 
 BUILTIN_PACK_DIR = Path(__file__).resolve().parent / "guard_packs"
 EXTRACTORS = ("config_policy", "sql_migration")
-CONFIG_FORMATS = ("auto", "compose", "k8s", "openapi", "terraform")
+CONFIG_FORMATS = ("auto", "aws_iam", "compose", "k8s", "k8s_rbac", "openapi", "terraform")
 SQL_DIALECTS = ("postgres", "mysql")
 UNITS = ("file", "directory")
 # The properties of the shipped `config_policy` template (tests check this list against it).
@@ -330,8 +330,8 @@ def parse_pack(doc: dict, source: str) -> Pack:
             kw["max_replicas"] = _int(f"{where} [pack].max_replicas", p["max_replicas"], 1, 64)
         if "skip_unmodeled_kinds" in p:
             kw["skip_unmodeled_kinds"] = _bool(f"{where} [pack].skip_unmodeled_kinds", p["skip_unmodeled_kinds"])
-            if kw["format"] not in ("auto", "k8s"):
-                raise _err(f"{where} [pack].skip_unmodeled_kinds", "only applies to format 'k8s' or 'auto'")
+            if kw["format"] not in ("auto", "k8s", "k8s_rbac"):
+                raise _err(f"{where} [pack].skip_unmodeled_kinds", "only applies to format 'k8s', 'k8s_rbac' or 'auto'")
     else:
         if "dialect" in p:
             kw["dialect"] = _choice(f"{where} [pack].dialect", p["dialect"], SQL_DIALECTS)
@@ -1341,7 +1341,7 @@ def error_document(message: str) -> dict:
 
 # --------------------------------------------------------------------------------- CLI
 def add_arguments(p) -> None:
-    p.add_argument("pack", help="Built-in pack name (k8s, compose, terraform, openapi, postgres, mysql) or path to a .toml pack")
+    p.add_argument("pack", help="Built-in pack name (k8s, k8s_rbac, compose, terraform, aws_iam, openapi, postgres, mysql) or path to a .toml pack")
     p.add_argument("targets", nargs="*", metavar="target", help="Files or directories to check (default: .)")
     p.add_argument("--from-stdin", action="store_true", help="Read one input from stdin (output of an external extractor/renderer you run yourself)")
     p.add_argument("--stdin-name", default=None, metavar="NAME", help="Path reported for stdin input (SARIF location, waivers); default: stdin")

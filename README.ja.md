@@ -304,7 +304,7 @@ SIGHUP・SIGINT・SIGTERM（Windows では Ctrl-C と Ctrl-Break）を受ける�
 ## CI ガード: `xiryu guard` と GitHub Action
 
 `xiryu guard <pack> [target ...]` は、抽出 → 既定ポリシー → 検査を 1 回で実行します。パックはデータだけの `.toml`
-（同梱: `k8s`、`compose`、`openapi`、`terraform`、`postgres`、`mysql`）で、同梱の 2 つの抽出器のどちらかと検査の一覧を選びます。
+（同梱: `k8s`、`k8s_rbac`、`compose`、`openapi`、`aws_iam`、`terraform`、`postgres`、`mysql`）で、同梱の 2 つの抽出器のどちらかと検査の一覧を選びます。
 コマンドは実行できません。ほかの抽出器はパイプ経由だけです（`terraform show -json plan.out | xiryu guard --from-stdin terraform`）。
 waiver には対象・検査・理由が必要で（期限切れは失敗、`--strict` ですべての waiver を表示し監査ログに残す）、`--sarif` は
 SARIF 2.1.0 を書き出し、[`action.yml`](action.yml) で GitHub Actions から使えます（action はコミット SHA で固定してください）。
