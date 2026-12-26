@@ -21,6 +21,10 @@ pub const BUILTIN_TEMPLATES: &[(&str, &str)] = &[
         include_str!("../../../../xiryu-forge/declarative_templates/protocol.toml"),
     ),
     (
+        "security_protocol",
+        include_str!("../../../../xiryu-forge/declarative_templates/security_protocol.toml"),
+    ),
+    (
         "state_machine",
         include_str!("../../../../xiryu-forge/declarative_templates/state_machine.toml"),
     ),

@@ -1,0 +1,241 @@
+[domain]
+name = "security_protocol"
+extends = "protocol"
+description = "Zero-Python security protocol & trust-boundary DSFL (maps/sets/pools, symbolic reads & writes, attacker actions, Fail-Open, TTL replay, revocation convergence, and explicit info-flow labels)"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+default_steps = 4
+
+[limits]
+max_steps = 64
+max_states = 0
+max_enums = 32
+max_enum_values = 32
+max_flags = 64
+max_ints = 32
+max_int_width = 64
+max_transitions = 128
+max_maps = 16
+max_map_cells = 256
+max_structs = 16
+max_types = 16
+max_pools = 4
+max_pool_size = 8
+max_pool_fields = 8
+max_queues = 4
+max_queue_cap = 6
+max_bags = 4
+max_bag_cap = 6
+max_bag_items = 16
+
+[features]
+maps = true
+pools = true
+queues = true
+bags = true
+stutter = false
+
+[exprs.boundary_bypassed]
+params = [{ name = "granted", type = "flag" }, { name = "verified", type = "flag" }]
+distinct_params = [["granted", "verified"]]
+expr = "({granted}) and not ({verified})"
+
+[exprs.stale_cache_accept]
+params = [{ name = "token_age", type = "int" }, { name = "cache_ttl", type = "int" }]
+distinct_params = [["token_age", "cache_ttl"]]
+expr = "({token_age}) > ({cache_ttl})"
+
+[properties.forbid_fail_open]
+kind = "forbid"
+optional_when = true
+params = [{ name = "access_granted", type = "flag" }, { name = "dep_healthy", type = "flag" }]
+distinct_params = [["access_granted", "dep_healthy"]]
+expr = "({access_granted}) and not ({dep_healthy}) and ({when})"
+
+[properties.forbid_boundary_bypass]
+kind = "forbid"
+optional_when = true
+params = [{ name = "cond", type = "expr" }]
+expr = "({cond}) and ({when})"
+
+[properties.forbid_secret_leak]
+kind = "forbid"
+optional_when = true
+params = [{ name = "leaked_cond", type = "expr" }]
+expr = "({leaked_cond}) and ({when})"
+
+[properties.forbid_replay_accept]
+kind = "forbid"
+optional_when = true
+params = [{ name = "replay_cond", type = "expr" }]
+expr = "({replay_cond}) and ({when})"
+
+[properties.revocation_converges]
+kind = "always_eventually"
+params = [{ name = "revoked", type = "expr" }, { name = "denied", type = "expr" }]
+trigger = "{revoked}"
+goal = "{denied}"
+
+[[examples]]
+name = "fail_closed_safe"
+expect = "VERIFIED"
+spec = """
+mode induction
+steps 1
+var dep_healthy
+var auth_verified
+var access_granted
+
+init dep_healthy and not auth_verified and not access_granted
+
+action verify_ok: dep_healthy and not auth_verified => next.auth_verified
+action grant_checked: dep_healthy and auth_verified and not access_granted => next.access_granted
+action dep_outage: dep_healthy => not next.dep_healthy and not next.access_granted and not next.auth_verified
+action dep_recover: not dep_healthy => next.dep_healthy
+
+forbid_fail_open access_granted dep_healthy
+forbid_boundary_bypass boundary_bypassed(access_granted, auth_verified)
+"""
+
+[[examples]]
+name = "fail_open_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+var dep_healthy
+var auth_verified
+var access_granted
+
+init dep_healthy and not auth_verified and not access_granted
+
+action dep_outage: dep_healthy => not next.dep_healthy
+action fallback_allow: not dep_healthy and not access_granted => next.access_granted
+
+forbid_fail_open access_granted dep_healthy
+"""
+
+[[examples]]
+name = "boundary_bypass_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+var auth_verified
+var access_granted
+
+init not auth_verified and not access_granted
+
+action skip_auth: not access_granted => next.access_granted
+
+forbid_boundary_bypass boundary_bypassed(access_granted, auth_verified)
+"""
+
+[[examples]]
+name = "ttl_replay_safe"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 3
+int token_age 0..4
+int cache_ttl 0..4
+var accepted
+
+init token_age == 0 and cache_ttl == 4 and not accepted
+
+action tick: token_age < 2 => next.token_age == token_age + 1
+action accept_fresh: token_age <= cache_ttl and not accepted => next.accepted
+
+forbid_replay_accept accepted and stale_cache_accept(token_age, cache_ttl)
+"""
+
+[[examples]]
+name = "ttl_replay_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 3
+int token_age 0..4
+int cache_ttl 0..4
+var accepted
+
+init token_age == 0 and cache_ttl == 1 and not accepted
+
+action tick: token_age < 3 => next.token_age == token_age + 1
+action accept_any: token_age >= 2 and not accepted => next.accepted
+
+forbid_replay_accept accepted and stale_cache_accept(token_age, cache_ttl)
+"""
+
+[[examples]]
+name = "info_flow_safe"
+expect = "VERIFIED"
+spec = """
+mode induction
+steps 1
+enum cur = s1 | s2
+map label : s1 | s2 -> enum(public, secret)
+init label[s1] == public and label[s2] == secret
+var leaked
+
+init not leaked
+
+action switch_sess: cur == s1 => next.cur == s2
+action emit_public: label[cur] == public => not next.leaked
+
+forbid_secret_leak leaked
+"""
+
+[[examples]]
+name = "info_flow_leak_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+enum cur = s1 | s2
+map label : s1 | s2 -> enum(public, secret)
+init cur == s1 and label[s1] == public and label[s2] == secret
+var leaked
+
+init not leaked
+
+action swap_session: cur == s1 => next.cur == s2
+action emit_unchecked: label[cur] == secret and not leaked => next.leaked
+
+forbid_secret_leak leaked
+"""
+
+[[examples]]
+name = "revocation_converges_safe"
+expect = "VERIFIED"
+spec = """
+mode ltl_complete
+steps 4
+enum u = alice | bob
+map revoked : alice | bob -> bool = false
+map active_sess : alice | bob -> bool = true
+
+action compromise_revoke: set revoked[u]
+action propagate_revoke: when revoked[u] and active_sess[u] clear active_sess[u]
+action idle_step: true => true
+
+weak_fair propagate_revoke
+
+revocation_converges revoked[alice] -> not active_sess[alice]
+"""
+
+[[examples]]
+name = "revocation_stalled_violation"
+expect = "VIOLATION"
+spec = """
+mode ltl_complete
+steps 3
+enum u = alice | bob
+map revoked : alice | bob -> bool = false
+map active_sess : alice | bob -> bool = true
+
+action compromise_revoke: when not revoked[alice] set revoked[alice]
+action idle_step: true => true
+
+revocation_converges revoked[alice] -> not active_sess[alice]
+"""

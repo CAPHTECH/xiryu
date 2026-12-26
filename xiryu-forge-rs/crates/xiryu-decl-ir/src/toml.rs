@@ -1065,6 +1065,7 @@ mod tests {
             include_str!("../../../../xiryu-forge/declarative_templates/config_policy.toml"),
             include_str!("../../../../xiryu-forge/declarative_templates/db_migration.toml"),
             include_str!("../../../../xiryu-forge/declarative_templates/protocol.toml"),
+            include_str!("../../../../xiryu-forge/declarative_templates/security_protocol.toml"),
             include_str!("../../../../xiryu-forge/declarative_templates/state_machine.toml"),
             include_str!("../../../../xiryu-forge/declarative_templates/workflow.toml"),
             include_str!("../../../../examples/declarative/approval_declarative.toml"),

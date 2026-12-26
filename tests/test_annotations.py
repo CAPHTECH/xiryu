@@ -483,7 +483,7 @@ class ZeroImpactAndShippedSchemasTest(unittest.TestCase):
 
     def test_all_9_shipped_schemas_zero_impact_python_and_rust(self):
         items = _shipped_schemas_and_specs()
-        self.assertEqual(len(items), 57)
+        self.assertEqual(len(items), 66)
         use_rust = rust_bridge.active_forge_bin() is not None
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
