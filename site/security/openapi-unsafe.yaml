@@ -1,0 +1,47 @@
+openapi: "3.0.3"
+info:
+  title: Orders API (Unsafe)
+  version: "1.0.0"
+servers:
+  - url: http://api.example.com/v1
+components:
+  securitySchemes:
+    qKey:
+      type: apiKey
+      in: query
+      name: api_key
+    bearerAuth:
+      type: http
+      scheme: bearer
+paths:
+  /admin/users:
+    get:
+      summary: List admin users (no auth)
+      responses:
+        "200":
+          description: ok
+  /items:
+    get:
+      summary: List items (empty object {} allows anonymous bypass)
+      security:
+        - {}
+        - bearerAuth: []
+      responses:
+        "200":
+          description: ok
+  /public-hook:
+    post:
+      summary: Webhook overridden to NONE by API Gateway extension
+      security:
+        - bearerAuth: []
+      x-amazon-apigateway-auth:
+        type: NONE
+      callbacks:
+        onEvent:
+          post:
+            responses:
+              "200":
+                description: ok
+      responses:
+        "200":
+          description: ok
