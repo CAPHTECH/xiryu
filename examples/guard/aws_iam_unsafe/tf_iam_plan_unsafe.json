@@ -1,0 +1,56 @@
+{
+  "terraform_version": "1.6.0",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.dev",
+          "type": "aws_iam_role",
+          "name": "dev",
+          "values": {
+            "name": "dev",
+            "arn": "arn:aws:iam::111111111111:role/dev",
+            "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"ec2.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role.admin",
+          "type": "aws_iam_role",
+          "name": "admin",
+          "values": {
+            "name": "admin",
+            "arn": "arn:aws:iam::111111111111:role/admin",
+            "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111111111111:role/dev\"},\"Action\":\"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.dev_assume",
+          "type": "aws_iam_role_policy",
+          "name": "dev_assume",
+          "values": {
+            "role": "dev",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Resource\":\"arn:aws:iam::111111111111:role/admin\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_policy.admin_all",
+          "type": "aws_iam_policy",
+          "name": "admin_all",
+          "values": {
+            "arn": "arn:aws:iam::111111111111:policy/admin-all",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy_attachment.admin_attach",
+          "type": "aws_iam_role_policy_attachment",
+          "name": "admin_attach",
+          "values": {
+            "role": "admin",
+            "policy_arn": "arn:aws:iam::111111111111:policy/admin-all"
+          }
+        }
+      ]
+    }
+  }
+}

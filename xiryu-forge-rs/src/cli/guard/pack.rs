@@ -224,9 +224,11 @@ fn builtin(name: &str) -> Option<&'static str> {
         };
     }
     Some(match name {
+        "aws_iam" => file!("aws_iam"),
         "compose" => file!("compose"),
         "terraform" => file!("terraform"),
         "k8s" => file!("k8s"),
+        "k8s_rbac" => file!("k8s_rbac"),
         "openapi" => file!("openapi"),
         "postgres" => file!("postgres"),
         "mysql" => file!("mysql"),
@@ -256,7 +258,7 @@ pub(super) fn load(arg: &str) -> Result<Pack, String> {
         let raw = match builtin(arg) {
             Some(raw) => raw,
             None => return Err(format!(
-                "unknown pack {}: use a built-in pack (compose, k8s, mysql, openapi, postgres, terraform) or a path to a .toml pack file",
+                "unknown pack {}: use a built-in pack (aws_iam, compose, k8s, k8s_rbac, mysql, openapi, postgres, terraform) or a path to a .toml pack file",
                 py_repr(arg)
             )),
         };
@@ -353,7 +355,13 @@ pub(super) fn load(arg: &str) -> Result<Pack, String> {
                 horizon,
             )
         } else {
-            let fmt = choice(p, &pa, "format", "auto", "auto, compose, k8s, openapi, terraform")?;
+            let fmt = choice(
+                p,
+                &pa,
+                "format",
+                "auto",
+                "auto, aws_iam, compose, k8s, k8s_rbac, openapi, terraform",
+            )?;
             let ignore = list(p, &pa, "ignore_kinds")?;
             for k in &ignore {
                 if !K8S_SAFE_IGNORABLE_KIND_API_GROUPS
@@ -391,9 +399,11 @@ pub(super) fn load(arg: &str) -> Result<Pack, String> {
                     format!("{pa}.skip_unmodeled_kinds: expected true or false, got {v:?}")
                 })?,
             };
-            if p.get("skip_unmodeled_kinds").is_some() && !matches!(fmt.as_str(), "auto" | "k8s") {
+            if p.get("skip_unmodeled_kinds").is_some()
+                && !matches!(fmt.as_str(), "auto" | "k8s" | "k8s_rbac")
+            {
                 return Err(format!(
-                    "{pa}.skip_unmodeled_kinds: only applies to format 'k8s' or 'auto'"
+                    "{pa}.skip_unmodeled_kinds: only applies to format 'k8s', 'k8s_rbac' or 'auto'"
                 ));
             }
             (

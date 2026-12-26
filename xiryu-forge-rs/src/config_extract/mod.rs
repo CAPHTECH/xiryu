@@ -1,14 +1,18 @@
 //! Infrastructure configuration extractors (`compose`, `k8s`, `terraform`) lowering to `.dsl`.
 //! Canonical implementation (ported from the pure-Python `config_extract.py`, deleted in Issue #137 P2a); zero external dependencies.
 
+pub mod aws_iam_impl;
+pub mod aws_iam_spec;
 pub mod cidr;
 pub mod compose_k8s;
+pub mod k8s_rbac_impl;
+pub mod k8s_rbac_spec;
 pub mod openapi_impl;
 pub mod openapi_spec;
 pub mod terraform;
 pub mod yaml;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::io::Read as _;
 use std::path::PathBuf;
@@ -16,13 +20,29 @@ use std::process::ExitCode;
 
 use crate::json::Json;
 
-use self::compose_k8s::{extract_compose, extract_k8s, is_k8s_recognized_kind, normalize_ignore_kinds};
+use self::aws_iam_impl::DefaultAwsIamExtractor;
+use self::aws_iam_spec::{AwsIamExtractor, AWS_IAM_SCHEMA_V1};
+use self::compose_k8s::{
+    extract_compose, extract_k8s, is_k8s_recognized_kind, normalize_ignore_kinds, K8sExtractOutput,
+};
+use self::k8s_rbac_impl::DefaultK8sRbacExtractor;
+use self::k8s_rbac_spec::{
+    K8sRbacExtractOptions, K8sRbacExtractor, K8S_RBAC_KINDS, K8S_RBAC_LIST_KINDS,
+};
 use self::openapi_impl::DefaultOpenApiExtractor;
 use self::openapi_spec::OpenApiExtractor;
 use self::terraform::extract_terraform;
 use self::yaml::{map_get, parse_json_no_dups, parse_yaml_docs, JsonErr, Val};
 
-pub const SUPPORTED_FORMATS: [&str; 5] = ["auto", "compose", "k8s", "openapi", "terraform"];
+pub const SUPPORTED_FORMATS: [&str; 7] = [
+    "auto",
+    "aws_iam",
+    "compose",
+    "k8s",
+    "k8s_rbac",
+    "openapi",
+    "terraform",
+];
 
 pub const DB_PORTS: &[i64] = &[
     1433, 1521, 3306, 5432, 5984, 6379, 9042, 9200, 11211, 26257, 27017,
@@ -259,6 +279,73 @@ fn is_k8s_doc(doc: &Val) -> bool {
     false
 }
 
+fn is_k8s_rbac_doc(doc: &Val) -> bool {
+    let Some(entries) = doc.as_map() else {
+        return false;
+    };
+    let Some(kind) = map_get(entries, "kind").and_then(Val::as_str) else {
+        return false;
+    };
+    K8S_RBAC_KINDS.contains(&kind) || K8S_RBAC_LIST_KINDS.contains(&kind)
+}
+
+pub fn extract_k8s_rbac_with_options(
+    text: &str,
+    label: &str,
+    skip_unmodeled_kinds: bool,
+) -> Result<K8sExtractOutput, ConfigExtractError> {
+    let docs = try_parse_json_or_yaml(text)?;
+    let opts = K8sRbacExtractOptions {
+        skip_unmodeled_kinds,
+    };
+    let extractor = DefaultK8sRbacExtractor;
+    let model = extractor
+        .extract_model(&docs, &opts)
+        .map_err(|e| ConfigExtractError::new(e.to_string()))?;
+    let source = if label.is_empty() { "k8s_rbac" } else { label };
+    let dsl = if model.empty_reason.is_some() {
+        String::new()
+    } else {
+        extractor.render_dsl(&model, source)
+    };
+    Ok(K8sExtractOutput {
+        dsl,
+        warnings: model.warnings,
+        unmodeled_kinds: model.unmodeled_kinds,
+        empty_reason: model.empty_reason,
+    })
+}
+
+pub fn extract_aws_iam_with_options(
+    text: &str,
+    label: &str,
+) -> Result<K8sExtractOutput, ConfigExtractError> {
+    let docs = try_parse_json_or_yaml(text)?;
+    let non_null: Vec<&Val> = docs.iter().filter(|d| !matches!(d, Val::Null)).collect();
+    if non_null.len() != 1 {
+        return Err(ConfigExtractError::new(format!(
+            "expected exactly one AWS IAM document, found {}",
+            non_null.len()
+        )));
+    }
+    let extractor = DefaultAwsIamExtractor;
+    let model = extractor
+        .extract_model(non_null[0])
+        .map_err(|e| ConfigExtractError::new(e.to_string()))?;
+    let source = if label.is_empty() { "aws_iam" } else { label };
+    let dsl = if model.empty_reason.is_some() {
+        String::new()
+    } else {
+        extractor.render_dsl(&model, source)
+    };
+    Ok(K8sExtractOutput {
+        dsl,
+        warnings: model.warnings,
+        unmodeled_kinds: BTreeMap::new(),
+        empty_reason: model.empty_reason,
+    })
+}
+
 pub fn detect_format(text: &str, filename: &str) -> Result<String, ConfigExtractError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let file_hint = if filename.is_empty() {
@@ -282,6 +369,9 @@ pub fn detect_format(text: &str, filename: &str) -> Result<String, ConfigExtract
 
     if non_null.len() == 1 {
         if let Some(root) = non_null[0].as_map() {
+            if map_get(root, "schema").and_then(Val::as_str) == Some(AWS_IAM_SCHEMA_V1) {
+                return Ok("aws_iam".to_string());
+            }
             if map_get(root, "openapi").is_some() || map_get(root, "swagger").is_some() {
                 return Ok("openapi".to_string());
             }
@@ -302,6 +392,10 @@ pub fn detect_format(text: &str, filename: &str) -> Result<String, ConfigExtract
         return Ok("k8s".to_string());
     }
 
+    if non_null.iter().any(|d| is_k8s_rbac_doc(d)) {
+        return Ok("k8s_rbac".to_string());
+    }
+
     if non_null.len() == 1 {
         if let Some(root) = non_null[0].as_map() {
             if let Some(svcs) = map_get(root, "services").and_then(Val::as_map) {
@@ -313,7 +407,7 @@ pub fn detect_format(text: &str, filename: &str) -> Result<String, ConfigExtract
     }
 
     Err(ConfigExtractError::new(format!(
-        "cannot detect config format{file_hint}: expected Docker Compose (`services:`), Kubernetes manifest (`apiVersion`/`kind`), OpenAPI (`openapi:`), or Terraform plan JSON (`planned_values.root_module`)"
+        "cannot detect config format{file_hint}: expected Docker Compose (`services:`), Kubernetes manifest (`apiVersion`/`kind`), OpenAPI (`openapi:`), AWS IAM (`schema: {AWS_IAM_SCHEMA_V1}`), or Terraform plan JSON (`planned_values.root_module`)"
     )))
 }
 
@@ -352,8 +446,22 @@ pub fn extract_config_with_warnings(
         )));
     }
     match actual_fmt.as_str() {
+        "aws_iam" => {
+            let out = extract_aws_iam_with_options(text, filename)?;
+            if let Some(reason) = out.empty_reason {
+                return Err(ConfigExtractError::new(reason));
+            }
+            Ok((out.dsl, out.warnings))
+        }
         "compose" => Ok((extract_compose(text, max_replicas, emit_pools)?, Vec::new())),
         "k8s" => extract_k8s(text, max_replicas, emit_pools, ignore_kinds),
+        "k8s_rbac" => {
+            let out = extract_k8s_rbac_with_options(text, filename, false)?;
+            if let Some(reason) = out.empty_reason {
+                return Err(ConfigExtractError::new(reason));
+            }
+            Ok((out.dsl, out.warnings))
+        }
         "openapi" => {
             let docs = try_parse_json_or_yaml(text)?;
             let non_null: Vec<&Val> = docs.iter().filter(|d| !matches!(d, Val::Null)).collect();

@@ -796,7 +796,7 @@ pub(crate) const DOMAIN_INIT: Cmd = cmd(
 );
 
 pub(crate) const DOMAIN_EXTRACT: Cmd = Cmd {
-    usage: "usage: xiryu domain extract [-h] [-o PATH] [--max-replicas N] [--emit-pools] [--ignore-kind KIND] {auto,compose,k8s,openapi,terraform} input",
+    usage: "usage: xiryu domain extract [-h] [-o PATH] [--max-replicas N] [--emit-pools] [--ignore-kind KIND] {auto,aws_iam,compose,k8s,k8s_rbac,openapi,terraform} input",
     opts: &[
         val(&["-o", "--output"]),
         int(&["--max-replicas"]),

@@ -1,0 +1,49 @@
+# Built-in `xiryu guard` pack: Kubernetes RBAC privilege escalation (data only; schema xiryu-guard-pack/v1).
+# One unit = one directory of manifests because ServiceAccounts, Roles, and Bindings live across files.
+schema = "xiryu-guard-pack/v1"
+
+[pack]
+name = "k8s_rbac"
+description = "Kubernetes RBAC manifests: multi-hop escalation to cluster-admin, wildcard privileges, secret-read escalation, and impersonation"
+extractor = "config_policy"
+format = "k8s_rbac"
+unit = "directory"
+# Skip non-RBAC Kubernetes kinds (Deployment, Service, ConfigMap, ...) while disclosing them explicitly.
+skip_unmodeled_kinds = true
+
+[target]
+include = ["**/*.yaml", "**/*.yml"]
+exclude = ["**/kustomization.yaml", "**/kustomization.yml", "**/skaffold.yaml", "**/skaffold.yml", "**/.github/**", "**/.vscode/**", "**/node_modules/**"]
+
+[[check]]
+id = "k8s-rbac.no-escalation-to-admin"
+property = "require_auth"
+each = "subj_*_no_admin_escalation"
+expr = "{var}"
+message = "A subject can reach cluster-admin directly or through a multi-hop RBAC escalation path"
+hint = "remove cluster-admin/wildcard bindings, impersonate, pod/token creation over privileged ServiceAccounts, or RBAC bind/escalate permissions (or waive intentional break-glass accounts)"
+locate = "roleRef:"
+
+[[check]]
+id = "k8s-rbac.no-wildcard-privilege"
+property = "forbid_flag"
+expr = "has_wildcard_privilege"
+message = "A bound Role or ClusterRole grants wildcard ('*') apiGroups, resources, or verbs"
+hint = "replace wildcard '*' entries with explicit least-privilege apiGroups, resources, and verbs"
+locate = "\"*\""
+
+[[check]]
+id = "k8s-rbac.no-secret-read-escalation"
+property = "forbid_flag"
+expr = "has_secret_read_escalation"
+message = "A subject can read secrets cluster-wide or via an escalation path"
+hint = "scope secret read permissions to specific namespaces and resourceNames, and isolate secret-reading ServiceAccounts from impersonate/token/pod-create rights"
+locate = "secrets"
+
+[[check]]
+id = "k8s-rbac.no-unrestricted-impersonate"
+property = "forbid_flag"
+expr = "has_impersonate_privilege"
+message = "A bound Role or ClusterRole grants impersonate privilege"
+hint = "remove the 'impersonate' verb or waive explicitly approved impersonation proxies"
+locate = "impersonate"

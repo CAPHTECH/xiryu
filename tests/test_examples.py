@@ -252,6 +252,7 @@ DOCS = {
     "security/README.md",
     "composition/multi_vendor/README.md",
     "api/openapi_security/README.md",
+    "guard/rbac_iam_README.md",
     "trace_check/recipes/README.md",
     "trace_check/polyglot/README.md",
     "poc_approval/requirements.md",
@@ -319,6 +320,16 @@ GUARD_EXAMPLES = {
     "api/openapi_security/openapi_v2_relaxed.yaml",
     "api/openapi_security/policy_v1.dsl",
     "api/openapi_security/policy_v2.dsl",
+    # K8s RBAC & AWS IAM multi-hop escalation `guard` fixtures (tests/test_rbac_iam_guard.py)
+    "guard/k8s_rbac_safe/sa_and_role.yaml",
+    "guard/k8s_rbac_safe/binding.yaml",
+    "guard/k8s_rbac_unsafe/sa.yaml",
+    "guard/k8s_rbac_unsafe/roles.yaml",
+    "guard/k8s_rbac_unsafe/bindings.yaml",
+    "guard/aws_iam_safe/iam_safe.json",
+    "guard/aws_iam_safe/iam_scp_blocked.json",
+    "guard/aws_iam_unsafe/iam_multihop_unsafe.json",
+    "guard/aws_iam_unsafe/tf_iam_plan_unsafe.json",
 }
 
 # `xiryu contract check` inputs (Issue #377); exercised in tests/test_contract_gate.py.

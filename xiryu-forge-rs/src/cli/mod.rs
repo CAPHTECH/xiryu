@@ -2520,7 +2520,7 @@ fn cmd_domain_extract(args: &[String]) -> ExitCode {
     };
     if !SUPPORTED_FORMATS.contains(&fmt.as_str()) {
         return CliErr::msg(format!(
-            "argument format: invalid choice: {fmt:?} (choose from 'auto', 'compose', 'k8s', 'openapi', 'terraform')"
+            "argument format: invalid choice: {fmt:?} (choose from 'auto', 'aws_iam', 'compose', 'k8s', 'k8s_rbac', 'openapi', 'terraform')"
         ))
         .print_and_exit();
     }

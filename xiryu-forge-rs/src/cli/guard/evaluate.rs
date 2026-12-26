@@ -1,6 +1,7 @@
 use super::*;
 use crate::config_extract::{
-    compose_k8s::extract_k8s_with_options, detect_format, extract_config_with_warnings,
+    compose_k8s::extract_k8s_with_options, detect_format, extract_aws_iam_with_options,
+    extract_config_with_warnings, extract_k8s_rbac_with_options,
 };
 use crate::solver::SolverConfig;
 use crate::sql_extract::{extract_sql_migration, StdinSource};
@@ -123,6 +124,41 @@ fn extract_unit(text: &str, fmt: &str, label: &str, p: &Pack) -> Result<ExtractO
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("");
+    if fmt == "k8s_rbac" {
+        let out = extract_k8s_rbac_with_options(text, name, p.skip_unmodeled)
+            .map_err(|e| one_line(&e.0))?;
+        for w in out.warnings {
+            eprintln!("{w}")
+        }
+        return if let Some(reason) = out.empty_reason {
+            Ok(ExtractOutcome::NotApplicable {
+                reason,
+                unmodeled: out.unmodeled_kinds,
+            })
+        } else {
+            Ok(ExtractOutcome::Facts {
+                facts: out.dsl,
+                unmodeled: out.unmodeled_kinds,
+            })
+        };
+    }
+    if fmt == "aws_iam" {
+        let out = extract_aws_iam_with_options(text, name).map_err(|e| one_line(&e.0))?;
+        for w in out.warnings {
+            eprintln!("{w}")
+        }
+        return if let Some(reason) = out.empty_reason {
+            Ok(ExtractOutcome::NotApplicable {
+                reason,
+                unmodeled: out.unmodeled_kinds,
+            })
+        } else {
+            Ok(ExtractOutcome::Facts {
+                facts: out.dsl,
+                unmodeled: out.unmodeled_kinds,
+            })
+        };
+    }
     let (facts, warnings) = extract_config_with_warnings(text, fmt, name, p.replicas, false, &[])
         .map_err(|e| one_line(&e.0))?;
     for w in warnings {
@@ -436,6 +472,13 @@ fn unit(
                 )]
             }
         };
+        let fmt = if p.fmt == "k8s_rbac" && matches!(fmt.as_str(), "k8s" | "k8s_rbac") {
+            "k8s_rbac".to_string()
+        } else if p.fmt == "aws_iam" && matches!(fmt.as_str(), "aws_iam" | "terraform") {
+            "aws_iam".to_string()
+        } else {
+            fmt
+        };
         if p.fmt != "auto" && fmt != p.fmt {
             if a.stdin {
                 return vec![error(
@@ -476,7 +519,7 @@ fn unit(
         )];
     }
     let first = inputs[0].0;
-    if inputs.len() > 1 && detected != "k8s" {
+    if inputs.len() > 1 && !matches!(detected.as_str(), "k8s" | "k8s_rbac") {
         return vec![error(
             name,
             first,

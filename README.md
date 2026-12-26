@@ -408,7 +408,7 @@ outlive it.
 ## CI guard: `xiryu guard` and the GitHub Action
 
 `xiryu guard <pack> [target ...]` runs extract -> default policy -> check in one command. A pack is a data-only
-`.toml` file (built-in: `k8s`, `compose`, `openapi`, `terraform`, `postgres`, `mysql`) that selects one of the two bundled
+`.toml` file (built-in: `k8s`, `k8s_rbac`, `compose`, `openapi`, `aws_iam`, `terraform`, `postgres`, `mysql`) that selects one of the two bundled
 extractors and lists the checks; it cannot run commands. Other extractors only through a pipe
 (`terraform show -json plan.out | xiryu guard --from-stdin terraform`). Waivers need a target, a check and a reason
 (expired ones fail; `--strict` lists and audit-logs every waiver), `--sarif` writes SARIF 2.1.0, and
