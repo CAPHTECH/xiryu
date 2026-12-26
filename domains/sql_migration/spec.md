@@ -8,7 +8,7 @@ Users declare initial tables, application releases, and sequential DDL / rolling
 - UTF-8 text; `# ...` and `-- ...` start line comments running to the end of the line.
 - Statements are delimited by newlines or optional `;`. Newlines are ignored inside `[ ... ]` lists and `( ... )` parameter lists.
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`.
-- Integer literals are non-negative decimal integers without leading zeros (`0` or `[1-9][0-9]*`).
+- Integer literals are non-negative decimal integers without leading zeros (`0` or `[1-9][0-9]*`). In the native Rust engine (`xiryu-forge-rs/src/sql_migration/`), integer literals must fit in `usize` (huge integers exceeding `usize::MAX` are rejected fail-closed as an error).
 
 ## Top-Level Directives
 
@@ -93,4 +93,4 @@ At every `mig_pc` in `0..M`, enabled application traffic and rollback actions in
 - Actions: `act_mig_<i>`, `act_read_<r>`, `act_write_<r>`, `act_sdel_<len(r)>_<r>__<t>`, `act_hdel_<len(r)>_<r>__<t>`, and `act_rollback` (or `trans false` when 0 actions exist).
 
 ## Bounded Verification & Guarantee Scope
-`VERIFIED` guarantees safety within `0..horizon` steps (`mode bmc`), cross-checked by 1-step DRAT translation validation (`xiryu-kernel`) and explicit-state BFS (`reference.py:evaluate`), calibrated across 34 semantic mutants (`SEMANTIC_MUTANTS`) and 19 injected translator faults (`FAULTS`). Note that `min_horizon = M + (2 if releases and (allow_rollback or soft_deletes) else (1 if releases else 0))` is only a minimum execution lower bound; deeper concurrent interleavings may require a larger explicit `horizon` (or omitting `horizon` to use the default `M + 4`).
+`VERIFIED` guarantees safety within `0..horizon` steps (`mode bmc`), cross-checked by 1-step DRAT translation validation (`xiryu-kernel`) and explicit-state BFS (`reference.py:evaluate`), calibrated across 34 semantic mutants (`SEMANTIC_MUTANTS`) and 19 injected translator faults (`FAULTS`). Note that native `xiryu guard postgres|mysql` runs DRAT-certified BMC + 1-step DRAT TV (Path A `.xry` ≡ Path B `BSemantics`) without invoking Python; explicit-state BFS cross-checking (`reference.py:evaluate()`) and the acceptance gate run via `xiryu domain check sql_migration` / `xiryu check --domain sql_migration`. Note that `min_horizon = M + (2 if releases and (allow_rollback or soft_deletes) else (1 if releases else 0))` is only a minimum execution lower bound; deeper concurrent interleavings may require a larger explicit `horizon` (or omitting `horizon` to use the default `M + 4`).

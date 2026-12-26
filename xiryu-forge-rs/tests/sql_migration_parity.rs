@@ -121,3 +121,130 @@ fn all_repo_sqlm_examples_pass_correspondence_and_tv() {
         assert_eq!(checked, files.len());
     }
 }
+
+#[test]
+fn tv_catches_path_a_fault_injections_across_fault_families() {
+    use xiryu_forge_rs::tv::validate_translation;
+
+    let Some(cfg) = solver_cfg() else {
+        panic!("xiryu-kernel / cadical required for fault-injection DRAT TV test");
+    };
+
+    const SPEC_LOCK_NULL_FRAME: &str = r#"
+dialect postgres
+table users {
+    col id pk
+    col email not_null
+}
+migration {
+    add_column users.bio nullable
+    set_not_null users.bio
+}
+check read_write_safety, backfill_safety, zero_downtime_lock
+"#;
+
+    const SPEC_FK: &str = r#"
+dialect postgres
+table users {
+    col id pk
+}
+table orders {
+    col id pk
+    col user_id nullable
+    fk user_id -> users.id on_delete restrict
+}
+migration {
+    drop_column orders.user_id
+    drop_column users.id
+}
+check fk_integrity
+"#;
+
+    const SPEC_SOFT_DELETE: &str = r#"
+dialect postgres
+table users {
+    col id pk
+    col deleted_at nullable soft_delete
+}
+table orders {
+    col id pk
+    col user_id nullable
+    fk user_id -> users.id on_delete cascade
+}
+release v1 {
+    reads: [users.id, users.deleted_at, orders.id, orders.user_id]
+    soft_deletes: [users]
+}
+check soft_delete_integrity
+"#;
+
+    let cases: Vec<(&str, &str, &str, &str)> = vec![
+        (
+            "dropped_lock_check",
+            SPEC_LOCK_NULL_FRAME,
+            "(next.err_blocking_lock <-> (err_blocking_lock or (col_ex_5_users__bio and not (col_chknn_5_users__bio and col_chkval_5_users__bio))))",
+            "(next.err_blocking_lock <-> err_blocking_lock)",
+        ),
+        (
+            "dropped_null_check",
+            SPEC_LOCK_NULL_FRAME,
+            "(next.err_null_constraint <-> (err_null_constraint or (col_ex_5_users__bio and col_null_5_users__bio)))",
+            "(next.err_null_constraint <-> err_null_constraint)",
+        ),
+        (
+            "guard_inversion",
+            SPEC_LOCK_NULL_FRAME,
+            "action act_mig_0: mig_pc==0 =>",
+            "action act_mig_0: mig_pc!=0 =>",
+        ),
+        (
+            "missing_frame",
+            SPEC_LOCK_NULL_FRAME,
+            "next.mig_pc==1 and ",
+            "next.mig_pc==1 and (next.col_nn_5_users__email or not next.col_nn_5_users__email) and ",
+        ),
+        (
+            "dropped_fk_check",
+            SPEC_FK,
+            "(next.err_fk_integrity <-> (err_fk_integrity or fk_act_0))",
+            "(next.err_fk_integrity <-> err_fk_integrity)",
+        ),
+        (
+            "dropped_soft_delete_check",
+            SPEC_SOFT_DELETE,
+            "(next.err_soft_delete <-> (err_soft_delete or (col_ex_5_users__deleted_at and fk_act_0)))",
+            "(next.err_soft_delete <-> err_soft_delete)",
+        ),
+    ];
+
+    for (label, src, needle, repl) in cases {
+        let xry = translator::translate(src)
+            .unwrap_or_else(|e| panic!("{label}: translate failed: {e}"));
+        let sem = reference::semantics(src)
+            .unwrap_or_else(|e| panic!("{label}: reference failed: {e}"));
+
+        // Baseline must PASS DRAT TV.
+        let base_spec = parse_xry_spec(&xry)
+            .unwrap_or_else(|e| panic!("{label}: base parse_xry failed: {e}"));
+        let base_tv = validate_translation(&cfg, &sem, &base_spec)
+            .unwrap_or_else(|e| panic!("{label}: base validate_translation error: {e:?}"));
+        assert_eq!(base_tv.status, "PASS", "{label}: expected baseline TV PASS");
+        assert!(base_tv.obligations_checked() > 0, "{label}: expected >0 TV obligations");
+
+        // Mutated Path A must contain needle and be caught as FAIL by DRAT TV.
+        assert!(
+            xry.contains(needle),
+            "{label}: needle not found in translated .xry:\nneedle={needle}\n{xry}"
+        );
+        let mutated_xry = xry.replacen(needle, repl, 1);
+        let mut_spec = parse_xry_spec(&mutated_xry)
+            .unwrap_or_else(|e| panic!("{label}: mutated parse_xry failed: {e}"));
+        let mut_tv = validate_translation(&cfg, &sem, &mut_spec)
+            .unwrap_or_else(|e| panic!("{label}: mutated validate_translation error: {e:?}"));
+        assert_eq!(
+            mut_tv.status, "FAIL",
+            "{label}: expected DRAT TV FAIL on injected fault, got {} ({})",
+            mut_tv.status, mut_tv.reason
+        );
+    }
+}

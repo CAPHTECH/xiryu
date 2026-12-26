@@ -115,6 +115,7 @@ pub(super) struct Selection {
     pub excluded: usize,
     pub notes: Vec<String>,
     pub unmodeled_kinds: BTreeMap<String, usize>,
+    pub sql_no_releases: bool,
 }
 
 struct Walk<'a> {
@@ -256,17 +257,110 @@ fn find<'a>(a: &'a Args, include: &'a [String], exclude: &[String], format: &str
     Ok(w)
 }
 
-/// The files that a run reads from its targets, before it writes anything. Problems are left to `discover`.
-pub(super) fn reads(a: &Args) -> Vec<String> {
-    let Some((include, exclude, format, releases)) = pack::selects(&a.pack).filter(|_| !a.stdin) else { return vec![] };
-    let globs = a.include.iter().chain(&a.exclude);
-    let Some(cwd) = std::env::current_dir().ok().filter(|_| globs.clone().all(|g| valid_glob(g).is_ok())) else { return vec![] };
-    let mut files = find(a, &include, &exclude, &format, &cwd).map(|w| w.files).unwrap_or_default();
-    if !releases.is_empty() {
-        let next_to: BTreeSet<_> = files.iter().map(|f| format!("{}/{releases}", parent(f))).collect();
-        files.extend(next_to);
+/// Collect files inside `dir` that should be protected from output overwrite.
+///
+/// When `include` is `None`, every existing file or symlink under `dir` is protected
+/// (used when a custom pack file exists on disk but fails to parse). When `include`
+/// is `Some(globs)`, files and symlinks matching any glob are protected regardless of
+/// `--exclude` or symlink skipping; if `releases` is non-empty, sibling manifests with
+/// that file name in any walked directory are also protected.
+fn walk_protect(
+    dir: &Path,
+    cwd: &Path,
+    include: Option<&[String]>,
+    releases: &str,
+    out: &mut BTreeSet<String>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut dirs = Vec::new();
+    let mut matched_here = false;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.to_str().is_none() {
+            continue;
+        }
+        let Ok(meta) = p.symlink_metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            if !matches!(
+                p.file_name().and_then(|n| n.to_str()),
+                Some(".git" | ".hg" | ".svn")
+            ) {
+                dirs.push(p);
+            }
+            continue;
+        }
+        let label = relative(&p, cwd);
+        let is_release = !releases.is_empty()
+            && p.file_name().and_then(|n| n.to_str()) == Some(releases);
+        let matched = match include {
+            None => true,
+            Some(globs) => is_release || globs.iter().any(|g| glob(g, &label)),
+        };
+        if matched {
+            matched_here |= !is_release;
+            out.insert(label);
+        }
     }
-    files
+    if matched_here && !releases.is_empty() {
+        let rel_path = dir.join(releases);
+        out.insert(relative(&rel_path, cwd));
+    }
+    dirs.sort();
+    for d in dirs {
+        walk_protect(&d, cwd, include, releases, out);
+    }
+}
+
+/// The files that a run may read from its targets, collected defensively before anything is written.
+///
+/// Missing sibling targets, invalid CLI globs, `--exclude` patterns, symlinks, and unreadable
+/// custom pack files never suppress protection of existing target files.
+pub(super) fn reads(a: &Args) -> Vec<String> {
+    if a.stdin || a.pack.is_empty() {
+        return vec![];
+    }
+    let Ok(cwd) = std::env::current_dir() else {
+        return vec![];
+    };
+    let (include_owned, releases): (Option<Vec<String>>, String) = match pack::selects(&a.pack) {
+        Some((pack_inc, _pack_exc, _format, rel)) => {
+            let mut inc = pack_inc;
+            for g in &a.include {
+                if valid_glob(g).is_ok() && !inc.contains(g) {
+                    inc.push(g.clone());
+                }
+            }
+            (Some(inc), rel)
+        }
+        None if Path::new(&a.pack).is_file() => (None, String::new()),
+        None => return vec![],
+    };
+    let include_ref = include_owned.as_deref();
+    let mut files = BTreeSet::new();
+    let roots: Vec<PathBuf> = if a.targets.is_empty() {
+        vec![PathBuf::from(".")]
+    } else {
+        a.targets.iter().map(PathBuf::from).collect()
+    };
+    for path in roots {
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            walk_protect(&path, &cwd, include_ref, &releases, &mut files);
+        } else {
+            let label = relative(&path, &cwd);
+            if !releases.is_empty() {
+                files.insert(format!("{}/{releases}", parent(&label)));
+            }
+            files.insert(label);
+        }
+    }
+    files.into_iter().collect()
 }
 
 pub(super) fn discover(a: &Args, p: &Pack, cwd: &Path) -> Result<Selection, String> {
