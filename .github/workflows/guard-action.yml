@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.12
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -82,24 +84,100 @@ jobs:
           sarif-file: guard-waived.sarif
           upload-sarif: "false"
 
+      - name: Stage SQL migration fixtures under migrations/ layout
+        run: |
+          set -euo pipefail
+          mkdir -p pg-smoke-safe pg-smoke-unsafe
+          cp -r examples/db/sql_pr_safe pg-smoke-safe/migrations
+          cp -r examples/db/sql_pr_unsafe pg-smoke-unsafe/migrations
+
+      - name: Action on safe PostgreSQL migration (expect exit 0)
+        id: pg-safe
+        uses: ./
+        with:
+          version: v0.0.0
+          xiryu-path: xiryu-forge-rs/target/release/xiryu
+          pack: postgres
+          targets: pg-smoke-safe
+          sarif-file: guard-pg-safe.sarif
+          upload-sarif: "false"
+
+      - name: Action on unsafe PostgreSQL migration (expect exit 1)
+        id: pg-unsafe
+        continue-on-error: true
+        uses: ./
+        with:
+          version: v0.0.0
+          xiryu-path: xiryu-forge-rs/target/release/xiryu
+          pack: postgres
+          targets: pg-smoke-unsafe
+          sarif-file: guard-pg-unsafe.sarif
+          upload-sarif: "false"
+
+      - name: Contract action on repo xiryu-contract.toml (expect exit 0)
+        id: contract-repo
+        uses: ./contract
+        with:
+          version: v0.0.0
+          xiryu-path: xiryu-forge-rs/target/release/xiryu
+          manifest: xiryu-contract.toml
+          json-file: contract-repo.json
+          evidence-file: contract-repo-evidence.json
+          sarif-file: contract-repo.sarif
+          markdown-file: contract-repo.md
+          upload-sarif: "false"
+
+      - name: Contract action on example manifest (expect exit 0)
+        id: contract-example
+        uses: ./contract
+        with:
+          version: v0.0.0
+          xiryu-path: xiryu-forge-rs/target/release/xiryu
+          manifest: examples/contract_gate/xiryu-contract.toml
+          json-file: contract-example.json
+          evidence-file: contract-example-evidence.json
+          sarif-file: contract-example.sarif
+          markdown-file: contract-example.md
+          upload-sarif: "false"
+
       - name: Check outputs and SARIF
         env:
           SAFE_CODE: ${{ steps.safe.outputs.exit-code }}
           UNSAFE_CODE: ${{ steps.unsafe.outputs.exit-code }}
           UNSAFE_OUTCOME: ${{ steps.unsafe.outcome }}
           WAIVED_CODE: ${{ steps.waived.outputs.exit-code }}
+          PG_SAFE_CODE: ${{ steps.pg-safe.outputs.exit-code }}
+          PG_UNSAFE_CODE: ${{ steps.pg-unsafe.outputs.exit-code }}
+          PG_UNSAFE_OUTCOME: ${{ steps.pg-unsafe.outcome }}
+          CONTRACT_REPO_CODE: ${{ steps.contract-repo.outputs.exit-code }}
+          CONTRACT_EXAMPLE_CODE: ${{ steps.contract-example.outputs.exit-code }}
         run: |
           set -euo pipefail
           test "$SAFE_CODE" = 0
           test "$UNSAFE_CODE" = 1
           test "$UNSAFE_OUTCOME" = failure
           test "$WAIVED_CODE" = 0
+          test "$PG_SAFE_CODE" = 0
+          test "$PG_UNSAFE_CODE" = 1
+          test "$PG_UNSAFE_OUTCOME" = failure
+          test "$CONTRACT_REPO_CODE" = 0
+          test "$CONTRACT_EXAMPLE_CODE" = 0
           test -s guard-audit.jsonl
+          test -s contract-repo.md
+          test -s contract-example.md
           python3 - <<'PY'
           import json, sys
           sys.path.insert(0, "tests")
           from test_guard import sarif_problems
-          for name in ("guard-safe.sarif", "guard-unsafe.sarif", "guard-waived.sarif"):
+          for name in (
+              "guard-safe.sarif",
+              "guard-unsafe.sarif",
+              "guard-waived.sarif",
+              "guard-pg-safe.sarif",
+              "guard-pg-unsafe.sarif",
+              "contract-repo.sarif",
+              "contract-example.sarif",
+          ):
               doc = json.load(open(name, encoding="utf-8"))
               problems = sarif_problems(doc)
               assert not problems, (name, problems)
@@ -107,18 +185,34 @@ jobs:
           assert any(r["ruleId"] == "compose.no-public-port" for r in unsafe), unsafe
           waived = json.load(open("guard-waived.sarif", encoding="utf-8"))["runs"][0]["results"]
           assert waived and all(r.get("suppressions") for r in waived), waived
-          print("SARIF ok")
+          pg_unsafe = json.load(open("guard-pg-unsafe.sarif", encoding="utf-8"))["runs"][0]["results"]
+          assert any(r["ruleId"] == "sql.zero-downtime-lock" for r in pg_unsafe), pg_unsafe
+          for rep_name, ev_name in (
+              ("contract-repo.json", "contract-repo-evidence.json"),
+              ("contract-example.json", "contract-example-evidence.json"),
+          ):
+              rep = json.load(open(rep_name, encoding="utf-8"))
+              assert rep["schema"] == "xiryu-contract-report/v1", (rep_name, rep.get("schema"))
+              ev = json.load(open(ev_name, encoding="utf-8"))
+              assert ev["schema"] == "xiryu-contract-evidence/v1", (ev_name, ev.get("schema"))
+          print("SARIF and contract outputs ok")
           PY
+          rm -rf pg-smoke-safe pg-smoke-unsafe
 
       - name: Version input is validated before installing
         run: |
           set +e
           INPUT_VERSION=latest bash action/guard-action.sh install
           code=$?
+          INPUT_VERSION=latest bash action/contract-action.sh install
+          ccode=$?
           set -e
           test "$code" = 2
+          test "$ccode" = 2
 
-      - name: Action test module
+      - name: Action test modules
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 tests/run_tests.py -p "test_guard_action.py"
+        run: |
+          python3 tests/run_tests.py -p "test_guard_action.py"
+          python3 tests/run_tests.py -p "test_contract_gate.py"
