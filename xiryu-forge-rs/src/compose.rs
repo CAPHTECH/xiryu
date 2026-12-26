@@ -2,6 +2,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod contracts;
+pub mod import_impl;
+pub mod import_spec;
 pub mod progress;
 mod xry;
 
