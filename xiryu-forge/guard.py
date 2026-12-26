@@ -1,7 +1,7 @@
 """`xiryu guard`: data-driven extract -> default policy -> check in one command (Issue #25).
 
 A *pack* (a built-in name or a `.toml` file, schema `xiryu-guard-pack/v1`) selects one of the two
-bundled extractors (`config_policy`: Compose / Kubernetes / Terraform plan JSON, via
+bundled extractors (`config_policy`: Compose / Kubernetes / OpenAPI 3.x / Terraform plan JSON, via
 `config_extract`; `sql_migration`: PostgreSQL / MySQL migrations, via `sql_extract`) and lists the
 policy checks to run on what it extracts. Each check becomes one bounded spec that is verified by the
 same pipeline as `check --domain config_policy` / `check --domain sql_migration`.
@@ -51,7 +51,7 @@ TOOL_URI = "https://github.com/CAPHTECH/xiryu"
 
 BUILTIN_PACK_DIR = Path(__file__).resolve().parent / "guard_packs"
 EXTRACTORS = ("config_policy", "sql_migration")
-CONFIG_FORMATS = ("auto", "compose", "k8s", "terraform")
+CONFIG_FORMATS = ("auto", "compose", "k8s", "openapi", "terraform")
 SQL_DIALECTS = ("postgres", "mysql")
 UNITS = ("file", "directory")
 # The properties of the shipped `config_policy` template (tests check this list against it).
@@ -1341,7 +1341,7 @@ def error_document(message: str) -> dict:
 
 # --------------------------------------------------------------------------------- CLI
 def add_arguments(p) -> None:
-    p.add_argument("pack", help="Built-in pack name (k8s, compose, terraform, postgres, mysql) or path to a .toml pack")
+    p.add_argument("pack", help="Built-in pack name (k8s, compose, terraform, openapi, postgres, mysql) or path to a .toml pack")
     p.add_argument("targets", nargs="*", metavar="target", help="Files or directories to check (default: .)")
     p.add_argument("--from-stdin", action="store_true", help="Read one input from stdin (output of an external extractor/renderer you run yourself)")
     p.add_argument("--stdin-name", default=None, metavar="NAME", help="Path reported for stdin input (SARIF location, waivers); default: stdin")

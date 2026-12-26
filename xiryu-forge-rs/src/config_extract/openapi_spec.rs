@@ -9,6 +9,10 @@ use std::fmt;
 
 use super::yaml::Val;
 
+/// Default upper bound for `ep_<id>_min_scopes` so `xiryu diff` across OpenAPI
+/// versions with differing scope counts retains matching `int` state domains.
+pub const DEFAULT_MIN_SCOPES_UPPER_BOUND: usize = 8;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenApiVersion {
     pub raw: String,
@@ -117,10 +121,12 @@ pub trait OpenApiExtractor {
     fn extract_model(&self, doc: &Val) -> Result<OpenApiSecurityModel, OpenApiExtractError>;
 
     /// Render a deterministic `config_policy`-compatible `.dsl` snippet declaring:
-    /// - Aggregate flags: `has_unauthenticated_endpoint`, `has_unauthenticated_admin_endpoint`,
-    ///   `has_public_callback`, `has_insecure_http_server`, `has_query_apikey_scheme` (with `assume`).
-    /// - Per endpoint (sorted by `ident`): `flags ep_<id>_auth, ep_<id>_admin, ep_<id>_has_callback`,
-    ///   `int ep_<id>_min_scopes 0..<max(min_scopes, 1)>`, and `assume` statements pinning each fact.
+    /// - Aggregate booleans (`var` + `assume [not ]...`): `has_unauthenticated_endpoint`,
+    ///   `has_unauthenticated_admin_endpoint`, `has_public_callback`, `has_insecure_http_server`,
+    ///   `has_query_apikey_scheme`.
+    /// - Per endpoint (sorted by `ident`): `var ep_<id>_auth`, `var ep_<id>_admin`,
+    ///   `var ep_<id>_has_callback`, `int ep_<id>_min_scopes 0..<max(min_scopes, DEFAULT_MIN_SCOPES_UPPER_BOUND)>`,
+    ///   and `assume` statements pinning each fact (`var`/`int` lines match `guard`'s scanner).
     fn render_dsl(&self, model: &OpenApiSecurityModel, source_label: &str) -> String;
 }
 
@@ -197,7 +203,10 @@ paths:
             dsl.contains("assume not has_unauthenticated_endpoint"),
             "dsl:\n{dsl}"
         );
-        assert!(dsl.contains("ep_get_orders_min_scopes"), "dsl:\n{dsl}");
+        assert!(
+            dsl.contains("int ep_get_orders_min_scopes 0..8"),
+            "dsl:\n{dsl}"
+        );
     }
 
     /// Oracle: `[Q3]` omitted operation `security` inherits root; `security: []` overrides to anonymous.

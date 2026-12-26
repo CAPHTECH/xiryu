@@ -1,0 +1,41 @@
+openapi: "3.0.3"
+info:
+  title: Orders API (Safe)
+  version: "1.0.0"
+servers:
+  - url: https://api.example.com/v1
+  - url: http://localhost:8080/v1
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    oauth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.example.com/oauth/token
+          scopes:
+            orders:read: Read orders
+            admin:audit: Read audit logs
+security:
+  - bearerAuth: []
+paths:
+  /orders:
+    get:
+      summary: List orders
+      security:
+        - oauth2: ["orders:read"]
+      responses:
+        "200":
+          description: ok
+  /admin/audit:
+    get:
+      summary: Read audit logs
+      tags: ["admin"]
+      security:
+        - oauth2: ["admin:audit"]
+      responses:
+        "200":
+          description: ok

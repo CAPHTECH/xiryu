@@ -193,7 +193,7 @@ fn guard_openapi_safe_passes_and_unsafe_fails_all_four_checks() {
 #[test]
 fn guard_openapi_waiver_allows_intentional_public_health_endpoint() {
     let dir = TempDir::new("xiryu-openapi-waiver");
-    let spec = dir.write(
+    let _spec = dir.write(
         "openapi.yaml",
         r#"
 openapi: "3.0.3"
@@ -208,29 +208,23 @@ paths:
           description: ok
 "#,
     );
-    let waivers = dir.write(
+    let _waivers = dir.write(
         "waivers.toml",
-        &format!(
-            r#"
+        r#"
 schema = "xiryu-guard-waivers/v1"
 
 [[waiver]]
-target = "{}"
+target = "openapi.yaml"
 check = "openapi.require-auth"
 reason = "Public liveness probe (test)"
 expires = 2099-12-31
 "#,
-            spec.to_str().expect("utf8")
-        ),
     );
-    let r = run_xiryu(&[
-        "guard",
-        "--json",
-        "openapi",
-        "--waivers",
-        waivers.to_str().expect("utf8"),
-        spec.to_str().expect("utf8"),
-    ]);
+    let r = Command::new(env!("CARGO_BIN_EXE_xiryu"))
+        .current_dir(&dir.0)
+        .args(["guard", "--json", "openapi", "--waivers", "waivers.toml", "openapi.yaml"])
+        .output()
+        .expect("run xiryu");
     assert_eq!(
         r.status.code(),
         Some(0),
@@ -326,13 +320,10 @@ paths:
         "m2.dsl",
         "mode bmc\nsteps 1\ninclude v2_facts.dsl\nvar served_unauth\ninit not served_unauth\naction call_orders: not ep_get_orders_auth and not served_unauth => next.served_unauth\nforbid false\n",
     );
-    let obs = dir.write("obs.toml", "schema = \"xiryu-diff-obs/v1\"\nobserve = [\"served_unauth\"]\n");
     let d = run_xiryu(&[
         "diff",
         "--domain",
         "config_policy",
-        "--obs",
-        obs.to_str().expect("utf8"),
         "--json",
         m1.to_str().expect("utf8"),
         m2.to_str().expect("utf8"),

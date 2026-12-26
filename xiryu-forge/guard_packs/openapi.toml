@@ -1,0 +1,46 @@
+# Built-in `xiryu guard` pack: OpenAPI 3.x / API Gateway specs (data only; schema xiryu-guard-pack/v1).
+schema = "xiryu-guard-pack/v1"
+
+[pack]
+name = "openapi"
+description = "OpenAPI 3.x / API Gateway specs: endpoint authentication, admin endpoint auth, non-loopback HTTP servers, query-string API keys"
+extractor = "config_policy"
+format = "openapi"
+unit = "file"
+
+[target]
+include = ["**/openapi*.yaml", "**/openapi*.yml", "**/openapi*.json"]
+exclude = ["**/.github/**", "**/.vscode/**", "**/node_modules/**"]
+
+[[check]]
+id = "openapi.require-auth"
+property = "require_auth"
+each = "ep_*_auth"
+expr = "{var}"
+message = "An endpoint allows unauthenticated access"
+hint = "require a security scheme on the operation (or root security), or waive intentional public endpoints such as /health"
+locate = "paths:"
+
+[[check]]
+id = "openapi.no-unauth-admin"
+property = "forbid_flag"
+expr = "has_unauthenticated_admin_endpoint"
+message = "An admin/internal endpoint allows unauthenticated access"
+hint = "require authentication on all admin, internal, debug, and metrics endpoints"
+locate = "admin"
+
+[[check]]
+id = "openapi.no-http-server"
+property = "forbid_flag"
+expr = "has_insecure_http_server"
+message = "A non-loopback server URL uses unencrypted http://"
+hint = "change servers[].url to https:// (loopback localhost/127.0.0.1/[::1] is exempt)"
+locate = "http://"
+
+[[check]]
+id = "openapi.no-query-apikey"
+property = "forbid_flag"
+expr = "has_query_apikey_scheme"
+message = "An apiKey security scheme passes credentials in the query string"
+hint = "move the apiKey from 'in: query' to 'in: header' or use Authorization bearer / OAuth2"
+locate = "in: query"

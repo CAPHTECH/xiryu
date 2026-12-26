@@ -36,6 +36,7 @@ DRAT-certified BMC via `xiryu-kernel` + `cadical`. The Python DSFL (`domains/sql
 | :--- | :--- | :--- | :--- |
 | `k8s` | `config_policy` / Kubernetes YAML | directory (all manifests of one directory, like `kubectl apply -f DIR`) | `k8s.no-nodeport`, `k8s.default-deny-ingress` (only if the unit has workloads), `k8s.pdb` (per Deployment/StatefulSet), `k8s.rolling-update-pdb` (per Deployment/StatefulSet), `k8s.pdb-allows-disruption` (per Deployment/StatefulSet with a matching PDB), `k8s.ingress-service-backend` (per Ingress with a service backend), `k8s.exposed-netpol-allow` (per Ingress/LB/NodePort-exposed workload in a default-deny namespace) |
 | `compose` | `config_policy` / Docker Compose | file | `compose.no-public-port`, `compose.healthcheck` (per service) |
+| `openapi` | `config_policy` / OpenAPI 3.x YAML/JSON | file | `openapi.require-auth` (per endpoint `ep_*_auth`), `openapi.no-unauth-admin`, `openapi.no-http-server`, `openapi.no-query-apikey` |
 | `terraform` | `config_policy` / `terraform show -json` plan | file | `tf.no-public-db`, `tf.no-broad-public-db`, `tf.db-not-publicly-accessible`, `tf.encrypted-storage` |
 | `postgres`, `mysql` | `sql_migration` | directory of `*.sql` (sorted) + optional `releases.toml` | `sql.zero-downtime-lock`, `sql.read-write-safety`, `sql.backfill-safety`, `sql.fk-integrity`, `sql.soft-delete-integrity` |
 
@@ -68,6 +69,16 @@ and `domains/sql_migration/spec.md` (`domain sql-extract`).
     least one NetworkPolicy with non-empty `ingress` rules.
   Runnable fixtures: `examples/guard/k8s_safe` (`PASS`, exit 0) and `examples/guard/k8s_unsafe` (`FAIL`,
   exit 1).
+- `openapi` reads OpenAPI `3.0.*` / `3.1.*` YAML and JSON files matching `**/openapi*.{yaml,yml,json}` and
+  checks strict `security` inheritance, `security: []`, empty `{}` OR-branch bypasses,
+  `x-amazon-apigateway-auth: { type: "NONE" }`, admin/internal endpoints (`admin`, `internal`, `debug`,
+  `metrics` path segments, `admin`/`internal` tags, `x-internal: true`, `x-visibility: "internal"`),
+  non-loopback `http://` server URLs, and `apiKey` schemes with `in: query`. Only local `#/...` `$ref`
+  pointers are resolved (no network/file I/O); Swagger 2.0, external `$ref`, missing/cyclic local `$ref`,
+  unknown `securitySchemes`, duplicate keys, and identifier collisions fail closed (exit `2`). Intentional
+  public routes (e.g., `/health`) can be waived via `xiryu-guard-waivers/v1`. Runtime auth middleware, JWT
+  signature/expiry validation, and gateway plugin implementations are unmodeled. Runnable fixtures:
+  `examples/api/openapi_security/`.
 - `terraform` reads **plan JSON only, not HCL** (`.tf`). Produce the plan in CI and pipe it:
   `terraform plan -out plan.out && terraform show -json plan.out | xiryu guard --from-stdin terraform`.
   A plan file written as UTF-16 with a byte order mark (PowerShell `>`) is read. A plan with only data
@@ -134,7 +145,7 @@ schema = "xiryu-guard-pack/v1"
 name = "compose-db-exposure"        # [a-z0-9_-]
 description = "..."
 extractor = "config_policy"         # or "sql_migration"
-format = "compose"                  # config_policy: auto | compose | k8s | terraform
+format = "compose"                  # config_policy: auto | compose | k8s | openapi | terraform
 unit = "file"                       # file | directory
 # config_policy only: ignore_kinds = [...], max_replicas = 4, skip_unmodeled_kinds = false
 # sql_migration only: dialect = "postgres" | "mysql", releases = "releases.toml", allow_rollback, horizon

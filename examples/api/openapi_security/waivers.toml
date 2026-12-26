@@ -1,0 +1,7 @@
+schema = "xiryu-guard-waivers/v1"
+
+[[waiver]]
+target = "examples/api/openapi_security/openapi_public_health.yaml"
+check = "openapi.require-auth"
+reason = "Intentional public /health liveness probe (no sensitive data)"
+expires = 2099-12-31

@@ -79,6 +79,11 @@ COMPOSITION_EXAMPLES = {
     "composition/system.toml", "composition/revised.toml",
     "composition/stock.xry", "composition/payment.xry",
     "composition/checkout.json", "composition/relaxed.json",
+    "composition/multi_vendor/app.dsl",
+    "composition/multi_vendor/idp.dsl",
+    "composition/multi_vendor/pay.dsl",
+    "composition/multi_vendor/safe.toml",
+    "composition/multi_vendor/unsafe.toml",
 }
 # Inputs exercised together by tests/test_refine.py.
 REFINE_EXAMPLE = {"refine/design.xry", "refine/requirements.xry", "refine/map.txt"}
@@ -227,6 +232,14 @@ DECLARATIVE_EXAMPLES = {
     "agent_ops/tool_approval_safe.dsl",
     "agent_ops/retry_idempotency_unsafe.dsl",
     "agent_ops/retry_idempotency_safe.dsl",
+    "security/fail_open_safe.dsl",
+    "security/fail_open_unsafe.dsl",
+    "security/ttl_replay_safe.dsl",
+    "security/ttl_replay_unsafe.dsl",
+    "security/revocation_safe.dsl",
+    "security/revocation_unsafe.dsl",
+    "security/info_flow_safe.dsl",
+    "security/info_flow_unsafe.dsl",
 }
 # Raw CNF/DRAT pairs checked directly by the kernel.
 KERNEL_EXPECTED = {
@@ -236,6 +249,9 @@ KERNEL_EXPECTED = {
 DOCS = {
     "README.md",
     "agent_ops/README.md",
+    "security/README.md",
+    "composition/multi_vendor/README.md",
+    "api/openapi_security/README.md",
     "trace_check/recipes/README.md",
     "trace_check/polyglot/README.md",
     "poc_approval/requirements.md",
@@ -294,6 +310,15 @@ GUARD_EXAMPLES = {
     "guard/k8s_unsafe/app.yaml",
     "guard/waivers.toml",
     "guard/custom_pack.toml",
+    # OpenAPI 3.x / API Gateway `guard openapi` & `domain extract openapi` (tests/test_openapi_guard.py)
+    "api/openapi_security/openapi_safe.yaml",
+    "api/openapi_security/openapi_unsafe.yaml",
+    "api/openapi_security/openapi_public_health.yaml",
+    "api/openapi_security/waivers.toml",
+    "api/openapi_security/openapi_v1.yaml",
+    "api/openapi_security/openapi_v2_relaxed.yaml",
+    "api/openapi_security/policy_v1.dsl",
+    "api/openapi_security/policy_v2.dsl",
 }
 
 # `xiryu contract check` inputs (Issue #377); exercised in tests/test_contract_gate.py.

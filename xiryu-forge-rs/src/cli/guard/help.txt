@@ -6,8 +6,8 @@ usage: xiryu guard [-h] [--from-stdin] [--stdin-name NAME] [--include GLOB]
                    pack [target ...]
 
 positional arguments:
-  pack                  Built-in pack name (k8s, compose, terraform, postgres,
-                        mysql) or path to a .toml pack
+  pack                  Built-in pack name (k8s, compose, terraform, openapi,
+                        postgres, mysql) or path to a .toml pack
   target                Files or directories to check (default: .)
 
 options:
