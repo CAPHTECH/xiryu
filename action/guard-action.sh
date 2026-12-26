@@ -53,6 +53,22 @@ cmd_run() {
   done <<<"${INPUT_TARGETS:-.}"
   local sarif="${INPUT_SARIF_FILE:-xiryu-guard.sarif}"
   [ -n "$sarif" ] && args+=(--sarif "$sarif")
+  if [ -n "${INPUT_INCLUDE:-}" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+      [ -z "$line" ] && continue
+      case "$line" in -*) die "input 'include' glob must not start with '-' (got '$line')" ;; esac
+      args+=(--include "$line")
+    done <<<"$INPUT_INCLUDE"
+  fi
+  if [ -n "${INPUT_EXCLUDE:-}" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+      [ -z "$line" ] && continue
+      case "$line" in -*) die "input 'exclude' glob must not start with '-' (got '$line')" ;; esac
+      args+=(--exclude "$line")
+    done <<<"$INPUT_EXCLUDE"
+  fi
   [ -n "${INPUT_WAIVERS:-}" ] && args+=(--waivers "$INPUT_WAIVERS")
   case "${INPUT_STRICT:-false}" in true) args+=(--strict) ;; false|"") ;; *) die "input 'strict' must be true or false" ;; esac
   [ -n "${INPUT_AUDIT_LOG:-}" ] && args+=(--audit-log "$INPUT_AUDIT_LOG")

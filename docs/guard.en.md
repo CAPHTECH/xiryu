@@ -267,7 +267,8 @@ outputs, exit codes), but a SHA pin is what makes the run reproducible. `version
 tag (`vMAJOR.MINOR.PATCH`); the action copies `install.sh` out of its own checkout and runs
 `install.sh --prebuilt --ref <version>`, which installs the SHA-256-verified single release archive of that
 tag (for v0.8.1 and earlier it also clones the tag), then checks `xiryu --version`. Inputs: `pack`, `targets` (one per line),
-`waivers`, `strict`, `audit-log`, `changed-only` (+ `base-ref`, default the pull request base SHA),
+`include` (optional globs, one per line; replaces the pack's default include globs, e.g. `**/*.sql` for SQL packs outside `migrations/`),
+`exclude` (optional globs, one per line), `waivers`, `strict`, `audit-log`, `changed-only` (+ `base-ref`, default the pull request base SHA),
 `sarif-file`, `upload-sarif` (default `true`; skipped for pull requests from forks, which cannot write
 security events), `xiryu-path` (use an existing binary instead of installing). Outputs: `exit-code`,
 `sarif-file`. The upload step uses `github/codeql-action/upload-sarif` pinned to a commit SHA; the last step
