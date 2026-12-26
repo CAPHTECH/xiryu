@@ -1,0 +1,9 @@
+schema = "xiryu-diff-allow/v1"
+
+[[allow]]
+id = "retire-legacy-hmac"
+direction = "removed"
+action = "auth_v1_hmac"
+pre = "not authed"
+post = "authed"
+reason = "Approved deprecation of legacy HMAC webhook auth after mTLS rollout"

@@ -1,0 +1,42 @@
+{
+  "schema": "xiryu-judgments/v1",
+  "spec": "examples/security/multi_vendor/cb_app.dsl",
+  "domain": "security_protocol",
+  "entries": [
+    {
+      "id": "MV-J1",
+      "title": "App can still grant access in normal healthy operation",
+      "status": "confirmed",
+      "kind": "capability",
+      "provenance": {
+        "source_tool": "manual",
+        "source_spec": "examples/security/multi_vendor/cb_app.dsl",
+        "source_domain": "security_protocol",
+        "source_ref": null,
+        "comparison_point": null,
+        "diff_status": null,
+        "observed_vars": ["access"]
+      },
+      "precondition": {
+        "initial_state": { "access": false },
+        "when": null
+      },
+      "action_sequence": ["grant"],
+      "common_inputs": [],
+      "choices": [],
+      "decision": {
+        "selected_choice": null,
+        "observation": null,
+        "generalization": "exact",
+        "generalize_scope": null,
+        "spec_expr": null,
+        "spec_expr_kind": null,
+        "capability_spec": "grant",
+        "must_enable_spec": null,
+        "annotation_id": null,
+        "decided_by": "security-owner",
+        "rationale": "Fail-closed hardening must keep normal grant reachable."
+      }
+    }
+  ]
+}

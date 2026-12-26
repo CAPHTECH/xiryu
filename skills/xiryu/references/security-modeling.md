@@ -71,3 +71,15 @@ Connect models to executable code, concurrency races, audit logs, and source-exe
 - **Keep independent code review** even after conformance and contract checks pass.
 - **Tool boundaries**: leave taint flows (SQLi/XSS), sinks, and secrets to **SAST** (CodeQL/Semgrep); crashers/parsers to **Fuzzing/DAST**; memory safety/ownership to **language type systems**. Use **xiryu** for multi-step BOLA/IDOR authorization logic, parallel TOCTOU races (`NON_LINEARIZABLE`), audit-log bypasses (`trace check --map --require-action`), mock-trap attestation (`trace attest --lcov --src-root`, exit `4` `UNATTESTED_SOURCE_EXECUTION`), and PR contract/drift gates (`contract check` + optional loose `codegraphen` bridge over `code_refs` in `xiryu-evidence/v1`).
 - **Unmodeled**: thread interleavings and execution paths not driven by the conformance driver, unlogged bypasses outside WORM audit sinks, branch coverage inside an attested function (`BRDA`), SAST/taint/memory safety, and cryptographic implementation bugs.
+
+## Multi-Vendor API Security (`examples/security/multi_vendor/`)
+
+Five paired unsafe/safe scenarios across asynchronous vendor boundaries (Issue #402):
+
+1. **Webhook order / duplicate / TTL inversion** (`webhook_{unsafe,safe}.dsl`, `webhook_capabilities.txt`, `webhook_ambiguity.dsl`): combine `check`, `capability`, and `ambiguity` (`DIVERGENT` exit `1` flags unspecified dedup vs. double-ship).
+2. **OAuth 2.0 / OIDC multi-IdP Mix-up** (`oauth_mixup_{unsafe,safe}.dsl`): bind `callback_iss == expected_idp` to `state` before issuing a session.
+3. **Cross-boundary IdP × Payment × App Fail-Open & post-refund revocation** (`cb_{idp,pay,app}.dsl`, `cross_boundary_{unsafe,safe}.toml`, `cb_app_judgments.json`): `compose` with `external` classification plus `judgment`.
+4. **Zombie data / PII resurrection** (`zombie_pii_{unsafe,safe}.dsl`): `bag` delayed SaaS sync retries guarded by a `tombstoned` flag.
+5. **API drift & key-rotation order** (`drift_{v1,v2}.dsl`, `drift_allow.toml`, `drift_judgments_{v1,tampered}.json`, `key_rotation_{unsafe,safe}.dsl`): `diff --allow` (`ALLOWED`, exit `0`), `judgment --baseline` (`TAMPERED`, exit `1`), and expand-switch-retire rotation ordering.
+
+- **Unmodeled**: live SaaS HTTP traffic, vendor SDKs, cryptographic algorithms, TLS termination, and JWT/signature parser bugs. `compose` uses bounded explicit product search (no liveness or DRAT product certificate).

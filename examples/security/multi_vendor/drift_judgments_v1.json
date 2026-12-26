@@ -1,0 +1,42 @@
+{
+  "schema": "xiryu-judgments/v1",
+  "spec": "examples/security/multi_vendor/drift_v1.dsl",
+  "domain": "security_protocol",
+  "entries": [
+    {
+      "id": "DRIFT-J1",
+      "title": "mTLS authentication remains available after HMAC deprecation",
+      "status": "confirmed",
+      "kind": "capability",
+      "provenance": {
+        "source_tool": "manual",
+        "source_spec": "examples/security/multi_vendor/drift_v1.dsl",
+        "source_domain": "security_protocol",
+        "source_ref": null,
+        "comparison_point": null,
+        "diff_status": null,
+        "observed_vars": ["authed"]
+      },
+      "precondition": {
+        "initial_state": { "authed": false },
+        "when": null
+      },
+      "action_sequence": ["auth_v2_mtls"],
+      "common_inputs": [],
+      "choices": [],
+      "decision": {
+        "selected_choice": null,
+        "observation": null,
+        "generalization": "exact",
+        "generalize_scope": null,
+        "spec_expr": null,
+        "spec_expr_kind": null,
+        "capability_spec": "auth_v2_mtls",
+        "must_enable_spec": null,
+        "annotation_id": null,
+        "decided_by": "platform-security",
+        "rationale": "mTLS auth must remain active throughout vendor API migration."
+      }
+    }
+  ]
+}
