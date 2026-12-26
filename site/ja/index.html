@@ -86,7 +86,7 @@ quorum_ready nodes
 <div class="replay" id="replay-deploy" data-replay="deploy.dsl" tabindex="0" role="region" aria-label="deploy.dsl の反例ステップ再生">
 <div class="replay-head">
 <h3>反例を 1 ステップずつ再生する</h3>
-<p class="replay-note"><strong>記録済みの出力の再生:</strong> これは <code>xiryu 0.11.0</code> で記録した反例を再生するデモです。ブラウザ内で検証は実行していません。</p>
+<p class="replay-note"><strong>記録済みの出力の再生:</strong> 「修正前」列は <code>xiryu 0.11.0</code> で記録した反例の再生です。「修正後」列は、同じステップで修正後モデルがどう振る舞うかの説明用サマリーです（修正後モデルの実出力は上の「出力の全文」にあります）。ブラウザ内で検証は実行していません。</p>
 </div>
 <div class="replay-controls" hidden>
 <button type="button" data-replay-act="first" aria-label="最初のステップ">最初</button>
@@ -212,7 +212,7 @@ forbid charges &gt; 1
 <div class="replay" id="replay-charge" data-replay="charge.dsl" tabindex="0" role="region" aria-label="charge.dsl の反例ステップ再生">
 <div class="replay-head">
 <h3>二重請求の反例を 1 ステップずつ再生する</h3>
-<p class="replay-note"><strong>記録済みの出力の再生:</strong> これは <code>xiryu 0.11.0</code> で記録した反例を再生するデモです。ブラウザ内で検証は実行していません。</p>
+<p class="replay-note"><strong>記録済みの出力の再生:</strong> 「修正前」列は <code>xiryu 0.11.0</code> で記録した反例の再生です。「修正後」列は、同じステップで修正後モデルがどう振る舞うかの説明用サマリーです（修正後モデルの実出力は上の「出力の全文」にあります）。ブラウザ内で検証は実行していません。</p>
 </div>
 <div class="replay-controls" hidden>
 <button type="button" data-replay-act="first" aria-label="最初のステップ">最初</button>
@@ -346,7 +346,7 @@ forbid charges &gt; 1
 <tr>
 <th scope="row"><a href="https://github.com/CAPHTECH/xiryu/blob/v0.11.0/research/requirement-first/README.md">実装前の要求整理</a><br>実際の変更 5 件（うち xiryu 3 件）</th>
 <td data-label="結果">5 件とも実装前に要求の抜けを発見（xiryu 3 件で 2・5・2 件）。</td>
-<td data-label="費用・見逃し・誤警報">出力トークン比率 14–20%。9 件中 4 件は測定やソース照合で発見。テスト後のレビューでも各 3–5 件の問題が見つかった。</td>
+<td data-label="費用・見逃し・誤警報">出力トークン比率 14–20%。9 件中 4 件は測定やソース照合で発見。レビューでも xiryu の各変更で 3–5 件の問題が見つかった（うち最初の 2 変更の 8 件は全テスト通過後）。</td>
 </tr>
 <tr>
 <th scope="row"><a href="https://github.com/CAPHTECH/xiryu/blob/v0.11.0/research/contract-gate-v2/README.md">複数ランタイム PR 契約ゲート（#381）</a><br>TypeScript BFF &times; Python API・5 シナリオ &times; 3 群</th>
@@ -355,7 +355,7 @@ forbid charges &gt; 1
 </tr>
 </tbody>
 </table>
-<p><strong>限界:</strong> 題材は合成例や Python ライブラリーに偏り、多くの評価で作成者と採点者が同じ系列の AI です。人間のレビュー見逃し率や長期の保守工数は未計測です。テストやレビューの代わりではなく、合意した契約を変更・複数ランタイムをまたいで機械照合したい境界に絞って使うのが現時点の判断です。</p>
+<p><strong>限界:</strong> 題材は合成例や Python ライブラリーに偏り、多くの評価で作成者と採点者が同じ系列の AI です。人間のレビュー見逃し率、長期の保守工数、複数リポジトリにわたるチーム運用は未計測です。テストやレビューの代わりではなく、合意した契約を変更・複数ランタイムをまたいで機械照合したい境界に絞って使うのが現時点の判断です。</p>
 </div></section>
 <section class="band sign" id="use"><div class="flow">
 <h2>使い方の流れ</h2><p>設計の全体を一度に書く必要はありません。間違えると困る部分を1つ選んで始めます。</p>

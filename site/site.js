@@ -39,10 +39,19 @@ for (const widget of document.querySelectorAll(".replay[data-replay]")) {
       dot.setAttribute("aria-pressed", active ? "true" : "false");
       dot.classList.toggle("is-active", active);
     });
-    if (firstBtn) firstBtn.disabled = index === 0;
-    if (prevBtn) prevBtn.disabled = index === 0;
-    if (nextBtn) nextBtn.disabled = index === steps.length - 1;
-    if (lastBtn) lastBtn.disabled = index === steps.length - 1;
+    const activeEl = document.activeElement;
+    const buttonStates = [
+      [firstBtn, index === 0],
+      [prevBtn, index === 0],
+      [nextBtn, index === steps.length - 1],
+      [lastBtn, index === steps.length - 1],
+    ];
+    if (buttonStates.some(([btn, disabled]) => btn && disabled && btn === activeEl)) {
+      widget.focus({ preventScroll: true });
+    }
+    for (const [btn, disabled] of buttonStates) {
+      if (btn) btn.disabled = disabled;
+    }
     if (progress) {
       const tpl = progress.dataset.template || "Step {n} / {max}";
       progress.textContent = tpl
@@ -77,7 +86,7 @@ for (const widget of document.querySelectorAll(".replay[data-replay]")) {
   });
 
   widget.addEventListener("keydown", (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
     const tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : "";
     if (tag === "input" || tag === "textarea" || tag === "select") return;
     if (event.key === "ArrowLeft") {

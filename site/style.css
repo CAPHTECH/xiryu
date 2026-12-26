@@ -106,6 +106,7 @@ dd{margin:0;max-width:60ch}
 .replay-head h3{font-size:20px}
 .replay-note{font-size:.9em;padding:8px 12px;border-inline-start:3px solid var(--strong);background:var(--bg);max-width:none}
 .replay-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.replay-controls[hidden]{display:none}
 .replay-controls .replay-progress{font-weight:700;font-size:.95em;margin-inline-start:auto;padding-inline:4px}
 .replay-dots{display:flex;flex-wrap:wrap;gap:6px}
 .replay-dot{min-height:36px;padding:2px 10px;font-size:14px;font-weight:700;border-radius:999px}
