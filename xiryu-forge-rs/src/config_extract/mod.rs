@@ -3,6 +3,8 @@
 
 pub mod cidr;
 pub mod compose_k8s;
+pub mod openapi_impl;
+pub mod openapi_spec;
 pub mod terraform;
 pub mod yaml;
 
