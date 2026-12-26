@@ -1,0 +1,1 @@
+capability full_release_pipeline: approve_review -> pass_qa -> tag_release -> verify_sig -> promote_prod

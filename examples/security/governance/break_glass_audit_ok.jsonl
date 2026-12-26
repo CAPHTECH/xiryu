@@ -1,0 +1,5 @@
+{"ts":"2026-12-26T00:00:00Z","event":"init","requested":false,"approved_1":false,"approved_2":false,"active":false,"expired":false,"audit_deleted":false,"ttl":0}
+{"ts":"2026-12-26T00:00:01Z","event":"request_access","requested":true,"approved_1":false,"approved_2":false,"active":false,"expired":false,"audit_deleted":false,"ttl":2}
+{"ts":"2026-12-26T00:00:02Z","event":"approve_first","requested":true,"approved_1":true,"approved_2":false,"active":false,"expired":false,"audit_deleted":false,"ttl":2}
+{"ts":"2026-12-26T00:00:03Z","event":"approve_second","requested":true,"approved_1":true,"approved_2":true,"active":false,"expired":false,"audit_deleted":false,"ttl":2}
+{"ts":"2026-12-26T00:00:04Z","event":"activate_priv","requested":true,"approved_1":true,"approved_2":true,"active":true,"expired":false,"audit_deleted":false,"ttl":2}

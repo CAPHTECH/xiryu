@@ -1,0 +1,19 @@
+schema = "xiryu-trace-map/v1"
+action = "$.event"
+init_action = "init"
+ignore = ["$.ts"]
+unmapped_fields = "reject"
+
+[actions]
+approve_review = "approve_review"
+pass_qa = "pass_qa"
+tag_release = "tag_release"
+verify_sig = "verify_sig"
+promote_prod = "promote_prod"
+
+[map]
+review_approved = "$.review_approved"
+qa_green = "$.qa_green"
+tagged = "$.tagged"
+sig_verified = "$.sig_verified"
+promoted = "$.promoted"
