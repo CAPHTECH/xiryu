@@ -15,7 +15,7 @@ tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 cmd_install() {
   local version="${INPUT_VERSION:-}"
   [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-    || die "input 'version' must be a pinned release tag such as v0.11.0 (got '${version}'); ranges, branches and 'latest' are refused"
+    || die "input 'version' must be a pinned release tag such as v0.12.0 (got '${version}'); ranges, branches and 'latest' are refused"
   case "$(uname -s)" in Linux|Darwin) ;; *) die "this action supports Linux and macOS runners" ;; esac
   local prefix="$tmp/xiryu-contract-$version"
   local installer="$tmp/xiryu-contract-install-$$.sh"
