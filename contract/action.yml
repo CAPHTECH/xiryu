@@ -9,7 +9,7 @@ branding:
 # to an exact release tag. Inputs reach the shell only through environment variables (no ${{ }} inside `run:`).
 inputs:
   version:
-    description: "xiryu release tag to install, e.g. v0.12.0 (required; exact vMAJOR.MINOR.PATCH, no ranges or latest)"
+    description: "xiryu release tag to install, e.g. v0.13.0 (required; exact vMAJOR.MINOR.PATCH, no ranges or latest)"
     required: true
   manifest:
     description: "Path to xiryu-contract.toml or a directory containing it"
