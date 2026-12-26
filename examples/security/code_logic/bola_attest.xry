@@ -1,0 +1,21 @@
+# Core .xry mirror of bola.dsl for `xiryu trace attest` (#: src: x LCOV).
+mode bmc
+steps 4
+enum caller = anon | tenant_a | tenant_b
+var order_a_read
+
+init caller == anon and not order_a_read
+
+#: Switch request context to tenant_a.
+#: src: bola_impl.py#fn:OrderStore.set_caller
+action set_caller_a: true => next.caller == tenant_a and not next.order_a_read
+
+#: Switch request context to tenant_b.
+#: src: bola_impl.py#fn:OrderStore.set_caller
+action set_caller_b: true => next.caller == tenant_b and not next.order_a_read
+
+#: Read tenant_a's order (anchored to production function record in LCOV).
+#: src: bola_impl.py#fn:OrderStore.read_order
+action read_order_a: caller == tenant_a => next.order_a_read
+
+forbid order_a_read and caller != tenant_a

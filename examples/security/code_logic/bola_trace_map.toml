@@ -1,0 +1,14 @@
+schema = "xiryu-trace-map/v1"
+action = "$.event"
+init_action = "init"
+ignore = ["$.ts", "$.order_id"]
+unmapped_fields = "reject"
+
+[actions]
+set_caller_a = "set_caller_a"
+set_caller_b = "set_caller_b"
+read_order_a = "read_order_a"
+
+[map]
+caller = "$.caller"
+order_a_read = "$.order_a_read"

@@ -1,0 +1,27 @@
+{
+  "steps": [
+    {
+      "state": {
+        "order_id": "ORD-TENANT-A-1",
+        "caller": "anon",
+        "order_a_read": false
+      }
+    },
+    {
+      "action": "set_caller_a",
+      "state": {
+        "order_id": "ORD-TENANT-A-1",
+        "caller": "tenant_a",
+        "order_a_read": false
+      }
+    },
+    {
+      "action": "read_order_a",
+      "state": {
+        "order_id": "ORD-TENANT-A-1",
+        "caller": "tenant_a",
+        "order_a_read": true
+      }
+    }
+  ]
+}

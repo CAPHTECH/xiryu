@@ -1,0 +1,5 @@
+schema = "xiryu-obs/v1"
+
+[map]
+remaining = "$.remaining"
+redeemed = "$.redeemed"

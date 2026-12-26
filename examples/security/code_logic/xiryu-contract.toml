@@ -1,0 +1,21 @@
+schema = "xiryu-contract/v1"
+name = "code-logic-bola-boundary"
+
+[[contract]]
+name = "bola_auth"
+description = "Multi-tenant BOLA / IDOR read authorization boundary"
+spec = "bola.dsl"
+domain = "security_protocol"
+code_refs = ["examples/security/code_logic/bola_impl.py#read_order"]
+
+[contract.capability]
+req = "bola_capabilities.txt"
+
+[contract.structure]
+checks = ["coverage", "determinism"]
+
+[contract.trace_check]
+log = "bola_audit_ok.jsonl"
+map = "bola_trace_map.toml"
+jsonl = true
+require_actions = ["set_caller_a", "read_order_a"]

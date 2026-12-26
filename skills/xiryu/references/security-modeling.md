@@ -62,3 +62,12 @@ x=xiryu-forge-rs/target/release/xiryu
   - Explicit label leaks (`secret` data routed to a `public` egress) are 1-trace safety properties checked directly by `xiryu check`.
   - **Implicit flows** (timing side channels, error-message oracles, user enumeration across two secret values) are **2-trace hyperproperties** and are **NOT** detected by standard 1-trace `check`. `xiryu ambiguity` can inspect bounded observable-output divergence among safety-satisfying runs with identical external inputs, but real-time timing and unmodeled side channels remain unchecked.
 - **Out of scope (`unmodeled`)**: cryptographic algorithm/implementation security, memory safety, SQLi/XSS string taint vulnerabilities, and natural-language prompt injection. Pair xiryu with SAST, DAST, fuzzing, and cryptographic review.
+
+## Code-Level Logical Security (`examples/security/code_logic/`)
+
+Connect models to executable code, concurrency races, audit logs, and source-execution attestation (Issue #398):
+
+- **Write from requirements & threat models BEFORE reading implementation code**: never let an AI transcribe existing code into a DSFL (risking encoding bugs as specs or inventing guards the code lacks).
+- **Keep independent code review** even after conformance and contract checks pass.
+- **Tool boundaries**: leave taint flows (SQLi/XSS), sinks, and secrets to **SAST** (CodeQL/Semgrep); crashers/parsers to **Fuzzing/DAST**; memory safety/ownership to **language type systems**. Use **xiryu** for multi-step BOLA/IDOR authorization logic, parallel TOCTOU races (`NON_LINEARIZABLE`), audit-log bypasses (`trace check --map --require-action`), mock-trap attestation (`trace attest --lcov --src-root`, exit `4` `UNATTESTED_SOURCE_EXECUTION`), and PR contract/drift gates (`contract check` + optional loose `codegraphen` bridge over `code_refs` in `xiryu-evidence/v1`).
+- **Unmodeled**: thread interleavings and execution paths not driven by the conformance driver, unlogged bypasses outside WORM audit sinks, branch coverage inside an attested function (`BRDA`), SAST/taint/memory safety, and cryptographic implementation bugs.
