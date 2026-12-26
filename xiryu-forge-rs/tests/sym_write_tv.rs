@@ -365,8 +365,8 @@ mode bmc
 steps 1
 enum x = alice | bob
 enum y = alice | bob
-map m : alice | bob -> int 0..3 = 0
-init x == alice and y == bob and m[bob] == 3
+map m : alice | bob -> int 0..3
+init x == alice and y == bob and m[alice] == 0 and m[bob] == 3
 action copy: true => next.m[x] == m[y]
 forbid m[alice] == 3
 "#;
