@@ -28,11 +28,13 @@ class Page(HTMLParser):
     def __init__(self, path: Path) -> None:
         super().__init__()
         self.blocks: dict[str, str] = {}
+        self.replay_steps: dict[str, list[str]] = {}
         self.ids: set[str] = set()
         self.repeated_ids: list[str] = []
         self.links: list[str] = []
         self.loaded: list[str] = []
         self._pre: str | None = None
+        self._replay: str | None = None
         self.feed(path.read_text(encoding="utf-8"))
 
     def handle_starttag(self, tag, attrs):
@@ -48,18 +50,29 @@ class Page(HTMLParser):
         if tag == "pre":
             self._pre = a.get("data-output") or a.get("id") or ""
             self.blocks[self._pre] = ""
+        if tag == "code" and "data-replay-trace" in a:
+            self._replay = a["data-replay-trace"]
+            self.replay_steps.setdefault(self._replay, []).append("")
 
     def handle_endtag(self, tag):
         if tag == "pre":
             self._pre = None
+        if tag == "code" and self._replay is not None:
+            self._replay = None
 
     def handle_data(self, data):
         if self._pre is not None:
             self.blocks[self._pre] += data
+        if self._replay is not None:
+            self.replay_steps[self._replay][-1] += data
 
 
 def verdict(text: str) -> list[str]:
     return re.findall(r"^\[(?:xiryu|guard)\] Result: .*|^  Step \d+: .*|^\[guard\] (?:FAIL|  hint:) .*", text, re.M)
+
+
+def step_lines(text: str) -> list[str]:
+    return [line.strip() for line in re.findall(r"^  Step \d+: .*", text, re.M)]
 
 
 class PagesTest(unittest.TestCase):
@@ -75,9 +88,21 @@ class PagesTest(unittest.TestCase):
                     self.assertEqual(page.blocks[block], (SITE / name).read_text(encoding="utf-8"))
 
     def test_both_languages_show_the_same_code_and_output(self):
-        en, ja = (self.pages[path].blocks for path in PAGES)
-        self.assertEqual(en, ja)
-        self.assertEqual(self.pages[PAGES[0]].ids, self.pages[PAGES[1]].ids)
+        en, ja = (self.pages[path] for path in PAGES)
+        self.assertEqual(en.blocks, ja.blocks)
+        self.assertEqual(en.replay_steps, ja.replay_steps)
+        self.assertEqual(en.ids, ja.ids)
+
+    def test_replay_steps_match_recorded_counterexamples(self):
+        expected_replays = ("deploy.dsl", "charge.dsl")
+        for path, page in self.pages.items():
+            self.assertEqual(set(page.replay_steps), set(expected_replays))
+            for name in expected_replays:
+                with self.subTest(page=path.parent.name, file=name):
+                    recorded = step_lines(page.blocks[name])
+                    replayed = [s.strip() for s in page.replay_steps[name]]
+                    self.assertTrue(recorded)
+                    self.assertEqual(replayed, recorded)
 
     def test_ids_are_unique(self):
         # A copy button and a link in the page reach the first element with the id only.
@@ -102,13 +127,17 @@ class RecordedOutputTest(unittest.TestCase):
     @requires_cadical
     @requires_kernel
     def test_recorded_output_still_holds(self):
-        blocks = Page(PAGES[0]).blocks
+        page = Page(PAGES[0])
+        blocks = page.blocks
         for name, (_, command, code) in EXAMPLES.items():
             with self.subTest(file=name):
                 proc = run_xiryu(*command, name, cwd=SITE)
                 self.assertEqual(proc.returncode, code, proc.stderr)
                 self.assertTrue(verdict(blocks[name]))
                 self.assertEqual(verdict(proc.stdout), verdict(blocks[name]))
+                if name in page.replay_steps:
+                    replayed = [s.strip() for s in page.replay_steps[name]]
+                    self.assertEqual(step_lines(proc.stdout), replayed)
 
     @requires_cadical
     @requires_kernel
