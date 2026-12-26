@@ -31,6 +31,7 @@ This README and [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md) are the s
 - Memory safety, bounds checks, ownership, or single-function pure logic — rely on your language's type system, language-integrated verification, and unit tests.
 - Broad single-resource IaC lint, container CVE scanning, single-statement SQL syntax checks, or runtime authorization evaluation — use Checkov, Trivy, OPA, Squawk, or Cedar.
 - Expecting a defect-count uplift on a single prose spec alone — in two blind comparisons against plain-text checklists recorded in [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md), both groups reached the ceiling with no established difference. Model when mechanical re-checking (`diff` / `judgment` / `trace check --domain`) is worth maintaining.
+- Security verification without pairing complementary tools — the reproducible 18-case evaluation in [`research/security-eval/README.md`](research/security-eval/README.md) (`9/9` defects, `2/2` fail-closed refusals, `0/4` benign false alarms, **0.82 s**) explicitly documents three blind spots (`3/3` passing exit `0`): implicit timing/error side channels, SQLi/XSS taint strings (use SAST such as CodeQL/Semgrep), and unlogged bypasses (use WORM logs, mandatory proxies, and independent review).
 - Replacing unit tests or independent code review — in all five real changes evaluated in [`docs/dsfl-adoption.ja.md`](docs/dsfl-adoption.ja.md), independent review still found bugs after tests passed.
 
 ## 60-second quickstart with your AI agent (no CLI commands to memorize)

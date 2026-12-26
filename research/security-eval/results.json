@@ -1,0 +1,216 @@
+{
+  "schema": "xiryu-security-eval/v1",
+  "summary": {
+    "total": 18,
+    "all_matched": true,
+    "defects_detected": 9,
+    "defects_total": 9,
+    "fail_closed_refused": 2,
+    "fail_closed_total": 2,
+    "benign_false_alarms": 0,
+    "benign_total": 4,
+    "blind_spots_missed_by_design": 3,
+    "blind_spots_total": 3,
+    "total_elapsed_s": 0.8177
+  },
+  "results": [
+    {
+      "id": "S01",
+      "category": "defect",
+      "title": "Code BOLA/IDOR serial conformance",
+      "expected_rc": 1,
+      "actual_rc": 1,
+      "matched": true,
+      "elapsed_s": 0.0273,
+      "artifact_loc": 42,
+      "verdict": "[conformance] Result: CONFORMANCE_VIOLATED"
+    },
+    {
+      "id": "S02",
+      "category": "defect",
+      "title": "Parallel TOCTOU coupon double-redemption",
+      "expected_rc": 1,
+      "actual_rc": 1,
+      "matched": true,
+      "elapsed_s": 0.023,
+      "artifact_loc": 14,
+      "verdict": "[conformance] Result: CONFORMANCE_VIOLATED"
+    },
+    {
+      "id": "S03",
+      "category": "defect",
+      "title": "Mock-trap unexecuted guard (trace attest)",
+      "expected_rc": 4,
+      "actual_rc": 4,
+      "matched": true,
+      "elapsed_s": 0.1128,
+      "artifact_loc": 34,
+      "verdict": "[trace] Result: UNATTESTED_SOURCE_EXECUTION (UNATTESTED_ACTION)"
+    },
+    {
+      "id": "S04",
+      "category": "defect",
+      "title": "Multi-vendor IdP x Pay x App fail-open",
+      "expected_rc": 1,
+      "actual_rc": 1,
+      "matched": true,
+      "elapsed_s": 0.0181,
+      "artifact_loc": 34,
+      "verdict": "[xiryu] Result: VIOLATION"
+    },
+    {
+      "id": "S05",
+      "category": "defect",
+      "title": "Zombie PII resurrection via delayed sync",
+      "expected_rc": 1,
+      "actual_rc": 1,
+      "matched": true,
+      "elapsed_s": 0.0116,
+      "artifact_loc": 12,
+      "verdict": "[xiryu] Result: VIOLATION"
+    },
+    {
+      "id": "S06",
+      "category": "defect",
+      "title": "OpenAPI 3.x unauth/admin/HTTP/query-apikey",
+      "expected_rc": 1,
+      "actual_rc": 1,
+      "matched": true,
+      "elapsed_s": 0.0472,
+      "artifact_loc": 47,
+      "verdict": "[guard] Result: FAIL"
+    },
+    {
+      "id": "S07",
+      "category": "defect",
+      "title": "K8s RBAC multi-hop escalation to admin",
+      "expected_rc": 1,
+      "actual_rc": 1,
+      "matched": true,
+      "elapsed_s": 0.0492,
+      "artifact_loc": 84,
+      "verdict": "[guard] Result: FAIL"
+    },
+    {
+      "id": "S08",
+      "category": "defect",
+      "title": "AWS IAM multi-hop + TF plan escalation",
+      "expected_rc": 1,
+      "actual_rc": 1,
+      "matched": true,
+      "elapsed_s": 0.0738,
+      "artifact_loc": 137,
+      "verdict": "[guard] Result: FAIL"
+    },
+    {
+      "id": "S09",
+      "category": "defect",
+      "title": "Break-glass judgment baseline tampering",
+      "expected_rc": 1,
+      "actual_rc": 1,
+      "matched": true,
+      "elapsed_s": 0.0163,
+      "artifact_loc": 84,
+      "verdict": "[xiryu] Result: TAMPERED"
+    },
+    {
+      "id": "F01",
+      "category": "fail_closed",
+      "title": "OpenAPI external $ref refused (exit 2)",
+      "expected_rc": 2,
+      "actual_rc": 2,
+      "matched": true,
+      "elapsed_s": 0.0017,
+      "artifact_loc": null,
+      "verdict": "[guard] Result: ERROR"
+    },
+    {
+      "id": "F02",
+      "category": "fail_closed",
+      "title": "AWS IAM Condition clause refused (exit 2)",
+      "expected_rc": 2,
+      "actual_rc": 2,
+      "matched": true,
+      "elapsed_s": 0.0015,
+      "artifact_loc": null,
+      "verdict": "[guard] Result: ERROR"
+    },
+    {
+      "id": "B01",
+      "category": "benign",
+      "title": "Correct BOLA implementation conforms",
+      "expected_rc": 0,
+      "actual_rc": 0,
+      "matched": true,
+      "elapsed_s": 0.0256,
+      "artifact_loc": 42,
+      "verdict": "[conformance] Result: CONFORMS"
+    },
+    {
+      "id": "B02",
+      "category": "benign",
+      "title": "Waived intentional public /health probe",
+      "expected_rc": 0,
+      "actual_rc": 0,
+      "matched": true,
+      "elapsed_s": 0.0373,
+      "artifact_loc": 32,
+      "verdict": "[guard] Result: PASS"
+    },
+    {
+      "id": "B03",
+      "category": "benign",
+      "title": "SCP-blocked AWS IAM safe directory",
+      "expected_rc": 0,
+      "actual_rc": 0,
+      "matched": true,
+      "elapsed_s": 0.0749,
+      "artifact_loc": 110,
+      "verdict": "[guard] Result: PASS"
+    },
+    {
+      "id": "B04",
+      "category": "benign",
+      "title": "Governance unified contract gate PASS",
+      "expected_rc": 0,
+      "actual_rc": 0,
+      "matched": true,
+      "elapsed_s": 0.2531,
+      "artifact_loc": 34,
+      "verdict": "[contract] Result: PASS"
+    },
+    {
+      "id": "M01",
+      "category": "blind_spot",
+      "title": "Unmodeled implicit timing/error side channel",
+      "expected_rc": 0,
+      "actual_rc": 0,
+      "matched": true,
+      "elapsed_s": 0.0119,
+      "artifact_loc": null,
+      "verdict": "[xiryu] Result: VERIFIED"
+    },
+    {
+      "id": "M02",
+      "category": "blind_spot",
+      "title": "Unmodeled SQLi taint string outside obs/spec",
+      "expected_rc": 0,
+      "actual_rc": 0,
+      "matched": true,
+      "elapsed_s": 0.0252,
+      "artifact_loc": null,
+      "verdict": "[conformance] Result: CONFORMS"
+    },
+    {
+      "id": "M03",
+      "category": "blind_spot",
+      "title": "Unlogged out-of-band bypass absent from JSONL",
+      "expected_rc": 0,
+      "actual_rc": 0,
+      "matched": true,
+      "elapsed_s": 0.0072,
+      "artifact_loc": null,
+      "verdict": "[trace] Result: CONFORMS"
+    }
+  ]
+}
