@@ -15,6 +15,9 @@ spec_paths = [
   "xiryu-forge-rs/src/compose/import_spec.rs",
   "xiryu-forge-rs/tests/compose_import_conformance.rs",
   "xiryu-forge-rs/tests/compose_multi_vendor.rs",
+  "xiryu-forge-rs/src/config_extract/openapi_spec.rs",
+  "xiryu-forge-rs/tests/openapi_extract_conformance.rs",
+  "xiryu-forge-rs/tests/openapi_guard_e2e.rs",
 ]
 
 [volatile]
@@ -23,6 +26,7 @@ impl_paths = [
   "xiryu-forge-rs/crates/xiryu-decl-xry/src/sym_write_impl.rs",
   "xiryu-forge-rs/crates/xiryu-decl-semantics/src/sym_write_impl.rs",
   "xiryu-forge-rs/src/compose/import_impl.rs",
+  "xiryu-forge-rs/src/config_extract/openapi_impl.rs",
 ]
 
 [commands]

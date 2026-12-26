@@ -1,0 +1,26 @@
+openapi: "3.0.3"
+info:
+  title: Health Probe Example
+  version: "1.0.0"
+servers:
+  - url: https://api.example.com
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+security:
+  - bearerAuth: []
+paths:
+  /orders:
+    get:
+      responses:
+        "200":
+          description: ok
+  /health:
+    get:
+      summary: Intentional public liveness probe (waived via waivers.toml)
+      security: []
+      responses:
+        "200":
+          description: ok

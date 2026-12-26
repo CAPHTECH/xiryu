@@ -227,6 +227,7 @@ fn builtin(name: &str) -> Option<&'static str> {
         "compose" => file!("compose"),
         "terraform" => file!("terraform"),
         "k8s" => file!("k8s"),
+        "openapi" => file!("openapi"),
         "postgres" => file!("postgres"),
         "mysql" => file!("mysql"),
         _ => return None,
@@ -255,7 +256,7 @@ pub(super) fn load(arg: &str) -> Result<Pack, String> {
         let raw = match builtin(arg) {
             Some(raw) => raw,
             None => return Err(format!(
-                "unknown pack {}: use a built-in pack (compose, k8s, mysql, postgres, terraform) or a path to a .toml pack file",
+                "unknown pack {}: use a built-in pack (compose, k8s, mysql, openapi, postgres, terraform) or a path to a .toml pack file",
                 py_repr(arg)
             )),
         };
@@ -352,7 +353,7 @@ pub(super) fn load(arg: &str) -> Result<Pack, String> {
                 horizon,
             )
         } else {
-            let fmt = choice(p, &pa, "format", "auto", "auto, compose, k8s, terraform")?;
+            let fmt = choice(p, &pa, "format", "auto", "auto, compose, k8s, openapi, terraform")?;
             let ignore = list(p, &pa, "ignore_kinds")?;
             for k in &ignore {
                 if !K8S_SAFE_IGNORABLE_KIND_API_GROUPS

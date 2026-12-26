@@ -3,6 +3,8 @@
 
 pub mod cidr;
 pub mod compose_k8s;
+pub mod openapi_impl;
+pub mod openapi_spec;
 pub mod terraform;
 pub mod yaml;
 
@@ -15,10 +17,12 @@ use std::process::ExitCode;
 use crate::json::Json;
 
 use self::compose_k8s::{extract_compose, extract_k8s, is_k8s_recognized_kind, normalize_ignore_kinds};
+use self::openapi_impl::DefaultOpenApiExtractor;
+use self::openapi_spec::OpenApiExtractor;
 use self::terraform::extract_terraform;
 use self::yaml::{map_get, parse_json_no_dups, parse_yaml_docs, JsonErr, Val};
 
-pub const SUPPORTED_FORMATS: [&str; 4] = ["auto", "compose", "k8s", "terraform"];
+pub const SUPPORTED_FORMATS: [&str; 5] = ["auto", "compose", "k8s", "openapi", "terraform"];
 
 pub const DB_PORTS: &[i64] = &[
     1433, 1521, 3306, 5432, 5984, 6379, 9042, 9200, 11211, 26257, 27017,
@@ -278,6 +282,9 @@ pub fn detect_format(text: &str, filename: &str) -> Result<String, ConfigExtract
 
     if non_null.len() == 1 {
         if let Some(root) = non_null[0].as_map() {
+            if map_get(root, "openapi").is_some() || map_get(root, "swagger").is_some() {
+                return Ok("openapi".to_string());
+            }
             if let Some(pv) = map_get(root, "planned_values").and_then(Val::as_map) {
                 if map_get(pv, "root_module").and_then(Val::as_map).is_some() {
                     return Ok("terraform".to_string());
@@ -306,7 +313,7 @@ pub fn detect_format(text: &str, filename: &str) -> Result<String, ConfigExtract
     }
 
     Err(ConfigExtractError::new(format!(
-        "cannot detect config format{file_hint}: expected Docker Compose (`services:`), Kubernetes manifest (`apiVersion`/`kind`), or Terraform plan JSON (`planned_values.root_module`)"
+        "cannot detect config format{file_hint}: expected Docker Compose (`services:`), Kubernetes manifest (`apiVersion`/`kind`), OpenAPI (`openapi:`), or Terraform plan JSON (`planned_values.root_module`)"
     )))
 }
 
@@ -347,6 +354,28 @@ pub fn extract_config_with_warnings(
     match actual_fmt.as_str() {
         "compose" => Ok((extract_compose(text, max_replicas, emit_pools)?, Vec::new())),
         "k8s" => extract_k8s(text, max_replicas, emit_pools, ignore_kinds),
+        "openapi" => {
+            let docs = try_parse_json_or_yaml(text)?;
+            let non_null: Vec<&Val> = docs.iter().filter(|d| !matches!(d, Val::Null)).collect();
+            if non_null.len() != 1 {
+                return Err(ConfigExtractError::new(format!(
+                    "expected exactly one OpenAPI document, found {}",
+                    non_null.len()
+                )));
+            }
+            let model = DefaultOpenApiExtractor
+                .extract_model(non_null[0])
+                .map_err(|e| ConfigExtractError::new(e.to_string()))?;
+            let label = if filename.is_empty() {
+                "openapi"
+            } else {
+                filename
+            };
+            Ok((
+                DefaultOpenApiExtractor.render_dsl(&model, label),
+                model.warnings,
+            ))
+        }
         "terraform" => Ok((extract_terraform(text, max_replicas, emit_pools)?, Vec::new())),
         other => Err(ConfigExtractError::new(format!(
             "unsupported config format {}",

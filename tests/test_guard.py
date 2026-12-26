@@ -305,7 +305,7 @@ class PackSecurityTest(_Tmp):
         import sql_extract
         import tomllib
 
-        self.assertEqual(guard.builtin_pack_names(), ["compose", "k8s", "mysql", "postgres", "terraform"])
+        self.assertEqual(guard.builtin_pack_names(), ["compose", "k8s", "mysql", "openapi", "postgres", "terraform"])
         tmpl = tomllib.loads((REPO / "xiryu-forge" / "declarative_templates" / "config_policy.toml").read_text())
         self.assertEqual(set(guard.CONFIG_PROPERTIES), set(tmpl["properties"]))
         self.assertEqual(guard.SQL_POLICIES, sql_extract.SUPPORTED_POLICIES)

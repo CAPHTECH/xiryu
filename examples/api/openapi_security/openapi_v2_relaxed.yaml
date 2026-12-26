@@ -1,0 +1,23 @@
+openapi: "3.0.3"
+info:
+  title: Orders API v2 (Auth Relaxed)
+  version: "2.0.0"
+servers:
+  - url: https://api.example.com
+components:
+  securitySchemes:
+    oauth:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.example.com/oauth/token
+          scopes:
+            orders:read: Read orders
+            tenant:check: Verify tenant scope
+paths:
+  /orders:
+    get:
+      security: []
+      responses:
+        "200":
+          description: ok

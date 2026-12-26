@@ -23,7 +23,7 @@ class ConfigExtractError(XiryuError):
     """Configuration extraction error (fail-closed -> CLI exit 2)."""
 
 
-SUPPORTED_FORMATS: tuple[str, ...] = ("auto", "compose", "k8s", "terraform")
+SUPPORTED_FORMATS: tuple[str, ...] = ("auto", "compose", "k8s", "openapi", "terraform")
 
 # Passive Kubernetes kinds that `--ignore-kind` may skip. Must match
 # `K8S_SAFE_IGNORABLE_KIND_API_GROUPS` in xiryu-forge-rs/src/config_extract/compose_k8s.rs.
