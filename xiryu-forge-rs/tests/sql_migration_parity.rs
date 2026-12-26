@@ -6,14 +6,34 @@ use xiryu_forge_rs::xry_parser::parse_xry_spec;
 
 fn solver_cfg() -> Option<SolverConfig> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?;
-    let kernel = repo.join("xiryu-kernel/target/release/xiryu-kernel");
+    let exe = std::env::consts::EXE_SUFFIX;
+    let kernel_name = format!("xiryu-kernel{exe}");
+    let kernel = std::env::var_os("XIRYU_KERNEL")
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            let rel = repo
+                .join("xiryu-kernel")
+                .join("target")
+                .join("release")
+                .join(&kernel_name);
+            if rel.is_file() {
+                rel
+            } else {
+                repo.join("xiryu-kernel")
+                    .join("target")
+                    .join("debug")
+                    .join(&kernel_name)
+            }
+        });
+    let cadical_name = format!("cadical{exe}");
     let cadical = std::env::var_os("XIRYU_CADICAL")
         .filter(|s| !s.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| {
             let path_var = std::env::var_os("PATH")?;
             std::env::split_paths(&path_var)
-                .map(|d| d.join(if cfg!(windows) { "cadical.exe" } else { "cadical" }))
+                .map(|d| d.join(&cadical_name))
                 .find(|p| p.is_file())
         })?;
     if !kernel.is_file() || !cadical.is_file() {
@@ -52,8 +72,9 @@ fn all_repo_sqlm_examples_pass_correspondence_and_tv() {
             .unwrap();
     let manifest = xiryu_forge_rs::json::parse_json(&manifest_raw).unwrap();
 
-    let mut files = collect_sqlm(&repo.join("domains/sql_migration/examples"));
-    files.extend(collect_sqlm(&repo.join("examples/db")));
+    let domain_examples = repo.join("domains").join("sql_migration").join("examples");
+    let mut files = collect_sqlm(&domain_examples);
+    files.extend(collect_sqlm(&repo.join("examples").join("db")));
     assert!(
         files.len() >= 30,
         "expected >= 30 sqlm examples, got {}",
@@ -82,7 +103,7 @@ fn all_repo_sqlm_examples_pass_correspondence_and_tv() {
                 "{name}: expected TV PASS, got {} ({})",
                 res.tv_status, res.detail
             );
-            if path.starts_with(repo.join("domains/sql_migration/examples")) {
+            if path.starts_with(&domain_examples) {
                 let expected = manifest
                     .get(fname)
                     .and_then(|e| e.get("expected"))
