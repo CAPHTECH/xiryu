@@ -1,0 +1,14 @@
+# Multi-vendor safe composition (Fail-Closed + revocation check + external classification)
+require = ["idp.revoke_alice", "pay.charge_api", "app.grant", "app.deny"]
+external = ["idp.revoke_alice", "pay.charge_api"]
+
+[components]
+idp = { domain = "security_protocol", spec = "idp.dsl" }
+pay = { domain = "security_protocol", spec = "pay.dsl" }
+app = { domain = "security_protocol", spec = "app.dsl" }
+
+[guards]
+"app.grant" = { "idp.revoked[alice]" = false, "pay.resp" = "ok", "app.cfg.fail_closed" = true }
+
+[forbid]
+fail_open_timeout = { "pay.resp" = "timeout", "app.access" = true }
