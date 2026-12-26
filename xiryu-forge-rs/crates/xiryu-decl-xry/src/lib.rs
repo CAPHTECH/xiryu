@@ -6,6 +6,9 @@ pub mod sym_write_spec;
 
 use std::collections::HashSet;
 
+use crate::sym_write_impl::DefaultPathASymWriteLowerer;
+use crate::sym_write_spec::PathASymWriteLowerer;
+
 use xiryu_decl_ir::{
     BoolExpr, DeclarativeSpec, EnumOperand, FairImpItem, FairItem, IntExpr, SymIndexAxis,
     SymIndexVal, SymLookup, VarDecl, VarKind, VarValues,
@@ -124,7 +127,7 @@ fn subst_int_sym_xry(
         },
         IntExpr::SymLookup(lk) => IntExpr::Var {
             name: resolve_sym_lookup_cell_xry(lk, all_axes, tuple_idx).to_string(),
-            is_next: false,
+            is_next: lk.is_next,
         },
         IntExpr::Neg(sub) => IntExpr::Neg(Box::new(subst_int_sym_xry(sub, all_axes, tuple_idx))),
         IntExpr::Bin { op, lhs, rhs } => IntExpr::Bin {
@@ -266,9 +269,10 @@ pub fn expr_to_xry(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
         }
         BoolExpr::SymBoolRef { lookup } => {
             let axes: Vec<&SymIndexAxis> = lookup.axes.iter().collect();
+            let pfx = if lookup.is_next { "next." } else { "" };
             lower_sym_disjunction_xry(&axes, spec, |tidx| {
                 let dn = resolve_sym_lookup_cell_xry(lookup, &axes, tidx);
-                spec.decl(dn).xry_name.clone()
+                format!("{pfx}{}", spec.decl(dn).xry_name)
             })
         }
         BoolExpr::EnumEq {
@@ -288,9 +292,10 @@ pub fn expr_to_xry(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
         } => {
             let axes: Vec<&SymIndexAxis> = lookup.axes.iter().collect();
             let op = if *positive { "==" } else { "!=" };
+            let pfx = if lookup.is_next { "next." } else { "" };
             lower_sym_disjunction_xry(&axes, spec, |tidx| {
                 let dn = resolve_sym_lookup_cell_xry(lookup, &axes, tidx);
-                format!("{}{op}ev_{value}", spec.decl(dn).xry_name)
+                format!("{pfx}{}{op}ev_{value}", spec.decl(dn).xry_name)
             })
         }
         BoolExpr::EnumEqEnum {
@@ -314,11 +319,11 @@ pub fn expr_to_xry(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
             lower_sym_disjunction_xry(&axes, spec, |tidx| {
                 let (v1, n1) = match lhs {
                     EnumOperand::Var { name, is_next } => (name.as_str(), *is_next),
-                    EnumOperand::Sym(lk) => (resolve_sym_lookup_cell_xry(lk, &axes, tidx), false),
+                    EnumOperand::Sym(lk) => (resolve_sym_lookup_cell_xry(lk, &axes, tidx), lk.is_next),
                 };
                 let (v2, n2) = match rhs {
                     EnumOperand::Var { name, is_next } => (name.as_str(), *is_next),
-                    EnumOperand::Sym(lk) => (resolve_sym_lookup_cell_xry(lk, &axes, tidx), false),
+                    EnumOperand::Sym(lk) => (resolve_sym_lookup_cell_xry(lk, &axes, tidx), lk.is_next),
                 };
                 emit_enum_eq_enum_xry(v1, n1, v2, n2, *positive, spec)
             })
@@ -478,6 +483,16 @@ pub fn emit_xry(spec: &DeclarativeSpec) -> String {
         for act in &spec.actions {
             let g = expr_to_xry(&act.guard, spec);
             let mut ef = expr_to_xry(&act.effect, spec);
+            if !act.sym_writes.is_empty() {
+                let lowerer = DefaultPathASymWriteLowerer;
+                for frame in lowerer.lower_action_sym_frames(spec, &act.sym_writes) {
+                    ef = if ef == "true" {
+                        frame
+                    } else {
+                        format!("({ef} and {frame})")
+                    };
+                }
+            }
             let mod_set: HashSet<&str> = act.modified.iter().map(String::as_str).collect();
             let unframed_container: Vec<&str> = spec
                 .decls

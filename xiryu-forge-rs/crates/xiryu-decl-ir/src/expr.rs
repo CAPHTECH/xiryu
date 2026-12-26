@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::ast::{
     BagDef, BoolExpr, BoundSource, BoundVar, DeclError, DeclErrorKind, EnumOperand, ExprMacro,
     IntExpr, MapDef, MapKey, MapValueKind, PoolDef, PropertyParam, QueueDef, SourceLine,
-    StructDef, SymIndexAxis, SymIndexVal, SymLookup, VarDecl, VarKind, VarValues,
+    StructDef, SymIndexAxis, SymIndexVal, SymLookup, SymWriteTarget, VarDecl, VarKind, VarValues,
     MAX_SYM_INDEX_PRODUCT,
 };
 use crate::schema::{
@@ -1092,7 +1092,16 @@ pub struct ExprResult {
     pub expr: BoolExpr,
     pub modified_xry: HashSet<String>,
     pub next_containers: HashSet<String>,
+    pub sym_writes: Vec<SymWriteTarget>,
+    pub concrete_modified_cells: Vec<String>,
     pub used_expr_macros: Vec<String>,
+}
+
+/// Target resolved for a structured clause (`set`/`clear`/`inc`/`dec`/`reset`/`havoc`/`insert`/`remove`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedTargetRef {
+    Concrete(String),
+    Sym(SymLookup),
 }
 
 pub fn validate_macro_args(
@@ -1559,6 +1568,8 @@ fn parse_expr_inner(
         macro_stack: macro_stack.to_vec(),
         modified_xry: HashSet::new(),
         next_containers: HashSet::new(),
+        sym_writes: Vec::new(),
+        concrete_modified_cells: Vec::new(),
         used_expr_macros: Vec::new(),
         fresh_bv_counter,
         existing_idents: existing,
@@ -1568,6 +1579,8 @@ fn parse_expr_inner(
         expr,
         modified_xry: p.modified_xry,
         next_containers: p.next_containers,
+        sym_writes: p.sym_writes,
+        concrete_modified_cells: p.concrete_modified_cells,
         used_expr_macros: p.used_expr_macros,
     })
 }
@@ -1596,6 +1609,8 @@ pub fn parse_state_integer(raw: &str, env: &ParseExprEnv<'_>) -> Result<IntExpr,
         macro_stack: Vec::new(),
         modified_xry: HashSet::new(),
         next_containers: HashSet::new(),
+        sym_writes: Vec::new(),
+        concrete_modified_cells: Vec::new(),
         used_expr_macros: Vec::new(),
         fresh_bv_counter: &mut 0,
         existing_idents: HashSet::new(),
@@ -1737,12 +1752,33 @@ struct ParserState<'a, 'b> {
     macro_stack: Vec<String>,
     modified_xry: HashSet<String>,
     next_containers: HashSet<String>,
+    sym_writes: Vec<SymWriteTarget>,
+    concrete_modified_cells: Vec<String>,
     used_expr_macros: Vec<String>,
     fresh_bv_counter: &'b mut usize,
     existing_idents: HashSet<String>,
 }
 
 impl<'a, 'b> ParserState<'a, 'b> {
+    fn record_concrete_mod(&mut self, domain_name: &str) {
+        if let Some(&idx) = self.env.decl_idx_by_domain.get(domain_name) {
+            self.modified_xry
+                .insert(self.env.decls[idx].xry_name.clone());
+            if !self.concrete_modified_cells.iter().any(|c| c == domain_name) {
+                self.concrete_modified_cells.push(domain_name.to_string());
+            }
+        }
+    }
+
+    fn record_sym_write(&mut self, lookup: &SymLookup) {
+        if lookup.is_next {
+            self.sym_writes.push(SymWriteTarget {
+                display: lookup.display.clone(),
+                axes: lookup.axes.clone(),
+                cells: lookup.cells.clone(),
+            });
+        }
+    }
     fn peek(&self, offset: usize) -> Option<&Tok> {
         self.toks.get(self.pos + offset)
     }
@@ -2028,6 +2064,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     &resolved,
                     std::slice::from_ref(&pool.keys),
                     &ctx,
+                    is_next,
                     |kis| pool.cell_domain_name(kis[0], fi),
                 )?;
                 self.target_ref_from_sym_lookup(lookup)
@@ -2117,6 +2154,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         &resolved,
                         &m.key_domains,
                         &ctx,
+                        is_next,
                         |kis| m.cell_domain_name(kis, fi_opt),
                     )?;
                     self.target_ref_from_sym_lookup(lookup)
@@ -2172,6 +2210,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                     &resolved,
                                     &m.key_domains,
                                     &ctx,
+                                    is_next,
                                     |kis| m.cell_domain_name(kis, None),
                                 )?;
                                 self.target_ref_from_sym_lookup(lookup)
@@ -2463,7 +2502,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
         raw_args: &[RawKeyArg],
         key_domains: &[Vec<MapKey>],
         ctx: &str,
-        is_next_owner: bool,
+        _is_next_owner: bool,
         allow_symbolic: bool,
     ) -> Result<Vec<ResolvedKeyArg>, ExprErr> {
         let mut out = Vec::with_capacity(raw_args.len());
@@ -2496,11 +2535,6 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         if !self.env.maps_enabled {
                             return Err(self.err(format!(
                                 "symbolic indexing with variable {name:?} requires `features.maps = true` in {ctx}"
-                            )));
-                        }
-                        if is_next_owner {
-                            return Err(self.err(format!(
-                                "symbolic write using index variable {name:?} is not supported in {ctx} (only symbolic reads are supported)"
                             )));
                         }
                         let decl = &self.env.decls[didx];
@@ -2595,6 +2629,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
         resolved: &[ResolvedKeyArg],
         key_domains: &[Vec<MapKey>],
         ctx: &str,
+        is_next: bool,
         mut cell_name_fn: F,
     ) -> Result<SymLookup, ExprErr>
     where
@@ -2677,7 +2712,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
             display,
             axes,
             cells,
-            is_next: false,
+            is_next,
         })
     }
 
@@ -3058,6 +3093,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
             let saved_pos = self.pos;
             let saved_mod = self.modified_xry.clone();
             let saved_nc = self.next_containers.clone();
+            let saved_sym = self.sym_writes.clone();
+            let saved_conc = self.concrete_modified_cells.clone();
             match self.parse_int_expr() {
                 Ok(lhs_int) => {
                     if let Some(cmp) = self.peek(0).cloned() {
@@ -3079,6 +3116,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
             self.pos = saved_pos;
             self.modified_xry = saved_mod;
             self.next_containers = saved_nc;
+            self.sym_writes = saved_sym;
+            self.concrete_modified_cells = saved_conc;
             self.pop();
             let inner = self.parse_iff()?;
             if self.peek(0).map_or(true, |rp| rp.kind != TokKind::RParen) {
@@ -3112,9 +3151,12 @@ impl<'a, 'b> ParserState<'a, 'b> {
             self.pop();
             let mut names = Vec::new();
             let mut seen_names = HashSet::new();
-            let mut push_var = |dn: String, mod_xry: &mut HashSet<String>| {
+            let mut push_var = |dn: String, mod_xry: &mut HashSet<String>, conc: &mut Vec<String>| {
                 let d = &self.env.decls[self.env.decl_idx_by_domain[&dn]];
                 mod_xry.insert(d.xry_name.clone());
+                if !conc.iter().any(|c| c == &dn) {
+                    conc.push(dn.clone());
+                }
                 if seen_names.insert(dn.clone()) {
                     names.push(dn);
                 }
@@ -3156,7 +3198,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                     did_you_mean(&ft.text, pool.fields.iter().map(|f| f.name.as_str()))
                                 )));
                             };
-                            push_var(pool.cell_domain_name(bv.key_idx, fi), &mut self.modified_xry);
+                            push_var(pool.cell_domain_name(bv.key_idx, fi), &mut self.modified_xry, &mut self.concrete_modified_cells);
                         }
                         BoundSource::Map(mname) => {
                             return Err(self.err(format!(
@@ -3181,10 +3223,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                 did_you_mean(&ft.text, st.fields.iter().map(|f| f.name.as_str()))
                             )));
                         };
-                        push_var(st.field_domain_name(fi), &mut self.modified_xry);
+                        push_var(st.field_domain_name(fi), &mut self.modified_xry, &mut self.concrete_modified_cells);
                     } else {
                         for fi in 0..st.fields.len() {
-                            push_var(st.field_domain_name(fi), &mut self.modified_xry);
+                            push_var(st.field_domain_name(fi), &mut self.modified_xry, &mut self.concrete_modified_cells);
                         }
                     }
                 } else if let Some(pool) = self.env.pools.get(&base) {
@@ -3212,16 +3254,16 @@ impl<'a, 'b> ParserState<'a, 'b> {
                             let Some((fi, _)) = pool.field_index(&ft.text) else {
                                 return Err(self.err(format!("unknown field {:?} on pool {base:?}", ft.text)));
                             };
-                            push_var(pool.cell_domain_name(ki, fi), &mut self.modified_xry);
+                            push_var(pool.cell_domain_name(ki, fi), &mut self.modified_xry, &mut self.concrete_modified_cells);
                         } else {
                             for fi in 0..pool.fields.len() {
-                                push_var(pool.cell_domain_name(ki, fi), &mut self.modified_xry);
+                                push_var(pool.cell_domain_name(ki, fi), &mut self.modified_xry, &mut self.concrete_modified_cells);
                             }
                         }
                     } else {
                         for ki in 0..pool.keys.len() {
                             for fi in 0..pool.fields.len() {
-                                push_var(pool.cell_domain_name(ki, fi), &mut self.modified_xry);
+                                push_var(pool.cell_domain_name(ki, fi), &mut self.modified_xry, &mut self.concrete_modified_cells);
                             }
                         }
                     }
@@ -3244,7 +3286,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         };
                         match &m.value {
                             MapValueKind::Scalar(_, _) => {
-                                push_var(m.cell_domain_name(&kis, None), &mut self.modified_xry);
+                                push_var(m.cell_domain_name(&kis, None), &mut self.modified_xry, &mut self.concrete_modified_cells);
                             }
                             MapValueKind::Record(fields) => {
                                 if self.peek(0).map_or(false, |d| d.kind == TokKind::Dot) {
@@ -3263,10 +3305,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                             did_you_mean(&ft.text, fields.iter().map(|f| f.name.as_str()))
                                         )));
                                     };
-                                    push_var(m.cell_domain_name(&kis, Some(fi)), &mut self.modified_xry);
+                                    push_var(m.cell_domain_name(&kis, Some(fi)), &mut self.modified_xry, &mut self.concrete_modified_cells);
                                 } else {
                                     for fi in 0..fields.len() {
-                                        push_var(m.cell_domain_name(&kis, Some(fi)), &mut self.modified_xry);
+                                        push_var(m.cell_domain_name(&kis, Some(fi)), &mut self.modified_xry, &mut self.concrete_modified_cells);
                                     }
                                 }
                             }
@@ -3275,11 +3317,11 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         for kis in m.all_key_combos() {
                             match &m.value {
                                 MapValueKind::Scalar(_, _) => {
-                                    push_var(m.cell_domain_name(&kis, None), &mut self.modified_xry);
+                                    push_var(m.cell_domain_name(&kis, None), &mut self.modified_xry, &mut self.concrete_modified_cells);
                                 }
                                 MapValueKind::Record(fields) => {
                                     for fi in 0..fields.len() {
-                                        push_var(m.cell_domain_name(&kis, Some(fi)), &mut self.modified_xry);
+                                        push_var(m.cell_domain_name(&kis, Some(fi)), &mut self.modified_xry, &mut self.concrete_modified_cells);
                                     }
                                 }
                             }
@@ -3290,23 +3332,23 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         return Err(self.err(format!("use `unchanged({base})` (not `{base}.len`) to preserve queue {base:?}")));
                     }
                     self.next_containers.insert(base.clone());
-                    push_var(format!("{base}__len"), &mut self.modified_xry);
+                    push_var(format!("{base}__len"), &mut self.modified_xry, &mut self.concrete_modified_cells);
                     for k in 0..q.cap {
-                        push_var(format!("{base}__slot_{k}"), &mut self.modified_xry);
+                        push_var(format!("{base}__slot_{k}"), &mut self.modified_xry, &mut self.concrete_modified_cells);
                     }
                 } else if let Some(b) = self.env.bags.get(&base) {
                     if self.peek(0).map_or(false, |d| d.kind == TokKind::Dot) {
                         return Err(self.err(format!("use `unchanged({base})` (not `{base}.len`) to preserve bag {base:?}")));
                     }
                     self.next_containers.insert(base.clone());
-                    push_var(format!("{base}__len"), &mut self.modified_xry);
+                    push_var(format!("{base}__len"), &mut self.modified_xry, &mut self.concrete_modified_cells);
                     for item in &b.items {
-                        push_var(format!("{base}__cnt_{item}"), &mut self.modified_xry);
+                        push_var(format!("{base}__cnt_{item}"), &mut self.modified_xry, &mut self.concrete_modified_cells);
                     }
                 } else {
                     match self.env.decl_idx_by_domain.get(&base) {
                         Some(&idx) if !self.env.decls[idx].is_internal => {
-                            push_var(base, &mut self.modified_xry);
+                            push_var(base, &mut self.modified_xry, &mut self.concrete_modified_cells);
                         }
                         _ => return Err(self.err(format!("unknown variable {base:?} in `unchanged(...)`"))),
                     }
@@ -3734,6 +3776,12 @@ impl<'a, 'b> ParserState<'a, 'b> {
                 )?;
                 self.modified_xry.extend(sub_res.modified_xry);
                 self.next_containers.extend(sub_res.next_containers);
+                self.sym_writes.extend(sub_res.sym_writes);
+                for c in sub_res.concrete_modified_cells {
+                    if !self.concrete_modified_cells.contains(&c) {
+                        self.concrete_modified_cells.push(c);
+                    }
+                }
                 for em in sub_res.used_expr_macros {
                     if !self.used_expr_macros.contains(&em) {
                         self.used_expr_macros.push(em);
@@ -3745,6 +3793,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
             let saved_pos = self.pos;
             let saved_mod = self.modified_xry.clone();
             let saved_nc = self.next_containers.clone();
+            let saved_sym = self.sym_writes.clone();
+            let saved_conc = self.concrete_modified_cells.clone();
             let (is_next, had_parens) = self.parse_next_prefix()?;
             match self.parse_target_ref(is_next, had_parens)? {
                 TargetRef::QueueEmpty(qname) => {
@@ -3875,8 +3925,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     for ki in 0..m.key_domains[0].len() {
                         let dn = m.cell_domain_name(&[ki], None);
                         if is_next {
-                            let didx = self.env.decl_idx_by_domain[&dn];
-                            self.modified_xry.insert(self.env.decls[didx].xry_name.clone());
+                            self.record_concrete_mod(&dn);
                         }
                         terms.push(BoolExpr::BoolRef {
                             name: dn,
@@ -3901,8 +3950,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     for ki in 0..m.key_domains[0].len() {
                         let dn = m.cell_domain_name(&[ki], None);
                         if is_next {
-                            let didx = self.env.decl_idx_by_domain[&dn];
-                            self.modified_xry.insert(self.env.decls[didx].xry_name.clone());
+                            self.record_concrete_mod(&dn);
                         }
                         terms.push(BoolExpr::BoolRef {
                             name: dn,
@@ -3986,10 +4034,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                 let dn1 = m1.cell_domain_name(&kis, None);
                                 let dn2 = m2.cell_domain_name(&kis, None);
                                 if is_next {
-                                    self.modified_xry.insert(self.env.decls[self.env.decl_idx_by_domain[&dn1]].xry_name.clone());
+                                    self.record_concrete_mod(&dn1);
                                 }
                                 if is_next2 {
-                                    self.modified_xry.insert(self.env.decls[self.env.decl_idx_by_domain[&dn2]].xry_name.clone());
+                                    self.record_concrete_mod(&dn2);
                                 }
                                 eq_terms.push(cell_eq(dn1, dn2, k1));
                             }
@@ -4008,10 +4056,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                     let dn1 = m1.cell_domain_name(&kis, Some(fi));
                                     let dn2 = m2.cell_domain_name(&kis, Some(fi));
                                     if is_next {
-                                        self.modified_xry.insert(self.env.decls[self.env.decl_idx_by_domain[&dn1]].xry_name.clone());
+                                        self.record_concrete_mod(&dn1);
                                     }
                                     if is_next2 {
-                                        self.modified_xry.insert(self.env.decls[self.env.decl_idx_by_domain[&dn2]].xry_name.clone());
+                                        self.record_concrete_mod(&dn2);
                                     }
                                     eq_terms.push(cell_eq(dn1, dn2, &fdef.kind));
                                 }
@@ -4046,12 +4094,15 @@ impl<'a, 'b> ParserState<'a, 'b> {
                             )));
                         }
                     }
+                    self.record_sym_write(&lookup);
                     return Ok(BoolExpr::SymBoolRef { lookup });
                 }
                 TargetRef::SymInt(_) => {
                     self.pos = saved_pos;
                     self.modified_xry = saved_mod;
                     self.next_containers = saved_nc;
+                    self.sym_writes = saved_sym;
+                    self.concrete_modified_cells = saved_conc;
                 }
                 TargetRef::SymEnum(lookup, evals) => {
                     let Some(op_tok) = self.peek(0).cloned() else {
@@ -4094,6 +4145,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         };
                         if let Some(val) = lit_val {
                             self.pop();
+                            self.record_sym_write(&lookup);
                             return Ok(BoolExpr::SymEnumEq {
                                 lookup,
                                 value: val,
@@ -4104,6 +4156,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     let rhs_saved = self.pos;
                     let rhs_saved_mod = self.modified_xry.clone();
                     let rhs_saved_nc = self.next_containers.clone();
+                    let rhs_saved_sym = self.sym_writes.clone();
+                    let rhs_saved_conc = self.concrete_modified_cells.clone();
                     let rhs_looks_like_ref = self.peek(0).map_or(false, |t| {
                         t.kind == TokKind::Ident
                             && ((t.text == "next"
@@ -4133,8 +4187,9 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                             )));
                                         }
                                         if is_next2 {
-                                            self.modified_xry.insert(decl2.xry_name.clone());
+                                            self.record_concrete_mod(&decl2.domain_name);
                                         }
+                                        self.record_sym_write(&lookup);
                                         return Ok(BoolExpr::SymEnumEqOp {
                                             lhs: EnumOperand::Sym(lookup),
                                             rhs: EnumOperand::Var {
@@ -4159,6 +4214,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                         }
                                     }
                                     checked_axes_product(&merged, self.where_ctx)?;
+                                    self.record_sym_write(&lookup);
+                                    self.record_sym_write(&lookup2);
                                     return Ok(BoolExpr::SymEnumEqOp {
                                         lhs: EnumOperand::Sym(lookup),
                                         rhs: EnumOperand::Sym(lookup2),
@@ -4175,6 +4232,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     self.pos = rhs_saved;
                     self.modified_xry = rhs_saved_mod;
                     self.next_containers = rhs_saved_nc;
+                    self.sym_writes = rhs_saved_sym;
+                    self.concrete_modified_cells = rhs_saved_conc;
                     let Some(vt) = self.peek(0).cloned() else {
                         return Err(self.err(format!(
                             "expected value after `{} {}`",
@@ -4201,7 +4260,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     match decl.kind {
                         VarKind::Flag | VarKind::Var => {
                             if is_next {
-                                self.modified_xry.insert(decl.xry_name.clone());
+                                self.record_concrete_mod(vname);
                             }
                             if let Some(nt) = self.peek(0) {
                                 if nt.kind == TokKind::Op && matches!(nt.text.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
@@ -4254,7 +4313,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                 if let Some(val) = resolved_lit {
                                     self.pop();
                                     if is_next {
-                                        self.modified_xry.insert(decl.xry_name.clone());
+                                        self.record_concrete_mod(vname);
                                     }
                                     if decl.kind == VarKind::State {
                                         return Ok(BoolExpr::StateEq {
@@ -4276,6 +4335,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                 let rhs_saved = self.pos;
                                 let rhs_saved_mod = self.modified_xry.clone();
                                 let rhs_saved_nc = self.next_containers.clone();
+                                let rhs_saved_sym = self.sym_writes.clone();
+                                let rhs_saved_conc = self.concrete_modified_cells.clone();
                                 let rhs_looks_like_ref = self.peek(0).map_or(false, |t| {
                                     t.kind == TokKind::Ident
                                         && ((t.text == "next"
@@ -4305,10 +4366,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                                         )));
                                                     }
                                                     if is_next {
-                                                        self.modified_xry.insert(decl.xry_name.clone());
+                                                        self.record_concrete_mod(vname);
                                                     }
                                                     if is_next2 {
-                                                        self.modified_xry.insert(decl2.xry_name.clone());
+                                                        self.record_concrete_mod(&decl2.domain_name);
                                                     }
                                                     return Ok(BoolExpr::EnumEqEnum {
                                                         var1: vname.clone(),
@@ -4328,8 +4389,9 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                                     )));
                                                 }
                                                 if is_next {
-                                                    self.modified_xry.insert(decl.xry_name.clone());
+                                                    self.record_concrete_mod(vname);
                                                 }
+                                                self.record_sym_write(&lookup2);
                                                 return Ok(BoolExpr::SymEnumEqOp {
                                                     lhs: EnumOperand::Var {
                                                         name: vname.clone(),
@@ -4353,6 +4415,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                 self.pos = rhs_saved;
                                 self.modified_xry = rhs_saved_mod;
                                 self.next_containers = rhs_saved_nc;
+                                self.sym_writes = rhs_saved_sym;
+                                self.concrete_modified_cells = rhs_saved_conc;
                             }
                             let Some(vt) = self.peek(0).cloned() else {
                                 return Err(self.err(format!("expected value after `{vdisp} {}`", op_tok.text)));
@@ -4389,7 +4453,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                 }
                                 self.pop();
                                 if is_next {
-                                    self.modified_xry.insert(decl.xry_name.clone());
+                                    self.record_concrete_mod(vname);
                                 }
                                 return Ok(BoolExpr::RecHasRole {
                                     slot: vname.clone(),
@@ -4427,12 +4491,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                                 self.pop();
                             }
                             if is_next {
-                                self.modified_xry.insert(decl.xry_name.clone());
+                                self.record_concrete_mod(vname);
                             }
                             if is_next2 {
-                                if let Some(&ri) = self.env.decl_idx_by_domain.get(&rname) {
-                                    self.modified_xry.insert(self.env.decls[ri].xry_name.clone());
-                                }
+                                self.record_concrete_mod(&rname);
                             }
                             let pos = op_tok.text == "==";
                             if rname == "none" && !is_next2 {
@@ -4477,6 +4539,8 @@ impl<'a, 'b> ParserState<'a, 'b> {
                             self.pos = saved_pos;
                             self.modified_xry = saved_mod;
                             self.next_containers = saved_nc;
+                            self.sym_writes = saved_sym;
+                            self.concrete_modified_cells = saved_conc;
                         }
                     }
                 }
@@ -4582,7 +4646,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
             let (is_next, had_parens) = self.parse_next_prefix()?;
             let tr = self.parse_target_ref(is_next, had_parens)?;
             match tr {
-                TargetRef::SymInt(lookup) => return Ok(IntExpr::SymLookup(lookup)),
+                TargetRef::SymInt(lookup) => {
+                    self.record_sym_write(&lookup);
+                    return Ok(IntExpr::SymLookup(lookup));
+                }
                 TargetRef::SymBool(lookup) | TargetRef::SymEnum(lookup, _) => {
                     return Err(self.err(format!(
                         "{:?} is not an integer/counter variable",
@@ -4593,7 +4660,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     let decl = &self.env.decls[didx];
                     if matches!(decl.kind, VarKind::Counter | VarKind::Int) {
                         if is_next && !decl.is_container_internal {
-                            self.modified_xry.insert(decl.xry_name.clone());
+                            self.record_concrete_mod(&decl.domain_name);
                         }
                         return Ok(IntExpr::Var {
                             name: decl.domain_name.clone(),
@@ -4632,6 +4699,167 @@ pub fn expand_alpha_template(
             return cand;
         }
     })
+}
+
+/// Resolve a structured-clause target (`set`/`clear`/`inc`/`dec`/`reset`/`havoc`)
+/// accepting either a concrete target or a valid symbolic index lookup.
+pub fn resolve_sym_target_ref(
+    tok: &str,
+    what: &str,
+    env: &ParseExprEnv<'_>,
+    bound_vars: &HashMap<String, BoundVar>,
+    ln: Option<usize>,
+    file: Option<&str>,
+) -> Result<ResolvedTargetRef, DeclError> {
+    if !tok.contains('.') && !tok.contains('[') {
+        if !is_ident(tok) {
+            return Err(spec_err(
+                &format!("invalid identifier {tok:?} in `{what}`"),
+                ln,
+                file,
+            ));
+        }
+        if tok.contains("__") {
+            return Err(spec_err(
+                &format!("`{what}` target {tok:?} must not contain '__'"),
+                ln,
+                file,
+            ));
+        }
+        return Ok(ResolvedTargetRef::Concrete(tok.to_string()));
+    }
+    let toks = tokenize_expr(tok, ln, file)?;
+    let mut quant_expansion: u64 = 0;
+    let mut p = ParserState {
+        raw: tok,
+        toks,
+        pos: 0,
+        depth: 0,
+        nesting: 0,
+        quant_depth: 0,
+        quant_product: 1,
+        quant_expansion: &mut quant_expansion,
+        ln,
+        file,
+        where_ctx: what,
+        env,
+        allow_next: false,
+        allow_actor: false,
+        bound_vars: bound_vars.clone(),
+        macro_stack: Vec::new(),
+        modified_xry: HashSet::new(),
+        next_containers: HashSet::new(),
+        sym_writes: Vec::new(),
+        concrete_modified_cells: Vec::new(),
+        used_expr_macros: Vec::new(),
+        fresh_bv_counter: &mut 0,
+        existing_idents: HashSet::new(),
+    };
+    let tr = p.parse_target_ref(false, false).map_err(|e| e.decl)?;
+    if p.pos != p.toks.len() {
+        return Err(spec_err(
+            &format!("invalid target reference {tok:?} in `{what}`"),
+            ln,
+            file,
+        ));
+    }
+    match tr {
+        TargetRef::Decl(didx) => Ok(ResolvedTargetRef::Concrete(
+            env.decls[didx].domain_name.clone(),
+        )),
+        TargetRef::SymBool(lk) | TargetRef::SymEnum(lk, _) | TargetRef::SymInt(lk) => {
+            Ok(ResolvedTargetRef::Sym(lk))
+        }
+        _ => Err(spec_err(
+            &format!("`{what}` target {tok:?} must reference a mutable cell or field"),
+            ln,
+            file,
+        )),
+    }
+}
+
+/// Resolve a `set` element key in `insert <set> <key>` / `remove <set> <key>`,
+/// accepting a constant key, bound variable, or symbolic index variable.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_sym_set_key(
+    cname: &str,
+    map_def: &MapDef,
+    key_tok: &str,
+    what: &str,
+    env: &ParseExprEnv<'_>,
+    bound_vars: &HashMap<String, BoundVar>,
+    ln: Option<usize>,
+    file: Option<&str>,
+) -> Result<ResolvedTargetRef, DeclError> {
+    let toks = tokenize_expr(key_tok, ln, file)?;
+    let mut quant_expansion: u64 = 0;
+    let mut p = ParserState {
+        raw: key_tok,
+        toks,
+        pos: 0,
+        depth: 0,
+        nesting: 0,
+        quant_depth: 0,
+        quant_product: 1,
+        quant_expansion: &mut quant_expansion,
+        ln,
+        file,
+        where_ctx: what,
+        env,
+        allow_next: false,
+        allow_actor: false,
+        bound_vars: bound_vars.clone(),
+        macro_stack: Vec::new(),
+        modified_xry: HashSet::new(),
+        next_containers: HashSet::new(),
+        sym_writes: Vec::new(),
+        concrete_modified_cells: Vec::new(),
+        used_expr_macros: Vec::new(),
+        fresh_bv_counter: &mut 0,
+        existing_idents: HashSet::new(),
+    };
+    let raw_key = p.parse_raw_key_arg(what).map_err(|e| e.decl)?;
+    if p.pos != p.toks.len() {
+        return Err(spec_err(
+            &format!("invalid key {key_tok:?} in `{what}`"),
+            ln,
+            file,
+        ));
+    }
+    let resolved = p
+        .resolve_key_args(&[raw_key], &map_def.key_domains, what, false, true)
+        .map_err(|e| e.decl)?;
+    match &resolved[0] {
+        ResolvedKeyArg::Const(key) => {
+            let Some(kis) = map_def.key_indices(&[key.clone()]) else {
+                return Err(spec_err(
+                    &format!(
+                        "{what}: key {} is outside domain of set {cname:?}",
+                        key.display()
+                    ),
+                    ln,
+                    file,
+                ));
+            };
+            Ok(ResolvedTargetRef::Concrete(
+                map_def.cell_domain_name(&kis, None),
+            ))
+        }
+        ResolvedKeyArg::Sym { var_name, .. } => {
+            let display = format!("{cname}[{var_name}]");
+            let lookup = p
+                .build_sym_lookup(
+                    display,
+                    &resolved,
+                    &map_def.key_domains,
+                    what,
+                    false,
+                    |kis| map_def.cell_domain_name(kis, None),
+                )
+                .map_err(|e| e.decl)?;
+            Ok(ResolvedTargetRef::Sym(lookup))
+        }
+    }
 }
 
 #[cfg(test)]

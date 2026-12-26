@@ -6,14 +6,18 @@ use std::path::Path;
 use crate::ast::{
     ActionDef, BagDef, BoolExpr, BoundSource, BoundVar, DeclError, DeclarativeSchema,
     DeclarativeSpec, FairImpItem, FairItem, IntExpr, MapDef, MapKey, MapValueKind, PoolDef,
-    PoolFieldDef, PoolFieldDefault, PoolFieldKind, QueueDef, StructDef, TransitionMeta, TypeDef,
-    VarDecl, VarKind, VarValues,
+    PoolFieldDef, PoolFieldDefault, PoolFieldKind, QueueDef, StructDef, SymWriteTarget,
+    TransitionMeta, TypeDef, VarDecl, VarKind, VarValues,
 };
 use crate::expr::{
     did_you_mean, expand_alpha_template, parse_expr, rename_caller_bound_vars_in_arg,
-    resolve_includes, resolve_key_token_str, resolve_target_ref_name, split_top_level_arrow,
-    strip_line_comment, strip_optional_when, substitute_placeholders, validate_macro_args,
-    ParseExprEnv,
+    resolve_includes, resolve_key_token_str, resolve_sym_set_key, resolve_sym_target_ref,
+    split_top_level_arrow, strip_line_comment, strip_optional_when, substitute_placeholders,
+    validate_macro_args, ExprResult, ParseExprEnv, ResolvedTargetRef,
+};
+use crate::sym_write_impl::DefaultSymWritePlanner;
+use crate::sym_write_spec::{
+    SymWriteClauseKind, SymWriteOrigin, SymWritePlanner, SymWriteRecord, SymWriteValidationInput,
 };
 use crate::schema::{
     is_enum_val_ident, is_ident, parse_transition_clauses, spec_err, split_balanced_call,
@@ -2805,6 +2809,41 @@ pub fn parse_declarative_spec(
     let mut used_effect_macros: Vec<String> = Vec::new();
     let mut used_macros: Vec<String> = Vec::new();
 
+    #[allow(clippy::too_many_arguments)]
+    fn run_parse_expr_res_fn(
+        raw_s: &str,
+        ln: Option<usize>,
+        fn_opt: Option<&str>,
+        where_ctx: &str,
+        allow_next: bool,
+        allow_actor: bool,
+        bvs: &HashMap<String, BoundVar>,
+        fctr: &mut usize,
+        parse_env: &ParseExprEnv<'_>,
+        existing_syms_hs: &HashSet<String>,
+        used_expr_macros: &mut Vec<String>,
+    ) -> Result<ExprResult, DeclError> {
+        let mut res = parse_expr(
+            raw_s,
+            ln,
+            fn_opt,
+            where_ctx,
+            parse_env,
+            allow_next,
+            allow_actor,
+            bvs,
+            fctr,
+            existing_syms_hs,
+        )
+        .map_err(|e| e.decl)?;
+        for em in std::mem::take(&mut res.used_expr_macros) {
+            if !used_expr_macros.contains(&em) {
+                used_expr_macros.push(em);
+            }
+        }
+        Ok(res)
+    }
+
     fn run_parse_expr_fn(
         raw_s: &str,
         ln: Option<usize>,
@@ -2818,24 +2857,19 @@ pub fn parse_declarative_spec(
         existing_syms_hs: &HashSet<String>,
         used_expr_macros: &mut Vec<String>,
     ) -> Result<(BoolExpr, HashSet<String>, HashSet<String>), DeclError> {
-        let res = parse_expr(
+        let res = run_parse_expr_res_fn(
             raw_s,
             ln,
             fn_opt,
             where_ctx,
-            parse_env,
             allow_next,
             allow_actor,
             bvs,
             fctr,
+            parse_env,
             existing_syms_hs,
-        )
-        .map_err(|e| e.decl)?;
-        for em in res.used_expr_macros {
-            if !used_expr_macros.contains(&em) {
-                used_expr_macros.push(em);
-            }
-        }
+            used_expr_macros,
+        )?;
         Ok((res.expr, res.modified_xry, res.next_containers))
     }
 
@@ -3316,7 +3350,15 @@ pub fn parse_declarative_spec(
         guard_parts: Vec<BoolExpr>,
         eff_parts: Vec<BoolExpr>,
         mod_xry: HashSet<String>,
+        sym_writes: Vec<SymWriteTarget>,
         rec_slots: Vec<String>,
+    }
+
+    fn domain_to_xry_map(decls: &[VarDecl]) -> HashMap<String, String> {
+        decls
+            .iter()
+            .map(|d| (d.domain_name.clone(), d.xry_name.clone()))
+            .collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3350,6 +3392,14 @@ pub fn parse_declarative_spec(
         let mut guard_parts = Vec::new();
         let mut eff_parts = Vec::new();
         let mut mod_xry: HashSet<String> = pre_mod_xry.iter().map(|s| (*s).to_string()).collect();
+        let mut concrete_modified_cells: Vec<String> = Vec::new();
+        for &pm in pre_mod_xry {
+            if let Some(d) = decls.iter().find(|d| d.xry_name == pm) {
+                concrete_modified_cells.push(d.domain_name.clone());
+            }
+        }
+        let mut sym_write_records: Vec<SymWriteRecord> = Vec::new();
+        let planner = DefaultSymWritePlanner;
         let parsed = parse_transition_clauses(
             body,
             Some(ln),
@@ -3379,19 +3429,15 @@ pub fn parse_declarative_spec(
             fresh_bv_counter,
         )?;
 
-        let parse_target_list = |txt: &str, what: &str, bvs: &HashMap<String, BoundVar>| -> Result<Vec<String>, DeclError> {
+        let parse_target_list = |txt: &str, what: &str, bvs: &HashMap<String, BoundVar>| -> Result<Vec<ResolvedTargetRef>, DeclError> {
             let raw_items = split_target_refs(txt).map_err(|e| spec_err(&e.message, Some(ln), fn_opt))?;
             let mut out = Vec::with_capacity(raw_items.len());
             for tok in raw_items {
-                out.push(resolve_target_ref_name(
+                out.push(resolve_sym_target_ref(
                     &tok,
                     what,
-                    pools_by_name,
-                    maps_by_name,
-                    structs_by_name,
+                    parse_env,
                     bvs,
-                    decls,
-                    decl_idx_by_domain,
                     Some(ln),
                     fn_opt,
                 )?);
@@ -3422,7 +3468,32 @@ pub fn parse_declarative_spec(
         if let Some(sets) = grouped.get("set") {
             for (sv, s_bvs) in sets {
                 for t in parse_target_list(sv, "set", s_bvs)? {
-                    set_bools.insert(t);
+                    match t {
+                        ResolvedTargetRef::Concrete(dn) => {
+                            set_bools.insert(dn);
+                        }
+                        ResolvedTargetRef::Sym(lookup) => {
+                            let first_decl = &decls[decl_idx_by_domain[&lookup.cells[0]]];
+                            if !matches!(first_decl.kind, VarKind::Flag | VarKind::Var) {
+                                return Err(spec_err(
+                                    &format!("{who_label}: unknown boolean {:?}", lookup.display),
+                                    Some(ln),
+                                    fn_opt,
+                                ));
+                            }
+                            let compiled = planner.compile_structured_clause(
+                                SymWriteClauseKind::Set,
+                                lookup,
+                                None,
+                            )?;
+                            guard_parts.extend(compiled.guard_parts);
+                            eff_parts.extend(compiled.eff_parts);
+                            sym_write_records.push(SymWriteRecord {
+                                target: compiled.target,
+                                origin: SymWriteOrigin::StructuredClause,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -3430,7 +3501,32 @@ pub fn parse_declarative_spec(
         if let Some(clrs) = grouped.get("clear") {
             for (cv, c_bvs) in clrs {
                 for t in parse_target_list(cv, "clear", c_bvs)? {
-                    clr_bools.insert(t);
+                    match t {
+                        ResolvedTargetRef::Concrete(dn) => {
+                            clr_bools.insert(dn);
+                        }
+                        ResolvedTargetRef::Sym(lookup) => {
+                            let first_decl = &decls[decl_idx_by_domain[&lookup.cells[0]]];
+                            if !matches!(first_decl.kind, VarKind::Flag | VarKind::Var) {
+                                return Err(spec_err(
+                                    &format!("{who_label}: unknown boolean {:?}", lookup.display),
+                                    Some(ln),
+                                    fn_opt,
+                                ));
+                            }
+                            let compiled = planner.compile_structured_clause(
+                                SymWriteClauseKind::Clear,
+                                lookup,
+                                None,
+                            )?;
+                            guard_parts.extend(compiled.guard_parts);
+                            eff_parts.extend(compiled.eff_parts);
+                            sym_write_records.push(SymWriteRecord {
+                                target: compiled.target,
+                                origin: SymWriteOrigin::StructuredClause,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -3474,6 +3570,7 @@ pub fn parse_declarative_spec(
                 return Err(spec_err(&format!("{who_label}: unknown boolean {bdisp:?}"), Some(ln), fn_opt));
             }
             mod_xry.insert(bd.xry_name.clone());
+            concrete_modified_cells.push(bname.clone());
             eff_parts.push(BoolExpr::BoolRef {
                 name: bname.clone(),
                 positive: set_bools.contains(&bname),
@@ -3494,8 +3591,41 @@ pub fn parse_declarative_spec(
             for (rv, r_bvs) in rsts { rst_ints.extend(parse_target_list(rv, "reset", r_bvs)?); }
         }
         let mut seen_int_ops = HashSet::new();
-        for (kind_op, lst) in [("inc", inc_ints), ("dec", dec_ints), ("reset", rst_ints)] {
-            for iname in lst {
+        for (kind_op, clause_kind, lst) in [
+            ("inc", SymWriteClauseKind::Inc, inc_ints),
+            ("dec", SymWriteClauseKind::Dec, dec_ints),
+            ("reset", SymWriteClauseKind::Reset, rst_ints),
+        ] {
+            for target_ref in lst {
+                let iname = match target_ref {
+                    ResolvedTargetRef::Concrete(dn) => dn,
+                    ResolvedTargetRef::Sym(lookup) => {
+                        let id_decl = &decls[decl_idx_by_domain[&lookup.cells[0]]];
+                        if !matches!(id_decl.kind, VarKind::Counter | VarKind::Int) {
+                            return Err(spec_err(
+                                &format!("{who_label}: unknown counter/int {:?}", lookup.display),
+                                Some(ln),
+                                fn_opt,
+                            ));
+                        }
+                        let VarValues::Ints(ref vals) = id_decl.values else {
+                            unreachable!()
+                        };
+                        let bounds = (*vals.first().unwrap(), *vals.last().unwrap());
+                        let compiled = planner.compile_structured_clause(
+                            clause_kind,
+                            lookup,
+                            Some(bounds),
+                        )?;
+                        guard_parts.extend(compiled.guard_parts);
+                        eff_parts.extend(compiled.eff_parts);
+                        sym_write_records.push(SymWriteRecord {
+                            target: compiled.target,
+                            origin: SymWriteOrigin::StructuredClause,
+                        });
+                        continue;
+                    }
+                };
                 if !seen_int_ops.insert(iname.clone()) {
                     let idisp = display_for_domain(&iname);
                     return Err(spec_err(
@@ -3515,6 +3645,7 @@ pub fn parse_declarative_spec(
                 let VarValues::Ints(ref vals) = id_decl.values else { unreachable!() };
                 let (lo, hi) = (*vals.first().unwrap(), *vals.last().unwrap());
                 mod_xry.insert(id_decl.xry_name.clone());
+                concrete_modified_cells.push(iname.clone());
                 match kind_op {
                     "inc" => {
                         guard_parts.push(BoolExpr::IntCmp {
@@ -3601,6 +3732,7 @@ pub fn parse_declarative_spec(
                 return Err(spec_err(&format!("{who_label}: unknown record slot {sname:?}"), Some(ln), fn_opt));
             }
             mod_xry.insert(decls[decl_idx_by_domain[sname]].xry_name.clone());
+            concrete_modified_cells.push(sname.clone());
         }
         for sname in clr_rec_slots {
             eff_parts.push(BoolExpr::RecEqUser {
@@ -3637,50 +3769,55 @@ pub fn parse_declarative_spec(
                         fn_opt,
                     ));
                 }
-                if !cop_bvs.contains_key(toks[1]) {
-                    if let Some(&didx) = decl_idx_by_domain.get(toks[1]) {
-                        if !decls[didx].is_internal {
+                let resolved_key = resolve_sym_set_key(
+                    cname,
+                    m,
+                    toks[1],
+                    &format!("{who_label}: `{kw}`"),
+                    parse_env,
+                    &cop_bvs,
+                    Some(ln),
+                    fn_opt,
+                )?;
+                match resolved_key {
+                    ResolvedTargetRef::Concrete(cell_dn) => {
+                        if !seen_set_cells.insert(cell_dn.clone())
+                            || set_bools.contains(&cell_dn)
+                            || clr_bools.contains(&cell_dn)
+                        {
                             return Err(spec_err(
                                 &format!(
-                                    "{who_label}: `{kw}` does not support symbolic index variable {:?} (symbolic writes are not supported)",
-                                    toks[1]
+                                    "{who_label} modifies set element `{}[{}]` multiple times",
+                                    cname, toks[1]
                                 ),
                                 Some(ln),
                                 fn_opt,
                             ));
                         }
+                        let didx = decl_idx_by_domain[&cell_dn];
+                        mod_xry.insert(decls[didx].xry_name.clone());
+                        concrete_modified_cells.push(cell_dn.clone());
+                        eff_parts.push(BoolExpr::BoolRef {
+                            name: cell_dn,
+                            positive: kw == "insert",
+                            is_next: true,
+                        });
+                    }
+                    ResolvedTargetRef::Sym(lookup) => {
+                        let ckind = if kw == "insert" {
+                            SymWriteClauseKind::Insert
+                        } else {
+                            SymWriteClauseKind::Remove
+                        };
+                        let compiled = planner.compile_structured_clause(ckind, lookup, None)?;
+                        guard_parts.extend(compiled.guard_parts);
+                        eff_parts.extend(compiled.eff_parts);
+                        sym_write_records.push(SymWriteRecord {
+                            target: compiled.target,
+                            origin: SymWriteOrigin::StructuredClause,
+                        });
                     }
                 }
-                let key = resolve_key_token_str(toks[1], &cop_bvs, Some(ln), fn_opt)?;
-                let Some(kis) = m.key_indices(&[key.clone()]) else {
-                    return Err(spec_err(
-                        &format!("{who_label}: key {} is outside domain of set {cname:?}", key.display()),
-                        Some(ln),
-                        fn_opt,
-                    ));
-                };
-                let cell_dn = m.cell_domain_name(&kis, None);
-                if !seen_set_cells.insert(cell_dn.clone())
-                    || set_bools.contains(&cell_dn)
-                    || clr_bools.contains(&cell_dn)
-                {
-                    return Err(spec_err(
-                        &format!(
-                            "{who_label} modifies set element `{}[{}]` multiple times",
-                            cname,
-                            key.display()
-                        ),
-                        Some(ln),
-                        fn_opt,
-                    ));
-                }
-                let didx = decl_idx_by_domain[&cell_dn];
-                mod_xry.insert(decls[didx].xry_name.clone());
-                eff_parts.push(BoolExpr::BoolRef {
-                    name: cell_dn,
-                    positive: kw == "insert",
-                    is_next: true,
-                });
                 continue;
             }
             if !seen_containers.insert(cname.to_string()) {
@@ -3691,10 +3828,14 @@ pub fn parse_declarative_spec(
                 ));
             }
             if let Some(q) = queues_by_name.get(cname) {
-                let mark_q = |mod_x: &mut HashSet<String>| {
-                    mod_x.insert(decls[decl_idx_by_domain[&format!("{cname}__len")]].xry_name.clone());
+                let mark_q = |mod_x: &mut HashSet<String>, conc: &mut Vec<String>| {
+                    let qlen = format!("{cname}__len");
+                    mod_x.insert(decls[decl_idx_by_domain[&qlen]].xry_name.clone());
+                    conc.push(qlen);
                     for k in 0..q.cap {
-                        mod_x.insert(decls[decl_idx_by_domain[&format!("{cname}__slot_{k}")]].xry_name.clone());
+                        let slot = format!("{cname}__slot_{k}");
+                        mod_x.insert(decls[decl_idx_by_domain[&slot]].xry_name.clone());
+                        conc.push(slot);
                     }
                 };
                 if kw == "enqueue" {
@@ -3709,7 +3850,7 @@ pub fn parse_declarative_spec(
                             fn_opt,
                         ));
                     }
-                    mark_q(&mut mod_xry);
+                    mark_q(&mut mod_xry, &mut concrete_modified_cells);
                     let qlen = format!("{cname}__len");
                     guard_parts.push(BoolExpr::IntCmp {
                         op: "<".to_string(),
@@ -3765,7 +3906,7 @@ pub fn parse_declarative_spec(
                         }
                         _ => return Err(spec_err(&format!("{who_label}: `dequeue {cname} [<item>]` takes at most 1 item"), Some(ln), fn_opt)),
                     };
-                    mark_q(&mut mod_xry);
+                    mark_q(&mut mod_xry, &mut concrete_modified_cells);
                     let qlen = format!("{cname}__len");
                     guard_parts.push(BoolExpr::IntCmp {
                         op: ">".to_string(),
@@ -3826,6 +3967,8 @@ pub fn parse_declarative_spec(
                 let bcnt = format!("{cname}__cnt_{item}");
                 mod_xry.insert(decls[decl_idx_by_domain[&blen]].xry_name.clone());
                 mod_xry.insert(decls[decl_idx_by_domain[&bcnt]].xry_name.clone());
+                concrete_modified_cells.push(blen.clone());
+                concrete_modified_cells.push(bcnt.clone());
                 match kw.as_str() {
                     "enqueue" => {
                         guard_parts.push(BoolExpr::IntCmp {
@@ -3906,7 +4049,7 @@ pub fn parse_declarative_spec(
         let mut seen_do_containers: HashSet<String> = HashSet::new();
         if let Some(dos) = grouped.get("do") {
             for (dv, d_bvs) in dos {
-                let (do_expr, do_mods, do_nc) = run_parse_expr_fn(
+                let do_res = run_parse_expr_res_fn(
                     dv,
                     Some(ln),
                     fn_opt,
@@ -3919,6 +4062,9 @@ pub fn parse_declarative_spec(
                     existing_syms_hs,
                     used_expr_macros,
                 )?;
+                let do_expr = do_res.expr;
+                let do_mods = do_res.modified_xry;
+                let do_nc = do_res.next_containers;
                 let mut overlap_do_s: Vec<String> = do_mods
                     .intersection(&structured_mod_xry)
                     .map(|xn| display_for_xry(xn))
@@ -3949,6 +4095,13 @@ pub fn parse_declarative_spec(
                 seen_do_xry.extend(do_mods.iter().cloned());
                 seen_do_containers.extend(do_nc);
                 mod_xry.extend(do_mods);
+                concrete_modified_cells.extend(do_res.concrete_modified_cells);
+                for target in do_res.sym_writes {
+                    sym_write_records.push(SymWriteRecord {
+                        target,
+                        origin: SymWriteOrigin::DoOrArrowExpr,
+                    });
+                }
                 eff_parts.push(do_expr);
             }
         }
@@ -3957,7 +4110,43 @@ pub fn parse_declarative_spec(
         let havoc_surf = &schema.keywords["havoc"];
         if let Some(havs) = grouped.get("havoc") {
             for (hv, h_bvs) in havs {
-                for hname in parse_target_list(hv, havoc_surf, h_bvs)? {
+                for href in parse_target_list(hv, havoc_surf, h_bvs)? {
+                    let hname = match href {
+                        ResolvedTargetRef::Concrete(dn) => dn,
+                        ResolvedTargetRef::Sym(lookup) => {
+                            let hd = &decls[decl_idx_by_domain[&lookup.cells[0]]];
+                            if hd.is_container_internal
+                                || !matches!(
+                                    hd.kind,
+                                    VarKind::Flag
+                                        | VarKind::Var
+                                        | VarKind::Counter
+                                        | VarKind::Int
+                                        | VarKind::Enum
+                                        | VarKind::Record
+                                )
+                            {
+                                return Err(spec_err(
+                                    &format!(
+                                        "{who_label}: {:?} is not a mutable state variable for `{havoc_surf}`",
+                                        lookup.display
+                                    ),
+                                    Some(ln),
+                                    fn_opt,
+                                ));
+                            }
+                            let compiled = planner.compile_structured_clause(
+                                SymWriteClauseKind::Havoc,
+                                lookup,
+                                None,
+                            )?;
+                            sym_write_records.push(SymWriteRecord {
+                                target: compiled.target,
+                                origin: SymWriteOrigin::HavocClause,
+                            });
+                            continue;
+                        }
+                    };
                     if queues_by_name.contains_key(&hname)
                         || bags_by_name.contains_key(&hname)
                         || pools_by_name.contains_key(&hname)
@@ -4000,14 +4189,29 @@ pub fn parse_declarative_spec(
                         ));
                     }
                     mod_xry.insert(hd.xry_name.clone());
+                    concrete_modified_cells.push(hname);
                 }
             }
         }
+
+        let sym_writes = if sym_write_records.is_empty() {
+            Vec::new()
+        } else {
+            let plan = planner.validate_and_plan(&SymWriteValidationInput {
+                action_label: who_label.to_string(),
+                concrete_modified_cells,
+                writes: sym_write_records,
+                domain_to_xry: domain_to_xry_map(decls),
+            })?;
+            mod_xry.extend(plan.extra_modified_xry);
+            plan.sym_writes
+        };
 
         Ok(CompiledClauses {
             guard_parts,
             eff_parts,
             mod_xry,
+            sym_writes,
             rec_slots,
         })
     }
@@ -4021,6 +4225,7 @@ pub fn parse_declarative_spec(
         raw_guard: BoolExpr,
         eff_parts: Vec<BoolExpr>,
         mod_xry: HashSet<String>,
+        sym_writes: Vec<SymWriteTarget>,
         rec_slots: Vec<String>,
     }
     struct ParsedArrowAct {
@@ -4029,6 +4234,7 @@ pub fn parse_declarative_spec(
         guard: BoolExpr,
         effect: BoolExpr,
         mod_xry: HashSet<String>,
+        sym_writes: Vec<SymWriteTarget>,
     }
 
     let mut parsed_tr_entries: Vec<ParsedTrEntry> = Vec::new();
@@ -4261,6 +4467,7 @@ pub fn parse_declarative_spec(
                 raw_guard: b_and(guard_parts),
                 eff_parts,
                 mod_xry,
+                sym_writes: cc.sym_writes,
                 rec_slots: cc.rec_slots,
             });
         }
@@ -4376,7 +4583,7 @@ pub fn parse_declarative_spec(
                     &existing_syms_hs,
                     &mut used_expr_macros,
                 )?;
-                let (e_ast, e_mods, _) = run_parse_expr_fn(
+                let e_res = run_parse_expr_res_fn(
                     e_trim,
                     Some(act.ln),
                     act.fn_opt.as_deref(),
@@ -4389,12 +4596,36 @@ pub fn parse_declarative_spec(
                     &existing_syms_hs,
                     &mut used_expr_macros,
                 )?;
+                let e_ast = e_res.expr;
+                let mut e_mods = e_res.modified_xry;
+                let sym_writes = if e_res.sym_writes.is_empty() {
+                    Vec::new()
+                } else {
+                    let planner = DefaultSymWritePlanner;
+                    let writes = e_res
+                        .sym_writes
+                        .into_iter()
+                        .map(|target| SymWriteRecord {
+                            target,
+                            origin: SymWriteOrigin::DoOrArrowExpr,
+                        })
+                        .collect();
+                    let plan = planner.validate_and_plan(&SymWriteValidationInput {
+                        action_label: format!("action {inst_label:?}"),
+                        concrete_modified_cells: e_res.concrete_modified_cells,
+                        writes,
+                        domain_to_xry: domain_to_xry_map(parse_env.decls),
+                    })?;
+                    e_mods.extend(plan.extra_modified_xry);
+                    plan.sym_writes
+                };
                 parsed_arrow_actions.push(ParsedArrowAct {
                     inst_name,
                     inst_label,
                     guard: g_ast,
                     effect: e_ast,
                     mod_xry: e_mods,
+                    sym_writes,
                 });
             } else {
                 let cc = compile_clauses_fn(
@@ -4422,6 +4653,7 @@ pub fn parse_declarative_spec(
                     guard: b_and(cc.guard_parts),
                     effect: b_and(cc.eff_parts),
                     mod_xry: cc.mod_xry,
+                    sym_writes: cc.sym_writes,
                 });
             }
         }
@@ -4535,7 +4767,7 @@ pub fn parse_declarative_spec(
                         guard: u_guard,
                         effect: b_and(u_eff_parts),
                         modified: mod_sorted.clone(),
-                        sym_writes: Vec::new(),
+                        sym_writes: pe.sym_writes.clone(),
                         is_stutter: false,
                     });
                     act_list.push(xname);
@@ -4577,7 +4809,7 @@ pub fn parse_declarative_spec(
                 guard: guard_fin.clone(),
                 effect: eff_fin,
                 modified: mod_fin,
-                sym_writes: Vec::new(),
+                sym_writes: pe.sym_writes,
                 is_stutter: false,
             });
             let tm = TransitionMeta {
@@ -4607,7 +4839,7 @@ pub fn parse_declarative_spec(
             guard: pa.guard.clone(),
             effect: pa.effect,
             modified: mod_sorted,
-            sym_writes: Vec::new(),
+            sym_writes: pa.sym_writes,
             is_stutter: false,
         });
         let tm = TransitionMeta {
@@ -4669,7 +4901,7 @@ pub fn parse_declarative_spec(
     // raw_trans
     let mut raw_trans = Vec::new();
     for rt in &raw_trans_raw {
-        let (e, _, _) = run_parse_expr_fn(
+        let res = run_parse_expr_res_fn(
             &rt.rest,
             Some(rt.ln),
             rt.fn_opt.as_deref(),
@@ -4682,7 +4914,14 @@ pub fn parse_declarative_spec(
             &existing_syms_hs,
             &mut used_expr_macros,
         )?;
-        raw_trans.push(e);
+        if !res.sym_writes.is_empty() {
+            return Err(spec_err(
+                "symbolic writes are not supported in `trans`",
+                Some(rt.ln),
+                rt.fn_opt.as_deref(),
+            ));
+        }
+        raw_trans.push(res.expr);
     }
 
     // forbids / eventuallies / always_eventuallies + property macros

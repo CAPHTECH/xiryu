@@ -77,7 +77,7 @@ forbid u[target].status == locked
 \"\"\"
 
 [[examples]]
-name = "reject_symbolic_write"
+name = "reject_symbolic_write_in_raw_trans"
 expect = "SPEC ERROR"
 expect_error = "symbolic write"
 spec = \"\"\"
@@ -85,7 +85,7 @@ mode bmc
 steps 1
 enum x = alice | bob
 map m : alice | bob -> bool = false
-action bad: true => next.m[x]
+trans next.m[x]
 forbid m[alice]
 \"\"\"
 """
@@ -608,38 +608,17 @@ pool workers {alice, bob} {
 }
 """
         rejection_cases = [
-            # Symbolic writes via next.* / next(...)
-            ("symbolic write", "action a: true => next.mb[x]\nforbid mb[alice]\n"),
-            ("symbolic write", "action a: true => next(mb[x])\nforbid mb[alice]\n"),
-            ("symbolic write", "action a: true => next.me[x] == locked\nforbid me[alice] == locked\n"),
-            ("symbolic write", "action a: true => next.mi[idx] == 1\nforbid mi[0] == 1\n"),
-            ("symbolic write", "action a: true => next.r[x, doc1]\nforbid r[alice, doc1]\n"),
-            ("symbolic write", "action a: true => next.u[x].status == locked\nforbid u[alice].status == locked\n"),
-            ("symbolic write", "action a: true => next.u[x].failed == 1\nforbid u[alice].failed == 1\n"),
-            ("symbolic write", "action a: true => next.workers[x].ready\nforbid workers[alice].ready\n"),
-            ("symbolic write", "action a: true => next.s[x]\nforbid s[alice]\n"),
-            ("symbolic write", "action a: true => next.s.has(x)\nforbid s.has(alice)\n"),
-            # Symbolic writes via clause commands
-            ("symbolic write", "action a: set mb[x]\nforbid mb[alice]\n"),
-            ("symbolic write", "action a: clear mb[x]\nforbid mb[alice]\n"),
-            ("symbolic write", "action a: set u[x].active\nforbid u[alice].active\n"),
-            ("symbolic write", "action a: clear workers[x].ready\nforbid workers[alice].ready\n"),
-            ("symbolic write", "action a: inc mi[idx]\nforbid mi[0] > 0\n"),
-            ("symbolic write", "action a: dec mi[idx]\nforbid mi[0] > 0\n"),
-            ("symbolic write", "action a: reset mi[idx]\nforbid mi[0] > 0\n"),
-            ("symbolic write", "action a: inc u[x].failed\nforbid u[alice].failed > 0\n"),
-            ("symbolic write", "action a: dec u[x].failed\nforbid u[alice].failed > 0\n"),
-            ("symbolic write", "action a: inc workers[x].load\nforbid workers[alice].load > 0\n"),
-            ("symbolic index", "action a: insert s x\nforbid s.has(alice)\n"),
-            ("symbolic index", "action a: remove s x\nforbid s.has(alice)\n"),
+            # Fail-closed symbolic write rejections (Issue #399)
+            ("symbolic write", "trans next.mb[x]\nforbid mb[alice]\n"),
+            ("overlaps", "action a: true => next.mb[x] and next.mb[alice]\nforbid mb[alice]\n"),
+            ("conflicts", "enum y = alice | bob\naction a: true => next.mb[x] and next.mb[y]\nforbid mb[alice]\n"),
+            ("conflicts", "action a: set mb[x] clear mb[x]\nforbid mb[alice]\n"),
+            ("conflicts", "action a: set mb[x] havoc mb[x]\nforbid mb[alice]\n"),
             ("symbolic index", "action a: true => unchanged(mb[x])\nforbid mb[alice]\n"),
             ("symbolic index", "action a: true => unchanged(u[x])\nforbid u[alice].active\n"),
             ("symbolic index", "action a: true => unchanged(u[x].status)\nforbid u[alice].active\n"),
             ("symbolic index", "action a: true => unchanged(workers[x])\nforbid workers[alice].ready\n"),
             ("symbolic index", "action a: true => unchanged(workers[x].ready)\nforbid workers[alice].ready\n"),
-            ("symbolic write", "action a: havoc mb[x]\nforbid mb[alice]\n"),
-            ("symbolic write", "action a: havoc u[x].status\nforbid u[alice].active\n"),
-            ("symbolic write", "action a: havoc workers[x].ready\nforbid workers[alice].ready\n"),
             # next.x / next(x) as index
             ("next.", "action a: true => mb[next.x]\nforbid mb[alice]\n"),
             ("next.", "action a: true => mb[next(x)]\nforbid mb[alice]\n"),

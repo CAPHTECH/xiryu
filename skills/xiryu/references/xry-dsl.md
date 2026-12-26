@@ -158,7 +158,7 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   - A signed-int key axis `k_lo..k_hi` requires a declared `int` variable whose range `x_lo..x_hi` satisfies `x_lo >= k_lo` and `x_hi <= k_hi`; lowering enumerates only `dom(x)`.
   - Supported in all read positions (`init`, `rule`/`assume`, `trans`, action guards, action effects like `next.out == m[x]` / `next.m[a] == m[x]` / `m[x] -> next.ok`, `forbid`, `invariant`, `eventually`, `always_eventually`, fairness, and quantifier bodies) for `bool`, `enum`, and `int` value maps (including arithmetic `m[x] + 1 <= n[y]`). Symbolic reads never add cells of `m` to an action's written set, so `next.out == m[x]` keeps every cell of `m` auto-framed.
   - Each atomic expression with symbolic reads is capped at `4096` distinct index-variable combinations (`MAX_SYM_INDEX_PRODUCT`) in addition to `NodeBudget` and `ClauseBudget`.
-  - **Rejected (`SPEC ERROR`, exit 2):** symbolic writes (`next.m[x]`, `unchanged(m[x])`, `havoc(m[x])` — symbolic writes remain deferred), primed indices (`m[next.x]`), arithmetic or unary-sign indices (`m[x + 1]`, `m[-x]`), `bool` index variables, mismatched `enum` domains, out-of-range `int` domains, and symbolic indices on `refine` mapping left-hand sides or `structure --conserve`.
+  - **Rejected (`SPEC ERROR`, exit 2):** raw `.xry` symbolic writes (`next.m[x]`, `unchanged(m[x])`, `havoc(m[x])` — raw `.xry` symbolic writes remain deferred; declarative DSFLs with `[features] maps = true` support action-scoped symbolic writes, see `references/domain-dsl.md`), primed indices (`m[next.x]`), arithmetic or unary-sign indices (`m[x + 1]`, `m[-x]`), `bool` index variables, mismatched `enum` domains, out-of-range `int` domains, and symbolic indices on `refine` mapping left-hand sides or `structure --conserve`.
   Spaces inside the brackets are allowed (`m[ a ]`, `r[a, b]`), not before `[`. Very long integer keys are compared by value (`m[0001]` is `m[1]`).
 - **Frames.** As for plain variables: in each action (each instance of an indexed action), a cell
   that does not appear under `next.`, in `unchanged(...)` or in `havoc(...)` keeps its value.
@@ -358,8 +358,10 @@ forbid last_score == 1
     `VACUOUS` (exit 3); prefer `weak_fair each` or `strong_fair each` when some instances can be disabled. Even when a
     fair loop exists, `fair each` excludes violating loops that starve one instance and can turn a real `VIOLATION`
     into `VERIFIED`; run `xiryu meta` to verify whether removing the fairness line breaks `VERIFIED`.
-  - **Unchecked / deferred:** Symbolic **writes** (`next.m[x]`, `unchanged(m[x])`, `havoc(m[x])`) remain deferred
-    (symbolic **reads** `m[x]` / `s[x]` / `r[x, y]` in `.xry` and declarative DSFLs, plus whole-map
+  - **Unchecked / deferred:** Raw core `.xry` symbolic **writes** (`next.m[x]`, `unchanged(m[x])`, `havoc(m[x])`) remain deferred
+    (declarative DSFLs with `[features] maps = true` support action-scoped symbolic writes with per-cell conditional
+    framing and 1-step DRAT TV — see `references/domain-dsl.md` and `docs/declarative-dsfl.en.md`;
+    symbolic **reads** `m[x]` / `s[x]` / `r[x, y]` in `.xry` and declarative DSFLs, plus whole-map
     `trace refine` `object(...)` projection, are shipped in Phase 3 — see `references/domain-dsl.md`,
     `references/trace-refine.md`, and `docs/declarative-dsfl.en.md`); declarative DSFL `type`, `map`, `set`,
     `rel`, standalone `struct`, and generalized label/signed-int `pool` key domains are shipped under
