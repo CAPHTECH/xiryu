@@ -86,7 +86,7 @@ quorum_ready nodes
 <div class="replay" id="replay-deploy" data-replay="deploy.dsl" tabindex="0" role="region" aria-label="Step-by-step replay of deploy.dsl counterexample">
 <div class="replay-head">
 <h3>Replay the counterexample step by step</h3>
-<p class="replay-note"><strong>Recorded output replay:</strong> This plays back the sequence recorded from <code>xiryu 0.11.0</code>. Verification does not run in your browser.</p>
+<p class="replay-note"><strong>Recorded output replay:</strong> The &ldquo;Before&rdquo; column replays the sequence recorded from <code>xiryu 0.11.0</code>. The &ldquo;After&rdquo; column is an illustrative summary of how the fixed model behaves on the same step (recorded output for the fixed model is in &ldquo;Full output&rdquo; above). Verification does not run in your browser.</p>
 </div>
 <div class="replay-controls" hidden>
 <button type="button" data-replay-act="first" aria-label="First step">First</button>
@@ -212,7 +212,7 @@ forbid charges &gt; 1
 <div class="replay" id="replay-charge" data-replay="charge.dsl" tabindex="0" role="region" aria-label="Step-by-step replay of charge.dsl counterexample">
 <div class="replay-head">
 <h3>Replay the double-charge counterexample step by step</h3>
-<p class="replay-note"><strong>Recorded output replay:</strong> This plays back the sequence recorded from <code>xiryu 0.11.0</code>. Verification does not run in your browser.</p>
+<p class="replay-note"><strong>Recorded output replay:</strong> The &ldquo;Before&rdquo; column replays the sequence recorded from <code>xiryu 0.11.0</code>. The &ldquo;After&rdquo; column is an illustrative summary of how the fixed model behaves on the same step (recorded output for the fixed model is in &ldquo;Full output&rdquo; above). Verification does not run in your browser.</p>
 </div>
 <div class="replay-controls" hidden>
 <button type="button" data-replay-act="first" aria-label="First step">First</button>
@@ -340,13 +340,13 @@ forbid charges &gt; 1
 </tr>
 <tr>
 <th scope="row"><a href="https://github.com/CAPHTECH/xiryu/blob/v0.11.0/research/dsfl-centered/README.md">DSFL-centered vs unit tests</a><br>2 services, 48 seeded bugs, 3 agents/arm</th>
-<td data-label="Observed outcome"><strong>No difference detected.</strong> Unit tests 48/48/47 vs DSFL + unit tests 47/48/48 (DSFL alone caught 36–37).</td>
+<td data-label="Observed outcome"><strong>Could not determine a difference.</strong> Unit tests 48/48/47 vs DSFL + unit tests 47/48/48 (DSFL alone caught 36–37).</td>
 <td data-label="Cost / misses / false alarms">~2.1&times; output tokens (186k vs 87k avg), ~2.7&times; authoring time, 12.0s vs 3.6s runtime.</td>
 </tr>
 <tr>
 <th scope="row"><a href="https://github.com/CAPHTECH/xiryu/blob/v0.11.0/research/requirement-first/README.md">Pre-code requirement check</a><br>5 real changes (3 in xiryu repo)</th>
 <td data-label="Observed outcome">Found requirement gaps before coding in 5/5 changes (2, 5, 2 gaps in xiryu&rsquo;s 3 changes).</td>
-<td data-label="Cost / misses / false alarms">14–20% of output tokens. 4/9 gaps came from measurement/source checks, not SAT alone. Post-test review still found 3–5 bugs each.</td>
+<td data-label="Cost / misses / false alarms">14–20% of output tokens. 4/9 gaps came from measurement/source checks, not SAT alone. Review still found 3–5 issues per xiryu change (8 across the first two were after all tests passed).</td>
 </tr>
 <tr>
 <th scope="row"><a href="https://github.com/CAPHTECH/xiryu/blob/v0.11.0/research/contract-gate-v2/README.md">Multi-runtime PR contract gate (#381)</a><br>TypeScript BFF &times; Python API, 5 scenarios &times; 3 arms</th>

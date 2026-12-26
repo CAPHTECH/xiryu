@@ -15,7 +15,7 @@ xiryu で設計を検査するときは、まず **宣言的 DSFL（`.toml` + `.
 
 | テンプレート | 向いている対象 | 既定モード | 主な組み込みルール |
 | :--- | :--- | :--- | :--- |
-| `workflow` | 承認・決済・注文など状態が順に変わる処理 | `bmc`（`steps` を `horizon` と呼べる） | `forbid_state`、`forbid_flag`、`require_before`、`separate`、`eventually_state` |
+| `workflow` | 承認・決済・注文など状態が順に変わる処理 | `bmc`（`steps` の代わりに `horizon` と書く） | `forbid_state`、`forbid_flag`、`require_before`、`separate`、`eventually_state` |
 | `state_machine` | 役割やユーザーを伴わない単純な状態機械 | `induction` | `never`、`invariant`、`inevitable`、`leads_to` |
 | `protocol` | 複数プロセス・並行処理・再試行 | `ltl_complete` | `never`、`invariant`、`inevitable`、`leads_to` |
 | `cluster` | 複数サーバーのロールアウトや冗長構成 | `induction` | `single_leader`、`no_total_outage`、`quorum_ready`、`no_data_loss`、`always_recovers`、`queue_drains` |
@@ -84,7 +84,7 @@ forbid charges > 1
 
 ## 3. よく使う 4 つのコマンド
 
-以下はいずれも xiryu `v0.11.0` で実行して確認したコマンドと終了コードです。
+以下はいずれも xiryu `v0.11.0` で実行して確認したコマンドと終了コードです。`site/` や `examples/` を参照するコマンドは、このリポジトリをチェックアウトしたルートディレクトリで実行してください。
 
 ### `check`: 安全性・活性を検査して反例を見る
 

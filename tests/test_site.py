@@ -110,6 +110,25 @@ class PagesTest(unittest.TestCase):
             with self.subTest(page=path.parent.name):
                 self.assertEqual(page.repeated_ids, [])
 
+    def test_replay_controls_focus_and_notes(self):
+        css = (SITE / "style.css").read_text(encoding="utf-8")
+        self.assertRegex(css, r"\.replay-controls\[hidden\]\s*\{\s*display:\s*none\s*;?\s*\}")
+
+        js = (SITE / "site.js").read_text(encoding="utf-8")
+        self.assertRegex(
+            js,
+            r"if\s*\(\s*event\.shiftKey\s*\|\|\s*event\.ctrlKey\s*\|\|\s*event\.altKey\s*\|\|\s*event\.metaKey\s*\)\s*return;",
+        )
+        self.assertIn("document.activeElement", js)
+        self.assertIn("widget.focus(", js)
+
+        en_text = (SITE / "index.html").read_text(encoding="utf-8")
+        ja_text = (SITE / "ja/index.html").read_text(encoding="utf-8")
+        self.assertEqual(en_text.count("illustrative summary"), 2)
+        self.assertEqual(ja_text.count("説明用サマリー"), 2)
+        self.assertIn("Could not determine a difference.", en_text)
+        self.assertIn("複数リポジトリ", ja_text)
+
     def test_links_inside_the_site_work_and_nothing_loads_from_elsewhere(self):
         for path, page in self.pages.items():
             for link in page.links + page.loaded:
