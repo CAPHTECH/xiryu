@@ -52,12 +52,14 @@ fn tv_failure_result(source_name: &str, tv_out: &TvOutput, horizon: usize) -> Sq
     };
     let detail = if tv_out.status == "FAIL" {
         format!(
-            "1-step translation validation failed on {source_name} (sql_migration): {}",
+            "1-step translation validation failed on {source_name} (sql_migration, {} obligations checked): {}",
+            tv_out.obligations_checked(),
             tv_out.reason
         )
     } else {
         format!(
-            "1-step translation validation did not complete on {source_name} (sql_migration): {}",
+            "1-step translation validation did not complete on {source_name} (sql_migration, {} obligations checked): {}",
+            tv_out.obligations_checked(),
             tv_out.reason
         )
     };
@@ -154,14 +156,22 @@ pub fn verify_sqlm(cfg: &SolverConfig, sqlm_text: &str, source_name: &str) -> Sq
             .collect()
     });
 
+    let tv_obligations = tv_out.obligations_checked();
+    let tv_note = format!("1-step translation validated ({tv_obligations} obligations kernel-checked)");
+    let detail = if v_out.detail.is_empty() {
+        tv_note
+    } else {
+        format!("{}; {tv_note}", v_out.detail)
+    };
+
     SqlVerifyResult {
         status: v_out.status,
-        detail: v_out.detail,
+        detail,
         mode: v_out.mode,
         phase: v_out.phase,
         horizon,
         tv_status: tv_out.status,
-        tv_obligations: tv_out.obligations_checked(),
+        tv_obligations,
         tv_seconds: tv_out.seconds(),
         solver_stats: v_out.solver_stats,
         translator_trace,

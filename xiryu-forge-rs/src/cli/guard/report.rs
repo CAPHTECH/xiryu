@@ -293,7 +293,7 @@ pub(super) fn render(
         String::new()
     };
     let bound = if is_sql {
-        "on the bounded sql_migration model of the unit's migrations (bmc up to the model's horizon)"
+        "on the bounded sql_migration model of the unit's migrations (DRAT-certified bmc up to the model's horizon + 1-step DRAT TV: Path A .xry == Path B BSemantics)"
     } else {
         "bounded at steps 0 (bmc) on the facts the config_policy extractor read"
     };
@@ -331,17 +331,31 @@ pub(super) fn render(
             "; unmodeled resources skipped (not checked): {total} resource(s) ({kinds})"
         );
     }
-    let unmodeled = if d.unmodeled_kinds.is_empty() {
-        UNMODELED.to_owned()
-    } else {
+    if d.sql_no_releases {
+        scope += "; no releases manifest (0 running releases declared; app read/write and soft-delete interactions unmodeled)";
+    }
+    let mut unmodeled_parts = Vec::new();
+    if d.sql_no_releases {
+        unmodeled_parts.push(
+            "no releases manifest (0 running releases declared; app read/write and soft-delete interactions unmodeled)".to_owned(),
+        );
+    }
+    if is_sql {
+        unmodeled_parts.push(
+            "explicit-state BFS cross-checking (reference.py:evaluate()) and the acceptance gate are not run by native guard (use xiryu domain check sql_migration or check --domain sql_migration)".to_owned(),
+        );
+    }
+    if !d.unmodeled_kinds.is_empty() {
         let kinds = d
             .unmodeled_kinds
             .iter()
             .map(|(k, v)| format!("{k}: {v}"))
             .collect::<Vec<_>>()
             .join(", ");
-        format!("unmodeled Kubernetes kinds skipped ({kinds}), {UNMODELED}")
-    };
+        unmodeled_parts.push(format!("unmodeled Kubernetes kinds skipped ({kinds})"));
+    }
+    unmodeled_parts.push(UNMODELED.to_owned());
+    let unmodeled = unmodeled_parts.join(", ");
     out.push(agent::scope_line(&scope, &unmodeled));
     let nothing = n > 0 && checked.is_empty() && a.changed.is_empty();
     let mut code = fs.iter().map(Finding::code).max().unwrap_or(0);

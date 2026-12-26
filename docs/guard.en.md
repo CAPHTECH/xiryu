@@ -2,8 +2,11 @@
 
 `xiryu guard <pack> [target ...]` runs **extract -> default policy -> check** in one command. It finds the
 input files under the targets (default `.`), lowers each unit with one of the two bundled extractors, adds
-the pack's policy checks, and verifies every check with the same pipeline as `check --domain config_policy`
-or `check --domain sql_migration`. It prints one line per finding with the cause and a one-line next action,
+the pack's policy checks, and verifies every check with DRAT-certified BMC (config packs: the same pipeline
+as `check --domain config_policy`; SQL packs: `sql_extract` + two isolated Rust `sql_migration` lowering
+paths (Path A `.xry` ≡ Path B `BSemantics`) + 1-step DRAT TV + DRAT-certified BMC). Explicit-state BFS
+cross-checking (`reference.py:evaluate()`) and the acceptance gate are not run by native `guard`; run
+`xiryu domain check sql_migration` or `xiryu check --domain sql_migration` for those. It prints one line per finding with the cause and a one-line next action,
 a summary, a `[xiryu] Scope:` line and `[guard] Result: PASS|FAIL|ERROR|INCONCLUSIVE|REJECTED`.
 
 ```console
@@ -113,7 +116,8 @@ A pack (built-in name or `.toml` file, schema `xiryu-guard-pack/v1`) cannot make
 - `ignore_kinds` accepts only the passive Kubernetes kinds the extractor allows;
 - guard starts no process itself; the verification pipeline starts only the solver, the kernels and the
   bundled extractor binary, with arguments that never contain pack text (`tests/test_guard.py` checks this
-  with an audit hook);
+  with a Python subprocess audit hook for `delegate.py`; native Rust `guard` is tested separately for
+  zero-Python execution in `tests/test_sql_guard_native.py`);
 - symbolic links are not followed; a selected file that is a symbolic link (or lies under a Helm chart) is
   reported as `ERROR ... skipped: not checked` (exit 2), never silently left out.
 
@@ -316,7 +320,7 @@ properties outside the pack's checks, fields the extractor does not read, intera
 selected, excluded or skipped, and the deployed system.
 
 **`--json` (schema `xiryu-guard/v1`).** `--json` prints one compact JSON line and nothing else on stdout (the
-human report is not printed; the `sql_migration` gate lines and `--strict` audit lines go to stderr).
+human report is not printed; `--strict` audit lines go to stderr).
 `--json-out PATH` writes the same line to PATH and keeps the human report (`--json-out -` is `--json`). A PATH
 of `--json-out`, `--sarif` or `--audit-log` that leads to a file the run reads, also one found in a target
 directory, is refused (exit 2) and the file stays as it is. An earlier guard report there is replaced. Keys,

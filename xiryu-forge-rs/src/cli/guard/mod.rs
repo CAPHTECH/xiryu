@@ -334,6 +334,132 @@ fn fail(a: &Args, msg: String) -> ExitCode {
     tools::CliErr::msg(msg).print_and_exit()
 }
 
+/// Best-effort scan of a rejected command line so overwrite protection still sees
+/// explicit outputs, inputs, pack, and target directories on `parse()` failure.
+fn partial_args_for_error(args: &[String]) -> Args {
+    let mut a = Args::default();
+    let mut it = args.iter().peekable();
+    let mut pos = Vec::new();
+    while let Some(t) = it.next() {
+        if t == "--" {
+            pos.extend(it.cloned());
+            break;
+        }
+        if !t.starts_with('-') || t == "-" {
+            pos.push(t.clone());
+            continue;
+        }
+        let (raw_flag, inline) = super::split_flag(t);
+        let flag = option(raw_flag).unwrap_or(raw_flag);
+        let take_val = |it: &mut std::iter::Peekable<std::slice::Iter<'_, String>>| -> Option<String> {
+            if let Some(v) = inline {
+                return Some(v.to_owned());
+            }
+            if it.peek().is_some_and(|v| !v.starts_with('-') || *v == "-") {
+                return it.next().cloned();
+            }
+            None
+        };
+        match flag {
+            "--stdin-name" => {
+                if let Some(v) = take_val(&mut it) {
+                    a.name = v;
+                }
+            }
+            "--include" => {
+                if let Some(v) = take_val(&mut it) {
+                    a.include.push(v);
+                }
+            }
+            "--exclude" => {
+                if let Some(v) = take_val(&mut it) {
+                    a.exclude.push(v);
+                }
+            }
+            "--changed-files" => {
+                if let Some(v) = take_val(&mut it) {
+                    a.changed = v;
+                }
+            }
+            "--checks" => {
+                if let Some(v) = take_val(&mut it) {
+                    a.checks = v;
+                }
+            }
+            "--waivers" => {
+                if let Some(v) = take_val(&mut it) {
+                    a.waivers = v;
+                }
+            }
+            "--audit-log" => {
+                if let Some(v) = take_val(&mut it) {
+                    a.audit = v;
+                }
+            }
+            "--sarif" => {
+                if let Some(v) = take_val(&mut it) {
+                    a.sarif = v;
+                }
+            }
+            "--json-out" => {
+                if let Some(v) = take_val(&mut it) {
+                    a.out = if v == "-" { String::new() } else if v.is_empty() { ".".into() } else { v };
+                }
+            }
+            "--releases" => {
+                if let Some(v) = take_val(&mut it) {
+                    a.releases = v;
+                }
+            }
+            "--from-stdin" => a.stdin = true,
+            _ => {}
+        }
+    }
+    if !pos.is_empty() {
+        a.pack = pos.remove(0);
+        a.targets = pos;
+    }
+    a
+}
+
+fn check_outputs_safe(a: &Args) -> Result<(), String> {
+    let given = |p: &'_ str| (!p.is_empty()).then(|| p.to_owned());
+    let (out, sarif, audit) = (given(&a.out), given(&a.sarif), given(&a.audit));
+    // The SARIF report is first written next to its place.
+    let partial = sarif.as_ref().map(|p| format!("{p}.tmp"));
+    let outputs = [
+        ("--json-out", out.as_deref()),
+        ("--sarif", sarif.as_deref()),
+        ("--sarif", partial.as_deref()),
+        ("--audit-log", audit.as_deref()),
+    ];
+    let inputs: Vec<&str> = a
+        .targets
+        .iter()
+        .chain([&a.pack, &a.waivers, &a.changed, &a.releases])
+        .filter(|s| !s.is_empty())
+        .map(String::as_str)
+        .collect();
+    // An error report would overwrite an input too.
+    super::options::keep_files(&outputs, &inputs).and_then(|()| {
+        if !outputs
+            .iter()
+            .any(|(_, p)| p.is_some_and(|p| Path::new(p).symlink_metadata().is_ok()))
+        {
+            return Ok(());
+        }
+        // An earlier report that the globs also select is replaced, as in any other folder.
+        let selected: Vec<_> = select::reads(a)
+            .into_iter()
+            .filter(|f| !report::is_report(Path::new(f)))
+            .collect();
+        super::options::keep_files(
+            &outputs,
+            &selected.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+    })
+}
+
 pub(super) fn run(raw: &[String]) -> ExitCode {
     let args = &raw[1..];
     let a = match parse(args) {
@@ -343,16 +469,13 @@ pub(super) fn run(raw: &[String]) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(msg) => {
-            let mut out = None;
-            for (i, arg) in args.iter().take_while(|a| *a != "--").enumerate() {
-                let (name, v) = super::split_flag(arg);
-                if option(name).ok() == Some("--json-out") {
-                    out = v.or_else(|| args.get(i + 1).map(String::as_str))
-                }
+            let partial = partial_args_for_error(args);
+            if let Err(m) = check_outputs_safe(&partial) {
+                return tools::CliErr::msg(m).print_and_exit();
             }
-            if let Some(path) = out.filter(|s| !s.starts_with('-')) {
+            if !partial.out.is_empty() && !partial.out.starts_with('-') {
                 let _ = write_report(
-                    path,
+                    &partial.out,
                     &report::error(&format!("invalid arguments: {}", one_line(&msg))),
                 );
             }
@@ -367,22 +490,7 @@ pub(super) fn run(raw: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let given = |p: &'_ str| (!p.is_empty()).then(|| p.to_owned());
-    let (out, sarif, audit) = (given(&a.out), given(&a.sarif), given(&a.audit));
-    // The SARIF report is first written next to its place.
-    let partial = sarif.as_ref().map(|p| format!("{p}.tmp"));
-    let outputs = [("--json-out", out.as_deref()), ("--sarif", sarif.as_deref()), ("--sarif", partial.as_deref()), ("--audit-log", audit.as_deref())];
-    let inputs: Vec<&str> = a.targets.iter().chain([&a.pack, &a.waivers, &a.changed, &a.releases]).filter(|s| !s.is_empty()).map(String::as_str).collect();
-    // An error report would overwrite it too.
-    let kept = super::options::keep_files(&outputs, &inputs).and_then(|()| {
-        if !outputs.iter().any(|(_, p)| p.is_some_and(|p| Path::new(p).is_file())) {
-            return Ok(());
-        }
-        // An earlier report that the globs also select is replaced, as in any other folder.
-        let selected: Vec<_> = select::reads(&a).into_iter().filter(|f| !report::is_report(Path::new(f))).collect();
-        super::options::keep_files(&outputs, &selected.iter().map(String::as_str).collect::<Vec<_>>())
-    });
-    if let Err(m) = kept {
+    if let Err(m) = check_outputs_safe(&a) {
         return tools::CliErr::msg(m).print_and_exit();
     }
     // Publish a no-verdict document before loading any input. Only print

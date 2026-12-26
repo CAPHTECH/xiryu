@@ -203,6 +203,8 @@ fn sql_unit(
     u: &Unit,
     checks: &[&Check],
     solver: &Solver,
+    notes: &mut Vec<String>,
+    sql_no_releases: &mut bool,
 ) -> Vec<Finding> {
     let name = &u.name;
     let first = u.files.first().map(String::as_str).unwrap_or(name.as_str());
@@ -211,7 +213,37 @@ fn sql_unit(
             let rel = if a.releases.is_empty() {
                 None
             } else {
-                Some(PathBuf::from(&a.releases))
+                let cand = PathBuf::from(&a.releases);
+                match cand.symlink_metadata() {
+                    Ok(m) if m.is_symlink() => {
+                        return vec![error(
+                            name,
+                            first,
+                            format!("{} is a symbolic link (not followed)", a.releases),
+                            "replace it with a regular file",
+                            true,
+                        )];
+                    }
+                    Ok(m) if m.file_type().is_file() => Some(cand),
+                    Ok(_) => {
+                        return vec![error(
+                            name,
+                            first,
+                            format!("{} is not a regular file", a.releases),
+                            "replace it with a regular file",
+                            true,
+                        )];
+                    }
+                    Err(e) => {
+                        return vec![error(
+                            name,
+                            first,
+                            format!("cannot inspect {}: {}", a.releases, py_strerror(&e)),
+                            "pass a readable regular releases manifest file",
+                            true,
+                        )];
+                    }
+                }
             };
             (vec!["-".into()], StdinSource::Provided(text.as_str()), rel)
         } else {
@@ -222,21 +254,48 @@ fn sql_unit(
                     .filter(|d| !d.as_os_str().is_empty())
                     .unwrap_or_else(|| Path::new("."));
                 let cand = parent_dir.join(&p.releases);
-                if cand.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
-                    return vec![error(
-                        name,
-                        first,
-                        format!("{} is a symbolic link (not followed)", p.releases),
-                        "replace it with a regular file",
-                        true,
-                    )];
-                }
-                if cand.is_file() {
-                    rel = Some(cand);
+                match cand.symlink_metadata() {
+                    Ok(m) if m.is_symlink() => {
+                        return vec![error(
+                            name,
+                            first,
+                            format!("{} is a symbolic link (not followed)", p.releases),
+                            "replace it with a regular file",
+                            true,
+                        )];
+                    }
+                    Ok(m) if m.file_type().is_file() => {
+                        rel = Some(cand);
+                    }
+                    Ok(_) => {
+                        return vec![error(
+                            name,
+                            first,
+                            format!("{} is not a regular file", p.releases),
+                            "replace it with a regular file",
+                            true,
+                        )];
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        return vec![error(
+                            name,
+                            first,
+                            format!("cannot inspect {}: {}", p.releases, py_strerror(&e)),
+                            "check permissions or replace it with a regular file",
+                            true,
+                        )];
+                    }
                 }
             }
             (u.files.clone(), StdinSource::Forbidden, rel)
         };
+    if releases_path.is_none() {
+        *sql_no_releases = true;
+        notes.push(format!(
+            "NOTE {name}: no releases manifest (0 running releases declared; app read/write and soft-delete interactions unmodeled)"
+        ));
+    }
     let dialect = if p.dialect.is_empty() {
         None
     } else {
@@ -581,7 +640,15 @@ pub(super) fn run(
             return findings;
         }
         if p.extractor == "sql_migration" {
-            findings.extend(sql_unit(a, p, u, checks, &solver));
+            findings.extend(sql_unit(
+                a,
+                p,
+                u,
+                checks,
+                &solver,
+                &mut d.notes,
+                &mut d.sql_no_releases,
+            ));
         } else {
             findings.extend(unit(
                 a,

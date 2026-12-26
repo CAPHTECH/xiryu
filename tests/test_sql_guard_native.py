@@ -28,6 +28,7 @@ REPO = TESTS_DIR.parent
 sys.path.insert(0, str(REPO / "domains" / "sql_migration"))
 
 import reference as sqlm_ref  # noqa: E402
+import generator as sqlm_gen  # noqa: E402
 import translator as sqlm_tr  # noqa: E402
 
 _EXE = ".exe" if os.name == "nt" else ""
@@ -109,6 +110,11 @@ class NativeSqlGuardTest(unittest.TestCase):
         self.assertIsNone(doc["pack"]["format"])
         self.assertEqual(doc["summary"]["results"], {"VERIFIED": 5})
         self.assertIn("bounded sql_migration model", doc["scope"])
+        self.assertIn("1-step DRAT TV", doc["scope"])
+        self.assertIn("explicit-state BFS cross-checking", doc["unmodeled"])
+        for r in doc["results"]:
+            self.assertIn("1-step translation validated (", r["message"])
+            self.assertIn("obligations kernel-checked)", r["message"])
 
         unsafe = _run_native(
             ["guard", "postgres", "--include", "**/*.sql", "--json", str(REPO / "examples/db/sql_pr_unsafe")],
@@ -428,6 +434,187 @@ hint = "h"
             self.assertEqual(ps.returncode, 2, ps.stdout + ps.stderr)
             sdoc = json.loads(ps.stdout)
             self.assertIn("symbolic link", sdoc["results"][0]["message"])
+
+            # S4: --from-stdin --releases <symlink> and <dir> fail closed (exit 2)
+            ps_stdin = _run_native(
+                [
+                    "guard",
+                    "postgres",
+                    "--from-stdin",
+                    "--releases",
+                    str(self.t / "sym/migrations/releases.toml"),
+                    "--json",
+                ],
+                cwd=self.t,
+                env=self.env,
+                stdin="CREATE TABLE t (id INT PRIMARY KEY);\n",
+            )
+            self.assertEqual(ps_stdin.returncode, 2, ps_stdin.stdout + ps_stdin.stderr)
+            self.assertIn("symbolic link", json.loads(ps_stdin.stdout)["results"][0]["message"])
+
+        rel_dir = self.t / "rel_is_dir"
+        rel_dir.mkdir()
+        ps_dir = _run_native(
+            [
+                "guard",
+                "postgres",
+                "--from-stdin",
+                "--releases",
+                str(rel_dir),
+                "--json",
+            ],
+            cwd=self.t,
+            env=self.env,
+            stdin="CREATE TABLE t (id INT PRIMARY KEY);\n",
+        )
+        self.assertEqual(ps_dir.returncode, 2, ps_dir.stdout + ps_dir.stderr)
+        self.assertIn("not a regular file", json.loads(ps_dir.stdout)["results"][0]["message"])
+
+    def test_s2_output_never_overwrites_input_on_error_paths(self) -> None:
+        orig_sql = "CREATE TABLE users (id INT PRIMARY KEY);\n"
+        sql_file = self._write("m/migrations/001.sql", orig_sql)
+        waivers = self._write(
+            "w.toml",
+            'schema = "xiryu-guard-waivers/v1"\n[[waiver]]\ntarget = "*"\ncheck = "*"\nreason = "test"\n',
+        )
+        bad_pack = self._write("badpack.toml", "not valid toml = [\n")
+
+        cases = [
+            ("missing sibling json-out", ["guard", "postgres", "m", "nonexist", "--json-out", str(sql_file)]),
+            ("missing sibling sarif", ["guard", "postgres", "m", "nonexist", "--sarif", str(sql_file)]),
+            (
+                "missing sibling audit-log",
+                [
+                    "guard",
+                    "postgres",
+                    "m",
+                    "nonexist",
+                    "--waivers",
+                    str(waivers),
+                    "--audit-log",
+                    str(sql_file),
+                ],
+            ),
+            ("parse error bogus flag", ["guard", "postgres", "m", "--bogus", "--json-out", str(sql_file)]),
+            ("bad pack file", ["guard", str(bad_pack), "m", "--json-out", str(sql_file)]),
+            ("bad glob", ["guard", "postgres", "m", "--include", "a/b**", "--json-out", str(sql_file)]),
+            ("excluded sql", ["guard", "postgres", "m", "--exclude", "**/*.sql", "--json-out", str(sql_file)]),
+        ]
+        for label, argv in cases:
+            with self.subTest(label):
+                p = _run_native(argv, cwd=self.t, env=self.env)
+                self.assertEqual(p.returncode, 2, f"{label}: {p.stdout}\n{p.stderr}")
+                self.assertIn("would overwrite the input", p.stderr, label)
+                self.assertEqual(sql_file.read_text(encoding="utf-8"), orig_sql, label)
+
+        if os.name != "nt":
+            sym_target = self._write("real_target.sql", orig_sql)
+            sym_sql = self.t / "m/migrations/002_sym.sql"
+            sym_sql.symlink_to(sym_target)
+            ps = _run_native(
+                ["guard", "postgres", "m", "--json-out", str(sym_sql)],
+                cwd=self.t,
+                env=self.env,
+            )
+            self.assertEqual(ps.returncode, 2, ps.stdout + ps.stderr)
+            self.assertIn("would overwrite the input", ps.stderr)
+            self.assertEqual(sym_target.read_text(encoding="utf-8"), orig_sql)
+
+    def test_s3_releases_dir_fails_closed_and_missing_releases_is_disclosed(self) -> None:
+        # Directory named releases.toml -> exit 2
+        self._write("reldir/migrations/001.sql", "CREATE TABLE t (id INT PRIMARY KEY);\n")
+        (self.t / "reldir/migrations/releases.toml").mkdir(parents=True)
+        pd = _run_native(["guard", "postgres", "--json", "reldir"], cwd=self.t, env=self.env)
+        self.assertEqual(pd.returncode, 2, pd.stdout + pd.stderr)
+        ddoc = json.loads(pd.stdout)
+        self.assertIn("not a regular file", ddoc["results"][0]["message"])
+
+        # Missing releases.toml -> backward-compatible verdict + NOTE + Scope/unmodeled disclosure
+        self._write("norel/migrations/001.sql", "CREATE TABLE t (id INT PRIMARY KEY);\n")
+        pn = _run_native(["guard", "postgres", "--json", "norel"], cwd=self.t, env=self.env)
+        self.assertEqual(pn.returncode, 0, pn.stdout + pn.stderr)
+        ndoc = json.loads(pn.stdout)
+        expected_note = "no releases manifest (0 running releases declared; app read/write and soft-delete interactions unmodeled)"
+        self.assertTrue(any(expected_note in n for n in ndoc["notes"]), ndoc["notes"])
+        self.assertIn(expected_note, ndoc["scope"])
+        self.assertIn(expected_note, ndoc["unmodeled"])
+
+    def test_seeded_generator_and_sql_matrix_parity(self) -> None:
+        import random
+
+        # Fast seeded sample from domains/sql_migration/generator.py
+        for idx in range(12):
+            src, _meta = sqlm_gen.generate(375, idx)
+            res = sqlm_ref.evaluate(src)
+            self.assertIn(
+                res["status"],
+                ("VERIFIED", "VIOLATION", "VACUOUS", "SPEC ERROR"),
+                f"gen idx={idx}: {res}",
+            )
+            if res["status"] != "SPEC ERROR":
+                xry = sqlm_tr.translate(src)
+                self.assertIn("mode bmc", xry)
+
+        # Seeded SQL matrix parity: native Rust guard vs Python reference.evaluate()
+        rng = random.Random(375)
+        cases = [
+            ("postgres", "CREATE INDEX idx_e ON users (email);\n"),
+            ("postgres", "CREATE INDEX CONCURRENTLY idx_e ON users (email);\n"),
+            ("postgres", "ALTER TABLE users ADD COLUMN bio TEXT;\n"),
+            ("postgres", "ALTER TABLE users ADD COLUMN bio TEXT NOT NULL;\n"),
+            ("mysql", "CREATE INDEX idx_e ON users (email);\n"),
+            ("mysql", "ALTER TABLE users ADD INDEX idx_e (email), ALGORITHM=INPLACE, LOCK=NONE;\n"),
+            ("mysql", "ALTER TABLE users ADD UNIQUE INDEX idx_e (email), ALGORITHM=INPLACE, LOCK=NONE;\n"),
+            ("mysql", "ALTER TABLE users ADD COLUMN bio VARCHAR(255) NOT NULL;\n"),
+        ]
+        rng.shuffle(cases)
+        rel_toml = (
+            '[[tables]]\nname = "users"\n'
+            'columns = [{ name = "id", pk = true }, { name = "email", not_null = true }]\n'
+        )
+        rel_file = self._write("matrix_releases.toml", rel_toml)
+        for i, (dialect, sql) in enumerate(cases):
+            with self.subTest(i=i, dialect=dialect, sql=sql.strip()):
+                ext = _run_native(
+                    [
+                        "domain",
+                        "sql-extract",
+                        "--dialect",
+                        dialect,
+                        "--releases",
+                        str(rel_file),
+                        "--checks",
+                        "zero_downtime_lock,backfill_safety,read_write_safety",
+                        "-",
+                    ],
+                    cwd=self.t,
+                    env=self.env,
+                    stdin=sql,
+                )
+                self.assertEqual(ext.returncode, 0, ext.stderr)
+                py_res = sqlm_ref.evaluate(ext.stdout)
+                nat = _run_native(
+                    [
+                        "guard",
+                        dialect,
+                        "--from-stdin",
+                        "--releases",
+                        str(rel_file),
+                        "--checks",
+                        "sql.zero-downtime-lock,sql.backfill-safety,sql.read-write-safety",
+                        "--json",
+                    ],
+                    cwd=self.t,
+                    env=self.env,
+                    stdin=sql,
+                )
+                nat_doc = json.loads(nat.stdout)
+                expected_exit = 0 if py_res["status"] == "VERIFIED" else 1
+                self.assertEqual(nat.returncode, expected_exit, nat.stdout + nat.stderr)
+                self.assertEqual(
+                    nat_doc["result"],
+                    "PASS" if py_res["status"] == "VERIFIED" else "FAIL",
+                )
 
     def test_all_sqlm_examples_manifest_verified_by_python_reference(self) -> None:
         manifest = json.loads(

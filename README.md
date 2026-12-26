@@ -327,7 +327,7 @@ stay in Python (#54). The separate `refine` and `structure` commands run nativel
 The `sql_migration` Python DSFL (`.sqlm`) stays a Python DSFL (`domains/sql_migration/`: `translator.py`,
 `reference.py`, 1-step DRAT translation validation) for `check --domain sql_migration` and `domain check sql_migration`,
 while `xiryu guard postgres|mysql` (and custom `sql_migration` packs) run natively in Rust with two isolated lowering paths
-and 1-step DRAT TV (`xiryu-forge-rs/src/sql_migration/`). `tests/test_cli_coverage.py` checks this table against both CLIs:
+and 1-step DRAT TV (`xiryu-forge-rs/src/sql_migration/`). `xiryu-forge/delegate.py` retains the Python reference `guard` only for parity tests (per `tests/test_cli_coverage.py`). `tests/test_cli_coverage.py` checks this table against both CLIs:
 the subcommands of the native `--help` (and of `xiryu-forge/delegate.py trace --help`); for every row, whether the native binary really
 runs it itself or hands it to `xiryu-forge/delegate.py` (with a stub `xiryu-forge/delegate.py` that records its arguments and exit code); that
 `xiryu-forge/delegate.py --help` lists exactly the commands the delegated rows hand to it; and the exit-2 messages without a checkout.
