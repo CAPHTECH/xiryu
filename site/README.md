@@ -9,7 +9,7 @@ Preview: `python3 -m http.server -d site 8000`, then open <http://localhost:8000
 - **Evaluation results** (`#eval`) summarize published benchmark findings neutrally (comparison conditions, costs, misses/false alarms, limits) and link out to [`docs/dsfl-adoption.ja.md`](../docs/dsfl-adoption.ja.md) and [`research/`](../research/README.md) (including [`research/contract-gate-v2/README.md`](../research/contract-gate-v2/README.md)) as single sources of truth.
 - **Documentation links**: the Japanese page links to [`docs/domain-dsl.ja.md`](../docs/domain-dsl.ja.md) as the Japanese beginner guide for declarative DSFLs, alongside the English references [`docs/declarative-dsfl.en.md`](../docs/declarative-dsfl.en.md) and [`docs/guard.en.md`](../docs/guard.en.md).
 - `tests/test_site.py` checks that the pages match these files, that both languages quote the same output and replay trace lines, that links inside the site work, and that the current build still gives the same verdict, exit code and steps.
-- The page names the release the output was recorded with (`v0.11.0`). To move to a new release, run these commands with that release, replace the output and replay lines in both pages (elapsed times as `0.00s`), and change the version in the text and in the GitHub links.
+- The page names the release the output was recorded with (`v0.12.0`). To move to a new release, run these commands with that release, replace the output and replay lines in both pages (elapsed times as `0.00s`), and change the version in the text and in the GitHub links.
 - `fonts/` holds the Latin subset of Overpass (SIL Open Font License, see `fonts/OFL.txt`). Japanese text uses the reader's own fonts. The pages load nothing from other sites.
 
 ## Publishing
