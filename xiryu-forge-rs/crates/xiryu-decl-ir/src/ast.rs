@@ -192,6 +192,10 @@ pub struct DeclarativeSchema {
 /// Maximum Cartesian product of distinct symbolic index variables in one atomic expression.
 pub const MAX_SYM_INDEX_PRODUCT: usize = 4096;
 
+/// Maximum total per-cell conditional framing terms emitted for symbolic writes
+/// within a single action: sum over targets of `cells.len() * (unique_cells - 1)`.
+pub const MAX_SYM_WRITE_FRAME_TERMS: usize = 4096;
+
 /// Concrete value of a symbolic index variable (`enum` or `int`/`counter`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SymIndexVal {
@@ -216,6 +220,38 @@ pub struct SymLookup {
     pub display: String,
     pub axes: Vec<SymIndexAxis>,
     pub cells: Vec<String>,
+    pub is_next: bool,
+}
+
+/// One validated symbolic write target attached to an `ActionDef` so Path A
+/// (`xiryu-decl-xry`) and Path B (`xiryu-decl-semantics`) independently emit
+/// strict per-cell conditional framing (`idx != k -> unchanged(cell_k)`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymWriteTarget {
+    pub display: String,
+    pub axes: Vec<SymIndexAxis>,
+    /// Row-major cell `domain_name`s over the Cartesian product of `axes`.
+    pub cells: Vec<String>,
+}
+
+impl SymWriteTarget {
+    /// Distinct cell `domain_name`s in deterministic first-seen order.
+    pub fn unique_cells(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for c in &self.cells {
+            if !out.contains(&c.as_str()) {
+                out.push(c.as_str());
+            }
+        }
+        out
+    }
+
+    /// Number of per-branch non-selected cell frame terms:
+    /// `cells.len() * unique_cells().len().saturating_sub(1)`.
+    pub fn frame_term_count(&self) -> usize {
+        let u = self.unique_cells().len();
+        self.cells.len().saturating_mul(u.saturating_sub(1))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,6 +355,7 @@ pub struct ActionDef {
     pub guard: BoolExpr,
     pub effect: BoolExpr,
     pub modified: Vec<String>,
+    pub sym_writes: Vec<SymWriteTarget>,
     pub is_stutter: bool,
 }
 

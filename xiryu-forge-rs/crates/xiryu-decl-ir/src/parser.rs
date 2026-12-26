@@ -4491,6 +4491,7 @@ pub fn parse_declarative_spec(
                     guard: BoolExpr::Const(false),
                     effect: BoolExpr::Const(true),
                     modified: Vec::new(),
+                    sym_writes: Vec::new(),
                     is_stutter: false,
                 });
                 let tm = TransitionMeta {
@@ -4534,6 +4535,7 @@ pub fn parse_declarative_spec(
                         guard: u_guard,
                         effect: b_and(u_eff_parts),
                         modified: mod_sorted.clone(),
+                        sym_writes: Vec::new(),
                         is_stutter: false,
                     });
                     act_list.push(xname);
@@ -4575,6 +4577,7 @@ pub fn parse_declarative_spec(
                 guard: guard_fin.clone(),
                 effect: eff_fin,
                 modified: mod_fin,
+                sym_writes: Vec::new(),
                 is_stutter: false,
             });
             let tm = TransitionMeta {
@@ -4604,6 +4607,7 @@ pub fn parse_declarative_spec(
             guard: pa.guard.clone(),
             effect: pa.effect,
             modified: mod_sorted,
+            sym_writes: Vec::new(),
             is_stutter: false,
         });
         let tm = TransitionMeta {
@@ -4657,6 +4661,7 @@ pub fn parse_declarative_spec(
             guard: BoolExpr::Const(true),
             effect: BoolExpr::Const(true),
             modified: Vec::new(),
+            sym_writes: Vec::new(),
             is_stutter: true,
         });
     }

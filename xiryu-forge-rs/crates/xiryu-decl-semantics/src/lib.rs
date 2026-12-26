@@ -1,6 +1,9 @@
 //! Path B independent `BSemantics` builder for declarative DSFL specs.
 //! Physically isolated from Path A (`xiryu-decl-xry`): depends ONLY on `xiryu-decl-ir`.
 
+pub mod sym_write_impl;
+pub mod sym_write_spec;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 

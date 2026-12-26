@@ -2677,6 +2677,7 @@ impl<'a, 'b> ParserState<'a, 'b> {
             display,
             axes,
             cells,
+            is_next: false,
         })
     }
 
