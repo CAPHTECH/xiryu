@@ -1,4 +1,4 @@
-//! Native config-policy guard. SQL packs use the Python DSFL runner.
+//! Native `xiryu guard` for both `config_policy` and `sql_migration` packs.
 use super::{agent, check_solver, handle_decl_check, tools, Json, VERSION};
 use crate::py_text::{py_repr, py_strerror};
 use pack::{Check, Pack, Waiver};
@@ -62,7 +62,7 @@ struct Args {
     verbose: bool,
     json: bool,
     out: String,
-    releases: bool,
+    releases: String,
 }
 
 struct Unit {
@@ -188,8 +188,10 @@ fn parse(args: &[String]) -> Result<Option<Args>, String> {
                 }
             }
             "--releases" => {
-                val()?;
-                a.releases = true
+                a.releases = val()?;
+                if a.releases.is_empty() {
+                    return Err("--releases: must not be empty".into());
+                }
             }
             "-h" | "--help" | "--from-stdin" | "--strict" | "-v" | "--verbose" | "--json" => {
                 if let Some(v) = inline {
@@ -234,7 +236,7 @@ fn validate_args(a: &Args) -> Result<(), String> {
     if !a.name.is_empty() && !a.stdin {
         return Err("--stdin-name requires --from-stdin".into());
     }
-    if a.releases && !a.stdin {
+    if !a.releases.is_empty() && !a.stdin {
         return Err("--releases requires --from-stdin (directory units use the pack's `releases` file name)".into());
     }
     if !a.audit.is_empty() && a.waivers.is_empty() {
@@ -243,8 +245,8 @@ fn validate_args(a: &Args) -> Result<(), String> {
     Ok(())
 }
 
-fn run_config(a: &Args, p: &Pack) -> Result<(usize, String, Json), String> {
-    if a.releases {
+fn run_pack(a: &Args, p: &Pack) -> Result<(usize, String, Json), String> {
+    if !a.releases.is_empty() && p.extractor != "sql_migration" {
         return Err("--releases applies to sql_migration packs only".into());
     }
     let mut checks: Vec<_> = p.checks.iter().collect();
@@ -370,7 +372,7 @@ pub(super) fn run(raw: &[String]) -> ExitCode {
     // The SARIF report is first written next to its place.
     let partial = sarif.as_ref().map(|p| format!("{p}.tmp"));
     let outputs = [("--json-out", out.as_deref()), ("--sarif", sarif.as_deref()), ("--sarif", partial.as_deref()), ("--audit-log", audit.as_deref())];
-    let inputs: Vec<&str> = a.targets.iter().chain([&a.pack, &a.waivers, &a.changed]).map(String::as_str).collect();
+    let inputs: Vec<&str> = a.targets.iter().chain([&a.pack, &a.waivers, &a.changed, &a.releases]).filter(|s| !s.is_empty()).map(String::as_str).collect();
     // An error report would overwrite it too.
     let kept = super::options::keep_files(&outputs, &inputs).and_then(|()| {
         if !outputs.iter().any(|(_, p)| p.is_some_and(|p| Path::new(p).is_file())) {
@@ -395,11 +397,10 @@ pub(super) fn run(raw: &[String]) -> ExitCode {
         return fail(&a, e);
     }
     let p = match pack::load(&a.pack) {
-        Ok(Some(p)) => p,
-        Ok(None) => return tools::delegate_to_python(raw, "`xiryu guard` with a SQL pack"),
+        Ok(p) => p,
         Err(e) => return fail(&a, e),
     };
-    let (code, human, doc) = match run_config(&a, &p) {
+    let (code, human, doc) = match run_pack(&a, &p) {
         Ok(r) => r,
         Err(e) => {
             if crate::solver::is_interrupted() {

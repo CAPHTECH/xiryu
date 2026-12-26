@@ -3,10 +3,12 @@ use crate::config_extract::{
     compose_k8s::extract_k8s_with_options, detect_format, extract_config_with_warnings,
 };
 use crate::solver::SolverConfig;
+use crate::sql_extract::{extract_sql_migration, StdinSource};
+use crate::sql_migration::verify_sqlm;
 use std::cell::OnceCell;
 type Solver = OnceCell<Result<SolverConfig, tools::CliErr>>;
 
-fn hint(msg: &str) -> String {
+fn hint_for(msg: &str, is_sql: bool) -> String {
     let m = msg.to_lowercase();
     let hint = if m.contains("yaml parse error") || m.contains("json") && m.contains("parse") {
         "fix the syntax, or exclude the file (--exclude) if it is a template; render templates first and pipe them with --from-stdin"
@@ -14,10 +16,16 @@ fn hint(msg: &str) -> String {
         "the extractor does not model this kind: render/split the manifests, exclude the file, or (passive metadata/RBAC/storage kinds only) list it in `ignore_kinds` of a custom pack"
     } else if m.contains("collides with") {
         "the unit mixes objects whose names collide: split the manifests into one directory per application, or use a custom pack with unit = \"file\""
+    } else if m.contains("undeclared table") {
+        "declare the table in the releases manifest (`tables`) next to the migrations, or include the migration that creates it"
+    } else if m.contains("limit") && (m.contains("sql_migration") || m.contains("exceed")) {
+        "the sql_migration model is bounded: limit the unit to the migrations of this change with --include (e.g. --include 'db/migrations/0042_*.sql') or move them into a directory of their own, and declare the tables they touch in the releases manifest"
     } else if m.contains("after_unknown") {
         "a value is only known after apply, so the plan cannot be decided: make it known in the plan (literal or resolved reference) or check the applied state's plan; errors cannot be waived"
     } else if m.contains("not found on path") || m.contains("kernel binary") {
         "install the solver/kernels (see README Install) or set XIRYU_CADICAL / XIRYU_KERNEL"
+    } else if is_sql {
+        "guard fails closed on SQL it cannot model; see docs/guard.en.md (SQL migrations) for the supported statements"
     } else {
         "guard fails closed on input it cannot model; see docs/guard.en.md for what each extractor reads"
     };
@@ -48,13 +56,13 @@ fn read(label: &str) -> Result<String, String> {
     Ok(text.trim_start_matches('\u{feff}').to_string())
 }
 
-fn error(unit: &str, path: &str, msg: String, help: &str) -> Finding {
+fn error(unit: &str, path: &str, msg: String, help: &str, is_sql: bool) -> Finding {
     Finding {
         unit: unit.into(),
         check: "extract".into(),
         status: "ERROR".into(),
         hint: if help.is_empty() {
-            hint(&msg)
+            hint_for(&msg, is_sql)
         } else {
             help.into()
         },
@@ -165,6 +173,157 @@ fn verify(solver: &Solver, spec: String) -> (String, String) {
     (field("status").into(), one_line(field("detail")))
 }
 
+fn locate_sql(u: &Unit, needle: &str) -> (String, usize) {
+    if let Some(text) = &u.stdin {
+        if !needle.is_empty() {
+            if let Some(pos) = text.lines().position(|ln| ln.contains(needle)) {
+                return (u.name.clone(), pos + 1);
+            }
+        }
+        return (u.name.clone(), 1);
+    }
+    if !needle.is_empty() {
+        for label in &u.files {
+            if let Ok(text) = fs::read_to_string(label) {
+                if let Some(pos) = text.lines().position(|ln| ln.contains(needle)) {
+                    return (label.clone(), pos + 1);
+                }
+            }
+        }
+    }
+    (
+        u.files.first().cloned().unwrap_or_else(|| u.name.clone()),
+        1,
+    )
+}
+
+fn sql_unit(
+    a: &Args,
+    p: &Pack,
+    u: &Unit,
+    checks: &[&Check],
+    solver: &Solver,
+) -> Vec<Finding> {
+    let name = &u.name;
+    let first = u.files.first().map(String::as_str).unwrap_or(name.as_str());
+    let (inputs, stdin_src, releases_path): (Vec<String>, StdinSource<'_>, Option<PathBuf>) =
+        if let Some(text) = &u.stdin {
+            let rel = if a.releases.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(&a.releases))
+            };
+            (vec!["-".into()], StdinSource::Provided(text.as_str()), rel)
+        } else {
+            let mut rel = None;
+            if !p.releases.is_empty() {
+                let parent_dir = Path::new(first)
+                    .parent()
+                    .filter(|d| !d.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                let cand = parent_dir.join(&p.releases);
+                if cand.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+                    return vec![error(
+                        name,
+                        first,
+                        format!("{} is a symbolic link (not followed)", p.releases),
+                        "replace it with a regular file",
+                        true,
+                    )];
+                }
+                if cand.is_file() {
+                    rel = Some(cand);
+                }
+            }
+            (u.files.clone(), StdinSource::Forbidden, rel)
+        };
+    let dialect = if p.dialect.is_empty() {
+        None
+    } else {
+        Some(p.dialect.as_str())
+    };
+    let all_props: Vec<String> = checks.iter().map(|c| c.prop.clone()).collect();
+    if let Err(e) = extract_sql_migration(
+        &inputs,
+        stdin_src,
+        dialect,
+        releases_path.as_deref(),
+        p.allow_rollback,
+        p.horizon,
+        Some(&all_props),
+        None,
+    ) {
+        return vec![error(name, first, one_line(&e.0), "", true)];
+    }
+
+    let mut sqlms = Vec::with_capacity(checks.len());
+    for c in checks {
+        match extract_sql_migration(
+            &inputs,
+            stdin_src,
+            dialect,
+            releases_path.as_deref(),
+            p.allow_rollback,
+            p.horizon,
+            Some(std::slice::from_ref(&c.prop)),
+            None,
+        ) {
+            Ok(s) => sqlms.push(s),
+            Err(e) => return vec![error(name, first, one_line(&e.0), "", true)],
+        }
+    }
+
+    let cfg = match solver.get_or_init(check_solver) {
+        Ok(c) => c,
+        Err(tools::CliErr::Msg(m) | tools::CliErr::Spec(m)) => {
+            let msg = one_line(m);
+            let h = hint_for(&msg, true);
+            return checks
+                .iter()
+                .map(|c| Finding {
+                    unit: name.clone(),
+                    check: c.id.clone(),
+                    status: "ERROR".into(),
+                    msg: msg.clone(),
+                    hint: h.clone(),
+                    location: Some(locate_sql(u, &c.locate)),
+                    ..Finding::default()
+                })
+                .collect();
+        }
+    };
+
+    let mut results = Vec::with_capacity(checks.len());
+    for (c, sqlm) in checks.iter().zip(sqlms.iter()) {
+        if crate::solver::is_interrupted() {
+            break;
+        }
+        let res = verify_sqlm(cfg, sqlm, "<generated spec>");
+        if crate::solver::is_interrupted() {
+            break;
+        }
+        let status = res.status.to_string();
+        let (msg, hint) = match res.status {
+            "VIOLATION" => (c.msg.clone(), c.hint.clone()),
+            "ERROR" | "SPEC ERROR" | "DOMAIN MISMATCH" => (
+                one_line(&res.detail),
+                "the extracted spec was refused by the checker: check that the pack (dialect, format) matches the input, or report it".into(),
+            ),
+            _ => (format!("{}: {}", res.status, one_line(&res.detail)), String::new()),
+        };
+        results.push(Finding {
+            unit: name.clone(),
+            check: c.id.clone(),
+            status,
+            msg,
+            hint,
+            location: Some(locate_sql(u, &c.locate)),
+            ..Finding::default()
+        });
+    }
+    results
+}
+
 fn unit(
     a: &Args,
     p: &Pack,
@@ -214,6 +373,7 @@ fn unit(
                         format!("{label}: {m}")
                     },
                     "",
+                    false,
                 )]
             }
         };
@@ -224,6 +384,7 @@ fn unit(
                     label,
                     format!("stdin is {fmt}, but pack '{}' reads {}", p.name, p.fmt),
                     "pipe the input the pack expects",
+                    false,
                 )];
             }
             u.na.push(label.clone());
@@ -235,6 +396,7 @@ fn unit(
                 label,
                 format!("{label}: mixes {detected} and {fmt} in one unit"),
                 "use a pack with an explicit `format` or `unit = \"file\"`",
+                false,
             )];
         }
         detected = fmt;
@@ -264,6 +426,7 @@ fn unit(
                 inputs.len()
             ),
             "use `unit = \"file\"` for this format",
+            false,
         )];
     }
     let joined = if inputs.len() == 1 {
@@ -303,16 +466,16 @@ fn unit(
         }
         Err(m) => {
             if inputs.len() == 1 && first != name {
-                return vec![error(name, first, format!("{first}: {m}"), "")];
+                return vec![error(name, first, format!("{first}: {m}"), "", false)];
             }
             if inputs.len() > 1 {
                 for (label, text) in &inputs {
                     if extract_unit(text, &detected, label, p).is_err_and(|msg| msg == m) {
-                        return vec![error(name, label, format!("{label}: {m}"), "")];
+                        return vec![error(name, label, format!("{label}: {m}"), "", false)];
                     }
                 }
             }
-            return vec![error(name, first, m, "")];
+            return vec![error(name, first, m, "", false)];
         }
     };
     if !unit_unmodeled.is_empty() {
@@ -417,15 +580,19 @@ pub(super) fn run(
         if crate::solver::is_interrupted() {
             return findings;
         }
-        findings.extend(unit(
-            a,
-            p,
-            u,
-            checks,
-            &solver,
-            &mut d.unmodeled_kinds,
-            &mut d.notes,
-        ));
+        if p.extractor == "sql_migration" {
+            findings.extend(sql_unit(a, p, u, checks, &solver));
+        } else {
+            findings.extend(unit(
+                a,
+                p,
+                u,
+                checks,
+                &solver,
+                &mut d.unmodeled_kinds,
+                &mut d.notes,
+            ));
+        }
         if crate::solver::is_interrupted() {
             return findings;
         }

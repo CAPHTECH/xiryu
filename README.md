@@ -304,8 +304,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `trace attest` | delegated | Python (Rust spec parser) `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
 | `conformance` | native | stdio conformance driver, serial and parallel, and action-contract export (Issue #29 Phase 4, Issue #163; 1-step DRAT TV for `--domain`) |
 | `distinguish` | native | Shortest observationally distinguishing input sequence for two deterministic models or `#4` `meta` mutations under `obs.toml`, plus `#29` stdio replay (Issue #163). The search checks all driven actions at the current depth before returning a witness, even when the visited-state budget fills. |
-| `guard` | native | Built-in and custom `config_policy` packs (Compose, Kubernetes, Terraform), including JSON, SARIF and waivers. See [guard](docs/guard.en.md). |
-| `guard <SQL pack>` | delegated | `postgres`, `mysql` and custom `sql_migration` packs use the Python DSFL and its acceptance gate. |
+| `guard` | native | Built-in and custom `config_policy` packs (Compose, Kubernetes, Terraform) and `sql_migration` packs (`postgres`, `mysql` and custom `extractor = "sql_migration"` packs), including JSON, SARIF, waivers and 1-step DRAT TV with no Python required. See [guard](docs/guard.en.md). |
 | `contract` | native | PR contract gate (`contract check [PATH]`): reads `xiryu-contract.toml` (`xiryu-contract/v1`) and runs spec health (`check --evidence` + optional `capability` / `structure`), change drift (`diff` + `judgment --baseline` with `--base-ref`), and mapped `trace check`, emitting `xiryu-contract-report/v1`, `xiryu-contract-evidence/v1`, SARIF 2.1.0, and Markdown. See [contract gate](skills/xiryu/references/contract-gate.md). |
 | `domain list` | native | built-in templates and declarative `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | delegated | so their gate status is shown; native listing if Python is not found |
@@ -322,13 +321,13 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `test` | delegated | (optional / exploratory) `source` and `mutate`: source review and implementation mutations (Python 3.11+). They call the native binary for models, plans and replays. `rank` is native except for its source review, which runs `test source` and exits 2 without Python. |
 <!-- cli-coverage:end -->
 
-The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `test source` / `mutate`, the source review of `test rank` and
-SQL `guard` packs to `xiryu-forge/delegate.py`. Both `trace check` and configuration `guard` run natively (#137). Python DSFL gates, cache validation and determinism probes also
+The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `test source` / `mutate` and the source review of `test rank` to `xiryu-forge/delegate.py`. `trace check` and both configuration and SQL `guard` packs run natively (#137, #375). Python DSFL gates, cache validation and determinism probes also
 stay in Python (#54). The separate `refine` and `structure` commands run natively on .xry and declarative inputs (#53).
 
 The `sql_migration` Python DSFL (`.sqlm`) stays a Python DSFL (`domains/sql_migration/`: `translator.py`,
-`reference.py`, 1-step DRAT translation validation) and is not reduced to a declarative `.toml`; making it run without
-Python would be a separate, complete compiler port. `tests/test_cli_coverage.py` checks this table against both CLIs:
+`reference.py`, 1-step DRAT translation validation) for `check --domain sql_migration` and `domain check sql_migration`,
+while `xiryu guard postgres|mysql` (and custom `sql_migration` packs) run natively in Rust with two isolated lowering paths
+and 1-step DRAT TV (`xiryu-forge-rs/src/sql_migration/`). `tests/test_cli_coverage.py` checks this table against both CLIs:
 the subcommands of the native `--help` (and of `xiryu-forge/delegate.py trace --help`); for every row, whether the native binary really
 runs it itself or hands it to `xiryu-forge/delegate.py` (with a stub `xiryu-forge/delegate.py` that records its arguments and exit code); that
 `xiryu-forge/delegate.py --help` lists exactly the commands the delegated rows hand to it; and the exit-2 messages without a checkout.

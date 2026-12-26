@@ -20,10 +20,12 @@ $ xiryu guard compose examples/guard/compose_unsafe
 
 The Scope line and `--json` are described in [Agent output](#agent-output-scope-line-and---json) below.
 
-The native binary runs built-in and custom `config_policy` packs directly. The archive includes the
-Compose, Kubernetes and Terraform packs and needs no Python for these checks. SQL packs (`postgres`,
-`mysql` and custom packs using `sql_migration`) still run through `xiryu-forge/delegate.py` and the Python DSFL
-acceptance gate. They require Python 3.11+ (with v0.8.1 and earlier also a checkout; cached like `check --domain sql_migration`).
+The native binary runs built-in and custom `config_policy` packs **and** `sql_migration` packs (`postgres`,
+`mysql` and custom packs using `extractor = "sql_migration"`) directly with no Python required. Every SQL
+check runs `sql_extract` plus two isolated Rust `sql_migration` lowering paths (Path A `.sqlm` -> `.xry`,
+Path B independent char-by-char parser -> `BSemantics`), 1-step DRAT translation validation, and
+DRAT-certified BMC via `xiryu-kernel` + `cadical`. The Python DSFL (`domains/sql_migration/`) and
+`check --domain sql_migration` remain available as the reference implementation and acceptance gate.
 
 ## Built-in packs
 
@@ -269,7 +271,7 @@ fails the job with guard's exit code, after the SARIF upload. When `GITHUB_STEP_
 also appends a fenced Markdown summary block containing the verdict (including `PASS (with waivers)` when
 active waivers apply), `[guard] Pack:` / `Summary:` / `Result:`, `[xiryu] Scope:`, and up to 20
 `[guard] FAIL` / `hint:` / `WAIVER EXPIRED` lines (with a truncation note when more exist). Inputs reach the shell only through
-environment variables. Use a Linux runner or a macOS runner with Apple Silicon. SQL packs and older releases that delegate all packs require Python 3.11+ on `PATH`.
+environment variables. Use a Linux runner or a macOS runner with Apple Silicon. Older releases that delegate SQL packs (before Issue #375 Phase 2) or all packs require Python 3.11+ on `PATH`.
 
 What is tested: `tests/test_guard_action.py` runs the action's steps with a local binary (outputs, SARIF,
 changed-only against a real git history, input validation, no shell evaluation of inputs) and checks

@@ -241,8 +241,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `trace attest` | 委譲 | Rust で仕様を解析し、Python で行う `#: src:` × LCOV によるソース実行証跡ゲート（Issue #29 Phase 2） |
 | `conformance` | ネイティブ | 逐次と並行の stdio 適合ドライバと、アクション契約の書き出し（Issue #29 Phase 4、Issue #163。`--domain` は 1-step DRAT 翻訳検証付き） |
 | `distinguish` | ネイティブ | `obs.toml` 下で 2 つの決定論的モデルや `#4` `meta` 変異を観測で区別する最短入力列を生成し、`#29` stdio で再生（Issue #163）。訪問状態数が上限に達しても、現在の深さで実行対象の操作をすべて確認してから識別入力列を返す。 |
-| `guard` | ネイティブ | 組み込み・カスタムの `config_policy` パック（Compose、Kubernetes、Terraform）。JSON、SARIF、免除に対応。[guard](docs/guard.en.md) を参照。 |
-| `guard <SQL pack>` | 委譲 | `postgres`、`mysql` と `sql_migration` のカスタムパックは Python DSFL とその受け入れゲートを使用。 |
+| `guard` | ネイティブ | 組み込み・カスタムの `config_policy` パック（Compose、Kubernetes、Terraform）および `sql_migration` パック（`postgres`、`mysql`、カスタム `extractor = "sql_migration"`）。Python 不要で JSON、SARIF、免除、1-step DRAT 翻訳検証に対応。[guard](docs/guard.en.md) を参照。 |
 | `contract` | ネイティブ | PR 契約ゲート（`contract check [PATH]`）: `xiryu-contract.toml`（`xiryu-contract/v1`）を読み、仕様健全性（`check --evidence` と任意の `capability` / `structure`）・変更ドリフト（`--base-ref` 指定時の `diff` + `judgment --baseline`）・`trace check --map` を束ねて実行し、`xiryu-contract-report/v1`・`xiryu-contract-evidence/v1`・SARIF 2.1.0・Markdown を出力。[契約ゲート](skills/xiryu/references/contract-gate.md) を参照。 |
 | `domain list` | ネイティブ | 組み込みテンプレートと宣言的 `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | 委譲 | Python DSFL のゲート状態を表示するため。Python が見つからなければネイティブで一覧 |
@@ -259,9 +258,9 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `test` | 委譲 | （任意・探索/研究用）`source`・`mutate`（実装解析、実装の変異テスト。Python 3.11 以上が必要）。モデル・計画・再生はネイティブのバイナリを呼ぶ。`rank`（観測の順位付け）はソース解析だけ `test source` に委譲し、それ以外はネイティブ。Python がなければ終了 2 |
 <!-- cli-coverage:end -->
 
-ネイティブ CLI は `trace refine`（`--concurrent` を含む）、`trace attest`、`test source`・`mutate`、`test rank` のソース解析、SQL 用の `guard` を `xiryu-forge/delegate.py` に委譲します。`trace check` と設定ファイル用の `guard` はネイティブで動きます（#137）。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。
+ネイティブ CLI は `trace refine`（`--concurrent` を含む）、`trace attest`、`test source`・`mutate`、`test rank` のソース解析を `xiryu-forge/delegate.py` に委譲します。`trace check` と設定ファイル・SQL 両方の `guard` パックはネイティブで動きます（#137, #375）。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。
 
-`sql_migration` Python DSFL（`.sqlm`）は Python DSFL（`domains/sql_migration/`: `translator.py`・`reference.py`・1-step DRAT 翻訳検証）のまま維持し、宣言的 `.toml` へは落としません。Python なしで動かすには、別途の完全なコンパイラ移植が必要です。`tests/test_cli_coverage.py` がこの表を両 CLI と照合します: ネイティブ `--help`（と `xiryu-forge/delegate.py trace --help`）のサブコマンド、各行についてネイティブバイナリが本当に自分で実行するか `xiryu-forge/delegate.py` に渡すか（引数と終了コードを記録するスタブ `xiryu-forge/delegate.py` を使用）、`xiryu-forge/delegate.py --help` のサブコマンドが委譲の行から渡されるものとちょうど一致すること、チェックアウトがないときの終了コード 2 のメッセージ。
+`sql_migration` Python DSFL（`.sqlm`）は `check --domain sql_migration`・`domain check sql_migration` 向けに Python DSFL（`domains/sql_migration/`: `translator.py`・`reference.py`・1-step DRAT 翻訳検証）のまま維持します。一方 `xiryu guard postgres|mysql`（およびカスタム `sql_migration` パック）は、2 つの分離した降格経路と 1-step DRAT TV を備えた Rust ネイティブ実装（`xiryu-forge-rs/src/sql_migration/`）で Python なしに動きます。`tests/test_cli_coverage.py` がこの表を両 CLI と照合します: ネイティブ `--help`（と `xiryu-forge/delegate.py trace --help`）のサブコマンド、各行についてネイティブバイナリが本当に自分で実行するか `xiryu-forge/delegate.py` に渡すか（引数と終了コードを記録するスタブ `xiryu-forge/delegate.py` を使用）、`xiryu-forge/delegate.py --help` のサブコマンドが委譲の行から渡されるものとちょうど一致すること、チェックアウトがないときの終了コード 2 のメッセージ。
 
 両 CLI で、`--auto-steps` は次の引数が整数のときだけそれを `MAX` とします（`check --auto-steps spec.dsl` は `--auto-steps 32 spec.dsl` の意味）。ネイティブの行の `--help` は、チェックアウトの有無にかかわらず使い方を表示して終了コード 0 で終わります。ネイティブバイナリのヘルプ判定は、argparse（Python 3.12 以降）の次の規則に従います（ネイティブで解析するすべてのコマンドについて、両 CLI がまだそのコマンドを持っていた時点の argparse から固定した `tests/golden/help_detection.json` で検査）。`-h`・`--help`・`--help` の一意な省略形（`--he`）・短いオプションの連結の中の `-h`（`-hx`・`-vh`）は使い方を表示し、`--help=x` はエラー（終了コード 2）、`--` の後ろの `--help` は位置引数です。同じ行でそれより前に argparse のエラー（オプションの値の誤り・値の欠落・あいまいな省略形）があれば、そちらが優先されます。
 

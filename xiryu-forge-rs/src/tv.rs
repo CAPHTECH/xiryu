@@ -656,6 +656,10 @@ impl TvOutput {
         self.obligations.iter().filter(|o| o.status == "UNSAT").count()
     }
 
+    pub fn seconds(&self) -> f64 {
+        self.seconds
+    }
+
     pub fn summary(&self) -> String {
         let n = self.obligations.len();
         format!(
