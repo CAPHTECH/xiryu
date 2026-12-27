@@ -81,6 +81,7 @@ fn map_verified_domain_load_err(err: crate::verified_domain_spec::VerifiedDomain
 struct Model {
     spec: Spec,
     decl: DeclarativeSpec,
+    eff_decls: Vec<xiryu_decl_ir::VarDecl>,
     sem: BSemantics,
     actions: BTreeMap<String, usize>,
     spec_sha256: String,
@@ -420,6 +421,7 @@ impl Model {
         Ok(Self {
             spec,
             decl,
+            eff_decls,
             sem,
             actions,
             spec_sha256,
@@ -500,8 +502,7 @@ impl Model {
 
     fn state_json(&self, s: &State) -> Json {
         Json::Object(
-            self.decl
-                .effective_decls()
+            self.eff_decls
                 .iter()
                 .enumerate()
                 .map(|(i, d)| {
@@ -3536,6 +3537,7 @@ expr = "not ({cond})"
         )
         .unwrap();
         let model = Model {
+            eff_decls: decl.effective_decls(),
             spec,
             decl,
             sem,

@@ -38,8 +38,7 @@ pub(in crate::cli) fn load(owner: &str, path: &Path, domain: &str) -> Result<Loc
             || !m.decl.eventuallies.is_empty()
             || !m.decl.always_eventuallies.is_empty(),
         vars: m
-            .decl
-            .effective_decls()
+            .eff_decls
             .iter()
             .map(|v| DeclVarSummary {
                 display_name: decl_expr::display_name(v),
@@ -52,12 +51,12 @@ pub(in crate::cli) fn load(owner: &str, path: &Path, domain: &str) -> Result<Loc
         .validate_component_shape(owner, &shape)
         .map_err(|e| e.to_string())?;
     let mut columns = BTreeMap::new();
-    for d in m.decl.effective_decls() {
+    for d in &m.eff_decls {
         let mut values = d.values.clone();
         if let VarValues::Strings(names) = &mut values {
             names.sort();
         }
-        columns.insert(decl_expr::display_name(&d), values);
+        columns.insert(decl_expr::display_name(d), values);
     }
     // Include unreachable forbidden valuations too. A later version might
     // reach them after removing the old property and changing a guard.
