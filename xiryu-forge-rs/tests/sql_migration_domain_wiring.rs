@@ -1265,3 +1265,73 @@ fn native_sql_migration_batch_prints_summary_lines() {
         "missing ERROR summary line:\n{stdout}"
     );
 }
+
+#[test]
+fn sql_migration_diff_reports_written_vars_when_modified_empty() {
+    let dir = TempDir::new("xiryu-r51-sqlm-diff-vars");
+    let old_sqlm = dir.write(
+        "old.sqlm",
+        "\
+dialect postgres
+table t {
+  col id pk
+}
+migration {
+  add_column t.x nullable
+  add_column t.y nullable
+}
+",
+    );
+    let new_sqlm = dir.write(
+        "new.sqlm",
+        "\
+dialect postgres
+table t {
+  col id pk
+}
+migration {
+  add_column t.x not_null
+  add_column t.y not_null
+}
+",
+    );
+    let out = run_xiryu(&[
+        "diff",
+        "--domain",
+        "sql_migration",
+        "--json",
+        old_sqlm.to_str().unwrap(),
+        new_sqlm.to_str().unwrap(),
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        matches!(out.status.code(), Some(0 | 1)),
+        "unexpected exit {:?}\nstdout={stdout}\nstderr={stderr}",
+        out.status.code()
+    );
+    let doc = parse_json(stdout.trim())
+        .unwrap_or_else(|e| panic!("invalid json ({e}):\nstdout={stdout}\nstderr={stderr}"));
+    let affected_actions: Vec<&str> = doc
+        .get("affected_actions")
+        .and_then(Json::as_array)
+        .expect("affected_actions array")
+        .iter()
+        .filter_map(Json::as_str)
+        .collect();
+    assert!(
+        affected_actions.len() >= 2,
+        "expected both changed add_column actions in affected_actions, got {affected_actions:?}\nstdout={stdout}"
+    );
+    let affected_vars: Vec<&str> = doc
+        .get("affected_vars")
+        .and_then(Json::as_array)
+        .expect("affected_vars array")
+        .iter()
+        .filter_map(Json::as_str)
+        .collect();
+    assert!(
+        affected_vars.contains(&"t.x.not_null") && affected_vars.contains(&"t.y.not_null"),
+        "expected both t.x.not_null and t.y.not_null in affected_vars, got {affected_vars:?}\nstdout={stdout}"
+    );
+}

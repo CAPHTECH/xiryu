@@ -2938,6 +2938,19 @@ fn cmd_meta_with_registry(
                     .filter(|s| !s.is_empty());
                 let report_is_null = matches!(resp.get("json_report"), None | Some(Json::Null));
                 let base_failed = matches!(base_status.as_deref(), Some(s) if s != "VERIFIED");
+                let tier1_no_checks_log = resp
+                    .get("logs")
+                    .and_then(Json::as_array)
+                    .and_then(|logs| {
+                        logs.iter()
+                            .rev()
+                            .filter_map(Json::as_str)
+                            .find(|s| s.starts_with("[meta] FAIL: no "))
+                            .map(str::to_string)
+                    });
+                let tier1_no_checks_failed = !base_failed
+                    && (tier1_no_checks_log.is_some()
+                        || (json_out.is_some() && report_is_null));
                 let resp_domain = resp
                     .get("domain")
                     .and_then(Json::as_str)
@@ -2953,16 +2966,19 @@ fn cmd_meta_with_registry(
                             .map(|rest| rest.split(" (").next().unwrap_or(rest).trim().to_string())
                             .filter(|s| !s.is_empty())
                     });
-                let tier1_meta_error = if json_out.is_some() && report_is_null && !base_failed {
+                let tier1_meta_error = if json_out.is_some() && tier1_no_checks_failed {
                     Some(
-                        resp.get("logs")
-                            .and_then(Json::as_array)
-                            .and_then(|logs| {
-                                logs.iter()
-                                    .rev()
-                                    .filter_map(Json::as_str)
-                                    .find(|s| s.starts_with("[meta] FAIL: "))
-                                    .map(str::to_string)
+                        tier1_no_checks_log
+                            .or_else(|| {
+                                resp.get("logs")
+                                    .and_then(Json::as_array)
+                                    .and_then(|logs| {
+                                        logs.iter()
+                                            .rev()
+                                            .filter_map(Json::as_str)
+                                            .find(|s| s.starts_with("[meta] FAIL: "))
+                                            .map(str::to_string)
+                                    })
                             })
                             .or_else(|| {
                                 resp.get("message")
@@ -3030,6 +3046,32 @@ fn cmd_meta_with_registry(
                                 ("groups".to_string(), Json::Array(Vec::new())),
                             ]);
                             *jr = Json::Object(obj);
+                        } else if json_out.is_some() && tier1_no_checks_failed {
+                            if let Json::Object(ref mut fields) = jr {
+                                let upsert =
+                                    |fields: &mut Vec<(String, Json)>, key: &str, value: Json| {
+                                        if let Some((_, existing)) =
+                                            fields.iter_mut().find(|(k, _)| k == key)
+                                        {
+                                            *existing = value;
+                                        } else {
+                                            fields.push((key.to_string(), value));
+                                        }
+                                    };
+                                upsert(fields, "meta_status", Json::Str("FAILED".to_string()));
+                                if let Some(ref reason) = tier1_meta_error {
+                                    upsert(fields, "meta_error", Json::Str(reason.clone()));
+                                }
+                                upsert(fields, "assurance", Json::Str("none".to_string()));
+                                upsert(
+                                    fields,
+                                    "unmodeled",
+                                    Json::Str(crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                                        "anything not lowered by the external plugin",
+                                        &origin,
+                                    )),
+                                );
+                            }
                         }
                         use crate::frontend_plugin_impl::DefaultFrontendPluginEngine;
                         use crate::frontend_plugin_spec::FrontendPluginEngine;

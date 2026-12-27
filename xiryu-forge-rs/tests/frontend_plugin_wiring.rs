@@ -5279,3 +5279,129 @@ fn tier2_meta_uses_plugin_specific_assurance_and_base_only_tv_disclosure() {
         "meta JSON unmodeled must disclose plugin risk and per-mutant Path B limitation: {unmodeled:?}"
     );
 }
+
+#[test]
+fn tier1_meta_non_null_no_mutant_report_marked_failed() {
+    let tmp = TempDir::new("r51-tier1-meta-nonnull-nomut");
+    let report_path = tmp.path.join("report.json");
+    let stale_json = "{\"stale\":true,\"base_status\":\"VERIFIED\",\"assurance\":\"declarative+tv+explore\"}\n";
+    let plugin_py = tmp.path.join("tier1_all_synth.py");
+    let manifest_path = tmp.path.join("tier1_all_synth.toml");
+    let spec_path = tmp.path.join("all_synth.kv");
+    fs::write(&spec_path, "synth\n").unwrap();
+    fs::write(
+        &plugin_py,
+        r#"import json, sys
+sys.dont_write_bytecode = True
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier1"
+schema = """
+[domain]
+name = "tier1_all_synth_sm"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 2
+
+[features]
+state_machine = true
+roles = true
+flags = true
+init = true
+actions = true
+raw_forbid = true
+"""
+dsl = """
+mode bmc
+steps 2
+states s0, s1
+initial s0
+roles r
+flags ok
+#: x.frontend.origin: synth-gen/1.0
+#: x.meta.role: synthetic
+action go: ok => next.state == s1
+#: x.frontend.origin: synth-gen/1.0
+#: x.meta.role: synthetic
+forbid state == s1 and not ok
+"""
+print(json.dumps({
+    "protocol": "xiryu-frontend/v1",
+    "mode": "tier1",
+    "ok": True,
+    "origin": "tier1-all-synth/1.0",
+    "schema_toml": schema,
+    "dsl_text": dsl,
+}))
+"#,
+    )
+    .unwrap();
+    let py = python3();
+    fs::write(
+        &manifest_path,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier1\"\ncommand = [{py:?}, {:?}]\n",
+            plugin_py.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    fs::write(&report_path, stale_json).expect("seed stale report.json");
+
+    let out = make_cmd(&[
+        "meta",
+        "--frontend-plugin",
+        manifest_path.to_str().unwrap(),
+        "--json-out",
+        report_path.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run Tier 1 meta on all-synthetic spec");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected exit 1 on all-synthetic Tier 1 spec:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let report_text = fs::read_to_string(&report_path).expect("read overwritten report.json");
+    let doc = parse_json(report_text.trim()).expect("parse overwritten report.json");
+    assert!(
+        doc.get("stale").is_none(),
+        "stale report must be overwritten:\n{report_text}"
+    );
+    assert_eq!(doc.get("base_status").and_then(Json::as_str), Some("VERIFIED"));
+    assert_eq!(doc.get("meta_status").and_then(Json::as_str), Some("FAILED"));
+    assert_eq!(doc.get("assurance").and_then(Json::as_str), Some("none"));
+    assert!(
+        doc.get("meta_error")
+            .and_then(Json::as_str)
+            .is_some_and(|s| !s.is_empty()),
+        "expected non-empty meta_error:\n{report_text}"
+    );
+    assert_eq!(
+        doc.get("excluded_synthetic_count").and_then(Json::as_i64),
+        Some(1),
+        "expected excluded_synthetic_count preserved:\n{report_text}"
+    );
+    assert_eq!(
+        doc.get("include_synthetic").and_then(Json::as_bool),
+        Some(false),
+        "expected include_synthetic preserved:\n{report_text}"
+    );
+    let origins: Vec<&str> = doc
+        .get("frontend_origins")
+        .and_then(Json::as_array)
+        .expect("frontend_origins array")
+        .iter()
+        .filter_map(Json::as_str)
+        .collect();
+    assert!(
+        origins.contains(&"synth-gen/1.0") && origins.contains(&"tier1-all-synth/1.0"),
+        "expected both frontend origins preserved, got {origins:?}:\n{report_text}"
+    );
+    assert!(
+        !tmp.path.join("__pycache__").exists(),
+        "temp plugin __pycache__ must not exist"
+    );
+}

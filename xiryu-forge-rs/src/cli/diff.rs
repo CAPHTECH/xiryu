@@ -1338,6 +1338,123 @@ struct AffectedElements {
     code_refs: Vec<crate::evidence::CodeRef>,
 }
 
+fn collect_sym_lookup_next_vars(lookup: &xiryu_decl_ir::SymLookup, out: &mut BTreeSet<String>) {
+    if lookup.is_next {
+        for cell in &lookup.cells {
+            out.insert(cell.clone());
+        }
+    }
+}
+
+fn collect_enum_op_next_vars(op: &xiryu_decl_ir::EnumOperand, out: &mut BTreeSet<String>) {
+    match op {
+        xiryu_decl_ir::EnumOperand::Var { name, is_next } => {
+            if *is_next {
+                out.insert(name.clone());
+            }
+        }
+        xiryu_decl_ir::EnumOperand::Sym(lookup) => collect_sym_lookup_next_vars(lookup, out),
+    }
+}
+
+fn collect_int_expr_next_vars(expr: &xiryu_decl_ir::IntExpr, out: &mut BTreeSet<String>) {
+    match expr {
+        xiryu_decl_ir::IntExpr::Const(_) => {}
+        xiryu_decl_ir::IntExpr::Var { name, is_next } => {
+            if *is_next {
+                out.insert(name.clone());
+            }
+        }
+        xiryu_decl_ir::IntExpr::SymLookup(lookup) => collect_sym_lookup_next_vars(lookup, out),
+        xiryu_decl_ir::IntExpr::Neg(inner) => collect_int_expr_next_vars(inner, out),
+        xiryu_decl_ir::IntExpr::Bin { op: _, lhs, rhs } => {
+            collect_int_expr_next_vars(lhs, out);
+            collect_int_expr_next_vars(rhs, out);
+        }
+    }
+}
+
+fn collect_effect_next_vars(expr: &xiryu_decl_ir::BoolExpr, out: &mut BTreeSet<String>) {
+    match expr {
+        xiryu_decl_ir::BoolExpr::Const(_) => {}
+        xiryu_decl_ir::BoolExpr::StateEq { is_next, .. } => {
+            if *is_next {
+                out.insert("state".to_owned());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::BoolRef { name, is_next, .. } => {
+            if *is_next {
+                out.insert(name.clone());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::SymBoolRef { lookup } => {
+            collect_sym_lookup_next_vars(lookup, out);
+        }
+        xiryu_decl_ir::BoolExpr::EnumEq { var, is_next, .. } => {
+            if *is_next {
+                out.insert(var.clone());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::SymEnumEq { lookup, .. } => {
+            collect_sym_lookup_next_vars(lookup, out);
+        }
+        xiryu_decl_ir::BoolExpr::EnumEqEnum {
+            var1,
+            var2,
+            is_next1,
+            is_next2,
+            ..
+        } => {
+            if *is_next1 {
+                out.insert(var1.clone());
+            }
+            if *is_next2 {
+                out.insert(var2.clone());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::SymEnumEqOp { lhs, rhs, .. } => {
+            collect_enum_op_next_vars(lhs, out);
+            collect_enum_op_next_vars(rhs, out);
+        }
+        xiryu_decl_ir::BoolExpr::RecEqUser { slot, is_next, .. }
+        | xiryu_decl_ir::BoolExpr::RecHasRole { slot, is_next, .. } => {
+            if *is_next {
+                out.insert(slot.clone());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::RecEqRec {
+            slot1,
+            slot2,
+            is_next1,
+            is_next2,
+            ..
+        } => {
+            if *is_next1 {
+                out.insert(slot1.clone());
+            }
+            if *is_next2 {
+                out.insert(slot2.clone());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::ActorEqSlot { .. } => {}
+        xiryu_decl_ir::BoolExpr::IntCmp { lhs, rhs, .. } => {
+            collect_int_expr_next_vars(lhs, out);
+            collect_int_expr_next_vars(rhs, out);
+        }
+        xiryu_decl_ir::BoolExpr::Unchanged(_) => {}
+        xiryu_decl_ir::BoolExpr::Not(inner) => collect_effect_next_vars(inner, out),
+        xiryu_decl_ir::BoolExpr::And(items) | xiryu_decl_ir::BoolExpr::Or(items) => {
+            for item in items {
+                collect_effect_next_vars(item, out);
+            }
+        }
+        xiryu_decl_ir::BoolExpr::Imp(a, b) | xiryu_decl_ir::BoolExpr::Iff(a, b) => {
+            collect_effect_next_vars(a, out);
+            collect_effect_next_vars(b, out);
+        }
+    }
+}
+
 fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> AffectedElements {
     #[derive(PartialEq, Eq)]
     struct ActSnap<'a> {
@@ -1424,13 +1541,26 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
     }
     for aname in &actions {
         if let Some(act) = old_acts.get(aname.as_str()) {
-            for mod_v in act.modified {
-                vars.insert(
-                    old_disp
-                        .get(mod_v.as_str())
-                        .cloned()
-                        .unwrap_or_else(|| mod_v.clone()),
-                );
+            if act.modified.is_empty() {
+                let mut derived = BTreeSet::new();
+                collect_effect_next_vars(act.effect, &mut derived);
+                for mod_v in derived {
+                    vars.insert(
+                        old_disp
+                            .get(mod_v.as_str())
+                            .cloned()
+                            .unwrap_or(mod_v),
+                    );
+                }
+            } else {
+                for mod_v in act.modified {
+                    vars.insert(
+                        old_disp
+                            .get(mod_v.as_str())
+                            .cloned()
+                            .unwrap_or_else(|| mod_v.clone()),
+                    );
+                }
             }
             if let Some((pc_xry, _)) = &act.implicit_pc {
                 vars.insert(
@@ -1442,13 +1572,26 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
             }
         }
         if let Some(act) = new_acts.get(aname.as_str()) {
-            for mod_v in act.modified {
-                vars.insert(
-                    new_disp
-                        .get(mod_v.as_str())
-                        .cloned()
-                        .unwrap_or_else(|| mod_v.clone()),
-                );
+            if act.modified.is_empty() {
+                let mut derived = BTreeSet::new();
+                collect_effect_next_vars(act.effect, &mut derived);
+                for mod_v in derived {
+                    vars.insert(
+                        new_disp
+                            .get(mod_v.as_str())
+                            .cloned()
+                            .unwrap_or(mod_v),
+                    );
+                }
+            } else {
+                for mod_v in act.modified {
+                    vars.insert(
+                        new_disp
+                            .get(mod_v.as_str())
+                            .cloned()
+                            .unwrap_or_else(|| mod_v.clone()),
+                    );
+                }
             }
             if let Some((pc_xry, _)) = &act.implicit_pc {
                 vars.insert(
