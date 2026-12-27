@@ -442,9 +442,103 @@ fn build_registry(mode: &str) -> DefaultVerifiedDomainRegistry {
         "meta_vacuous" => reg
             .register(Box::new(VacuousMetaDomain))
             .expect("register vacuous meta domain"),
+        "pre_tv_path_b_reject" => reg
+            .register(Box::new(PreTvDomain {
+                fail_xry_parse: false,
+            }))
+            .expect("register pre-tv path-b domain"),
+        "pre_tv_xry_reject" => reg
+            .register(Box::new(PreTvDomain {
+                fail_xry_parse: true,
+            }))
+            .expect("register pre-tv xry-parse domain"),
         _ => reg.register(Box::new(WiringDomain::ok())).expect("register wiring domain"),
     };
     reg
+}
+
+struct PreTvDomain {
+    fail_xry_parse: bool,
+}
+
+impl VerifiedDomain for PreTvDomain {
+    fn name(&self) -> &'static str {
+        if self.fail_xry_parse {
+            "pre_tv_xry_native"
+        } else {
+            "pre_tv_pathb_native"
+        }
+    }
+
+    fn description(&self) -> &'static str {
+        "Test-only Tier 2 domain failing before validate_translation_for"
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        if self.fail_xry_parse {
+            &[".ptx"]
+        } else {
+            &[".ptb"]
+        }
+    }
+
+    fn lower_to_decl(
+        &self,
+        _source: &str,
+        source_name: &str,
+    ) -> Result<LoweredDomainBundle, VerifiedDomainError> {
+        let schema = load_declarative_schema_from_source("state_machine", None, None).map_err(
+            |e| VerifiedDomainError::Schema {
+                domain: self.name().to_string(),
+                detail: e.message,
+            },
+        )?;
+        let dsl = "mode bmc\nsteps 1\nstates s0, s1\ninitial s0\ntransition go: s0 -> s1\ninvariant state != s1\n";
+        let mut decl = parse_declarative_spec(
+            &schema,
+            dsl,
+            &ParseOptions {
+                source_name: Some(source_name),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| VerifiedDomainError::Spec {
+            domain: self.name().to_string(),
+            detail: e.message,
+        })?;
+        if self.fail_xry_parse {
+            // Valid in DeclarativeSpec, rejected by parse_xry_spec before TV runs.
+            decl.decls.push(xiryu_decl_ir::VarDecl {
+                domain_name: "havoc".to_string(),
+                xry_name: "havoc".to_string(),
+                kind: xiryu_decl_ir::VarKind::Var,
+                values: xiryu_decl_ir::VarValues::Empty,
+                xry_values: xiryu_decl_ir::VarValues::Empty,
+                is_internal: false,
+                is_container_internal: false,
+                display_name: None,
+            });
+        }
+        Ok(LoweredDomainBundle {
+            decl,
+            annotated_dsl: Some(dsl.to_string()),
+            domain_names: DomainNames::default(),
+            origin_entries: Vec::new(),
+            meta_groups: Vec::new(),
+            source_name: source_name.to_string(),
+        })
+    }
+
+    fn build_reference_semantics(
+        &self,
+        _source: &str,
+        _source_name: &str,
+    ) -> Result<BSemantics, VerifiedDomainError> {
+        Err(VerifiedDomainError::Spec {
+            domain: self.name().to_string(),
+            detail: "intentional Path B rejection before TV".to_string(),
+        })
+    }
 }
 
 struct EmptyMutantsDomain {
@@ -1602,6 +1696,13 @@ fn native_domain_mismatch_emits_failure_evidence() {
         Some("FAIL")
     );
     assert_eq!(
+        ev.get("stages")
+            .and_then(|s| s.get("dsfl_translation"))
+            .and_then(|t| t.get("evidence_kind"))
+            .and_then(Json::as_str),
+        Some("tv_counterexample")
+    );
+    assert_eq!(
         ev.get("native_domain")
             .and_then(|nd| nd.get("translation_validated"))
             .and_then(Json::as_bool),
@@ -1613,4 +1714,81 @@ fn native_domain_mismatch_emits_failure_evidence() {
             .is_some_and(|s| s.len() == 64),
         "expected spec_sha256: {ev:?}"
     );
+}
+
+#[test]
+fn native_pre_tv_domain_mismatch_does_not_fabricate_tv_counterexample() {
+    let dir = TempDir::new("xiryu-r8-pre-tv");
+    for (mode, domain, ext, expected_parse_status) in [
+        ("pre_tv_path_b_reject", "pre_tv_pathb_native", "ptb", "executed"),
+        ("pre_tv_xry_reject", "pre_tv_xry_native", "ptx", "failed"),
+    ] {
+        let spec = dir.write(&format!("case.{ext}"), "placeholder\n");
+        let out = run_child(
+            mode,
+            &[
+                "check".into(),
+                "--domain".into(),
+                domain.into(),
+                "--json".into(),
+                "--evidence".into(),
+                spec.to_string_lossy().into_owned(),
+            ],
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{mode}: stdout={stdout}\nstderr={stderr}");
+        let doc_line = stdout.lines().find(|l| l.starts_with('{')).expect("json line");
+        let doc = parse_json(doc_line).expect("valid json");
+        let res = doc
+            .get("results")
+            .and_then(Json::as_array)
+            .and_then(|a| a.first())
+            .expect("one result");
+        assert_eq!(
+            res.get("status").and_then(Json::as_str),
+            Some("DOMAIN MISMATCH"),
+            "{mode}: {res:?}"
+        );
+        let ev = res.get("evidence").expect("failure evidence must be present");
+        assert_eq!(ev.get("kernel_certified").and_then(Json::as_bool), Some(false));
+        assert_eq!(
+            ev.get("stages")
+                .and_then(|s| s.get("parsing"))
+                .and_then(|p| p.get("status"))
+                .and_then(Json::as_str),
+            Some(expected_parse_status),
+            "{mode}: {ev:?}"
+        );
+        let tv = ev
+            .get("stages")
+            .and_then(|s| s.get("dsfl_translation"))
+            .expect("dsfl_translation stage");
+        assert_eq!(
+            tv.get("status").and_then(Json::as_str),
+            Some("not_run"),
+            "{mode}: pre-TV error must not report tv failure: {ev:?}"
+        );
+        assert_eq!(
+            tv.get("evidence_kind").and_then(Json::as_str),
+            Some("none"),
+            "{mode}: pre-TV error must not fabricate tv_counterexample: {ev:?}"
+        );
+        assert_ne!(
+            tv.get("tv_status").and_then(Json::as_str),
+            Some("FAIL"),
+            "{mode}: pre-TV error must not report tv_status=FAIL: {ev:?}"
+        );
+        assert_eq!(
+            tv.get("tv_status"),
+            Some(&Json::Null),
+            "{mode}: {ev:?}"
+        );
+        assert_eq!(
+            ev.get("native_domain")
+                .and_then(|nd| nd.get("translation_validated"))
+                .and_then(Json::as_bool),
+            Some(false)
+        );
+    }
 }

@@ -1110,3 +1110,133 @@ fn sql_migration_parse_error_emits_failure_evidence() {
         "expected spec_sha256: {ev:?}"
     );
 }
+
+#[test]
+fn sql_migration_invalid_auto_steps_reports_unexecuted_solver_stages() {
+    let spec = repo_root().join("examples/db/expand_contract_safe.sqlm");
+    let spec_s = spec.to_string_lossy().into_owned();
+    let out = run_xiryu(&[
+        "check",
+        "--domain",
+        "sql_migration",
+        "--auto-steps",
+        "4",
+        "--json",
+        "--evidence",
+        &spec_s,
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stdout={stdout}\nstderr={stderr}");
+
+    let doc = parse_json(stdout.trim()).expect("valid json");
+    let rec = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(rec.get("status").and_then(Json::as_str), Some("ERROR"));
+    assert!(
+        rec.get("error")
+            .and_then(Json::as_str)
+            .is_some_and(|s| s.contains("--auto-steps")),
+        "rec={rec:?}"
+    );
+    let ev = rec.get("evidence").expect("evidence present");
+    assert_eq!(ev.get("kernel_certified").and_then(Json::as_bool), Some(false));
+    assert_eq!(ev.get("scope_kind").and_then(Json::as_str), Some("no_verdict"));
+    let stages = ev.get("stages").expect("stages present");
+    assert_eq!(
+        stages.get("parsing").and_then(|p| p.get("status")).and_then(Json::as_str),
+        Some("executed")
+    );
+    assert_eq!(
+        stages
+            .get("dsfl_translation")
+            .and_then(|t| t.get("tv_status"))
+            .and_then(Json::as_str),
+        Some("PASS")
+    );
+    assert_eq!(
+        stages
+            .get("cnf_encoding")
+            .and_then(|c| c.get("status"))
+            .and_then(Json::as_str),
+        Some("not_run"),
+        "invalid --auto-steps must not mark cnf_encoding executed: {ev:?}"
+    );
+    assert_eq!(
+        stages
+            .get("solver")
+            .and_then(|s| s.get("status"))
+            .and_then(Json::as_str),
+        Some("not_run"),
+        "invalid --auto-steps must not mark solver failed/executed: {ev:?}"
+    );
+}
+
+#[test]
+fn sql_migration_emit_xry_write_failure_emits_json_error_and_overwrites_stale_report() {
+    let dir = TempDir::new("xiryu-r8-sqlm-emit-err");
+    let existing_dir = dir.0.join("emit_target_dir");
+    std::fs::create_dir_all(&existing_dir).expect("create dir");
+    let report = dir.0.join("report.json");
+    std::fs::write(&report, r#"{"schema":"xiryu-domain-check/v1","exit_code":0,"stale":true}"#)
+        .expect("write stale report");
+
+    let spec = repo_root().join("examples/db/expand_contract_safe.sqlm");
+    let out = run_xiryu(&[
+        "check",
+        "--domain",
+        "sql_migration",
+        "--emit-xry",
+        existing_dir.to_str().unwrap(),
+        "--json",
+        "--json-out",
+        report.to_str().unwrap(),
+        "--evidence",
+        spec.to_str().unwrap(),
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stdout={stdout}\nstderr={stderr}");
+
+    let report_text = std::fs::read_to_string(&report).expect("read report.json");
+    for (label, text) in [("stdout", stdout.trim()), ("report.json", report_text.trim())] {
+        let doc = parse_json(text).unwrap_or_else(|e| panic!("{label} invalid json ({e}): {text}"));
+        assert_eq!(
+            doc.get("schema").and_then(Json::as_str),
+            Some("xiryu-domain-check/v1"),
+            "{label}: {doc:?}"
+        );
+        assert_eq!(doc.get("exit_code").and_then(Json::as_i64), Some(2), "{label}: {doc:?}");
+        assert!(doc.get("stale").is_none(), "{label}: stale report was not overwritten");
+        let rec = doc
+            .get("results")
+            .and_then(Json::as_array)
+            .and_then(|a| a.first())
+            .expect("one result");
+        assert_eq!(rec.get("status").and_then(Json::as_str), Some("ERROR"), "{label}: {rec:?}");
+        assert_eq!(rec.get("exit_code").and_then(Json::as_i64), Some(2), "{label}: {rec:?}");
+        assert!(
+            rec.get("error")
+                .and_then(Json::as_str)
+                .is_some_and(|s| s.contains("--emit-xry")),
+            "{label}: {rec:?}"
+        );
+        let ev = rec.get("evidence").expect("evidence present");
+        assert_eq!(ev.get("kernel_certified").and_then(Json::as_bool), Some(false), "{label}: {ev:?}");
+        assert_eq!(ev.get("scope_kind").and_then(Json::as_str), Some("no_verdict"), "{label}: {ev:?}");
+        let assumptions: Vec<&str> = ev
+            .get("assumptions")
+            .and_then(Json::as_array)
+            .expect("assumptions array")
+            .iter()
+            .filter_map(Json::as_str)
+            .collect();
+        assert!(
+            assumptions.contains(&"emit_xry_export_failed") && assumptions.contains(&"no_verdict"),
+            "{label}: {assumptions:?}"
+        );
+    }
+}

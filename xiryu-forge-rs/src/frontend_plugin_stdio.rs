@@ -761,6 +761,54 @@ pub fn compile_tier1_manifest(
     })
 }
 
+struct StageTrackingRunner {
+    inner: StdioPluginRunner,
+    reference_invoked: bool,
+}
+
+impl PluginRunner for StageTrackingRunner {
+    fn run(
+        &mut self,
+        role: PluginRole,
+        cmd_desc: &PluginCommand,
+        request_json: &str,
+        limits: &PluginLimits,
+    ) -> Result<PluginRunnerOutput, FrontendPluginError> {
+        if role == PluginRole::Tier2Reference {
+            self.reference_invoked = true;
+        }
+        self.inner.run(role, cmd_desc, request_json, limits)
+    }
+}
+
+fn compile_tier2_manifest_staged(
+    manifest: &PluginManifest,
+    source: &str,
+    source_name: &str,
+    scope: TvScope,
+    cfg: &SolverConfig,
+) -> Result<Tier2PluginResult, (FrontendPluginError, bool)> {
+    let PluginManifest::Tier2 {
+        config,
+        manifest_dir,
+    } = manifest
+    else {
+        return Err((
+            FrontendPluginError::TierConflict {
+                detail: "expected Tier 2 plugin manifest".to_string(),
+            },
+            false,
+        ));
+    };
+    let mut runner = StageTrackingRunner {
+        inner: StdioPluginRunner::new(manifest_dir.clone()),
+        reference_invoked: false,
+    };
+    DefaultFrontendPluginEngine
+        .compile_and_validate_tier2(&mut runner, config, source, source_name, scope, cfg)
+        .map_err(|err| (err, runner.reference_invoked))
+}
+
 /// Run a Tier 2 plugin manifest against `(source, source_name)` with direct 1-step DRAT TV.
 pub fn compile_tier2_manifest(
     manifest: &PluginManifest,
@@ -769,18 +817,7 @@ pub fn compile_tier2_manifest(
     scope: TvScope,
     cfg: &SolverConfig,
 ) -> Result<Tier2PluginResult, FrontendPluginError> {
-    let PluginManifest::Tier2 {
-        config,
-        manifest_dir,
-    } = manifest
-    else {
-        return Err(FrontendPluginError::TierConflict {
-            detail: "expected Tier 2 plugin manifest".to_string(),
-        });
-    };
-    let mut runner = StdioPluginRunner::new(manifest_dir.clone());
-    DefaultFrontendPluginEngine
-        .compile_and_validate_tier2(&mut runner, config, source, source_name, scope, cfg)
+    compile_tier2_manifest_staged(manifest, source, source_name, scope, cfg).map_err(|(err, _)| err)
 }
 
 /// Reject `xiryu prove --frontend-plugin <manifest>` cleanly with exit code 2.
@@ -896,24 +933,29 @@ fn format_tier2_translator_trace(result: &Tier2PluginResult, out: &VerifyOutput)
     )
 }
 
+use crate::verified_domain_registry::VerifyAutoStepsError;
+
 fn verify_with_optional_auto_steps(
     cfg: &SolverConfig,
     result: &Tier2PluginResult,
     auto_steps: Option<i64>,
-) -> Result<(VerifyOutput, usize, Vec<String>), String> {
+) -> Result<(VerifyOutput, usize, Vec<String>), VerifyAutoStepsError> {
     let mut logs = Vec::new();
     let Some(target) = auto_steps else {
-        let out = verify_spec(cfg, &result.spec).map_err(|e| e.message().to_string())?;
+        let out = verify_spec(cfg, &result.spec)
+            .map_err(|e| VerifyAutoStepsError::Solver(e.message().to_string()))?;
         return Ok((out, result.spec.steps, logs));
     };
     if target < 0 {
-        return Err("--auto-steps must be a non-negative integer".to_string());
+        return Err(VerifyAutoStepsError::InvalidArgs(
+            "--auto-steps must be a non-negative integer".to_string(),
+        ));
     }
     if !matches!(result.spec.mode, Mode::Induction | Mode::LtlComplete) {
-        return Err(
+        return Err(VerifyAutoStepsError::InvalidArgs(
             "--auto-steps is only supported for `mode induction` and `mode ltl_complete`"
                 .to_string(),
-        );
+        ));
     }
     let start = if matches!(result.spec.mode, Mode::LtlComplete) {
         result.spec.steps.max(1)
@@ -922,14 +964,15 @@ fn verify_with_optional_auto_steps(
     };
     let end = target as usize;
     if end < start {
-        return Err(format!(
+        return Err(VerifyAutoStepsError::InvalidArgs(format!(
             "--auto-steps ({target}) must be >= starting steps ({start})"
-        ));
+        )));
     }
     for cur in start..=end {
         let mut spec = result.spec.clone();
         spec.steps = cur;
-        let mut out = verify_spec(cfg, &spec).map_err(|e| e.message().to_string())?;
+        let mut out = verify_spec(cfg, &spec)
+            .map_err(|e| VerifyAutoStepsError::Solver(e.message().to_string()))?;
         if out.status == "VERIFIED" && matches!(spec.mode, Mode::Induction) {
             out.detail = format!("{} at steps={cur} (--auto-steps)", out.detail);
         }
@@ -947,7 +990,9 @@ fn verify_with_optional_auto_steps(
         }
         return Ok((out, cur, logs));
     }
-    Err("internal error: empty auto-steps range".to_string())
+    Err(VerifyAutoStepsError::InvalidArgs(
+        "internal error: empty auto-steps range".to_string(),
+    ))
 }
 
 fn tier2_plugin_error_status_label(err: &FrontendPluginError) -> &'static str {
@@ -963,14 +1008,19 @@ fn tier2_plugin_error_status_label(err: &FrontendPluginError) -> &'static str {
 
 fn tier2_plugin_load_error_evidence_inputs(
     err: &FrontendPluginError,
+    reference_invoked: bool,
 ) -> (&'static str, DeclTvEvidence) {
     match err {
-        FrontendPluginError::DomainMismatch { .. } => (
+        // In `compile_and_validate_tier2`, pre-TV `DomainMismatch` errors come from
+        // `emit_xry_checked` / `parse_xry_spec` before Path B (`Tier2Reference`) is invoked;
+        // `decode_tier2_semantics_output` never returns `DomainMismatch`.
+        FrontendPluginError::DomainMismatch { .. } if reference_invoked => (
             "executed",
             DeclTvEvidence::Fail {
                 obligations_checked: 0,
             },
         ),
+        FrontendPluginError::DomainMismatch { .. } => ("failed", DeclTvEvidence::NotRun),
         FrontendPluginError::TvNotApplicable { .. } => ("executed", DeclTvEvidence::NotApplicable),
         FrontendPluginError::KernelRejected { .. } => (
             "executed",
@@ -1122,7 +1172,7 @@ pub fn check_tier2_plugin_spec(
         PluginManifest::Tier2 { config, .. } => config.domain_name.as_str(),
         PluginManifest::Tier1 { .. } => "frontend_plugin_tier2",
     };
-    let result = match compile_tier2_manifest(
+    let result = match compile_tier2_manifest_staged(
         manifest,
         source,
         source_name,
@@ -1130,7 +1180,7 @@ pub fn check_tier2_plugin_spec(
         cfg,
     ) {
         Ok(r) => r,
-        Err(err) => {
+        Err((err, reference_invoked)) => {
             let code = err.exit_code();
             let mut pairs = vec![
                 ("ok".into(), Json::Bool(false)),
@@ -1139,7 +1189,8 @@ pub fn check_tier2_plugin_spec(
                 ("message".into(), Json::Str(err.to_string())),
             ];
             if include_evidence {
-                let (parse_status, tv_ev) = tier2_plugin_load_error_evidence_inputs(&err);
+                let (parse_status, tv_ev) =
+                    tier2_plugin_load_error_evidence_inputs(&err, reference_invoked);
                 pairs.push((
                     "evidence".into(),
                     tier2_plugin_failure_evidence(
@@ -1164,7 +1215,11 @@ pub fn check_tier2_plugin_spec(
     let (pipe_res, final_steps, auto_steps_log) =
         match verify_with_optional_auto_steps(cfg, &result, auto_steps) {
             Ok(v) => v,
-            Err(msg) => {
+            Err(err) => {
+                let (msg, cnf_executed, solver_failed) = match err {
+                    VerifyAutoStepsError::InvalidArgs(m) => (m, false, false),
+                    VerifyAutoStepsError::Solver(m) => (m, true, true),
+                };
                 let mut pairs = vec![
                     ("ok".into(), Json::Bool(false)),
                     ("error_kind".into(), Json::Str("tool".into())),
@@ -1181,8 +1236,8 @@ pub fn check_tier2_plugin_spec(
                             &DeclTvEvidence::Pass {
                                 obligations_checked: result.tv_obligations,
                             },
-                            true,
-                            true,
+                            cnf_executed,
+                            solver_failed,
                             "ERROR",
                             spec_sha.as_deref(),
                             &crate::evidence::ExplicitOutcome::NotRun,
@@ -1362,4 +1417,107 @@ pub fn check_tier2_plugin_spec(
         _ => 2,
     };
     (true, Json::Object(pairs), exit_code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pre_tv_domain_mismatch_does_not_fabricate_tv_counterexample() {
+        let err = FrontendPluginError::DomainMismatch {
+            domain: "plug".to_string(),
+            source_name: "a.kv".to_string(),
+            detail: "emitted .xry rejected".to_string(),
+        };
+
+        let (parse_pre, tv_pre) = tier2_plugin_load_error_evidence_inputs(&err, false);
+        assert_eq!(parse_pre, "failed");
+        assert!(matches!(tv_pre, DeclTvEvidence::NotRun), "{tv_pre:?}");
+        let ev_pre = tier2_plugin_failure_evidence(
+            "plug",
+            parse_pre,
+            &tv_pre,
+            false,
+            false,
+            tier2_plugin_error_status_label(&err),
+            None,
+            &crate::evidence::ExplicitOutcome::NotRun,
+            None,
+            None,
+            None,
+        );
+        let stage_pre = ev_pre
+            .get("stages")
+            .and_then(|s| s.get("dsfl_translation"))
+            .expect("dsfl_translation stage");
+        assert_eq!(stage_pre.get("status").and_then(Json::as_str), Some("not_run"));
+        assert_eq!(stage_pre.get("evidence_kind").and_then(Json::as_str), Some("none"));
+        assert_eq!(stage_pre.get("tv_status"), Some(&Json::Null));
+        assert_eq!(
+            ev_pre
+                .get("native_domain")
+                .and_then(|nd| nd.get("translation_validated"))
+                .and_then(Json::as_bool),
+            Some(false)
+        );
+
+        let (parse_tv, tv_fail) = tier2_plugin_load_error_evidence_inputs(&err, true);
+        assert_eq!(parse_tv, "executed");
+        assert!(
+            matches!(
+                tv_fail,
+                DeclTvEvidence::Fail {
+                    obligations_checked: 0,
+                }
+            ),
+            "{tv_fail:?}"
+        );
+        let ev_tv = tier2_plugin_failure_evidence(
+            "plug",
+            parse_tv,
+            &tv_fail,
+            false,
+            false,
+            tier2_plugin_error_status_label(&err),
+            None,
+            &crate::evidence::ExplicitOutcome::NotRun,
+            None,
+            None,
+            None,
+        );
+        let stage_tv = ev_tv
+            .get("stages")
+            .and_then(|s| s.get("dsfl_translation"))
+            .expect("dsfl_translation stage");
+        assert_eq!(stage_tv.get("status").and_then(Json::as_str), Some("failed"));
+        assert_eq!(
+            stage_tv.get("evidence_kind").and_then(Json::as_str),
+            Some("tv_counterexample")
+        );
+        assert_eq!(stage_tv.get("tv_status").and_then(Json::as_str), Some("FAIL"));
+    }
+
+    #[test]
+    fn stage_tracking_runner_records_reference_role_only() {
+        let mut runner = StageTrackingRunner {
+            inner: StdioPluginRunner::new(None),
+            reference_invoked: false,
+        };
+        assert!(!runner.reference_invoked);
+        let bad_cmd = PluginCommand {
+            argv: vec!["/nonexistent-xiryu-test-bin".to_string()],
+        };
+        let limits = PluginLimits::default();
+        let _ = runner.run(PluginRole::Tier2Translator, &bad_cmd, "{}", &limits);
+        assert!(
+            !runner.reference_invoked,
+            "Tier2Translator must not mark reference_invoked"
+        );
+        let _ = runner.run(PluginRole::Tier2Reference, &bad_cmd, "{}", &limits);
+        assert!(
+            runner.reference_invoked,
+            "Tier2Reference must mark reference_invoked"
+        );
+    }
 }

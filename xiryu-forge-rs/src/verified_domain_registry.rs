@@ -52,12 +52,13 @@ pub fn resolve_verified_domain<'a>(
     spec_path.and_then(|p| registry.lookup_by_extension(&p.to_string_lossy()))
 }
 
-/// Wrapper caching a pre-validated Path A bundle so `compile_and_validate_domain` does not
-/// lower Path A twice while still delegating Path B and direct DRAT TV verbatim to the frozen
-/// `DefaultVerifiedDomainEngine`.
+/// Wrapper caching pre-validated Path A bundle and Path B semantics so
+/// `compile_and_validate_domain` does not lower twice and every `DomainMismatch` returned by
+/// the frozen `DefaultVerifiedDomainEngine` is guaranteed to come from `validate_translation_for`.
 struct PreLoweredDomain<'a> {
     inner: &'a dyn VerifiedDomain,
     bundle: Option<LoweredDomainBundle>,
+    sem: Option<crate::tv::BSemantics>,
 }
 
 impl VerifiedDomain for PreLoweredDomain<'_> {
@@ -93,8 +94,139 @@ impl VerifiedDomain for PreLoweredDomain<'_> {
         source: &str,
         source_name: &str,
     ) -> Result<crate::tv::BSemantics, VerifiedDomainError> {
-        self.inner.build_reference_semantics(source, source_name)
+        match &self.sem {
+            Some(s) => Ok(s.clone()),
+            None => self.inner.build_reference_semantics(source, source_name),
+        }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tier2LoadErrorStage {
+    /// Failed before `validate_translation_for` ran (emitted `.xry` parse rejection or Path B rejection).
+    PreTv { parse_status: &'static str },
+    /// `validate_translation_for` ran and returned `"FAIL"`.
+    TvFail,
+    /// `validate_translation_for` ran and returned `"NOT_APPLICABLE"`.
+    TvNotApplicable,
+    /// `validate_translation_for` reported a kernel rejection.
+    KernelRejected,
+    /// `validate_translation_for` / solver / tool error.
+    SolverOrTool,
+    /// Unknown domain or unsupported command.
+    NotRun,
+    /// Parse / schema / spec / annotation / limit / tier-conflict error before TV.
+    ParseOrSpec,
+}
+
+fn load_verified_domain_model_staged(
+    registry: &DefaultVerifiedDomainRegistry,
+    cmd: VerifiedDomainCommand,
+    domain_name: &str,
+    source: &str,
+    source_name: &str,
+    cfg: &SolverConfig,
+) -> Result<ValidatedDomainModel, (VerifiedDomainError, Tier2LoadErrorStage)> {
+    let engine = DefaultVerifiedDomainEngine;
+    if !cmd.is_supported_by_tier2() {
+        return engine
+            .load_for_command(registry, cmd, domain_name, source, source_name, cfg)
+            .map_err(|e| (e, Tier2LoadErrorStage::NotRun));
+    }
+    let Some(domain) = registry.lookup_by_name(domain_name) else {
+        return Err((
+            VerifiedDomainError::UnknownDomain {
+                name: domain_name.to_string(),
+            },
+            Tier2LoadErrorStage::NotRun,
+        ));
+    };
+    if !domain.supports_command(cmd) {
+        return Err((
+            VerifiedDomainError::UnsupportedCommand {
+                domain: domain.name().to_string(),
+                command: cmd,
+                reason: format!(
+                    "domain {:?} does not support `{}`",
+                    domain.name(),
+                    cmd.as_str()
+                ),
+            },
+            Tier2LoadErrorStage::NotRun,
+        ));
+    }
+    let Some(scope) = cmd.default_tv_scope() else {
+        return Err((
+            VerifiedDomainError::UnsupportedCommand {
+                domain: domain.name().to_string(),
+                command: cmd,
+                reason: "command has no default TV scope".to_string(),
+            },
+            Tier2LoadErrorStage::NotRun,
+        ));
+    };
+
+    let bundle = domain
+        .lower_to_decl(source, source_name)
+        .map_err(|e| (e, Tier2LoadErrorStage::ParseOrSpec))?;
+    engine
+        .validate_bundle_tier(domain.name(), &bundle)
+        .map_err(|e| (e, Tier2LoadErrorStage::ParseOrSpec))?;
+    // Pre-validate sequences without touching frozen `verified_domain_impl.rs`.
+    let xry_text = xiryu_decl_xry::emit_xry_checked(&bundle.decl).map_err(|e| {
+        (
+            VerifiedDomainError::Spec {
+                domain: domain.name().to_string(),
+                detail: e.message,
+            },
+            Tier2LoadErrorStage::ParseOrSpec,
+        )
+    })?;
+    crate::xry_parser::parse_xry_spec(&xry_text).map_err(|detail| {
+        (
+            VerifiedDomainError::DomainMismatch {
+                domain: domain.name().to_string(),
+                source_name: source_name.to_string(),
+                detail: format!("emitted .xry rejected by parser: {detail}"),
+            },
+            Tier2LoadErrorStage::PreTv {
+                parse_status: "failed",
+            },
+        )
+    })?;
+    let sem = domain
+        .build_reference_semantics(source, source_name)
+        .map_err(|err| {
+            (
+                VerifiedDomainError::DomainMismatch {
+                    domain: domain.name().to_string(),
+                    source_name: source_name.to_string(),
+                    detail: format!("Path B rejected source accepted by Path A: {err}"),
+                },
+                Tier2LoadErrorStage::PreTv {
+                    parse_status: "executed",
+                },
+            )
+        })?;
+    let pre = PreLoweredDomain {
+        inner: domain,
+        bundle: Some(bundle),
+        sem: Some(sem),
+    };
+    engine
+        .compile_and_validate_domain(&pre, source, source_name, scope, cfg)
+        .map_err(|err| {
+            let stage = match &err {
+                VerifiedDomainError::DomainMismatch { .. } => Tier2LoadErrorStage::TvFail,
+                VerifiedDomainError::TvNotApplicable { .. } => Tier2LoadErrorStage::TvNotApplicable,
+                VerifiedDomainError::KernelRejected { .. } => Tier2LoadErrorStage::KernelRejected,
+                VerifiedDomainError::Solver { .. } | VerifiedDomainError::Tool { .. } => {
+                    Tier2LoadErrorStage::SolverOrTool
+                }
+                _ => Tier2LoadErrorStage::ParseOrSpec,
+            };
+            (err, stage)
+        })
 }
 
 /// Load and direct-TV-validate a Tier 2 domain source for `cmd`.
@@ -110,46 +242,8 @@ pub fn load_verified_domain_model(
     source_name: &str,
     cfg: &SolverConfig,
 ) -> Result<ValidatedDomainModel, VerifiedDomainError> {
-    let engine = DefaultVerifiedDomainEngine;
-    if !cmd.is_supported_by_tier2() {
-        return engine.load_for_command(registry, cmd, domain_name, source, source_name, cfg);
-    }
-    let Some(domain) = registry.lookup_by_name(domain_name) else {
-        return Err(VerifiedDomainError::UnknownDomain {
-            name: domain_name.to_string(),
-        });
-    };
-    if !domain.supports_command(cmd) {
-        return Err(VerifiedDomainError::UnsupportedCommand {
-            domain: domain.name().to_string(),
-            command: cmd,
-            reason: format!(
-                "domain {:?} does not support `{}`",
-                domain.name(),
-                cmd.as_str()
-            ),
-        });
-    }
-    let Some(scope) = cmd.default_tv_scope() else {
-        return Err(VerifiedDomainError::UnsupportedCommand {
-            domain: domain.name().to_string(),
-            command: cmd,
-            reason: "command has no default TV scope".to_string(),
-        });
-    };
-
-    let bundle = domain.lower_to_decl(source, source_name)?;
-    engine.validate_bundle_tier(domain.name(), &bundle)?;
-    // Pre-validate sequences without touching frozen `verified_domain_impl.rs`.
-    xiryu_decl_xry::emit_xry_checked(&bundle.decl).map_err(|e| VerifiedDomainError::Spec {
-        domain: domain.name().to_string(),
-        detail: e.message,
-    })?;
-    let pre = PreLoweredDomain {
-        inner: domain,
-        bundle: Some(bundle),
-    };
-    engine.compile_and_validate_domain(&pre, source, source_name, scope, cfg)
+    load_verified_domain_model_staged(registry, cmd, domain_name, source, source_name, cfg)
+        .map_err(|(err, _)| err)
 }
 
 /// Reject `xiryu prove --domain <native>` cleanly with exit 2 without invoking `xiryu-tt`.
@@ -291,24 +385,35 @@ fn format_domain_translator_trace(model: &ValidatedDomainModel, out: &VerifyOutp
     })
 }
 
+pub(crate) enum VerifyAutoStepsError {
+    /// Failed argument validation before calling `verify_spec` (e.g. negative `--auto-steps`,
+    /// unsupported mode such as BMC/LTL, or `target < start`).
+    InvalidArgs(String),
+    /// Failed inside `verify_spec` (after solver execution began).
+    Solver(String),
+}
+
 fn verify_with_optional_auto_steps(
     cfg: &SolverConfig,
     model: &ValidatedDomainModel,
     auto_steps: Option<i64>,
-) -> Result<(VerifyOutput, usize, Vec<String>), String> {
+) -> Result<(VerifyOutput, usize, Vec<String>), VerifyAutoStepsError> {
     let mut logs = Vec::new();
     let Some(target) = auto_steps else {
-        let out = verify_spec(cfg, &model.spec).map_err(|e| e.message().to_string())?;
+        let out = verify_spec(cfg, &model.spec)
+            .map_err(|e| VerifyAutoStepsError::Solver(e.message().to_string()))?;
         return Ok((out, model.spec.steps, logs));
     };
     if target < 0 {
-        return Err("--auto-steps must be a non-negative integer".to_string());
+        return Err(VerifyAutoStepsError::InvalidArgs(
+            "--auto-steps must be a non-negative integer".to_string(),
+        ));
     }
     if !matches!(model.spec.mode, Mode::Induction | Mode::LtlComplete) {
-        return Err(
+        return Err(VerifyAutoStepsError::InvalidArgs(
             "--auto-steps is only supported for `mode induction` and `mode ltl_complete`"
                 .to_string(),
-        );
+        ));
     }
     let start = if matches!(model.spec.mode, Mode::LtlComplete) {
         model.spec.steps.max(1)
@@ -317,14 +422,15 @@ fn verify_with_optional_auto_steps(
     };
     let end = target as usize;
     if end < start {
-        return Err(format!(
+        return Err(VerifyAutoStepsError::InvalidArgs(format!(
             "--auto-steps ({target}) must be >= starting steps ({start})"
-        ));
+        )));
     }
     for cur in start..=end {
         let mut spec = model.spec.clone();
         spec.steps = cur;
-        let mut out = verify_spec(cfg, &spec).map_err(|e| e.message().to_string())?;
+        let mut out = verify_spec(cfg, &spec)
+            .map_err(|e| VerifyAutoStepsError::Solver(e.message().to_string()))?;
         if out.status == "VERIFIED" && matches!(spec.mode, Mode::Induction) {
             out.detail = format!("{} at steps={cur} (--auto-steps)", out.detail);
         }
@@ -342,7 +448,9 @@ fn verify_with_optional_auto_steps(
         }
         return Ok((out, cur, logs));
     }
-    Err("internal error: empty auto-steps range".to_string())
+    Err(VerifyAutoStepsError::InvalidArgs(
+        "internal error: empty auto-steps range".to_string(),
+    ))
 }
 
 pub(crate) struct Tier2ExplicitVerdict {
@@ -512,39 +620,32 @@ fn tier2_error_status_label(err: &VerifiedDomainError) -> &'static str {
     }
 }
 
-fn tier2_load_error_evidence_inputs(err: &VerifiedDomainError) -> (&'static str, DeclTvEvidence) {
-    match err {
-        VerifiedDomainError::DomainMismatch { .. } => (
+fn tier2_load_error_evidence_inputs(stage: Tier2LoadErrorStage) -> (&'static str, DeclTvEvidence) {
+    match stage {
+        Tier2LoadErrorStage::PreTv { parse_status } => (parse_status, DeclTvEvidence::NotRun),
+        Tier2LoadErrorStage::TvFail => (
             "executed",
             DeclTvEvidence::Fail {
                 obligations_checked: 0,
             },
         ),
-        VerifiedDomainError::TvNotApplicable { .. } => ("executed", DeclTvEvidence::NotApplicable),
-        VerifiedDomainError::KernelRejected { .. } => (
+        Tier2LoadErrorStage::TvNotApplicable => ("executed", DeclTvEvidence::NotApplicable),
+        Tier2LoadErrorStage::KernelRejected => (
             "executed",
             DeclTvEvidence::Error {
                 obligations_checked: 0,
                 kernel_rejected: true,
             },
         ),
-        VerifiedDomainError::Solver { .. } | VerifiedDomainError::Tool { .. } => (
+        Tier2LoadErrorStage::SolverOrTool => (
             "executed",
             DeclTvEvidence::Error {
                 obligations_checked: 0,
                 kernel_rejected: false,
             },
         ),
-        VerifiedDomainError::UnknownDomain { .. }
-        | VerifiedDomainError::UnsupportedCommand { .. } => ("not_run", DeclTvEvidence::NotRun),
-        VerifiedDomainError::Schema { .. }
-        | VerifiedDomainError::Spec { .. }
-        | VerifiedDomainError::Annotation { .. }
-        | VerifiedDomainError::Limit { .. }
-        | VerifiedDomainError::TierConflict { .. }
-        | VerifiedDomainError::InvalidDomainName { .. }
-        | VerifiedDomainError::DuplicateDomain { .. }
-        | VerifiedDomainError::DuplicateExtension { .. } => ("failed", DeclTvEvidence::NotRun),
+        Tier2LoadErrorStage::NotRun => ("not_run", DeclTvEvidence::NotRun),
+        Tier2LoadErrorStage::ParseOrSpec => ("failed", DeclTvEvidence::NotRun),
     }
 }
 
@@ -649,7 +750,7 @@ pub fn check_verified_domain_spec(
     include_evidence: bool,
 ) -> (bool, Json, u8) {
     let spec_sha = include_evidence.then(|| crate::sha256::sha256_hex(source.as_bytes()));
-    let model = match load_verified_domain_model(
+    let model = match load_verified_domain_model_staged(
         registry,
         VerifiedDomainCommand::Check,
         domain_name,
@@ -658,7 +759,7 @@ pub fn check_verified_domain_spec(
         cfg,
     ) {
         Ok(m) => m,
-        Err(err) => {
+        Err((err, stage)) => {
             let code = err.exit_code();
             let mut pairs = vec![
                 ("ok".into(), Json::Bool(false)),
@@ -668,7 +769,7 @@ pub fn check_verified_domain_spec(
                 ("message".into(), Json::Str(err.to_string())),
             ];
             if include_evidence {
-                let (parse_status, tv_ev) = tier2_load_error_evidence_inputs(&err);
+                let (parse_status, tv_ev) = tier2_load_error_evidence_inputs(stage);
                 pairs.push((
                     "evidence".into(),
                     tier2_failure_evidence(
@@ -693,7 +794,11 @@ pub fn check_verified_domain_spec(
     let (pipe_res, final_steps, auto_steps_log) =
         match verify_with_optional_auto_steps(cfg, &model, auto_steps) {
             Ok(v) => v,
-            Err(msg) => {
+            Err(err) => {
+                let (msg, cnf_executed, solver_failed) = match err {
+                    VerifyAutoStepsError::InvalidArgs(m) => (m, false, false),
+                    VerifyAutoStepsError::Solver(m) => (m, true, true),
+                };
                 let mut pairs = vec![
                     ("ok".into(), Json::Bool(false)),
                     ("error_kind".into(), Json::Str("tool".into())),
@@ -710,8 +815,8 @@ pub fn check_verified_domain_spec(
                             &DeclTvEvidence::Pass {
                                 obligations_checked: model.tv_obligations,
                             },
-                            true,
-                            true,
+                            cnf_executed,
+                            solver_failed,
                             "ERROR",
                             spec_sha.as_deref(),
                             &ExplicitOutcome::NotRun,

@@ -2023,6 +2023,13 @@ print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}
         Some("FAIL")
     );
     assert_eq!(
+        ev2.get("stages")
+            .and_then(|s| s.get("dsfl_translation"))
+            .and_then(|t| t.get("evidence_kind"))
+            .and_then(Json::as_str),
+        Some("tv_counterexample")
+    );
+    assert_eq!(
         ev2.get("native_domain")
             .and_then(|nd| nd.get("translation_validated"))
             .and_then(Json::as_bool),
@@ -2040,4 +2047,156 @@ print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}
             .is_some_and(|s| s.len() == 64),
         "expected spec_sha256: {ev2:?}"
     );
+}
+
+#[test]
+fn tier2_plugin_invalid_auto_steps_reports_unexecuted_solver_stages() {
+    let manifest = repo_root().join("examples/plugins/tier2.toml");
+    let spec = repo_root().join("examples/plugins/sample.kv");
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        "--auto-steps",
+        "4",
+        "--json",
+        "--evidence",
+        spec.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run tier2 plugin with invalid --auto-steps");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stdout={stdout}\nstderr={stderr}");
+
+    let doc = parse_json(stdout.trim()).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(res.get("status").and_then(Json::as_str), Some("ERROR"));
+    let ev = res.get("evidence").expect("evidence present");
+    assert_eq!(ev.get("kernel_certified").and_then(Json::as_bool), Some(false));
+    assert_eq!(ev.get("scope_kind").and_then(Json::as_str), Some("no_verdict"));
+    let stages = ev.get("stages").expect("stages present");
+    assert_eq!(
+        stages.get("dsfl_translation").and_then(|t| t.get("tv_status")).and_then(Json::as_str),
+        Some("PASS")
+    );
+    assert_eq!(
+        stages.get("cnf_encoding").and_then(|c| c.get("status")).and_then(Json::as_str),
+        Some("not_run"),
+        "{ev:?}"
+    );
+    assert_eq!(
+        stages.get("solver").and_then(|s| s.get("status")).and_then(Json::as_str),
+        Some("not_run"),
+        "{ev:?}"
+    );
+}
+
+#[test]
+fn frontend_plugin_emit_xry_write_failure_emits_json_error_for_tier1_and_tier2() {
+    let tmp = TempDir::new("r8-plugin-emit-err");
+    let existing_dir = tmp.path.join("emit_target_dir");
+    fs::create_dir_all(&existing_dir).unwrap();
+    let spec = repo_root().join("examples/plugins/sample.kv");
+
+    for (tier, manifest_rel) in [
+        ("tier1", "examples/plugins/tier1.toml"),
+        ("tier2", "examples/plugins/tier2.toml"),
+    ] {
+        let report = tmp.path.join(format!("report_{tier}.json"));
+        fs::write(
+            &report,
+            r#"{"schema":"xiryu-domain-check/v1","exit_code":0,"stale":true}"#,
+        )
+        .unwrap();
+        let manifest = repo_root().join(manifest_rel);
+        let out = make_cmd(&[
+            "check",
+            "--frontend-plugin",
+            manifest.to_str().unwrap(),
+            "--emit-xry",
+            existing_dir.to_str().unwrap(),
+            "--json",
+            "--json-out",
+            report.to_str().unwrap(),
+            "--evidence",
+            spec.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap_or_else(|e| panic!("run {tier} emit-xry failure: {e}"));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{tier}: stdout={stdout}\nstderr={stderr}"
+        );
+        let report_text = fs::read_to_string(&report).expect("read report.json");
+        for (label, text) in [("stdout", stdout.trim()), ("report.json", report_text.trim())] {
+            let doc = parse_json(text)
+                .unwrap_or_else(|e| panic!("{tier}/{label} invalid json ({e}): {text}"));
+            assert_eq!(
+                doc.get("schema").and_then(Json::as_str),
+                Some("xiryu-domain-check/v1"),
+                "{tier}/{label}: {doc:?}"
+            );
+            assert_eq!(
+                doc.get("exit_code").and_then(Json::as_i64),
+                Some(2),
+                "{tier}/{label}: {doc:?}"
+            );
+            assert!(
+                doc.get("stale").is_none(),
+                "{tier}/{label}: stale report was not overwritten"
+            );
+            let rec = doc
+                .get("results")
+                .and_then(Json::as_array)
+                .and_then(|a| a.first())
+                .expect("one result");
+            assert_eq!(
+                rec.get("status").and_then(Json::as_str),
+                Some("ERROR"),
+                "{tier}/{label}: {rec:?}"
+            );
+            assert_eq!(
+                rec.get("exit_code").and_then(Json::as_i64),
+                Some(2),
+                "{tier}/{label}: {rec:?}"
+            );
+            assert!(
+                rec.get("error")
+                    .and_then(Json::as_str)
+                    .is_some_and(|s| s.contains("--emit-xry")),
+                "{tier}/{label}: {rec:?}"
+            );
+            let ev = rec.get("evidence").expect("evidence present");
+            assert_eq!(
+                ev.get("kernel_certified").and_then(Json::as_bool),
+                Some(false),
+                "{tier}/{label}: {ev:?}"
+            );
+            assert_eq!(
+                ev.get("scope_kind").and_then(Json::as_str),
+                Some("no_verdict"),
+                "{tier}/{label}: {ev:?}"
+            );
+            let assumptions: Vec<&str> = ev
+                .get("assumptions")
+                .and_then(Json::as_array)
+                .expect("assumptions array")
+                .iter()
+                .filter_map(Json::as_str)
+                .collect();
+            assert!(
+                assumptions.contains(&"emit_xry_export_failed")
+                    && assumptions.contains(&"no_verdict"),
+                "{tier}/{label}: {assumptions:?}"
+            );
+        }
+    }
 }

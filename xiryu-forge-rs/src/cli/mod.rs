@@ -510,7 +510,36 @@ fn check_verified_domain_specs(
                     .map_or(Ok(()), fs::create_dir_all)
                     .and_then(|()| fs::write(ep, xry.as_bytes()))
                 {
-                    return CliErr::msg(format!("cannot write {}: {e}", ep.display())).print_and_exit();
+                    if !output.enabled() {
+                        return CliErr::msg(format!("cannot write {}: {e}", ep.display()))
+                            .print_and_exit();
+                    }
+                    let msg = tools::one_line(&format!(
+                        "cannot write --emit-xry {}: {}",
+                        ep.display(),
+                        crate::py_text::py_strerror(&e)
+                    ));
+                    let sha = evidence.then(|| crate::sha256::sha256_hex(spec_text.as_bytes()));
+                    let ev = evidence.then(|| {
+                        emit_xry_export_error_evidence(&resp, sha.as_deref(), || {
+                            crate::verified_domain_registry::tier2_failure_evidence(
+                                domain_name,
+                                "not_run",
+                                &crate::evidence::DeclTvEvidence::NotRun,
+                                false,
+                                false,
+                                "ERROR",
+                                sha.as_deref(),
+                                &crate::evidence::ExplicitOutcome::NotRun,
+                                None,
+                                None,
+                                None,
+                            )
+                        })
+                    });
+                    report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
+                    worst = worst.max(2);
+                    continue;
                 }
             }
         }
@@ -1012,7 +1041,48 @@ fn check_frontend_plugin_specs(
                     .map_or(Ok(()), fs::create_dir_all)
                     .and_then(|()| fs::write(ep, xry.as_bytes()))
                 {
-                    return CliErr::msg(format!("cannot write {}: {e}", ep.display())).print_and_exit();
+                    if !output.enabled() {
+                        return CliErr::msg(format!("cannot write {}: {e}", ep.display()))
+                            .print_and_exit();
+                    }
+                    let msg = tools::one_line(&format!(
+                        "cannot write --emit-xry {}: {}",
+                        ep.display(),
+                        crate::py_text::py_strerror(&e)
+                    ));
+                    let ev = evidence.then(|| {
+                        emit_xry_export_error_evidence(&resp, input_sha.as_deref(), || {
+                            match &manifest {
+                                crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                                    crate::frontend_plugin_stdio::tier1_failure_evidence(
+                                        None,
+                                        "not_run",
+                                        input_sha.as_deref(),
+                                        "ERROR",
+                                    )
+                                }
+                                crate::frontend_plugin_stdio::PluginManifest::Tier2 {
+                                    config,
+                                    ..
+                                } => crate::frontend_plugin_stdio::tier2_plugin_failure_evidence(
+                                    &config.domain_name,
+                                    "not_run",
+                                    &crate::evidence::DeclTvEvidence::NotRun,
+                                    false,
+                                    false,
+                                    "ERROR",
+                                    input_sha.as_deref(),
+                                    &crate::evidence::ExplicitOutcome::NotRun,
+                                    None,
+                                    None,
+                                    None,
+                                ),
+                            }
+                        })
+                    });
+                    report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
+                    worst = worst.max(2);
+                    continue;
                 }
             }
         }
@@ -1354,6 +1424,45 @@ fn check_decl_specs(
         }
     }
     output.finish(Some(domain), worst)
+}
+
+fn emit_xry_export_error_evidence(
+    resp: &Json,
+    spec_sha256: Option<&str>,
+    fallback: impl FnOnce() -> Json,
+) -> Json {
+    let mut ev = resp.get("evidence").cloned().unwrap_or_else(fallback);
+    crate::evidence::attach_bridge_metadata(&mut ev, "ERROR", None, None, spec_sha256, &[]);
+    if let Json::Object(ref mut entries) = ev {
+        if let Some((_, val)) = entries.iter_mut().find(|(k, _)| k == "kernel_certified") {
+            *val = Json::Bool(false);
+        } else {
+            entries.push(("kernel_certified".to_string(), Json::Bool(false)));
+        }
+        if let Some((_, val)) = entries.iter_mut().find(|(k, _)| k == "scope_kind") {
+            *val = Json::Str("no_verdict".to_string());
+        } else {
+            entries.push(("scope_kind".to_string(), Json::Str("no_verdict".to_string())));
+        }
+        if let Some((_, Json::Array(ref mut arr))) =
+            entries.iter_mut().find(|(k, _)| k == "assumptions")
+        {
+            for extra in ["emit_xry_export_failed", "no_verdict"] {
+                if !arr.iter().any(|x| x.as_str() == Some(extra)) {
+                    arr.push(Json::Str(extra.to_owned()));
+                }
+            }
+        } else {
+            entries.push((
+                "assumptions".to_string(),
+                Json::Array(vec![
+                    Json::Str("emit_xry_export_failed".to_owned()),
+                    Json::Str("no_verdict".to_owned()),
+                ]),
+            ));
+        }
+    }
+    ev
 }
 
 fn report_domain_error(
