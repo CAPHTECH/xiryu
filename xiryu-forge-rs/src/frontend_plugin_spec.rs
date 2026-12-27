@@ -82,22 +82,35 @@
 //!   - Tier 2 Path B success (`"ok": true`): requires JSON object `"semantics"`
 //!     matching [`crate::tv::BSemantics::from_json_at`]. `"origin"` MUST be
 //!     absent or `null`; non-null `"origin"` fails closed with
-//!     [`FrontendPluginError::TierConflict`] (exit 2). Malformed semantics JSON
-//!     fails closed with [`FrontendPluginError::InvalidSemantics`] (exit 2).
+//!     [`FrontendPluginError::TierConflict`] (exit 2). Malformed semantics JSON,
+//!     duplicate variable names (`vars[*].name`), duplicate transition names
+//!     (`transitions[*].name`), or duplicate domain values within any non-bool
+//!     variable (`vars[*].values`) fail closed with
+//!     [`FrontendPluginError::InvalidSemantics`] (exit 2) before TV runs
+//!     (duplicate transition display `label` values remain permitted because
+//!     correspondence keys transitions by `name`).
 //!   - `schema_toml` loading in Phase B writes `schema_toml` to a
 //!     `crate::solver::TempDirGuard` file `schema.toml` and calls
 //!     `xiryu_decl_ir::schema::load_declarative_schema_from_source(path, None, None)`
 //!     (no `domains_dir`/`templates_dir` exposed; zero changes to `xiryu-decl-ir`).
-//! - **`[Q7]` Tier 2 two-executable isolation & direct 1-step DRAT TV**:
+//! - **`[Q7]` Tier 2 distinct-command invocation & direct 1-step DRAT TV**:
 //!   [`Tier2PluginConfig`] requires non-empty `translator.argv` and
 //!   `reference.argv` with `translator.argv != reference.argv`; identical command
 //!   lists fail closed with [`FrontendPluginError::InvalidConfig`] (exit 2).
+//!   Shared interpreters with distinct script/argument lists (e.g.,
+//!   `["python3", "tier2_translator.py"]` vs `["python3", "tier2_reference.py"]`)
+//!   are permitted; distinct `argv` lists do NOT prove distinct underlying
+//!   binaries or independent authors (unmodeled / Phase C docs note).
 //!   The engine invokes [`PluginRunner::run`] twice: first
 //!   [`PluginRole::Tier2Translator`] (`op: "lower"`), then
 //!   [`PluginRole::Tier2Reference`] (`op: "semantics"`). Host keeps its own
 //!   `source_name` authoritative. Failure of Path A aborts immediately without
 //!   invoking Path B. Failure of Path B after Path A succeeds fails closed (no
-//!   single-path fallback). After Path A compiles `schema_toml` + `dsl_text` ->
+//!   single-path fallback). Duplicate Path B variable names, transition names,
+//!   or non-bool variable values fail closed with
+//!   [`FrontendPluginError::InvalidSemantics`] (exit 2) before TV runs so
+//!   `check_correspondence` receives strict unique identifiers. After Path A
+//!   compiles `schema_toml` + `dsl_text` ->
 //!   `DeclarativeSpec` -> `xiryu_decl_xry::emit_xry` ->
 //!   `crate::xry_parser::parse_xry_spec` (parse failure ->
 //!   [`FrontendPluginError::DomainMismatch`], exit 2), the engine calls
@@ -134,8 +147,12 @@
 //!       `external_frontend_lowering_unproved` in `assumptions`) with
 //!       [`FrontendPluginError::TierConflict`] (exit 2), otherwise attaches
 //!       `#423`'s `native_domain` (via `verified_domain_spec` contract) and adds
-//!       `"frontend_plugin": {"protocol": "xiryu-frontend/v1", "mode": "tier2", "domain": <domain_name>, "sandboxed": false, "separate_executables": true}`
+//!       `"frontend_plugin": {"protocol": "xiryu-frontend/v1", "mode": "tier2", "domain": <domain_name>, "sandboxed": false, "distinct_commands": true}`
 //!       without modifying `kernel_certified` or inserting `external_frontend`.
+//!       `"distinct_commands": true` records only the observed property that
+//!       `translator.argv != reference.argv`; it does NOT prove distinct
+//!       underlying binaries or independent authors (unmodeled; Phase C docs
+//!       must preserve this disclaimer). Do NOT emit `"separate_executables"`.
 //! - **`[Q9]` Exit-code contract**:
 //!   [`FrontendPluginError::KernelRejected`] maps to exit code `4`. All other
 //!   variants map to exit code `2`.
@@ -626,6 +643,12 @@ pub trait FrontendPluginEngine {
     ) -> Result<Tier2LowerResponse, FrontendPluginError>;
 
     /// Validate runner status/caps and parse a Tier 2 Path B `semantics` response (`[Q2]`, `[Q6]`).
+    ///
+    /// Postconditions:
+    /// - Rejects duplicate `vars[*].name`, duplicate `transitions[*].name`, and duplicate
+    ///   values within any non-bool `vars[*].values` with
+    ///   [`FrontendPluginError::InvalidSemantics`] (exit 2).
+    /// - Duplicate transition display `label` values remain allowed.
     fn decode_tier2_semantics_output(
         &self,
         output: &PluginRunnerOutput,
@@ -651,17 +674,20 @@ pub trait FrontendPluginEngine {
         source_name: &str,
     ) -> Result<Tier1PluginResult, FrontendPluginError>;
 
-    /// Orchestrate a Tier 2 two-executable plugin invocation and validate Path A vs. Path B
+    /// Orchestrate a Tier 2 distinct-command plugin invocation and validate Path A vs. Path B
     /// directly via 1-step DRAT TV (`crate::tv::validate_translation_for` + `xiryu-kernel`) (`[Q7]`).
     ///
     /// Preconditions:
     /// - `config.domain_name` matches `^[a-z][a-z0-9_]*$`.
-    /// - Both `translator.argv` and `reference.argv` are non-empty and distinct.
+    /// - Both `translator.argv` and `reference.argv` are non-empty and distinct (shared
+    ///   interpreters such as `python3` with different script arguments are permitted).
     /// - All `config.limits` fields are strictly positive.
     ///
     /// Postconditions:
     /// - Invokes `runner.run` with `Tier2Translator` first, then `Tier2Reference` (only if
     ///   Path A succeeded).
+    /// - Rejects duplicate Path B `vars[*].name`, `transitions[*].name`, or non-bool
+    ///   `vars[*].values` with [`FrontendPluginError::InvalidSemantics`] before TV runs.
     /// - Rejects any non-null `origin` or `#: x.frontend.origin:` line with `TierConflict`.
     /// - Never falls back to a single path on any error, timeout, cap, or TV discrepancy.
     /// - Records both unsandboxed warnings (translator then reference) in `result.warnings`.
@@ -707,6 +733,13 @@ pub trait FrontendPluginEngine {
 
     /// Idempotently attach Tier 2 `native_domain` (`#423`) and `frontend_plugin` metadata,
     /// rejecting Tier 1 evidence conflicts with [`FrontendPluginError::TierConflict`] (`[Q8]`).
+    ///
+    /// Postconditions:
+    /// - Sets `"frontend_plugin"` to
+    ///   `{"protocol": "xiryu-frontend/v1", "mode": "tier2", "domain": <domain_name>, "sandboxed": false, "distinct_commands": true}`.
+    /// - MUST NOT emit `"separate_executables"`: `"distinct_commands": true` records only that
+    ///   `translator.argv != reference.argv` and does NOT prove distinct underlying binaries or
+    ///   independent authors.
     fn attach_tier2_evidence(
         &self,
         ev: &mut Json,
@@ -1225,6 +1258,294 @@ invariant state != s1 or ok
         }
     }
 
+    /// Oracle: `[Q6]`/`[Q7]` (Codex R11 P1) duplicate variable names, duplicate transition names,
+    /// and duplicate non-bool variable domain values in Path B `BSemantics` fail closed with
+    /// `InvalidSemantics` (exit 2) so `check_correspondence` cannot accept set-equal duplicates.
+    pub fn contract_duplicate_bsemantics_identifiers_fail_closed<E: FrontendPluginEngine>(
+        engine: &E,
+    ) {
+        let limits = PluginLimits::default();
+        let dup_var = r#"{
+  "mode": "bmc",
+  "horizon": 1,
+  "vars": [
+    {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]},
+    {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]},
+    {"name": "flg_ok", "kind": "bool", "values": [true, false]}
+  ],
+  "transitions": [
+    {
+      "name": "act_go",
+      "label": "go",
+      "rel": ["and", [
+        ["cur", "wf_state", "st_s0"],
+        ["next", "wf_state", "st_s1"],
+        ["next", "flg_ok", true]
+      ]]
+    }
+  ],
+  "init": ["and", [["cur", "wf_state", "st_s0"], ["cur", "flg_ok", false]]],
+  "assume": ["const", true],
+  "bad": ["not", ["or", [["not", ["cur", "wf_state", "st_s1"]], ["cur", "flg_ok", true]]]],
+  "eventuallies": [],
+  "always_eventuallies": [],
+  "justices": [],
+  "compassions": []
+}"#;
+        let dup_trans = r#"{
+  "mode": "bmc",
+  "horizon": 1,
+  "vars": [
+    {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]},
+    {"name": "flg_ok", "kind": "bool", "values": [true, false]}
+  ],
+  "transitions": [
+    {
+      "name": "act_go",
+      "label": "go",
+      "rel": ["and", [
+        ["cur", "wf_state", "st_s0"],
+        ["next", "wf_state", "st_s1"],
+        ["next", "flg_ok", true]
+      ]]
+    },
+    {
+      "name": "act_go",
+      "label": "go",
+      "rel": ["and", [
+        ["cur", "wf_state", "st_s0"],
+        ["next", "wf_state", "st_s1"],
+        ["next", "flg_ok", true]
+      ]]
+    }
+  ],
+  "init": ["and", [["cur", "wf_state", "st_s0"], ["cur", "flg_ok", false]]],
+  "assume": ["const", true],
+  "bad": ["not", ["or", [["not", ["cur", "wf_state", "st_s1"]], ["cur", "flg_ok", true]]]],
+  "eventuallies": [],
+  "always_eventuallies": [],
+  "justices": [],
+  "compassions": []
+}"#;
+        let dup_enum_val = r#"{
+  "mode": "bmc",
+  "horizon": 1,
+  "vars": [
+    {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1", "st_s0"]},
+    {"name": "flg_ok", "kind": "bool", "values": [true, false]}
+  ],
+  "transitions": [],
+  "init": ["const", true],
+  "assume": ["const", true],
+  "bad": ["const", false],
+  "eventuallies": [],
+  "always_eventuallies": [],
+  "justices": [],
+  "compassions": []
+}"#;
+        let dup_int_val = r#"{
+  "mode": "bmc",
+  "horizon": 1,
+  "vars": [
+    {"name": "cnt", "kind": "int", "values": [0, 1, 0]}
+  ],
+  "transitions": [],
+  "init": ["const", true],
+  "assume": ["const", true],
+  "bad": ["const", false],
+  "eventuallies": [],
+  "always_eventuallies": [],
+  "justices": [],
+  "compassions": []
+}"#;
+
+        for (label, bad_sem) in [
+            ("duplicate var name", dup_var),
+            ("duplicate transition name", dup_trans),
+            ("duplicate enum value", dup_enum_val),
+            ("duplicate int value", dup_int_val),
+        ] {
+            let payload = tier2_semantics_ok_json(bad_sem);
+            let err = engine
+                .decode_tier2_semantics_output(&ok_output(&payload), &limits)
+                .expect_err(&format!("must reject {label}"));
+            assert!(
+                matches!(
+                    err,
+                    FrontendPluginError::InvalidSemantics {
+                        role: PluginRole::Tier2Reference,
+                        ..
+                    }
+                ),
+                "expected InvalidSemantics for {label}, got {err:?}"
+            );
+            assert_eq!(err.exit_code(), 2);
+        }
+
+        // Duplicate transition display labels (distinct names) remain permitted.
+        let dup_label_distinct_names = r#"{
+  "mode": "bmc",
+  "horizon": 1,
+  "vars": [
+    {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]}
+  ],
+  "transitions": [
+    {"name": "act_a", "label": "step", "rel": ["const", true]},
+    {"name": "act_b", "label": "step", "rel": ["const", true]}
+  ],
+  "init": ["const", true],
+  "assume": ["const", true],
+  "bad": ["const", false],
+  "eventuallies": [],
+  "always_eventuallies": [],
+  "justices": [],
+  "compassions": []
+}"#;
+        let payload_ok = tier2_semantics_ok_json(dup_label_distinct_names);
+        engine
+            .decode_tier2_semantics_output(&ok_output(&payload_ok), &limits)
+            .expect("distinct transition names sharing a display label must remain allowed");
+    }
+
+    /// Oracle: `[Q6]`/`[Q7]` (Codex R11 P1) end-to-end `compile_and_validate_tier2` rejects
+    /// duplicate Path B variable and transition names with `InvalidSemantics` (exit 2) before
+    /// translation validation runs.
+    pub fn contract_tier2_rejects_duplicate_reference_identifiers_before_tv<
+        E: FrontendPluginEngine,
+    >(
+        engine: &E,
+        cfg: &SolverConfig,
+    ) {
+        let dup_var = r#"{
+  "mode": "bmc",
+  "horizon": 1,
+  "vars": [
+    {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]},
+    {"name": "flg_ok", "kind": "bool", "values": [true, false]},
+    {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]}
+  ],
+  "transitions": [
+    {
+      "name": "act_go",
+      "label": "go",
+      "rel": ["and", [
+        ["cur", "wf_state", "st_s0"],
+        ["next", "wf_state", "st_s1"],
+        ["next", "flg_ok", true]
+      ]]
+    }
+  ],
+  "init": ["and", [["cur", "wf_state", "st_s0"], ["cur", "flg_ok", false]]],
+  "assume": ["const", true],
+  "bad": ["not", ["or", [["not", ["cur", "wf_state", "st_s1"]], ["cur", "flg_ok", true]]]],
+  "eventuallies": [],
+  "always_eventuallies": [],
+  "justices": [],
+  "compassions": []
+}"#;
+        let dup_trans = r#"{
+  "mode": "bmc",
+  "horizon": 1,
+  "vars": [
+    {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]},
+    {"name": "flg_ok", "kind": "bool", "values": [true, false]}
+  ],
+  "transitions": [
+    {
+      "name": "act_go",
+      "label": "go",
+      "rel": ["and", [
+        ["cur", "wf_state", "st_s0"],
+        ["next", "wf_state", "st_s1"],
+        ["next", "flg_ok", true]
+      ]]
+    },
+    {
+      "name": "act_go",
+      "label": "go",
+      "rel": ["and", [
+        ["cur", "wf_state", "st_s0"],
+        ["next", "wf_state", "st_s1"],
+        ["next", "flg_ok", true]
+      ]]
+    }
+  ],
+  "init": ["and", [["cur", "wf_state", "st_s0"], ["cur", "flg_ok", false]]],
+  "assume": ["const", true],
+  "bad": ["not", ["or", [["not", ["cur", "wf_state", "st_s1"]], ["cur", "flg_ok", true]]]],
+  "eventuallies": [],
+  "always_eventuallies": [],
+  "justices": [],
+  "compassions": []
+}"#;
+        for (label, bad_sem) in [
+            ("duplicate var name", dup_var),
+            ("duplicate transition name", dup_trans),
+        ] {
+            let mut runner = FakePluginRunner::with_outputs(vec![
+                ok_output(&tier2_lower_ok_json(FIXTURE_DSL_GOOD, None)),
+                ok_output(&tier2_semantics_ok_json(bad_sem)),
+            ]);
+            let err = engine
+                .compile_and_validate_tier2(
+                    &mut runner,
+                    &tier2_cfg(),
+                    "fixture source",
+                    "dup.fxp",
+                    TvScope::DeclaredHorizon,
+                    cfg,
+                )
+                .expect_err(&format!("compile_and_validate_tier2 must reject {label}"));
+            assert!(
+                matches!(
+                    err,
+                    FrontendPluginError::InvalidSemantics {
+                        role: PluginRole::Tier2Reference,
+                        ..
+                    }
+                ),
+                "expected InvalidSemantics for {label}, got {err:?}"
+            );
+            assert_eq!(err.exit_code(), 2);
+        }
+    }
+
+    /// Oracle: `[Q7]` shared interpreters (identical `argv[0]`, e.g. `python3`) with distinct
+    /// command lists are accepted rather than rejected as identical executables.
+    pub fn contract_tier2_allows_shared_interpreter_distinct_commands<E: FrontendPluginEngine>(
+        engine: &E,
+        cfg: &SolverConfig,
+    ) {
+        let shared_cfg = Tier2PluginConfig {
+            domain_name: "fixture_plugin_sm".to_string(),
+            translator: PluginCommand {
+                argv: vec!["python3".to_string(), "tier2_translator.py".to_string()],
+            },
+            reference: PluginCommand {
+                argv: vec!["python3".to_string(), "tier2_reference.py".to_string()],
+            },
+            limits: PluginLimits::default(),
+        };
+        let mut runner = FakePluginRunner::with_outputs(vec![
+            ok_output(&tier2_lower_ok_json(FIXTURE_DSL_GOOD, None)),
+            ok_output(&tier2_semantics_ok_json(FIXTURE_SEMANTICS_JSON)),
+        ]);
+        let res = engine
+            .compile_and_validate_tier2(
+                &mut runner,
+                &shared_cfg,
+                "fixture source",
+                "shared.fxp",
+                TvScope::DeclaredHorizon,
+                cfg,
+            )
+            .expect("shared interpreter with distinct script args must be allowed");
+        assert_eq!(res.tv_status, "PASS");
+        assert_eq!(runner.calls.len(), 2);
+        assert_eq!(runner.calls[0].argv[0], runner.calls[1].argv[0]);
+        assert_ne!(runner.calls[0].argv, runner.calls[1].argv);
+    }
+
     /// Oracle: `[Q7]` valid Tier 2 invokes translator and reference separately, runs direct
     /// 1-step DRAT TV against `xiryu-kernel`, and returns `tv_status == "PASS"`.
     pub fn contract_tier2_valid_runs_isolated_executables_and_passes_drat_tv<
@@ -1441,6 +1762,24 @@ invariant state != s1 or ok
             Some(false)
         );
         assert!(ev_t2.get("external_frontend").is_none());
+        let fp_t2 = ev_t2
+            .get("frontend_plugin")
+            .expect("frontend_plugin metadata on tier2 evidence");
+        assert_eq!(
+            fp_t2.get("protocol").and_then(Json::as_str),
+            Some(FRONTEND_PLUGIN_PROTOCOL)
+        );
+        assert_eq!(fp_t2.get("mode").and_then(Json::as_str), Some("tier2"));
+        assert_eq!(fp_t2.get("domain").and_then(Json::as_str), Some("dom_a"));
+        assert_eq!(fp_t2.get("sandboxed").and_then(Json::as_bool), Some(false));
+        assert_eq!(
+            fp_t2.get("distinct_commands").and_then(Json::as_bool),
+            Some(true)
+        );
+        assert!(
+            fp_t2.get("separate_executables").is_none(),
+            "must not emit overclaiming separate_executables field"
+        );
         let t2_assumptions = ev_t2
             .get("assumptions")
             .and_then(Json::as_array)
@@ -1452,6 +1791,42 @@ invariant state != s1 or ok
             .attach_tier1_evidence(&mut ev_t2, "gen/1")
             .expect_err("tier1 on tier2 evidence must fail closed");
         assert!(matches!(conflict_1, FrontendPluginError::TierConflict { .. }));
+    }
+
+    /// Oracle: `[Q8]` (Codex R11 P2) `attach_tier2_evidence` reports `"distinct_commands": true`
+    /// (the honest observed property `translator.argv != reference.argv`) and omits
+    /// `"separate_executables"`.
+    pub fn contract_tier2_evidence_reports_distinct_commands_not_separate_executables<
+        E: FrontendPluginEngine,
+    >(
+        engine: &E,
+    ) {
+        let mut ev = Json::Object(vec![("kernel_certified".to_string(), Json::Bool(true))]);
+        engine
+            .attach_tier2_evidence(&mut ev, "plugin_dom", Tier2Assurance::NativeDomainTv, 2)
+            .expect("attach tier2 evidence");
+        assert_eq!(
+            ev.get("kernel_certified").and_then(Json::as_bool),
+            Some(true)
+        );
+        let fp = ev
+            .get("frontend_plugin")
+            .expect("frontend_plugin metadata");
+        assert_eq!(
+            fp.get("protocol").and_then(Json::as_str),
+            Some(FRONTEND_PLUGIN_PROTOCOL)
+        );
+        assert_eq!(fp.get("mode").and_then(Json::as_str), Some("tier2"));
+        assert_eq!(fp.get("domain").and_then(Json::as_str), Some("plugin_dom"));
+        assert_eq!(fp.get("sandboxed").and_then(Json::as_bool), Some(false));
+        assert_eq!(
+            fp.get("distinct_commands").and_then(Json::as_bool),
+            Some(true)
+        );
+        assert!(
+            fp.get("separate_executables").is_none(),
+            "frontend_plugin must report distinct_commands rather than separate_executables"
+        );
     }
 
     /// Oracle: `[Q8]` (Codex R4 #3) `attach_tier1_evidence` merges the plugin `origin` with any

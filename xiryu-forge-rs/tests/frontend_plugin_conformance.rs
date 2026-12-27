@@ -101,6 +101,31 @@ fn malformed_bsemantics_fails_closed() {
 }
 
 #[test]
+fn duplicate_bsemantics_identifiers_fail_closed() {
+    conformance::contract_duplicate_bsemantics_identifiers_fail_closed(
+        &DefaultFrontendPluginEngine,
+    );
+}
+
+#[test]
+fn tier2_rejects_duplicate_reference_identifiers_before_tv() {
+    let cfg = solver_cfg();
+    conformance::contract_tier2_rejects_duplicate_reference_identifiers_before_tv(
+        &DefaultFrontendPluginEngine,
+        &cfg,
+    );
+}
+
+#[test]
+fn tier2_allows_shared_interpreter_distinct_commands() {
+    let cfg = solver_cfg();
+    conformance::contract_tier2_allows_shared_interpreter_distinct_commands(
+        &DefaultFrontendPluginEngine,
+        &cfg,
+    );
+}
+
+#[test]
 fn tier2_valid_runs_isolated_executables_and_passes_drat_tv() {
     let cfg = solver_cfg();
     conformance::contract_tier2_valid_runs_isolated_executables_and_passes_drat_tv(
@@ -130,6 +155,13 @@ fn tier2_rejects_same_executable_and_path_b_failure() {
 #[test]
 fn tier_conflict_rejected_in_payload_and_evidence() {
     conformance::contract_tier_conflict_rejected_in_payload_and_evidence(
+        &DefaultFrontendPluginEngine,
+    );
+}
+
+#[test]
+fn tier2_evidence_reports_distinct_commands_not_separate_executables() {
+    conformance::contract_tier2_evidence_reports_distinct_commands_not_separate_executables(
         &DefaultFrontendPluginEngine,
     );
 }
