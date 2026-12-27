@@ -1053,3 +1053,60 @@ fn sql_migration_emit_xry_suppressed_on_require_reference_truncation() {
         "xry must be omitted on non-verdict INCONCLUSIVE status: {resp:?}"
     );
 }
+
+#[test]
+fn sql_migration_parse_error_emits_failure_evidence() {
+    let dir = TempDir::new("xiryu-r7-sqlm-err-ev");
+    let bad = dir.write("bad.sqlm", "this is not valid sqlm syntax\n");
+    let bad_s = bad.to_string_lossy().into_owned();
+    let out = run_xiryu(&[
+        "check",
+        "--domain",
+        "sql_migration",
+        "--json",
+        "--evidence",
+        &bad_s,
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stdout={stdout}\nstderr={stderr}");
+
+    let doc = parse_json(stdout.trim()).expect("valid json");
+    let rec = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    let ev = rec.get("evidence").expect("failure evidence must be present");
+    assert_eq!(ev.get("schema").and_then(Json::as_str), Some("xiryu-evidence/v1"));
+    assert_eq!(
+        ev.get("surface").and_then(Json::as_str),
+        Some(NATIVE_DOMAIN_SURFACE)
+    );
+    assert_eq!(ev.get("kernel_certified").and_then(Json::as_bool), Some(false));
+    assert_eq!(
+        ev.get("stages")
+            .and_then(|s| s.get("parsing"))
+            .and_then(|p| p.get("status"))
+            .and_then(Json::as_str),
+        Some("failed")
+    );
+    assert_eq!(
+        ev.get("native_domain")
+            .and_then(|nd| nd.get("translation_validated"))
+            .and_then(Json::as_bool),
+        Some(false)
+    );
+    assert_eq!(
+        ev.get("stages")
+            .and_then(|s| s.get("dsfl_translation"))
+            .and_then(|t| t.get("tv_status")),
+        Some(&Json::Null)
+    );
+    assert!(
+        ev.get("spec_sha256")
+            .and_then(Json::as_str)
+            .is_some_and(|s| s.len() == 64),
+        "expected spec_sha256: {ev:?}"
+    );
+}

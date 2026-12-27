@@ -1859,3 +1859,185 @@ print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}
         "evidence must be computed from final_steps=1, not initial steps=0: {raw_ev}"
     );
 }
+
+#[test]
+fn failing_tier1_and_tier2_plugins_emit_failure_evidence() {
+    let tmp = TempDir::new("r7-fail-ev");
+    let spec = tmp.path.join("sample.kv");
+    fs::write(&spec, "dummy input\n").unwrap();
+
+    // 1. Tier 1 failing plugin
+    let t1_fail = tmp.path.join("t1_fail.py");
+    fs::write(
+        &t1_fail,
+        r#"import json, sys
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": False, "error_kind": "spec", "message": "bad syntax"}))
+"#,
+    )
+    .unwrap();
+    let t1_manifest = tmp.path.join("t1_fail.toml");
+    fs::write(
+        &t1_manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier1\"\ncommand = [{py:?}, {sc:?}]\n",
+            py = python3(),
+            sc = t1_fail.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let out1 = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        t1_manifest.to_str().unwrap(),
+        "--json",
+        "--evidence",
+        spec.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run failing tier1 plugin");
+    let stdout1 = String::from_utf8_lossy(&out1.stdout);
+    let stderr1 = String::from_utf8_lossy(&out1.stderr);
+    assert_eq!(out1.status.code(), Some(2), "stdout={stdout1}\nstderr={stderr1}");
+    let doc1 = parse_json(stdout1.trim()).expect("valid json");
+    let res1 = doc1
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    let ev1 = res1.get("evidence").expect("tier1 failure evidence present");
+    assert_eq!(ev1.get("schema").and_then(Json::as_str), Some("xiryu-evidence/v1"));
+    assert_eq!(ev1.get("kernel_certified").and_then(Json::as_bool), Some(false));
+    assert_eq!(
+        ev1.get("external_frontend")
+            .and_then(|e| e.get("translation_validated"))
+            .and_then(Json::as_bool),
+        Some(false)
+    );
+    assert_eq!(
+        ev1.get("frontend_plugin")
+            .and_then(|p| p.get("mode"))
+            .and_then(Json::as_str),
+        Some("tier1")
+    );
+    assert!(
+        ev1.get("spec_sha256")
+            .and_then(Json::as_str)
+            .is_some_and(|s| s.len() == 64),
+        "expected spec_sha256: {ev1:?}"
+    );
+
+    // 2. Tier 2 failing plugin (DOMAIN MISMATCH between Path A and Path B)
+    let tr_py = tmp.path.join("t2_tr.py");
+    let rf_py = tmp.path.join("t2_rf.py");
+    let sm_schema = include_str!("../../xiryu-forge/declarative_templates/state_machine.toml");
+    fs::write(
+        &tr_py,
+        format!(
+            r#"import json
+schema = {schema:?}
+dsl = """
+mode bmc
+steps 1
+states s0, s1
+initial s0
+transition go: s0 -> s1
+invariant state != s1
+"""
+print(json.dumps({{"protocol": "xiryu-frontend/v1", "ok": True, "schema_toml": schema, "dsl_text": dsl}}))
+"#,
+            schema = sm_schema,
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &rf_py,
+        r#"import json, sys
+sem = {
+    "mode": "bmc",
+    "horizon": 1,
+    "vars": [{"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]}],
+    "transitions": [
+        {"name": "act_go", "label": "go", "rel": ["and", [["cur", "wf_state", "st_s0"], ["next", "wf_state", "st_s0"]]]},
+    ],
+    "init": ["cur", "wf_state", "st_s0"],
+    "assume": ["const", True],
+    "bad": ["cur", "wf_state", "st_s1"],
+    "eventuallies": [],
+    "always_eventuallies": [],
+    "justices": [],
+    "compassions": [],
+}
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}))
+"#,
+    )
+    .unwrap();
+    let t2_manifest = tmp.path.join("t2_fail.toml");
+    fs::write(
+        &t2_manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"mismatch_plug\"\ntranslator = [{py:?}, {tr:?}]\nreference = [{py:?}, {rf:?}]\n",
+            py = python3(),
+            tr = tr_py.to_string_lossy(),
+            rf = rf_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let out2 = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        t2_manifest.to_str().unwrap(),
+        "--json",
+        "--evidence",
+        spec.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run failing tier2 plugin");
+    let stdout2 = String::from_utf8_lossy(&out2.stdout);
+    let stderr2 = String::from_utf8_lossy(&out2.stderr);
+    assert_eq!(out2.status.code(), Some(2), "stdout={stdout2}\nstderr={stderr2}");
+    let doc2 = parse_json(stdout2.trim()).expect("valid json");
+    let res2 = doc2
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(
+        res2.get("status").and_then(Json::as_str),
+        Some("DOMAIN MISMATCH"),
+        "stdout2={stdout2}\nstderr2={stderr2}"
+    );
+    let ev2 = res2.get("evidence").expect("tier2 failure evidence present");
+    assert_eq!(ev2.get("schema").and_then(Json::as_str), Some("xiryu-evidence/v1"));
+    assert_eq!(
+        ev2.get("surface").and_then(Json::as_str),
+        Some("native_verified_domain")
+    );
+    assert_eq!(ev2.get("kernel_certified").and_then(Json::as_bool), Some(false));
+    assert_eq!(
+        ev2.get("stages")
+            .and_then(|s| s.get("dsfl_translation"))
+            .and_then(|t| t.get("tv_status"))
+            .and_then(Json::as_str),
+        Some("FAIL")
+    );
+    assert_eq!(
+        ev2.get("native_domain")
+            .and_then(|nd| nd.get("translation_validated"))
+            .and_then(Json::as_bool),
+        Some(false)
+    );
+    assert_eq!(
+        ev2.get("frontend_plugin")
+            .and_then(|p| p.get("mode"))
+            .and_then(Json::as_str),
+        Some("tier2")
+    );
+    assert!(
+        ev2.get("spec_sha256")
+            .and_then(Json::as_str)
+            .is_some_and(|s| s.len() == 64),
+        "expected spec_sha256: {ev2:?}"
+    );
+}

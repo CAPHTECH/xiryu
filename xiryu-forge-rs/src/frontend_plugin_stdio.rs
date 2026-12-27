@@ -950,6 +950,160 @@ fn verify_with_optional_auto_steps(
     Err("internal error: empty auto-steps range".to_string())
 }
 
+fn tier2_plugin_error_status_label(err: &FrontendPluginError) -> &'static str {
+    match err {
+        FrontendPluginError::Spec { .. } => "SPEC ERROR",
+        FrontendPluginError::DomainMismatch { .. }
+        | FrontendPluginError::TvNotApplicable { .. } => "DOMAIN MISMATCH",
+        FrontendPluginError::TierConflict { .. } => "TIER CONFLICT",
+        FrontendPluginError::KernelRejected { .. } => "REJECTED",
+        _ => "ERROR",
+    }
+}
+
+fn tier2_plugin_load_error_evidence_inputs(
+    err: &FrontendPluginError,
+) -> (&'static str, DeclTvEvidence) {
+    match err {
+        FrontendPluginError::DomainMismatch { .. } => (
+            "executed",
+            DeclTvEvidence::Fail {
+                obligations_checked: 0,
+            },
+        ),
+        FrontendPluginError::TvNotApplicable { .. } => ("executed", DeclTvEvidence::NotApplicable),
+        FrontendPluginError::KernelRejected { .. } => (
+            "executed",
+            DeclTvEvidence::Error {
+                obligations_checked: 0,
+                kernel_rejected: true,
+            },
+        ),
+        FrontendPluginError::Solver { .. } => (
+            "executed",
+            DeclTvEvidence::Error {
+                obligations_checked: 0,
+                kernel_rejected: false,
+            },
+        ),
+        _ => ("failed", DeclTvEvidence::NotRun),
+    }
+}
+
+/// Construct fail-closed `xiryu-evidence/v1` for a Tier 1 external stdio plugin failure.
+pub(crate) fn tier1_failure_evidence(
+    origin: Option<&str>,
+    parse_status: &'static str,
+    spec_sha256: Option<&str>,
+    status_label: &str,
+) -> Json {
+    let mut ev = evidence::decl_evidence(
+        parse_status,
+        &DeclTvEvidence::NotRun,
+        false,
+        None,
+        None,
+        None,
+        false,
+        false,
+        &crate::evidence::ExplicitOutcome::NotRun,
+    );
+    let fail_status = if status_label == "VERIFIED" {
+        "ERROR"
+    } else {
+        status_label
+    };
+    evidence::attach_bridge_metadata(&mut ev, fail_status, None, None, spec_sha256, &[]);
+    if let Some(orig) = origin.filter(|s| !s.is_empty()) {
+        let _ = DefaultFrontendPluginEngine.attach_tier1_evidence(&mut ev, orig);
+    } else if let Json::Object(ref mut entries) = ev {
+        let ext_value = Json::Object(vec![
+            ("present".to_string(), Json::Bool(true)),
+            ("origins".to_string(), Json::Array(Vec::new())),
+            ("translation_validated".to_string(), Json::Bool(false)),
+            (
+                "assumption".to_string(),
+                Json::Str(crate::meta_origin_spec::EXTERNAL_FRONTEND_ASSUMPTION.to_string()),
+            ),
+        ]);
+        if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| k == "external_frontend") {
+            *existing = ext_value;
+        } else {
+            entries.push(("external_frontend".to_string(), ext_value));
+        }
+        let assumption =
+            Json::Str(crate::meta_origin_spec::EXTERNAL_FRONTEND_ASSUMPTION.to_string());
+        if let Some((_, Json::Array(items))) =
+            entries.iter_mut().find(|(k, _)| k == "assumptions")
+        {
+            if !items.contains(&assumption) {
+                items.push(assumption);
+            }
+        }
+        entries.push((
+            "frontend_plugin".to_string(),
+            Json::Object(vec![
+                (
+                    "protocol".to_string(),
+                    Json::Str(FRONTEND_PLUGIN_PROTOCOL.to_string()),
+                ),
+                ("mode".to_string(), Json::Str("tier1".to_string())),
+                ("origin".to_string(), Json::Null),
+                ("sandboxed".to_string(), Json::Bool(false)),
+            ]),
+        ));
+    }
+    ev
+}
+
+/// Construct fail-closed `xiryu-evidence/v1` for a Tier 2 external stdio plugin failure.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tier2_plugin_failure_evidence(
+    domain_name: &str,
+    parse_status: &'static str,
+    tv: &DeclTvEvidence,
+    cnf_executed: bool,
+    solver_failed: bool,
+    status_label: &str,
+    spec_sha256: Option<&str>,
+    explicit: &crate::evidence::ExplicitOutcome,
+    spec: Option<&crate::cnf::Spec>,
+    decl: Option<&xiryu_decl_ir::DeclarativeSpec>,
+    verify_out: Option<&VerifyOutput>,
+) -> Json {
+    let mut ev = crate::verified_domain_registry::tier2_failure_evidence(
+        domain_name,
+        parse_status,
+        tv,
+        cnf_executed,
+        solver_failed,
+        status_label,
+        spec_sha256,
+        explicit,
+        spec,
+        decl,
+        verify_out,
+    );
+    if let Json::Object(ref mut entries) = ev {
+        let plugin_val = Json::Object(vec![
+            (
+                "protocol".to_string(),
+                Json::Str(FRONTEND_PLUGIN_PROTOCOL.to_string()),
+            ),
+            ("mode".to_string(), Json::Str("tier2".to_string())),
+            ("domain".to_string(), Json::Str(domain_name.to_string())),
+            ("sandboxed".to_string(), Json::Bool(false)),
+            ("separate_executables".to_string(), Json::Bool(true)),
+        ]);
+        if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| k == "frontend_plugin") {
+            *existing = plugin_val;
+        } else {
+            entries.push(("frontend_plugin".to_string(), plugin_val));
+        }
+    }
+    ev
+}
+
 /// Execute `xiryu check` on a Tier 2 external plugin manifest and source file.
 #[allow(clippy::too_many_arguments)]
 pub fn check_tier2_plugin_spec(
@@ -963,6 +1117,11 @@ pub fn check_tier2_plugin_spec(
     include_xry: bool,
     include_evidence: bool,
 ) -> (bool, Json, u8) {
+    let spec_sha = include_evidence.then(|| crate::sha256::sha256_hex(source.as_bytes()));
+    let manifest_domain = match manifest {
+        PluginManifest::Tier2 { config, .. } => config.domain_name.as_str(),
+        PluginManifest::Tier1 { .. } => "frontend_plugin_tier2",
+    };
     let result = match compile_tier2_manifest(
         manifest,
         source,
@@ -973,13 +1132,32 @@ pub fn check_tier2_plugin_spec(
         Ok(r) => r,
         Err(err) => {
             let code = err.exit_code();
-            let resp = Json::Object(vec![
+            let mut pairs = vec![
                 ("ok".into(), Json::Bool(false)),
                 ("error_kind".into(), Json::Str(error_kind_for(&err).into())),
                 ("exit_code".into(), Json::Int(code as i64)),
                 ("message".into(), Json::Str(err.to_string())),
-            ]);
-            return (false, resp, code);
+            ];
+            if include_evidence {
+                let (parse_status, tv_ev) = tier2_plugin_load_error_evidence_inputs(&err);
+                pairs.push((
+                    "evidence".into(),
+                    tier2_plugin_failure_evidence(
+                        manifest_domain,
+                        parse_status,
+                        &tv_ev,
+                        false,
+                        false,
+                        tier2_plugin_error_status_label(&err),
+                        spec_sha.as_deref(),
+                        &crate::evidence::ExplicitOutcome::NotRun,
+                        None,
+                        None,
+                        None,
+                    ),
+                ));
+            }
+            return (false, Json::Object(pairs), code);
         }
     };
 
@@ -987,14 +1165,34 @@ pub fn check_tier2_plugin_spec(
         match verify_with_optional_auto_steps(cfg, &result, auto_steps) {
             Ok(v) => v,
             Err(msg) => {
-                let resp = Json::Object(vec![
+                let mut pairs = vec![
                     ("ok".into(), Json::Bool(false)),
                     ("error_kind".into(), Json::Str("tool".into())),
                     ("exit_code".into(), Json::Int(2)),
-                    ("domain_name".into(), Json::Str(result.domain_name)),
+                    ("domain_name".into(), Json::Str(result.domain_name.clone())),
                     ("message".into(), Json::Str(msg)),
-                ]);
-                return (false, resp, 2);
+                ];
+                if include_evidence {
+                    pairs.push((
+                        "evidence".into(),
+                        tier2_plugin_failure_evidence(
+                            &result.domain_name,
+                            "executed",
+                            &DeclTvEvidence::Pass {
+                                obligations_checked: result.tv_obligations,
+                            },
+                            true,
+                            true,
+                            "ERROR",
+                            spec_sha.as_deref(),
+                            &crate::evidence::ExplicitOutcome::NotRun,
+                            Some(&result.spec),
+                            Some(&result.decl),
+                            None,
+                        ),
+                    ));
+                }
+                return (false, Json::Object(pairs), 2);
             }
         };
 
@@ -1018,14 +1216,41 @@ pub fn check_tier2_plugin_spec(
     ) {
         Ok(v) => v,
         Err(msg) => {
-            let resp = Json::Object(vec![
+            let mut pairs = vec![
                 ("ok".into(), Json::Bool(false)),
                 ("error_kind".into(), Json::Str("domain_mismatch".into())),
                 ("exit_code".into(), Json::Int(2)),
-                ("domain_name".into(), Json::Str(result.domain_name)),
+                ("domain_name".into(), Json::Str(result.domain_name.clone())),
                 ("message".into(), Json::Str(msg)),
-            ]);
-            return (false, resp, 2);
+            ];
+            if include_evidence {
+                let (final_decl, final_spec, _) =
+                    crate::verified_domain_registry::tier2_at_final_steps(
+                        &result.decl,
+                        &result.spec,
+                        &result.xry_text,
+                        final_steps,
+                    );
+                pairs.push((
+                    "evidence".into(),
+                    tier2_plugin_failure_evidence(
+                        &result.domain_name,
+                        "executed",
+                        &DeclTvEvidence::Pass {
+                            obligations_checked: result.tv_obligations,
+                        },
+                        true,
+                        false,
+                        "DOMAIN MISMATCH",
+                        spec_sha.as_deref(),
+                        &crate::evidence::ExplicitOutcome::Error,
+                        Some(final_spec.as_ref()),
+                        Some(final_decl.as_ref()),
+                        Some(&pipe_res),
+                    ),
+                ));
+            }
+            return (false, Json::Object(pairs), 2);
         }
     };
 
@@ -1095,22 +1320,35 @@ pub fn check_tier2_plugin_spec(
             result.tv_obligations,
         ) {
             let code = err.exit_code();
+            let err_ev = tier2_plugin_failure_evidence(
+                &result.domain_name,
+                "executed",
+                &DeclTvEvidence::NotRun,
+                false,
+                false,
+                tier2_plugin_error_status_label(&err),
+                spec_sha.as_deref(),
+                &crate::evidence::ExplicitOutcome::NotRun,
+                None,
+                None,
+                None,
+            );
             let resp = Json::Object(vec![
                 ("ok".into(), Json::Bool(false)),
                 ("error_kind".into(), Json::Str(error_kind_for(&err).into())),
                 ("exit_code".into(), Json::Int(code as i64)),
                 ("domain_name".into(), Json::Str(result.domain_name)),
                 ("message".into(), Json::Str(err.to_string())),
+                ("evidence".into(), err_ev),
             ]);
             return (false, resp, code);
         }
-        let spec_sha = crate::sha256::sha256_hex(source.as_bytes());
         evidence::attach_bridge_metadata(
             &mut ev,
             status,
             Some(mode_str),
             Some(final_steps),
-            Some(&spec_sha),
+            spec_sha.as_deref(),
             &[],
         );
         pairs.push(("evidence".into(), ev));

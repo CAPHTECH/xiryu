@@ -116,7 +116,9 @@ Pass `--frontend-plugin <manifest.toml>` (cannot be combined with `--domain`):
   In bounded `mode ltl`, when explicit search finds a fair counterexample past
   `steps`, Tier 2 returns `INCONCLUSIVE` (`phase: "bounded_ltl_beyond_bound"`,
   exit `3`, `assurance: "none"`) and records `bounded_ltl_counterexample_beyond_bound`
-  in evidence.
+  in evidence. When explicit search truncates under `--require-reference`, Tier 2
+  likewise returns `INCONCLUSIVE` (`phase: "explicit_budget"`, exit `3`,
+  `assurance: "none"`, `--emit-xry` suppressed).
   Translator-side pipeline traces are emitted under `translator_trace` (including
   without `-v` when `reference_witness` is empty/null, without a synthetic `step`
   counter so stuttering steps produce empty diffs;

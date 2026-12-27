@@ -429,9 +429,232 @@ fn build_registry(mode: &str) -> DefaultVerifiedDomainRegistry {
         "auto_steps_ind" => reg
             .register(Box::new(AutoStepsInductionDomain))
             .expect("register auto-steps induction domain"),
+        "meta_empty" => reg
+            .register(Box::new(EmptyMutantsDomain {
+                synthetic_only: false,
+            }))
+            .expect("register empty mutants domain"),
+        "meta_synth_only" => reg
+            .register(Box::new(EmptyMutantsDomain {
+                synthetic_only: true,
+            }))
+            .expect("register synthetic-only mutants domain"),
+        "meta_vacuous" => reg
+            .register(Box::new(VacuousMetaDomain))
+            .expect("register vacuous meta domain"),
         _ => reg.register(Box::new(WiringDomain::ok())).expect("register wiring domain"),
     };
     reg
+}
+
+struct EmptyMutantsDomain {
+    synthetic_only: bool,
+}
+
+impl VerifiedDomain for EmptyMutantsDomain {
+    fn name(&self) -> &'static str {
+        "empty_meta_native"
+    }
+
+    fn description(&self) -> &'static str {
+        "Test-only native domain with verified base and zero active mutants"
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        &[".em"]
+    }
+
+    fn lower_to_decl(
+        &self,
+        _source: &str,
+        source_name: &str,
+    ) -> Result<LoweredDomainBundle, VerifiedDomainError> {
+        let schema = load_declarative_schema_from_source("state_machine", None, None).map_err(
+            |e| VerifiedDomainError::Schema {
+                domain: self.name().to_string(),
+                detail: e.message,
+            },
+        )?;
+        let dsl = "mode bmc\nsteps 1\nstates s0, s1, bad\ninitial s0\ntransition go: s0 -> s1\ninvariant state != bad\n";
+        let decl = parse_declarative_spec(
+            &schema,
+            dsl,
+            &ParseOptions {
+                source_name: Some(source_name),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| VerifiedDomainError::Spec {
+            domain: self.name().to_string(),
+            detail: e.message,
+        })?;
+        Ok(LoweredDomainBundle {
+            decl,
+            annotated_dsl: Some(dsl.to_string()),
+            domain_names: DomainNames {
+                vars: vec![DomainVarName {
+                    xry_name: "wf_state".to_string(),
+                    display_name: "state".to_string(),
+                    value_labels: vec![
+                        ("st_s0".into(), "s0".into()),
+                        ("st_s1".into(), "s1".into()),
+                        ("st_bad".into(), "bad".into()),
+                    ],
+                }],
+                actions: Vec::new(),
+            },
+            meta_groups: Vec::new(),
+            origin_entries: Vec::new(),
+            source_name: source_name.to_string(),
+        })
+    }
+
+    fn build_reference_semantics(
+        &self,
+        _source: &str,
+        _source_name: &str,
+    ) -> Result<BSemantics, VerifiedDomainError> {
+        Ok(BSemantics {
+            mode: Mode::Bmc,
+            horizon: 1,
+            vars: vec![BVar {
+                name: "wf_state".to_string(),
+                kind: DeclKind::Enum,
+                values: vec![
+                    Val::Enum("st_s0".into()),
+                    Val::Enum("st_s1".into()),
+                    Val::Enum("st_bad".into()),
+                ],
+            }],
+            init: BExpr::Cur(0, 0),
+            assume: BExpr::Const(true),
+            bad: BExpr::Cur(0, 2),
+            transitions: vec![BTransition {
+                name: "act_go".to_string(),
+                label: "go".to_string(),
+                rel: BExpr::And(vec![BExpr::Cur(0, 0), BExpr::Next(0, 1)]),
+            }],
+            eventuallies: Vec::new(),
+            always_eventuallies: Vec::new(),
+            justices: Vec::new(),
+            compassions: Vec::new(),
+        })
+    }
+
+    fn domain_mutants(
+        &self,
+        _source: &str,
+        source_name: &str,
+    ) -> Result<Vec<DomainMutant>, VerifiedDomainError> {
+        if !self.synthetic_only {
+            return Ok(Vec::new());
+        }
+        Ok(vec![DomainMutant {
+            id: "synth_only_m".into(),
+            kind: "flag_toggle".into(),
+            label: "synthetic mutant".into(),
+            role: MetaRole::Synthetic,
+            group: None,
+            src: vec![format!("{source_name}:1")],
+            mutated_source: "mutated\n".into(),
+        }])
+    }
+}
+
+struct VacuousMetaDomain;
+
+impl VerifiedDomain for VacuousMetaDomain {
+    fn name(&self) -> &'static str {
+        "vacuous_meta_native"
+    }
+
+    fn description(&self) -> &'static str {
+        "Test-only native domain whose base spec is VACUOUS"
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        &[".vm"]
+    }
+
+    fn lower_to_decl(
+        &self,
+        _source: &str,
+        source_name: &str,
+    ) -> Result<LoweredDomainBundle, VerifiedDomainError> {
+        let schema = load_declarative_schema_from_source("state_machine", None, None).map_err(
+            |e| VerifiedDomainError::Schema {
+                domain: self.name().to_string(),
+                detail: e.message,
+            },
+        )?;
+        let dsl = "mode bmc\nsteps 1\nstates s0, s1\ninitial s0\nassume false\ntransition go: s0 -> s1\ninvariant state != s1\n";
+        let decl = parse_declarative_spec(
+            &schema,
+            dsl,
+            &ParseOptions {
+                source_name: Some(source_name),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| VerifiedDomainError::Spec {
+            domain: self.name().to_string(),
+            detail: e.message,
+        })?;
+        Ok(LoweredDomainBundle {
+            decl,
+            annotated_dsl: Some(dsl.to_string()),
+            domain_names: DomainNames {
+                vars: vec![DomainVarName {
+                    xry_name: "wf_state".to_string(),
+                    display_name: "state".to_string(),
+                    value_labels: vec![
+                        ("st_s0".into(), "s0".into()),
+                        ("st_s1".into(), "s1".into()),
+                    ],
+                }],
+                actions: Vec::new(),
+            },
+            meta_groups: Vec::new(),
+            origin_entries: Vec::new(),
+            source_name: source_name.to_string(),
+        })
+    }
+
+    fn build_reference_semantics(
+        &self,
+        _source: &str,
+        _source_name: &str,
+    ) -> Result<BSemantics, VerifiedDomainError> {
+        Ok(BSemantics {
+            mode: Mode::Bmc,
+            horizon: 1,
+            vars: vec![BVar {
+                name: "wf_state".to_string(),
+                kind: DeclKind::Enum,
+                values: vec![Val::Enum("st_s0".into()), Val::Enum("st_s1".into())],
+            }],
+            init: BExpr::Cur(0, 0),
+            assume: BExpr::Const(false),
+            bad: BExpr::Cur(0, 1),
+            transitions: vec![BTransition {
+                name: "act_go".to_string(),
+                label: "go".to_string(),
+                rel: BExpr::And(vec![BExpr::Cur(0, 0), BExpr::Next(0, 1)]),
+            }],
+            eventuallies: Vec::new(),
+            always_eventuallies: Vec::new(),
+            justices: Vec::new(),
+            compassions: Vec::new(),
+        })
+    }
+
+    fn domain_mutants(
+        &self,
+        _source: &str,
+        _source_name: &str,
+    ) -> Result<Vec<DomainMutant>, VerifiedDomainError> {
+        panic!("domain_mutants must not be called when base spec is not VERIFIED");
+    }
 }
 
 struct BeyondBoundLtlDomain;
@@ -1242,5 +1465,152 @@ fn native_auto_steps_emits_final_horizon_xry_and_evidence() {
     assert!(
         !raw_ev.contains("steps_0_not_1step"),
         "evidence must be computed from final_steps=1, not initial steps=0: {raw_ev}"
+    );
+}
+
+#[test]
+fn native_meta_fails_when_no_mutants_executed() {
+    let dir = TempDir::new("xiryu-r7-meta-empty");
+    let spec = dir.write("empty.em", "placeholder\n");
+    let spec_s = spec.to_string_lossy().into_owned();
+
+    // Case 1: domain generates zero mutants at all.
+    let out = run_child(
+        "meta_empty",
+        &[
+            "meta".into(),
+            "--domain".into(),
+            "empty_meta_native".into(),
+            spec_s.clone(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stdout={stdout}\nstderr={stderr}");
+    assert!(
+        stdout.contains("[meta] FAIL: no mutants executed"),
+        "expected clear no-mutants failure log:\n{stdout}"
+    );
+
+    // Case 2: only synthetic mutant generated and excluded by default -> exit 1.
+    let out_synth = run_child(
+        "meta_synth_only",
+        &[
+            "meta".into(),
+            "--domain".into(),
+            "empty_meta_native".into(),
+            spec_s.clone(),
+        ],
+    );
+    let stdout_s = String::from_utf8_lossy(&out_synth.stdout);
+    let stderr_s = String::from_utf8_lossy(&out_synth.stderr);
+    assert_eq!(
+        out_synth.status.code(),
+        Some(1),
+        "stdout={stdout_s}\nstderr={stderr_s}"
+    );
+    assert!(
+        stdout_s.contains("[meta] FAIL: no mutants executed")
+            && stdout_s.contains("--include-synthetic"),
+        "expected synthetic exclusion guidance:\n{stdout_s}"
+    );
+
+    // With --include-synthetic, the synthetic mutant runs (and survives -> still exit 1, no empty log).
+    let out_inc = run_child(
+        "meta_synth_only",
+        &[
+            "meta".into(),
+            "--domain".into(),
+            "empty_meta_native".into(),
+            "--include-synthetic".into(),
+            spec_s,
+        ],
+    );
+    let stdout_i = String::from_utf8_lossy(&out_inc.stdout);
+    assert_eq!(out_inc.status.code(), Some(1), "stdout={stdout_i}");
+    assert!(stdout_i.contains("synth_only_m"), "stdout={stdout_i}");
+    assert!(
+        !stdout_i.contains("no mutants executed"),
+        "should execute synthetic mutant:\n{stdout_i}"
+    );
+}
+
+#[test]
+fn native_meta_vacuous_base_returns_exit_3_without_running_mutants() {
+    let dir = TempDir::new("xiryu-r7-meta-vacuous");
+    let spec = dir.write("vac.vm", "placeholder\n");
+    let out = run_child(
+        "meta_vacuous",
+        &[
+            "meta".into(),
+            "--domain".into(),
+            "vacuous_meta_native".into(),
+            spec.to_string_lossy().into_owned(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "stdout={stdout}\nstderr={stderr}");
+    assert!(
+        stdout.contains("[meta] Base spec: VACUOUS"),
+        "expected VACUOUS base status log:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("[meta] FAIL: Base spec must be VERIFIED before meta-check."),
+        "expected short-circuit failure log:\n{stdout}"
+    );
+}
+
+#[test]
+fn native_domain_mismatch_emits_failure_evidence() {
+    let dir = TempDir::new("xiryu-r7-mismatch-ev");
+    let spec = dir.write("m.wsm", "mode bmc\nsteps 1\ntoggle ok\n");
+    let out = run_child(
+        "fault_a",
+        &[
+            "check".into(),
+            "--domain".into(),
+            "wiring_sm".into(),
+            "--json".into(),
+            "--evidence".into(),
+            spec.to_string_lossy().into_owned(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stdout={stdout}\nstderr={stderr}");
+    let doc_line = stdout.lines().find(|l| l.starts_with('{')).expect("json line");
+    let doc = parse_json(doc_line).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(res.get("status").and_then(Json::as_str), Some("DOMAIN MISMATCH"));
+    let ev = res.get("evidence").expect("failure evidence must be present");
+    assert_eq!(ev.get("schema").and_then(Json::as_str), Some("xiryu-evidence/v1"));
+    assert_eq!(
+        ev.get("surface").and_then(Json::as_str),
+        Some(NATIVE_DOMAIN_SURFACE)
+    );
+    assert_eq!(ev.get("kernel_certified").and_then(Json::as_bool), Some(false));
+    assert_eq!(
+        ev.get("stages")
+            .and_then(|s| s.get("dsfl_translation"))
+            .and_then(|t| t.get("tv_status"))
+            .and_then(Json::as_str),
+        Some("FAIL")
+    );
+    assert_eq!(
+        ev.get("native_domain")
+            .and_then(|nd| nd.get("translation_validated"))
+            .and_then(Json::as_bool),
+        Some(false)
+    );
+    assert!(
+        ev.get("spec_sha256")
+            .and_then(Json::as_str)
+            .is_some_and(|s| s.len() == 64),
+        "expected spec_sha256: {ev:?}"
     );
 }

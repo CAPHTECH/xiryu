@@ -423,7 +423,22 @@ fn check_verified_domain_specs(
                 let msg = tools::one_line(&match e {
                     CliErr::Msg(m) | CliErr::Spec(m) => m,
                 });
-                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, None);
+                let ev = evidence.then(|| {
+                    crate::verified_domain_registry::tier2_failure_evidence(
+                        domain_name,
+                        "failed",
+                        &crate::evidence::DeclTvEvidence::NotRun,
+                        false,
+                        false,
+                        "ERROR",
+                        None,
+                        &crate::evidence::ExplicitOutcome::NotRun,
+                        None,
+                        None,
+                        None,
+                    )
+                });
+                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
                 worst = worst.max(2);
                 continue;
             }
@@ -458,7 +473,32 @@ fn check_verified_domain_specs(
                 "kernel_rejected" => "REJECTED",
                 _ => "ERROR",
             };
-            report_domain_error(&mut output, multi, &safe_path, status_label, &tools::one_line(msg), None);
+            let ev = evidence.then(|| {
+                resp.get("evidence").cloned().unwrap_or_else(|| {
+                    let sha = crate::sha256::sha256_hex(spec_text.as_bytes());
+                    crate::verified_domain_registry::tier2_failure_evidence(
+                        domain_name,
+                        "not_run",
+                        &crate::evidence::DeclTvEvidence::NotRun,
+                        false,
+                        false,
+                        status_label,
+                        Some(&sha),
+                        &crate::evidence::ExplicitOutcome::NotRun,
+                        None,
+                        None,
+                        None,
+                    )
+                })
+            });
+            report_domain_error(
+                &mut output,
+                multi,
+                &safe_path,
+                status_label,
+                &tools::one_line(msg),
+                ev,
+            );
             worst = worst.max(code as i32);
             continue;
         }
@@ -701,11 +741,34 @@ fn check_frontend_plugin_specs(
                 let msg = tools::one_line(&match e {
                     CliErr::Msg(m) | CliErr::Spec(m) => m,
                 });
-                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, None);
+                let ev = evidence.then(|| match &manifest {
+                    crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                        crate::frontend_plugin_stdio::tier1_failure_evidence(
+                            None, "failed", None, "ERROR",
+                        )
+                    }
+                    crate::frontend_plugin_stdio::PluginManifest::Tier2 { config, .. } => {
+                        crate::frontend_plugin_stdio::tier2_plugin_failure_evidence(
+                            &config.domain_name,
+                            "failed",
+                            &crate::evidence::DeclTvEvidence::NotRun,
+                            false,
+                            false,
+                            "ERROR",
+                            None,
+                            &crate::evidence::ExplicitOutcome::NotRun,
+                            None,
+                            None,
+                            None,
+                        )
+                    }
+                });
+                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
                 worst = worst.max(2);
                 continue;
             }
         };
+        let input_sha = evidence.then(|| crate::sha256::sha256_hex(spec_text.as_bytes()));
         let (ok, mut resp, code) = match &manifest {
             crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
                 let compiled = match crate::frontend_plugin_stdio::compile_tier1_manifest(
@@ -724,13 +787,21 @@ fn check_frontend_plugin_specs(
                             crate::frontend_plugin_spec::FrontendPluginError::Spec { .. } => "SPEC ERROR",
                             _ => "ERROR",
                         };
+                        let ev = evidence.then(|| {
+                            crate::frontend_plugin_stdio::tier1_failure_evidence(
+                                None,
+                                "failed",
+                                input_sha.as_deref(),
+                                status_label,
+                            )
+                        });
                         report_domain_error(
                             &mut output,
                             multi,
                             &safe_path,
                             status_label,
                             &tools::one_line(&err.to_string()),
-                            None,
+                            ev,
                         );
                         worst = worst.max(code as i32);
                         continue;
@@ -767,14 +838,15 @@ fn check_frontend_plugin_specs(
                         if let Some((_, Json::Object(ref mut ev_entries))) =
                             entries.iter_mut().find(|(k, _)| k == "evidence")
                         {
-                            let input_sha = crate::sha256::sha256_hex(spec_text.as_bytes());
-                            if let Some((_, val)) =
-                                ev_entries.iter_mut().find(|(k, _)| k == "spec_sha256")
-                            {
-                                *val = Json::Str(input_sha);
-                            } else {
-                                ev_entries
-                                    .push(("spec_sha256".to_string(), Json::Str(input_sha)));
+                            if let Some(ref sha) = input_sha {
+                                if let Some((_, val)) =
+                                    ev_entries.iter_mut().find(|(k, _)| k == "spec_sha256")
+                                {
+                                    *val = Json::Str(sha.clone());
+                                } else {
+                                    ev_entries
+                                        .push(("spec_sha256".to_string(), Json::Str(sha.clone())));
+                                }
                             }
                         }
                     }
@@ -785,16 +857,69 @@ fn check_frontend_plugin_specs(
                         &compiled.result.origin,
                     ) {
                         let code = err.exit_code();
+                        let ev = evidence.then(|| {
+                            crate::frontend_plugin_stdio::tier1_failure_evidence(
+                                Some(&compiled.result.origin),
+                                "executed",
+                                input_sha.as_deref(),
+                                "TIER CONFLICT",
+                            )
+                        });
                         report_domain_error(
                             &mut output,
                             multi,
                             &safe_path,
                             "TIER CONFLICT",
                             &tools::one_line(&err.to_string()),
-                            None,
+                            ev,
                         );
                         worst = worst.max(code as i32);
                         continue;
+                    }
+                } else if evidence {
+                    let has_ev = resp.get("evidence").is_some();
+                    if !has_ev {
+                        let ev = crate::frontend_plugin_stdio::tier1_failure_evidence(
+                            Some(&compiled.result.origin),
+                            "not_run",
+                            input_sha.as_deref(),
+                            "ERROR",
+                        );
+                        if let Json::Object(ref mut entries) = resp {
+                            entries.push(("evidence".to_string(), ev));
+                        }
+                    } else {
+                        let _ = crate::frontend_plugin_stdio::apply_tier1_to_decl_check_response(
+                            &mut resp,
+                            &compiled.result.origin,
+                        );
+                        if let Json::Object(ref mut entries) = resp {
+                            if let Some((_, ref mut ev)) =
+                                entries.iter_mut().find(|(k, _)| k == "evidence")
+                            {
+                                crate::evidence::attach_bridge_metadata(
+                                    ev,
+                                    "ERROR",
+                                    None,
+                                    None,
+                                    input_sha.as_deref(),
+                                    &[],
+                                );
+                                if let Json::Object(ref mut ev_entries) = ev {
+                                    if let Some((_, val)) = ev_entries
+                                        .iter_mut()
+                                        .find(|(k, _)| k == "kernel_certified")
+                                    {
+                                        *val = Json::Bool(false);
+                                    }
+                                    if let Some((_, val)) =
+                                        ev_entries.iter_mut().find(|(k, _)| k == "scope_kind")
+                                    {
+                                        *val = Json::Str("no_verdict".to_string());
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 let code = if !ok {
@@ -841,13 +966,40 @@ fn check_frontend_plugin_specs(
                 "kernel_rejected" => "REJECTED",
                 _ => "ERROR",
             };
+            let ev = evidence.then(|| {
+                resp.get("evidence").cloned().unwrap_or_else(|| match &manifest {
+                    crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                        crate::frontend_plugin_stdio::tier1_failure_evidence(
+                            None,
+                            "not_run",
+                            input_sha.as_deref(),
+                            status_label,
+                        )
+                    }
+                    crate::frontend_plugin_stdio::PluginManifest::Tier2 { config, .. } => {
+                        crate::frontend_plugin_stdio::tier2_plugin_failure_evidence(
+                            &config.domain_name,
+                            "not_run",
+                            &crate::evidence::DeclTvEvidence::NotRun,
+                            false,
+                            false,
+                            status_label,
+                            input_sha.as_deref(),
+                            &crate::evidence::ExplicitOutcome::NotRun,
+                            None,
+                            None,
+                            None,
+                        )
+                    }
+                })
+            });
             report_domain_error(
                 &mut output,
                 multi,
                 &safe_path,
                 status_label,
                 &tools::one_line(msg),
-                None,
+                ev,
             );
             worst = worst.max(code as i32);
             continue;
