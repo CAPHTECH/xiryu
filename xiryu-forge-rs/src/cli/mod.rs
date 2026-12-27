@@ -2880,14 +2880,10 @@ fn cmd_meta_with_registry(
                     })
                     .map(str::to_string);
                 let base_failed = matches!(base_status.as_deref(), Some(s) if s != "VERIFIED");
-                let meta_failed_without_report = !base_failed
+                let meta_no_checks_failed = !base_failed
                     && !ok_meta
-                    && if json_out.is_some() {
-                        report_is_null
-                    } else {
-                        meta_no_checks_log.is_some()
-                    };
-                let meta_failure_reason = if meta_failed_without_report {
+                    && (meta_no_checks_log.is_some() || (json_out.is_some() && report_is_null));
+                let meta_failure_reason = if meta_no_checks_failed {
                     Some(
                         meta_no_checks_log
                             .or_else(|| {
@@ -2911,7 +2907,7 @@ fn cmd_meta_with_registry(
                 } else {
                     None
                 };
-                let assurance_level = if base_failed || meta_failed_without_report {
+                let assurance_level = if base_failed || meta_no_checks_failed {
                     crate::verified_domain_spec::Tier2Assurance::None
                 } else {
                     crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
@@ -2935,8 +2931,13 @@ fn cmd_meta_with_registry(
                                 "[xiryu] Scope: Tier 2 external plugin base model passed 1-step DRAT TV ({tv_obls} obligations); mutation analysis skipped (base spec is {status}); unmodeled: {unmodeled_line}"
                             )
                         } else if let Some(ref reason) = meta_failure_reason {
+                            let failure_phrase = if reason.contains("no checks executed") {
+                                "mutation audit failed without executing checks"
+                            } else {
+                                "mutation audit failed without generating mutants"
+                            };
                             format!(
-                                "[xiryu] Scope: Tier 2 external plugin base model passed 1-step DRAT TV ({tv_obls} obligations); mutation audit failed without generating mutants ({reason}); unmodeled: {unmodeled_line}"
+                                "[xiryu] Scope: Tier 2 external plugin base model passed 1-step DRAT TV ({tv_obls} obligations); {failure_phrase} ({reason}); unmodeled: {unmodeled_line}"
                             )
                         } else {
                             format!(
@@ -2970,6 +2971,33 @@ fn cmd_meta_with_registry(
                                 ("groups".to_string(), Json::Array(Vec::new())),
                             ]);
                             *jr = Json::Object(obj);
+                        } else if meta_no_checks_failed {
+                            if let Json::Object(ref mut fields) = jr {
+                                let upsert = |fields: &mut Vec<(String, Json)>, key: &str, value: Json| {
+                                    if let Some((_, existing)) = fields.iter_mut().find(|(k, _)| k == key) {
+                                        *existing = value;
+                                    } else {
+                                        fields.push((key.to_string(), value));
+                                    }
+                                };
+                                if !fields.iter().any(|(k, _)| k == "base_status") {
+                                    fields.push((
+                                        "base_status".to_string(),
+                                        Json::Str(
+                                            base_status.as_deref().unwrap_or("VERIFIED").to_string(),
+                                        ),
+                                    ));
+                                }
+                                upsert(fields, "meta_status", Json::Str("FAILED".to_string()));
+                                if let Some(ref reason) = meta_failure_reason {
+                                    upsert(fields, "meta_error", Json::Str(reason.clone()));
+                                }
+                                upsert(
+                                    fields,
+                                    "assurance",
+                                    Json::Str(assurance_level.tag().to_string()),
+                                );
+                            }
                         }
                         use crate::frontend_plugin_impl::DefaultFrontendPluginEngine;
                         use crate::frontend_plugin_spec::FrontendPluginEngine;

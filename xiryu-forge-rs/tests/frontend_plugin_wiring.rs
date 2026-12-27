@@ -3288,3 +3288,207 @@ print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}
         "report:\n{report_text}"
     );
 }
+
+#[test]
+fn tier2_meta_check_properties_zero_checks_marks_failed_and_none_assurance() {
+    let tmp = TempDir::new("tier2-meta-check-props-zero-checks-r23");
+    let tr_py = tmp.path.join("nomut_tr.py");
+    let ref_py = tmp.path.join("nomut_ref.py");
+    let spec_path = tmp.path.join("nomut.kv");
+    let report_path = tmp.path.join("report.json");
+    fs::write(&spec_path, "const\n").unwrap();
+
+    fs::write(
+        &tr_py,
+        r#"import json, sys
+sys.dont_write_bytecode = True
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "lower"
+schema = """
+[domain]
+name = "no_mutant_sm"
+description = "Constant state machine with no mutable transitions"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[limits]
+max_steps = 4
+max_states = 4
+max_enums = 4
+max_enum_values = 4
+max_flags = 4
+max_ints = 0
+max_int_width = 0
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 4
+
+[features]
+state_machine = false
+initial_required = false
+roles = false
+users = false
+flags = true
+vars = false
+ints = false
+enums = false
+init = true
+assume = false
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"""
+dsl = """
+mode bmc
+steps 1
+flags ok
+action stay:
+invariant not ok
+"""
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "schema_toml": schema, "dsl_text": dsl}))
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        &ref_py,
+        r#"import json, sys
+sys.dont_write_bytecode = True
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "semantics"
+sem = {
+    "mode": "bmc",
+    "horizon": 1,
+    "vars": [{"name": "flg_ok", "kind": "bool", "values": [True, False]}],
+    "transitions": [
+        {
+            "name": "act_stay",
+            "label": "stay",
+            "rel": [
+                "or",
+                [
+                    ["and", [["cur", "flg_ok", True], ["next", "flg_ok", True]]],
+                    ["and", [["cur", "flg_ok", False], ["next", "flg_ok", False]]],
+                ],
+            ],
+        },
+    ],
+    "init": ["cur", "flg_ok", False],
+    "assume": ["const", True],
+    "bad": ["cur", "flg_ok", True],
+    "eventuallies": [],
+    "always_eventuallies": [],
+    "justices": [],
+    "compassions": [],
+}
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}))
+"#,
+    )
+    .unwrap();
+
+    let manifest = tmp.path.join("nomut_tier2.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"no_mutant_sm\"\ntranslator = [{py:?}, \"-B\", {tr:?}]\nreference = [{py:?}, \"-B\", {rf:?}]\n",
+            py = python3(),
+            tr = tr_py.to_string_lossy(),
+            rf = ref_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let out = make_cmd(&[
+        "meta",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        "--check-properties",
+        "--json-out",
+        report_path.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run xiryu tier2 meta with --check-properties and zero checks");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected exit 1 on zero-checks meta failure:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("[meta] Base spec: VERIFIED"),
+        "expected VERIFIED base spec:\nstdout:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("[meta] FAIL: no checks executed"),
+        "expected no-checks-executed failure log:\nstdout:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("mutation audit failed without executing checks"),
+        "expected Scope line to say without executing checks:\nstdout:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("[xiryu] Assurance: none"),
+        "expected none assurance on zero-checks meta audit:\nstdout:\n{stdout}"
+    );
+
+    let report_text = fs::read_to_string(&report_path).expect("read report.json");
+    let doc = parse_json(report_text.trim()).expect("parse report.json");
+    assert_eq!(
+        doc.get("meta_status").and_then(Json::as_str),
+        Some("FAILED"),
+        "report:\n{report_text}"
+    );
+    let meta_error = doc
+        .get("meta_error")
+        .and_then(Json::as_str)
+        .unwrap_or("");
+    assert!(
+        meta_error.contains("no checks executed"),
+        "expected meta_error containing 'no checks executed', got {meta_error:?} in:\n{report_text}"
+    );
+    assert_eq!(
+        doc.get("assurance").and_then(Json::as_str),
+        Some("none"),
+        "report:\n{report_text}"
+    );
+    assert_eq!(
+        doc.get("frontend_plugin")
+            .and_then(|fp| fp.get("mode"))
+            .and_then(Json::as_str),
+        Some("tier2"),
+        "report:\n{report_text}"
+    );
+    assert_eq!(
+        doc.get("native_domain")
+            .and_then(|nd| nd.get("present"))
+            .and_then(Json::as_bool),
+        Some(true),
+        "report:\n{report_text}"
+    );
+
+    if let Json::Object(ref entries) = doc {
+        let mut seen = std::collections::BTreeSet::new();
+        for (k, _) in entries {
+            assert!(
+                seen.insert(k.as_str()),
+                "duplicate top-level JSON key {k:?} in:\n{report_text}"
+            );
+        }
+    } else {
+        panic!("expected top-level JSON object in:\n{report_text}");
+    }
+}
