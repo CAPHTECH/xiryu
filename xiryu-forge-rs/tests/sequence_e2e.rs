@@ -1401,7 +1401,7 @@ heartbeat = "$.heartbeat"
         trace_path.to_str().unwrap(),
     ]);
     cmd.current_dir(repo_root());
-    cmd.env("XIRYU_FORGE", repo_root().join("xiryu-forge-rs/target/release/xiryu-forge"));
+    cmd.env("XIRYU_FORGE", env!("CARGO_BIN_EXE_xiryu-forge"));
     if std::env::var_os("XIRYU_CADICAL").is_none() {
         let fallback = Path::new("/home/rizumita/.local/bin/cadical");
         if fallback.is_file() {
@@ -1436,5 +1436,53 @@ heartbeat = "$.heartbeat"
     assert!(
         so.contains("CONFORMS"),
         "trace refine expected CONFORMS in stdout:\nstdout={so}\nstderr={se}"
+    );
+}
+
+#[test]
+fn e2e_sequence_trace_check_accepts_sequence_pc_and_steps() {
+    let dir = temp_dir("seq_trace_check");
+    let trace_path = dir.join("trace.jsonl");
+    std::fs::write(
+        &trace_path,
+        concat!(
+            r#"{"state": {"prepared": false, "committed": false, "heartbeat": false, "tx.pc": "at_prepare"}}"#,
+            "\n",
+            r#"{"action": "tx.prepare", "state": {"prepared": true, "committed": false, "heartbeat": false, "tx.pc": "at_commit"}}"#,
+            "\n",
+            r#"{"action": "tick", "state": {"prepared": true, "committed": false, "heartbeat": true, "tx.pc": "at_commit"}}"#,
+            "\n",
+            r#"{"action": "tx.commit", "state": {"prepared": true, "committed": true, "heartbeat": true, "tx.pc": "done"}}"#,
+            "\n",
+        ),
+    )
+    .expect("write trace.jsonl");
+
+    let out = run_xiryu(&[
+        "trace",
+        "check",
+        "--domain",
+        "examples/declarative/sequence_flow.toml",
+        "--jsonl",
+        "examples/declarative/sequence_safe.dsl",
+        trace_path.to_str().unwrap(),
+    ]);
+    let so = stdout_str(&out);
+    let se = stderr_str(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        !se.contains("declarative variables do not match")
+            && !se.contains("declarative actions do not match"),
+        "trace check metadata mismatch:\nstdout={so}\nstderr={se}"
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "trace check expected exit 0, got {:?}\nstdout={so}\nstderr={se}",
+        out.status.code()
+    );
+    assert!(
+        so.contains("CONFORMS"),
+        "trace check expected CONFORMS in stdout:\nstdout={so}\nstderr={se}"
     );
 }
