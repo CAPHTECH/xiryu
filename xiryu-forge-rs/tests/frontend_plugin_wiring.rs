@@ -2381,6 +2381,7 @@ fn tier1_diff_hashes_original_inputs_and_preserves_distinct_origins() {
         &script,
         format!(
             r#"import json, sys
+sys.dont_write_bytecode = True
 sys.path.insert(0, {plugin_dir:?})
 import tier1_plugin
 
@@ -2404,7 +2405,7 @@ print(json.dumps({{
     fs::write(
         &manifest,
         format!(
-            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier1\"\ncommand = [\"{}\", \"{}\"]\n",
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier1\"\ncommand = [\"{}\", \"-B\", \"{}\"]\n",
             python3().replace('\\', "\\\\").replace('"', "\\\""),
             script.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\""),
         ),
