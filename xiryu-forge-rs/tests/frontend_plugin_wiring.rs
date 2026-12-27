@@ -4202,3 +4202,200 @@ fn tier1_and_tier2_refine_violation_print_disclosures() {
         "examples/plugins/__pycache__ must not exist"
     );
 }
+
+#[test]
+fn tier2_tv_failure_on_bad_preserves_completed_obligations_checked() {
+    let tmp = TempDir::new("tier2-tv-fail-obs");
+    let tr_py = tmp.path.join("bad_obs_translator.py");
+    let ref_py = tmp.path.join("bad_obs_reference.py");
+    let spec_path = tmp.path.join("obs.kv");
+    fs::write(&spec_path, "placeholder\n").unwrap();
+
+    fs::write(
+        &tr_py,
+        r#"import json, sys
+sys.dont_write_bytecode = True
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "lower"
+schema = """\
+[domain]
+name = "tv_fail_obs_sm"
+description = "Minimal tier2 state machine where Path B disagrees only on bad"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[limits]
+max_steps = 4
+max_states = 4
+max_enums = 4
+max_enum_values = 4
+max_flags = 4
+max_ints = 0
+max_int_width = 0
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 4
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = true
+vars = false
+ints = false
+enums = false
+init = true
+assume = false
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"""
+dsl = """\
+mode bmc
+steps 1
+states s0, s1
+initial s0
+flags ok
+transition go: s0 -> s1 set ok
+invariant state != s1 or ok
+"""
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "schema_toml": schema, "dsl_text": dsl}))
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        &ref_py,
+        r#"import json, sys
+sys.dont_write_bytecode = True
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "semantics"
+sem = {
+    "mode": "bmc",
+    "horizon": 1,
+    "vars": [
+        {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]},
+        {"name": "flg_ok", "kind": "bool", "values": [True, False]},
+    ],
+    "transitions": [
+        {
+            "name": "act_go",
+            "label": "go",
+            "rel": [
+                "and",
+                [
+                    ["cur", "wf_state", "st_s0"],
+                    ["next", "wf_state", "st_s1"],
+                    ["next", "flg_ok", True],
+                ],
+            ],
+        }
+    ],
+    "init": ["and", [["cur", "wf_state", "st_s0"], ["cur", "flg_ok", False]]],
+    "assume": ["const", True],
+    "bad": ["const", True],
+    "eventuallies": [],
+    "always_eventuallies": [],
+    "justices": [],
+    "compassions": [],
+}
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}))
+"#,
+    )
+    .unwrap();
+
+    let manifest = tmp.path.join("tv_fail_obs_tier2.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"tv_fail_obs_sm\"\ntranslator = [{py:?}, \"-B\", {tr:?}]\nreference = [{py:?}, \"-B\", {rf:?}]\n",
+            py = python3(),
+            tr = tr_py.to_string_lossy(),
+            rf = ref_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let jout = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        "--json",
+        "--evidence",
+        spec_path.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run xiryu tier2 tv-fail-obs check --json --evidence");
+    let jstdout = String::from_utf8_lossy(&jout.stdout);
+    let jstderr = String::from_utf8_lossy(&jout.stderr);
+    assert_eq!(
+        jout.status.code(),
+        Some(2),
+        "expected exit 2 (DOMAIN MISMATCH), got {:?}\nstdout:\n{jstdout}\nstderr:\n{jstderr}",
+        jout.status.code()
+    );
+    let doc = parse_json(jstdout.trim()).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(
+        res.get("status").and_then(Json::as_str),
+        Some("DOMAIN MISMATCH"),
+        "json:\n{jstdout}"
+    );
+    let ev = res.get("evidence").expect("evidence present");
+    let stage = ev
+        .get("stages")
+        .and_then(|s| s.get("dsfl_translation"))
+        .expect("dsfl_translation stage present");
+    assert_eq!(
+        stage.get("tv_status").and_then(Json::as_str),
+        Some("FAIL"),
+        "json:\n{jstdout}"
+    );
+    let checked = stage
+        .get("obligations_checked")
+        .and_then(Json::as_i64)
+        .expect("obligations_checked integer");
+    assert_eq!(
+        checked, 3,
+        "expected 3 completed UNSAT obligations (Init, Assume, Trans(go)) before Bad failed, got {checked}\njson:\n{jstdout}"
+    );
+    assert_eq!(
+        ev.get("native_domain")
+            .and_then(|nd| nd.get("tv_obligations"))
+            .and_then(Json::as_i64),
+        Some(checked),
+        "json:\n{jstdout}"
+    );
+    assert_eq!(
+        ev.get("native_domain")
+            .and_then(|nd| nd.get("translation_validated"))
+            .and_then(Json::as_bool),
+        Some(false),
+        "json:\n{jstdout}"
+    );
+    assert!(
+        !tmp.path.join("__pycache__").exists(),
+        "temp plugin __pycache__ must not exist"
+    );
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}

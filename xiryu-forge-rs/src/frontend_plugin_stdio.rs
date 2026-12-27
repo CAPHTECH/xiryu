@@ -903,7 +903,7 @@ fn compile_tier2_manifest_staged(
     source_name: &str,
     scope: TvScope,
     cfg: &SolverConfig,
-) -> Result<Tier2PluginResult, (FrontendPluginError, bool)> {
+) -> Result<Tier2PluginResult, (FrontendPluginError, bool, usize)> {
     let PluginManifest::Tier2 {
         config,
         manifest_dir,
@@ -914,6 +914,7 @@ fn compile_tier2_manifest_staged(
                 detail: "expected Tier 2 plugin manifest".to_string(),
             },
             false,
+            0,
         ));
     };
     let mut runner = StageTrackingRunner {
@@ -921,8 +922,8 @@ fn compile_tier2_manifest_staged(
         reference_invoked: false,
     };
     DefaultFrontendPluginEngine
-        .compile_and_validate_tier2(&mut runner, config, source, source_name, scope, cfg)
-        .map_err(|err| (err, runner.reference_invoked))
+        .compile_and_validate_tier2_with_tv_count(&mut runner, config, source, source_name, scope, cfg)
+        .map_err(|(err, obs)| (err, runner.reference_invoked, obs))
 }
 
 /// Run a Tier 2 plugin manifest against `(source, source_name)` with direct 1-step DRAT TV.
@@ -933,7 +934,8 @@ pub fn compile_tier2_manifest(
     scope: TvScope,
     cfg: &SolverConfig,
 ) -> Result<Tier2PluginResult, FrontendPluginError> {
-    compile_tier2_manifest_staged(manifest, source, source_name, scope, cfg).map_err(|(err, _)| err)
+    compile_tier2_manifest_staged(manifest, source, source_name, scope, cfg)
+        .map_err(|(err, _, _)| err)
 }
 
 /// Reject `xiryu prove --frontend-plugin <manifest>` cleanly with exit code 2.
@@ -1125,15 +1127,16 @@ fn tier2_plugin_error_status_label(err: &FrontendPluginError) -> &'static str {
 fn tier2_plugin_load_error_evidence_inputs(
     err: &FrontendPluginError,
     reference_invoked: bool,
+    obligations_checked: usize,
 ) -> (&'static str, DeclTvEvidence) {
     match err {
-        // In `compile_and_validate_tier2`, pre-TV `DomainMismatch` errors come from
+        // In `compile_and_validate_tier2_with_tv_count`, pre-TV `DomainMismatch` errors come from
         // `emit_xry_checked` / `parse_xry_spec` before Path B (`Tier2Reference`) is invoked;
         // `decode_tier2_semantics_output` never returns `DomainMismatch`.
         FrontendPluginError::DomainMismatch { .. } if reference_invoked => (
             "executed",
             DeclTvEvidence::Fail {
-                obligations_checked: 0,
+                obligations_checked,
             },
         ),
         FrontendPluginError::DomainMismatch { .. } => ("failed", DeclTvEvidence::NotRun),
@@ -1141,14 +1144,14 @@ fn tier2_plugin_load_error_evidence_inputs(
         FrontendPluginError::KernelRejected { .. } => (
             "executed",
             DeclTvEvidence::Error {
-                obligations_checked: 0,
+                obligations_checked,
                 kernel_rejected: true,
             },
         ),
         FrontendPluginError::Solver { .. } => (
             "executed",
             DeclTvEvidence::Error {
-                obligations_checked: 0,
+                obligations_checked,
                 kernel_rejected: false,
             },
         ),
@@ -1296,7 +1299,7 @@ pub fn check_tier2_plugin_spec(
         cfg,
     ) {
         Ok(r) => r,
-        Err((err, reference_invoked)) => {
+        Err((err, reference_invoked, obligations_checked)) => {
             let code = err.exit_code();
             let mut pairs = vec![
                 ("ok".into(), Json::Bool(false)),
@@ -1306,8 +1309,11 @@ pub fn check_tier2_plugin_spec(
                 ("message".into(), Json::Str(err.to_string())),
             ];
             if include_evidence {
-                let (parse_status, tv_ev) =
-                    tier2_plugin_load_error_evidence_inputs(&err, reference_invoked);
+                let (parse_status, tv_ev) = tier2_plugin_load_error_evidence_inputs(
+                    &err,
+                    reference_invoked,
+                    obligations_checked,
+                );
                 pairs.push((
                     "evidence".into(),
                     tier2_plugin_failure_evidence(
@@ -1573,7 +1579,7 @@ mod tests {
             detail: "emitted .xry rejected".to_string(),
         };
 
-        let (parse_pre, tv_pre) = tier2_plugin_load_error_evidence_inputs(&err, false);
+        let (parse_pre, tv_pre) = tier2_plugin_load_error_evidence_inputs(&err, false, 0);
         assert_eq!(parse_pre, "failed");
         assert!(matches!(tv_pre, DeclTvEvidence::NotRun), "{tv_pre:?}");
         let ev_pre = tier2_plugin_failure_evidence(
@@ -1604,13 +1610,13 @@ mod tests {
             Some(false)
         );
 
-        let (parse_tv, tv_fail) = tier2_plugin_load_error_evidence_inputs(&err, true);
+        let (parse_tv, tv_fail) = tier2_plugin_load_error_evidence_inputs(&err, true, 3);
         assert_eq!(parse_tv, "executed");
         assert!(
             matches!(
                 tv_fail,
                 DeclTvEvidence::Fail {
-                    obligations_checked: 0,
+                    obligations_checked: 3,
                 }
             ),
             "{tv_fail:?}"

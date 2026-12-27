@@ -826,6 +826,181 @@ fn validate_unique_semantics_ids(
     Ok(())
 }
 
+impl DefaultFrontendPluginEngine {
+    pub(crate) fn compile_and_validate_tier2_with_tv_count<R: PluginRunner>(
+        &self,
+        runner: &mut R,
+        config: &Tier2PluginConfig,
+        source: &str,
+        source_name: &str,
+        scope: TvScope,
+        cfg: &SolverConfig,
+    ) -> Result<Tier2PluginResult, (FrontendPluginError, usize)> {
+        if !is_valid_domain_name(&config.domain_name) {
+            return Err((
+                FrontendPluginError::InvalidConfig {
+                    detail: format!(
+                        "invalid domain_name {:?} (expected [a-z][a-z0-9_]*)",
+                        printable(&config.domain_name)
+                    ),
+                },
+                0,
+            ));
+        }
+        validate_limits(&config.limits).map_err(|e| (e, 0))?;
+        validate_command("tier2 translator", &config.translator).map_err(|e| (e, 0))?;
+        validate_command("tier2 reference", &config.reference).map_err(|e| (e, 0))?;
+        if config.translator.argv == config.reference.argv {
+            return Err((
+                FrontendPluginError::InvalidConfig {
+                    detail: "tier2 translator and reference commands must be distinct executables"
+                        .to_string(),
+                },
+                0,
+            ));
+        }
+
+        let warnings = vec![
+            self.unsandboxed_warning_with_limit(
+                PluginRole::Tier2Translator,
+                &config.translator.argv,
+                config.limits.max_diagnostic_chars,
+            ),
+            self.unsandboxed_warning_with_limit(
+                PluginRole::Tier2Reference,
+                &config.reference.argv,
+                config.limits.max_diagnostic_chars,
+            ),
+        ];
+
+        // Path A: lower via translator executable; abort immediately on failure without invoking Path B.
+        let req_a = self
+            .build_request_json(PluginRole::Tier2Translator, source, source_name)
+            .to_json_string();
+        let out_a = runner
+            .run(
+                PluginRole::Tier2Translator,
+                &config.translator,
+                &req_a,
+                &config.limits,
+            )
+            .map_err(|e| (e, 0))?;
+        let resp_a = self
+            .decode_tier2_lower_output(&out_a, &config.limits)
+            .map_err(|e| (e, 0))?;
+        let decl = load_schema_and_parse_dsl(
+            &resp_a.schema_toml,
+            &resp_a.dsl_text,
+            source_name,
+            config.limits.max_diagnostic_chars,
+        )
+        .map_err(|e| (e, 0))?;
+        let xry_text = xiryu_decl_xry::emit_xry_checked(&decl).map_err(|e| {
+            (
+                FrontendPluginError::DomainMismatch {
+                    domain: config.domain_name.clone(),
+                    source_name: source_name.to_string(),
+                    detail: sanitize_diag(&e.message, config.limits.max_diagnostic_chars),
+                },
+                0,
+            )
+        })?;
+        let spec = parse_xry_spec(&xry_text).map_err(|e| {
+            (
+                FrontendPluginError::DomainMismatch {
+                    domain: config.domain_name.clone(),
+                    source_name: source_name.to_string(),
+                    detail: sanitize_diag(&e, config.limits.max_diagnostic_chars),
+                },
+                0,
+            )
+        })?;
+
+        // Path B: independent reference semantics executable; no fallback on failure.
+        let req_b = self
+            .build_request_json(PluginRole::Tier2Reference, source, source_name)
+            .to_json_string();
+        let out_b = runner
+            .run(
+                PluginRole::Tier2Reference,
+                &config.reference,
+                &req_b,
+                &config.limits,
+            )
+            .map_err(|e| (e, 0))?;
+        let resp_b = self
+            .decode_tier2_semantics_output(&out_b, &config.limits)
+            .map_err(|e| (e, 0))?;
+
+        // Direct 1-step DRAT TV against xiryu-kernel.
+        let tv_out = validate_translation_for(cfg, &resp_b.sem, &spec, scope).map_err(|e| {
+            (
+                FrontendPluginError::Solver {
+                    domain: config.domain_name.clone(),
+                    detail: sanitize_diag(e.message(), config.limits.max_diagnostic_chars),
+                },
+                0,
+            )
+        })?;
+
+        let obligations_checked = tv_out.obligations_checked();
+        match tv_out.status {
+            "PASS" => Ok(Tier2PluginResult {
+                domain_name: config.domain_name.clone(),
+                source_name: source_name.to_string(),
+                scope,
+                schema_toml: resp_a.schema_toml,
+                dsl_text: resp_a.dsl_text,
+                decl,
+                xry_text,
+                spec,
+                sem: resp_b.sem,
+                tv_status: "PASS",
+                tv_obligations: obligations_checked,
+                tv_seconds: tv_out.seconds(),
+                warnings,
+            }),
+            "FAIL" => Err((
+                FrontendPluginError::DomainMismatch {
+                    domain: config.domain_name.clone(),
+                    source_name: source_name.to_string(),
+                    detail: sanitize_diag(&tv_out.reason, config.limits.max_diagnostic_chars),
+                },
+                obligations_checked,
+            )),
+            "NOT_APPLICABLE" => Err((
+                FrontendPluginError::TvNotApplicable {
+                    domain: config.domain_name.clone(),
+                    source_name: source_name.to_string(),
+                    detail: sanitize_diag(&tv_out.reason, config.limits.max_diagnostic_chars),
+                },
+                obligations_checked,
+            )),
+            _ => {
+                let detail = sanitize_diag(&tv_out.reason, config.limits.max_diagnostic_chars);
+                if tv_out.has_rejected() {
+                    Err((
+                        FrontendPluginError::KernelRejected {
+                            domain: config.domain_name.clone(),
+                            source_name: source_name.to_string(),
+                            detail,
+                        },
+                        obligations_checked,
+                    ))
+                } else {
+                    Err((
+                        FrontendPluginError::Solver {
+                            domain: config.domain_name.clone(),
+                            detail,
+                        },
+                        obligations_checked,
+                    ))
+                }
+            }
+        }
+    }
+}
+
 impl FrontendPluginEngine for DefaultFrontendPluginEngine {
     fn unsandboxed_warning_with_limit(
         &self,
@@ -1041,129 +1216,15 @@ impl FrontendPluginEngine for DefaultFrontendPluginEngine {
         scope: TvScope,
         cfg: &SolverConfig,
     ) -> Result<Tier2PluginResult, FrontendPluginError> {
-        if !is_valid_domain_name(&config.domain_name) {
-            return Err(FrontendPluginError::InvalidConfig {
-                detail: format!(
-                    "invalid domain_name {:?} (expected [a-z][a-z0-9_]*)",
-                    printable(&config.domain_name)
-                ),
-            });
-        }
-        validate_limits(&config.limits)?;
-        validate_command("tier2 translator", &config.translator)?;
-        validate_command("tier2 reference", &config.reference)?;
-        if config.translator.argv == config.reference.argv {
-            return Err(FrontendPluginError::InvalidConfig {
-                detail: "tier2 translator and reference commands must be distinct executables"
-                    .to_string(),
-            });
-        }
-
-        let warnings = vec![
-            self.unsandboxed_warning_with_limit(
-                PluginRole::Tier2Translator,
-                &config.translator.argv,
-                config.limits.max_diagnostic_chars,
-            ),
-            self.unsandboxed_warning_with_limit(
-                PluginRole::Tier2Reference,
-                &config.reference.argv,
-                config.limits.max_diagnostic_chars,
-            ),
-        ];
-
-        // Path A: lower via translator executable; abort immediately on failure without invoking Path B.
-        let req_a = self
-            .build_request_json(PluginRole::Tier2Translator, source, source_name)
-            .to_json_string();
-        let out_a = runner.run(
-            PluginRole::Tier2Translator,
-            &config.translator,
-            &req_a,
-            &config.limits,
-        )?;
-        let resp_a = self.decode_tier2_lower_output(&out_a, &config.limits)?;
-        let decl = load_schema_and_parse_dsl(
-            &resp_a.schema_toml,
-            &resp_a.dsl_text,
+        self.compile_and_validate_tier2_with_tv_count(
+            runner,
+            config,
+            source,
             source_name,
-            config.limits.max_diagnostic_chars,
-        )?;
-        let xry_text = xiryu_decl_xry::emit_xry_checked(&decl).map_err(|e| {
-            FrontendPluginError::DomainMismatch {
-                domain: config.domain_name.clone(),
-                source_name: source_name.to_string(),
-                detail: sanitize_diag(&e.message, config.limits.max_diagnostic_chars),
-            }
-        })?;
-        let spec = parse_xry_spec(&xry_text).map_err(|e| FrontendPluginError::DomainMismatch {
-            domain: config.domain_name.clone(),
-            source_name: source_name.to_string(),
-            detail: sanitize_diag(&e, config.limits.max_diagnostic_chars),
-        })?;
-
-        // Path B: independent reference semantics executable; no fallback on failure.
-        let req_b = self
-            .build_request_json(PluginRole::Tier2Reference, source, source_name)
-            .to_json_string();
-        let out_b = runner.run(
-            PluginRole::Tier2Reference,
-            &config.reference,
-            &req_b,
-            &config.limits,
-        )?;
-        let resp_b = self.decode_tier2_semantics_output(&out_b, &config.limits)?;
-
-        // Direct 1-step DRAT TV against xiryu-kernel.
-        let tv_out = validate_translation_for(cfg, &resp_b.sem, &spec, scope).map_err(|e| {
-            FrontendPluginError::Solver {
-                domain: config.domain_name.clone(),
-                detail: sanitize_diag(e.message(), config.limits.max_diagnostic_chars),
-            }
-        })?;
-
-        match tv_out.status {
-            "PASS" => Ok(Tier2PluginResult {
-                domain_name: config.domain_name.clone(),
-                source_name: source_name.to_string(),
-                scope,
-                schema_toml: resp_a.schema_toml,
-                dsl_text: resp_a.dsl_text,
-                decl,
-                xry_text,
-                spec,
-                sem: resp_b.sem,
-                tv_status: "PASS",
-                tv_obligations: tv_out.obligations_checked(),
-                tv_seconds: tv_out.seconds(),
-                warnings,
-            }),
-            "FAIL" => Err(FrontendPluginError::DomainMismatch {
-                domain: config.domain_name.clone(),
-                source_name: source_name.to_string(),
-                detail: sanitize_diag(&tv_out.reason, config.limits.max_diagnostic_chars),
-            }),
-            "NOT_APPLICABLE" => Err(FrontendPluginError::TvNotApplicable {
-                domain: config.domain_name.clone(),
-                source_name: source_name.to_string(),
-                detail: sanitize_diag(&tv_out.reason, config.limits.max_diagnostic_chars),
-            }),
-            _ => {
-                let detail = sanitize_diag(&tv_out.reason, config.limits.max_diagnostic_chars);
-                if tv_out.has_rejected() {
-                    Err(FrontendPluginError::KernelRejected {
-                        domain: config.domain_name.clone(),
-                        source_name: source_name.to_string(),
-                        detail,
-                    })
-                } else {
-                    Err(FrontendPluginError::Solver {
-                        domain: config.domain_name.clone(),
-                        detail,
-                    })
-                }
-            }
-        }
+            scope,
+            cfg,
+        )
+        .map_err(|(e, _)| e)
     }
 
     fn attach_tier1_evidence(

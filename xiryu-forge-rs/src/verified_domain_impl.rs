@@ -247,6 +247,117 @@ impl VerifiedDomainRegistry for DefaultVerifiedDomainRegistry {
     }
 }
 
+impl DefaultVerifiedDomainEngine {
+    pub(crate) fn compile_and_validate_domain_with_tv_count<D: VerifiedDomain + ?Sized>(
+        &self,
+        domain: &D,
+        source: &str,
+        source_name: &str,
+        scope: TvScope,
+        cfg: &SolverConfig,
+    ) -> Result<ValidatedDomainModel, (VerifiedDomainError, usize)> {
+        let domain_name = domain.name();
+        let bundle = domain.lower_to_decl(source, source_name).map_err(|e| (e, 0))?;
+        self.validate_bundle_tier(domain_name, &bundle)
+            .map_err(|e| (e, 0))?;
+
+        let xry_text = xiryu_decl_xry::emit_xry_checked(&bundle.decl).map_err(|err| {
+            (
+                VerifiedDomainError::Spec {
+                    domain: domain_name.to_string(),
+                    detail: err.message,
+                },
+                0,
+            )
+        })?;
+        let spec = xry_parser::parse_xry_spec(&xry_text).map_err(|detail| {
+            (
+                VerifiedDomainError::DomainMismatch {
+                    domain: domain_name.to_string(),
+                    source_name: source_name.to_string(),
+                    detail: format!("emitted .xry rejected by parser: {detail}"),
+                },
+                0,
+            )
+        })?;
+
+        let sem = domain
+            .build_reference_semantics(source, source_name)
+            .map_err(|err| {
+                (
+                    VerifiedDomainError::DomainMismatch {
+                        domain: domain_name.to_string(),
+                        source_name: source_name.to_string(),
+                        detail: format!("Path B rejected source accepted by Path A: {err}"),
+                    },
+                    0,
+                )
+            })?;
+
+        let tv_out = tv::validate_translation_for(cfg, &sem, &spec, scope).map_err(|err| {
+            let e = match err {
+                crate::solver::SolveError::Solver(detail) => VerifiedDomainError::Solver {
+                    domain: domain_name.to_string(),
+                    detail,
+                },
+                crate::solver::SolveError::Tool(detail) => VerifiedDomainError::Tool { detail },
+            };
+            (e, 0)
+        })?;
+        let obligations_checked = tv_out.obligations_checked();
+        match tv_out.status {
+            "PASS" => Ok(ValidatedDomainModel {
+                domain_name: domain_name.to_string(),
+                source_name: source_name.to_string(),
+                scope,
+                bundle,
+                xry_text,
+                spec,
+                sem,
+                tv_status: "PASS",
+                tv_obligations: obligations_checked,
+                tv_seconds: tv_out.seconds(),
+            }),
+            "FAIL" => Err((
+                VerifiedDomainError::DomainMismatch {
+                    domain: domain_name.to_string(),
+                    source_name: source_name.to_string(),
+                    detail: tv_out.reason,
+                },
+                obligations_checked,
+            )),
+            "NOT_APPLICABLE" => Err((
+                VerifiedDomainError::TvNotApplicable {
+                    domain: domain_name.to_string(),
+                    source_name: source_name.to_string(),
+                    detail: tv_out.reason,
+                },
+                obligations_checked,
+            )),
+            _ => {
+                if tv_out.has_rejected() {
+                    Err((
+                        VerifiedDomainError::KernelRejected {
+                            domain: domain_name.to_string(),
+                            source_name: source_name.to_string(),
+                            detail: tv_out.reason,
+                        },
+                        obligations_checked,
+                    ))
+                } else {
+                    Err((
+                        VerifiedDomainError::Solver {
+                            domain: domain_name.to_string(),
+                            detail: tv_out.reason,
+                        },
+                        obligations_checked,
+                    ))
+                }
+            }
+        }
+    }
+}
+
 impl VerifiedDomainEngine for DefaultVerifiedDomainEngine {
     fn validate_bundle_tier(
         &self,
@@ -287,79 +398,8 @@ impl VerifiedDomainEngine for DefaultVerifiedDomainEngine {
         scope: TvScope,
         cfg: &SolverConfig,
     ) -> Result<ValidatedDomainModel, VerifiedDomainError> {
-        let domain_name = domain.name();
-        let bundle = domain.lower_to_decl(source, source_name)?;
-        self.validate_bundle_tier(domain_name, &bundle)?;
-
-        let xry_text = xiryu_decl_xry::emit_xry_checked(&bundle.decl).map_err(|err| {
-            VerifiedDomainError::Spec {
-                domain: domain_name.to_string(),
-                detail: err.message,
-            }
-        })?;
-        let spec = xry_parser::parse_xry_spec(&xry_text).map_err(|detail| {
-            VerifiedDomainError::DomainMismatch {
-                domain: domain_name.to_string(),
-                source_name: source_name.to_string(),
-                detail: format!("emitted .xry rejected by parser: {detail}"),
-            }
-        })?;
-
-        let sem = domain
-            .build_reference_semantics(source, source_name)
-            .map_err(|err| VerifiedDomainError::DomainMismatch {
-                domain: domain_name.to_string(),
-                source_name: source_name.to_string(),
-                detail: format!("Path B rejected source accepted by Path A: {err}"),
-            })?;
-
-        let tv_out = tv::validate_translation_for(cfg, &sem, &spec, scope).map_err(|err| {
-            match err {
-                crate::solver::SolveError::Solver(detail) => VerifiedDomainError::Solver {
-                    domain: domain_name.to_string(),
-                    detail,
-                },
-                crate::solver::SolveError::Tool(detail) => VerifiedDomainError::Tool { detail },
-            }
-        })?;
-        match tv_out.status {
-            "PASS" => Ok(ValidatedDomainModel {
-                domain_name: domain_name.to_string(),
-                source_name: source_name.to_string(),
-                scope,
-                bundle,
-                xry_text,
-                spec,
-                sem,
-                tv_status: "PASS",
-                tv_obligations: tv_out.obligations_checked(),
-                tv_seconds: tv_out.seconds(),
-            }),
-            "FAIL" => Err(VerifiedDomainError::DomainMismatch {
-                domain: domain_name.to_string(),
-                source_name: source_name.to_string(),
-                detail: tv_out.reason,
-            }),
-            "NOT_APPLICABLE" => Err(VerifiedDomainError::TvNotApplicable {
-                domain: domain_name.to_string(),
-                source_name: source_name.to_string(),
-                detail: tv_out.reason,
-            }),
-            _ => {
-                if tv_out.has_rejected() {
-                    Err(VerifiedDomainError::KernelRejected {
-                        domain: domain_name.to_string(),
-                        source_name: source_name.to_string(),
-                        detail: tv_out.reason,
-                    })
-                } else {
-                    Err(VerifiedDomainError::Solver {
-                        domain: domain_name.to_string(),
-                        detail: tv_out.reason,
-                    })
-                }
-            }
-        }
+        self.compile_and_validate_domain_with_tv_count(domain, source, source_name, scope, cfg)
+            .map_err(|(e, _)| e)
     }
 
     fn load_for_command<R: VerifiedDomainRegistry>(

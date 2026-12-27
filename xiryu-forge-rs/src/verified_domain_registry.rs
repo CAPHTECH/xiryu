@@ -106,13 +106,13 @@ enum Tier2LoadErrorStage {
     /// Failed before `validate_translation_for` ran (emitted `.xry` parse rejection or Path B rejection).
     PreTv { parse_status: &'static str },
     /// `validate_translation_for` ran and returned `"FAIL"`.
-    TvFail,
+    TvFail { obligations_checked: usize },
     /// `validate_translation_for` ran and returned `"NOT_APPLICABLE"`.
     TvNotApplicable,
     /// `validate_translation_for` reported a kernel rejection.
-    KernelRejected,
+    KernelRejected { obligations_checked: usize },
     /// `validate_translation_for` / solver / tool error.
-    SolverOrTool,
+    SolverOrTool { obligations_checked: usize },
     /// Unknown domain or unsupported command.
     NotRun,
     /// Parse / schema / spec / annotation / limit / tier-conflict error before TV.
@@ -214,14 +214,20 @@ fn load_verified_domain_model_staged(
         sem: Some(sem),
     };
     engine
-        .compile_and_validate_domain(&pre, source, source_name, scope, cfg)
-        .map_err(|err| {
+        .compile_and_validate_domain_with_tv_count(&pre, source, source_name, scope, cfg)
+        .map_err(|(err, obligations_checked)| {
             let stage = match &err {
-                VerifiedDomainError::DomainMismatch { .. } => Tier2LoadErrorStage::TvFail,
+                VerifiedDomainError::DomainMismatch { .. } => Tier2LoadErrorStage::TvFail {
+                    obligations_checked,
+                },
                 VerifiedDomainError::TvNotApplicable { .. } => Tier2LoadErrorStage::TvNotApplicable,
-                VerifiedDomainError::KernelRejected { .. } => Tier2LoadErrorStage::KernelRejected,
+                VerifiedDomainError::KernelRejected { .. } => Tier2LoadErrorStage::KernelRejected {
+                    obligations_checked,
+                },
                 VerifiedDomainError::Solver { .. } | VerifiedDomainError::Tool { .. } => {
-                    Tier2LoadErrorStage::SolverOrTool
+                    Tier2LoadErrorStage::SolverOrTool {
+                        obligations_checked,
+                    }
                 }
                 _ => Tier2LoadErrorStage::ParseOrSpec,
             };
@@ -641,24 +647,30 @@ fn tier2_error_status_label(err: &VerifiedDomainError) -> &'static str {
 fn tier2_load_error_evidence_inputs(stage: Tier2LoadErrorStage) -> (&'static str, DeclTvEvidence) {
     match stage {
         Tier2LoadErrorStage::PreTv { parse_status } => (parse_status, DeclTvEvidence::NotRun),
-        Tier2LoadErrorStage::TvFail => (
+        Tier2LoadErrorStage::TvFail {
+            obligations_checked,
+        } => (
             "executed",
             DeclTvEvidence::Fail {
-                obligations_checked: 0,
+                obligations_checked,
             },
         ),
         Tier2LoadErrorStage::TvNotApplicable => ("executed", DeclTvEvidence::NotApplicable),
-        Tier2LoadErrorStage::KernelRejected => (
+        Tier2LoadErrorStage::KernelRejected {
+            obligations_checked,
+        } => (
             "executed",
             DeclTvEvidence::Error {
-                obligations_checked: 0,
+                obligations_checked,
                 kernel_rejected: true,
             },
         ),
-        Tier2LoadErrorStage::SolverOrTool => (
+        Tier2LoadErrorStage::SolverOrTool {
+            obligations_checked,
+        } => (
             "executed",
             DeclTvEvidence::Error {
-                obligations_checked: 0,
+                obligations_checked,
                 kernel_rejected: false,
             },
         ),
@@ -1358,4 +1370,278 @@ pub fn run_verified_domain_meta(
         ));
     }
     (true, Json::Object(resp))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cnf::DeclKind;
+    use crate::solver::TempDirGuard;
+    use crate::tv::{BExpr, BSemantics, BTransition, BVar};
+    use crate::verified_domain_spec::{DomainNames, DomainVarName};
+    use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
+    use xiryu_decl_ir::schema::load_declarative_schema_from_source;
+
+    struct BadOnlyMismatchDomain;
+
+    impl VerifiedDomain for BadOnlyMismatchDomain {
+        fn name(&self) -> &'static str {
+            "bad_only_mismatch"
+        }
+
+        fn description(&self) -> &'static str {
+            "Unit-test domain where Path B disagrees only on bad"
+        }
+
+        fn extensions(&self) -> &'static [&'static str] {
+            &[".bom"]
+        }
+
+        fn lower_to_decl(
+            &self,
+            _source: &str,
+            source_name: &str,
+        ) -> Result<LoweredDomainBundle, VerifiedDomainError> {
+            let schema_toml = "\
+[domain]
+name = \"bad_only_mismatch\"
+description = \"Minimal state machine for TV fail obligation count test\"
+default_mode = \"bmc\"
+allowed_modes = [\"bmc\"]
+default_steps = 1
+
+[limits]
+max_steps = 4
+max_states = 4
+max_enums = 4
+max_enum_values = 4
+max_flags = 4
+max_ints = 0
+max_int_width = 0
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 4
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = true
+vars = false
+ints = false
+enums = false
+init = true
+assume = false
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = \"none\"
+
+[properties.invariant]
+kind = \"forbid\"
+params = [{ name = \"cond\", type = \"expr\" }]
+expr = \"not ({cond})\"
+";
+            let dsl = "\
+mode bmc
+steps 1
+states s0, s1
+initial s0
+flags ok
+transition go: s0 -> s1 set ok
+invariant state != s1 or ok
+";
+            let guard = TempDirGuard::new().map_err(|e| VerifiedDomainError::Tool {
+                detail: e.message().to_string(),
+            })?;
+            let schema_path = guard.path().join("schema.toml");
+            std::fs::write(&schema_path, schema_toml.as_bytes()).map_err(|e| {
+                VerifiedDomainError::Tool {
+                    detail: e.to_string(),
+                }
+            })?;
+            let schema = load_declarative_schema_from_source(
+                schema_path.to_str().expect("utf8 temp path"),
+                None,
+                None,
+            )
+            .map_err(|e| VerifiedDomainError::Schema {
+                domain: self.name().to_string(),
+                detail: e.message,
+            })?;
+            let decl = parse_declarative_spec(
+                &schema,
+                dsl,
+                &ParseOptions {
+                    source_name: Some(source_name),
+                    ..Default::default()
+                },
+            )
+            .map_err(|e| VerifiedDomainError::Spec {
+                domain: self.name().to_string(),
+                detail: e.message,
+            })?;
+            Ok(LoweredDomainBundle {
+                decl,
+                annotated_dsl: Some(dsl.to_string()),
+                domain_names: DomainNames {
+                    vars: vec![
+                        DomainVarName {
+                            xry_name: "wf_state".to_string(),
+                            display_name: "state".to_string(),
+                            value_labels: vec![
+                                ("st_s0".to_string(), "s0".to_string()),
+                                ("st_s1".to_string(), "s1".to_string()),
+                            ],
+                        },
+                        DomainVarName {
+                            xry_name: "flg_ok".to_string(),
+                            display_name: "ok".to_string(),
+                            value_labels: Vec::new(),
+                        },
+                    ],
+                    actions: Vec::new(),
+                },
+                meta_groups: Vec::new(),
+                origin_entries: Vec::new(),
+                source_name: source_name.to_string(),
+            })
+        }
+
+        fn build_reference_semantics(
+            &self,
+            _source: &str,
+            _source_name: &str,
+        ) -> Result<BSemantics, VerifiedDomainError> {
+            let vars = vec![
+                BVar {
+                    name: "wf_state".to_string(),
+                    kind: DeclKind::Enum,
+                    values: vec![Val::Enum("st_s0".to_string()), Val::Enum("st_s1".to_string())],
+                },
+                BVar {
+                    name: "flg_ok".to_string(),
+                    kind: DeclKind::Bool,
+                    values: vec![Val::Bool(true), Val::Bool(false)],
+                },
+            ];
+            Ok(BSemantics {
+                mode: Mode::Bmc,
+                horizon: 1,
+                vars,
+                // Matches Path A on Init, Assume, and Trans(go).
+                init: BExpr::And(vec![BExpr::Cur(0, 0), BExpr::Cur(1, 1)]),
+                assume: BExpr::Const(true),
+                // Disagrees only on Bad.
+                bad: BExpr::Const(true),
+                transitions: vec![BTransition {
+                    name: "act_go".to_string(),
+                    label: "go".to_string(),
+                    rel: BExpr::And(vec![
+                        BExpr::Cur(0, 0),
+                        BExpr::Next(0, 1),
+                        BExpr::Next(1, 0),
+                    ]),
+                }],
+                eventuallies: Vec::new(),
+                always_eventuallies: Vec::new(),
+                justices: Vec::new(),
+                compassions: Vec::new(),
+            })
+        }
+    }
+
+    fn test_solver_cfg() -> SolverConfig {
+        let cadical = std::env::var_os("XIRYU_CADICAL")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| crate::cli::tools::find_cadical().ok())
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|h| std::path::PathBuf::from(h).join(".local/bin/cadical"))
+                    .filter(|p| p.is_file())
+            })
+            .expect("cadical binary required for TV unit test");
+        let kernel = std::env::var_os("XIRYU_KERNEL")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| crate::cli::tools::find_kernel("XIRYU_KERNEL", "xiryu-kernel").ok())
+            .or_else(|| {
+                let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .parent()?
+                    .join("xiryu-kernel/target/release/xiryu-kernel");
+                p.is_file().then_some(p)
+            })
+            .expect("xiryu-kernel binary required for TV unit test");
+        SolverConfig {
+            cadical,
+            kernel,
+            threads: 1,
+            skip_protocol_check: false,
+            cancel: None,
+            parent_cancel: None,
+        }
+    }
+
+    #[test]
+    fn tv_failure_on_bad_preserves_completed_obligations_checked() {
+        let cfg = test_solver_cfg();
+        let mut reg = DefaultVerifiedDomainRegistry::default();
+        reg.register(Box::new(BadOnlyMismatchDomain))
+            .expect("register test domain");
+
+        let (ok, resp, exit_code) = check_verified_domain_spec(
+            &cfg,
+            &reg,
+            "bad_only_mismatch",
+            "placeholder\n",
+            "bad.bom",
+            None,
+            DEFAULT_EXPLICIT_MAX_STATES,
+            None,
+            false,
+            false,
+            true,
+        );
+        assert!(!ok);
+        assert_eq!(exit_code, 2, "resp={}", resp.to_json_string());
+        let ev = resp.get("evidence").expect("evidence present");
+        let stage = ev
+            .get("stages")
+            .and_then(|s| s.get("dsfl_translation"))
+            .expect("dsfl_translation stage present");
+        assert_eq!(
+            stage.get("tv_status").and_then(Json::as_str),
+            Some("FAIL"),
+            "stage={}",
+            stage.to_json_string()
+        );
+        let checked = stage
+            .get("obligations_checked")
+            .and_then(Json::as_i64)
+            .expect("obligations_checked integer");
+        assert!(
+            checked >= 3,
+            "expected >= 3 completed UNSAT obligations (Init, Assume, Trans(go)), got {checked}; stage={}",
+            stage.to_json_string()
+        );
+        assert_eq!(
+            ev.get("native_domain")
+                .and_then(|nd| nd.get("tv_obligations"))
+                .and_then(Json::as_i64),
+            Some(checked)
+        );
+        assert_eq!(
+            ev.get("native_domain")
+                .and_then(|nd| nd.get("translation_validated"))
+                .and_then(Json::as_bool),
+            Some(false)
+        );
+    }
 }
