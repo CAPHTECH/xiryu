@@ -854,6 +854,371 @@ fn expand_validates_typed_args_and_rejects_clause_injection() {
     assert_eq!(err.kind, DeclErrorKind::Spec);
 }
 
+/// Oracle: `[Q5b]`/`[Q6]` nested `MacroCall` arguments targeting a `state_or_flag` parameter
+/// preserve the outer `state_or_flag` placeholder's validated typed source representation
+/// (`trimmed`, e.g. `"state:ready"`, `"ready"`, `"flag:f"`) across arbitrary nesting depth, while
+/// leaf `clauses`, `distinct_params` checks, and nested arguments targeting non-`state_or_flag`
+/// parameters (such as `expr` or `flag`) continue to substitute the validator-rendered value.
+#[test]
+fn expand_preserves_state_or_flag_across_nested_calls() {
+    let planner = DefaultStepMacroPlanner;
+
+    let resolve_sof = |raw: &str| -> String {
+        match raw {
+            "state:ready" | "ready" => "(state == ready)".to_string(),
+            "flag:f" => "f".to_string(),
+            other => other.to_string(),
+        }
+    };
+
+    // 1a. 2-level forwarding: outer -> inner (state_or_flag -> state_or_flag)
+    let defs_2lvl = vec![
+        def(
+            "inner",
+            vec![param("x", "state_or_flag")],
+            vec![],
+            vec![leaf("s", "when {x} set ok")],
+        ),
+        def(
+            "outer",
+            vec![param("c", "state_or_flag")],
+            vec![],
+            vec![call_step("in", "inner", &["{c}"])],
+        ),
+    ];
+    for (raw_in, expected_forwarded, expected_leaf) in [
+        ("state:ready", "state:ready", "when (state == ready) set ok"),
+        ("  state:ready  ", "state:ready", "when (state == ready) set ok"),
+        ("ready", "ready", "when (state == ready) set ok"),
+        ("flag:f", "flag:f", "when f set ok"),
+    ] {
+        let mut calls: Vec<(String, String, String, String)> = Vec::new();
+        let exp = planner
+            .expand_call_validated(
+                &defs_2lvl,
+                &call_req("seq", "c", "outer", &[raw_in]),
+                &StepMacroLimits::default(),
+                &mut fresh_alloc(),
+                &mut |macro_name, p, raw| {
+                    calls.push((
+                        macro_name.to_string(),
+                        p.name.clone(),
+                        p.kind.clone(),
+                        raw.to_string(),
+                    ));
+                    Ok(resolve_sof(raw))
+                },
+            )
+            .unwrap_or_else(|e| panic!("2-level forwarding failed for {raw_in:?}: {e:?}"));
+        assert_eq!(
+            calls,
+            vec![
+                (
+                    "outer".to_string(),
+                    "c".to_string(),
+                    "state_or_flag".to_string(),
+                    expected_forwarded.to_string(),
+                ),
+                (
+                    "inner".to_string(),
+                    "x".to_string(),
+                    "state_or_flag".to_string(),
+                    expected_forwarded.to_string(),
+                ),
+            ],
+            "raw_in={raw_in:?}"
+        );
+        assert_ne!(calls[1].3, "(state == ready)");
+        assert_eq!(exp.steps[0].clauses, expected_leaf, "raw_in={raw_in:?}");
+    }
+
+    // 1b. 3-level forwarding: l1 -> l2 -> l3 (state_or_flag -> state_or_flag -> state_or_flag)
+    let defs_3lvl = vec![
+        def(
+            "l3",
+            vec![param("z", "state_or_flag")],
+            vec![],
+            vec![leaf("s", "when {z} set ok")],
+        ),
+        def(
+            "l2",
+            vec![param("y", "state_or_flag")],
+            vec![],
+            vec![call_step("to_l3", "l3", &["{y}"])],
+        ),
+        def(
+            "l1",
+            vec![param("x", "state_or_flag")],
+            vec![],
+            vec![call_step("to_l2", "l2", &["{x}"])],
+        ),
+    ];
+    for (raw_in, expected_leaf) in [
+        ("state:ready", "when (state == ready) set ok"),
+        ("ready", "when (state == ready) set ok"),
+        ("flag:f", "when f set ok"),
+    ] {
+        let mut calls: Vec<(String, String, String, String)> = Vec::new();
+        let exp = planner
+            .expand_call_validated(
+                &defs_3lvl,
+                &call_req("seq", "c", "l1", &[raw_in]),
+                &StepMacroLimits::default(),
+                &mut fresh_alloc(),
+                &mut |macro_name, p, raw| {
+                    calls.push((
+                        macro_name.to_string(),
+                        p.name.clone(),
+                        p.kind.clone(),
+                        raw.to_string(),
+                    ));
+                    Ok(resolve_sof(raw))
+                },
+            )
+            .unwrap_or_else(|e| panic!("3-level forwarding failed for {raw_in:?}: {e:?}"));
+        assert_eq!(
+            calls,
+            vec![
+                (
+                    "l1".to_string(),
+                    "x".to_string(),
+                    "state_or_flag".to_string(),
+                    raw_in.to_string(),
+                ),
+                (
+                    "l2".to_string(),
+                    "y".to_string(),
+                    "state_or_flag".to_string(),
+                    raw_in.to_string(),
+                ),
+                (
+                    "l3".to_string(),
+                    "z".to_string(),
+                    "state_or_flag".to_string(),
+                    raw_in.to_string(),
+                ),
+            ],
+            "raw_in={raw_in:?}"
+        );
+        assert_eq!(exp.steps[0].clauses, expected_leaf, "raw_in={raw_in:?}");
+    }
+
+    // 2. state_or_flag -> expr forwarding (call = "inner(not {c})") uses rendered value.
+    let defs_to_expr = vec![
+        def(
+            "inner",
+            vec![param("cond", "expr")],
+            vec![],
+            vec![leaf("s", "when {cond} set ok")],
+        ),
+        def(
+            "outer",
+            vec![param("c", "state_or_flag")],
+            vec![],
+            vec![call_step("in", "inner", &["not {c}"])],
+        ),
+    ];
+    let mut expr_calls: Vec<(String, String, String, String)> = Vec::new();
+    let exp_expr = planner
+        .expand_call_validated(
+            &defs_to_expr,
+            &call_req("seq", "c", "outer", &["state:ready"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+            &mut |macro_name, p, raw| {
+                expr_calls.push((
+                    macro_name.to_string(),
+                    p.name.clone(),
+                    p.kind.clone(),
+                    raw.to_string(),
+                ));
+                Ok(resolve_sof(raw))
+            },
+        )
+        .expect("state_or_flag -> expr forwarding must succeed");
+    assert_eq!(
+        expr_calls,
+        vec![
+            (
+                "outer".to_string(),
+                "c".to_string(),
+                "state_or_flag".to_string(),
+                "state:ready".to_string(),
+            ),
+            (
+                "inner".to_string(),
+                "cond".to_string(),
+                "expr".to_string(),
+                "not (state == ready)".to_string(),
+            ),
+        ]
+    );
+    assert_eq!(exp_expr.steps[0].clauses, "when (not (state == ready)) set ok");
+
+    // 3. state_or_flag -> flag forwarding uses rendered value: "flag:f" resolves to "f" (valid
+    // flag), while "state:ready" resolves to "(state == ready)" and fails flag syntax validation.
+    let defs_to_flag = vec![
+        def(
+            "inner",
+            vec![param("fl", "flag")],
+            vec![],
+            vec![leaf("s", "when {fl} set ok")],
+        ),
+        def(
+            "outer",
+            vec![param("c", "state_or_flag")],
+            vec![],
+            vec![call_step("in", "inner", &["{c}"])],
+        ),
+    ];
+    let mut flag_ok_calls: Vec<(String, String, String, String)> = Vec::new();
+    let exp_flag = planner
+        .expand_call_validated(
+            &defs_to_flag,
+            &call_req("seq", "c", "outer", &["flag:f"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+            &mut |macro_name, p, raw| {
+                flag_ok_calls.push((
+                    macro_name.to_string(),
+                    p.name.clone(),
+                    p.kind.clone(),
+                    raw.to_string(),
+                ));
+                Ok(resolve_sof(raw))
+            },
+        )
+        .expect("flag:f forwarded to flag param must succeed");
+    assert_eq!(
+        flag_ok_calls,
+        vec![
+            (
+                "outer".to_string(),
+                "c".to_string(),
+                "state_or_flag".to_string(),
+                "flag:f".to_string(),
+            ),
+            (
+                "inner".to_string(),
+                "fl".to_string(),
+                "flag".to_string(),
+                "f".to_string(),
+            ),
+        ]
+    );
+    assert_eq!(exp_flag.steps[0].clauses, "when f set ok");
+
+    let mut flag_err_calls: Vec<(String, String, String, String)> = Vec::new();
+    let err_flag = planner
+        .expand_call_validated(
+            &defs_to_flag,
+            &call_req("seq", "c", "outer", &["state:ready"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+            &mut |macro_name, p, raw| {
+                flag_err_calls.push((
+                    macro_name.to_string(),
+                    p.name.clone(),
+                    p.kind.clone(),
+                    raw.to_string(),
+                ));
+                Ok(resolve_sof(raw))
+            },
+        )
+        .expect_err("state:ready forwarded to flag param must fail");
+    assert_eq!(err_flag.kind, DeclErrorKind::Spec);
+    assert_eq!(
+        flag_err_calls,
+        vec![(
+            "outer".to_string(),
+            "c".to_string(),
+            "state_or_flag".to_string(),
+            "state:ready".to_string(),
+        )]
+    );
+
+    // 4. Nested distinct_params on state_or_flag: outer(a, b) forwards inner({a}, {b}) with
+    // typed source representations, and inner's distinct_params rejects ("state:ready", "ready")
+    // after resolving both to "(state == ready)".
+    let defs_nested_distinct = vec![
+        def(
+            "inner",
+            vec![param("x", "state_or_flag"), param("y", "state_or_flag")],
+            vec![("x", "y")],
+            vec![leaf("s", "when {x} and {y} set ok")],
+        ),
+        def(
+            "outer",
+            vec![param("a", "state_or_flag"), param("b", "state_or_flag")],
+            vec![],
+            vec![call_step("in", "inner", &["{a}", "{b}"])],
+        ),
+    ];
+    let mut dist_calls: Vec<(String, String, String, String)> = Vec::new();
+    let err_dist = planner
+        .expand_call_validated(
+            &defs_nested_distinct,
+            &call_req("seq", "c", "outer", &["state:ready", "ready"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+            &mut |macro_name, p, raw| {
+                dist_calls.push((
+                    macro_name.to_string(),
+                    p.name.clone(),
+                    p.kind.clone(),
+                    raw.to_string(),
+                ));
+                Ok(resolve_sof(raw))
+            },
+        )
+        .expect_err("nested distinct_params must reject equivalent state_or_flag args");
+    assert_eq!(err_dist.kind, DeclErrorKind::Spec);
+    assert_eq!(
+        dist_calls,
+        vec![
+            (
+                "outer".to_string(),
+                "a".to_string(),
+                "state_or_flag".to_string(),
+                "state:ready".to_string(),
+            ),
+            (
+                "outer".to_string(),
+                "b".to_string(),
+                "state_or_flag".to_string(),
+                "ready".to_string(),
+            ),
+            (
+                "inner".to_string(),
+                "x".to_string(),
+                "state_or_flag".to_string(),
+                "state:ready".to_string(),
+            ),
+            (
+                "inner".to_string(),
+                "y".to_string(),
+                "state_or_flag".to_string(),
+                "ready".to_string(),
+            ),
+        ]
+    );
+
+    // Distinct state_or_flag values still expand cleanly.
+    let exp_dist_ok = planner
+        .expand_call_validated(
+            &defs_nested_distinct,
+            &call_req("seq", "c", "outer", &["state:ready", "flag:f"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+            &mut |_macro_name, _p, raw| Ok(resolve_sof(raw)),
+        )
+        .expect("distinct state_or_flag args must succeed");
+    assert_eq!(
+        exp_dist_ok.steps[0].clauses,
+        "when (state == ready) and f set ok"
+    );
+}
+
 /// Oracle: `[Q5c]` `plan_call_labels` matches `expand_call` `(label, source_macros)` in exact
 /// order and enforces gate, `call_label`, unknown macro, arity, collision, cycle, depth, and
 /// step count limits WITHOUT validating, checking `distinct_params`, or substituting arg values.

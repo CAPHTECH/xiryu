@@ -85,7 +85,9 @@
 //!     `args`.
 //!   - Nested `MacroCall.args` are substituted in a single left-to-right pass before recursing
 //!     into the target macro (whose own typed argument validation, `distinct_params`, and
-//!     `max_step_macro_depth` are also enforced).
+//!     `max_step_macro_depth` are also enforced). When targeting a parameter with
+//!     `kind == "state_or_flag"`, outer `state_or_flag` placeholders preserve their validated
+//!     typed source representation (`[Q5b]`).
 //!
 //! - **`[Q5b]` Typed argument validation & built-in syntactic hygiene**:
 //!   - [`StepMacroPlanner::expand_call_validated`] validates every argument at every level
@@ -111,6 +113,15 @@
 //!     5. Run `distinct_params` (`[Q6]`) on the validated substitution strings (so e.g.
 //!        `state:idle` and `idle` both resolving to `(state == idle)` are caught as identical,
 //!        and `(a or b)` matches `a or b`).
+//!     6. When expanding a nested `MacroCall`, any argument position whose target macro
+//!        parameter has `kind == "state_or_flag"` MUST substitute outer `state_or_flag`
+//!        placeholders with their validated typed source representation (`trimmed`, e.g.
+//!        `"state:ready"`, `"flag:f"`, `"ready"`, or slot ref) rather than the leaf-rendered
+//!        predicate (`"(state == ready)"`), so nested `state_or_flag -> state_or_flag`
+//!        forwarding (to arbitrary depth) passes syntax & type validation. Leaf `clauses`,
+//!        `distinct_params` checks (`[Q6]`), and nested `MacroCall` arguments targeting any
+//!        non-`state_or_flag` parameter (such as `expr` or `flag`) continue to substitute the
+//!        validator-rendered value (`"(state == ready)"`, `"f"`, or parenthesized `expr`).
 //!   - [`StepMacroPlanner::expand_call`] delegates to `expand_call_validated` with a
 //!     pass-through `validate_arg` (`|_, _, raw| Ok(raw.to_string())`), so standalone callers
 //!     still receive built-in syntactic hygiene and `expr` parenthesization. Host parsers with
@@ -461,6 +472,11 @@ pub trait StepMacroPlanner {
     ///   substitution/emission, wraps `param.kind == "expr"` values in `(...)` unless already
     ///   enclosed by a single balanced outer `(...)` pair spanning the full string, and runs
     ///   `distinct_params` (`[Q6]`) on the validated substitution strings.
+    /// - When expanding a nested `MacroCall`, arguments targeting a parameter with
+    ///   `kind == "state_or_flag"` substitute outer `state_or_flag` placeholders with their
+    ///   validated typed source representation (`trimmed`), while leaf `clauses`,
+    ///   `distinct_params`, and nested arguments targeting non-`state_or_flag` parameters
+    ///   (such as `expr` or `flag`) continue to substitute the validator-rendered value (`[Q5b]`).
     /// - Expanded step label colliding with `request.existing_step_labels` or another expanded
     ///   label in the same call returns `Err(DeclErrorKind::Spec)`.
     /// - Unvalidated cycle in `definitions` returns `Err(DeclErrorKind::Schema)`.
