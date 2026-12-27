@@ -881,7 +881,8 @@ fn scan_sqlm_metadata(text: &str) -> Result<SqlmMetadata, String> {
     let mut migration_kw_span: Option<SpanRef> = None;
     let mut allow_rollback_span: Option<SpanRef> = None;
     let mut steps: Vec<StepMeta> = Vec::new();
-    let mut fk_universe: Vec<FkMeta> = Vec::new();
+    let mut table_fks: Vec<FkMeta> = Vec::new();
+    let mut migration_fks: Vec<FkMeta> = Vec::new();
     let mut flag_spans: Vec<FlagSpan> = Vec::new();
     let mut assume_lines: Vec<(usize, SpanRef, SpanRef)> = Vec::new();
     let mut checks: Vec<(String, usize)> = Vec::new();
@@ -932,8 +933,8 @@ fn scan_sqlm_metadata(text: &str) -> Result<SqlmMetadata, String> {
                             pc,
                             on_delete: od,
                         };
-                        if !fk_universe.contains(&edge) {
-                            fk_universe.push(edge);
+                        if !table_fks.contains(&edge) {
+                            table_fks.push(edge);
                         }
                     } else {
                         while !cur.at_stmt_end() {
@@ -1031,8 +1032,8 @@ fn scan_sqlm_metadata(text: &str) -> Result<SqlmMetadata, String> {
                                 pc: pc.clone(),
                                 on_delete: od.clone(),
                             };
-                            if !fk_universe.contains(&edge) {
-                                fk_universe.push(edge);
+                            if !migration_fks.contains(&edge) {
+                                migration_fks.push(edge);
                             }
                             steps.push(StepMeta {
                                 idx: steps.len(),
@@ -1082,6 +1083,23 @@ fn scan_sqlm_metadata(text: &str) -> Result<SqlmMetadata, String> {
                             let (r1, _) = cur.take_ident()?;
                             let _ = cur.take(); // ->
                             let (r2, _) = cur.take_ident()?;
+                            if op == "rolling_deploy"
+                                && matches!(cur.peek().map(|t| &t.kind), Some(STokKind::LParen))
+                            {
+                                let mut depth = 0usize;
+                                while let Some(t) = cur.take() {
+                                    match t.kind {
+                                        STokKind::LParen => depth += 1,
+                                        STokKind::RParen => {
+                                            depth = depth.saturating_sub(1);
+                                            if depth == 0 {
+                                                break;
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
                             while !cur.at_stmt_end() {
                                 let _ = cur.take();
                             }
@@ -1195,13 +1213,62 @@ fn scan_sqlm_metadata(text: &str) -> Result<SqlmMetadata, String> {
                     col_end: kw_tok.col_end,
                 };
                 let mut end = start.clone();
-                while !cur.at_stmt_end() {
-                    if let Some(t) = cur.take() {
-                        end = SpanRef {
-                            line_no: t.line,
-                            col_start: t.col_start,
-                            col_end: t.col_end,
-                        };
+                let mut depth = 0usize;
+                while let Some(tok) = cur.peek() {
+                    match &tok.kind {
+                        STokKind::Nl if depth > 0 => {
+                            cur.pos += 1;
+                        }
+                        STokKind::Nl | STokKind::Semi | STokKind::RBrace if depth == 0 => {
+                            break;
+                        }
+                        STokKind::LParen => {
+                            let Some(t) = cur.take() else {
+                                break;
+                            };
+                            depth += 1;
+                            end = SpanRef {
+                                line_no: t.line,
+                                col_start: t.col_start,
+                                col_end: t.col_end,
+                            };
+                        }
+                        STokKind::RParen => {
+                            let Some(t) = cur.take() else {
+                                break;
+                            };
+                            depth = depth.saturating_sub(1);
+                            end = SpanRef {
+                                line_no: t.line,
+                                col_start: t.col_start,
+                                col_end: t.col_end,
+                            };
+                            if depth == 0
+                                && matches!(
+                                    cur.peek().map(|n| &n.kind),
+                                    Some(STokKind::Ident(s)) if s == "and"
+                                )
+                            {
+                                if let Some(and_tok) = cur.take() {
+                                    end = SpanRef {
+                                        line_no: and_tok.line,
+                                        col_start: and_tok.col_start,
+                                        col_end: and_tok.col_end,
+                                    };
+                                }
+                                cur.skip_nls();
+                            }
+                        }
+                        _ => {
+                            let Some(t) = cur.take() else {
+                                break;
+                            };
+                            end = SpanRef {
+                                line_no: t.line,
+                                col_start: t.col_start,
+                                col_end: t.col_end,
+                            };
+                        }
                     }
                 }
                 assume_lines.push((kw_tok.line, start, end));
@@ -1209,13 +1276,21 @@ fn scan_sqlm_metadata(text: &str) -> Result<SqlmMetadata, String> {
             }
             "check" => {
                 while !cur.at_stmt_end() {
-                    if let Some(STok {
-                        kind: STokKind::Ident(pol),
-                        line,
-                        ..
-                    }) = cur.take()
-                    {
-                        checks.push((pol, line));
+                    match cur.take() {
+                        Some(STok {
+                            kind: STokKind::Ident(pol),
+                            line,
+                            ..
+                        }) => {
+                            checks.push((pol, line));
+                        }
+                        Some(STok {
+                            kind: STokKind::Comma,
+                            ..
+                        }) => {
+                            cur.skip_nls();
+                        }
+                        _ => {}
                     }
                 }
                 cur.consume_stmt_end();
@@ -1228,6 +1303,14 @@ fn scan_sqlm_metadata(text: &str) -> Result<SqlmMetadata, String> {
             }
         }
         cur.skip_seps();
+    }
+
+    // Match translator.rs ordering: all table-declared FKs first, then migration `add_fk` steps.
+    let mut fk_universe: Vec<FkMeta> = table_fks;
+    for edge in migration_fks {
+        if !fk_universe.contains(&edge) {
+            fk_universe.push(edge);
+        }
     }
 
     // Mirror translator.rs `rename_column` fixpoint so `fk_act_<k>` / `fk_val_<k>` indices match.
@@ -1639,7 +1722,39 @@ fn drop_assume_directive(source: &str, start: &SpanRef, end: &SpanRef) -> Option
     if e_idx >= lines.len() || s_idx > e_idx {
         return None;
     }
-    lines.drain(s_idx..=e_idx);
+    let start_line = lines.get(s_idx)?;
+    let start_body = start_line.strip_suffix('\r').unwrap_or(start_line);
+    let end_line = lines.get(e_idx)?;
+    let end_cr = end_line.ends_with('\r');
+    let end_body = if end_cr {
+        end_line.strip_suffix('\r')?
+    } else {
+        end_line.as_str()
+    };
+    if start.col_start > start_body.len() || end.col_end > end_body.len() {
+        return None;
+    }
+    let end_clean = strip_comment_preserve_len(end_body);
+    let before_blank = start_body[..start.col_start].trim().is_empty();
+    let after_clean = end_clean[end.col_end..].trim();
+    if before_blank && after_clean.is_empty() {
+        lines.drain(s_idx..=e_idx);
+        return Some(lines.join("\n"));
+    }
+    let mut e = end.col_end;
+    if after_clean.starts_with(';') {
+        if let Some(rel) = end_clean[e..].find(';') {
+            e += rel + 1;
+        }
+    }
+    let mut merged = String::with_capacity(start.col_start + (end_body.len() - e));
+    merged.push_str(&start_body[..start.col_start]);
+    merged.push_str(&end_body[e..]);
+    if end_cr {
+        merged.push('\r');
+    }
+    lines[s_idx] = merged;
+    lines.drain(s_idx + 1..=e_idx);
     Some(lines.join("\n"))
 }
 

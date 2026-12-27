@@ -2013,3 +2013,207 @@ fn sql_migration_meta_auto_detect_accepts_include_synthetic_and_jobs() {
         "expected native domain unsupported message, got stderr:\n{s_stderr}\nstdout:\n{s_stdout}"
     );
 }
+
+#[test]
+fn sql_migration_meta_handles_multiline_assume() {
+    let (cadical, kernel) = ensure_env();
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root");
+    let xiryu_bin = PathBuf::from(env!("CARGO_BIN_EXE_xiryu"));
+    let base = std::fs::read_to_string(repo_root.join("examples/db/soft_delete_fk_safe.sqlm"))
+        .expect("read soft_delete_fk_safe.sqlm");
+    let dir = TempDir::new("xiryu-r38-multiline-assume");
+
+    let run_meta = |spec_path: &Path| {
+        Command::new(&xiryu_bin)
+            .args([
+                "meta",
+                "--domain",
+                "sql_migration",
+                spec_path.to_string_lossy().as_ref(),
+            ])
+            .current_dir(repo_root)
+            .env("XIRYU_CADICAL", &cadical)
+            .env("XIRYU_KERNEL", &kernel)
+            .output()
+            .expect("run xiryu meta")
+    };
+
+    // Single-line baseline for comparison.
+    let single_path = dir.write("single.sqlm", &format!("{base}\nassume active(v1)\n"));
+    let single_out = run_meta(&single_path);
+    let single_stdout = String::from_utf8_lossy(&single_out.stdout);
+    let single_stderr = String::from_utf8_lossy(&single_out.stderr);
+    assert_eq!(
+        single_out.status.code(),
+        Some(1),
+        "single-line assume baseline should survive\nstdout:\n{single_stdout}\nstderr:\n{single_stderr}"
+    );
+    assert!(
+        single_stdout.contains("drop_assume_L") && single_stdout.contains("SURVIVED"),
+        "expected surviving drop_assume mutant for single-line assume\nstdout:\n{single_stdout}"
+    );
+
+    // Case 1: newline inside parentheses.
+    let paren_nl_path = dir.write("paren_nl.sqlm", &format!("{base}\nassume active(\nv1)\n"));
+    let paren_nl_out = run_meta(&paren_nl_path);
+    let paren_nl_stdout = String::from_utf8_lossy(&paren_nl_out.stdout);
+    let paren_nl_stderr = String::from_utf8_lossy(&paren_nl_out.stderr);
+    assert_eq!(
+        paren_nl_out.status.code(),
+        Some(1),
+        "multiline assume active(\\nv1) must produce surviving drop_assume mutant\nstdout:\n{paren_nl_stdout}\nstderr:\n{paren_nl_stderr}"
+    );
+    assert!(
+        paren_nl_stdout.contains("drop_assume_L") && paren_nl_stdout.contains("SURVIVED"),
+        "expected surviving drop_assume mutant for multiline assume\nstdout:\n{paren_nl_stdout}"
+    );
+
+    // Case 2: newline inside parens AND after `and`.
+    let conj_nl_path = dir.write(
+        "conj_nl.sqlm",
+        &format!("{base}\nassume active(\nv1\n) and\n  col_exists(users.deleted_at)\n"),
+    );
+    let conj_nl_out = run_meta(&conj_nl_path);
+    let conj_nl_stdout = String::from_utf8_lossy(&conj_nl_out.stdout);
+    let conj_nl_stderr = String::from_utf8_lossy(&conj_nl_out.stderr);
+    assert_eq!(
+        conj_nl_out.status.code(),
+        Some(1),
+        "multiline assume with `and\\n` must produce surviving drop_assume mutant\nstdout:\n{conj_nl_stdout}\nstderr:\n{conj_nl_stderr}"
+    );
+    assert!(
+        conj_nl_stdout.contains("drop_assume_L") && conj_nl_stdout.contains("SURVIVED"),
+        "expected surviving drop_assume mutant for multiline conjunction assume\nstdout:\n{conj_nl_stdout}"
+    );
+}
+
+#[test]
+fn sql_migration_check_accepts_multiline_rolling_deploy() {
+    let (cadical, kernel) = ensure_env();
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root");
+    let xiryu_bin = PathBuf::from(env!("CARGO_BIN_EXE_xiryu"));
+    let base = std::fs::read_to_string(repo_root.join("examples/db/expand_contract_safe.sqlm"))
+        .expect("read expand_contract_safe.sqlm");
+    let multiline = base.replace(
+        "(pods: 3, min_ready: 2)",
+        "(\n    pods: 3,\n    min_ready: 2\n  )",
+    );
+    assert_ne!(multiline, base, "expected rolling_deploy options in fixture");
+    let dir = TempDir::new("xiryu-r38-multiline-rolling");
+    let spec_path = dir.write("expand_multiline.sqlm", &multiline);
+
+    let out = Command::new(&xiryu_bin)
+        .args([
+            "check",
+            "--domain",
+            "sql_migration",
+            spec_path.to_string_lossy().as_ref(),
+        ])
+        .current_dir(repo_root)
+        .env("XIRYU_CADICAL", &cadical)
+        .env("XIRYU_KERNEL", &kernel)
+        .output()
+        .expect("run xiryu check");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "expected VERIFIED (exit 0) for multiline rolling_deploy\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("VERIFIED"),
+        "expected VERIFIED in stdout\nstdout:\n{stdout}"
+    );
+}
+
+#[test]
+fn sql_migration_fk_labels_match_translator_when_migration_precedes_table() {
+    let (cadical, kernel) = ensure_env();
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root");
+    let xiryu_bin = PathBuf::from(env!("CARGO_BIN_EXE_xiryu"));
+    let dir = TempDir::new("xiryu-r38-fk-order");
+    let spec = r#"dialect postgres
+
+table users {
+  col id pk default
+  col email not_null unique
+  col deleted_at nullable soft_delete
+}
+
+migration {
+  add_fk orders.backup_user_id -> users.id on_delete restrict
+  create_index orders.user_id concurrently
+}
+
+table orders {
+  col id pk default
+  col user_id not_null
+  col backup_user_id nullable
+  col total_cents not_null default
+  fk user_id -> users.id on_delete cascade
+}
+
+release v1 {
+  reads: [orders.id, orders.total_cents]
+  writes: [users.email, orders.user_id, orders.total_cents]
+  soft_deletes: [users]
+}
+
+initial_release v1
+"#;
+    let spec_path = dir.write("mig_before_table.sqlm", spec);
+    let out = Command::new(&xiryu_bin)
+        .args([
+            "check",
+            "--domain",
+            "sql_migration",
+            "--json",
+            spec_path.to_string_lossy().as_ref(),
+        ])
+        .current_dir(repo_root)
+        .env("XIRYU_CADICAL", &cadical)
+        .env("XIRYU_KERNEL", &kernel)
+        .output()
+        .expect("run xiryu check --json");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected VIOLATION (exit 1)\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let doc = parse_json(stdout.trim()).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(
+        res.get("status").and_then(Json::as_str),
+        Some("VIOLATION"),
+        "json:\n{stdout}"
+    );
+    let step0_state = res
+        .get("translator_trace")
+        .and_then(|tr| tr.get("initial"))
+        .expect("translator_trace.initial");
+    let cascade_key = "fk.orders.user_id->users.id(cascade).active";
+    let restrict_key = "fk.orders.backup_user_id->users.id(restrict).active";
+    assert_eq!(
+        step0_state.get(cascade_key).and_then(Json::as_bool),
+        Some(true),
+        "table-declared FK must be active at step 0 (not swapped with migration add_fk)\nstep0={step0_state:?}"
+    );
+    assert_eq!(
+        step0_state.get(restrict_key).and_then(Json::as_bool),
+        Some(false),
+        "migration add_fk FK must be inactive at step 0 (not swapped with table FK)\nstep0={step0_state:?}"
+    );
+}
