@@ -1122,6 +1122,296 @@ fn tier2_meta_rejects_unsupported_flags_including_verify_mutants_tv() {
 }
 
 #[test]
+fn tier2_meta_zero_step_bmc_rejects_transition_effect_mismatch() {
+    let tmp = TempDir::new("tier2-meta-zero-step-tv");
+    let tr_py = tmp.path.join("zero_tr.py");
+    let ref_py = tmp.path.join("zero_ref.py");
+    let dummy_spec = tmp.path.join("zero.z");
+    fs::write(&dummy_spec, "zero\n").unwrap();
+
+    fs::write(
+        &tr_py,
+        r#"import json, sys
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "lower"
+schema = """
+[domain]
+name = "zero_step_mismatch_sm"
+description = "Zero-step BMC Tier 2 TV mismatch regression domain"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 0
+
+[limits]
+max_steps = 4
+max_states = 8
+max_enums = 4
+max_enum_values = 8
+max_flags = 4
+max_ints = 0
+max_int_width = 0
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 8
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = true
+vars = false
+ints = false
+enums = false
+init = true
+assume = false
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"""
+dsl = """
+mode bmc
+steps 0
+states s0, s1
+initial s0
+flags ok
+transition go: s0 -> s1 set ok
+invariant state != s1 or ok
+"""
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "schema_toml": schema, "dsl_text": dsl}))
+"#,
+    )
+    .unwrap();
+
+    // Path B matches init, assume, and bad, but disagrees on action `go`'s effect on `flg_ok`.
+    fs::write(
+        &ref_py,
+        r#"import json, sys
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "semantics"
+sem = {
+    "mode": "bmc",
+    "horizon": 0,
+    "vars": [
+        {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]},
+        {"name": "flg_ok", "kind": "bool", "values": [True, False]},
+    ],
+    "transitions": [{
+        "name": "act_go",
+        "label": "go",
+        "rel": ["and", [
+            ["cur", "wf_state", "st_s0"],
+            ["next", "wf_state", "st_s1"],
+            ["next", "flg_ok", False],
+        ]],
+    }],
+    "init": ["and", [["cur", "wf_state", "st_s0"], ["cur", "flg_ok", False]]],
+    "assume": ["const", True],
+    "bad": ["not", ["or", [["not", ["cur", "wf_state", "st_s1"]], ["cur", "flg_ok", True]]]],
+    "eventuallies": [],
+    "always_eventuallies": [],
+    "justices": [],
+    "compassions": [],
+}
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}))
+"#,
+    )
+    .unwrap();
+
+    let manifest = tmp.path.join("zero_tier2.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"zero_step_mismatch_sm\"\ntranslator = [{py:?}, {tr:?}]\nreference = [{py:?}, {rf:?}]\n",
+            py = python3(),
+            tr = tr_py.to_string_lossy(),
+            rf = ref_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let out = make_cmd(&[
+        "meta",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        dummy_spec.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run zero-step tier2 meta");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("DOMAIN MISMATCH"),
+        "expected DOMAIN MISMATCH in stderr:\n{stderr}"
+    );
+    assert!(
+        !stdout.contains("[meta] Base spec:"),
+        "meta must fail closed before verifying lowered spec:\n{stdout}"
+    );
+}
+
+#[test]
+fn tier2_meta_preserves_vacuous_exit_code() {
+    let tmp = TempDir::new("tier2-meta-vacuous");
+    let tr_py = tmp.path.join("vac_tr.py");
+    let ref_py = tmp.path.join("vac_ref.py");
+    let dummy_spec = tmp.path.join("vac.v");
+    fs::write(&dummy_spec, "vac\n").unwrap();
+
+    fs::write(
+        &tr_py,
+        r#"import json, sys
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "lower"
+schema = """
+[domain]
+name = "vacuous_meta_sm"
+description = "Vacuous base Tier 2 meta exit-code regression domain"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[limits]
+max_steps = 4
+max_states = 8
+max_enums = 4
+max_enum_values = 8
+max_flags = 4
+max_ints = 0
+max_int_width = 0
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 8
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = true
+vars = false
+ints = false
+enums = false
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"""
+dsl = """
+mode bmc
+steps 1
+states s0, s1
+initial s0
+flags ok
+assume state == s1
+transition go: s0 -> s1 set ok
+invariant state != s1 or ok
+"""
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "schema_toml": schema, "dsl_text": dsl}))
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        &ref_py,
+        r#"import json, sys
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "semantics"
+sem = {
+    "mode": "bmc",
+    "horizon": 1,
+    "vars": [
+        {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]},
+        {"name": "flg_ok", "kind": "bool", "values": [True, False]},
+    ],
+    "transitions": [{
+        "name": "act_go",
+        "label": "go",
+        "rel": ["and", [
+            ["cur", "wf_state", "st_s0"],
+            ["next", "wf_state", "st_s1"],
+            ["next", "flg_ok", True],
+        ]],
+    }],
+    "init": ["and", [["cur", "wf_state", "st_s0"], ["cur", "flg_ok", False]]],
+    "assume": ["cur", "wf_state", "st_s1"],
+    "bad": ["not", ["or", [["not", ["cur", "wf_state", "st_s1"]], ["cur", "flg_ok", True]]]],
+    "eventuallies": [],
+    "always_eventuallies": [],
+    "justices": [],
+    "compassions": [],
+}
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}))
+"#,
+    )
+    .unwrap();
+
+    let manifest = tmp.path.join("vac_tier2.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"vacuous_meta_sm\"\ntranslator = [{py:?}, {tr:?}]\nreference = [{py:?}, {rf:?}]\n",
+            py = python3(),
+            tr = tr_py.to_string_lossy(),
+            rf = ref_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let out = make_cmd(&[
+        "meta",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        dummy_spec.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run vacuous tier2 meta");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "expected exit 3 for VACUOUS base, stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("[meta] Base spec: VACUOUS"),
+        "stdout:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("[meta] FAIL: Base spec must be VERIFIED before meta-check."),
+        "stdout:\n{stdout}"
+    );
+}
+
+#[test]
 fn tier2_violation_labels_pipeline_trace_as_translator_trace_not_reference() {
     let tmp = TempDir::new("tier2-trace-source");
     let kv = tmp.path.join("viol.kv");

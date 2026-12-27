@@ -1405,13 +1405,28 @@ fn cmd_check_with_registry(
     }
     let has_auto_vdom = domain.is_none()
         && frontend_plugin.is_none()
-        && specs.len() == 1
-        && crate::verified_domain_registry::resolve_verified_domain(
-            registry,
-            None,
-            specs.first().map(PathBuf::as_path),
-        )
-        .is_some();
+        && specs
+            .first()
+            .and_then(|sp| {
+                crate::verified_domain_registry::resolve_verified_domain(
+                    registry,
+                    None,
+                    Some(sp.as_path()),
+                )
+            })
+            .map(|first| {
+                let first_name = first.name();
+                specs.iter().skip(1).all(|sp| {
+                    crate::verified_domain_registry::resolve_verified_domain(
+                        registry,
+                        None,
+                        Some(sp.as_path()),
+                    )
+                    .map(|v| v.name())
+                        == Some(first_name)
+                })
+            })
+            .unwrap_or(false);
     if emit_xry.is_some() {
         if domain.is_none() && frontend_plugin.is_none() && !has_auto_vdom {
             return CliErr::msg("--emit-xry requires --domain").print_and_exit();
@@ -1592,10 +1607,9 @@ fn cmd_check_with_registry(
             .print_and_exit();
         }
         if output.enabled() {
-            return CliErr::msg(
+            return refused(CliErr::msg(
                 "--json / --json-out cannot mix core .xry and auto-detected domain specs in one report; pass them separately or use one format per run",
-            )
-            .print_and_exit();
+            ));
         }
         return check_mixed_auto_specs(
             &specs,
@@ -2529,7 +2543,7 @@ fn cmd_meta_with_registry(
                     &manifest,
                     &spec_text,
                     &src_name,
-                    crate::tv::TvScope::DeclaredHorizon,
+                    crate::tv::TvScope::IncludeTransitions,
                     &cfg,
                 ) {
                     Ok(r) => r,
@@ -2590,8 +2604,20 @@ fn cmd_meta_with_registry(
                 if let Err(m) = write_report_then_logs(&resp, json_out.as_deref()) {
                     return CliErr::msg(m).print_and_exit();
                 }
-                let ok_meta = resp.get("ok").and_then(Json::as_bool).unwrap_or(false);
-                return ExitCode::from(if ok_meta { 0 } else { 1 });
+                let base_status = resp
+                    .get("logs")
+                    .and_then(Json::as_array)
+                    .and_then(|logs| logs.first())
+                    .and_then(Json::as_str)
+                    .and_then(|line| line.strip_prefix("[meta] Base spec: "));
+                let code = match base_status {
+                    Some(status) if status != "VERIFIED" => tools::check_exit_code(status) as u8,
+                    _ => {
+                        let ok_meta = resp.get("ok").and_then(Json::as_bool).unwrap_or(false);
+                        if ok_meta { 0 } else { 1 }
+                    }
+                };
+                return ExitCode::from(code);
             }
         }
     }

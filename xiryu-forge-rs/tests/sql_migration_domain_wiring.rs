@@ -712,6 +712,109 @@ fn check_mixed_auto_detected_sqlm_and_xry_resolves_per_file() {
     let j_err = String::from_utf8_lossy(&j_out.stderr);
     assert_eq!(j_out.status.code(), Some(2), "stderr={j_err}");
     assert!(j_err.contains("cannot mix core .xry and auto-detected domain specs"), "{j_err}");
+
+    // Mixed batch under --json-out removes any pre-existing stale xiryu-check/v1 or xiryu-domain-check/v1 report.
+    let dir = TempDir::new("xiryu-mixed-stale-report");
+    let report = dir.0.join("report.json");
+    let seed_xry = run_xiryu(&[
+        "check",
+        "--json-out",
+        report.to_str().unwrap(),
+        "examples/conformance/booking.xry",
+    ]);
+    assert_eq!(
+        seed_xry.status.code(),
+        Some(0),
+        "seed xry stderr={}",
+        String::from_utf8_lossy(&seed_xry.stderr)
+    );
+    assert!(report.exists(), "expected seeded xiryu-check/v1 report");
+
+    let mixed_out = run_xiryu(&[
+        "check",
+        "--json-out",
+        report.to_str().unwrap(),
+        "examples/db/expand_contract_safe.sqlm",
+        "examples/conformance/booking.xry",
+    ]);
+    let mixed_err = String::from_utf8_lossy(&mixed_out.stderr);
+    assert_eq!(mixed_out.status.code(), Some(2), "stderr={mixed_err}");
+    assert!(
+        mixed_err.contains("cannot mix core .xry and auto-detected domain specs"),
+        "{mixed_err}"
+    );
+    assert!(
+        !report.exists(),
+        "stale xiryu-check/v1 report.json must be removed on mixed-batch refusal"
+    );
+
+    let seed_dom = run_xiryu(&[
+        "check",
+        "--json-out",
+        report.to_str().unwrap(),
+        "examples/db/expand_contract_safe.sqlm",
+    ]);
+    assert_eq!(
+        seed_dom.status.code(),
+        Some(0),
+        "seed domain stderr={}",
+        String::from_utf8_lossy(&seed_dom.stderr)
+    );
+    assert!(report.exists(), "expected seeded xiryu-domain-check/v1 report");
+
+    let mixed_dom_out = run_xiryu(&[
+        "check",
+        "--json-out",
+        report.to_str().unwrap(),
+        "examples/db/expand_contract_safe.sqlm",
+        "examples/conformance/booking.xry",
+    ]);
+    let mixed_dom_err = String::from_utf8_lossy(&mixed_dom_out.stderr);
+    assert_eq!(mixed_dom_out.status.code(), Some(2), "stderr={mixed_dom_err}");
+    assert!(
+        !report.exists(),
+        "stale xiryu-domain-check/v1 report.json must be removed on mixed-batch refusal"
+    );
+}
+
+#[test]
+fn check_homogeneous_auto_detected_sqlm_batch_allows_reference_options() {
+    let out = run_xiryu(&[
+        "check",
+        "--require-reference",
+        "examples/db/expand_contract_safe.sqlm",
+        "examples/db/postgres_lock_unsafe.sqlm",
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stdout={stdout}\nstderr={stderr}");
+    assert!(
+        stdout.contains("=== examples/db/expand_contract_safe.sqlm ==="),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("=== examples/db/postgres_lock_unsafe.sqlm ==="),
+        "{stdout}"
+    );
+    assert!(stdout.contains("VERIFIED"), "{stdout}");
+    assert!(stdout.contains("VIOLATION"), "{stdout}");
+
+    // --emit-xry remains restricted to a single spec.
+    let dir = TempDir::new("xiryu-homog-emit-reject");
+    let emit_path = dir.0.join("out.xry");
+    let emit_out = run_xiryu(&[
+        "check",
+        "--emit-xry",
+        emit_path.to_str().unwrap(),
+        "examples/db/expand_contract_safe.sqlm",
+        "examples/db/postgres_lock_unsafe.sqlm",
+    ]);
+    let emit_err = String::from_utf8_lossy(&emit_out.stderr);
+    assert_eq!(emit_out.status.code(), Some(2), "stderr={emit_err}");
+    assert!(
+        emit_err.contains("--emit-xry can only be used with a single spec"),
+        "{emit_err}"
+    );
 }
 
 #[test]
