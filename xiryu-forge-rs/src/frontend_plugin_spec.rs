@@ -120,10 +120,11 @@
 //!       `origin` with any existing non-empty string entries in
 //!       `external_frontend.origins` and top-level `frontend_origins` (sorted
 //!       and deduplicated; never replacing distinct valid origins), attaches
-//!       `#421`'s `external_frontend` using the merged list, sets/updates
-//!       top-level `frontend_origins` to that same merged list whenever
-//!       `frontend_origins` or `external_frontend.origins` was already present,
-//!       and adds
+//!       `#421`'s `external_frontend` using the merged list, MUST populate
+//!       BOTH top-level `frontend_origins` AND `external_frontend.origins`
+//!       identically on the first call (even when neither field existed
+//!       initially, so the 1st and 2nd calls produce byte/JSON-identical
+//!       output), and adds
 //!       `"frontend_plugin": {"protocol": "xiryu-frontend/v1", "mode": "tier1", "origin": <origin>, "sandboxed": false}`
 //!       without modifying `kernel_certified`.
 //!   - Tier 2 feeds `domain_name` into `#423` disclosure (`native_domain` +
@@ -691,9 +692,10 @@ pub trait FrontendPluginEngine {
     /// - Attaches `#421`'s `external_frontend` using `merged`, keeping
     ///   `external_frontend.origins == merged` and ensuring `external_frontend_lowering_unproved`
     ///   appears once in `assumptions`.
-    /// - When top-level `frontend_origins` or `external_frontend.origins` was already present,
-    ///   sets/updates top-level `frontend_origins` to `merged` so both fields remain identical,
-    ///   sorted, and deduplicated.
+    /// - `attach_tier1_evidence` MUST populate BOTH top-level `frontend_origins` AND
+    ///   `external_frontend.origins` identically with `merged` on the first call (even when
+    ///   neither field existed initially), keeping both fields identical, sorted, and
+    ///   deduplicated so a 1st vs 2nd call produces byte/JSON-identical output.
     /// - Leaves `kernel_certified` untouched.
     /// - Sets `"frontend_plugin"` with `protocol`, `mode: "tier1"`, `origin`, and
     ///   `sandboxed: false`.
@@ -1372,9 +1374,33 @@ invariant state != s1 or ok
         engine
             .attach_tier1_evidence(&mut ev_t1, "gen/1")
             .expect("attach tier1");
+        let ev_t1_once = ev_t1.clone();
+        let ev_t1_once_json = ev_t1_once.to_json_string();
+        let expected_gen1 = Json::Array(vec![Json::Str("gen/1".to_string())]);
+        assert_eq!(
+            ev_t1_once.get("frontend_origins"),
+            Some(&expected_gen1),
+            "first call must populate top-level frontend_origins even when absent initially"
+        );
+        assert_eq!(
+            ev_t1_once
+                .get("external_frontend")
+                .and_then(|v| v.get("origins")),
+            Some(&expected_gen1),
+            "first call must populate external_frontend.origins identically"
+        );
         engine
             .attach_tier1_evidence(&mut ev_t1, "gen/1")
             .expect("idempotent tier1");
+        assert_eq!(
+            ev_t1, ev_t1_once,
+            "second attach_tier1_evidence call must preserve full JSON equality"
+        );
+        assert_eq!(
+            ev_t1.to_json_string(),
+            ev_t1_once_json,
+            "second attach_tier1_evidence call must produce byte-identical JSON"
+        );
         assert_eq!(
             ev_t1.get("kernel_certified").and_then(Json::as_bool),
             Some(true)
@@ -1596,6 +1622,62 @@ invariant state != s1 or ok
                 .get("external_frontend")
                 .and_then(|v| v.get("origins")),
             Some(&expected_two)
+        );
+    }
+
+    /// Oracle: `[Q8]` (Codex R5 #1) when neither `frontend_origins` nor
+    /// `external_frontend.origins` exists initially, the first `attach_tier1_evidence` call
+    /// MUST populate both fields identically, and a repeated call with the same `origin` MUST
+    /// produce byte/JSON-identical output.
+    pub fn contract_attach_tier1_evidence_idempotent_from_empty<E: FrontendPluginEngine>(
+        engine: &E,
+    ) {
+        let mut ev = Json::Object(vec![("kernel_certified".to_string(), Json::Bool(true))]);
+        assert!(ev.get("frontend_origins").is_none());
+        assert!(ev.get("external_frontend").is_none());
+
+        engine
+            .attach_tier1_evidence(&mut ev, "solo-plugin/1.0")
+            .expect("first attach_tier1_evidence from empty origins");
+        let after_first = ev.clone();
+        let after_first_json = after_first.to_json_string();
+
+        let expected = Json::Array(vec![Json::Str("solo-plugin/1.0".to_string())]);
+        assert_eq!(
+            after_first.get("frontend_origins"),
+            Some(&expected),
+            "first call must populate top-level frontend_origins"
+        );
+        assert_eq!(
+            after_first
+                .get("external_frontend")
+                .and_then(|v| v.get("origins")),
+            Some(&expected),
+            "first call must populate external_frontend.origins identically"
+        );
+        assert_eq!(
+            after_first.get("frontend_origins"),
+            after_first
+                .get("external_frontend")
+                .and_then(|v| v.get("origins")),
+            "both origins fields must match on call 1"
+        );
+        assert_eq!(
+            after_first.get("kernel_certified").and_then(Json::as_bool),
+            Some(true)
+        );
+
+        engine
+            .attach_tier1_evidence(&mut ev, "solo-plugin/1.0")
+            .expect("second attach_tier1_evidence must be idempotent");
+        assert_eq!(
+            ev, after_first,
+            "full JSON must be equal after 1 vs 2 calls"
+        );
+        assert_eq!(
+            ev.to_json_string(),
+            after_first_json,
+            "serialized JSON must be byte-identical after 1 vs 2 calls"
         );
     }
 

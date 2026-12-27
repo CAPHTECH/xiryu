@@ -142,6 +142,13 @@ fn attach_tier1_evidence_merges_existing_origins() {
 }
 
 #[test]
+fn attach_tier1_evidence_idempotent_from_empty() {
+    conformance::contract_attach_tier1_evidence_idempotent_from_empty(
+        &DefaultFrontendPluginEngine,
+    );
+}
+
+#[test]
 fn zero_limits_and_exit_codes() {
     conformance::contract_zero_limits_and_exit_codes(&DefaultFrontendPluginEngine);
 }
