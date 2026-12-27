@@ -322,7 +322,8 @@ pub(super) fn domain_record(
             .and_then(Json::as_str)
             .filter(|_| matches!(assurance, "native_domain_tv_explore" | "native_domain_tv"))
         {
-            crate::verified_domain_registry::tier2_unmodeled_line(&unm, dname)
+            let base_unm = agent::strip_generic_native_domain_risk(&unm);
+            crate::verified_domain_registry::tier2_unmodeled_line(base_unm, dname)
         } else {
             unm
         };

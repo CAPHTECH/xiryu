@@ -192,6 +192,15 @@ DECLARATIVE_EXAMPLES = {
     "declarative/peterson_safety.dsl",
     "declarative/peterson_liveness.dsl",
     "declarative/approval_declarative.toml",
+    # Sequence domain & step-insertion refinement exercised by xiryu-forge-rs/tests/sequence_e2e.rs.
+    "declarative/sequence_flow.toml",
+    "declarative/sequence_safe.dsl",
+    "declarative/sequence_before.dsl",
+    "declarative/sequence_after.dsl",
+    "declarative/sequence_liveness.dsl",
+    "declarative/sequence_step_insert_map.txt",
+    # Meta-origin provenance example exercised by xiryu-forge-rs/tests/meta_origin_wiring.rs.
+    "declarative/generated_meta_origin.dsl",
     "infra/rolling_deploy_safe.dsl",
     "infra/rolling_deploy_quorum.dsl",
     "infra/rolling_deploy_unsafe.dsl",
@@ -312,6 +321,7 @@ DOCS = {
     "guard/rbac_iam_README.md",
     "trace_check/recipes/README.md",
     "trace_check/polyglot/README.md",
+    "plugins/README.md",
     "poc_approval/requirements.md",
     "poc_peterson/peterson_model.xry",
     "infra/fixtures/compose_safe.yml",
@@ -389,6 +399,17 @@ GUARD_EXAMPLES = {
     "guard/aws_iam_unsafe/tf_iam_plan_unsafe.json",
 }
 
+# External stdio frontend plugin examples (`--frontend-plugin`); exercised by xiryu-forge-rs/tests/frontend_plugin_wiring.rs.
+PLUGIN_EXAMPLES = {
+    "plugins/sample.kv",
+    "plugins/sample_v2.kv",
+    "plugins/tier1.toml",
+    "plugins/tier1_plugin.py",
+    "plugins/tier2.toml",
+    "plugins/tier2_reference.py",
+    "plugins/tier2_translator.py",
+}
+
 # `xiryu contract check` inputs (Issue #377); exercised in tests/test_contract_gate.py.
 CONTRACT_GATE_EXAMPLES = {
     "contract_gate/xiryu-contract.toml",
@@ -416,6 +437,7 @@ class ExampleInventoryTest(unittest.TestCase):
             | PYTHON_DSFL_EXAMPLES
             | DOCS
             | GUARD_EXAMPLES
+            | PLUGIN_EXAMPLES
             | CONTRACT_GATE_EXAMPLES
         )
         for cnf, drat in KERNEL_EXPECTED:

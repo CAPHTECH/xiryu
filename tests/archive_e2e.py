@@ -163,7 +163,7 @@ RANK = ["test", "rank", "--domain", "workflow", "--source", "a.py", "--req", "go
 
 # Phase A: delegated rows without Python. A str value: not runnable archive-only, and why.
 FAIL_CLOSED: dict[str, list[Case] | str] = {
-    "`check --domain <Python DSFL>`": _no_python("check", "--domain", "sql_migration", "x.sqlm"),
+    "`check --domain <Python DSFL>`": _no_python("check", "--domain", "approval_flow", "x.aflow"),
     "`guard <SQL pack>`": _no_python("guard", "postgres", "."),
     "`trace refine`": _no_python("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
     "`test`": _no_python("test", "source") + _no_python(*RANK),
@@ -177,8 +177,8 @@ FAIL_CLOSED: dict[str, list[Case] | str] = {
 # Phase C: delegated rows for real (data files are copied from the checkout's examples/).
 REAL_DELEGATED: dict[str, list[Case] | str] = {
     "`check --domain <Python DSFL>`": [
-        Case(["check", "--domain", "sql_migration", "soft_delete_fk_unsafe.sqlm"], 1, ("[xiryu] Result: VIOLATION",),
-             heavy=True),
+        Case(["check", "--domain", "approval_flow", "unsafe_pay_without_approval.aflow"], 1,
+             ("[xiryu] Result: VIOLATION",), heavy=True),
     ],
     "`guard <SQL pack>`": [Case(["guard", "postgres", "absent.sql"], 2, err=("target not found: absent.sql",),
                               empty_stdout=True, compare=True)],
@@ -207,6 +207,7 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
     "acceptance gate is delegated with its exit code",
 }
 PHASE_C_DATA = {
+    "examples/approval_flow/unsafe_pay_without_approval.aflow": "unsafe_pay_without_approval.aflow",
     "examples/db/soft_delete_fk_unsafe.sqlm": "soft_delete_fk_unsafe.sqlm",
     "examples/trace_refine/approval.xry": "tr_approval.xry",
     "examples/trace_refine/obs.toml": "obs.toml",

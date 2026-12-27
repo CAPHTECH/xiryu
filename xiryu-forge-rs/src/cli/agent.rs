@@ -192,6 +192,19 @@ pub fn names_a_step_field(label: &str) -> bool {
     label == WITNESS_VARIABLES || WITNESS_META_KEYS.contains(&label) || WITNESS_DESCRIPTOR_KEYS.contains(&label)
 }
 const DOMAIN_NOT_MODELED: &str = "anything not declared in the spec or not modeled by the DSFL";
+pub(super) const NATIVE_DOMAIN_SHARED_RISK: &str =
+    "residual correlated-misreading risk between native domain Path A and Path B";
+
+/// Drop the short generic native-domain correlated-misreading clause before
+/// appending the full domain-specific disclosure from `apply_tier2_to_unmodeled`.
+pub(super) fn strip_generic_native_domain_risk(unmodeled: &str) -> &str {
+    if let Some(rest) = unmodeled.strip_suffix(NATIVE_DOMAIN_SHARED_RISK) {
+        if let Some(before) = rest.strip_suffix(", ") {
+            return before;
+        }
+    }
+    unmodeled
+}
 
 /// (what backs the verdict, the shared mistake it cannot catch); mirrors `_DOMAIN_EVIDENCE`.
 fn domain_evidence(assurance: &str) -> Option<(&'static str, &'static str)> {
@@ -218,11 +231,11 @@ fn domain_evidence(assurance: &str) -> Option<(&'static str, &'static str)> {
         )),
         "native_domain_tv_explore" => Some((
             "the native domain frontend lowered directly to DeclarativeSpec/.xry and independent source-syntax BSemantics; 1-step DRAT TV passed and explicit-state explore() agrees",
-            "residual correlated-misreading risk between native domain Path A and Path B",
+            NATIVE_DOMAIN_SHARED_RISK,
         )),
         "native_domain_tv" => Some((
             "the native domain frontend lowered directly to DeclarativeSpec/.xry and independent source-syntax BSemantics; 1-step DRAT TV passed; explicit-state explore() skipped or over budget",
-            "residual correlated-misreading risk between native domain Path A and Path B",
+            NATIVE_DOMAIN_SHARED_RISK,
         )),
         _ => None,
     }
@@ -580,6 +593,10 @@ mod tests {
         assert!(scope.starts_with("bounded: runs of <= 5 steps") && scope.contains("not a proof beyond 5 steps"));
         assert!(scope.contains("evidence: ") && scope.contains("explore() skipped or over budget"));
         assert!(unmodeled.contains("not modeled by the DSFL") && unmodeled.contains("shared declarative frontend"));
+        let (_, native_unm) = domain_scope_contract("VERIFIED", "bmc", 5, "", "native_domain_tv_explore", None);
+        let stripped = strip_generic_native_domain_risk(&native_unm);
+        assert!(!stripped.contains(NATIVE_DOMAIN_SHARED_RISK), "{stripped}");
+        assert!(stripped.contains("not modeled by the DSFL"), "{stripped}");
     }
 
     fn obj(pairs: &[(&str, Json)]) -> Json {

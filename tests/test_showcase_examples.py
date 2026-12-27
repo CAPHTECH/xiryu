@@ -400,11 +400,18 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
             self.assertEqual(chk_pr_unsafe.returncode, 1, chk_pr_unsafe.stdout + chk_pr_unsafe.stderr)
             self.assertEqual(result_line(chk_pr_unsafe.stdout), "VIOLATION")
 
-            # 3. Structural audit of the sql_migration showcase, safe vs premature-drop unsafe. `structure --domain`
-            # takes declarative DSFLs only (Issue #137 P2c): the .xry that `check --domain --emit-xry` lowers (after
-            # the gate and 1-step DRAT TV) is audited instead.
-            refused = run_xiryu(
+            # 3. Structural audit of the sql_migration showcase, safe vs premature-drop unsafe. `sql_migration`
+            # is a built-in native Tier 2 VerifiedDomain (Issue #425), so `structure --domain sql_migration` runs
+            # natively; Python DSFLs such as `approval_flow` remain refused with exit 2 (Issue #137 P2c).
+            native_st = run_xiryu(
                 "structure", "--domain", "sql_migration", str(EXAMPLES / "db" / "expand_contract_safe.sqlm"),
+                env=cli_env, timeout=120,
+            )
+            self.assertEqual(native_st.returncode, 0, native_st.stdout + native_st.stderr)
+            self.assertIn("[structure] Result: PASS", native_st.stdout)
+
+            refused = run_xiryu(
+                "structure", "--domain", "approval_flow", str(EXAMPLES / "approval_flow" / "safe_workflow.aflow"),
                 env=cli_env, timeout=120,
             )
             self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
@@ -417,7 +424,8 @@ class SqlMigrationShowcaseEndToEndTest(unittest.TestCase):
                 chk = run_xiryu("check", "--domain", "sql_migration", "--emit-xry", str(out),
                                 str(EXAMPLES / "db" / sqlm), env=cli_env, timeout=120)
                 self.assertEqual(chk.returncode, rc, chk.stdout + chk.stderr)
-                self.assertIn("1-step translation validated (DRAT-certified", chk.stdout)
+                self.assertIn("Assurance: native_domain+tv+explore", chk.stdout)
+                self.assertIn("1-step DRAT TV passed", chk.stdout)
                 self.assertTrue(out.is_file(), chk.stdout + chk.stderr)
                 return str(out)
 

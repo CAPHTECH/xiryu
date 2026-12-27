@@ -115,7 +115,7 @@ class ArchiveE2ETest(unittest.TestCase):
             if isinstance(exe, Path) and argv[:2] == ["domain", "check"]:
                 ran.append(list(argv))
                 return subprocess.CompletedProcess([str(exe), *argv], 0, "[domain] Gate PASSED\n", "")
-            if argv[:1] in (["check"], ["domain"]) and "sql_migration" in argv:
+            if (argv[:1] == ["check"] and "approval_flow" in argv) or (argv[:1] == ["domain"] and "sql_migration" in argv):
                 return subprocess.CompletedProcess([str(exe), *argv], 1, "[xiryu] Result: VIOLATION\n", "")
             return real(exe, argv, *a, **k)
 

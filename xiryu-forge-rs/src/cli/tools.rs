@@ -564,7 +564,8 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
     {
         use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
         use crate::verified_domain_spec::VerifiedDomainEngine;
-        DefaultVerifiedDomainEngine.apply_tier2_to_unmodeled(&unmodeled, dname)
+        let base_unmodeled = super::agent::strip_generic_native_domain_risk(&unmodeled);
+        DefaultVerifiedDomainEngine.apply_tier2_to_unmodeled(base_unmodeled, dname)
     } else {
         use crate::meta_origin_impl::DefaultMetaOriginPolicy;
         use crate::meta_origin_spec::MetaOriginPolicy;
