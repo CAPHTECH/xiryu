@@ -294,16 +294,21 @@ impl DefaultVerifiedDomainEngine {
                 )
             })?;
 
-        let tv_out = tv::validate_translation_for(cfg, &sem, &spec, scope).map_err(|err| {
-            let e = match err {
-                crate::solver::SolveError::Solver(detail) => VerifiedDomainError::Solver {
-                    domain: domain_name.to_string(),
-                    detail,
+        let tv_out =
+            tv::validate_translation_for_with_count(cfg, &sem, &spec, scope).map_err(
+                |(err, checked)| {
+                    let e = match err {
+                        crate::solver::SolveError::Solver(detail) => VerifiedDomainError::Solver {
+                            domain: domain_name.to_string(),
+                            detail,
+                        },
+                        crate::solver::SolveError::Tool(detail) => {
+                            VerifiedDomainError::Tool { detail }
+                        }
+                    };
+                    (e, checked)
                 },
-                crate::solver::SolveError::Tool(detail) => VerifiedDomainError::Tool { detail },
-            };
-            (e, 0)
-        })?;
+            )?;
         let obligations_checked = tv_out.obligations_checked();
         match tv_out.status {
             "PASS" => Ok(ValidatedDomainModel {

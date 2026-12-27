@@ -1644,4 +1644,114 @@ invariant state != s1 or ok
             Some(false)
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn tv_solver_error_on_second_obligation_preserves_partial_count() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut cfg = test_solver_cfg();
+        let guard = TempDirGuard::new().expect("temp dir");
+        let count_path = guard.path().join("call_count");
+        let wrapper_path = guard.path().join("cadical_fail_second.sh");
+        let sh_quote = |p: &Path| p.to_string_lossy().replace('\'', "'\\''");
+        let script = format!(
+            "#!/bin/sh\n\
+             count_file='{}'\n\
+             n=0\n\
+             if [ -f \"$count_file\" ]; then\n\
+                 n=$(cat \"$count_file\")\n\
+             fi\n\
+             n=$((n + 1))\n\
+             printf '%s' \"$n\" > \"$count_file\"\n\
+             if [ \"$n\" -eq 1 ]; then\n\
+                 exec '{}' \"$@\"\n\
+             fi\n\
+             echo 'simulated cadical failure on obligation 2' >&2\n\
+             exit 1\n",
+            sh_quote(&count_path),
+            sh_quote(&cfg.cadical),
+        );
+        std::fs::write(&wrapper_path, script.as_bytes()).expect("write wrapper");
+        let mut perms = std::fs::metadata(&wrapper_path)
+            .expect("metadata")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&wrapper_path, perms).expect("chmod wrapper");
+        cfg.cadical = wrapper_path;
+        cfg.threads = 1;
+
+        let mut reg = DefaultVerifiedDomainRegistry::default();
+        reg.register(Box::new(BadOnlyMismatchDomain))
+            .expect("register test domain");
+
+        let (ok, resp, exit_code) = check_verified_domain_spec(
+            &cfg,
+            &reg,
+            "bad_only_mismatch",
+            "placeholder\n",
+            "partial_err.bom",
+            None,
+            DEFAULT_EXPLICIT_MAX_STATES,
+            None,
+            false,
+            false,
+            true,
+        );
+        assert!(!ok);
+        assert_eq!(exit_code, 2, "resp={}", resp.to_json_string());
+        let ev = resp.get("evidence").expect("evidence present");
+        assert_eq!(
+            ev.get("scope_kind").and_then(Json::as_str),
+            Some("no_verdict"),
+            "ev={}",
+            ev.to_json_string()
+        );
+        assert_eq!(
+            ev.get("kernel_certified").and_then(Json::as_bool),
+            Some(false),
+            "ev={}",
+            ev.to_json_string()
+        );
+        let stage = ev
+            .get("stages")
+            .and_then(|s| s.get("dsfl_translation"))
+            .expect("dsfl_translation stage present");
+        assert_eq!(
+            stage.get("status").and_then(Json::as_str),
+            Some("failed"),
+            "stage={}",
+            stage.to_json_string()
+        );
+        assert_eq!(
+            stage.get("tv_status").and_then(Json::as_str),
+            Some("ERROR"),
+            "stage={}",
+            stage.to_json_string()
+        );
+        assert_eq!(
+            stage.get("obligations_checked").and_then(Json::as_i64),
+            Some(1),
+            "expected partial obligations_checked=1 after obligation #2 solver failure; stage={}",
+            stage.to_json_string()
+        );
+        assert_eq!(
+            ev.get("native_domain")
+                .and_then(|nd| nd.get("tv_obligations"))
+                .and_then(Json::as_i64),
+            Some(1)
+        );
+        assert_eq!(
+            ev.get("native_domain")
+                .and_then(|nd| nd.get("translation_validated"))
+                .and_then(Json::as_bool),
+            Some(false)
+        );
+        let calls = std::fs::read_to_string(&count_path).expect("read call_count");
+        assert_eq!(
+            calls.trim(),
+            "2",
+            "wrapper should have been called exactly twice"
+        );
+    }
 }

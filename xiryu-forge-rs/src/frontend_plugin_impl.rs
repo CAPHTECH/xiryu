@@ -27,7 +27,7 @@ use crate::meta_origin_spec::{
 };
 use crate::solver::{SolverConfig, TempDirGuard};
 use crate::trace_json::{int_str, PyVal, ESC};
-use crate::tv::{validate_translation_for, BSemantics, TvScope};
+use crate::tv::{validate_translation_for_with_count, BSemantics, TvScope};
 use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
 use crate::verified_domain_spec::{
     Tier2Assurance, VerifiedDomainEngine, NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION,
@@ -933,15 +933,17 @@ impl DefaultFrontendPluginEngine {
             .map_err(|e| (e, 0))?;
 
         // Direct 1-step DRAT TV against xiryu-kernel.
-        let tv_out = validate_translation_for(cfg, &resp_b.sem, &spec, scope).map_err(|e| {
-            (
-                FrontendPluginError::Solver {
-                    domain: config.domain_name.clone(),
-                    detail: sanitize_diag(e.message(), config.limits.max_diagnostic_chars),
-                },
-                0,
-            )
-        })?;
+        let tv_out = validate_translation_for_with_count(cfg, &resp_b.sem, &spec, scope).map_err(
+            |(e, checked)| {
+                (
+                    FrontendPluginError::Solver {
+                        domain: config.domain_name.clone(),
+                        detail: sanitize_diag(e.message(), config.limits.max_diagnostic_chars),
+                    },
+                    checked,
+                )
+            },
+        )?;
 
         let obligations_checked = tv_out.obligations_checked();
         match tv_out.status {
@@ -1366,5 +1368,231 @@ impl FrontendPluginEngine for DefaultFrontendPluginEngine {
             ]),
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    struct StaticTier2Runner {
+        lower_stdout: Vec<u8>,
+        ref_stdout: Vec<u8>,
+    }
+
+    impl PluginRunner for StaticTier2Runner {
+        fn run(
+            &mut self,
+            role: PluginRole,
+            _command: &PluginCommand,
+            _request_json: &str,
+            _limits: &PluginLimits,
+        ) -> Result<PluginRunnerOutput, FrontendPluginError> {
+            let stdout = match role {
+                PluginRole::Tier2Translator => self.lower_stdout.clone(),
+                PluginRole::Tier2Reference => self.ref_stdout.clone(),
+                PluginRole::Tier1 => panic!("unexpected Tier1 role"),
+            };
+            Ok(PluginRunnerOutput {
+                exit_code: Some(0),
+                stdout,
+                stderr: Vec::new(),
+                timed_out: false,
+                stdout_truncated: false,
+                stderr_truncated: false,
+                reaped: true,
+            })
+        }
+    }
+
+    fn test_tool(env_key: &str, fallbacks: &[&str]) -> PathBuf {
+        if let Some(p) = std::env::var_os(env_key)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+        {
+            return p;
+        }
+        for f in fallbacks {
+            let p = PathBuf::from(f);
+            if p.is_file() {
+                return p;
+            }
+        }
+        panic!("missing required tool for {env_key}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tv_solver_error_on_second_obligation_preserves_partial_count() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let real_cadical = test_tool(
+            "XIRYU_CADICAL",
+            &["/home/rizumita/.local/bin/cadical", "/usr/bin/cadical"],
+        );
+        let kernel_fallback = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("xiryu-kernel/target/release/xiryu-kernel");
+        let kernel = test_tool("XIRYU_KERNEL", &[kernel_fallback.to_str().unwrap()]);
+
+        let guard = TempDirGuard::new().expect("temp dir");
+        let count_path = guard.path().join("call_count");
+        let wrapper_path = guard.path().join("cadical_fail_second.sh");
+        let sh_quote = |p: &Path| p.to_string_lossy().replace('\'', "'\\''");
+        let script = format!(
+            "#!/bin/sh\n\
+             count_file='{}'\n\
+             n=0\n\
+             if [ -f \"$count_file\" ]; then\n\
+                 n=$(cat \"$count_file\")\n\
+             fi\n\
+             n=$((n + 1))\n\
+             printf '%s' \"$n\" > \"$count_file\"\n\
+             if [ \"$n\" -eq 1 ]; then\n\
+                 exec '{}' \"$@\"\n\
+             fi\n\
+             echo 'simulated cadical failure on obligation 2' >&2\n\
+             exit 1\n",
+            sh_quote(&count_path),
+            sh_quote(&real_cadical),
+        );
+        fs::write(&wrapper_path, script.as_bytes()).expect("write wrapper");
+        let mut perms = fs::metadata(&wrapper_path).expect("metadata").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&wrapper_path, perms).expect("chmod wrapper");
+
+        let schema_toml = r#"
+[domain]
+name = "partial_tv_test"
+description = "Minimal state machine for TV solver error obligation count test"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[limits]
+max_steps = 4
+max_states = 4
+max_enums = 4
+max_enum_values = 4
+max_flags = 4
+max_ints = 0
+max_int_width = 0
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 4
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = true
+vars = false
+ints = false
+enums = false
+init = true
+assume = false
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"#;
+        let dsl_text = "\
+mode bmc
+steps 1
+states s0, s1
+initial s0
+flags ok
+transition go: s0 -> s1 set ok
+invariant state != s1 or ok
+";
+        let lower_json = Json::Object(vec![
+            (
+                "protocol".to_string(),
+                Json::Str(FRONTEND_PLUGIN_PROTOCOL.to_string()),
+            ),
+            ("ok".to_string(), Json::Bool(true)),
+            ("schema_toml".to_string(), Json::Str(schema_toml.to_string())),
+            ("dsl_text".to_string(), Json::Str(dsl_text.to_string())),
+        ])
+        .to_json_string();
+        let ref_json = r#"{
+            "protocol": "xiryu-frontend/v1",
+            "ok": true,
+            "semantics": {
+                "mode": "bmc",
+                "horizon": 1,
+                "vars": [
+                    {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]},
+                    {"name": "flg_ok", "kind": "bool"}
+                ],
+                "init": ["and", [["cur", "wf_state", "st_s0"], ["cur", "flg_ok", false]]],
+                "assume": ["const", true],
+                "bad": ["and", [["cur", "wf_state", "st_s1"], ["cur", "flg_ok", false]]],
+                "transitions": [
+                    {
+                        "name": "act_go",
+                        "label": "go",
+                        "rel": ["and", [["cur", "wf_state", "st_s0"], ["next", "wf_state", "st_s1"], ["next", "flg_ok", true]]]
+                    }
+                ],
+                "eventuallies": [],
+                "always_eventuallies": [],
+                "justices": [],
+                "compassions": []
+            }
+        }"#;
+        let mut runner = StaticTier2Runner {
+            lower_stdout: lower_json.into_bytes(),
+            ref_stdout: ref_json.as_bytes().to_vec(),
+        };
+        let config = Tier2PluginConfig {
+            domain_name: "partial_tv_plugin".to_string(),
+            translator: PluginCommand {
+                argv: vec!["/bin/true".to_string()],
+            },
+            reference: PluginCommand {
+                argv: vec!["/bin/echo".to_string()],
+            },
+            limits: PluginLimits::default(),
+        };
+        let cfg = SolverConfig {
+            cadical: wrapper_path,
+            kernel,
+            threads: 1,
+            skip_protocol_check: true,
+            cancel: None,
+            parent_cancel: None,
+        };
+
+        let err = DefaultFrontendPluginEngine
+            .compile_and_validate_tier2_with_tv_count(
+                &mut runner,
+                &config,
+                "placeholder\n",
+                "partial.t2",
+                TvScope::DeclaredHorizon,
+                &cfg,
+            )
+            .expect_err("second obligation solver failure must return Err");
+        assert!(
+            matches!(&err, (FrontendPluginError::Solver { .. }, 1)),
+            "expected Err((FrontendPluginError::Solver {{ .. }}, 1)), got: {err:?}"
+        );
+        let calls = fs::read_to_string(&count_path).expect("read call_count");
+        assert_eq!(calls.trim(), "2", "wrapper should have been called exactly twice");
     }
 }

@@ -1961,3 +1961,55 @@ fn sql_migration_violation_hint_and_timeout_trace_kind() {
         "unexpected hint: {hint:?}\njson:\n{v_stdout}"
     );
 }
+
+#[test]
+fn sql_migration_meta_auto_detect_accepts_include_synthetic_and_jobs() {
+    let (cadical, kernel) = ensure_env();
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root");
+    let xiryu_bin = PathBuf::from(env!("CARGO_BIN_EXE_xiryu"));
+    let run = |args: &[&str]| {
+        Command::new(&xiryu_bin)
+            .args(args)
+            .current_dir(repo_root)
+            .env("XIRYU_CADICAL", &cadical)
+            .env("XIRYU_KERNEL", &kernel)
+            .output()
+            .expect("run xiryu")
+    };
+
+    // 1. Auto-detected .sqlm accepts --include-synthetic and --jobs without --domain.
+    let ok_out = run(&[
+        "meta",
+        "--include-synthetic",
+        "--jobs",
+        "1",
+        "examples/db/expand_contract_safe.sqlm",
+    ]);
+    let ok_stdout = String::from_utf8_lossy(&ok_out.stdout);
+    let ok_stderr = String::from_utf8_lossy(&ok_out.stderr);
+    assert_eq!(
+        ok_out.status.code(),
+        Some(0),
+        "expected exit 0 for auto-detected .sqlm meta --include-synthetic --jobs 1\nstdout:\n{ok_stdout}\nstderr:\n{ok_stderr}"
+    );
+
+    // 2. Unsupported native flag (--strict) without --domain fails cleanly with native domain error.
+    let strict_out = run(&[
+        "meta",
+        "--strict",
+        "examples/db/expand_contract_safe.sqlm",
+    ]);
+    let s_stdout = String::from_utf8_lossy(&strict_out.stdout);
+    let s_stderr = String::from_utf8_lossy(&strict_out.stderr);
+    assert_eq!(
+        strict_out.status.code(),
+        Some(2),
+        "expected exit 2 for auto-detected .sqlm meta --strict\nstdout:\n{s_stdout}\nstderr:\n{s_stderr}"
+    );
+    assert!(
+        s_stderr.contains("not supported with native domain \"sql_migration\""),
+        "expected native domain unsupported message, got stderr:\n{s_stderr}\nstdout:\n{s_stdout}"
+    );
+}

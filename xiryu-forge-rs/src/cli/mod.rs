@@ -2697,7 +2697,15 @@ fn cmd_meta_with_registry(
         return CliErr::msg("--domain and --frontend-plugin cannot be used together")
             .print_and_exit();
     }
-    if domain.is_none() && frontend_plugin.is_none() {
+    let auto_native_domain = domain.is_none()
+        && frontend_plugin.is_none()
+        && crate::verified_domain_registry::resolve_verified_domain(
+            registry,
+            None,
+            Some(&spec_path),
+        )
+        .is_some();
+    if domain.is_none() && frontend_plugin.is_none() && !auto_native_domain {
         let mut bad = Vec::new();
         if auto_steps.is_some() {
             bad.push("--auto-steps");
