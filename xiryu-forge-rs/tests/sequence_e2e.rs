@@ -1101,3 +1101,174 @@ eventually tx.pc == done and q.len == 1
         "expected queue step liveness-support mutant to disable guard while preserving enqueue clause:\n{so}"
     );
 }
+
+#[test]
+fn meta_normalizes_multiline_step_macro_clauses() {
+    let dir = temp_dir("meta_multiline_step_macro");
+    let schema_path = dir.join("macro_multiline.toml");
+    std::fs::write(
+        &schema_path,
+        r#"
+[domain]
+name = "macro_multiline"
+default_mode = "ltl_complete"
+allowed_modes = ["bmc", "ltl", "ltl_complete"]
+default_steps = 4
+
+[features]
+state_machine = false
+sequences = true
+
+[steps.deploy_pair]
+params = [
+  { name = "a", type = "flag" },
+  { name = "b", type = "flag" },
+]
+distinct_params = [["a", "b"]]
+steps = [
+  { suffix = "main", clauses = "when not {a}\n  set {a}" },
+  { suffix = "audit", clauses = "when {a} and not {b} set {b}" },
+]
+
+[[examples]]
+name = "ok"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 3
+var a
+var b
+init not a and not b
+sequence deploy {
+  apply roll: deploy_pair(a, b)
+}
+forbid b and not a
+"""
+
+[[examples]]
+name = "reach_b"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 3
+var a
+var b
+init not a and not b
+sequence deploy {
+  apply roll: deploy_pair(a, b)
+}
+forbid b
+"""
+"#,
+    )
+    .expect("write multiline macro schema");
+
+    let spec_path = dir.join("macro_multiline.dsl");
+    std::fs::write(
+        &spec_path,
+        r#"
+mode ltl_complete
+steps 4
+var a
+var b
+init not a and not b
+sequence deploy {
+  apply roll: deploy_pair(a, b)
+}
+action idle: deploy.pc == done => unchanged(a, b)
+weak_fair deploy.roll_main
+weak_fair deploy.roll_audit
+eventually deploy.pc == done
+"#,
+    )
+    .expect("write multiline macro spec");
+
+    let out_weak = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ]);
+    let so_weak = stdout_str(&out_weak);
+    let se_weak = stderr_str(&out_weak);
+    assert!(
+        matches!(out_weak.status.code(), Some(0) | Some(1)),
+        "default weakening meta exit={:?}\nstdout={so_weak}\nstderr={se_weak}",
+        out_weak.status.code()
+    );
+    assert!(
+        !so_weak.contains("SPEC ERROR") && !so_weak.contains("INCONCLUSIVE"),
+        "default weakening must not produce SPEC ERROR/INCONCLUSIVE mutants:\n{so_weak}"
+    );
+    assert!(
+        !so_weak.contains("\\u{a}"),
+        "default weakening label must normalize embedded newlines:\n{so_weak}"
+    );
+    for expected in [
+        "step roll_main: when not a set a  [drop when]",
+        "step roll_audit: when a and not b set b  [drop when]",
+        "step roll_audit: when a and not b set b  [drop guard conjunct: a]",
+        "step roll_audit: when a and not b set b  [drop guard conjunct: not b]",
+    ] {
+        assert!(
+            so_weak.contains(expected),
+            "default weakening missing `{expected}`:\n{so_weak}"
+        );
+    }
+
+    let json_path = dir.join("macro_multiline_liveness.json");
+    let out_liv = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        "--check-liveness-support",
+        "--json-out",
+        json_path.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ]);
+    let so_liv = stdout_str(&out_liv);
+    let se_liv = stderr_str(&out_liv);
+    assert!(
+        matches!(out_liv.status.code(), Some(0) | Some(1)),
+        "liveness-support meta exit={:?}\nstdout={so_liv}\nstderr={se_liv}",
+        out_liv.status.code()
+    );
+    assert!(
+        !so_liv.contains("SPEC ERROR") && !so_liv.contains("INCONCLUSIVE"),
+        "liveness-support must not produce SPEC ERROR/INCONCLUSIVE mutants:\n{so_liv}"
+    );
+    assert!(
+        !so_liv.contains("\\u{a}"),
+        "liveness-support label must normalize embedded newlines:\n{so_liv}"
+    );
+    let liv_section = so_liv
+        .split("[meta] Liveness support:")
+        .nth(1)
+        .expect("missing [meta] Liveness support: section");
+    let liv_section = liv_section.split("[meta] Groups:").next().unwrap_or(liv_section);
+    for expected in [
+        "step roll_main: when not a set a  [disable transition]",
+        "step roll_audit: when a and not b set b  [disable transition]",
+    ] {
+        assert!(
+            liv_section.contains(expected),
+            "liveness-support missing `{expected}`:\n{so_liv}"
+        );
+    }
+
+    let report = std::fs::read_to_string(&json_path).expect("read liveness json report");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        !report.contains("SPEC ERROR"),
+        "liveness json report must not contain SPEC ERROR:\n{report}"
+    );
+    assert!(
+        report.contains("\"group\":\"step_macro:deploy:roll\""),
+        "liveness json report missing step_macro:deploy:roll group:\n{report}"
+    );
+    assert!(
+        report.contains("step roll_main: when not a set a  [disable transition]")
+            && report.contains("step roll_audit: when a and not b set b  [disable transition]"),
+        "liveness json report missing normalized expanded leaf entries:\n{report}"
+    );
+}

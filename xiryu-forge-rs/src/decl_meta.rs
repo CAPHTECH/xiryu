@@ -713,6 +713,14 @@ impl DeclStepMacroCtx {
     }
 }
 
+fn normalize_inline_step_clauses(raw: &str) -> String {
+    raw.split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn wrap_sequence_replacement(
     original_lines: &[&str],
     idx: usize,
@@ -915,20 +923,31 @@ fn mutate_sequence_entry(
                 file,
                 line_no,
             ) {
+                let normalized_clauses: Vec<String> = expanded
+                    .steps
+                    .iter()
+                    .map(|x| normalize_inline_step_clauses(&x.clauses))
+                    .collect();
                 let rendered_steps: Vec<String> = expanded
                         .steps
                         .iter()
-                        .map(|x| format!("  step {}: {}", x.label, x.clauses))
+                        .zip(normalized_clauses.iter())
+                        .map(|(x, clauses)| format!("  step {}: {clauses}", x.label))
                         .collect();
                     let rendered_refs: Vec<&str> =
                         rendered_steps.iter().map(String::as_str).collect();
-                    for (si, es) in expanded.steps.iter().enumerate() {
+                    for (si, (es, clauses)) in expanded
+                        .steps
+                        .iter()
+                        .zip(normalized_clauses.iter())
+                        .enumerate()
+                    {
                         let mut local_muts: Vec<MutantCase> = Vec::new();
                         let mut local_seen: HashSet<String> = HashSet::new();
                         let step_strip = rendered_steps[si].trim();
-                        if let Some(arrow_pos) = split_top_level_arrow_imp(&es.clauses) {
-                            let guard_s = es.clauses[..arrow_pos].trim();
-                            let eff_s = es.clauses[arrow_pos + 2..].trim();
+                        if let Some(arrow_pos) = split_top_level_arrow_imp(clauses) {
+                            let guard_s = clauses[..arrow_pos].trim();
+                            let eff_s = clauses[arrow_pos + 2..].trim();
                             if !guard_s.is_empty() && guard_s != "true" {
                                 add_decl_mutant(
                                     &mut local_muts,
@@ -976,7 +995,7 @@ fn mutate_sequence_entry(
                                     }
                                 }
                             }
-                        } else if !es.clauses.trim().is_empty() {
+                        } else if !clauses.trim().is_empty() {
                             let pfx = format!("  step {}:", es.label);
                             mutate_clauses_when(
                                 schema,
@@ -989,7 +1008,7 @@ fn mutate_sequence_entry(
                                 loc,
                                 step_strip,
                                 &pfx,
-                                &es.clauses,
+                                clauses,
                                 line_allow_mode,
                                 true,
                             );
@@ -2022,15 +2041,26 @@ fn mutate_sequence_step_liveness_support(
         ) else {
             return;
         };
+        let normalized_clauses: Vec<String> = expanded
+            .steps
+            .iter()
+            .map(|x| normalize_inline_step_clauses(&x.clauses))
+            .collect();
         let rendered_steps: Vec<String> = expanded
             .steps
             .iter()
-            .map(|x| format!("  step {}: {}", x.label, x.clauses))
+            .zip(normalized_clauses.iter())
+            .map(|(x, clauses)| format!("  step {}: {clauses}", x.label))
             .collect();
         let rendered_refs: Vec<&str> = rendered_steps.iter().map(String::as_str).collect();
-        for (si, es) in expanded.steps.iter().enumerate() {
+        for (si, (es, clauses)) in expanded
+            .steps
+            .iter()
+            .zip(normalized_clauses.iter())
+            .enumerate()
+        {
             let Some((desc, replacement_line)) =
-                disable_step_replacement(&es.label, &es.clauses, "  ", allowed_kws)
+                disable_step_replacement(&es.label, clauses, "  ", allowed_kws)
             else {
                 continue;
             };
