@@ -616,3 +616,80 @@ fn e2e_loop_identifier_in_sequence_guard_vs_forbidden_statements() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn diff_reports_changed_sequence_step_and_modified_var() {
+    let schema = "examples/declarative/sequence_flow.toml";
+    let dir = temp_dir("diff_seq_affected");
+
+    // Identical sequence step labels (`tx.prepare`, `tx.commit`); only `tx.commit` guard changes.
+    // Because `tx.prepare` already sets `prepared`, no witness needs to fire on a mismatch, so
+    // reporting `tx.commit` and `committed` requires structural sequence-step comparison.
+    let guard_left = dir.join("guard_left.dsl");
+    let guard_right = dir.join("guard_right.dsl");
+    std::fs::write(
+        &guard_left,
+        "mode bmc\nsteps 4\nvar prepared\nvar committed\nvar untouched\ninit not prepared and not committed and not untouched\nsequence tx {\n  step prepare: set prepared\n  step commit: set committed\n}\nforbid committed and not prepared\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &guard_right,
+        "mode bmc\nsteps 4\nvar prepared\nvar committed\nvar untouched\ninit not prepared and not committed and not untouched\nsequence tx {\n  step prepare: set prepared\n  step commit: when prepared set committed\n}\nforbid committed and not prepared\n",
+    )
+    .unwrap();
+    let out_guard = run_xiryu(&[
+        "diff",
+        "--domain",
+        schema,
+        "--json",
+        guard_left.to_str().unwrap(),
+        guard_right.to_str().unwrap(),
+    ]);
+    let so_guard = stdout_str(&out_guard);
+    let se_guard = stderr_str(&out_guard);
+    assert!(
+        matches!(out_guard.status.code(), Some(0) | Some(1)),
+        "guard diff exit={:?}\nstdout={so_guard}\nstderr={se_guard}",
+        out_guard.status.code()
+    );
+    assert!(
+        so_guard.contains("\"affected_actions\":[\"tx.commit\"]"),
+        "expected tx.commit in affected_actions:\n{so_guard}"
+    );
+    assert!(
+        so_guard.contains("\"affected_vars\":[\"committed\"]"),
+        "expected committed in affected_vars:\n{so_guard}"
+    );
+
+    // Effect-only change on `tx.commit` (same step labels): both old and new modified vars are reported.
+    let eff_right = dir.join("eff_right.dsl");
+    std::fs::write(
+        &eff_right,
+        "mode bmc\nsteps 4\nvar prepared\nvar committed\nvar untouched\ninit not prepared and not committed and not untouched\nsequence tx {\n  step prepare: set prepared\n  step commit: set untouched\n}\nforbid committed and not prepared\n",
+    )
+    .unwrap();
+    let out_eff = run_xiryu(&[
+        "diff",
+        "--domain",
+        schema,
+        "--json",
+        guard_left.to_str().unwrap(),
+        eff_right.to_str().unwrap(),
+    ]);
+    let so_eff = stdout_str(&out_eff);
+    let se_eff = stderr_str(&out_eff);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        matches!(out_eff.status.code(), Some(0) | Some(1)),
+        "effect diff exit={:?}\nstdout={so_eff}\nstderr={se_eff}",
+        out_eff.status.code()
+    );
+    assert!(
+        so_eff.contains("\"affected_actions\":[\"tx.commit\"]"),
+        "expected tx.commit in affected_actions:\n{so_eff}"
+    );
+    assert!(
+        so_eff.contains("\"affected_vars\":[\"committed\",\"untouched\"]"),
+        "expected committed and untouched in affected_vars:\n{so_eff}"
+    );
+}

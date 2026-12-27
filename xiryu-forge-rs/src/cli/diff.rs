@@ -1215,13 +1215,47 @@ struct AffectedElements {
 }
 
 fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> AffectedElements {
+    #[derive(PartialEq, Eq)]
+    struct ActSnap<'a> {
+        guard: &'a xiryu_decl_ir::BoolExpr,
+        effect: &'a xiryu_decl_ir::BoolExpr,
+        modified: &'a [String],
+        sym_writes: &'a [xiryu_decl_ir::SymWriteTarget],
+    }
+    fn collect_act_snaps(decl: &DeclarativeSpec) -> BTreeMap<String, ActSnap<'_>> {
+        let mut map = BTreeMap::new();
+        for a in &decl.actions {
+            map.insert(
+                a.label.clone(),
+                ActSnap {
+                    guard: &a.guard,
+                    effect: &a.effect,
+                    modified: &a.modified,
+                    sym_writes: &a.sym_writes,
+                },
+            );
+        }
+        for seq in &decl.sequences {
+            for step in &seq.steps {
+                map.insert(
+                    seq.step_action_label(&step.label),
+                    ActSnap {
+                        guard: &step.guard,
+                        effect: &step.effect,
+                        modified: &step.modified,
+                        sym_writes: &step.sym_writes,
+                    },
+                );
+            }
+        }
+        map
+    }
+
     let mut actions = BTreeSet::new();
-    let old_acts: BTreeMap<&str, &xiryu_decl_ir::ActionDef> =
-        old.decl.actions.iter().map(|a| (a.label.as_str(), a)).collect();
-    let new_acts: BTreeMap<&str, &xiryu_decl_ir::ActionDef> =
-        new.decl.actions.iter().map(|a| (a.label.as_str(), a)).collect();
-    let mut act_names: BTreeSet<&str> = old_acts.keys().copied().collect();
-    act_names.extend(new_acts.keys().copied());
+    let old_acts = collect_act_snaps(&old.decl);
+    let new_acts = collect_act_snaps(&new.decl);
+    let mut act_names: BTreeSet<&str> = old_acts.keys().map(String::as_str).collect();
+    act_names.extend(new_acts.keys().map(String::as_str));
     for name in act_names {
         if old_acts.get(name) != new_acts.get(name) {
             actions.insert(name.to_owned());
@@ -1263,7 +1297,7 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
     }
     for aname in &actions {
         if let Some(act) = old_acts.get(aname.as_str()) {
-            for mod_v in &act.modified {
+            for mod_v in act.modified {
                 vars.insert(
                     old_disp
                         .get(mod_v.as_str())
@@ -1273,7 +1307,7 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
             }
         }
         if let Some(act) = new_acts.get(aname.as_str()) {
-            for mod_v in &act.modified {
+            for mod_v in act.modified {
                 vars.insert(
                     new_disp
                         .get(mod_v.as_str())
