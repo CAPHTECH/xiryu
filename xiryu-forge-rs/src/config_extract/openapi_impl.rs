@@ -31,6 +31,7 @@ impl OpenApiExtractor for DefaultOpenApiExtractor {
         };
 
         let version = parse_version(root_map)?;
+        reject_any_external_ref(doc)?;
         let (servers, has_insecure_http_server) = parse_servers(root_map)?;
 
         let mut visited_refs = Vec::new();
@@ -224,6 +225,41 @@ fn resolve_pointer<'a>(root: &'a Val, pointer: &str) -> Option<&'a Val> {
         };
     }
     Some(current)
+}
+
+fn reject_any_external_ref(doc: &Val) -> Result<(), OpenApiExtractError> {
+    let mut stack: Vec<(&Val, bool)> = vec![(doc, false)];
+    while let Some((node, inside_schema_properties)) = stack.pop() {
+        match node {
+            Val::Map(entries) => {
+                if !inside_schema_properties {
+                    if let Some(ref_val) = map_get(entries, "$ref") {
+                        let Some(ref_str) = ref_val.as_str() else {
+                            return Err(OpenApiExtractError::ExternalRefForbidden(
+                                "$ref value must be a local JSON Pointer string starting with '#/'"
+                                    .to_string(),
+                            ));
+                        };
+                        if !ref_str.starts_with("#/") {
+                            return Err(OpenApiExtractError::ExternalRefForbidden(format!(
+                                "external or non-pointer $ref is forbidden: '{ref_str}'"
+                            )));
+                        }
+                    }
+                }
+                for (k, v) in entries {
+                    stack.push((v, !inside_schema_properties && k == "properties"));
+                }
+            }
+            Val::List(items) => {
+                for item in items {
+                    stack.push((item, false));
+                }
+            }
+            Val::Null | Val::Bool(_) | Val::Int(_) | Val::Float(_) | Val::Str(_) => {}
+        }
+    }
+    Ok(())
 }
 
 fn resolve_local_ref<'a>(

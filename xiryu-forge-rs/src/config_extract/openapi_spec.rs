@@ -426,6 +426,85 @@ paths:
             extractor.extract_model(&missing),
             Err(OpenApiExtractError::UnresolvedRef(_))
         ));
+
+        let nested_ext_block = yaml(
+            r#"
+openapi: "3.0.3"
+servers:
+  - url: https://api.example.com
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+paths:
+  /items:
+    get:
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          $ref: "https://evil.example/a.json"
+"#,
+        );
+        assert!(matches!(
+            extractor.extract_model(&nested_ext_block),
+            Err(OpenApiExtractError::ExternalRefForbidden(_))
+        ));
+
+        let nested_ext_flow = yaml(
+            r#"
+openapi: "3.0.3"
+servers:
+  - url: https://api.example.com
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+paths:
+  /items: {get: {security: [{bearerAuth: []}], responses: {"200": {$ref: "https://evil.example/a.json"}}}}
+"#,
+        );
+        assert!(matches!(
+            extractor.extract_model(&nested_ext_flow),
+            Err(OpenApiExtractError::ExternalRefForbidden(_))
+        ));
+
+        let nested_local_and_prop_ref = yaml(
+            r##"
+openapi: "3.0.3"
+servers:
+  - url: https://api.example.com
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Item:
+      type: object
+      properties:
+        "$ref":
+          type: string
+paths:
+  /items:
+    get:
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+"##,
+        );
+        let ok_nested = extractor
+            .extract_model(&nested_local_and_prop_ref)
+            .expect("nested local $ref and schema property named '$ref' must pass");
+        assert_eq!(ok_nested.endpoints.len(), 1);
+        assert!(ok_nested.endpoints[0].authenticated);
     }
 
     /// Oracle: `[Q1]` Swagger 2.0 and unknown `securitySchemes` references fail closed.
