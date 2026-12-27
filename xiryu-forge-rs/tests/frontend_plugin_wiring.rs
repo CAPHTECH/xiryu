@@ -2614,3 +2614,91 @@ sys.stdout.flush()
         "unexpected error: {err:?}"
     );
 }
+
+#[test]
+fn plugin_grandchild_holding_stdin_open_terminates_group_and_fails_closed() {
+    use xiryu_forge_rs::frontend_plugin_spec::{
+        FrontendPluginError, PluginCommand, PluginLimits, PluginRole, PluginRunner,
+    };
+    use xiryu_forge_rs::frontend_plugin_stdio::StdioPluginRunner;
+
+    let tmp = TempDir::new("r16-grandchild-stdin");
+    let pid_file = tmp.path.join("grandchild.pid");
+    let script = tmp.path.join("grandchild_stdin_tier1.py");
+    fs::write(
+        &script,
+        r#"import json, subprocess, sys
+child = subprocess.Popen(
+    [sys.executable, "-B", "-c", "import time; time.sleep(5)"],
+    stdin=0,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+)
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    fh.write(str(child.pid))
+print(json.dumps({
+    "protocol": "xiryu-frontend/v1",
+    "ok": True,
+    "schema_toml": "[domain]\nname = \"grandchild_stdin_sm\"\n",
+    "dsl_text": "states s0\ninitial s0\n",
+    "origin": "grandchild-stdin/1.0",
+}))
+sys.stdout.flush()
+"#,
+    )
+    .unwrap();
+
+    let cmd = PluginCommand {
+        argv: vec![
+            python3(),
+            "-B".to_string(),
+            script.to_string_lossy().into_owned(),
+            pid_file.to_string_lossy().into_owned(),
+        ],
+    };
+    let large_source = "a".repeat(2 * 1024 * 1024);
+    let request = format!(
+        r#"{{"protocol":"xiryu-frontend/v1","mode":"tier1","op":"compile","source":"{large_source}","source_name":"big.kv"}}"#
+    );
+    let mut runner = StdioPluginRunner::silent(Some(tmp.path.clone()));
+    let err = runner
+        .run(PluginRole::Tier1, &cmd, &request, &PluginLimits::default())
+        .expect_err("grandchild holding stdin open after exit 0 must fail closed");
+    assert_eq!(err.exit_code(), 2);
+    assert!(
+        matches!(err, FrontendPluginError::Io { ref detail } if detail.contains("tier1 plugin request delivery did not finish cleanly")),
+        "unexpected error: {err:?}"
+    );
+
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        let pid_str = fs::read_to_string(&pid_file).expect("grandchild pid file written");
+        let pid: i32 = pid_str.trim().parse().expect("valid grandchild pid");
+        assert!(pid > 0, "unexpected pid: {pid}");
+
+        let is_alive = |p: i32| -> bool {
+            // Treat zombie processes on Linux as terminated even if PID 1 hasn't reaped them yet.
+            if let Ok(stat) = fs::read_to_string(format!("/proc/{p}/stat")) {
+                if let Some(after_comm) = stat.rsplit_once(") ").map(|(_, rest)| rest) {
+                    if after_comm.starts_with('Z') {
+                        return false;
+                    }
+                }
+            }
+            // SAFETY: signal 0 only checks whether the process exists.
+            unsafe { kill(p, 0) == 0 }
+        };
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while is_alive(pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(
+            !is_alive(pid),
+            "grandchild pid {pid} should have been terminated with the plugin process group"
+        );
+    }
+}

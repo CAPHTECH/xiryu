@@ -581,12 +581,15 @@ impl PluginRunner for StdioPluginRunner {
 
         let mut stdout_drain_incomplete = false;
         let mut stderr_drain_incomplete = false;
+        let mut stdin_delivery_incomplete = false;
         let out_rem = wait_thread_bounded(out_handle, DRAIN_GRACE);
         let err_rem = wait_thread_bounded(err_handle, DRAIN_GRACE);
-        if (out_rem.is_some() || err_rem.is_some()) && !killed {
-            // Grandchild kept stdout/stderr open after leader exited; terminate the process group.
+        let writer_rem = wait_thread_bounded(writer_handle, DRAIN_GRACE);
+        if (out_rem.is_some() || err_rem.is_some() || writer_rem.is_some()) && !killed {
+            // Grandchild kept stdin/stdout/stderr open after leader exited; terminate the process group.
             stdout_drain_incomplete = out_rem.is_some();
             stderr_drain_incomplete = err_rem.is_some();
+            stdin_delivery_incomplete = writer_rem.is_some();
             group::kill(&mut child, &mut tie);
             killed = true;
             if let Some(h) = out_rem {
@@ -595,8 +598,11 @@ impl PluginRunner for StdioPluginRunner {
             if let Some(h) = err_rem {
                 let _ = wait_thread_bounded(h, DRAIN_GRACE);
             }
+            if let Some(h) = writer_rem {
+                let _ = wait_thread_bounded(h, DRAIN_GRACE);
+            }
         } else if !killed {
-            // Release Unix group handle cleanly once child and readers have finished.
+            // Release Unix group handle cleanly once child, readers, and writer have finished.
             group::release();
         }
         if killed {
@@ -605,7 +611,6 @@ impl PluginRunner for StdioPluginRunner {
             }
             group::release();
         }
-        let writer_rem = wait_thread_bounded(writer_handle, DRAIN_GRACE);
         let _ = files;
 
         if interrupted {
@@ -640,7 +645,7 @@ impl PluginRunner for StdioPluginRunner {
             && !stderr_truncated
             && status.is_some_and(|s| s.success())
         {
-            if writer_rem.is_some() {
+            if stdin_delivery_incomplete {
                 return Err(FrontendPluginError::Io {
                     detail: format!(
                         "{} plugin request delivery did not finish cleanly",
