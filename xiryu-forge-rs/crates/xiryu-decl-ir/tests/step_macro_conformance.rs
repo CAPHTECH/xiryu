@@ -513,6 +513,74 @@ fn expand_alpha_renames_bound_vars_without_capturing_caller_arg() {
     assert_eq!(exp2.steps[0].clauses, "when (({b})) and ((ready)) set ok");
 }
 
+/// Oracle: `[Q5]` bound variables inside quantifiers within nested `MacroCall` argument
+/// templates are alpha-renamed BEFORE placeholder substitution so caller identifiers cannot be
+/// captured while substituted free variables remain untouched.
+#[test]
+fn expand_alpha_renames_quantifiers_in_nested_macro_call_args() {
+    let planner = DefaultStepMacroPlanner;
+    let defs = vec![
+        def(
+            "inner",
+            vec![param("p", "expr")],
+            vec![],
+            vec![leaf("s", "when {p} set ok")],
+        ),
+        def(
+            "outer",
+            vec![param("cond", "expr")],
+            vec![],
+            vec![call_step(
+                "in",
+                "inner",
+                &["forall(n in workers: n.ready and {cond})"],
+            )],
+        ),
+    ];
+    let mut alloc = fresh_alloc();
+    let exp = planner
+        .expand_call(
+            &defs,
+            &call_req("seq", "c", "outer", &["n"]),
+            &StepMacroLimits::default(),
+            &mut alloc,
+        )
+        .expect("nested macro call arg alpha-renaming expansion must succeed");
+
+    assert_eq!(exp.steps.len(), 1);
+    let clauses = &exp.steps[0].clauses;
+    assert!(
+        !clauses.contains("forall(n in"),
+        "quantifier binder `n` was not alpha-renamed: {clauses:?}"
+    );
+    assert!(
+        !clauses.contains("n.ready"),
+        "quantifier body reference `n.ready` was not alpha-renamed: {clauses:?}"
+    );
+    assert!(
+        clauses.contains("forall(__"),
+        "expected fresh alpha-renamed binder in clauses: {clauses:?}"
+    );
+
+    let after_forall = clauses
+        .split_once("forall(")
+        .map(|(_, rest)| rest)
+        .expect("clauses must contain `forall(`");
+    let fresh_binder = after_forall
+        .split_once(" in ")
+        .map(|(b, _)| b)
+        .expect("clauses must contain ` in ` after quantifier binder");
+    assert!(
+        fresh_binder.starts_with("__bv_"),
+        "expected fresh binder from fresh_alloc(), got {fresh_binder:?} in {clauses:?}"
+    );
+    assert_eq!(
+        clauses,
+        &format!("when (forall({fresh_binder} in workers: {fresh_binder}.ready and (n))) set ok"),
+        "expected fresh binder to rename only bound occurrences while preserving substituted free `n`"
+    );
+}
+
 /// Oracle: `[Q5]` every `param.kind == "expr"` value substituted at top-level or nested
 /// `MacroCall` is wrapped in `(...)` unless already enclosed by a single balanced outer `(...)`
 /// pair spanning the full string.
