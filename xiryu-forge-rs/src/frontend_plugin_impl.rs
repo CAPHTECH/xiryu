@@ -44,6 +44,34 @@ fn sanitize_diag(s: &str, max_chars: usize) -> String {
     printable(&prefix).chars().take(max_chars).collect()
 }
 
+fn join_bounded_argv(argv: &[String], max_chars: usize) -> String {
+    if max_chars == 0 || argv.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut count = 0usize;
+    for (idx, arg) in argv.iter().enumerate() {
+        if idx > 0 {
+            if count >= max_chars {
+                break;
+            }
+            out.push(' ');
+            count += 1;
+        }
+        for ch in arg.chars() {
+            if count >= max_chars {
+                break;
+            }
+            out.push(ch);
+            count += 1;
+        }
+        if count >= max_chars {
+            break;
+        }
+    }
+    out
+}
+
 fn validate_limits(limits: &PluginLimits) -> Result<(), FrontendPluginError> {
     let zero_field = if limits.timeout_ms == 0 {
         Some("timeout_ms")
@@ -799,8 +827,14 @@ fn validate_unique_semantics_ids(
 }
 
 impl FrontendPluginEngine for DefaultFrontendPluginEngine {
-    fn unsandboxed_warning(&self, role: PluginRole, argv: &[String]) -> String {
-        let sanitized_cmd = printable(&argv.join(" "));
+    fn unsandboxed_warning_with_limit(
+        &self,
+        role: PluginRole,
+        argv: &[String],
+        max_diagnostic_chars: usize,
+    ) -> String {
+        let joined = join_bounded_argv(argv, max_diagnostic_chars);
+        let sanitized_cmd = sanitize_diag(&joined, max_diagnostic_chars);
         format!(
             "{UNSANDBOXED_PLUGIN_WARNING_PREFIX} ({}): {sanitized_cmd} (xiryu provides no OS sandbox or Wasm runtime; isolate untrusted plugins externally)",
             role.as_str()
@@ -965,7 +999,11 @@ impl FrontendPluginEngine for DefaultFrontendPluginEngine {
         validate_limits(&config.limits)?;
         validate_command("tier1", &config.command)?;
 
-        let warnings = vec![self.unsandboxed_warning(PluginRole::Tier1, &config.command.argv)];
+        let warnings = vec![self.unsandboxed_warning_with_limit(
+            PluginRole::Tier1,
+            &config.command.argv,
+            config.limits.max_diagnostic_chars,
+        )];
         let req_json = self
             .build_request_json(PluginRole::Tier1, source, source_name)
             .to_json_string();
@@ -1022,8 +1060,16 @@ impl FrontendPluginEngine for DefaultFrontendPluginEngine {
         }
 
         let warnings = vec![
-            self.unsandboxed_warning(PluginRole::Tier2Translator, &config.translator.argv),
-            self.unsandboxed_warning(PluginRole::Tier2Reference, &config.reference.argv),
+            self.unsandboxed_warning_with_limit(
+                PluginRole::Tier2Translator,
+                &config.translator.argv,
+                config.limits.max_diagnostic_chars,
+            ),
+            self.unsandboxed_warning_with_limit(
+                PluginRole::Tier2Reference,
+                &config.reference.argv,
+                config.limits.max_diagnostic_chars,
+            ),
         ];
 
         // Path A: lower via translator executable; abort immediately on failure without invoking Path B.

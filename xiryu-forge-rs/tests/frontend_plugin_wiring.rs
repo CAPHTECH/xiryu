@@ -3492,3 +3492,133 @@ print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}
         panic!("expected top-level JSON object in:\n{report_text}");
     }
 }
+
+#[test]
+fn unsandboxed_warning_caps_long_argv_to_max_diagnostic_chars() {
+    let tmp = TempDir::new("warn-cap");
+    let plugin_py = tmp.path.join("cap_tier1.py");
+    let spec_path = tmp.path.join("cap.kv");
+    fs::write(&spec_path, "placeholder\n").unwrap();
+
+    fs::write(
+        &plugin_py,
+        r#"import json, sys
+sys.dont_write_bytecode = True
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier1" and req["op"] == "compile"
+schema = """
+[domain]
+name = "cap_warn_sm"
+description = "Minimal tier1 schema for warning cap test"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[limits]
+max_steps = 4
+max_states = 4
+max_enums = 4
+max_enum_values = 4
+max_flags = 4
+max_ints = 0
+max_int_width = 0
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 4
+
+[features]
+state_machine = false
+initial_required = false
+roles = false
+users = false
+flags = true
+vars = false
+ints = false
+enums = false
+init = true
+assume = false
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"""
+dsl = """
+mode bmc
+steps 1
+flags ok
+action stay:
+invariant not ok
+"""
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "origin": "cap-warn-plugin/1.0", "schema_toml": schema, "dsl_text": dsl}))
+"#,
+    )
+    .unwrap();
+
+    let long_arg = "a".repeat(200);
+    let manifest = tmp.path.join("cap_tier1.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier1\"\ncommand = [{py:?}, \"-B\", {sc:?}, \"--extra\", {extra:?}]\n[limits]\nmax_diagnostic_chars = 48\n",
+            py = python3(),
+            sc = plugin_py.to_string_lossy(),
+            extra = long_arg,
+        ),
+    )
+    .unwrap();
+
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run xiryu with long argv and max_diagnostic_chars = 48");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("[xiryu] Result: VERIFIED"),
+        "stdout:\n{stdout}"
+    );
+
+    let head = "[xiryu] WARNING: unsandboxed external stdio plugin execution (tier1): ";
+    let tail = " (xiryu provides no OS sandbox";
+    let warn_line = stderr
+        .lines()
+        .find(|line| line.starts_with(head))
+        .unwrap_or_else(|| panic!("missing unsandboxed warning line in stderr:\n{stderr}"));
+    let rest = warn_line.strip_prefix(head).unwrap();
+    let end = rest
+        .rfind(tail)
+        .unwrap_or_else(|| panic!("missing suffix marker in warning line: {warn_line:?}"));
+    let cmd = &rest[..end];
+    assert!(
+        cmd.chars().count() <= 48,
+        "expected capped command <= 48 chars, got {}: {cmd:?}",
+        cmd.chars().count()
+    );
+    assert!(
+        !cmd.chars().any(|c| c.is_control()),
+        "capped command contained control char: {cmd:?}"
+    );
+    assert!(
+        !stderr.contains(&"a".repeat(60)),
+        "stderr leaked uncapped long argv:\n{stderr}"
+    );
+}

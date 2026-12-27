@@ -448,7 +448,11 @@ impl PluginRunner for StdioPluginRunner {
         }
 
         if self.emit_warnings_to_stderr {
-            let warn = DefaultFrontendPluginEngine.unsandboxed_warning(role, &cmd_desc.argv);
+            let warn = DefaultFrontendPluginEngine.unsandboxed_warning_with_limit(
+                role,
+                &cmd_desc.argv,
+                limits.max_diagnostic_chars,
+            );
             let _ = writeln!(std::io::stderr(), "{warn}");
         }
 
