@@ -1222,6 +1222,13 @@ fn run(
     tier1_origins.sort();
     tier1_origins.dedup();
     let tier1_origin = (!tier1_origins.is_empty()).then(|| tier1_origins.join(", "));
+    if let (Some(ref dname), Some(ref origin)) = (&tier2_domain, &tier1_origin) {
+        return Err(CliErr::msg(format!(
+            "TIER CONFLICT: cannot mix native Tier 2 domain {:?} with Tier 1 external frontend origin ({})",
+            dname, origin
+        ))
+        .into());
+    }
     let terminal_parser = StateExpr::new(&design, "--terminal", None);
     let terminal = make_or(
         terminals

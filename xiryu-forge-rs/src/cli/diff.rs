@@ -1567,6 +1567,7 @@ struct NonSearchContext<'a> {
     affected_vars: &'a [String],
     affected_properties: &'a [String],
     code_refs: &'a [crate::evidence::CodeRef],
+    tier1_origins: &'a [String],
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1651,13 +1652,44 @@ fn render_non_search_outcome(
         if let Some(dc) = domain_comp {
             fields.push(("domain_comparison".into(), dc.to_json()));
         }
+        if !ctx.tier1_origins.is_empty() {
+            let joined = ctx.tier1_origins.join(", ");
+            fields.push((
+                "frontend_origins".into(),
+                Json::Array(ctx.tier1_origins.iter().cloned().map(Json::Str).collect()),
+            ));
+            fields.push((
+                "unmodeled".into(),
+                Json::Str(crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    &joined,
+                )),
+            ));
+        }
         out.push_str(&Json::Object(fields).to_json_string());
         out.push('\n');
     } else {
         use std::fmt::Write;
         let _ = writeln!(out, "[xiryu] Result: {status}");
         let _ = writeln!(out, "[xiryu] Detail: {detail}");
-        let _ = writeln!(out, "[xiryu] Scope: {scope}");
+        if !ctx.tier1_origins.is_empty() {
+            let joined = ctx.tier1_origins.join(", ");
+            let _ = writeln!(
+                out,
+                "[xiryu] Assurance: {}",
+                crate::frontend_plugin_stdio::tier1_assurance_line(&joined)
+            );
+            let _ = writeln!(
+                out,
+                "[xiryu] Scope: {scope}; unmodeled: {}",
+                crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    &joined
+                )
+            );
+        } else {
+            let _ = writeln!(out, "[xiryu] Scope: {scope}");
+        }
         let _ = writeln!(out, "[xiryu] Evidence: {evidence}");
         if let CertOutcome::Rejected { kind, .. } = &cert {
             let _ = writeln!(out, "[xiryu] Kernel proof: REJECTED ({kind})");
@@ -1743,8 +1775,22 @@ enum DualClassification {
         old_assumes: Vec<String>,
         new_assumes: Vec<String>,
         assumes_changed: bool,
+        tier1_origins: Vec<String>,
     },
     ToolError(String),
+}
+
+fn collect_side_origins(old_load: &SideLoad, new_load: &SideLoad) -> Vec<String> {
+    let mut origins = Vec::new();
+    if let SideLoad::Validated(v) = old_load {
+        origins.extend(v.frontend_origins.iter().cloned());
+    }
+    if let SideLoad::Validated(v) = new_load {
+        origins.extend(v.frontend_origins.iter().cloned());
+    }
+    origins.sort();
+    origins.dedup();
+    origins
 }
 
 fn classify_dual_domain_loads(
@@ -1756,6 +1802,7 @@ fn classify_dual_domain_loads(
     new_schema_name: &str,
     spec_label: &str,
 ) -> DualClassification {
+    let tier1_origins = collect_side_origins(&old_load, &new_load);
     let old_status = old_load.status_label();
     let new_status = new_load.status_label();
     let old_error = old_load.error_detail();
@@ -1801,6 +1848,7 @@ fn classify_dual_domain_loads(
                 old_assumes: vec![],
                 new_assumes: vec![],
                 assumes_changed: false,
+                tier1_origins,
             }
         }
         (SideLoad::ToolError(m), _)
@@ -1828,6 +1876,7 @@ fn classify_dual_domain_loads(
                 old_assumes: vec![],
                 new_assumes: vec![],
                 assumes_changed: false,
+                tier1_origins,
             }
         }
         (SideLoad::Validated(_), SideLoad::RejectedSyntax(_)) => {
@@ -1847,6 +1896,7 @@ fn classify_dual_domain_loads(
                 old_assumes: vec![],
                 new_assumes: vec![],
                 assumes_changed: false,
+                tier1_origins,
             }
         }
         (SideLoad::RejectedSyntax(_), SideLoad::Validated(_)) => {
@@ -1866,6 +1916,7 @@ fn classify_dual_domain_loads(
                 old_assumes: vec![],
                 new_assumes: vec![],
                 assumes_changed: false,
+                tier1_origins,
             }
         }
         (SideLoad::RejectedSyntax(_), SideLoad::RejectedSyntax(_)) => {
@@ -1886,6 +1937,7 @@ fn classify_dual_domain_loads(
                 old_assumes: vec![],
                 new_assumes: vec![],
                 assumes_changed: false,
+                tier1_origins,
             }
         }
         (SideLoad::Validated(old_v), SideLoad::Validated(new_v)) => {
@@ -1915,6 +1967,7 @@ fn classify_dual_domain_loads(
                         old_assumes,
                         new_assumes,
                         assumes_changed,
+                        tier1_origins,
                     };
                 }
             };
@@ -1931,6 +1984,7 @@ fn classify_dual_domain_loads(
                     old_assumes,
                     new_assumes,
                     assumes_changed,
+                    tier1_origins,
                 };
             }
             DualClassification::Compare {
@@ -2327,6 +2381,7 @@ fn run(
                     old_assumes,
                     new_assumes,
                     assumes_changed,
+                    tier1_origins: early_origins,
                 } => {
                     let ctx = NonSearchContext {
                         depth_limit: depth,
@@ -2336,6 +2391,7 @@ fn run(
                         new_assumes: &new_assumes,
                         assumes_changed,
                         allowances: &[],
+                        tier1_origins: &early_origins,
                         ..Default::default()
                     };
                     return emit_non_search_outcome(
@@ -2388,6 +2444,7 @@ fn run(
         old_spec_sha256: Some(&old.spec_sha256),
         new_spec_sha256: Some(&new.spec_sha256),
         code_refs: &merged_refs,
+        tier1_origins: &tier1_origins,
         ..Default::default()
     };
 

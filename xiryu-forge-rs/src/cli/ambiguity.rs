@@ -1725,7 +1725,7 @@ fn run(
     if domain.is_some() && frontend_plugin.is_some() {
         return Err(CliErr::msg("--domain and --frontend-plugin cannot be used together"));
     }
-    let (model, tier2_domain, tier1_origin) = if let Some(ref mp) = frontend_plugin {
+    let (model, tier2_domain, tier1_origins) = if let Some(ref mp) = frontend_plugin {
         let manifest = crate::frontend_plugin_stdio::load_manifest(Path::new(mp))
             .map_err(|e| CliErr::msg(e.to_string()))?;
         let text = read_utf8_file(Path::new(spec_path))?;
@@ -1745,7 +1745,7 @@ fn run(
                 origins.push(origin);
                 origins.sort();
                 origins.dedup();
-                (m, None, Some(origins.join(", ")))
+                (m, None, origins)
             }
             crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
                 let cfg = check_solver()?;
@@ -1826,15 +1826,17 @@ fn run(
                     action_xry_names,
                     compare_when: None,
                 };
-                (m, Some(dname), None)
+                (m, Some(dname), Vec::new())
             }
         }
     } else {
-        let (m, t2, origins) =
+        let (m, t2, mut origins) =
             Model::load(Path::new(spec_path), domain.as_deref(), &compare_when, registry)?;
-        let tier1_origin = (!origins.is_empty()).then(|| origins.join(", "));
-        (m, t2, tier1_origin)
+        origins.sort();
+        origins.dedup();
+        (m, t2, origins)
     };
+    let tier1_origin = (!tier1_origins.is_empty()).then(|| tier1_origins.join(", "));
     let part = build_partition(&model, &input_actions, &env_actions, &internal_actions)?;
     let obs_vars = resolve_observe(&model, &observe)?;
 
@@ -1886,6 +1888,19 @@ fn run(
         _ => format!(
             "{tv_prefix}incomplete explicit powerset search stopped at budget/cutoff (no verdict)"
         ),
+    };
+
+    let evidence = if tier2_domain.is_none() {
+        if let Some(ref origin) = tier1_origin {
+            format!(
+                "{evidence}; trusted boundary: {}",
+                crate::frontend_plugin_stdio::tier1_assurance_line(origin)
+            )
+        } else {
+            evidence
+        }
+    } else {
+        evidence
     };
 
     if json {
@@ -1991,6 +2006,20 @@ fn run(
             ("trace_a".into(), tr_a_j),
             ("trace_b".into(), tr_b_j),
         ];
+        if tier2_domain.is_none() && !tier1_origins.is_empty() {
+            let joined = tier1_origins.join(", ");
+            top.push((
+                "frontend_origins".into(),
+                Json::Array(tier1_origins.iter().cloned().map(Json::Str).collect()),
+            ));
+            top.push((
+                "unmodeled".into(),
+                Json::Str(crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                    "behaviors outside the ambiguity horizon or unmodeled domain semantics",
+                    &joined,
+                )),
+            ));
+        }
         if max_findings > 1 {
             let obs_names: Vec<String> = obs_vars.iter().map(|&vi| model.var_names[vi].clone()).collect();
             let findings_json = Json::Array(

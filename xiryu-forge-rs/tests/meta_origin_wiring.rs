@@ -578,3 +578,226 @@ must_settle s0 -> s1
         2
     );
 }
+
+#[test]
+fn refine_mixed_tier2_and_tier1_fails_closed_with_tier_conflict() {
+    let root = repo_root();
+    let sqlm = root.join("examples/db/expand_contract_safe.sqlm");
+    let dsl_schema = root.join("examples/declarative/order_flow.toml");
+    let dsl = root.join("examples/declarative/generated_meta_origin.dsl");
+    let tmp = TempDir::new("xiryu-r38-refine-conflict");
+    let dummy_map = tmp.write("dummy.map", "");
+
+    for args in [
+        [
+            "refine",
+            "--design-domain",
+            "sql_migration",
+            "--req-domain",
+            dsl_schema.to_str().unwrap(),
+            sqlm.to_str().unwrap(),
+            dsl.to_str().unwrap(),
+            dummy_map.to_str().unwrap(),
+        ],
+        [
+            "refine",
+            "--design-domain",
+            dsl_schema.to_str().unwrap(),
+            "--req-domain",
+            "sql_migration",
+            dsl.to_str().unwrap(),
+            sqlm.to_str().unwrap(),
+            dummy_map.to_str().unwrap(),
+        ],
+    ] {
+        let out = run_xiryu(&args);
+        assert_eq!(
+            code(&out),
+            2,
+            "stdout={} stderr={}",
+            stdout_str(&out),
+            stderr_str(&out)
+        );
+        let err = stderr_str(&out);
+        assert!(
+            err.contains("TIER CONFLICT")
+                && err.contains("sql_migration")
+                && err.contains("openapi-gen/3.1"),
+            "stderr={err}"
+        );
+    }
+}
+
+#[test]
+fn ambiguity_json_preserves_tier1_frontend_origins_and_disclosure() {
+    let root = repo_root();
+    let schema = root.join("examples/declarative/order_flow.toml");
+    let example = root.join("examples/declarative/generated_meta_origin.dsl");
+
+    let amb_json = run_xiryu(&[
+        "ambiguity",
+        "--domain",
+        schema.to_str().unwrap(),
+        "--input-actions",
+        "pay,settle",
+        "--internal-actions",
+        "reserve,backorder",
+        "--observe",
+        "state,inventory_ok",
+        "--json",
+        example.to_str().unwrap(),
+    ]);
+    assert!(
+        matches!(code(&amb_json), 0 | 1),
+        "stdout={} stderr={}",
+        stdout_str(&amb_json),
+        stderr_str(&amb_json)
+    );
+    let aj = parse_json(&stdout_str(&amb_json)).expect("valid ambiguity json");
+    assert_eq!(aj.get("schema"), Some(&Json::Str("xiryu-ambiguity/v1".into())));
+    assert_eq!(
+        aj.get("frontend_origins").and_then(Json::as_array),
+        Some([Json::Str("openapi-gen/3.1".into())].as_slice())
+    );
+    assert!(
+        aj.get("unmodeled")
+            .and_then(Json::as_str)
+            .is_some_and(|s| s.contains("openapi-gen/3.1")
+                && s.contains("NOT independently translation-validated")),
+        "ambiguity json={}",
+        stdout_str(&amb_json)
+    );
+    assert!(
+        aj.get("evidence")
+            .and_then(Json::as_str)
+            .is_some_and(|s| s.contains("openapi-gen/3.1")
+                && s.contains("NOT independently translation-validated")),
+        "ambiguity json={}",
+        stdout_str(&amb_json)
+    );
+
+    let amb_txt = run_xiryu(&[
+        "ambiguity",
+        "--domain",
+        schema.to_str().unwrap(),
+        "--input-actions",
+        "pay,settle",
+        "--internal-actions",
+        "reserve,backorder",
+        "--observe",
+        "state,inventory_ok",
+        example.to_str().unwrap(),
+    ]);
+    assert!(
+        matches!(code(&amb_txt), 0 | 1),
+        "stdout={} stderr={}",
+        stdout_str(&amb_txt),
+        stderr_str(&amb_txt)
+    );
+    let txt = stdout_str(&amb_txt);
+    assert!(
+        txt.contains("[xiryu] Assurance:")
+            && txt.contains("openapi-gen/3.1")
+            && txt.contains("NOT independently translation-validated"),
+        "stdout={txt}"
+    );
+}
+
+#[test]
+fn diff_dual_domain_early_exit_preserves_tier1_frontend_origins() {
+    let root = repo_root();
+    let accepting = root.join("examples/declarative/order_flow.toml");
+    let rejecting = root.join("examples/declarative/sequence_flow.toml");
+    let example = root.join("examples/declarative/generated_meta_origin.dsl");
+
+    // OLD_ONLY_ACCEPTED --json
+    let old_json = run_xiryu(&[
+        "diff",
+        "--old-domain",
+        accepting.to_str().unwrap(),
+        "--new-domain",
+        rejecting.to_str().unwrap(),
+        "--json",
+        example.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        code(&old_json),
+        1,
+        "stdout={} stderr={}",
+        stdout_str(&old_json),
+        stderr_str(&old_json)
+    );
+    let oj = parse_json(&stdout_str(&old_json)).expect("valid diff json");
+    assert_eq!(oj.get("status"), Some(&Json::Str("OLD_ONLY_ACCEPTED".into())));
+    assert_eq!(
+        oj.get("frontend_origins").and_then(Json::as_array),
+        Some([Json::Str("openapi-gen/3.1".into())].as_slice())
+    );
+    assert!(
+        oj.get("unmodeled")
+            .and_then(Json::as_str)
+            .is_some_and(|s| s.contains("openapi-gen/3.1")
+                && s.contains("NOT independently translation-validated")),
+        "diff json={}",
+        stdout_str(&old_json)
+    );
+
+    // OLD_ONLY_ACCEPTED text
+    let old_txt = run_xiryu(&[
+        "diff",
+        "--old-domain",
+        accepting.to_str().unwrap(),
+        "--new-domain",
+        rejecting.to_str().unwrap(),
+        example.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        code(&old_txt),
+        1,
+        "stdout={} stderr={}",
+        stdout_str(&old_txt),
+        stderr_str(&old_txt)
+    );
+    let txt = stdout_str(&old_txt);
+    assert!(
+        txt.contains("[xiryu] Result: OLD_ONLY_ACCEPTED")
+            && txt.contains("[xiryu] Assurance:")
+            && txt.contains("[xiryu] Scope:")
+            && txt.contains("unmodeled:")
+            && txt.contains("openapi-gen/3.1")
+            && txt.contains("NOT independently translation-validated"),
+        "stdout={txt}"
+    );
+
+    // NEW_ONLY_ACCEPTED --json
+    let new_json = run_xiryu(&[
+        "diff",
+        "--old-domain",
+        rejecting.to_str().unwrap(),
+        "--new-domain",
+        accepting.to_str().unwrap(),
+        "--json",
+        example.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        code(&new_json),
+        1,
+        "stdout={} stderr={}",
+        stdout_str(&new_json),
+        stderr_str(&new_json)
+    );
+    let nj = parse_json(&stdout_str(&new_json)).expect("valid diff json");
+    assert_eq!(nj.get("status"), Some(&Json::Str("NEW_ONLY_ACCEPTED".into())));
+    assert_eq!(
+        nj.get("frontend_origins").and_then(Json::as_array),
+        Some([Json::Str("openapi-gen/3.1".into())].as_slice())
+    );
+    assert!(
+        nj.get("unmodeled")
+            .and_then(Json::as_str)
+            .is_some_and(|s| s.contains("openapi-gen/3.1")
+                && s.contains("NOT independently translation-validated")),
+        "diff json={}",
+        stdout_str(&new_json)
+    );
+}
