@@ -146,15 +146,7 @@ fn update_tier2_stages(stages_fields: &mut [(String, Json)], domain_name: &str) 
 }
 
 fn find_tier1_origin_in_dsl(dsl: &str) -> Option<usize> {
-    for (idx, line) in dsl.lines().enumerate() {
-        let trimmed = line.trim_start();
-        if let Some(after_marker) = trimmed.strip_prefix("#:") {
-            if after_marker.trim_start().starts_with("x.frontend.origin:") {
-                return Some(idx + 1);
-            }
-        }
-    }
-    None
+    crate::annotations::find_annotation_key_in_dsl(dsl, "x.frontend.origin")
 }
 
 impl VerifiedDomainRegistry for DefaultVerifiedDomainRegistry {
