@@ -39,7 +39,7 @@ pub(in crate::cli) fn load(owner: &str, path: &Path, domain: &str) -> Result<Loc
             || !m.decl.always_eventuallies.is_empty(),
         vars: m
             .decl
-            .decls
+            .effective_decls()
             .iter()
             .map(|v| DeclVarSummary {
                 display_name: decl_expr::display_name(v),

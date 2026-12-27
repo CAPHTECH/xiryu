@@ -1486,3 +1486,83 @@ fn e2e_sequence_trace_check_accepts_sequence_pc_and_steps() {
         "trace check expected CONFORMS in stdout:\nstdout={so}\nstderr={se}"
     );
 }
+
+#[test]
+fn e2e_sequence_diff_json_preserves_sequence_pc_in_trace_states() {
+    let schema = "examples/declarative/sequence_flow.toml";
+    let dir = temp_dir("diff_seq_pc_states");
+    let old_spec = dir.join("old.dsl");
+    let new_spec = dir.join("new.dsl");
+    std::fs::write(
+        &old_spec,
+        "mode bmc\nsteps 4\nvar prepared\nvar committed\nvar untouched\ninit not prepared and not committed and not untouched\nsequence tx {\n  step prepare: set prepared\n  step commit: set committed\n}\nforbid committed and not prepared\n",
+    )
+    .expect("write old.dsl");
+    std::fs::write(
+        &new_spec,
+        "mode bmc\nsteps 4\nvar prepared\nvar committed\nvar untouched\ninit not prepared and not committed and not untouched\nsequence tx {\n  step prepare: set prepared\n  step commit: set untouched\n}\nforbid committed and not prepared\n",
+    )
+    .expect("write new.dsl");
+
+    let out = run_xiryu(&[
+        "diff",
+        "--domain",
+        schema,
+        "--json",
+        old_spec.to_str().unwrap(),
+        new_spec.to_str().unwrap(),
+    ]);
+    let so = stdout_str(&out);
+    let se = stderr_str(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "diff expected CHANGED (exit 1), got {:?}\nstdout={so}\nstderr={se}",
+        out.status.code()
+    );
+    let doc = xiryu_forge_rs::json::parse_json(&so)
+        .unwrap_or_else(|e| panic!("invalid diff JSON: {e}\nstdout={so}\nstderr={se}"));
+    assert_eq!(
+        doc.get("status").and_then(|v| v.as_str()),
+        Some("CHANGED"),
+        "expected CHANGED status:\n{so}"
+    );
+
+    for trace_key in ["old_trace", "new_trace"] {
+        let trace = doc
+            .get(trace_key)
+            .and_then(|v| v.as_array())
+            .unwrap_or_else(|| panic!("missing {trace_key} array:\n{so}"));
+        assert!(
+            trace.len() >= 3,
+            "expected at least 3 trace entries in {trace_key}, got {}:\n{so}",
+            trace.len()
+        );
+        let mut pcs = Vec::new();
+        for (idx, entry) in trace.iter().enumerate() {
+            let state = entry
+                .get("state")
+                .unwrap_or_else(|| panic!("{trace_key}[{idx}] missing state:\n{so}"));
+            let pc = state
+                .get("tx.pc")
+                .and_then(|v| v.as_str())
+                .unwrap_or_else(|| panic!("{trace_key}[{idx}].state missing tx.pc:\n{so}"));
+            assert!(
+                !pc.starts_with("ev_"),
+                "{trace_key}[{idx}].state.tx.pc leaked encoded enum value `{pc}`:\n{so}"
+            );
+            assert!(
+                matches!(pc, "at_prepare" | "at_commit" | "done"),
+                "{trace_key}[{idx}].state.tx.pc unexpected value `{pc}`:\n{so}"
+            );
+            pcs.push(pc);
+        }
+        assert_eq!(
+            pcs,
+            vec!["at_prepare", "at_commit", "done"],
+            "{trace_key} did not advance tx.pc as expected:\n{so}"
+        );
+    }
+}

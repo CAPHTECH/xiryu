@@ -501,7 +501,7 @@ impl Model {
     fn state_json(&self, s: &State) -> Json {
         Json::Object(
             self.decl
-                .decls
+                .effective_decls()
                 .iter()
                 .enumerate()
                 .map(|(i, d)| {
