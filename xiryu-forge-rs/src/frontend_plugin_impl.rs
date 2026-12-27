@@ -801,7 +801,46 @@ impl FrontendPluginEngine for DefaultFrontendPluginEngine {
             });
         }
 
-        DefaultMetaOriginPolicy.attach_origin_evidence(ev, &[origin.to_string()]);
+        let has_top_origins = ev.get("frontend_origins").is_some();
+        let has_ext_origins = ev
+            .get("external_frontend")
+            .and_then(|v| v.get("origins"))
+            .is_some();
+
+        let mut merged = vec![origin.to_string()];
+        if let Some(arr) = ev
+            .get("external_frontend")
+            .and_then(|v| v.get("origins"))
+            .and_then(Json::as_array)
+        {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    if !s.is_empty() {
+                        merged.push(s.to_string());
+                    }
+                }
+            }
+        }
+        if let Some(arr) = ev.get("frontend_origins").and_then(Json::as_array) {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    if !s.is_empty() {
+                        merged.push(s.to_string());
+                    }
+                }
+            }
+        }
+        merged.sort();
+        merged.dedup();
+
+        DefaultMetaOriginPolicy.attach_origin_evidence(ev, &merged);
+        if has_top_origins || has_ext_origins {
+            upsert_object_field(
+                ev,
+                "frontend_origins",
+                Json::Array(merged.into_iter().map(Json::Str).collect()),
+            );
+        }
         upsert_object_field(
             ev,
             "frontend_plugin",
