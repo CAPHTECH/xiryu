@@ -1009,6 +1009,7 @@ fn error_kind_for(err: &FrontendPluginError) -> &'static str {
     match err {
         FrontendPluginError::Schema { .. } => "schema",
         FrontendPluginError::Spec { .. } => "spec",
+        FrontendPluginError::Limit { .. } => "limit",
         FrontendPluginError::DomainMismatch { .. }
         | FrontendPluginError::TvNotApplicable { .. } => "domain_mismatch",
         FrontendPluginError::TierConflict { .. } => "tier_conflict",

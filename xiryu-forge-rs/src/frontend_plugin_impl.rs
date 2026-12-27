@@ -9,7 +9,7 @@ use std::fs;
 
 use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
 use xiryu_decl_ir::schema::load_declarative_schema_from_source;
-use xiryu_decl_ir::DeclarativeSpec;
+use xiryu_decl_ir::{DeclError, DeclErrorKind, DeclarativeSpec};
 
 use crate::cnf::{DeclKind, Val};
 use crate::conformance::strict_json;
@@ -714,6 +714,15 @@ fn reject_tier1_origin_field(doc: &Json, role: PluginRole) -> Result<(), Fronten
     Ok(())
 }
 
+fn map_decl_error(e: DeclError, max_diag_chars: usize) -> FrontendPluginError {
+    let detail = sanitize_diag(&e.message, max_diag_chars);
+    match e.kind {
+        DeclErrorKind::Schema => FrontendPluginError::Schema { detail },
+        DeclErrorKind::Limit => FrontendPluginError::Limit { detail },
+        DeclErrorKind::Spec => FrontendPluginError::Spec { detail },
+    }
+}
+
 fn load_schema_and_parse_dsl(
     schema_toml: &str,
     dsl_text: &str,
@@ -732,11 +741,8 @@ fn load_schema_and_parse_dsl(
         .ok_or_else(|| FrontendPluginError::Io {
             detail: "non-UTF-8 temporary schema path".to_string(),
         })?;
-    let schema = load_declarative_schema_from_source(schema_path_str, None, None).map_err(|e| {
-        FrontendPluginError::Schema {
-            detail: sanitize_diag(&e.message, max_diag_chars),
-        }
-    })?;
+    let schema = load_declarative_schema_from_source(schema_path_str, None, None)
+        .map_err(|e| map_decl_error(e, max_diag_chars))?;
     parse_declarative_spec(
         &schema,
         dsl_text,
@@ -745,9 +751,7 @@ fn load_schema_and_parse_dsl(
             ..Default::default()
         },
     )
-    .map_err(|e| FrontendPluginError::Spec {
-        detail: sanitize_diag(&e.message, max_diag_chars),
-    })
+    .map_err(|e| map_decl_error(e, max_diag_chars))
 }
 
 fn upsert_object_field(ev: &mut Json, key: &str, value: Json) {

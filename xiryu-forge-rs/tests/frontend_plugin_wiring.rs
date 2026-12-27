@@ -4399,3 +4399,95 @@ print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}
         "examples/plugins/__pycache__ must not exist"
     );
 }
+
+#[test]
+fn plugin_steps_over_max_steps_reports_error_not_spec_error_for_tier1_and_tier2() {
+    let tmp = TempDir::new("plugin-limit-r40");
+    let over_limit_kv = tmp.path.join("over_limit.kv");
+    fs::write(
+        &over_limit_kv,
+        "steps 17\nstates s0, s1\ninitial s0\nflag ok\nstep go: s0 -> s1 set ok\ninvariant state != s1 or ok\n",
+    )
+    .unwrap();
+    let spec_arg = over_limit_kv.to_str().unwrap();
+
+    for manifest in ["examples/plugins/tier1.toml", "examples/plugins/tier2.toml"] {
+        // Text mode
+        let out = make_cmd(&["check", "--frontend-plugin", manifest, spec_arg])
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .output()
+            .expect("run xiryu check text mode");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let combined = format!("{stdout}\n{stderr}");
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "manifest={manifest} text exit={:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            out.status.code()
+        );
+        assert!(
+            stderr.contains("[xiryu] ERROR:"),
+            "manifest={manifest} expected `[xiryu] ERROR:` on stderr\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            !combined.contains("SPEC ERROR"),
+            "manifest={manifest} must not report SPEC ERROR\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            combined.contains("LIMIT ERROR (plugin):"),
+            "manifest={manifest} expected LIMIT ERROR (plugin):\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            combined.contains("max_steps") || combined.to_ascii_lowercase().contains("limit"),
+            "manifest={manifest} expected max_steps or limit in diagnostic\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+
+        // JSON mode
+        let jout = make_cmd(&["check", "--json", "--frontend-plugin", manifest, spec_arg])
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .output()
+            .expect("run xiryu check json mode");
+        let jstdout = String::from_utf8_lossy(&jout.stdout);
+        let jstderr = String::from_utf8_lossy(&jout.stderr);
+        assert_eq!(
+            jout.status.code(),
+            Some(2),
+            "manifest={manifest} json exit={:?}\nstdout:\n{jstdout}\nstderr:\n{jstderr}",
+            jout.status.code()
+        );
+        let doc = parse_json(jstdout.trim()).expect("valid json");
+        let res = doc
+            .get("results")
+            .and_then(Json::as_array)
+            .and_then(|a| a.first())
+            .expect("one result");
+        assert_eq!(
+            res.get("status").and_then(Json::as_str),
+            Some("ERROR"),
+            "manifest={manifest} json:\n{jstdout}"
+        );
+        let err_msg = res
+            .get("error")
+            .and_then(Json::as_str)
+            .or_else(|| res.get("message").and_then(Json::as_str))
+            .unwrap_or("");
+        assert!(
+            !err_msg.contains("SPEC ERROR"),
+            "manifest={manifest} json error must not mention SPEC ERROR: {err_msg:?}"
+        );
+        assert!(
+            err_msg.contains("LIMIT ERROR (plugin):"),
+            "manifest={manifest} json error expected LIMIT ERROR (plugin): {err_msg:?}\nfull:\n{jstdout}"
+        );
+        assert!(
+            err_msg.contains("max_steps") || err_msg.to_ascii_lowercase().contains("limit"),
+            "manifest={manifest} json error expected max_steps or limit: {err_msg:?}\nfull:\n{jstdout}"
+        );
+    }
+
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}
