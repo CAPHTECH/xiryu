@@ -755,6 +755,19 @@ fn check_frontend_plugin_specs(
             config.domain_name.as_str()
         }
     };
+    let plugin_err_ctx = match &manifest {
+        crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => Json::Null,
+        crate::frontend_plugin_stdio::PluginManifest::Tier2 { config, .. } => Json::Object(vec![
+            (
+                "frontend_plugin_mode".to_string(),
+                Json::Str("tier2".to_string()),
+            ),
+            (
+                "domain_name".to_string(),
+                Json::Str(config.domain_name.clone()),
+            ),
+        ]),
+    };
     let multi = specs.len() > 1;
     let mut worst = 0i32;
     let templates_dir = templates_dir_if_present().map(|p| p.to_string_lossy().into_owned());
@@ -792,7 +805,15 @@ fn check_frontend_plugin_specs(
                         )
                     }
                 });
-                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
+                report_domain_error_with_context(
+                    &mut output,
+                    multi,
+                    &safe_path,
+                    "ERROR",
+                    &msg,
+                    &plugin_err_ctx,
+                    ev,
+                );
                 worst = worst.max(2);
                 continue;
             }
@@ -1022,12 +1043,13 @@ fn check_frontend_plugin_specs(
                     }
                 })
             });
-            report_domain_error(
+            report_domain_error_with_context(
                 &mut output,
                 multi,
                 &safe_path,
                 status_label,
                 &tools::one_line(msg),
+                &plugin_err_ctx,
                 ev,
             );
             worst = worst.max(code as i32);
@@ -1080,7 +1102,15 @@ fn check_frontend_plugin_specs(
                             }
                         })
                     });
-                    report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
+                    report_domain_error_with_context(
+                        &mut output,
+                        multi,
+                        &safe_path,
+                        "ERROR",
+                        &msg,
+                        &plugin_err_ctx,
+                        ev,
+                    );
                     worst = worst.max(2);
                     continue;
                 }
@@ -1465,19 +1495,20 @@ fn emit_xry_export_error_evidence(
     ev
 }
 
-fn report_domain_error(
+fn report_domain_error_with_context(
     output: &mut check_json::Output,
     multi: bool,
     path: &str,
     status: &str,
     msg: &str,
+    resp_ctx: &Json,
     evidence: Option<Json>,
 ) {
     if output.enabled() {
         let mut rec = check_json::domain_record(
             path,
             status,
-            &Json::Null,
+            resp_ctx,
             Some(msg),
             false,
             false,
@@ -1497,6 +1528,17 @@ fn report_domain_error(
     } else if !output.stdout {
         println!("[xiryu] {label}: {msg}");
     }
+}
+
+fn report_domain_error(
+    output: &mut check_json::Output,
+    multi: bool,
+    path: &str,
+    status: &str,
+    msg: &str,
+    evidence: Option<Json>,
+) {
+    report_domain_error_with_context(output, multi, path, status, msg, &Json::Null, evidence);
 }
 
 fn cmd_check_with_registry(

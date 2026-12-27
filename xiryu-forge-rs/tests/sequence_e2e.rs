@@ -1793,3 +1793,53 @@ fn e2e_sequence_meta_preceding_allow_redundant_waiver() {
         "blank-line-separated waiver missing WARN (survived):\n{so_sep}"
     );
 }
+
+#[test]
+fn e2e_sequence_refine_violation_uses_step_action_label() {
+    let schema = "examples/declarative/sequence_flow.toml";
+    let after_src =
+        std::fs::read_to_string(repo_root().join("examples/declarative/sequence_after.dsl"))
+            .expect("read sequence_after.dsl");
+    assert!(
+        after_src.contains("set prepared"),
+        "sequence_after.dsl missing `set prepared`:\n{after_src}"
+    );
+
+    let dir = temp_dir("refine_step_label");
+    let broken_after = dir.join("sequence_after_broken.dsl");
+    std::fs::write(
+        &broken_after,
+        after_src.replacen("set prepared", "clear prepared", 1),
+    )
+    .expect("write broken sequence_after.dsl");
+
+    let out = run_xiryu(&[
+        "refine",
+        "--domain",
+        schema,
+        broken_after.to_str().unwrap(),
+        "examples/declarative/sequence_before.dsl",
+        "examples/declarative/sequence_step_insert_map.txt",
+    ]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let so = stdout_str(&out);
+    let se = stderr_str(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected refine violation exit 1\nstdout={so}\nstderr={se}"
+    );
+    assert!(
+        so.contains("REFINEMENT VIOLATION"),
+        "missing REFINEMENT VIOLATION:\n{so}"
+    );
+    assert!(
+        so.contains("tx.prepare"),
+        "expected human-readable step action label tx.prepare:\n{so}"
+    );
+    assert!(
+        !so.contains("sq_2_tx__prepare"),
+        "raw internal sequence action name leaked:\n{so}"
+    );
+}

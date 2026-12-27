@@ -4071,3 +4071,134 @@ fn tier2_check_scope_and_json_disclose_external_plugin() {
         "examples/plugins/__pycache__ must not exist"
     );
 }
+
+#[test]
+fn tier2_error_json_without_evidence_preserves_frontend_plugin() {
+    let tmp = TempDir::new("tier2-err-no-ev");
+    let bad_tr = tmp.path.join("faulty_translator.py");
+    let ref_py = repo_root().join("examples/plugins/tier2_reference.py");
+    let good_tr = repo_root().join("examples/plugins/tier2_translator.py");
+    let faulty_src = fs::read_to_string(&good_tr)
+        .unwrap()
+        .replace(
+            "            if set_flag:\n                tr += f\" set {set_flag}\"",
+            "            if False:\n                tr += f\" set {set_flag}\"",
+        );
+    fs::write(&bad_tr, faulty_src).unwrap();
+
+    let manifest = tmp.path.join("faulty_tier2.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"sample_kv_sm\"\ntranslator = [{py:?}, {tr:?}]\nreference = [{py:?}, {rf:?}]\n",
+            py = python3(),
+            tr = bad_tr.to_string_lossy(),
+            rf = ref_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        "--json",
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run xiryu tier2 faulty json without evidence");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    let doc = parse_json(stdout.trim()).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(
+        res.get("status").and_then(Json::as_str),
+        Some("DOMAIN MISMATCH")
+    );
+    assert_eq!(res.get("exit_code").and_then(Json::as_i64), Some(2));
+    assert!(res.get("error").and_then(Json::as_str).is_some(), "{stdout}");
+    assert!(res.get("evidence").is_none(), "must run without --evidence");
+    let fp = res
+        .get("frontend_plugin")
+        .expect("frontend_plugin metadata must be preserved on error records without --evidence");
+    assert_eq!(
+        fp.get("protocol").and_then(Json::as_str),
+        Some("xiryu-frontend/v1")
+    );
+    assert_eq!(fp.get("mode").and_then(Json::as_str), Some("tier2"));
+    assert_eq!(fp.get("domain").and_then(Json::as_str), Some("sample_kv_sm"));
+    assert_eq!(fp.get("sandboxed").and_then(Json::as_bool), Some(false));
+    assert_eq!(
+        fp.get("distinct_commands").and_then(Json::as_bool),
+        Some(true)
+    );
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}
+
+#[test]
+fn tier1_and_tier2_refine_violation_print_disclosures() {
+    let tmp = TempDir::new("refine-violation-disclosures");
+    let map_path = tmp.path.join("map.txt");
+    fs::write(
+        &map_path,
+        "state := case (state == s0) -> s0 | (state == s1) -> s1\nok := ok\n",
+    )
+    .unwrap();
+
+    let t1 = make_cmd(&[
+        "refine",
+        "--frontend-plugin",
+        "examples/plugins/tier1.toml",
+        "examples/plugins/sample_v2.kv",
+        "examples/plugins/sample.kv",
+        map_path.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run tier1 refine violation");
+    let t1_out = String::from_utf8_lossy(&t1.stdout);
+    let t1_err = String::from_utf8_lossy(&t1.stderr);
+    assert_eq!(
+        t1.status.code(),
+        Some(1),
+        "tier1 stdout:\n{t1_out}\nstderr:\n{t1_err}"
+    );
+    assert!(t1_out.contains("REFINEMENT VIOLATION"), "tier1 stdout:\n{t1_out}");
+    assert!(t1_out.contains("[xiryu] Assurance:"), "tier1 stdout:\n{t1_out}");
+    assert!(t1_out.contains("[xiryu] Scope:"), "tier1 stdout:\n{t1_out}");
+    assert!(t1_out.contains("sample-kv-frontend/1.0"), "tier1 stdout:\n{t1_out}");
+
+    let t2 = make_cmd(&[
+        "refine",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "examples/plugins/sample_v2.kv",
+        "examples/plugins/sample.kv",
+        map_path.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run tier2 refine violation");
+    let t2_out = String::from_utf8_lossy(&t2.stdout);
+    let t2_err = String::from_utf8_lossy(&t2.stderr);
+    assert_eq!(
+        t2.status.code(),
+        Some(1),
+        "tier2 stdout:\n{t2_out}\nstderr:\n{t2_err}"
+    );
+    assert!(t2_out.contains("REFINEMENT VIOLATION"), "tier2 stdout:\n{t2_out}");
+    assert!(t2_out.contains("[xiryu] Assurance:"), "tier2 stdout:\n{t2_out}");
+    assert!(t2_out.contains("[xiryu] Scope:"), "tier2 stdout:\n{t2_out}");
+    assert!(t2_out.contains("sample_kv_sm"), "tier2 stdout:\n{t2_out}");
+    assert!(t2_out.contains("1-step DRAT TV"), "tier2 stdout:\n{t2_out}");
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}

@@ -72,7 +72,12 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
 - Top level: `schema, exit_code, domain, results` (`exit_code` is the maximum over results, as in the human
   output).
 - Each result: `spec, status, exit_code, mode, steps, phase, detail, assurance, scope, unmodeled, witness,
-  translator_trace, hint, error`.
+  translator_trace, hint, error` (plus optional result-level `frontend_plugin` and `frontend_origins`, described
+  below).
+  - `frontend_plugin` (optional): emitted on Tier 2 `--frontend-plugin` result records even without `--evidence`,
+    including error records (spec read failures, plugin / `DOMAIN MISMATCH` / tier-conflict failures, and
+    `--emit-xry` write failures), as `{protocol, mode, domain, sandboxed, distinct_commands}`.
+  - `frontend_origins` (optional): array of disclosed `#: x.frontend.origin:` tokens when present on the result.
   - `assurance`: the level of the Assurance line (`translator+semantics+evaluate`, `declarative+tv+explore`,
     `none`, ...), null if the result has no Assurance line (`REJECTED` passthrough, errors).
   - `scope` / `unmodeled`: the two halves of the Scope line.

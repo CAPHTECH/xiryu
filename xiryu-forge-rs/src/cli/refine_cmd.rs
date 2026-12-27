@@ -391,10 +391,10 @@ fn replay(
     let shown = match (act, m.dd.as_ref()) {
         (Some(n), Some(dom)) => dom
             .decl
-            .actions
-            .iter()
-            .find(|a| a.xry_name == n)
-            .map_or_else(|| name.to_string(), |a| format!("{kind}({})", a.label)),
+            .effective_action_entries()
+            .into_iter()
+            .find(|(xry, _, _)| xry == n)
+            .map_or_else(|| name.to_string(), |(_, label, _)| format!("{kind}({label})")),
         (Some(n), None) => format!("{kind}({})", d.public_name(n)),
         (None, _) => name.to_string(),
     };
@@ -1269,9 +1269,22 @@ fn run(
     }
     for result in out.results {
         if let Some(trace) = result.trace {
-            return Ok(replay(&r, &m, &result.name, &trace)
-                .map(Some)
-                .map_err(public)?);
+            let msg = replay(&r, &m, &result.name, &trace).map_err(public)?;
+            if let Some(ref dname) = tier2_domain {
+                crate::verified_domain_registry::print_tier2_disclosure(
+                    dname,
+                    crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
+                    "Tier 2 native domain refinement check (1-step DRAT TV)",
+                    "anything not declared in the spec or mapping",
+                );
+            } else if let Some(ref origin) = tier1_origin {
+                crate::frontend_plugin_stdio::print_tier1_disclosure(
+                    origin,
+                    "Tier 1 external frontend plugin refinement check",
+                    "anything not declared in the spec or mapping",
+                );
+            }
+            return Ok(Some(msg));
         }
     }
     if enabled {

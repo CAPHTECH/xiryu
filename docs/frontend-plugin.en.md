@@ -115,6 +115,12 @@ Pass `--frontend-plugin <manifest.toml>` (cannot be combined with `--domain`):
   (`distinct_commands: true` records only that `translator.argv != reference.argv`;
   shared interpreters such as `python3` are allowed, and this field does not
   prove distinct underlying binaries or independent authors.)
+  Under `--json` / `--json-out`, Tier 2 `xiryu-domain-check/v1` result records
+  also emit the same `frontend_plugin` object at result level (`{protocol, mode,
+  domain, sandboxed, distinct_commands}`) even without `--evidence`, including on
+  error records (spec read failures, plugin / `DOMAIN MISMATCH` / tier-conflict
+  failures, and `--emit-xry` write failures). Tier 1 runs carry optional
+  result-level `frontend_origins` when origin tokens are present.
   Discloses residual correlated-misreading risk
   (`native_domain_correlated_misreading_risk`) in `unmodeled`.
   In `xiryu meta`, the base model passes 1-step DRAT TV while mutations run on
