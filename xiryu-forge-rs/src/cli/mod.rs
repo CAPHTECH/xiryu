@@ -2867,8 +2867,51 @@ fn cmd_meta_with_registry(
                     .and_then(Json::as_str)
                     .and_then(|line| line.strip_prefix("[meta] Base spec: "))
                     .map(str::to_string);
+                let ok_meta = resp.get("ok").and_then(Json::as_bool).unwrap_or(false);
+                let report_is_null = matches!(resp.get("json_report"), None | Some(Json::Null));
+                let meta_no_checks_log = resp
+                    .get("logs")
+                    .and_then(Json::as_array)
+                    .and_then(|logs| {
+                        logs.iter()
+                            .rev()
+                            .filter_map(Json::as_str)
+                            .find(|s| s.starts_with("[meta] FAIL: no "))
+                    })
+                    .map(str::to_string);
                 let base_failed = matches!(base_status.as_deref(), Some(s) if s != "VERIFIED");
-                let assurance_level = if base_failed {
+                let meta_failed_without_report = !base_failed
+                    && !ok_meta
+                    && if json_out.is_some() {
+                        report_is_null
+                    } else {
+                        meta_no_checks_log.is_some()
+                    };
+                let meta_failure_reason = if meta_failed_without_report {
+                    Some(
+                        meta_no_checks_log
+                            .or_else(|| {
+                                resp.get("logs")
+                                    .and_then(Json::as_array)
+                                    .and_then(|logs| {
+                                        logs.iter()
+                                            .rev()
+                                            .filter_map(Json::as_str)
+                                            .find(|s| !s.trim().is_empty())
+                                            .map(str::to_string)
+                                    })
+                            })
+                            .or_else(|| {
+                                resp.get("message")
+                                    .and_then(Json::as_str)
+                                    .map(str::to_string)
+                            })
+                            .unwrap_or_else(|| "meta produced no mutants".to_string()),
+                    )
+                } else {
+                    None
+                };
+                let assurance_level = if base_failed || meta_failed_without_report {
                     crate::verified_domain_spec::Tier2Assurance::None
                 } else {
                     crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
@@ -2891,6 +2934,10 @@ fn cmd_meta_with_registry(
                             format!(
                                 "[xiryu] Scope: Tier 2 external plugin base model passed 1-step DRAT TV ({tv_obls} obligations); mutation analysis skipped (base spec is {status}); unmodeled: {unmodeled_line}"
                             )
+                        } else if let Some(ref reason) = meta_failure_reason {
+                            format!(
+                                "[xiryu] Scope: Tier 2 external plugin base model passed 1-step DRAT TV ({tv_obls} obligations); mutation audit failed without generating mutants ({reason}); unmodeled: {unmodeled_line}"
+                            )
                         } else {
                             format!(
                                 "[xiryu] Scope: Tier 2 external plugin base model passed 1-step DRAT TV ({tv_obls} obligations); mutants run on lowered .xry without per-mutant Path B TV; unmodeled: {unmodeled_line}"
@@ -2901,11 +2948,18 @@ fn cmd_meta_with_registry(
                     if let Some((_, jr)) = entries.iter_mut().find(|(k, _)| k == "json_report") {
                         if json_out.is_some() && matches!(jr, Json::Null) {
                             let status = base_status.as_deref().unwrap_or("UNKNOWN");
-                            *jr = Json::Object(vec![
+                            let meta_status = if base_failed { "SKIPPED" } else { "FAILED" };
+                            let mut obj = vec![
                                 ("schema".to_string(), Json::Str("xiryu-meta/v1".to_string())),
                                 ("domain".to_string(), Json::Str(dname.clone())),
                                 ("source".to_string(), Json::Str(src_name)),
                                 ("base_status".to_string(), Json::Str(status.to_string())),
+                                ("meta_status".to_string(), Json::Str(meta_status.to_string())),
+                            ];
+                            if let Some(ref reason) = meta_failure_reason {
+                                obj.push(("meta_error".to_string(), Json::Str(reason.clone())));
+                            }
+                            obj.extend([
                                 (
                                     "assurance".to_string(),
                                     Json::Str(assurance_level.tag().to_string()),
@@ -2915,6 +2969,7 @@ fn cmd_meta_with_registry(
                                 ("mutants".to_string(), Json::Array(Vec::new())),
                                 ("groups".to_string(), Json::Array(Vec::new())),
                             ]);
+                            *jr = Json::Object(obj);
                         }
                         use crate::frontend_plugin_impl::DefaultFrontendPluginEngine;
                         use crate::frontend_plugin_spec::FrontendPluginEngine;
@@ -2933,10 +2988,7 @@ fn cmd_meta_with_registry(
                 }
                 let code = match base_status.as_deref() {
                     Some(status) if status != "VERIFIED" => tools::check_exit_code(status) as u8,
-                    _ => {
-                        let ok_meta = resp.get("ok").and_then(Json::as_bool).unwrap_or(false);
-                        if ok_meta { 0 } else { 1 }
-                    }
+                    _ => if ok_meta { 0 } else { 1 },
                 };
                 return ExitCode::from(code);
             }

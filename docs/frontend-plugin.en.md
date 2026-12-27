@@ -119,10 +119,16 @@ Pass `--frontend-plugin <manifest.toml>` (cannot be combined with `--domain`):
   (`native_domain_correlated_misreading_risk`) in `unmodeled`.
   In `xiryu meta`, the base model passes 1-step DRAT TV while mutations run on
   the lowered `.xry` without per-mutant Path B re-validation (disclosed in
-  `Scope:` / `unmodeled:`); `--verify-mutants-tv`, `--auto-steps`, `--strict`,
-  `--no-reachability`, and `--include-synthetic` are rejected with exit `2`.
+  `Scope:` / `unmodeled:`); mutant locations label `<src> (generated .xry)`
+  rather than original plugin source lines, and `--verify-mutants-tv`,
+  `--auto-steps`, `--strict`, `--no-reachability`, and `--include-synthetic` are
+  rejected with exit `2`.
   Matching `--domain`, a non-`VERIFIED` base spec exits `1` (`VIOLATION`), `3`
-  (`VACUOUS`/`INCONCLUSIVE`), or `4` (`REJECTED`).
+  (`VACUOUS`/`INCONCLUSIVE`), or `4` (`REJECTED`). On non-`VERIFIED` bases or
+  when a `VERIFIED` base yields no mutants (`ok: false`, exit `1`), `--json-out`
+  is overwritten with a fresh report carrying `assurance: "none"` and
+  `meta_status` (`"SKIPPED"` on non-`VERIFIED` base; `"FAILED"` with
+  `meta_error` when no mutants are generated).
   In bounded `mode ltl`, when explicit search finds a fair counterexample past
   `steps`, Tier 2 returns `INCONCLUSIVE` (`phase: "bounded_ltl_beyond_bound"`,
   exit `3`, `assurance: "none"`) and records `bounded_ltl_counterexample_beyond_bound`
