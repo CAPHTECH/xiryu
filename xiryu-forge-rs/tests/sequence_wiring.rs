@@ -287,6 +287,16 @@ forbid false
         parse_declarative_spec(&tight_schema, cross_block_spec, &ParseOptions::default())
             .expect_err("forbidden step in earlier sequence block must take precedence over later step limit");
     assert_eq!(cross_err.kind, DeclErrorKind::Spec, "unexpected error: {cross_err:?}");
+    assert!(
+        cross_err.message.contains("line 6:"),
+        "expected error attributed to forbidden step on line 6 of s1, got: {}",
+        cross_err.message
+    );
+    assert!(
+        !cross_err.message.contains("line 10:"),
+        "must not report overflow line 10 of s2, got: {}",
+        cross_err.message
+    );
 
     // 2. Repeated forbidden steps fail fast (5,000 lines with default max_sequence_steps = 32).
     let default_schema = load_schema_with_limits(&tmp, "default_r46.toml", true, None, None);
@@ -305,7 +315,89 @@ forbid false
     eprintln!("repeated_forbidden_steps (5000 lines) elapsed: {elapsed:?}");
     assert_eq!(rep_err.kind, DeclErrorKind::Spec, "unexpected error: {rep_err:?}");
     assert!(
+        rep_err.message.contains("line 6:"),
+        "expected error attributed to first forbidden step on line 6, got: {}",
+        rep_err.message
+    );
+    assert!(
         elapsed < Duration::from_secs(2),
         "5,000 repeated forbidden steps took too long ({elapsed:?}); expected fail-fast rejection"
+    );
+
+    // 3. Intra-block forbidden step followed by valid step overflow attributes to the forbidden line.
+    let intra_block_spec = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence s_intra {
+  step a: while true
+  step b: set ok
+}
+forbid false
+";
+    let intra_err =
+        parse_declarative_spec(&tight_schema, intra_block_spec, &ParseOptions::default())
+            .expect_err("intra-block forbidden step followed by overflow must fail with Spec");
+    assert_eq!(intra_err.kind, DeclErrorKind::Spec, "unexpected error: {intra_err:?}");
+    assert!(
+        intra_err.message.contains("line 6:"),
+        "expected error attributed to forbidden step on line 6, got: {}",
+        intra_err.message
+    );
+
+    // 4. Forbidden step on the opening line followed by overflow attributes to the opening line.
+    let opening_line_spec = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence s_open { step a: while true
+  step b: set ok
+}
+forbid false
+";
+    let open_err =
+        parse_declarative_spec(&tight_schema, opening_line_spec, &ParseOptions::default())
+            .expect_err("opening-line forbidden step followed by overflow must fail with Spec");
+    assert_eq!(open_err.kind, DeclErrorKind::Spec, "unexpected error: {open_err:?}");
+    assert!(
+        open_err.message.contains("line 5:"),
+        "expected error attributed to opening line 5, got: {}",
+        open_err.message
+    );
+
+    // 5. Cross-block forbidden construct inside an included file preserves the included file and line.
+    let inc_path = tmp.write("inc_forbidden.dsl", "sequence s_inc {\n  step a: while true\n}\n");
+    let main_spec = format!(
+        "\
+mode bmc
+steps 4
+var ok
+init not ok
+include {}
+sequence s2 {{
+  step x: set ok
+  step y: set ok
+}}
+forbid false
+",
+        inc_path.display()
+    );
+    let inc_err = parse_declarative_spec(
+        &tight_schema,
+        &main_spec,
+        &ParseOptions {
+            source_name: Some("main.dsl"),
+            base_dir: Some(tmp.0.as_path()),
+            ..ParseOptions::default()
+        },
+    )
+    .expect_err("forbidden step in included file must take precedence over later overflow");
+    assert_eq!(inc_err.kind, DeclErrorKind::Spec, "unexpected error: {inc_err:?}");
+    assert!(
+        inc_err.message.contains("inc_forbidden.dsl:2:"),
+        "expected included file and line 2, got: {}",
+        inc_err.message
     );
 }

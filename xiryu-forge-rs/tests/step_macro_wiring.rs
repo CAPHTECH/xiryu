@@ -1557,6 +1557,96 @@ forbid bad
 }
 
 #[test]
+fn meta_reachability_excludes_synthetic_macro_step_by_default() {
+    let tmp = TempDir::new("xiryu-r47-synth-reach");
+    let schema_path = tmp.write(
+        "synth_reach.toml",
+        r#"
+[domain]
+name = "synth_reach_test"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[features]
+state_machine = false
+sequences = true
+
+[steps.user_then_synth]
+params = [
+  { name = "ok", type = "flag" },
+  { name = "a", type = "flag" },
+  { name = "b", type = "flag" },
+]
+distinct_params = [["ok", "a"], ["a", "b"], ["ok", "b"]]
+steps = [
+  { suffix = "go", clauses = "when {ok} set {a}" },
+  { suffix = "audit", clauses = "when {a} and not {b} set {b}", role = "synthetic" },
+]
+"#,
+    );
+    let spec_path = tmp.write(
+        "synth_reach.dsl",
+        r#"
+mode bmc
+steps 1
+var ok
+var a
+var b
+init not a and not b
+sequence flow {
+  apply s: user_then_synth(ok, a, b)
+}
+forbid a and not ok
+"#,
+    );
+
+    // Default (include_synthetic = false): synthetic step s_audit is excluded from reachability
+    // warnings and counts, so strict meta exits 0 with no DEAD ACTION warning.
+    let out_def = run_xiryu(&[
+        "meta",
+        "--strict",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ]);
+    let def_combined = format!("{}\n{}", stdout_str(&out_def), stderr_str(&out_def));
+    assert_eq!(
+        code(&out_def),
+        0,
+        "meta --strict should exclude synthetic step from reachability by default:\n{def_combined}"
+    );
+    assert!(
+        !def_combined.contains("DEAD ACTION"),
+        "default meta --strict must not emit DEAD ACTION for synthetic step:\n{def_combined}"
+    );
+    assert!(
+        def_combined.contains("all 0 declared state(s) and 1 action(s) reachable (1 synthetic step(s) excluded)"),
+        "expected synthetic step exclusion summary in reachability line:\n{def_combined}"
+    );
+
+    // With --include-synthetic: s_audit is checked for reachability and fails strict meta (exit 1).
+    let out_inc = run_xiryu(&[
+        "meta",
+        "--strict",
+        "--include-synthetic",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ]);
+    let inc_combined = format!("{}\n{}", stdout_str(&out_inc), stderr_str(&out_inc));
+    assert_eq!(
+        code(&out_inc),
+        1,
+        "meta --strict --include-synthetic should fail on unreachable synthetic step:\n{inc_combined}"
+    );
+    assert!(
+        inc_combined.contains("DEAD ACTION") && inc_combined.contains("flow.s_audit"),
+        "expected DEAD ACTION for flow.s_audit with --include-synthetic:\n{inc_combined}"
+    );
+}
+
+#[test]
 fn builtin_db_migration_and_cluster_gates_pass() {
     for name in ["db_migration", "cluster"] {
         let out = run_xiryu(&["domain", "check", name]);

@@ -3171,11 +3171,28 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                         dead_states.push(s.clone());
                     }
                 }
+                let synthetic_step_xry_names: HashSet<String> = if include_synthetic {
+                    HashSet::new()
+                } else {
+                    decl_spec
+                        .sequences
+                        .iter()
+                        .flat_map(|seq| {
+                            seq.steps.iter().filter_map(|step| {
+                                (step.origin.synthetic_role.as_deref() == Some("synthetic"))
+                                    .then(|| seq.step_action_xry_name(&step.label))
+                            })
+                        })
+                        .collect()
+                };
                 let mut dead_actions = Vec::new();
                 let effective_actions = decl_spec.effective_action_entries();
                 if !(base_meta.sem_final.mode == Mode::Bmc && base_meta.sem_final.horizon == 0) {
                     for (xry_name, label, is_stutter) in &effective_actions {
-                        if !is_stutter && !reach_res.fired_actions.contains(xry_name) {
+                        if !is_stutter
+                            && !synthetic_step_xry_names.contains(xry_name)
+                            && !reach_res.fired_actions.contains(xry_name)
+                        {
                             dead_actions.push(label.clone());
                         }
                     }
@@ -3213,12 +3230,22 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     let st_count = decl_spec.states.len();
                     let act_count = effective_actions
                         .iter()
-                        .filter(|(_, _, is_stutter)| !is_stutter)
+                        .filter(|(xry_name, _, is_stutter)| {
+                            !is_stutter && !synthetic_step_xry_names.contains(xry_name)
+                        })
                         .count();
-                    logs.push(format!(
-                        "[meta] Reachability: {} state(s) explored; all {st_count} declared state(s) and {act_count} action(s) reachable",
-                        reach_res.explored_states
-                    ));
+                    if synthetic_step_xry_names.is_empty() {
+                        logs.push(format!(
+                            "[meta] Reachability: {} state(s) explored; all {st_count} declared state(s) and {act_count} action(s) reachable",
+                            reach_res.explored_states
+                        ));
+                    } else {
+                        logs.push(format!(
+                            "[meta] Reachability: {} state(s) explored; all {st_count} declared state(s) and {act_count} action(s) reachable ({} synthetic step(s) excluded)",
+                            reach_res.explored_states,
+                            synthetic_step_xry_names.len()
+                        ));
+                    }
                 }
             }
         }

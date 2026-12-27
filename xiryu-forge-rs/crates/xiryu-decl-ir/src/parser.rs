@@ -1012,9 +1012,10 @@ pub fn parse_declarative_spec(
     }
     let mut raw_sequences: Vec<RawSequence> = Vec::new();
     let mut seq_forbidden: Vec<SequenceForbiddenConstruct> = Vec::new();
+    let mut first_seq_forbidden_loc: Option<(usize, Option<String>)> = None;
     let mut seq_buf_lines: Vec<(usize, Option<String>, String)> = Vec::new();
     let mut seq_explicit_entries: usize = 0;
-    let mut seq_saw_forbidden: bool = false;
+    let mut seq_saw_forbidden: Option<(usize, Option<String>)> = None;
     let mut used_step_macros: Vec<String> = Vec::new();
     let mut fresh_bv_counter = 0usize;
     let mut step_macro_defs: Vec<StepMacroDef> = schema.step_macros.values().cloned().collect();
@@ -1052,7 +1053,8 @@ pub fn parse_declarative_spec(
                                 b_ln: usize,
                                 b_fn: Option<&str>,
                                 raw_sequences: &mut Vec<RawSequence>,
-                                seq_forbidden: &mut Vec<SequenceForbiddenConstruct>|
+                                seq_forbidden: &mut Vec<SequenceForbiddenConstruct>,
+                                first_seq_forbidden_loc: &mut Option<(usize, Option<String>)>|
      -> Result<(), DeclError> {
         let joined: String = lines
             .iter()
@@ -1144,6 +1146,7 @@ pub fn parse_declarative_spec(
                 None => (entry.as_str(), ""),
             };
             if eword == "sequence" || entry.starts_with("sequence{") {
+                first_seq_forbidden_loc.get_or_insert((sln, sfn.clone()));
                 seq_forbidden.push(SequenceForbiddenConstruct::NestedSequence {
                     parent: sname.to_string(),
                     detail: format!("line {sln}: nested `sequence` inside `{sname}`"),
@@ -1160,6 +1163,7 @@ pub fn parse_declarative_spec(
                     .split(|c| c == '(' || c == '{')
                     .next()
                     .unwrap_or(eword);
+                first_seq_forbidden_loc.get_or_insert((sln, sfn.clone()));
                 seq_forbidden.push(SequenceForbiddenConstruct::DynamicLoop {
                     sequence: sname.to_string(),
                     step: None,
@@ -1242,12 +1246,14 @@ pub fn parse_declarative_spec(
             // expressions or clause arguments.
             if let Some(first_tok) = first_non_arrow_step_keyword(body) {
                 if first_tok == "sequence" {
+                    first_seq_forbidden_loc.get_or_insert((sln, sfn.clone()));
                     seq_forbidden.push(SequenceForbiddenConstruct::NestedSequence {
                         parent: sname.to_string(),
                         detail: format!("line {sln}: nested `sequence` inside step `{lbl}`"),
                     });
                     continue;
                 } else if is_seq_forbidden_keyword(first_tok) {
+                    first_seq_forbidden_loc.get_or_insert((sln, sfn.clone()));
                     seq_forbidden.push(SequenceForbiddenConstruct::DynamicLoop {
                         sequence: sname.to_string(),
                         step: Some(lbl.to_string()),
@@ -1851,16 +1857,21 @@ pub fn parse_declarative_spec(
                         if !entry_slice.is_empty() {
                             let is_forbidden = is_seq_forbidden_entry(entry_slice);
                             if is_forbidden {
-                                seq_saw_forbidden = true;
+                                seq_saw_forbidden.get_or_insert((ln, sl.file.clone()));
                             }
                             if is_forbidden || is_seq_step_or_apply_entry(entry_slice) {
                                 seq_explicit_entries += 1;
                                 if seq_explicit_entries > schema.limits.max_sequence_steps {
-                                    if seq_saw_forbidden || !seq_forbidden.is_empty() {
+                                    if seq_saw_forbidden.is_some() || !seq_forbidden.is_empty() {
+                                        let (err_ln, err_fn) = first_seq_forbidden_loc
+                                            .as_ref()
+                                            .or(seq_saw_forbidden.as_ref())
+                                            .map(|(l, f)| (*l, f.as_deref()))
+                                            .unwrap_or((ln, fn_opt));
                                         return Err(spec_err(
                                             "forbidden dynamic loop or nested `sequence` inside `sequence`",
-                                            Some(ln),
-                                            fn_opt,
+                                            Some(err_ln),
+                                            err_fn,
                                         ));
                                     }
                                     let header = seq_buf_lines.first().map(|(_, _, t)| t.as_str());
@@ -1890,7 +1901,7 @@ pub fn parse_declarative_spec(
                     "map" => parse_map_decl(&taken, b_ln, saved_fn.as_deref(), &types, &mut maps, &mut map_map)?,
                     "sequence" => {
                         seq_explicit_entries = 0;
-                        seq_saw_forbidden = false;
+                        seq_saw_forbidden = None;
                         let taken_lines = std::mem::take(&mut seq_buf_lines);
                         parse_sequence_block(
                             &taken_lines,
@@ -1898,6 +1909,7 @@ pub fn parse_declarative_spec(
                             saved_fn.as_deref(),
                             &mut raw_sequences,
                             &mut seq_forbidden,
+                            &mut first_seq_forbidden_loc,
                         )?;
                     }
                     "action_first_match" => expand_first_match_block(
@@ -2307,27 +2319,33 @@ pub fn parse_declarative_spec(
                         fn_opt,
                         &mut raw_sequences,
                         &mut seq_forbidden,
+                        &mut first_seq_forbidden_loc,
                     )?;
                 } else if bal > 0 {
                     seq_buf_lines.clear();
                     seq_explicit_entries = 0;
-                    seq_saw_forbidden = false;
+                    seq_saw_forbidden = None;
                     if schema.features.sequences {
                         if let Some(pos) = rest.find('{') {
                             let after_open = rest[pos + 1..].trim();
                             if !after_open.is_empty() {
                                 let is_forbidden = is_seq_forbidden_entry(after_open);
                                 if is_forbidden {
-                                    seq_saw_forbidden = true;
+                                    seq_saw_forbidden.get_or_insert((ln, sl.file.clone()));
                                 }
                                 if is_forbidden || is_seq_step_or_apply_entry(after_open) {
                                     seq_explicit_entries += 1;
                                     if seq_explicit_entries > schema.limits.max_sequence_steps {
-                                        if seq_saw_forbidden || !seq_forbidden.is_empty() {
+                                        if seq_saw_forbidden.is_some() || !seq_forbidden.is_empty() {
+                                            let (err_ln, err_fn) = first_seq_forbidden_loc
+                                                .as_ref()
+                                                .or(seq_saw_forbidden.as_ref())
+                                                .map(|(l, f)| (*l, f.as_deref()))
+                                                .unwrap_or((ln, fn_opt));
                                             return Err(spec_err(
                                                 "forbidden dynamic loop or nested `sequence` inside `sequence`",
-                                                Some(ln),
-                                                fn_opt,
+                                                Some(err_ln),
+                                                err_fn,
                                             ));
                                         }
                                         return Err(seq_step_limit_err(
