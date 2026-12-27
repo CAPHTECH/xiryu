@@ -9,7 +9,8 @@ use crate::step_macro_spec::{
     ExpandedStepEntry, StepMacroCallRequest, StepMacroDef, StepMacroDefValidationInput,
     StepMacroExpansion, StepMacroGateFailure, StepMacroGateFailureKind, StepMacroGateReport,
     StepMacroLimits, StepMacroObservabilityInput, StepMacroPlanner, StepMacroRole,
-    StepMacroStepBody, STEP_MACRO_GROUP_PREFIX, STEP_MACRO_VALID_PARAM_TYPES,
+    StepMacroStepBody, MAX_STEP_MACRO_EXPANDED_BYTES, STEP_MACRO_GROUP_PREFIX,
+    STEP_MACRO_VALID_PARAM_TYPES,
 };
 
 pub struct DefaultStepMacroPlanner;
@@ -265,14 +266,30 @@ fn scan_template_placeholders(
     Ok(())
 }
 
+fn push_checked(out: &mut String, slice: &str, context: &str) -> Result<(), DeclError> {
+    let next_len = out.len().checked_add(slice.len()).ok_or_else(|| {
+        DeclError::limit(format!(
+            "{context}: expanded step macro text overflows MAX_STEP_MACRO_EXPANDED_BYTES ({MAX_STEP_MACRO_EXPANDED_BYTES})"
+        ))
+    })?;
+    if next_len > MAX_STEP_MACRO_EXPANDED_BYTES {
+        return Err(DeclError::limit(format!(
+            "{context}: expanded step macro text exceeds MAX_STEP_MACRO_EXPANDED_BYTES ({MAX_STEP_MACRO_EXPANDED_BYTES})"
+        )));
+    }
+    out.push_str(slice);
+    Ok(())
+}
+
 /// Replaces `{placeholder}` tokens in a single left-to-right pass without re-scanning
-/// substituted values.
+/// substituted values, enforcing [`MAX_STEP_MACRO_EXPANDED_BYTES`] before appending each
+/// literal segment or substituted value (`[Q8]`).
 fn substitute_placeholders(
     tmpl: &str,
     subs: &HashMap<&str, &str>,
     context: &str,
 ) -> Result<String, DeclError> {
-    let mut out = String::with_capacity(tmpl.len());
+    let mut out = String::with_capacity(tmpl.len().min(MAX_STEP_MACRO_EXPANDED_BYTES));
     let mut i = 0usize;
     let bytes = tmpl.as_bytes();
     let len = bytes.len();
@@ -300,7 +317,7 @@ fn substitute_placeholders(
                         "{context}: undeclared placeholder `{{{inner}}}` in template {tmpl:?}"
                     )));
                 };
-                out.push_str(value);
+                push_checked(&mut out, value, context)?;
                 i += 1;
             }
             b'}' => {
@@ -309,12 +326,11 @@ fn substitute_placeholders(
                 )));
             }
             _ => {
-                if let Some(ch) = tmpl[i..].chars().next() {
-                    out.push(ch);
-                    i += ch.len_utf8();
-                } else {
-                    break;
+                let start = i;
+                while i < len && bytes[i] != b'{' && bytes[i] != b'}' {
+                    i += 1;
                 }
+                push_checked(&mut out, &tmpl[start..i], context)?;
             }
         }
     }
@@ -434,6 +450,7 @@ fn expand_into<'a>(
     used_macro_set: &mut HashSet<String>,
     seen_labels: &mut HashSet<String>,
     out_steps: &mut Vec<ExpandedStepEntry>,
+    total_emitted_bytes: &mut usize,
     alloc_fresh: &mut dyn FnMut() -> String,
     validate_arg: &mut dyn FnMut(&str, &PropertyParam, &str) -> Result<String, DeclError>,
 ) -> Result<(), DeclError> {
@@ -563,6 +580,19 @@ fn expand_into<'a>(
                     let renamed = alpha_rename_template(clauses, alloc_fresh)?;
                     let expanded_clauses =
                         substitute_placeholders(&renamed, &leaf_subs, &step_ctx)?;
+                    let next_total_bytes = total_emitted_bytes
+                        .checked_add(expanded_clauses.len())
+                        .ok_or_else(|| {
+                            DeclError::limit(format!(
+                                "{step_ctx}: cumulative expanded step macro bytes overflow MAX_STEP_MACRO_EXPANDED_BYTES ({MAX_STEP_MACRO_EXPANDED_BYTES})"
+                            ))
+                        })?;
+                    if next_total_bytes > MAX_STEP_MACRO_EXPANDED_BYTES {
+                        return Err(DeclError::limit(format!(
+                            "{step_ctx}: cumulative expanded step macro bytes ({next_total_bytes}) exceed MAX_STEP_MACRO_EXPANDED_BYTES ({MAX_STEP_MACRO_EXPANDED_BYTES})"
+                        )));
+                    }
+                    *total_emitted_bytes = next_total_bytes;
 
                     let role = if effective_synthetic {
                         StepMacroRole::Synthetic
@@ -630,6 +660,7 @@ fn expand_into<'a>(
                         used_macro_set,
                         seen_labels,
                         out_steps,
+                        total_emitted_bytes,
                         alloc_fresh,
                         validate_arg,
                     )?;
@@ -988,6 +1019,7 @@ impl StepMacroPlanner for DefaultStepMacroPlanner {
         let mut used_macro_set: HashSet<String> = HashSet::new();
         let mut seen_labels: HashSet<String> = HashSet::new();
         let mut steps: Vec<ExpandedStepEntry> = Vec::new();
+        let mut total_emitted_bytes = 0usize;
 
         expand_into(
             &ctx,
@@ -1002,6 +1034,7 @@ impl StepMacroPlanner for DefaultStepMacroPlanner {
             &mut used_macro_set,
             &mut seen_labels,
             &mut steps,
+            &mut total_emitted_bytes,
             alloc_fresh,
             validate_arg,
         )?;
