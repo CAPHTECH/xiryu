@@ -361,6 +361,7 @@ fn spawn_bounded_reader(
     max_bytes: usize,
     truncated: Arc<AtomicBool>,
     buf: Arc<Mutex<Vec<u8>>>,
+    read_err: Arc<Mutex<Option<String>>>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut chunk = [0u8; 16384];
@@ -385,7 +386,15 @@ fn spawn_bounded_reader(
                     total += n;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
+                Err(e) => {
+                    let msg = e.to_string();
+                    if let Ok(mut slot) = read_err.lock() {
+                        if slot.is_none() {
+                            *slot = Some(msg);
+                        }
+                    }
+                    break;
+                }
             }
         }
     })
@@ -503,18 +512,22 @@ impl PluginRunner for StdioPluginRunner {
         let stderr_buf = Arc::new(Mutex::new(Vec::new()));
         let stdout_trunc = Arc::new(AtomicBool::new(false));
         let stderr_trunc = Arc::new(AtomicBool::new(false));
+        let stdout_read_err = Arc::new(Mutex::new(None));
+        let stderr_read_err = Arc::new(Mutex::new(None));
 
         let out_handle = spawn_bounded_reader(
             stdout,
             limits.max_stdout_bytes,
             Arc::clone(&stdout_trunc),
             Arc::clone(&stdout_buf),
+            Arc::clone(&stdout_read_err),
         );
         let err_handle = spawn_bounded_reader(
             stderr,
             limits.max_stderr_bytes,
             Arc::clone(&stderr_trunc),
             Arc::clone(&stderr_buf),
+            Arc::clone(&stderr_read_err),
         );
 
         let deadline = Instant::now() + Duration::from_millis(limits.timeout_ms);
@@ -639,6 +652,23 @@ impl PluginRunner for StdioPluginRunner {
                     which
                 ),
             });
+        }
+        if !timed_out && !stdout_truncated && !stderr_truncated {
+            for (stream_name, err_slot) in [
+                ("stdout", &stdout_read_err),
+                ("stderr", &stderr_read_err),
+            ] {
+                if let Some(msg) = err_slot.lock().ok().and_then(|mut slot| slot.take()) {
+                    return Err(FrontendPluginError::Io {
+                        detail: format!(
+                            "failed reading {} plugin {}: {}",
+                            role.as_str(),
+                            stream_name,
+                            printable(&msg)
+                        ),
+                    });
+                }
+            }
         }
         if !timed_out
             && !stdout_truncated
@@ -1658,6 +1688,52 @@ mod tests {
         assert_eq!(
             decide_poll_step(false, deadline + Duration::from_millis(5), deadline, Duration::from_millis(10)),
             PollDecision::TimedOut
+        );
+    }
+
+    #[test]
+    fn spawn_bounded_reader_retries_interrupted_and_records_read_error() {
+        struct ScriptedReader {
+            step: usize,
+        }
+
+        impl Read for ScriptedReader {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let current = self.step;
+                self.step += 1;
+                match current {
+                    0 => {
+                        let data = b"chunk";
+                        buf[..data.len()].copy_from_slice(data);
+                        Ok(data.len())
+                    }
+                    1 => Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "retry me",
+                    )),
+                    _ => Err(std::io::Error::other("boom")),
+                }
+            }
+        }
+
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let truncated = Arc::new(AtomicBool::new(false));
+        let read_err = Arc::new(Mutex::new(None));
+
+        let handle = spawn_bounded_reader(
+            ScriptedReader { step: 0 },
+            1024,
+            Arc::clone(&truncated),
+            Arc::clone(&buf),
+            Arc::clone(&read_err),
+        );
+        handle.join().expect("reader thread joins cleanly");
+
+        assert!(!truncated.load(Ordering::Acquire));
+        assert_eq!(*buf.lock().expect("buf lock"), b"chunk");
+        assert_eq!(
+            read_err.lock().expect("read_err lock").as_deref(),
+            Some("boom")
         );
     }
 }
