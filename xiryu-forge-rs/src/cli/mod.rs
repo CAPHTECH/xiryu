@@ -760,6 +760,23 @@ fn check_frontend_plugin_specs(
                     pvec.push(("templates_dir".to_string(), Json::Str(td.clone())));
                 }
                 let (ok, mut resp) = handle_decl_check(&cfg, &Json::Object(pvec));
+                if evidence {
+                    if let Json::Object(ref mut entries) = resp {
+                        if let Some((_, Json::Object(ref mut ev_entries))) =
+                            entries.iter_mut().find(|(k, _)| k == "evidence")
+                        {
+                            let input_sha = crate::sha256::sha256_hex(spec_text.as_bytes());
+                            if let Some((_, val)) =
+                                ev_entries.iter_mut().find(|(k, _)| k == "spec_sha256")
+                            {
+                                *val = Json::Str(input_sha);
+                            } else {
+                                ev_entries
+                                    .push(("spec_sha256".to_string(), Json::Str(input_sha)));
+                            }
+                        }
+                    }
+                }
                 if ok {
                     if let Err(err) = crate::frontend_plugin_stdio::apply_tier1_to_decl_check_response(
                         &mut resp,

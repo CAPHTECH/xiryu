@@ -111,6 +111,8 @@ Pass `--frontend-plugin <manifest.toml>` (cannot be combined with `--domain`):
   the lowered `.xry` without per-mutant Path B re-validation (disclosed in
   `Scope:` / `unmodeled:`); `--verify-mutants-tv`, `--auto-steps`, `--strict`,
   `--no-reachability`, and `--include-synthetic` are rejected with exit `2`.
+  Matching `--domain`, a non-`VERIFIED` base spec exits `1` (`VIOLATION`), `3`
+  (`VACUOUS`/`INCONCLUSIVE`), or `4` (`REJECTED`).
   In bounded `mode ltl`, when explicit search finds a fair counterexample past
   `steps`, Tier 2 returns `INCONCLUSIVE` (`phase: "bounded_ltl_beyond_bound"`,
   exit `3`, `assurance: "none"`) and records `bounded_ltl_counterexample_beyond_bound`

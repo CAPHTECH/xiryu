@@ -1495,3 +1495,55 @@ fn tier2_violation_labels_pipeline_trace_as_translator_trace_not_reference() {
         "stdout:\n{ok_out}"
     );
 }
+
+#[test]
+fn tier1_evidence_spec_sha256_binds_to_original_input_file() {
+    let input_path = repo_root().join("examples/plugins/sample.kv");
+    let expected_sha_out = Command::new(python3())
+        .args([
+            "-c",
+            "import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())",
+            input_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("compute expected sha256");
+    assert!(
+        expected_sha_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&expected_sha_out.stderr)
+    );
+    let expected_sha = String::from_utf8_lossy(&expected_sha_out.stdout)
+        .trim()
+        .to_string();
+    assert_eq!(expected_sha.len(), 64);
+
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier1.toml",
+        "--json",
+        "--evidence",
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run xiryu tier1 json evidence");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let doc = parse_json(stdout.trim()).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    let ev = res.get("evidence").expect("evidence present");
+    assert_eq!(
+        ev.get("spec_sha256").and_then(Json::as_str),
+        Some(expected_sha.as_str()),
+        "Tier 1 evidence.spec_sha256 must match SHA-256 of original input sample.kv"
+    );
+}
