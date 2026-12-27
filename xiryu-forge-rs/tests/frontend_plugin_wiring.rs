@@ -3937,3 +3937,137 @@ fn tier2_violation_hint_and_timeout_trace_kind() {
         "examples/plugins/__pycache__ must not exist"
     );
 }
+
+#[test]
+fn tier2_check_scope_and_json_disclose_external_plugin() {
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run xiryu tier2 text");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.contains("[xiryu] Result: VERIFIED"), "stdout:\n{stdout}");
+
+    let assurance_line = stdout
+        .lines()
+        .find(|l| l.starts_with("[xiryu] Assurance:"))
+        .expect("Assurance line present");
+    assert!(
+        assurance_line.contains("native_domain+tv+explore"),
+        "assurance_line={assurance_line}"
+    );
+    assert!(
+        assurance_line.contains("[domain: sample_kv_sm]"),
+        "assurance_line={assurance_line}"
+    );
+    assert!(
+        !assurance_line.contains("native domain frontend lowered directly"),
+        "assurance_line={assurance_line}"
+    );
+    assert!(
+        !assurance_line.contains("independent source-syntax BSemantics"),
+        "assurance_line={assurance_line}"
+    );
+    assert!(
+        assurance_line.contains("external Tier 2 plugin"),
+        "assurance_line={assurance_line}"
+    );
+    assert!(
+        assurance_line.contains("distinct commands do not prove independent implementations"),
+        "assurance_line={assurance_line}"
+    );
+
+    let scope_line = stdout
+        .lines()
+        .find(|l| l.starts_with("[xiryu] Scope:"))
+        .expect("Scope line present");
+    assert!(
+        !scope_line.contains("native domain frontend lowered directly"),
+        "scope_line={scope_line}"
+    );
+    assert!(
+        !scope_line.contains("independent source-syntax BSemantics"),
+        "scope_line={scope_line}"
+    );
+    assert!(
+        scope_line.contains("external Tier 2 plugin"),
+        "scope_line={scope_line}"
+    );
+    assert!(
+        scope_line.contains("distinct commands do not prove independent implementations"),
+        "scope_line={scope_line}"
+    );
+
+    let jout = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "--json",
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run xiryu tier2 json without evidence");
+    let jstdout = String::from_utf8_lossy(&jout.stdout);
+    let jstderr = String::from_utf8_lossy(&jout.stderr);
+    assert_eq!(jout.status.code(), Some(0), "stdout:\n{jstdout}\nstderr:\n{jstderr}");
+    let doc = parse_json(jstdout.trim()).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(res.get("status").and_then(Json::as_str), Some("VERIFIED"));
+    assert_eq!(
+        res.get("assurance").and_then(Json::as_str),
+        Some("native_domain+tv+explore")
+    );
+    let jscope = res.get("scope").and_then(Json::as_str).expect("scope present");
+    assert!(
+        !jscope.contains("native domain frontend lowered directly"),
+        "scope={jscope}"
+    );
+    assert!(
+        !jscope.contains("independent source-syntax BSemantics"),
+        "scope={jscope}"
+    );
+    assert!(jscope.contains("external Tier 2 plugin"), "scope={jscope}");
+    assert!(
+        jscope.contains("distinct commands do not prove independent implementations"),
+        "scope={jscope}"
+    );
+    let junmodeled = res
+        .get("unmodeled")
+        .and_then(Json::as_str)
+        .expect("unmodeled present");
+    assert!(
+        junmodeled.contains("correlated bugs") && junmodeled.contains("shared declarative parser"),
+        "unmodeled={junmodeled}"
+    );
+    assert!(
+        res.get("evidence").is_none(),
+        "test must run without --evidence"
+    );
+    let fp = res
+        .get("frontend_plugin")
+        .expect("frontend_plugin metadata present even without --evidence");
+    assert_eq!(
+        fp.get("protocol").and_then(Json::as_str),
+        Some("xiryu-frontend/v1")
+    );
+    assert_eq!(fp.get("mode").and_then(Json::as_str), Some("tier2"));
+    assert_eq!(fp.get("domain").and_then(Json::as_str), Some("sample_kv_sm"));
+    assert_eq!(fp.get("sandboxed").and_then(Json::as_bool), Some(false));
+    assert_eq!(
+        fp.get("distinct_commands").and_then(Json::as_bool),
+        Some(true)
+    );
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}

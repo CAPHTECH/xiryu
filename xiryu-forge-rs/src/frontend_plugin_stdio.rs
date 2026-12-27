@@ -1302,6 +1302,7 @@ pub fn check_tier2_plugin_spec(
                 ("ok".into(), Json::Bool(false)),
                 ("error_kind".into(), Json::Str(error_kind_for(&err).into())),
                 ("exit_code".into(), Json::Int(code as i64)),
+                ("frontend_plugin_mode".into(), Json::Str("tier2".into())),
                 ("message".into(), Json::Str(err.to_string())),
             ];
             if include_evidence {
@@ -1341,6 +1342,7 @@ pub fn check_tier2_plugin_spec(
                     ("error_kind".into(), Json::Str("tool".into())),
                     ("exit_code".into(), Json::Int(2)),
                     ("domain_name".into(), Json::Str(result.domain_name.clone())),
+                    ("frontend_plugin_mode".into(), Json::Str("tier2".into())),
                     ("message".into(), Json::Str(msg)),
                 ];
                 if include_evidence {
@@ -1392,6 +1394,7 @@ pub fn check_tier2_plugin_spec(
                 ("error_kind".into(), Json::Str("domain_mismatch".into())),
                 ("exit_code".into(), Json::Int(2)),
                 ("domain_name".into(), Json::Str(result.domain_name.clone())),
+                ("frontend_plugin_mode".into(), Json::Str("tier2".into())),
                 ("message".into(), Json::Str(msg)),
             ];
             if include_evidence {
@@ -1450,6 +1453,7 @@ pub fn check_tier2_plugin_spec(
         ("detail".into(), Json::Str(detail)),
         ("assurance".into(), Json::Str(assurance.key().into())),
         ("domain_name".into(), Json::Str(result.domain_name.clone())),
+        ("frontend_plugin_mode".into(), Json::Str("tier2".into())),
         (
             "tv_obligations".into(),
             Json::Int(result.tv_obligations as i64),
@@ -1513,6 +1517,7 @@ pub fn check_tier2_plugin_spec(
                 ("error_kind".into(), Json::Str(error_kind_for(&err).into())),
                 ("exit_code".into(), Json::Int(code as i64)),
                 ("domain_name".into(), Json::Str(result.domain_name)),
+                ("frontend_plugin_mode".into(), Json::Str("tier2".into())),
                 ("message".into(), Json::Str(err.to_string())),
                 ("evidence".into(), err_ev),
             ]);

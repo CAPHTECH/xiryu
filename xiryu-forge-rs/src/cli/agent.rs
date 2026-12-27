@@ -194,6 +194,8 @@ pub fn names_a_step_field(label: &str) -> bool {
 const DOMAIN_NOT_MODELED: &str = "anything not declared in the spec or not modeled by the DSFL";
 pub(super) const NATIVE_DOMAIN_SHARED_RISK: &str =
     "residual correlated-misreading risk between native domain Path A and Path B";
+pub(super) const EXTERNAL_TIER2_PLUGIN_SHARED_RISK: &str =
+    "correlated bugs between the external Tier 2 plugin translator/reference commands and the shared declarative parser used to parse the returned DSL text";
 
 /// Drop the short generic native-domain correlated-misreading clause before
 /// appending the full domain-specific disclosure from `apply_tier2_to_unmodeled`.
@@ -207,33 +209,41 @@ pub(super) fn strip_generic_native_domain_risk(unmodeled: &str) -> &str {
 }
 
 /// (what backs the verdict, the shared mistake it cannot catch); mirrors `_DOMAIN_EVIDENCE`.
-fn domain_evidence(assurance: &str) -> Option<(&'static str, &'static str)> {
-    match assurance {
-        "tv+reference" => Some((
+fn domain_evidence(assurance: &str, is_external_tier2_plugin: bool) -> Option<(&'static str, &'static str)> {
+    match (assurance, is_external_tier2_plugin) {
+        ("native_domain_tv_explore", true) => Some((
+            "external Tier 2 plugin translator returned declarative DSL parsed to .xry and a separate command supplied BSemantics (distinct commands do not prove independent implementations); 1-step DRAT TV passed and explicit-state explore() agrees",
+            EXTERNAL_TIER2_PLUGIN_SHARED_RISK,
+        )),
+        ("native_domain_tv", true) => Some((
+            "external Tier 2 plugin translator returned declarative DSL parsed to .xry and a separate command supplied BSemantics (distinct commands do not prove independent implementations); 1-step DRAT TV passed; explicit-state explore() skipped or over budget",
+            EXTERNAL_TIER2_PLUGIN_SHARED_RISK,
+        )),
+        ("tv+reference", _) => Some((
             "the translator's .xry passed 1-step translation validation against semantics() (DRAT-certified) and the independent reference evaluate() agrees",
             "a mistake shared by translator, semantics() and evaluate()",
         )),
-        "reference" => Some((
+        ("reference", _) => Some((
             "the independent reference evaluate() agrees (cross-check only; translation not validated)",
             "a mistake shared by translator and evaluate()",
         )),
-        "tv" => Some((
+        ("tv", _) => Some((
             "the translator's .xry passed 1-step translation validation against semantics() (DRAT-certified) only; the explicit reference evaluate() did not run to completion",
             "a mistake shared by translator and semantics()",
         )),
-        "declarative_tv_explore" => Some((
+        ("declarative_tv_explore", _) => Some((
             "the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees",
             "a mistake in the shared declarative frontend (both sides come from one parse)",
         )),
-        "declarative_tv" => Some((
+        ("declarative_tv", _) => Some((
             "the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) only; explicit-state explore() skipped or over budget",
             "a mistake in the shared declarative frontend (both sides come from one parse)",
         )),
-        "native_domain_tv_explore" => Some((
+        ("native_domain_tv_explore", false) => Some((
             "the native domain frontend lowered directly to DeclarativeSpec/.xry and independent source-syntax BSemantics; 1-step DRAT TV passed and explicit-state explore() agrees",
             NATIVE_DOMAIN_SHARED_RISK,
         )),
-        "native_domain_tv" => Some((
+        ("native_domain_tv", false) => Some((
             "the native domain frontend lowered directly to DeclarativeSpec/.xry and independent source-syntax BSemantics; 1-step DRAT TV passed; explicit-state explore() skipped or over budget",
             NATIVE_DOMAIN_SHARED_RISK,
         )),
@@ -249,6 +259,19 @@ pub fn domain_scope_contract(
     phase: &str,
     assurance: &str,
     trace_len: Option<usize>,
+) -> (String, String) {
+    domain_scope_contract_with_plugin(status, mode, steps, phase, assurance, trace_len, false)
+}
+
+/// (scope, unmodeled) for one `check --domain` or external Tier 2 plugin check result.
+pub fn domain_scope_contract_with_plugin(
+    status: &str,
+    mode: &str,
+    steps: usize,
+    phase: &str,
+    assurance: &str,
+    trace_len: Option<usize>,
+    is_external_tier2_plugin: bool,
 ) -> (String, String) {
     let n = steps;
     match phase {
@@ -277,7 +300,7 @@ pub fn domain_scope_contract(
     if status != "VERIFIED" && status != "VIOLATION" {
         return (scope, unmodeled);
     }
-    match domain_evidence(assurance) {
+    match domain_evidence(assurance, is_external_tier2_plugin) {
         Some((ev, shared)) => (format!("{scope}; evidence: {ev}"), format!("{unmodeled}, {shared}")),
         None => (
             "not a proof (no verdict): no independent assurance".to_string(),
@@ -597,6 +620,50 @@ mod tests {
         let stripped = strip_generic_native_domain_risk(&native_unm);
         assert!(!stripped.contains(NATIVE_DOMAIN_SHARED_RISK), "{stripped}");
         assert!(stripped.contains("not modeled by the DSFL"), "{stripped}");
+    }
+
+    #[test]
+    fn domain_scope_contract_with_plugin_uses_honest_external_tier2_wording() {
+        for (assurance, tail) in [
+            ("native_domain_tv_explore", "explicit-state explore() agrees"),
+            ("native_domain_tv", "explicit-state explore() skipped or over budget"),
+        ] {
+            let (native_scope, native_unm) =
+                domain_scope_contract_with_plugin("VERIFIED", "bmc", 5, "", assurance, None, false);
+            assert_eq!(
+                (native_scope.clone(), native_unm.clone()),
+                domain_scope_contract("VERIFIED", "bmc", 5, "", assurance, None)
+            );
+            assert!(
+                native_scope.contains("native domain frontend lowered directly"),
+                "{assurance}: {native_scope}"
+            );
+
+            let (plugin_scope, plugin_unm) =
+                domain_scope_contract_with_plugin("VERIFIED", "bmc", 5, "", assurance, None, true);
+            assert!(
+                !plugin_scope.contains("native domain frontend lowered directly"),
+                "{assurance}: {plugin_scope}"
+            );
+            assert!(
+                !plugin_scope.contains("independent source-syntax BSemantics"),
+                "{assurance}: {plugin_scope}"
+            );
+            assert!(
+                plugin_scope.contains("external Tier 2 plugin translator returned declarative DSL parsed to .xry"),
+                "{assurance}: {plugin_scope}"
+            );
+            assert!(
+                plugin_scope.contains("distinct commands do not prove independent implementations"),
+                "{assurance}: {plugin_scope}"
+            );
+            assert!(plugin_scope.contains(tail), "{assurance}: {plugin_scope}");
+            assert!(
+                plugin_unm.contains("correlated bugs")
+                    && plugin_unm.contains("shared declarative parser"),
+                "{assurance}: {plugin_unm}"
+            );
+        }
     }
 
     fn obj(pairs: &[(&str, Json)]) -> Json {

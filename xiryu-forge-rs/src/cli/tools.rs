@@ -493,6 +493,7 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
     } else {
         ""
     };
+    let is_tier2_plugin = resp.get("frontend_plugin_mode").and_then(Json::as_str) == Some("tier2");
     // Built whole before it is written, as in `print_check_result_opts`.
     let mut text = format!("[xiryu] Result: {status}{suffix}\n");
     let frontend_origins: Vec<String> = resp
@@ -510,38 +511,48 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
     if status != "REJECTED" {
         use crate::meta_origin_impl::DefaultMetaOriginPolicy;
         use crate::meta_origin_spec::MetaOriginPolicy;
-        let assurance_line = match assurance {
-            "declarative_tv_explore" => {
+        let assurance_line = match (assurance, is_tier2_plugin) {
+            ("declarative_tv_explore", _) => {
                 "declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)"
             }
-            "declarative_tv" => {
+            ("declarative_tv", _) => {
                 "declarative+tv (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed; explicit-state explore() skipped or over budget)"
             }
-            "native_domain_tv_explore" => {
+            ("native_domain_tv_explore", true) => {
+                "native_domain+tv+explore (external Tier 2 plugin translator returned declarative DSL parsed to .xry and a separate command supplied BSemantics; distinct commands do not prove independent implementations; 1-step DRAT TV passed and explicit-state explore() agreed)"
+            }
+            ("native_domain_tv", true) => {
+                "native_domain+tv (external Tier 2 plugin translator returned declarative DSL parsed to .xry and a separate command supplied BSemantics; distinct commands do not prove independent implementations; 1-step DRAT TV passed; explicit-state explore() skipped or over budget)"
+            }
+            ("native_domain_tv_explore", false) => {
                 use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
                 use crate::verified_domain_spec::{Tier2Assurance, VerifiedDomainEngine};
                 DefaultVerifiedDomainEngine.assurance_line(Tier2Assurance::NativeDomainTvExplore)
             }
-            "native_domain_tv" => {
+            ("native_domain_tv", false) => {
                 use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
                 use crate::verified_domain_spec::{Tier2Assurance, VerifiedDomainEngine};
                 DefaultVerifiedDomainEngine.assurance_line(Tier2Assurance::NativeDomainTv)
             }
-            "none" => "none (not a verdict)",
-            other => other,
+            ("none", _) => "none (not a verdict)",
+            (other, _) => other,
         };
         let tier2_domain = resp.get("domain_name").and_then(Json::as_str);
         let assurance_line = if let Some(dname) = tier2_domain
             .filter(|_| matches!(assurance, "native_domain_tv_explore" | "native_domain_tv"))
         {
-            use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
-            use crate::verified_domain_spec::{Tier2Assurance, VerifiedDomainEngine};
-            let lvl = if assurance == "native_domain_tv_explore" {
-                Tier2Assurance::NativeDomainTvExplore
+            if is_tier2_plugin {
+                format!("{assurance_line} [domain: {dname}]")
             } else {
-                Tier2Assurance::NativeDomainTv
-            };
-            DefaultVerifiedDomainEngine.apply_tier2_to_assurance("", dname, lvl)
+                use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+                use crate::verified_domain_spec::{Tier2Assurance, VerifiedDomainEngine};
+                let lvl = if assurance == "native_domain_tv_explore" {
+                    Tier2Assurance::NativeDomainTvExplore
+                } else {
+                    Tier2Assurance::NativeDomainTv
+                };
+                DefaultVerifiedDomainEngine.apply_tier2_to_assurance("", dname, lvl)
+            }
         } else {
             DefaultMetaOriginPolicy.apply_origin_to_assurance(assurance_line, &frontend_origins)
         };
@@ -555,17 +566,30 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
         text.push_str(&format!("[xiryu] Detail: {detail}\n"));
     }
     let trace_len = ttrace.map(<[Json]>::len).or(witness.map(<[Json]>::len));
-    let (scope, unmodeled) =
-        super::agent::domain_scope_contract(status, mode, steps, phase, assurance, trace_len);
+    let (scope, unmodeled) = super::agent::domain_scope_contract_with_plugin(
+        status,
+        mode,
+        steps,
+        phase,
+        assurance,
+        trace_len,
+        is_tier2_plugin,
+    );
     let unmodeled = if let Some(dname) = resp
         .get("domain_name")
         .and_then(Json::as_str)
         .filter(|_| matches!(assurance, "native_domain_tv_explore" | "native_domain_tv"))
     {
-        use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
-        use crate::verified_domain_spec::VerifiedDomainEngine;
-        let base_unmodeled = super::agent::strip_generic_native_domain_risk(&unmodeled);
-        DefaultVerifiedDomainEngine.apply_tier2_to_unmodeled(base_unmodeled, dname)
+        if is_tier2_plugin {
+            format!(
+                "{unmodeled}; residual correlated-misreading risk for external Tier 2 plugin {dname} (DRAT TV checks Path A == Path B on the parsed semantics, not against external runtime/specification intent)"
+            )
+        } else {
+            use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+            use crate::verified_domain_spec::VerifiedDomainEngine;
+            let base_unmodeled = super::agent::strip_generic_native_domain_risk(&unmodeled);
+            DefaultVerifiedDomainEngine.apply_tier2_to_unmodeled(base_unmodeled, dname)
+        }
     } else {
         use crate::meta_origin_impl::DefaultMetaOriginPolicy;
         use crate::meta_origin_spec::MetaOriginPolicy;

@@ -302,6 +302,7 @@ pub(super) fn domain_record(
     let phase = field("phase");
     let steps = resp.get("steps").and_then(Json::as_i64);
     let assurance = field("assurance");
+    let is_tier2_plugin = resp.get("frontend_plugin_mode").and_then(Json::as_str) == Some("tier2");
     let level = match assurance {
         "declarative_tv_explore" => "declarative+tv+explore",
         "declarative_tv" => "declarative+tv",
@@ -317,21 +318,28 @@ pub(super) fn domain_record(
             "everything".to_owned(),
         )
     } else {
-        let (sc, unm) = agent::domain_scope_contract(
+        let (sc, unm) = agent::domain_scope_contract_with_plugin(
             status,
             mode,
             steps.unwrap_or_default() as usize,
             phase,
             assurance,
             t.or(w).map(<[Json]>::len),
+            is_tier2_plugin,
         );
         let unm = if let Some(dname) = resp
             .get("domain_name")
             .and_then(Json::as_str)
             .filter(|_| matches!(assurance, "native_domain_tv_explore" | "native_domain_tv"))
         {
-            let base_unm = agent::strip_generic_native_domain_risk(&unm);
-            crate::verified_domain_registry::tier2_unmodeled_line(base_unm, dname)
+            if is_tier2_plugin {
+                format!(
+                    "{unm}; residual correlated-misreading risk for external Tier 2 plugin {dname} (DRAT TV checks Path A == Path B on the parsed semantics, not against external runtime/specification intent)"
+                )
+            } else {
+                let base_unm = agent::strip_generic_native_domain_risk(&unm);
+                crate::verified_domain_registry::tier2_unmodeled_line(base_unm, dname)
+            }
         } else {
             unm
         };
@@ -442,6 +450,25 @@ pub(super) fn domain_record(
             error.map_or(Json::Null, |s| Json::Str(s.into())),
         ),
     ];
+    if is_tier2_plugin {
+        let plugin_domain = resp
+            .get("domain_name")
+            .and_then(Json::as_str)
+            .map_or(Json::Null, |d| Json::Str(d.into()));
+        rec_fields.push((
+            "frontend_plugin".into(),
+            Json::Object(vec![
+                (
+                    "protocol".into(),
+                    Json::Str(crate::frontend_plugin_spec::FRONTEND_PLUGIN_PROTOCOL.into()),
+                ),
+                ("mode".into(), Json::Str("tier2".into())),
+                ("domain".into(), plugin_domain),
+                ("sandboxed".into(), Json::Bool(false)),
+                ("distinct_commands".into(), Json::Bool(true)),
+            ]),
+        ));
+    }
     if !frontend_origins.is_empty() {
         rec_fields.push((
             "frontend_origins".into(),
