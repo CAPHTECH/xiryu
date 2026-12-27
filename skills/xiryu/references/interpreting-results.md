@@ -130,6 +130,7 @@ lines exits 1 by default and 0 with this flag. F1 strengthened to `x > 0` fails
 at the initial state, so the non-triviality check passes. Liveness support
 checks can also run without weakening mutants. Inspect individual outcomes.
 Declarative `--strict` fails on property or liveness support failures too.
+For generated `.dsl` specs carrying `#: x.meta.role: synthetic`, `meta --domain` excludes synthetic targets by default across weakening, property-strengthening, and liveness-support audits (reporting the excluded count; pass `--include-synthetic` to audit them), groups results by `#: x.meta.group` with worst-outcome rollup and `#: src:` locations, and preserves `#: x.frontend.origin` even when all targets are synthetic. Any `x.frontend.origin` adds a Tier 1 trusted-boundary disclosure (`lowering to .dsl is NOT independently translation-validated`) to `[xiryu] Assurance:`, `unmodeled`, optional `frontend_origins`, and `evidence.external_frontend` (`translation_validated: false`, assumption `"external_frontend_lowering_unproved"`) without altering `kernel_certified`. Invalid or duplicate origin/meta annotations fail closed with `ANNOTATION ERROR` (exit `2`).
 A passing audit does not establish that all intended behaviors remain possible, nor does catching every weakening mutant prove observational uniqueness.
 For an old and a new declarative model use [diff](diff.md) to find a lost retry
 even when both the guard and its requirement changed together, or pass `--allow FILE`

@@ -966,7 +966,29 @@ pub fn read_xry_annotations(
     };
     let root_dir = inc.root_base.clone();
     xry_walk(text, root_dir.as_deref(), source_name, &ctx, &mut inc, &mut counters, &mut out)?;
+    validate_meta_origin(&out)?;
     Ok(out)
+}
+
+fn validate_meta_origin(out: &SpecAnnotations) -> AResult<()> {
+    use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+    use crate::meta_origin_spec::{MetaOriginError, MetaOriginPolicy};
+
+    DefaultMetaOriginPolicy.extract_spec_origin(out).map(|_| ()).map_err(|err| {
+        let (file, line) = match &err {
+            MetaOriginError::InvalidRole { file, line, .. }
+            | MetaOriginError::InvalidGroup { file, line, .. }
+            | MetaOriginError::InvalidFrontendOrigin { file, line, .. }
+            | MetaOriginError::DuplicateKey { file, line, .. } => (file.as_deref(), *line),
+        };
+        let full = err.to_string();
+        let loc_prefix = match file.filter(|s| !s.is_empty()) {
+            Some(f) => format!("{f}:{line}: "),
+            None => format!("line {line}: "),
+        };
+        let msg = full.strip_prefix(&loc_prefix).unwrap_or(&full).to_owned();
+        AnnotationError::new(file, line, msg)
+    })
 }
 
 fn val_str(v: &Val) -> String {
@@ -1388,6 +1410,7 @@ pub fn read_dsl_annotations(
             out.by_id.insert(id.clone(), ann);
         }
     }
+    validate_meta_origin(&out)?;
     Ok(out)
 }
 

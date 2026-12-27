@@ -191,6 +191,14 @@ pub fn attach_bridge_metadata(
     }
 }
 
+/// Idempotently attach Tier 1 `external_frontend` disclosure for `x.frontend.origin`
+/// annotations without modifying `kernel_certified` (`Issue #421`).
+pub fn apply_frontend_origins(ev: &mut Json, origins: &[String]) {
+    use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+    use crate::meta_origin_spec::MetaOriginPolicy;
+    DefaultMetaOriginPolicy.attach_origin_evidence(ev, origins);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XryFailStage {
     PreParse,

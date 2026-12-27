@@ -570,6 +570,7 @@ fn check_decl_specs(
             }
             let status_label = match ekind {
                 "spec" => "SPEC ERROR",
+                "annotation" => "ANNOTATION ERROR",
                 "domain_mismatch" => "DOMAIN MISMATCH",
                 _ => "ERROR",
             };
@@ -707,7 +708,7 @@ fn report_domain_error(
         }
         output.records.push(rec);
     }
-    let label = if status == "SPEC ERROR" {
+    let label = if status == "SPEC ERROR" || status == "ANNOTATION ERROR" {
         status
     } else {
         "ERROR"
@@ -1592,6 +1593,7 @@ fn cmd_meta(args: &[String]) -> ExitCode {
     let mut json_out: Option<PathBuf> = None;
     let mut check_liveness_support = false;
     let mut check_reachability = false;
+    let mut include_synthetic = false;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -1653,6 +1655,7 @@ fn cmd_meta(args: &[String]) -> ExitCode {
             }
             "--check-liveness-support" => check_liveness_support = true,
             "--check-reachability" => check_reachability = true,
+            "--include-synthetic" => include_synthetic = true,
             "--" => {
                 // End of options (argparse): everything after it is a positional, even `--help` (Issue #59).
                 for other in &args[i + 1..] {
@@ -1734,6 +1737,9 @@ fn cmd_meta(args: &[String]) -> ExitCode {
         if no_reachability {
             bad.push("--no-reachability");
         }
+        if include_synthetic {
+            bad.push("--include-synthetic");
+        }
         if !bad.is_empty() {
             return CliErr::msg(format!("{} require --domain", bad.join(" / "))).print_and_exit();
         }
@@ -1814,6 +1820,10 @@ fn cmd_meta(args: &[String]) -> ExitCode {
                 "check_reachability".to_string(),
                 Json::Bool(check_reachability),
             ),
+            (
+                "include_synthetic".to_string(),
+                Json::Bool(include_synthetic),
+            ),
         ];
         if let Some(td) = templates_dir_if_present() {
             pvec.push((
@@ -1834,6 +1844,9 @@ fn cmd_meta(args: &[String]) -> ExitCode {
                 .unwrap_or("decl-meta failed");
             return if ekind == "spec" {
                 CliErr::spec(msg).print_and_exit()
+            } else if ekind == "annotation" {
+                eprintln!("[xiryu] ANNOTATION ERROR: {msg}");
+                ExitCode::from(2)
             } else {
                 CliErr::msg(msg).print_and_exit()
             };

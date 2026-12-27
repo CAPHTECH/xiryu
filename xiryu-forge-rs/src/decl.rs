@@ -34,6 +34,7 @@ const COMPLETENESS_TITLE: &str = "Simple Product Path Witness (completeness boun
 pub(crate) enum DeclRunErr {
     Schema(String),
     Spec(String),
+    Annotation(String),
     Limit(String),
     DomainMismatch(String),
     Solver(String),
@@ -53,6 +54,7 @@ impl DeclRunErr {
         let (kind, msg) = match self {
             DeclRunErr::Schema(m) => ("schema", m.as_str()),
             DeclRunErr::Spec(m) => ("spec", m.as_str()),
+            DeclRunErr::Annotation(m) => ("annotation", m.as_str()),
             DeclRunErr::Limit(m) => ("limit", m.as_str()),
             DeclRunErr::DomainMismatch(m) => ("domain_mismatch", m.as_str()),
             DeclRunErr::Solver(m) => ("solver", m.as_str()),
@@ -71,6 +73,7 @@ impl DeclRunErr {
         match self {
             DeclRunErr::Schema(m)
             | DeclRunErr::Spec(m)
+            | DeclRunErr::Annotation(m)
             | DeclRunErr::Limit(m)
             | DeclRunErr::DomainMismatch(m)
             | DeclRunErr::Solver(m)
@@ -1855,17 +1858,78 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             include_xry,
             include_evidence,
         };
+        let has_macro_overrides = !params.disabled_macros.is_empty()
+            || !params.expr_macro_overrides.is_empty()
+            || !params.disabled_effect_macros.is_empty();
+        let spec_annotations = match crate::annotations::read_dsl_annotations(
+            spec_text,
+            &schema,
+            base_dir.as_deref(),
+            source_name,
+        ) {
+            Ok(anns) => Some(anns),
+            Err(crate::annotations::DslAnnotationError::Annotation(ae)) => {
+                let ev = include_evidence.then(|| {
+                    decl_evidence(
+                        "failed",
+                        &DeclTvEvidence::NotRun,
+                        false,
+                        None,
+                        None,
+                        None,
+                        false,
+                        false,
+                        &ExplicitOutcome::NotRun,
+                    )
+                });
+                return Err(DeclFail::with_evidence(
+                    DeclRunErr::Annotation(ae.to_string()),
+                    ev,
+                ));
+            }
+            Err(crate::annotations::DslAnnotationError::Spec(_)) if has_macro_overrides => None,
+            Err(crate::annotations::DslAnnotationError::Spec(se)) => {
+                let ev = include_evidence.then(|| {
+                    decl_evidence(
+                        "failed",
+                        &DeclTvEvidence::NotRun,
+                        false,
+                        None,
+                        None,
+                        None,
+                        false,
+                        false,
+                        &ExplicitOutcome::NotRun,
+                    )
+                });
+                return Err(DeclFail::with_evidence(DeclRunErr::from_decl(se), ev));
+            }
+        };
+        let frontend_origins = if let Some(ref anns) = spec_annotations {
+            use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+            use crate::meta_origin_spec::MetaOriginPolicy;
+            DefaultMetaOriginPolicy
+                .extract_spec_origin(anns)
+                .map_err(|e| DeclRunErr::Annotation(e.to_string()))?
+                .frontend_origins
+        } else {
+            Vec::new()
+        };
         let mut meta = verify_one_decl_with_evidence(cfg, &schema, spec_text, &params)?;
+        if !frontend_origins.is_empty() {
+            if let Json::Object(ref mut pairs) = meta.result_json {
+                pairs.push((
+                    "frontend_origins".to_string(),
+                    Json::Array(frontend_origins.iter().cloned().map(Json::Str).collect()),
+                ));
+            }
+        }
         if include_evidence {
             let spec_sha = crate::sha256::sha256_hex(spec_text.as_bytes());
-            let code_refs = crate::annotations::read_dsl_annotations(
-                spec_text,
-                &schema,
-                base_dir.as_deref(),
-                source_name,
-            )
-            .map(|anns| crate::evidence::extract_code_refs(&anns))
-            .unwrap_or_default();
+            let code_refs = spec_annotations
+                .as_ref()
+                .map(crate::evidence::extract_code_refs)
+                .unwrap_or_default();
             let status = meta
                 .result_json
                 .get("status")
@@ -1888,6 +1952,7 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                         Some(&spec_sha),
                         &code_refs,
                     );
+                    crate::evidence::apply_frontend_origins(ev, &frontend_origins);
                 }
             }
         }
@@ -1915,6 +1980,7 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             if let (Json::Object(ref mut pairs), Some(mut ev)) = (&mut resp, ev) {
                 let status_label = match fail.err {
                     DeclRunErr::Spec(_) => "SPEC ERROR",
+                    DeclRunErr::Annotation(_) => "ANNOTATION ERROR",
                     DeclRunErr::DomainMismatch(_) => "DOMAIN MISMATCH",
                     _ => "ERROR",
                 };

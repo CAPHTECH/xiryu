@@ -495,9 +495,21 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
     };
     // Built whole before it is written, as in `print_check_result_opts`.
     let mut text = format!("[xiryu] Result: {status}{suffix}\n");
+    let frontend_origins: Vec<String> = resp
+        .get("frontend_origins")
+        .and_then(Json::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
     // A REJECTED passthrough (the kernel refused a certificate) has no Assurance line, as in
     // `domain_engine.print_domain_check_result` (a plain VerifyResult) and docs/agent-output.en.md.
     if status != "REJECTED" {
+        use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+        use crate::meta_origin_spec::MetaOriginPolicy;
         let assurance_line = match assurance {
             "declarative_tv_explore" => {
                 "declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)"
@@ -508,6 +520,8 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
             "none" => "none (not a verdict)",
             other => other,
         };
+        let assurance_line =
+            DefaultMetaOriginPolicy.apply_origin_to_assurance(assurance_line, &frontend_origins);
         text.push_str(&format!("[xiryu] Assurance: {assurance_line}\n"));
     }
     for b in &blocks {
@@ -520,6 +534,11 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
     let trace_len = ttrace.map(<[Json]>::len).or(witness.map(<[Json]>::len));
     let (scope, unmodeled) =
         super::agent::domain_scope_contract(status, mode, steps, phase, assurance, trace_len);
+    let unmodeled = {
+        use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+        use crate::meta_origin_spec::MetaOriginPolicy;
+        DefaultMetaOriginPolicy.apply_origin_to_unmodeled(&unmodeled, &frontend_origins)
+    };
     text.push_str(&super::agent::scope_line(&scope, &unmodeled));
     text.push('\n');
     print!("{text}");

@@ -227,7 +227,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `check` | ネイティブ | `.xry`（`bmc` の任意 `--proof-bundle` 出力とソルバー不要 `--recheck-bundle` を含む）と宣言的 DSFL（`--domain` に組み込みテンプレートまたは `.toml`） |
 | `check --domain <Python DSFL>` | 委譲 | `domain.toml` のない `domains/<name>/`: 同梱の `sql_migration`（`.sqlm`）・`approval_flow`（`.aflow`）と `domain new` で作った DSFL |
 | `check --json` / `check --json-out` | ネイティブ | `.xry` の `xiryu-check/v1` と宣言的 DSFL の `xiryu-domain-check/v1` を出力（任意の `--evidence` で `xiryu-evidence/v1` を付与）。Python 製 DSFL は引き続き委譲（[JSON レポート](docs/agent-output.en.md)） |
-| `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否。[`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) で生存変異を分類する。全探索で差がない場合だけ、指定した観測の範囲で等価と判定する。分類によって監査のスコアと終了コードは変わらない。観測定義とレポートには別々のファイルを指定する。 |
+| `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否。既定で `#: x.meta.role: synthetic` を除外（`--include-synthetic` で監査対象に含める）し、`#: x.meta.group` での集約、`#: src:` 表示、`#: x.frontend.origin` の Tier 1 信頼境界開示に対応。[`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) で生存変異を分類する。全探索で差がない場合だけ、指定した観測の範囲で等価と判定する。分類によって監査のスコアと終了コードは変わらない。観測定義とレポートには別々のファイルを指定する。 |
 | `forge` | ネイティブ | |
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ |
 | `compose` | ネイティブ | 宣言的 DSFL・Boolean .xry を TOML / JSON で合成。退行の分岐点を確認し、SAFE の場合は `test plan generate --compose MODEL [--depth N] [--max-tuples N] --out DIR` でテストを生成。[決済と在庫の例](skills/xiryu/references/composition.md) |

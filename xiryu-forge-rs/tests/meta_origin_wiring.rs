@@ -1,0 +1,483 @@
+//! End-to-end integration tests for Issue #421 Phase C host wiring:
+//! - Fail-closed `ANNOTATION ERROR` (exit 2) for invalid `x.meta.role`, `x.meta.group`,
+//!   `x.frontend.origin`, and duplicate reserved keys in both `check` and `meta`.
+//! - `[Q2]`/`[Q3]` punctuation tokens (`._:/-`) accepted unquoted by `annotations.rs`.
+//! - Default `xiryu meta --domain` filtering of `synthetic` targets across weakening,
+//!   property-strengthening, and liveness-support categories, plus `--include-synthetic`.
+//! - Grouping by `x.meta.group` with worst-outcome rollup and `#: src:` surfacing.
+//! - Tier 1 `Assurance` / `unmodeled` / `external_frontend` disclosure on `check` and `meta`
+//!   without flipping `kernel_certified`.
+//! - `[Q9]` preserving `frontend_origins` even when every mutable target is `synthetic`.
+//! - Zero impact on handwritten `.dsl` specs (`order_safe.dsl`).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use xiryu_forge_rs::json::{parse_json, Json};
+
+static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{seq}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+
+    fn write(&self, name: &str, body: &str) -> PathBuf {
+        let p = self.0.join(name);
+        std::fs::write(&p, body).expect("write temp file");
+        p
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root")
+        .to_path_buf()
+}
+
+fn run_xiryu(args: &[&str]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_xiryu"));
+    cmd.args(args);
+    let kernel_path = repo_root().join("xiryu-kernel/target/release/xiryu-kernel");
+    if std::env::var_os("XIRYU_KERNEL").is_none() && kernel_path.exists() {
+        cmd.env("XIRYU_KERNEL", kernel_path);
+    }
+    cmd.output().expect("run xiryu")
+}
+
+fn code(out: &Output) -> i32 {
+    out.status.code().unwrap_or(-1)
+}
+
+fn stdout_str(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn stderr_str(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn include_synthetic_requires_domain() {
+    let tmp = TempDir::new("xiryu-421-nodom");
+    let spec = tmp.write(
+        "s.xry",
+        "mode bmc\nsteps 0\nvar a\ninit a\nforbid not a\n",
+    );
+    let out = run_xiryu(&["meta", "--include-synthetic", spec.to_str().unwrap()]);
+    assert_eq!(code(&out), 2, "stderr={}", stderr_str(&out));
+    assert!(
+        stderr_str(&out).contains("--include-synthetic require --domain"),
+        "stderr={}",
+        stderr_str(&out)
+    );
+}
+
+#[test]
+fn invalid_origin_and_meta_annotations_fail_closed_with_exit_2() {
+    let tmp = TempDir::new("xiryu-421-invalid");
+    let schema = repo_root().join("examples/declarative/order_flow.toml");
+
+    let cases = [
+        ("#: x.meta.role: Synthetic\n", "invalid `x.meta.role`"),
+        ("#: x.meta.role: helper\n", "invalid `x.meta.role`"),
+        ("#: x.meta.group: .leading_dot\n", "invalid `x.meta.group`"),
+        ("#: x.meta.group: \"has space\"\n", "invalid `x.meta.group`"),
+        ("#: x.frontend.origin: -bad\n", "invalid `x.frontend.origin`"),
+        (
+            "#: x.meta.role: user\n#: x.meta.role: synthetic\n",
+            "duplicate extension key",
+        ),
+    ];
+
+    for (idx, (ann, needle)) in cases.iter().enumerate() {
+        let body = format!(
+            "mode bmc\nhorizon 2\nstates s0, s1\ninitial s0\nroles r\nflags ok\n{ann}transition go: s0 -> s1 by r set ok\nforbid_state s1 when not ok\n"
+        );
+        let spec = tmp.write(&format!("bad_{idx}.dsl"), &body);
+
+        let chk = run_xiryu(&[
+            "check",
+            "--domain",
+            schema.to_str().unwrap(),
+            spec.to_str().unwrap(),
+        ]);
+        assert_eq!(code(&chk), 2, "case {idx} check stderr={}", stderr_str(&chk));
+        assert!(
+            stderr_str(&chk).contains("ANNOTATION ERROR") && stderr_str(&chk).contains(needle),
+            "case {idx} check stderr={}",
+            stderr_str(&chk)
+        );
+
+        let meta = run_xiryu(&[
+            "meta",
+            "--domain",
+            schema.to_str().unwrap(),
+            spec.to_str().unwrap(),
+        ]);
+        assert_eq!(code(&meta), 2, "case {idx} meta stderr={}", stderr_str(&meta));
+        assert!(
+            stderr_str(&meta).contains("ANNOTATION ERROR") && stderr_str(&meta).contains(needle),
+            "case {idx} meta stderr={}",
+            stderr_str(&meta)
+        );
+    }
+}
+
+#[test]
+fn annotations_accept_all_punctuation_tokens_unquoted() {
+    let tmp = TempDir::new("xiryu-421-punct");
+    let schema = repo_root().join("examples/declarative/order_flow.toml");
+    let body = r#"mode bmc
+horizon 2
+states s0, s1
+initial s0
+roles r
+flags ok
+#: x.meta.role: user
+#: x.meta.group: api.v1/orders:create-01_a
+#: x.frontend.origin: gen.v2/openapi:3.1-beta_0
+#: src: spec/orders.yaml:14:2
+transition go: s0 -> s1 by r set ok
+forbid_state s1 when not ok
+"#;
+    let spec = tmp.write("punct.dsl", body);
+    let out = run_xiryu(&[
+        "check",
+        "--json",
+        "--evidence",
+        "--domain",
+        schema.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&out), 0, "stderr={}", stderr_str(&out));
+    let j = parse_json(&stdout_str(&out)).expect("valid json");
+    let res0 = &j.get("results").and_then(Json::as_array).unwrap()[0];
+    let origins = res0.get("frontend_origins").and_then(Json::as_array).unwrap();
+    assert_eq!(origins, &[Json::Str("gen.v2/openapi:3.1-beta_0".into())]);
+    let ev = res0.get("evidence").unwrap();
+    assert_eq!(ev.get("kernel_certified"), Some(&Json::Bool(true)));
+    let ext = ev.get("external_frontend").unwrap();
+    assert_eq!(ext.get("present"), Some(&Json::Bool(true)));
+    assert_eq!(ext.get("translation_validated"), Some(&Json::Bool(false)));
+    assert_eq!(
+        ext.get("assumption"),
+        Some(&Json::Str("external_frontend_lowering_unproved".into()))
+    );
+}
+
+#[test]
+fn example_generated_meta_origin_check_meta_and_diff() {
+    let root = repo_root();
+    let schema = root.join("examples/declarative/order_flow.toml");
+    let example = root.join("examples/declarative/generated_meta_origin.dsl");
+    let tmp = TempDir::new("xiryu-421-example");
+
+    // 1. Text check discloses Tier 1 trusted boundary in Assurance and Scope/unmodeled.
+    let chk_txt = run_xiryu(&[
+        "check",
+        "--domain",
+        schema.to_str().unwrap(),
+        example.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&chk_txt), 0, "stderr={}", stderr_str(&chk_txt));
+    let chk_stdout = stdout_str(&chk_txt);
+    assert!(
+        chk_stdout.contains("[xiryu] Assurance:")
+            && chk_stdout.contains("external frontend origin: openapi-gen/3.1")
+            && chk_stdout.contains("NOT independently translation-validated"),
+        "stdout={chk_stdout}"
+    );
+    assert!(
+        chk_stdout.contains("unmodeled:")
+            && chk_stdout.contains("front-end lowering from openapi-gen/3.1 to .dsl is NOT independently translation-validated"),
+        "stdout={chk_stdout}"
+    );
+
+    // 2. JSON + evidence check preserves kernel_certified while adding external_frontend.
+    let chk_json = run_xiryu(&[
+        "check",
+        "--json",
+        "--evidence",
+        "--domain",
+        schema.to_str().unwrap(),
+        example.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&chk_json), 0, "stderr={}", stderr_str(&chk_json));
+    let parsed = parse_json(&stdout_str(&chk_json)).expect("valid json");
+    let r0 = &parsed.get("results").and_then(Json::as_array).unwrap()[0];
+    assert_eq!(r0.get("status"), Some(&Json::Str("VERIFIED".into())));
+    assert_eq!(
+        r0.get("frontend_origins").and_then(Json::as_array),
+        Some([Json::Str("openapi-gen/3.1".into())].as_slice())
+    );
+    let ev = r0.get("evidence").unwrap();
+    assert_eq!(ev.get("kernel_certified"), Some(&Json::Bool(true)));
+    let assumptions = ev.get("assumptions").and_then(Json::as_array).unwrap();
+    assert_eq!(
+        assumptions
+            .iter()
+            .filter(|a| a.as_str() == Some("external_frontend_lowering_unproved"))
+            .count(),
+        1
+    );
+
+    // 3. Default meta filters synthetic `settle` guard (exit 0) and groups `pay` with src.
+    let def_json_path = tmp.0.join("meta_def.json");
+    let meta_def = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema.to_str().unwrap(),
+        "--json-out",
+        def_json_path.to_str().unwrap(),
+        example.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&meta_def), 0, "stdout={} stderr={}", stdout_str(&meta_def), stderr_str(&meta_def));
+    let def_out = stdout_str(&meta_def);
+    assert!(
+        def_out.contains("Filtered out 1 synthetic target(s)"),
+        "stdout={def_out}"
+    );
+    assert!(
+        def_out.contains("group route/orders:pay: outcome=passed members=1")
+            && def_out.contains("[src: api/orders.yaml:28]"),
+        "stdout={def_out}"
+    );
+    let def_j = parse_json(&std::fs::read_to_string(&def_json_path).unwrap()).unwrap();
+    assert_eq!(def_j.get("excluded_synthetic_count"), Some(&Json::Int(1)));
+    assert_eq!(def_j.get("include_synthetic"), Some(&Json::Bool(false)));
+    assert_eq!(
+        def_j.get("weakening_mutants").and_then(Json::as_array).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        def_j.get("groups").and_then(Json::as_array).unwrap().len(),
+        1
+    );
+
+    // 4. --include-synthetic restores `settle` (redundant -> SURVIVED, exit 1).
+    let inc_json_path = tmp.0.join("meta_inc.json");
+    let meta_inc = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema.to_str().unwrap(),
+        "--include-synthetic",
+        "--json-out",
+        inc_json_path.to_str().unwrap(),
+        example.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&meta_inc), 1, "stdout={} stderr={}", stdout_str(&meta_inc), stderr_str(&meta_inc));
+    let inc_j = parse_json(&std::fs::read_to_string(&inc_json_path).unwrap()).unwrap();
+    assert_eq!(inc_j.get("excluded_synthetic_count"), Some(&Json::Int(0)));
+    assert_eq!(inc_j.get("include_synthetic"), Some(&Json::Bool(true)));
+    assert_eq!(
+        inc_j.get("weakening_mutants").and_then(Json::as_array).unwrap().len(),
+        2
+    );
+    let groups = inc_j.get("groups").and_then(Json::as_array).unwrap();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[1].get("group_id"), Some(&Json::Str("gen/scaffolding:settle".into())));
+    assert_eq!(groups[1].get("rollup_outcome"), Some(&Json::Str("failed".into())));
+
+    // 5. diff runs cleanly on the stable public names.
+    let diff = run_xiryu(&[
+        "diff",
+        "--domain",
+        schema.to_str().unwrap(),
+        example.to_str().unwrap(),
+        example.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&diff), 0, "stderr={}", stderr_str(&diff));
+    assert!(stdout_str(&diff).contains("[xiryu] Result: MATCH"));
+}
+
+#[test]
+fn all_synthetic_spec_preserves_frontend_origins_q9() {
+    let tmp = TempDir::new("xiryu-421-q9");
+    let schema = repo_root().join("examples/declarative/order_flow.toml");
+    let body = r#"mode bmc
+horizon 3
+states s0, s1
+initial s0
+roles r
+flags ok
+#: x.frontend.origin: synth-gen/1.0
+#: x.meta.role: synthetic
+transition go: s0 -> s1 by r when ok
+#: x.frontend.origin: synth-gen/1.0
+#: x.meta.role: synthetic
+forbid_state s1 when not ok
+"#;
+    let spec = tmp.write("all_synth.dsl", body);
+    let json_path = tmp.0.join("all_synth_meta.json");
+    let meta = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema.to_str().unwrap(),
+        "--json-out",
+        json_path.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&meta), 1, "stdout={} stderr={}", stdout_str(&meta), stderr_str(&meta));
+    let out = stdout_str(&meta);
+    assert!(out.contains("Filtered out 1 synthetic target(s)"), "stdout={out}");
+    assert!(
+        out.contains("external frontend origin: synth-gen/1.0"),
+        "stdout={out}"
+    );
+    let j = parse_json(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+    assert_eq!(j.get("excluded_synthetic_count"), Some(&Json::Int(1)));
+    assert_eq!(
+        j.get("frontend_origins").and_then(Json::as_array),
+        Some([Json::Str("synth-gen/1.0".into())].as_slice())
+    );
+    let ext = j.get("external_frontend").unwrap();
+    assert_eq!(ext.get("present"), Some(&Json::Bool(true)));
+    assert_eq!(ext.get("translation_validated"), Some(&Json::Bool(false)));
+    assert!(j
+        .get("assumptions")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .any(|a| a.as_str() == Some("external_frontend_lowering_unproved")));
+}
+
+#[test]
+fn handwritten_spec_has_zero_origin_overhead() {
+    let root = repo_root();
+    let schema = root.join("examples/declarative/order_flow.toml");
+    let spec = root.join("examples/declarative/order_safe.dsl");
+    let tmp = TempDir::new("xiryu-421-handwritten");
+
+    let chk = run_xiryu(&[
+        "check",
+        "--json",
+        "--evidence",
+        "--domain",
+        schema.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&chk), 0, "stderr={}", stderr_str(&chk));
+    let j = parse_json(&stdout_str(&chk)).unwrap();
+    let r0 = &j.get("results").and_then(Json::as_array).unwrap()[0];
+    assert!(r0.get("frontend_origins").is_none());
+    let ev = r0.get("evidence").unwrap();
+    assert!(ev.get("external_frontend").is_none());
+    assert!(!ev
+        .get("assumptions")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .any(|a| a.as_str() == Some("external_frontend_lowering_unproved")));
+
+    let mpath = tmp.0.join("meta_hw.json");
+    let meta = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema.to_str().unwrap(),
+        "--json-out",
+        mpath.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    assert!(matches!(code(&meta), 0 | 1), "stderr={}", stderr_str(&meta));
+    let mj = parse_json(&std::fs::read_to_string(&mpath).unwrap()).unwrap();
+    assert!(mj.get("frontend_origins").is_none());
+    assert!(mj.get("external_frontend").is_none());
+    assert!(mj.get("groups").is_none());
+    assert!(mj.get("excluded_synthetic_count").is_none());
+}
+
+#[test]
+fn synthetic_filtering_covers_property_strengthening_and_liveness_support() {
+    let tmp = TempDir::new("xiryu-421-cats");
+    let schema = repo_root().join("examples/declarative/order_flow.toml");
+    let body = r#"mode ltl_complete
+horizon 1
+states s0, s1
+initial s0
+roles r
+flags ok
+
+#: x.meta.role: user
+transition start: s0 -> s1 by r set ok
+
+#: x.meta.role: synthetic
+transition loop_s1: s1 -> s1 by r
+
+weak_fair start
+#: x.meta.role: synthetic
+must_settle s0 -> s1
+"#;
+    let spec = tmp.write("cats.dsl", body);
+    let def_path = tmp.0.join("cats_def.json");
+    let inc_path = tmp.0.join("cats_inc.json");
+
+    let meta_def = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema.to_str().unwrap(),
+        "--check-properties",
+        "--check-liveness-support",
+        "--auto-steps",
+        "6",
+        "--json-out",
+        def_path.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&meta_def), 1, "stdout={} stderr={}", stdout_str(&meta_def), stderr_str(&meta_def));
+    let def_j = parse_json(&std::fs::read_to_string(&def_path).unwrap()).unwrap();
+    let def_excl = def_j.get("excluded_synthetic_count").and_then(Json::as_i64).unwrap();
+    assert_eq!(def_excl, 2, "expected synthetic ae + liveness targets excluded, got {def_excl}");
+    assert_eq!(
+        def_j.get("property_strengthening").and_then(Json::as_array).unwrap().len(),
+        0
+    );
+    let def_liv = def_j.get("liveness_support").and_then(Json::as_array).unwrap();
+    assert_eq!(def_liv.len(), 1);
+    assert!(
+        def_liv[0]
+            .get("label")
+            .and_then(Json::as_str)
+            .unwrap()
+            .contains("transition start:"),
+        "def_liv={def_liv:?}"
+    );
+
+    let meta_inc = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema.to_str().unwrap(),
+        "--check-properties",
+        "--check-liveness-support",
+        "--include-synthetic",
+        "--auto-steps",
+        "6",
+        "--json-out",
+        inc_path.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&meta_inc), 1, "stdout={} stderr={}", stdout_str(&meta_inc), stderr_str(&meta_inc));
+    let inc_j = parse_json(&std::fs::read_to_string(&inc_path).unwrap()).unwrap();
+    assert_eq!(inc_j.get("excluded_synthetic_count"), Some(&Json::Int(0)));
+    assert_eq!(
+        inc_j.get("property_strengthening").and_then(Json::as_array).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        inc_j.get("liveness_support").and_then(Json::as_array).unwrap().len(),
+        2
+    );
+}

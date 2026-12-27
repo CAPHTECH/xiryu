@@ -364,7 +364,24 @@ pub(super) fn domain_record(
         }
         Json::Object(fields)
     });
-    Json::Object(vec![
+    let frontend_origins: Vec<String> = resp
+        .get("frontend_origins")
+        .and_then(Json::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let unmodeled = if error.is_some() {
+        unmodeled
+    } else {
+        use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+        use crate::meta_origin_spec::MetaOriginPolicy;
+        DefaultMetaOriginPolicy.apply_origin_to_unmodeled(&unmodeled, &frontend_origins)
+    };
+    let mut rec_fields = vec![
         ("spec".into(), Json::Str(label.into())),
         ("status".into(), Json::Str(status.into())),
         (
@@ -398,7 +415,14 @@ pub(super) fn domain_record(
             "error".into(),
             error.map_or(Json::Null, |s| Json::Str(s.into())),
         ),
-    ])
+    ];
+    if !frontend_origins.is_empty() {
+        rec_fields.push((
+            "frontend_origins".into(),
+            Json::Array(frontend_origins.into_iter().map(Json::Str).collect()),
+        ));
+    }
+    Json::Object(rec_fields)
 }
 
 fn trace_kind(status: &str, phase: &str) -> &'static str {
