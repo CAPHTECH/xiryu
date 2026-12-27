@@ -191,11 +191,17 @@ impl Model {
                     let value = match &self.sem.vars[i].values[s[i]] {
                         Val::Bool(b) => Json::Bool(*b),
                         Val::Int(n) => Json::Int(*n),
-                        Val::Enum(_) => {
-                            let VarValues::Strings(labels) = &d.values else {
-                                unreachable!()
+                        Val::Enum(encoded) => {
+                            let label = match (&d.values, &d.xry_values) {
+                                (VarValues::Strings(labels), VarValues::Strings(xvals)) => xvals
+                                    .iter()
+                                    .position(|xv| xv == encoded)
+                                    .and_then(|pos| labels.get(pos))
+                                    .cloned()
+                                    .unwrap_or_else(|| encoded.clone()),
+                                _ => encoded.clone(),
                             };
-                            Json::Str(labels[s[i]].clone())
+                            Json::Str(label)
                         }
                     };
                     (decl_expr::display_name(d), value)

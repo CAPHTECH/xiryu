@@ -470,14 +470,22 @@ impl Model {
         match &self.sem.vars[var_idx].values[val_idx] {
             Val::Bool(b) => Json::Bool(*b),
             Val::Int(n) => Json::Int(*n),
-            Val::Enum(raw) => {
+            Val::Enum(encoded) => {
                 if let Some((decl, _)) = &self.domain {
                     let eff = decl.effective_decls();
-                    if let VarValues::Strings(labels) = &eff[var_idx].values {
-                        return Json::Str(labels[val_idx].clone());
+                    if let (VarValues::Strings(labels), VarValues::Strings(xvals)) =
+                        (&eff[var_idx].values, &eff[var_idx].xry_values)
+                    {
+                        if let Some(label) = xvals
+                            .iter()
+                            .position(|xv| xv == encoded)
+                            .and_then(|pos| labels.get(pos))
+                        {
+                            return Json::Str(label.clone());
+                        }
                     }
                 }
-                Json::Str(raw.clone())
+                Json::Str(encoded.clone())
             }
         }
     }

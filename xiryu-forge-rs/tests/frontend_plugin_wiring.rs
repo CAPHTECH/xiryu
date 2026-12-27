@@ -2741,3 +2741,97 @@ fn tier2_sample_plugin_frames_flag_declared_after_step() {
         .expect("one result");
     assert_eq!(res.get("status").and_then(Json::as_str), Some("VERIFIED"));
 }
+
+#[test]
+fn tier2_capability_resolves_reordered_enum_labels_by_value() {
+    let tmp = TempDir::new("tier2-reordered-enum");
+    let tr_py = repo_root().join("examples/plugins/tier2_translator.py");
+    let ref_py = repo_root().join("examples/plugins/tier2_reference.py");
+    let wrapper_py = tmp.path.join("reordered_reference.py");
+    fs::write(
+        &wrapper_py,
+        format!(
+            r#"import importlib.util
+import json
+import sys
+
+spec = importlib.util.spec_from_file_location("tier2_reference", {ref_py:?})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+req = json.loads(sys.stdin.read())
+sem = mod.build_semantics(req.get("source", ""))
+for var in sem["vars"]:
+    if var["name"] == "wf_state":
+        var["values"] = list(reversed(var["values"]))
+sys.stdout.write(json.dumps({{"protocol": mod.PROTOCOL, "ok": True, "semantics": sem}}) + "\n")
+sys.stdout.flush()
+"#,
+            ref_py = ref_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let manifest = tmp.path.join("reordered_tier2.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"sample_kv_sm\"\ntranslator = [{py:?}, {tr:?}]\nreference = [{py:?}, {rf:?}]\n",
+            py = python3(),
+            tr = tr_py.to_string_lossy(),
+            rf = wrapper_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let out = make_cmd(&[
+        "capability",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        "--capability",
+        "go",
+        "--json",
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run xiryu tier2 capability with reordered enum values");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let doc = parse_json(stdout.trim()).expect("capability json");
+    let witness = doc
+        .get("checks")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .and_then(|c| c.get("witness"))
+        .and_then(Json::as_array)
+        .expect("capability witness trace");
+    assert_eq!(witness.len(), 2, "expected 2-step trace, got:\n{stdout}");
+    let start_state = witness[0]
+        .get("state")
+        .and_then(|s| s.get("state"))
+        .and_then(Json::as_str);
+    let end_state = witness[1]
+        .get("state")
+        .and_then(|s| s.get("state"))
+        .and_then(Json::as_str);
+    assert_eq!(
+        start_state,
+        Some("s0"),
+        "expected witness to start in s0, got:\n{stdout}"
+    );
+    assert_eq!(
+        end_state,
+        Some("s1"),
+        "expected witness to end in s1, got:\n{stdout}"
+    );
+    assert_eq!(
+        witness[1].get("action").and_then(Json::as_str),
+        Some("go"),
+        "expected action go, got:\n{stdout}"
+    );
+}
