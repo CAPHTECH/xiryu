@@ -200,6 +200,52 @@ impl DomainComparisonInfo {
     }
 }
 
+fn annotations_to_diff_meta(
+    anns: crate::annotations::SpecAnnotations,
+) -> (
+    Vec<crate::evidence::CodeRef>,
+    BTreeMap<(String, usize), String>,
+) {
+    let refs = crate::evidence::extract_code_refs(&anns);
+    let ids = anns
+        .by_property
+        .into_iter()
+        .filter_map(|(k, v)| v.id.map(|id| (k, id)))
+        .collect();
+    (refs, ids)
+}
+
+fn extract_tier2_annotations(
+    schema_toml: &str,
+    dsl_text: &str,
+    source_name: &str,
+) -> Result<
+    (
+        Vec<crate::evidence::CodeRef>,
+        BTreeMap<(String, usize), String>,
+    ),
+    String,
+> {
+    let guard = crate::solver::TempDirGuard::new().map_err(|e| e.message().to_owned())?;
+    let schema_path = guard.path().join("schema.toml");
+    std::fs::write(&schema_path, schema_toml.as_bytes()).map_err(|e| e.to_string())?;
+    let schema_path_str = schema_path
+        .to_str()
+        .ok_or_else(|| "non-UTF-8 temporary schema path".to_owned())?;
+    let schema =
+        xiryu_decl_ir::schema::load_declarative_schema_from_source(schema_path_str, None, None)
+            .map_err(|e| e.message)?;
+    let anns =
+        crate::annotations::read_dsl_annotations(dsl_text, &schema, None, Some(source_name))
+            .map_err(|e| match e {
+                crate::annotations::DslAnnotationError::Spec(se) => se.message,
+                crate::annotations::DslAnnotationError::Annotation(ae) => {
+                    format!("ANNOTATION ERROR: {ae}")
+                }
+            })?;
+    Ok(annotations_to_diff_meta(anns))
+}
+
 fn load_side_independently(
     cfg: &SolverConfig,
     path: &Path,
@@ -264,15 +310,7 @@ fn load_side_independently(
     let spec_sha256 = crate::sha256::sha256_hex(text.as_bytes());
     let (code_refs, prop_ids) =
         crate::annotations::read_dsl_annotations(text, schema, base.as_deref(), source.as_deref())
-            .map(|anns| {
-                let refs = crate::evidence::extract_code_refs(&anns);
-                let ids = anns
-                    .by_property
-                    .into_iter()
-                    .filter_map(|(k, v)| v.id.map(|id| (k, id)))
-                    .collect();
-                (refs, ids)
-            })
+            .map(annotations_to_diff_meta)
             .unwrap_or_default();
     SideLoad::Validated(ValidatedSide {
         spec,
@@ -2057,13 +2095,19 @@ fn run(
                         )
                         .map_err(map_plugin_load_err)?;
                         let dname = loaded.domain_name.clone();
+                        let (code_refs, prop_ids) = extract_tier2_annotations(
+                            &loaded.schema_toml,
+                            &loaded.dsl_text,
+                            &loaded.source_name,
+                        )
+                        .map_err(|e| LoadErr::Cli(CliErr::msg(e)))?;
                         let side = ValidatedSide {
                             spec: loaded.spec,
                             decl: loaded.decl,
                             sem: loaded.sem,
                             spec_sha256: sha,
-                            code_refs: Vec::new(),
-                            prop_ids: BTreeMap::new(),
+                            code_refs,
+                            prop_ids,
                         };
                         Ok((Model::from_validated(side).map_err(CliErr::msg)?, dname))
                     };
@@ -3167,5 +3211,119 @@ mod tests {
             detail: "mismatch".into(),
         });
         assert!(matches!(v_other, LoadErr::Cli(_)));
+    }
+
+    #[test]
+    fn extract_tier2_annotations_preserves_prop_ids_and_code_refs_and_fails_closed() {
+        let schema_toml = r#"
+[domain]
+name = "sample_kv_sm"
+description = "Sample key-value state machine schema"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction"]
+default_steps = 1
+
+[limits]
+max_steps = 16
+max_states = 16
+max_enums = 4
+max_enum_values = 16
+max_flags = 8
+max_ints = 4
+max_int_width = 16
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 16
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = true
+vars = true
+ints = true
+enums = true
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"#;
+        let annotated = r#"mode bmc
+steps 2
+states idle, active
+initial idle
+flags ready
+#: src: src/kv.rs:12#commit
+transition activate: idle -> active set ready
+#: id: inv_ready
+#: src: src/kv.rs:42#check_ready
+invariant state == active -> ready
+"#;
+        let (code_refs, prop_ids) =
+            extract_tier2_annotations(schema_toml, annotated, "sample.kv").unwrap();
+        assert_eq!(
+            prop_ids.get(&("forbid".to_owned(), 0)).map(String::as_str),
+            Some("inv_ready")
+        );
+        assert_eq!(code_refs.len(), 2, "{code_refs:?}");
+        assert!(
+            code_refs.iter().any(|r| {
+                r.path == "src/kv.rs"
+                    && r.line == Some(12)
+                    && r.symbol.as_deref() == Some("commit")
+                    && r.role == "action"
+                    && r.decl.as_deref() == Some("activate")
+                    && r.id.is_none()
+            }),
+            "{code_refs:?}"
+        );
+        assert!(
+            code_refs.iter().any(|r| {
+                r.path == "src/kv.rs"
+                    && r.line == Some(42)
+                    && r.symbol.as_deref() == Some("check_ready")
+                    && r.role == "invariant"
+                    && r.id.as_deref() == Some("inv_ready")
+            }),
+            "{code_refs:?}"
+        );
+
+        let unannotated = r#"mode bmc
+steps 2
+states idle, active
+initial idle
+flags ready
+transition activate: idle -> active set ready
+invariant state == active -> ready
+"#;
+        let (empty_refs, empty_ids) =
+            extract_tier2_annotations(schema_toml, unannotated, "sample.kv").unwrap();
+        assert!(empty_refs.is_empty(), "{empty_refs:?}");
+        assert!(empty_ids.is_empty(), "{empty_ids:?}");
+
+        let malformed = r#"mode bmc
+steps 2
+states idle, active
+initial idle
+flags ready
+transition activate: idle -> active set ready
+#: unknown_key: bad
+invariant state == active -> ready
+"#;
+        let err = extract_tier2_annotations(schema_toml, malformed, "sample.kv").unwrap_err();
+        assert!(err.contains("ANNOTATION ERROR"), "{err}");
     }
 }
