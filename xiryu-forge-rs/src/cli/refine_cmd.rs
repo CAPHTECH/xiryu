@@ -750,6 +750,7 @@ struct Domain {
     schema: Option<DeclarativeSchema>,
     decl: DeclarativeSpec,
     verified_domain: Option<String>,
+    tier1_origin: Option<String>,
 }
 fn schema(name: &str) -> Result<DeclarativeSchema, CliErr> {
     xiryu_decl_ir::schema::load_declarative_schema_from_source(
@@ -793,6 +794,7 @@ fn input(
                 schema: None,
                 decl: model.bundle.decl,
                 verified_domain: Some(model.domain_name),
+                tier1_origin: None,
             }),
         ));
     }
@@ -807,6 +809,7 @@ fn input(
             schema: Some(schema),
             decl,
             verified_domain: None,
+            tier1_origin: None,
         }),
     ))
 }
@@ -906,12 +909,71 @@ pub(super) fn cmd_refine_with_registry(
         Err(e) => e.print_and_exit(),
     }
 }
+fn input_with_plugin(
+    cfg: &SolverConfig,
+    path: &Path,
+    manifest: &crate::frontend_plugin_stdio::PluginManifest,
+) -> Result<(Spec, Option<Domain>), CliErr> {
+    let text = read_utf8_file(path)?;
+    let (_, src) = refine_source(path);
+    let src_name = src.unwrap_or_else(|| path.display().to_string());
+    match manifest {
+        crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+            let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
+                manifest, &text, &src_name,
+            )
+            .map_err(|e| CliErr::msg(e.to_string()))?;
+            let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+                &compiled.schema_path.to_string_lossy(),
+                None,
+                None,
+            )
+            .map_err(|e| CliErr::msg(e.message))?;
+            let (spec, decl, _) = validated(
+                cfg,
+                &compiled.dsl_path,
+                &schema,
+                crate::tv::TvScope::DeclaredHorizon,
+            )?;
+            Ok((
+                spec,
+                Some(Domain {
+                    schema: Some(schema),
+                    decl,
+                    verified_domain: None,
+                    tier1_origin: Some(compiled.result.origin),
+                }),
+            ))
+        }
+        crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
+            let loaded = crate::frontend_plugin_stdio::compile_tier2_manifest(
+                manifest,
+                &text,
+                &src_name,
+                crate::tv::TvScope::IncludeTransitions,
+                cfg,
+            )
+            .map_err(|e| CliErr::msg(e.to_string()))?;
+            Ok((
+                loaded.spec,
+                Some(Domain {
+                    schema: None,
+                    decl: loaded.decl,
+                    verified_domain: Some(loaded.domain_name),
+                    tier1_origin: None,
+                }),
+            ))
+        }
+    }
+}
+
 fn run(
     args: &[String],
     registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
 ) -> Result<Option<String>, CliErr> {
     let mut files: Vec<&String> = vec![];
     let (mut domain, mut design_domain, mut req_domain) = (None, None, None);
+    let mut frontend_plugin: Option<&str> = None;
     let (mut enabled, mut live) = (false, false);
     let mut terminals = vec![];
     let mut limit = 50000;
@@ -932,7 +994,7 @@ fn run(
                 files.extend(&args[i + 1..]);
                 break;
             }
-            "--domain" | "--design-domain" | "--req-domain" | "--terminal" => {
+            "--domain" | "--frontend-plugin" | "--design-domain" | "--req-domain" | "--terminal" => {
                 let value = take_opt_val(args, &mut i, val, flag)?;
                 if val.is_none()
                     && value.starts_with('-')
@@ -945,6 +1007,7 @@ fn run(
                 }
                 match flag {
                     "--domain" => domain = Some(value),
+                    "--frontend-plugin" => frontend_plugin = Some(value),
                     "--design-domain" => design_domain = Some(value),
                     "--req-domain" => req_domain = Some(value),
                     _ => terminals.push(value),
@@ -983,6 +1046,13 @@ fn run(
     if steps.is_some_and(|n| n < 1) {
         return Err(CliErr::msg("--liveness-steps must be >= 1"));
     }
+    if frontend_plugin.is_some()
+        && (domain.is_some() || design_domain.is_some() || req_domain.is_some())
+    {
+        return Err(CliErr::msg(
+            "--frontend-plugin cannot be combined with --domain / --design-domain / --req-domain",
+        ));
+    }
     if let Some(name) = domain {
         if crate::verified_domain_registry::resolve_verified_domain(registry, Some(name), None)
             .is_none()
@@ -998,12 +1068,25 @@ fn run(
         cancel: None,
         parent_cancel: None,
     };
-    let (design, dd) = input(&cfg, Path::new(files[0]), design_domain.or(domain), registry)?;
-    let (req, rd) = input(&cfg, Path::new(files[1]), req_domain.or(domain), registry)?;
+    let (design, dd, req, rd) = if let Some(mp) = frontend_plugin {
+        let manifest = crate::frontend_plugin_stdio::load_manifest(Path::new(mp))
+            .map_err(|e| CliErr::msg(e.to_string()))?;
+        let (design, dd) = input_with_plugin(&cfg, Path::new(files[0]), &manifest)?;
+        let (req, rd) = input_with_plugin(&cfg, Path::new(files[1]), &manifest)?;
+        (design, dd, req, rd)
+    } else {
+        let (design, dd) = input(&cfg, Path::new(files[0]), design_domain.or(domain), registry)?;
+        let (req, rd) = input(&cfg, Path::new(files[1]), req_domain.or(domain), registry)?;
+        (design, dd, req, rd)
+    };
     let tier2_domain = dd
         .as_ref()
         .and_then(|d| d.verified_domain.clone())
         .or_else(|| rd.as_ref().and_then(|d| d.verified_domain.clone()));
+    let tier1_origin = dd
+        .as_ref()
+        .and_then(|d| d.tier1_origin.clone())
+        .or_else(|| rd.as_ref().and_then(|d| d.tier1_origin.clone()));
     let terminal_parser = StateExpr::new(&design, "--terminal", None);
     let terminal = make_or(
         terminals
@@ -1094,6 +1177,12 @@ fn run(
                     "Tier 2 native domain refinement check (1-step DRAT TV)",
                     "anything not declared in the spec or mapping",
                 );
+            } else if let Some(ref origin) = tier1_origin {
+                crate::frontend_plugin_stdio::print_tier1_disclosure(
+                    origin,
+                    "Tier 1 external frontend plugin refinement check",
+                    "anything not declared in the spec or mapping",
+                );
             }
             return Ok(Some(msg));
         }
@@ -1107,6 +1196,12 @@ fn run(
                     "Tier 2 native domain refinement check (1-step DRAT TV)",
                     "anything not declared in the spec or mapping",
                 );
+            } else if let Some(ref origin) = tier1_origin {
+                crate::frontend_plugin_stdio::print_tier1_disclosure(
+                    origin,
+                    "Tier 1 external frontend plugin refinement check",
+                    "anything not declared in the spec or mapping",
+                );
             }
             return Ok(Some(msg));
         }
@@ -1117,6 +1212,12 @@ fn run(
             dname,
             crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
             "Tier 2 native domain refinement check (1-step DRAT TV)",
+            "anything not declared in the spec or mapping",
+        );
+    } else if let Some(ref origin) = tier1_origin {
+        crate::frontend_plugin_stdio::print_tier1_disclosure(
+            origin,
+            "Tier 1 external frontend plugin refinement check",
             "anything not declared in the spec or mapping",
         );
     }

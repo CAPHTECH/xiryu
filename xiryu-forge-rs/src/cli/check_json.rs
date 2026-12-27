@@ -726,8 +726,9 @@ pub(super) fn refused(args: &[String], err: CliErr) -> ExitCode {
         eprintln!("xiryu: error: {msg}");
     } else {
         eprintln!(
-            "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH]
-                   [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH]
+            "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME]
+                   [--frontend-plugin MANIFEST] [--emit-xry PATH] [-v]
+                   [--no-cache] [--full-trace] [--json] [--json-out PATH]
                    [--evidence] [--proof-bundle DIR] [--recheck-bundle]
                    [--manifest-sha256 HEX] [--kernel PATH]
                    [--reference-timeout SECONDS] [--reference-memory MiB]

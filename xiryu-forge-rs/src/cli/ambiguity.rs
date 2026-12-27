@@ -1619,6 +1619,7 @@ fn run(
     registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
 ) -> Result<u8, CliErr> {
     let mut domain: Option<String> = None;
+    let mut frontend_plugin: Option<String> = None;
     let mut input_actions: Vec<String> = Vec::new();
     let mut env_actions: Vec<String> = Vec::new();
     let mut internal_actions: Vec<String> = Vec::new();
@@ -1637,6 +1638,9 @@ fn run(
         let (flag, inline) = split_flag(&args[i]);
         match flag {
             "--domain" => domain = Some(take_opt_val(args, &mut i, inline, flag)?.to_owned()),
+            "--frontend-plugin" => {
+                frontend_plugin = Some(take_opt_val(args, &mut i, inline, flag)?.to_owned())
+            }
             "--input-actions" => {
                 input_actions.push(take_opt_val(args, &mut i, inline, flag)?.to_owned())
             }
@@ -1699,7 +1703,114 @@ fn run(
         ));
     }
 
-    let (model, tier2_domain) = Model::load(Path::new(spec_path), domain.as_deref(), &compare_when, registry)?;
+    if domain.is_some() && frontend_plugin.is_some() {
+        return Err(CliErr::msg("--domain and --frontend-plugin cannot be used together"));
+    }
+    let (model, tier2_domain, tier1_origin) = if let Some(ref mp) = frontend_plugin {
+        let manifest = crate::frontend_plugin_stdio::load_manifest(Path::new(mp))
+            .map_err(|e| CliErr::msg(e.to_string()))?;
+        let text = read_utf8_file(Path::new(spec_path))?;
+        match manifest {
+            crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
+                    &manifest, &text, spec_path,
+                )
+                .map_err(|e| CliErr::msg(e.to_string()))?;
+                let origin = compiled.result.origin.clone();
+                let (m, _) = Model::load(
+                    &compiled.dsl_path,
+                    Some(&compiled.schema_path.to_string_lossy()),
+                    &compare_when,
+                    registry,
+                )?;
+                (m, None, Some(origin))
+            }
+            crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
+                let cfg = check_solver()?;
+                let loaded = crate::frontend_plugin_stdio::compile_tier2_manifest(
+                    &manifest,
+                    &text,
+                    spec_path,
+                    crate::tv::TvScope::IncludeTransitions,
+                    &cfg,
+                )
+                .map_err(|e| CliErr::msg(e.to_string()))?;
+                let dname = loaded.domain_name.clone();
+                let spec = loaded.spec;
+                let decl = loaded.decl;
+                let mut sem = loaded.sem;
+                let stutter_names: HashSet<&str> = decl
+                    .actions
+                    .iter()
+                    .filter(|a| a.is_stutter)
+                    .map(|a| a.xry_name.as_str())
+                    .collect();
+                sem.transitions
+                    .retain(|t| !stutter_names.contains(t.name.as_str()));
+                if spec
+                    .decls
+                    .iter()
+                    .map(|v| &v.name)
+                    .ne(sem.vars.iter().map(|v| &v.name))
+                {
+                    return Err(CliErr::msg("ambiguous state correspondence"));
+                }
+                check_aliases(
+                    "action",
+                    sem.transitions
+                        .iter()
+                        .map(|t| [t.label.clone(), t.name.clone()]),
+                )?;
+                let eff_decls = decl.effective_decls();
+                check_aliases(
+                    "variable",
+                    eff_decls.iter().map(|v| {
+                        [
+                            decl_expr::display_name(v),
+                            v.domain_name.clone(),
+                            v.xry_name.clone(),
+                        ]
+                    }),
+                )?;
+                for v in &eff_decls {
+                    if let (VarValues::Strings(labels), VarValues::Strings(names)) =
+                        (&v.values, &v.xry_values)
+                    {
+                        check_aliases(
+                            "enum value",
+                            labels
+                                .iter()
+                                .zip(names)
+                                .map(|(l, n)| [l.clone(), n.clone()]),
+                        )?;
+                    }
+                }
+                let var_names: Vec<String> = eff_decls.iter().map(decl_expr::display_name).collect();
+                if !compare_when.is_empty() {
+                    return Err(CliErr::msg(
+                        "--compare-when is not yet supported with Tier 2 external frontend plugins",
+                    ));
+                }
+                let action_labels: Vec<String> =
+                    sem.transitions.iter().map(|t| t.label.clone()).collect();
+                let action_xry_names: Vec<String> =
+                    sem.transitions.iter().map(|t| t.name.clone()).collect();
+                let m = Model {
+                    spec,
+                    domain: Some((decl, None)),
+                    sem,
+                    var_names,
+                    action_labels,
+                    action_xry_names,
+                    compare_when: None,
+                };
+                (m, Some(dname), None)
+            }
+        }
+    } else {
+        let (m, t2) = Model::load(Path::new(spec_path), domain.as_deref(), &compare_when, registry)?;
+        (m, t2, None)
+    };
     let part = build_partition(&model, &input_actions, &env_actions, &internal_actions)?;
     let obs_vars = resolve_observe(&model, &observe)?;
 
@@ -1978,6 +2089,15 @@ fn run(
             println!(
                 "[xiryu] Scope: {scope}; unmodeled: {}",
                 crate::verified_domain_registry::tier2_unmodeled_line("", dname)
+            );
+        } else if let Some(ref origin) = tier1_origin {
+            println!(
+                "[xiryu] Assurance: {}",
+                crate::frontend_plugin_stdio::tier1_assurance_line(origin)
+            );
+            println!(
+                "[xiryu] Scope: {scope}; unmodeled: {}",
+                crate::frontend_plugin_stdio::tier1_unmodeled_line("", origin)
             );
         }
     }

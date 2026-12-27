@@ -1,0 +1,7 @@
+# Sample safe state machine for xiryu-frontend/v1 reference plugins
+steps 1
+states s0, s1
+initial s0
+flag ok
+step go: s0 -> s1 set ok
+invariant state != s1 or ok

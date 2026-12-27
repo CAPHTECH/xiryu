@@ -499,6 +499,237 @@ fn check_verified_domain_specs(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn check_frontend_plugin_specs(
+    manifest_path: &Path,
+    specs: &[PathBuf],
+    auto_steps: Option<i64>,
+    emit_xry: Option<&Path>,
+    verbose: bool,
+    no_cache: bool,
+    reference_timeout: Option<f64>,
+    reference_memory: Option<i64>,
+    require_reference: bool,
+    full_trace: bool,
+    evidence: bool,
+    mut output: check_json::Output,
+) -> ExitCode {
+    if let Err(e) = output.probe() {
+        return e.print_and_exit();
+    }
+    let manifest = match crate::frontend_plugin_stdio::load_manifest(manifest_path) {
+        Ok(m) => m,
+        Err(err) => return crate::frontend_plugin_stdio::print_plugin_error(&err),
+    };
+    let timeout_s = reference_timeout.unwrap_or(DEFAULT_REFERENCE_TIMEOUT_S);
+    if timeout_s.is_nan() || timeout_s < 0.0 {
+        return CliErr::msg("--reference-timeout must be a non-negative number (not NaN)")
+            .print_and_exit();
+    }
+    if reference_memory.is_some() {
+        eprintln!(
+            "[domain] Note: --reference-memory is ignored for in-process declarative explicit search"
+        );
+    }
+    if no_cache {
+        eprintln!("[domain] Note: --no-cache has no effect on frontend plugins");
+    }
+    let cfg = match check_solver() {
+        Ok(c) => c,
+        Err(e) => return e.print_and_exit(),
+    };
+    let domain_label = match &manifest {
+        crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => "frontend_plugin_tier1",
+        crate::frontend_plugin_stdio::PluginManifest::Tier2 { config, .. } => {
+            config.domain_name.as_str()
+        }
+    };
+    let multi = specs.len() > 1;
+    let mut worst = 0i32;
+    let templates_dir = templates_dir_if_present().map(|p| p.to_string_lossy().into_owned());
+
+    for sp in specs {
+        let safe_path = tools::printable_str(&sp.to_string_lossy());
+        if multi && !output.stdout {
+            println!("=== {safe_path} ===");
+        }
+        let spec_text = match read_utf8_file(sp) {
+            Ok(t) => t,
+            Err(e) => {
+                let msg = tools::one_line(&match e {
+                    CliErr::Msg(m) | CliErr::Spec(m) => m,
+                });
+                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, None);
+                worst = worst.max(2);
+                continue;
+            }
+        };
+        let (ok, mut resp, code) = match &manifest {
+            crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                let compiled = match crate::frontend_plugin_stdio::compile_tier1_manifest(
+                    &manifest,
+                    &spec_text,
+                    &safe_path,
+                ) {
+                    Ok(c) => c,
+                    Err(err) => {
+                        let code = err.exit_code();
+                        let status_label = match &err {
+                            crate::frontend_plugin_spec::FrontendPluginError::KernelRejected { .. } => "REJECTED",
+                            crate::frontend_plugin_spec::FrontendPluginError::TierConflict { .. } => "TIER CONFLICT",
+                            crate::frontend_plugin_spec::FrontendPluginError::DomainMismatch { .. }
+                            | crate::frontend_plugin_spec::FrontendPluginError::TvNotApplicable { .. } => "DOMAIN MISMATCH",
+                            crate::frontend_plugin_spec::FrontendPluginError::Spec { .. } => "SPEC ERROR",
+                            _ => "ERROR",
+                        };
+                        report_domain_error(
+                            &mut output,
+                            multi,
+                            &safe_path,
+                            status_label,
+                            &tools::one_line(&err.to_string()),
+                            None,
+                        );
+                        worst = worst.max(code as i32);
+                        continue;
+                    }
+                };
+                let timeout_j = if timeout_s.is_finite() {
+                    Json::Float(timeout_s)
+                } else {
+                    Json::Null
+                };
+                let mut pvec = vec![
+                    (
+                        "schema_source".to_string(),
+                        Json::Str(compiled.schema_path.to_string_lossy().into_owned()),
+                    ),
+                    ("spec_text".to_string(), Json::Str(compiled.result.dsl_text.clone())),
+                    ("base_dir".to_string(), Json::Null),
+                    ("source_name".to_string(), Json::Str(safe_path.clone())),
+                    (
+                        "auto_steps".to_string(),
+                        auto_steps.map(Json::Int).unwrap_or(Json::Null),
+                    ),
+                    ("require_reference".to_string(), Json::Bool(require_reference)),
+                    ("reference_timeout_s".to_string(), timeout_j),
+                    ("include_xry".to_string(), Json::Bool(emit_xry.is_some())),
+                    ("include_evidence".to_string(), Json::Bool(evidence)),
+                ];
+                if let Some(ref td) = templates_dir {
+                    pvec.push(("templates_dir".to_string(), Json::Str(td.clone())));
+                }
+                let (ok, mut resp) = handle_decl_check(&cfg, &Json::Object(pvec));
+                if ok {
+                    if let Err(err) = crate::frontend_plugin_stdio::apply_tier1_to_decl_check_response(
+                        &mut resp,
+                        &compiled.result.origin,
+                    ) {
+                        let code = err.exit_code();
+                        report_domain_error(
+                            &mut output,
+                            multi,
+                            &safe_path,
+                            "TIER CONFLICT",
+                            &tools::one_line(&err.to_string()),
+                            None,
+                        );
+                        worst = worst.max(code as i32);
+                        continue;
+                    }
+                }
+                let code = if !ok {
+                    2
+                } else {
+                    match resp.get("status").and_then(Json::as_str).unwrap_or("ERROR") {
+                        "VERIFIED" => 0,
+                        "VIOLATION" => 1,
+                        "INCONCLUSIVE" | "VACUOUS" => 3,
+                        "REJECTED" => 4,
+                        _ => 2,
+                    }
+                };
+                (ok, resp, code)
+            }
+            crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
+                crate::frontend_plugin_stdio::check_tier2_plugin_spec(
+                    &cfg,
+                    &manifest,
+                    &spec_text,
+                    &safe_path,
+                    auto_steps,
+                    timeout_s.is_finite().then_some(timeout_s),
+                    require_reference,
+                    emit_xry.is_some(),
+                    evidence,
+                )
+            }
+        };
+        if !ok {
+            let ekind = resp
+                .get("error_kind")
+                .and_then(Json::as_str)
+                .unwrap_or("tool");
+            let msg = resp
+                .get("message")
+                .and_then(Json::as_str)
+                .unwrap_or("frontend plugin check failed");
+            let status_label = match ekind {
+                "spec" => "SPEC ERROR",
+                "annotation" => "ANNOTATION ERROR",
+                "domain_mismatch" => "DOMAIN MISMATCH",
+                "tier_conflict" => "TIER CONFLICT",
+                "kernel_rejected" => "REJECTED",
+                _ => "ERROR",
+            };
+            report_domain_error(
+                &mut output,
+                multi,
+                &safe_path,
+                status_label,
+                &tools::one_line(msg),
+                None,
+            );
+            worst = worst.max(code as i32);
+            continue;
+        }
+        let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
+        if let (Some(ep), Some(xry)) = (emit_xry, resp.get("xry").and_then(Json::as_str)) {
+            if let Err(e) = ep
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| fs::write(ep, xry.as_bytes()))
+            {
+                return CliErr::msg(format!("cannot write {}: {e}", ep.display())).print_and_exit();
+            }
+        }
+        if output.enabled() {
+            let mut rec = check_json::domain_record(
+                &safe_path,
+                status,
+                &resp,
+                None,
+                full_trace,
+                verbose,
+            );
+            if evidence {
+                if let Some(ev) = resp.get("evidence").cloned() {
+                    check_json::push_evidence(&mut rec, ev);
+                }
+            }
+            output.records.push(rec);
+        }
+        let printed_code = if output.stdout {
+            code as i32
+        } else {
+            print_domain_check_response(&resp, verbose, full_trace)
+        };
+        let _ = &mut resp;
+        worst = worst.max(printed_code);
+    }
+    output.finish(Some(domain_label), worst)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn check_decl_specs(
     domain: &str,
     specs: &[PathBuf],
@@ -869,6 +1100,7 @@ fn cmd_check_with_registry(
     let mut kernel_override: Option<PathBuf> = None;
     let mut auto_steps: Option<i64> = None;
     let mut domain: Option<String> = None;
+    let mut frontend_plugin: Option<PathBuf> = None;
     let mut emit_xry: Option<PathBuf> = None;
     let mut verbose = false;
     let mut no_cache = false;
@@ -904,6 +1136,7 @@ fn cmd_check_with_registry(
                     | "--manifest-sha256"
                     | "--kernel"
                     | "--domain"
+                    | "--frontend-plugin"
                     | "--emit-xry"
                     | "--reference-timeout"
                     | "--reference-memory"
@@ -953,6 +1186,10 @@ fn cmd_check_with_registry(
             }
             "--domain" => match take_opt_val(args, &mut i, inline, "--domain") {
                 Ok(v) => domain = Some(v.to_string()),
+                Err(e) => return refused(e),
+            },
+            "--frontend-plugin" => match take_opt_val(args, &mut i, inline, "--frontend-plugin") {
+                Ok(v) => frontend_plugin = Some(PathBuf::from(v)),
                 Err(e) => return refused(e),
             },
             "--emit-xry" => match take_opt_val(args, &mut i, inline, "--emit-xry") {
@@ -1014,14 +1251,19 @@ fn cmd_check_with_registry(
             .print_and_exit();
     }
     if (proof_bundle.is_some() || recheck_bundle)
-        && (domain.is_some() || emit_xry.is_some() || auto_steps.is_some())
+        && (domain.is_some() || frontend_plugin.is_some() || emit_xry.is_some() || auto_steps.is_some())
     {
         return CliErr::msg(
-            "--proof-bundle / --recheck-bundle do not support --domain, --emit-xry, or --auto-steps",
+            "--proof-bundle / --recheck-bundle do not support --domain, --frontend-plugin, --emit-xry, or --auto-steps",
         )
         .print_and_exit();
     }
+    if domain.is_some() && frontend_plugin.is_some() {
+        return CliErr::msg("--domain and --frontend-plugin cannot be used together")
+            .print_and_exit();
+    }
     let has_auto_vdom = domain.is_none()
+        && frontend_plugin.is_none()
         && specs.len() == 1
         && crate::verified_domain_registry::resolve_verified_domain(
             registry,
@@ -1030,7 +1272,7 @@ fn cmd_check_with_registry(
         )
         .is_some();
     if emit_xry.is_some() {
-        if domain.is_none() && !has_auto_vdom {
+        if domain.is_none() && frontend_plugin.is_none() && !has_auto_vdom {
             return CliErr::msg("--emit-xry requires --domain").print_and_exit();
         }
         if specs.len() > 1 {
@@ -1038,6 +1280,7 @@ fn cmd_check_with_registry(
         }
     }
     if domain.is_none()
+        && frontend_plugin.is_none()
         && !has_auto_vdom
         && (reference_timeout.is_some()
             || reference_memory.is_some()
@@ -1110,6 +1353,22 @@ fn cmd_check_with_registry(
         }
     }
 
+    if let Some(ref manifest_path) = frontend_plugin {
+        return check_frontend_plugin_specs(
+            manifest_path,
+            &specs,
+            auto_steps,
+            emit_xry.as_deref(),
+            verbose,
+            no_cache,
+            reference_timeout,
+            reference_memory,
+            require_reference,
+            full_trace,
+            evidence,
+            output,
+        );
+    }
     let resolved_vdom = crate::verified_domain_registry::resolve_verified_domain(
         registry,
         domain.as_deref(),
@@ -1746,6 +2005,7 @@ fn cmd_meta_with_registry(
     }
     let mut spec: Option<PathBuf> = None;
     let mut domain: Option<String> = None;
+    let mut frontend_plugin: Option<PathBuf> = None;
     let mut depth: Option<i64> = None;
     let mut auto_steps: Option<i64> = None;
     let mut jobs: Option<i64> = None;
@@ -1768,6 +2028,10 @@ fn cmd_meta_with_registry(
         match flag {
             "--domain" => match take_opt_val(args, &mut i, inline, "--domain") {
                 Ok(v) => domain = Some(v.to_string()),
+                Err(e) => return e.print_and_exit(),
+            },
+            "--frontend-plugin" => match take_opt_val(args, &mut i, inline, "--frontend-plugin") {
+                Ok(v) => frontend_plugin = Some(PathBuf::from(v)),
                 Err(e) => return e.print_and_exit(),
             },
             "--depth" => match take_opt_i64(args, &mut i, inline, "--depth") {
@@ -1887,7 +2151,11 @@ fn cmd_meta_with_registry(
         None => Json::Null,
     };
 
-    if domain.is_none() {
+    if domain.is_some() && frontend_plugin.is_some() {
+        return CliErr::msg("--domain and --frontend-plugin cannot be used together")
+            .print_and_exit();
+    }
+    if domain.is_none() && frontend_plugin.is_none() {
         let mut bad = Vec::new();
         if auto_steps.is_some() {
             bad.push("--auto-steps");
@@ -1918,6 +2186,194 @@ fn cmd_meta_with_registry(
     };
     let (base_dir, source_name) = include_base_for_path(&spec_path);
 
+    if let Some(ref manifest_path) = frontend_plugin {
+        let manifest = match crate::frontend_plugin_stdio::load_manifest(manifest_path) {
+            Ok(m) => m,
+            Err(err) => return crate::frontend_plugin_stdio::print_plugin_error(&err),
+        };
+        let cfg = SolverConfig {
+            cadical: match find_cadical() {
+                Ok(p) => p,
+                Err(e) => return e.print_and_exit(),
+            },
+            kernel: match find_kernel("XIRYU_KERNEL", "xiryu-kernel") {
+                Ok(p) => p,
+                Err(e) => return e.print_and_exit(),
+            },
+            threads: jobs.unwrap_or(4).clamp(1, 32) as usize,
+            skip_protocol_check: false,
+            cancel: None,
+            parent_cancel: None,
+        };
+        let src_name = source_name.unwrap_or_else(|| spec_path.display().to_string());
+        match manifest {
+            crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                let compiled = match crate::frontend_plugin_stdio::compile_tier1_manifest(
+                    &manifest,
+                    &spec_text,
+                    &src_name,
+                ) {
+                    Ok(c) => c,
+                    Err(err) => return crate::frontend_plugin_stdio::print_plugin_error(&err),
+                };
+                let mut pvec = vec![
+                    (
+                        "schema_source".to_string(),
+                        Json::Str(compiled.schema_path.to_string_lossy().into_owned()),
+                    ),
+                    ("spec_text".to_string(), Json::Str(compiled.result.dsl_text.clone())),
+                    ("base_dir".to_string(), Json::Null),
+                    ("source_name".to_string(), Json::Str(src_name)),
+                    ("depth".to_string(), depth.map(Json::Int).unwrap_or(Json::Null)),
+                    ("auto_steps".to_string(), auto_steps.map(Json::Int).unwrap_or(Json::Null)),
+                    ("jobs".to_string(), jobs.map(Json::Int).unwrap_or(Json::Null)),
+                    ("strict".to_string(), Json::Bool(strict)),
+                    ("verify_mutants_tv".to_string(), Json::Bool(verify_mutants_tv)),
+                    ("no_reachability".to_string(), Json::Bool(no_reachability)),
+                    ("check_properties".to_string(), Json::Bool(check_properties)),
+                    ("observation".into(), observation),
+                    ("traceability".to_string(), Json::Bool(traceability)),
+                    ("include_json_report".to_string(), Json::Bool(json_out.is_some())),
+                    ("check_liveness_support".to_string(), Json::Bool(check_liveness_support)),
+                    ("check_reachability".to_string(), Json::Bool(check_reachability)),
+                    ("include_synthetic".to_string(), Json::Bool(include_synthetic)),
+                ];
+                if let Some(td) = templates_dir_if_present() {
+                    pvec.push((
+                        "templates_dir".to_string(),
+                        Json::Str(td.to_string_lossy().into_owned()),
+                    ));
+                }
+                let (ok, mut resp) = handle_decl_meta(&cfg, &Json::Object(pvec));
+                if !ok {
+                    let ekind = resp
+                        .get("error_kind")
+                        .and_then(Json::as_str)
+                        .unwrap_or("tool");
+                    let msg = resp
+                        .get("message")
+                        .and_then(Json::as_str)
+                        .unwrap_or("decl-meta failed");
+                    return if ekind == "spec" {
+                        CliErr::spec(msg).print_and_exit()
+                    } else if ekind == "annotation" {
+                        eprintln!("[xiryu] ANNOTATION ERROR: {msg}");
+                        ExitCode::from(2)
+                    } else {
+                        CliErr::msg(msg).print_and_exit()
+                    };
+                }
+                let origin = compiled.result.origin.clone();
+                if let Json::Object(ref mut entries) = resp {
+                    if let Some((_, Json::Array(logs))) = entries.iter_mut().find(|(k, _)| k == "logs") {
+                        logs.push(Json::Str(format!(
+                            "[xiryu] Assurance: {}",
+                            crate::frontend_plugin_stdio::tier1_assurance_line(&origin)
+                        )));
+                        logs.push(Json::Str(format!(
+                            "[xiryu] Scope: Tier 1 external frontend plugin mutation analysis; unmodeled: {}",
+                            crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                                "anything not lowered by the external plugin",
+                                &origin,
+                            )
+                        )));
+                    }
+                    if let Some((_, jr)) = entries.iter_mut().find(|(k, _)| k == "json_report") {
+                        use crate::frontend_plugin_impl::DefaultFrontendPluginEngine;
+                        use crate::frontend_plugin_spec::FrontendPluginEngine;
+                        if let Err(err) = DefaultFrontendPluginEngine.attach_tier1_evidence(jr, &origin) {
+                            return crate::frontend_plugin_stdio::print_plugin_error(&err);
+                        }
+                    }
+                }
+                if let Some(arr) = resp.get("stderr_logs").and_then(Json::as_array) {
+                    for item in arr {
+                        if let Some(line) = item.as_str() {
+                            eprintln!("{line}");
+                        }
+                    }
+                }
+                if let Err(m) = write_report_then_logs(&resp, json_out.as_deref()) {
+                    return CliErr::msg(m).print_and_exit();
+                }
+                let code = resp
+                    .get("exit_code")
+                    .and_then(Json::as_i64)
+                    .unwrap_or(2)
+                    .clamp(0, 255) as u8;
+                return ExitCode::from(code);
+            }
+            crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
+                let loaded = match crate::frontend_plugin_stdio::compile_tier2_manifest(
+                    &manifest,
+                    &spec_text,
+                    &src_name,
+                    crate::tv::TvScope::DeclaredHorizon,
+                    &cfg,
+                ) {
+                    Ok(r) => r,
+                    Err(err) => return crate::frontend_plugin_stdio::print_plugin_error(&err),
+                };
+                let pvec = vec![
+                    ("spec_text".to_string(), Json::Str(loaded.xry_text.clone())),
+                    ("base_dir".to_string(), Json::Null),
+                    ("source_name".to_string(), Json::Str(src_name)),
+                    ("depth".to_string(), depth.map(Json::Int).unwrap_or(Json::Null)),
+                    ("check_properties".to_string(), Json::Bool(check_properties)),
+                    ("observation".into(), observation),
+                    ("traceability".to_string(), Json::Bool(traceability)),
+                    ("include_json_report".to_string(), Json::Bool(json_out.is_some())),
+                    ("check_liveness_support".to_string(), Json::Bool(check_liveness_support)),
+                    ("check_reachability".to_string(), Json::Bool(check_reachability)),
+                ];
+                let (ok, mut resp) = crate::xry_meta::handle_meta_xry(&cfg, &Json::Object(pvec));
+                if !ok {
+                    let msg = resp
+                        .get("message")
+                        .and_then(Json::as_str)
+                        .unwrap_or("meta failed");
+                    return CliErr::msg(msg).print_and_exit();
+                }
+                let dname = loaded.domain_name.clone();
+                let tv_obls = loaded.tv_obligations;
+                if let Json::Object(ref mut entries) = resp {
+                    if let Some((_, Json::Array(logs))) = entries.iter_mut().find(|(k, _)| k == "logs") {
+                        logs.push(Json::Str(format!(
+                            "[xiryu] Assurance: {}",
+                            crate::verified_domain_registry::tier2_assurance_line(
+                                &dname,
+                                crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
+                            )
+                        )));
+                        logs.push(Json::Str(format!(
+                            "[xiryu] Scope: Tier 2 external plugin base model passed 1-step DRAT TV ({tv_obls} obligations); mutants run on lowered .xry without per-mutant Path B TV; unmodeled: {}",
+                            crate::verified_domain_registry::tier2_unmodeled_line(
+                                "per-mutant Path B semantics re-validation",
+                                &dname,
+                            )
+                        )));
+                    }
+                    if let Some((_, jr)) = entries.iter_mut().find(|(k, _)| k == "json_report") {
+                        use crate::frontend_plugin_impl::DefaultFrontendPluginEngine;
+                        use crate::frontend_plugin_spec::FrontendPluginEngine;
+                        if let Err(err) = DefaultFrontendPluginEngine.attach_tier2_evidence(
+                            jr,
+                            &dname,
+                            crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
+                            tv_obls,
+                        ) {
+                            return crate::frontend_plugin_stdio::print_plugin_error(&err);
+                        }
+                    }
+                }
+                if let Err(m) = write_report_then_logs(&resp, json_out.as_deref()) {
+                    return CliErr::msg(m).print_and_exit();
+                }
+                let ok_meta = resp.get("ok").and_then(Json::as_bool).unwrap_or(false);
+                return ExitCode::from(if ok_meta { 0 } else { 1 });
+            }
+        }
+    }
     if let Some(vdom) = crate::verified_domain_registry::resolve_verified_domain(
         registry,
         domain.as_deref(),
@@ -2225,6 +2681,7 @@ fn cmd_prove_with_registry(
     let mut bridge_kind: Option<&'static str> = None;
     let mut pair: Option<(String, String)> = None;
     let mut domain: Option<String> = None;
+    let mut frontend_plugin: Option<PathBuf> = None;
     let mut name: Option<String> = None;
     let mut nat_vars: Vec<Json> = Vec::new();
     let mut out_path: Option<PathBuf> = None;
@@ -2252,6 +2709,10 @@ fn cmd_prove_with_registry(
             }
             "--domain" => match take_opt_val(args, &mut i, inline, "--domain") {
                 Ok(v) => domain = Some(v.to_string()),
+                Err(e) => return e.print_and_exit(),
+            },
+            "--frontend-plugin" => match take_opt_val(args, &mut i, inline, "--frontend-plugin") {
+                Ok(v) => frontend_plugin = Some(PathBuf::from(v)),
                 Err(e) => return e.print_and_exit(),
             },
             "--name" => match take_opt_val(args, &mut i, inline, "--name") {
@@ -2289,6 +2750,10 @@ fn cmd_prove_with_registry(
         i += 1;
     }
 
+    if let Some(ref manifest_path) = frontend_plugin {
+        let err = crate::frontend_plugin_stdio::reject_prove_for_plugin(manifest_path);
+        return crate::frontend_plugin_stdio::print_plugin_error(&err);
+    }
     if let Some(ref dom_name) = domain {
         if crate::verified_domain_registry::resolve_verified_domain(
             registry,

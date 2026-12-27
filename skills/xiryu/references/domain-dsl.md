@@ -141,3 +141,13 @@ Verified built-in templates (both pass `xiryu domain check` with exit `0`):
 xiryu domain check db_migration   # Declarative gate PASSED (8/8 examples, exit 0)
 xiryu domain check cluster        # Declarative gate PASSED (12/12 examples, exit 0)
 ```
+
+## External stdio frontend plugins (`xiryu-frontend/v1`)
+
+For custom syntax outside built-in templates and `.toml` schemas, use `--frontend-plugin <manifest.toml>` (zero external crate dependencies; see [`docs/frontend-plugin.en.md`](../../../docs/frontend-plugin.en.md) and [`examples/plugins/`](../../../examples/plugins/README.md)):
+
+- **Unsandboxed warning:** every plugin spawn prints `[xiryu] WARNING: unsandboxed external stdio plugin execution (<role>): ...` to stderr. Isolate untrusted plugins externally (OS sandbox, container, or external Wasm host wrapper).
+- **Tier 1 (`mode = "tier1"`, single `command`):** returns `schema_toml`, `dsl_text`, and `origin`. Emits `external_frontend` disclosure (`external_frontend_lowering_unproved`) and `evidence.frontend_plugin`. Lowering from custom syntax to `.dsl` is NOT translation-validated.
+- **Tier 2 (`mode = "tier2"`, distinct `translator` & `reference` executables):** runs Path A (`lower`) then Path B (`semantics`) and performs direct 1-step DRAT TV via `xiryu-kernel` with zero single-path fallback. Sets `evidence.surface = "native_verified_domain"`, `evidence.native_domain`, and `evidence.frontend_plugin.separate_executables = true`. Fails closed with `DOMAIN MISMATCH` (exit `2`) on disagreement, or `4` on kernel rejection.
+- **Supported commands:** `check`, `meta` (Tier 2 runs mutations on the lowered `.xry` after base TV), `refine`, `diff`, `structure`, `capability`, `ambiguity`. `prove --frontend-plugin` rejects cleanly with exit `2` without spawning.
+- **Limits & robustness:** strict UTF-8 JSON (rejects duplicate keys, lone surrogates, non-finite numbers, depth/node caps), wall-clock `timeout_ms`, stdout/stderr byte caps, and deterministic process-group kill/reap on timeout, overflow, or signal.

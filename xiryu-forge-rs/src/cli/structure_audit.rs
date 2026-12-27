@@ -77,6 +77,7 @@ fn replay(ok: bool) -> Result<()> {
 struct Options {
     path: String,
     domain: Option<String>,
+    frontend_plugin: Option<String>,
     checks: Vec<String>,
     actions: Vec<String>,
     terminals: Vec<String>,
@@ -113,7 +114,7 @@ fn parse(args: &[String]) -> Result<Options> {
                 }
                 "--strict" => opt.strict = true,
                 "--max-states" => max = super::take_state_i64(args, &mut i, v, k)?,
-                "--domain" | "--checks" | "--terminal" | "--actions" | "--conserve"
+                "--domain" | "--frontend-plugin" | "--checks" | "--terminal" | "--actions" | "--conserve"
                 | "--monotone" | "--symmetry" => {
                     let val = super::take_opt_val(args, &mut i, v, k)?;
                     if v.is_none()
@@ -125,6 +126,7 @@ fn parse(args: &[String]) -> Result<Options> {
                     }
                     match k {
                         "--domain" => opt.domain = Some(val.to_owned()),
+                        "--frontend-plugin" => opt.frontend_plugin = Some(val.to_owned()),
                         "--checks" => checks = Some(val),
                         "--terminal" => opt.terminals.push(val.to_owned()),
                         // Checked after the spec loads, entry by entry (`_resolve_action_filter`).
@@ -239,6 +241,10 @@ pub(super) fn cmd_structure_with_registry(
         Err(Error::Cli(e)) => return e.print_and_exit(),
         Err(_) => unreachable!(),
     };
+    if options.domain.is_some() && options.frontend_plugin.is_some() {
+        return CliErr::msg("--domain and --frontend-plugin cannot be used together")
+            .print_and_exit();
+    }
     let is_verified = crate::verified_domain_registry::resolve_verified_domain(
         registry,
         options.domain.as_deref(),
@@ -299,6 +305,7 @@ struct Model {
     cfg: SolverConfig,
     domain: Option<(DeclarativeSpec, Option<DeclarativeSchema>)>,
     verified_domain: Option<String>,
+    tier1_origin: Option<String>,
     names: Vec<String>,
     labels: Vec<String>,
     rule_start: usize,
@@ -320,7 +327,120 @@ impl Model {
         };
         verify_kernel_protocol(&cfg.kernel)?;
         let mut verified_domain = None;
-        let (spec, domain, labels, names) = if let Some(vdom) =
+        let mut tier1_origin = None;
+        let (spec, domain, labels, names) = if let Some(ref mp) = o.frontend_plugin {
+            let manifest = crate::frontend_plugin_stdio::load_manifest(Path::new(mp))
+                .map_err(|e| Error::Cli(CliErr::msg(e.to_string())))?;
+            let (_, file) = super::structure_source(path);
+            let src_name = file.unwrap_or_else(|| o.path.clone());
+            let src_text = super::read_utf8_file(path)?;
+            match manifest {
+                crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                    let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
+                        &manifest, &src_text, &src_name,
+                    )
+                    .map_err(|e| Error::Cli(CliErr::msg(e.to_string())))?;
+                    let schema = load_declarative_schema_from_source(
+                        &compiled.schema_path.to_string_lossy(),
+                        None,
+                        None,
+                    )
+                    .map_err(|e| CliErr::spec(e.message))?;
+                    let decl = parse_declarative_spec(
+                        &schema,
+                        &compiled.result.dsl_text,
+                        &ParseOptions {
+                            base_dir: None,
+                            source_name: Some(&src_name),
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|e| CliErr::spec(e.message))?;
+                    let mut spec =
+                        parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).map_err(CliErr::spec)?;
+                    let sem = xiryu_decl_semantics::build_semantics(&decl)
+                        .map_err(|e| CliErr::spec(e.message))?;
+                    tv_gate(tv(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path, &schema.name)?;
+                    let mut labels = Vec::new();
+                    let mut actions = Vec::new();
+                    for (axry, alabel, is_st) in decl.effective_action_entries() {
+                        if is_st {
+                            continue;
+                        }
+                        actions.push(
+                            spec.actions
+                                .iter()
+                                .find(|x| x.name == axry)
+                                .ok_or("missing translated action")?
+                                .clone(),
+                        );
+                        labels.push(alabel);
+                    }
+                    spec.actions = actions;
+                    if spec.actions.is_empty() && spec.transitions.is_empty() {
+                        spec.transitions.push(Ast::Const(false))
+                    }
+                    let names = spec
+                        .decls
+                        .iter()
+                        .map(|v| {
+                            decl.find_decl_by_xry_name(&v.name)
+                                .map(|x| display_name(&x))
+                                .ok_or("missing translated variable")
+                        })
+                        .collect::<std::result::Result<Vec<_>, _>>()?;
+                    tier1_origin = Some(compiled.result.origin);
+                    (spec, Some((decl, Some(schema))), labels, names)
+                }
+                crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
+                    let loaded = crate::frontend_plugin_stdio::compile_tier2_manifest(
+                        &manifest,
+                        &src_text,
+                        &src_name,
+                        crate::tv::TvScope::IncludeTransitions,
+                        &cfg,
+                    )
+                    .map_err(|e| match e {
+                        crate::frontend_plugin_spec::FrontendPluginError::KernelRejected { .. } => {
+                            Error::Rejected(e.to_string())
+                        }
+                        other => Error::Cli(CliErr::msg(other.to_string())),
+                    })?;
+                    let mut spec = loaded.spec;
+                    let decl = loaded.decl;
+                    let mut labels = Vec::new();
+                    let mut actions = Vec::new();
+                    for (axry, alabel, is_st) in decl.effective_action_entries() {
+                        if is_st {
+                            continue;
+                        }
+                        actions.push(
+                            spec.actions
+                                .iter()
+                                .find(|x| x.name == axry)
+                                .ok_or("missing translated action")?
+                                .clone(),
+                        );
+                        labels.push(alabel);
+                    }
+                    spec.actions = actions;
+                    if spec.actions.is_empty() && spec.transitions.is_empty() {
+                        spec.transitions.push(Ast::Const(false))
+                    }
+                    let names = spec
+                        .decls
+                        .iter()
+                        .map(|v| {
+                            decl.find_decl_by_xry_name(&v.name)
+                                .map(|x| display_name(&x))
+                                .ok_or("missing translated variable")
+                        })
+                        .collect::<std::result::Result<Vec<_>, _>>()?;
+                    verified_domain = Some(loaded.domain_name);
+                    (spec, Some((decl, None)), labels, names)
+                }
+            }
+        } else if let Some(vdom) =
             crate::verified_domain_registry::resolve_verified_domain(
                 registry,
                 o.domain.as_deref(),
@@ -461,6 +581,7 @@ impl Model {
             cfg,
             domain,
             verified_domain,
+            tier1_origin,
             labels,
             names,
             rule_start,
@@ -2206,6 +2327,18 @@ fn audit_with_registry(
             crate::verified_domain_registry::tier2_unmodeled_line(
                 "anything not declared in the spec or audited property",
                 dname
+            )
+        ));
+    } else if let Some(ref origin) = m.tier1_origin {
+        out.push(format!(
+            "[xiryu] Assurance: {}",
+            crate::frontend_plugin_stdio::tier1_assurance_line(origin)
+        ));
+        out.push(format!(
+            "[xiryu] Scope: Tier 1 external frontend plugin structure audit; unmodeled: {}",
+            crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                "anything not declared in the spec or audited property",
+                origin
             )
         ));
     }

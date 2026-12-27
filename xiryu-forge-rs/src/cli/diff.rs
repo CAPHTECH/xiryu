@@ -1770,8 +1770,8 @@ fn run(
     args: &[String],
     registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
 ) -> Result<u8, CliErr> {
-    let (mut files, mut domain, mut old_domain, mut new_domain, mut depth, mut json) =
-        (vec![], None, None, None, None, false);
+    let (mut files, mut domain, mut frontend_plugin, mut old_domain, mut new_domain, mut depth, mut json) =
+        (vec![], None, None, None, None, None, false);
     let mut allow_files: Vec<&str> = vec![];
     let mut cap = crate::decl::DEFAULT_EXPLICIT_MAX_STATES;
     let mut i = 0;
@@ -1779,6 +1779,7 @@ fn run(
         let (flag, inline) = split_flag(&args[i]);
         match flag {
             "--domain" => domain = Some(take_opt_value(args, &mut i, inline, flag)?),
+            "--frontend-plugin" => frontend_plugin = Some(take_opt_value(args, &mut i, inline, flag)?),
             "--old-domain" => old_domain = Some(take_opt_value(args, &mut i, inline, flag)?),
             "--new-domain" => new_domain = Some(take_opt_value(args, &mut i, inline, flag)?),
             "--allow" => allow_files.push(take_opt_value(args, &mut i, inline, flag)?),
@@ -1815,6 +1816,13 @@ fn run(
         return Err(CliErr::msg("--max-states must be positive"));
     }
 
+    if frontend_plugin.is_some()
+        && (domain.is_some() || old_domain.is_some() || new_domain.is_some())
+    {
+        return Err(CliErr::msg(
+            "cannot combine --frontend-plugin with --domain / --old-domain / --new-domain",
+        ));
+    }
     if domain.is_some() && (old_domain.is_some() || new_domain.is_some()) {
         return Err(CliErr::msg(
             "cannot combine --domain with --old-domain / --new-domain",
@@ -1827,6 +1835,11 @@ fn run(
             left: &'a str,
             right: &'a str,
         },
+        Plugin {
+            manifest_path: &'a str,
+            left: &'a str,
+            right: &'a str,
+        },
         Dual {
             old_arg: &'a str,
             new_arg: &'a str,
@@ -1834,8 +1847,18 @@ fn run(
         },
     }
 
-    let target = match (domain, old_domain, new_domain) {
-        (Some(schema_arg), None, None) => {
+    let target = match (domain, frontend_plugin, old_domain, new_domain) {
+        (None, Some(manifest_path), None, None) => {
+            let [left, right] = files.as_slice() else {
+                return Err(CliErr::msg("diff requires OLD NEW"));
+            };
+            DiffTarget::Plugin {
+                manifest_path,
+                left,
+                right,
+            }
+        }
+        (Some(schema_arg), None, None, None) => {
             let [left, right] = files.as_slice() else {
                 return Err(CliErr::msg("diff requires OLD NEW"));
             };
@@ -1845,7 +1868,7 @@ fn run(
                 right,
             }
         }
-        (None, Some(old_arg), Some(new_arg)) => {
+        (None, None, Some(old_arg), Some(new_arg)) => {
             let [spec] = files.as_slice() else {
                 return Err(CliErr::msg(
                     "diff with --old-domain / --new-domain requires a single SPEC",
@@ -1857,14 +1880,14 @@ fn run(
                 spec,
             }
         }
-        (None, Some(_), None) | (None, None, Some(_)) => {
+        (None, None, Some(_), None) | (None, None, None, Some(_)) => {
             return Err(CliErr::msg(
                 "--old-domain and --new-domain must be specified together",
             ));
         }
-        (None, None, None) => {
+        (None, None, None, None) => {
             return Err(CliErr::msg(
-                "diff requires --domain DOMAIN_OR_TOML (or --old-domain OLD --new-domain NEW)",
+                "diff requires --domain DOMAIN_OR_TOML (or --frontend-plugin MANIFEST, or --old-domain OLD --new-domain NEW)",
             ));
         }
         _ => unreachable!(),
@@ -1873,7 +1896,93 @@ fn run(
     let raw_allowances = parse_allowance_files(&allow_files)?;
     let cfg = check_solver()?;
     let mut tier2_domain: Option<String> = None;
+    let mut tier1_origin: Option<String> = None;
     let (old_schema, new_schema, old, new, domain_comp) = match target {
+        DiffTarget::Plugin {
+            manifest_path,
+            left,
+            right,
+        } => {
+            let manifest = crate::frontend_plugin_stdio::load_manifest(Path::new(manifest_path))
+                .map_err(|e| CliErr::msg(e.to_string()))?;
+            match &manifest {
+                crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                    let load_t1 = |p: &str| -> Result<(Model, xiryu_decl_ir::DeclarativeSchema, String), CliErr> {
+                        let path = Path::new(p);
+                        let text = read_utf8_file(path)?;
+                        let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
+                            &manifest, &text, p,
+                        )
+                        .map_err(|e| CliErr::msg(e.to_string()))?;
+                        let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+                            &compiled.schema_path.to_string_lossy(),
+                            None,
+                            None,
+                        )
+                        .map_err(|e| CliErr::msg(e.message))?;
+                        let model = match Model::load(&cfg, &compiled.dsl_path, &schema) {
+                            Ok(m) => m,
+                            Err(LoadErr::Rejected(detail)) => {
+                                return Err(CliErr::msg(format!("REJECTED: {detail}")));
+                            }
+                            Err(LoadErr::Cli(e)) => return Err(e),
+                        };
+                        Ok((model, schema, compiled.result.origin))
+                    };
+                    let (old, old_schema, origin_old) = load_t1(left)?;
+                    check_interrupted()?;
+                    let (new, new_schema, _origin_new) = load_t1(right)?;
+                    if old.decl.effective_decls() != new.decl.effective_decls()
+                        || old.actions.keys().ne(new.actions.keys())
+                    {
+                        return Err(CliErr::msg(
+                            "unsupported state or operation schema mismatch",
+                        ));
+                    }
+                    check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
+                    tier1_origin = Some(origin_old);
+                    (Some(old_schema), Some(new_schema), old, new, None)
+                }
+                crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
+                    let load_t2 = |p: &str| -> Result<(Model, String), CliErr> {
+                        let path = Path::new(p);
+                        let text = read_utf8_file(path)?;
+                        let sha = crate::sha256::sha256_hex(text.as_bytes());
+                        let loaded = crate::frontend_plugin_stdio::compile_tier2_manifest(
+                            &manifest,
+                            &text,
+                            p,
+                            crate::tv::TvScope::IncludeTransitions,
+                            &cfg,
+                        )
+                        .map_err(|e| CliErr::msg(e.to_string()))?;
+                        let dname = loaded.domain_name.clone();
+                        let side = ValidatedSide {
+                            spec: loaded.spec,
+                            decl: loaded.decl,
+                            sem: loaded.sem,
+                            spec_sha256: sha,
+                            code_refs: Vec::new(),
+                            prop_ids: BTreeMap::new(),
+                        };
+                        Ok((Model::from_validated(side).map_err(CliErr::msg)?, dname))
+                    };
+                    let (old, dname) = load_t2(left)?;
+                    check_interrupted()?;
+                    let (new, _) = load_t2(right)?;
+                    if old.decl.effective_decls() != new.decl.effective_decls()
+                        || old.actions.keys().ne(new.actions.keys())
+                    {
+                        return Err(CliErr::msg(
+                            "unsupported state or operation schema mismatch",
+                        ));
+                    }
+                    check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
+                    tier2_domain = Some(dname);
+                    (None, None, old, new, None)
+                }
+            }
+        }
         DiffTarget::Single {
             schema_arg,
             left,
@@ -2296,6 +2405,18 @@ fn run(
                     dname,
                 )),
             ));
+        } else if let Some(ref origin) = tier1_origin {
+            doc_fields.push((
+                "frontend_origins".into(),
+                Json::Array(vec![Json::Str(origin.clone())]),
+            ));
+            doc_fields.push((
+                "unmodeled".into(),
+                Json::Str(crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    origin,
+                )),
+            ));
         }
         println!("{}", Json::Object(doc_fields).to_json_string());
     } else {
@@ -2314,6 +2435,19 @@ fn run(
                 crate::verified_domain_registry::tier2_unmodeled_line(
                     "Property and fairness equivalence unchecked",
                     dname
+                )
+            );
+            println!("[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");
+        } else if let Some(ref origin) = tier1_origin {
+            println!(
+                "[xiryu] Assurance: {}",
+                crate::frontend_plugin_stdio::tier1_assurance_line(origin)
+            );
+            println!(
+                "[xiryu] Scope: {scope}; unmodeled: {}",
+                crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    origin
                 )
             );
             println!("[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");

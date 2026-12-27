@@ -175,14 +175,14 @@ SECTION1_COMMANDS = ("compose", "diff", "capability", "ambiguity", "judgment", "
 # from xiryu.py at 1a53109 (`<cmd> --help`, one tuple per action). The native binary prints only a usage line for them;
 # `native_usage_problems` checks that each group still has a spelling in it, and that the line has no other flag.
 NATIVE_ONLY_OPTION_GROUPS = {
-    "meta": [("--domain",), ("--depth",), ("--auto-steps",), ("--jobs",), ("--strict",), ("--verify-mutants-tv",),
+    "meta": [("--domain",), ("--frontend-plugin",), ("--depth",), ("--auto-steps",), ("--jobs",), ("--strict",), ("--verify-mutants-tv",),
              ("--no-reachability",), ("--check-properties", "--strengthen-properties"), ("--traceability",),
              ("--obs",), ("--obs-depth",), ("--obs-max-states",),
              ("--json-out", "--traceability-json"), ("--check-liveness-support",), ("--check-reachability",),
              ("--include-synthetic",)],
-    "prove": [("--equiv",), ("--implies",), ("--domain",), ("--name",), ("--nat-var",), ("-o", "--out")],
+    "prove": [("--equiv",), ("--implies",), ("--domain",), ("--frontend-plugin",), ("--name",), ("--nat-var",), ("-o", "--out")],
     "forge": [("-o", "--out"), ("--llm-cmd",)],
-    "refine": [("--domain",), ("--design-domain",), ("--req-domain",), ("--check-deadlock-free", "--check-enabledness"),
+    "refine": [("--domain",), ("--frontend-plugin",), ("--design-domain",), ("--req-domain",), ("--check-deadlock-free", "--check-enabledness"),
                ("--terminal",), ("--max-states",), ("--check-liveness",), ("--liveness-steps",)],
 }
 # Commands section 1 must spell with the native binary: the native-only ones above, `structure` (left xiryu.py in

@@ -313,7 +313,7 @@
 {"argv": ["check", "--no-cache=zz", "--help"], "exit": 2, "usage": false},
 {"argv": ["check", "--n", "--help"], "exit": 0, "usage": true},
 {"argv": ["check", "--full-trace=zz", "--help"], "exit": 2, "usage": false},
-{"argv": ["check", "--f", "--help"], "exit": 0, "usage": true},
+{"argv": ["check", "--f", "--help"], "exit": 2, "usage": false},
 {"argv": ["check", "--json=zz", "--help"], "exit": 2, "usage": false},
 {"argv": ["check", "--json-out", "--help"], "exit": 2, "usage": false},
 {"argv": ["check", "--json-", "--help"], "exit": 2, "usage": false},
