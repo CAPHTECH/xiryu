@@ -48,6 +48,36 @@ impl From<CliErr> for LoadErr {
     }
 }
 
+fn map_plugin_load_err(err: crate::frontend_plugin_spec::FrontendPluginError) -> LoadErr {
+    match err {
+        crate::frontend_plugin_spec::FrontendPluginError::KernelRejected {
+            domain,
+            source_name,
+            detail,
+        } => LoadErr::Rejected(format!(
+            "xiryu-kernel rejected 1-step translation validation proof on {} (plugin domain '{domain}'): {}",
+            tools::printable_str(&source_name),
+            tools::one_line(&detail)
+        )),
+        other => LoadErr::Cli(CliErr::msg(other.to_string())),
+    }
+}
+
+fn map_verified_domain_load_err(err: crate::verified_domain_spec::VerifiedDomainError) -> LoadErr {
+    match err {
+        crate::verified_domain_spec::VerifiedDomainError::KernelRejected {
+            domain,
+            source_name,
+            detail,
+        } => LoadErr::Rejected(format!(
+            "xiryu-kernel rejected 1-step translation validation proof on {} (native domain '{domain}'): {}",
+            tools::printable_str(&source_name),
+            tools::one_line(&detail)
+        )),
+        other => LoadErr::Cli(CliErr::msg(other.to_string())),
+    }
+}
+
 struct Model {
     spec: Spec,
     decl: DeclarativeSpec,
@@ -1427,7 +1457,7 @@ struct NonSearchContext<'a> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn emit_non_search_outcome(
+fn render_non_search_outcome(
     json: bool,
     status: &'static str,
     exit_code: u8,
@@ -1437,12 +1467,13 @@ fn emit_non_search_outcome(
     cert: CertOutcome,
     domain_comp: Option<&DomainComparisonInfo>,
     ctx: &NonSearchContext<'_>,
-) -> Result<u8, CliErr> {
+) -> Result<(u8, String), CliErr> {
     if crate::solver::is_interrupted() {
         return Err(CliErr::msg("verification cancelled"));
     }
     let detail = tools::one_line(detail);
     let cert = sanitize_cert(cert);
+    let mut out = String::new();
     if json {
         let (allow_items, unused_ids) = allowances_json_and_unused(ctx.allowances, &[]);
         let mut fields = vec![
@@ -1507,40 +1538,62 @@ fn emit_non_search_outcome(
         if let Some(dc) = domain_comp {
             fields.push(("domain_comparison".into(), dc.to_json()));
         }
-        println!("{}", Json::Object(fields).to_json_string());
+        out.push_str(&Json::Object(fields).to_json_string());
+        out.push('\n');
     } else {
-        println!("[xiryu] Result: {status}");
-        println!("[xiryu] Detail: {detail}");
-        println!("[xiryu] Scope: {scope}");
-        println!("[xiryu] Evidence: {evidence}");
+        use std::fmt::Write;
+        let _ = writeln!(out, "[xiryu] Result: {status}");
+        let _ = writeln!(out, "[xiryu] Detail: {detail}");
+        let _ = writeln!(out, "[xiryu] Scope: {scope}");
+        let _ = writeln!(out, "[xiryu] Evidence: {evidence}");
         if let CertOutcome::Rejected { kind, .. } = &cert {
-            println!("[xiryu] Kernel proof: REJECTED ({kind})");
+            let _ = writeln!(out, "[xiryu] Kernel proof: REJECTED ({kind})");
         }
         if let Some(dc) = domain_comp {
             let old_note = dc.old_error.as_deref().unwrap_or("ok");
             let new_note = dc.new_error.as_deref().unwrap_or("ok");
-            println!("[xiryu] Spec: {}", dc.spec);
-            println!(
+            let _ = writeln!(out, "[xiryu] Spec: {}", dc.spec);
+            let _ = writeln!(
+                out,
                 "[xiryu] Old domain ({}, schema '{}'): {} ({old_note})",
                 dc.old_domain, dc.old_schema_name, dc.old_status
             );
-            println!(
+            let _ = writeln!(
+                out,
                 "[xiryu] New domain ({}, schema '{}'): {} ({new_note})",
                 dc.new_domain, dc.new_schema_name, dc.new_status
             );
         }
     }
-    Ok(exit_code)
+    Ok((exit_code, out))
 }
 
-fn emit_tv_rejected(json: bool, detail: &str) -> Result<u8, CliErr> {
+#[allow(clippy::too_many_arguments)]
+fn emit_non_search_outcome(
+    json: bool,
+    status: &'static str,
+    exit_code: u8,
+    detail: &str,
+    scope: &str,
+    evidence: &str,
+    cert: CertOutcome,
+    domain_comp: Option<&DomainComparisonInfo>,
+    ctx: &NonSearchContext<'_>,
+) -> Result<u8, CliErr> {
+    let (code, text) =
+        render_non_search_outcome(json, status, exit_code, detail, scope, evidence, cert, domain_comp, ctx)?;
+    print!("{text}");
+    Ok(code)
+}
+
+fn render_tv_rejected(json: bool, detail: &str) -> Result<(u8, String), CliErr> {
     let scope = "no verdict (1-step translation validation proof rejected by xiryu-kernel)";
     let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
     let cert = CertOutcome::Rejected {
         kind: "translation_validation",
         detail: detail.to_string(),
     };
-    emit_non_search_outcome(
+    render_non_search_outcome(
         json,
         "REJECTED",
         4,
@@ -1551,6 +1604,12 @@ fn emit_tv_rejected(json: bool, detail: &str) -> Result<u8, CliErr> {
         None,
         &NonSearchContext::default(),
     )
+}
+
+fn emit_tv_rejected(json: bool, detail: &str) -> Result<u8, CliErr> {
+    let (code, text) = render_tv_rejected(json, detail)?;
+    print!("{text}");
+    Ok(code)
 }
 
 enum DualClassification {
@@ -1941,33 +2000,35 @@ fn run(
                 .map_err(|e| CliErr::msg(e.to_string()))?;
             match &manifest {
                 crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
-                    let load_t1 = |p: &str| -> Result<(Model, xiryu_decl_ir::DeclarativeSchema, String), CliErr> {
+                    let load_t1 = |p: &str| -> Result<(Model, xiryu_decl_ir::DeclarativeSchema, String), LoadErr> {
                         let path = Path::new(p);
                         let text = read_utf8_file(path)?;
                         let sha = crate::sha256::sha256_hex(text.as_bytes());
                         let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
                             &manifest, &text, p,
                         )
-                        .map_err(|e| CliErr::msg(e.to_string()))?;
+                        .map_err(map_plugin_load_err)?;
                         let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
                             &compiled.schema_path.to_string_lossy(),
                             None,
                             None,
                         )
                         .map_err(|e| CliErr::msg(e.message))?;
-                        let mut model = match Model::load(&cfg, &compiled.dsl_path, &schema) {
-                            Ok(m) => m,
-                            Err(LoadErr::Rejected(detail)) => {
-                                return Err(CliErr::msg(format!("REJECTED: {detail}")));
-                            }
-                            Err(LoadErr::Cli(e)) => return Err(e),
-                        };
+                        let mut model = Model::load(&cfg, &compiled.dsl_path, &schema)?;
                         model.spec_sha256 = sha;
                         Ok((model, schema, compiled.result.origin))
                     };
-                    let (old, old_schema, origin_old) = load_t1(left)?;
+                    let (old, old_schema, origin_old) = match load_t1(left) {
+                        Ok(v) => v,
+                        Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                        Err(LoadErr::Cli(e)) => return Err(e),
+                    };
                     check_interrupted()?;
-                    let (new, new_schema, origin_new) = load_t1(right)?;
+                    let (new, new_schema, origin_new) = match load_t1(right) {
+                        Ok(v) => v,
+                        Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                        Err(LoadErr::Cli(e)) => return Err(e),
+                    };
                     if old.decl.effective_decls() != new.decl.effective_decls()
                         || old.actions.keys().ne(new.actions.keys())
                     {
@@ -1983,7 +2044,7 @@ fn run(
                     (Some(old_schema), Some(new_schema), old, new, None)
                 }
                 crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
-                    let load_t2 = |p: &str| -> Result<(Model, String), CliErr> {
+                    let load_t2 = |p: &str| -> Result<(Model, String), LoadErr> {
                         let path = Path::new(p);
                         let text = read_utf8_file(path)?;
                         let sha = crate::sha256::sha256_hex(text.as_bytes());
@@ -1994,7 +2055,7 @@ fn run(
                             crate::tv::TvScope::IncludeTransitions,
                             &cfg,
                         )
-                        .map_err(|e| CliErr::msg(e.to_string()))?;
+                        .map_err(map_plugin_load_err)?;
                         let dname = loaded.domain_name.clone();
                         let side = ValidatedSide {
                             spec: loaded.spec,
@@ -2006,9 +2067,17 @@ fn run(
                         };
                         Ok((Model::from_validated(side).map_err(CliErr::msg)?, dname))
                     };
-                    let (old, dname) = load_t2(left)?;
+                    let (old, dname) = match load_t2(left) {
+                        Ok(v) => v,
+                        Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                        Err(LoadErr::Cli(e)) => return Err(e),
+                    };
                     check_interrupted()?;
-                    let (new, _) = load_t2(right)?;
+                    let (new, _) = match load_t2(right) {
+                        Ok(v) => v,
+                        Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                        Err(LoadErr::Cli(e)) => return Err(e),
+                    };
                     if old.decl.effective_decls() != new.decl.effective_decls()
                         || old.actions.keys().ne(new.actions.keys())
                     {
@@ -2032,7 +2101,7 @@ fn run(
                 Some(schema_arg),
                 None,
             ) {
-                let load_side = |p: &str| -> Result<Model, CliErr> {
+                let load_side = |p: &str| -> Result<Model, LoadErr> {
                     let path = Path::new(p);
                     let text = read_utf8_file(path)?;
                     let sha = crate::sha256::sha256_hex(text.as_bytes());
@@ -2044,7 +2113,7 @@ fn run(
                         p,
                         &cfg,
                     )
-                    .map_err(|e| CliErr::msg(e.to_string()))?;
+                    .map_err(map_verified_domain_load_err)?;
                     let side = ValidatedSide {
                         spec: loaded.spec,
                         decl: loaded.bundle.decl,
@@ -2053,11 +2122,19 @@ fn run(
                         code_refs: Vec::new(),
                         prop_ids: BTreeMap::new(),
                     };
-                    Model::from_validated(side).map_err(CliErr::msg)
+                    Ok(Model::from_validated(side).map_err(CliErr::msg)?)
                 };
-                let old = load_side(left)?;
+                let old = match load_side(left) {
+                    Ok(m) => m,
+                    Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                    Err(LoadErr::Cli(e)) => return Err(e),
+                };
                 check_interrupted()?;
-                let new = load_side(right)?;
+                let new = match load_side(right) {
+                    Ok(m) => m,
+                    Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                    Err(LoadErr::Cli(e)) => return Err(e),
+                };
                 if old.decl.effective_decls() != new.decl.effective_decls()
                     || old.actions.keys().ne(new.actions.keys())
                 {
@@ -3021,5 +3098,74 @@ mod tests {
             }
             _ => panic!("expected ToolError for LoweringError"),
         }
+    }
+
+    #[test]
+    fn plugin_and_verified_domain_kernel_rejected_map_to_load_err_rejected() {
+        use crate::frontend_plugin_spec::FrontendPluginError;
+        use crate::verified_domain_spec::VerifiedDomainError;
+
+        let p_rej = map_plugin_load_err(FrontendPluginError::KernelRejected {
+            domain: "plug_d".into(),
+            source_name: "a.dsl".into(),
+            detail: "bad drat proof".into(),
+        });
+        match p_rej {
+            LoadErr::Rejected(detail) => {
+                assert!(detail.contains("bad drat proof"), "{detail}");
+                assert!(detail.contains("a.dsl"), "{detail}");
+                assert!(!detail.starts_with("REJECTED:"), "{detail}");
+                let (code, out) = render_tv_rejected(true, &detail).unwrap();
+                assert_eq!(code, 4);
+                let parsed = crate::json::parse_json(out.trim()).unwrap();
+                assert_eq!(parsed.get("status").and_then(|v| v.as_str()), Some("REJECTED"));
+                assert_eq!(
+                    parsed.get("detail").and_then(|v| v.as_str()),
+                    Some(detail.as_str())
+                );
+                assert_eq!(
+                    parsed
+                        .get("kernel_proof")
+                        .and_then(|v| v.get("status"))
+                        .and_then(|v| v.as_str()),
+                    Some("REJECTED")
+                );
+            }
+            LoadErr::Cli(e) => panic!("expected LoadErr::Rejected, got CliErr: {}", e.line()),
+        }
+
+        let p_other = map_plugin_load_err(FrontendPluginError::Solver {
+            domain: "plug_d".into(),
+            detail: "solver crashed".into(),
+        });
+        assert!(matches!(p_other, LoadErr::Cli(_)));
+
+        let v_rej = map_verified_domain_load_err(VerifiedDomainError::KernelRejected {
+            domain: "nat_d".into(),
+            source_name: "b.dsl".into(),
+            detail: "kernel refused proof".into(),
+        });
+        match v_rej {
+            LoadErr::Rejected(detail) => {
+                assert!(detail.contains("kernel refused proof"), "{detail}");
+                assert!(detail.contains("b.dsl"), "{detail}");
+                let (code, text) = render_tv_rejected(false, &detail).unwrap();
+                assert_eq!(code, 4);
+                assert!(text.contains("[xiryu] Result: REJECTED\n"), "{text}");
+                assert!(text.contains(&format!("[xiryu] Detail: {detail}\n")), "{text}");
+                assert!(
+                    text.contains("[xiryu] Kernel proof: REJECTED (translation_validation)\n"),
+                    "{text}"
+                );
+            }
+            LoadErr::Cli(e) => panic!("expected LoadErr::Rejected, got CliErr: {}", e.line()),
+        }
+
+        let v_other = map_verified_domain_load_err(VerifiedDomainError::DomainMismatch {
+            domain: "nat_d".into(),
+            source_name: "b.dsl".into(),
+            detail: "mismatch".into(),
+        });
+        assert!(matches!(v_other, LoadErr::Cli(_)));
     }
 }

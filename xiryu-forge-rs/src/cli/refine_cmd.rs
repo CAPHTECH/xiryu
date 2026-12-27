@@ -765,12 +765,71 @@ fn schema(name: &str) -> Result<DeclarativeSchema, CliErr> {
         ))
     })
 }
+#[derive(Debug)]
+enum RefineErr {
+    Cli(CliErr),
+    Rejected(String),
+}
+
+impl From<CliErr> for RefineErr {
+    fn from(e: CliErr) -> Self {
+        Self::Cli(e)
+    }
+}
+
+const TIER1_REFINE_TV_SCOPE: crate::tv::TvScope = crate::tv::TvScope::IncludeTransitions;
+
+fn map_plugin_refine_err(err: crate::frontend_plugin_spec::FrontendPluginError) -> RefineErr {
+    match err {
+        crate::frontend_plugin_spec::FrontendPluginError::KernelRejected {
+            domain,
+            source_name,
+            detail,
+        } => RefineErr::Rejected(format!(
+            "xiryu-kernel rejected 1-step translation validation proof on {} (plugin domain '{domain}'): {}",
+            tools::printable_str(&source_name),
+            tools::one_line(&detail)
+        )),
+        other => RefineErr::Cli(CliErr::msg(other.to_string())),
+    }
+}
+
+fn map_verified_domain_refine_err(
+    err: crate::verified_domain_spec::VerifiedDomainError,
+) -> RefineErr {
+    match err {
+        crate::verified_domain_spec::VerifiedDomainError::KernelRejected {
+            domain,
+            source_name,
+            detail,
+        } => RefineErr::Rejected(format!(
+            "xiryu-kernel rejected 1-step translation validation proof on {} (native domain '{domain}'): {}",
+            tools::printable_str(&source_name),
+            tools::one_line(&detail)
+        )),
+        other => RefineErr::Cli(CliErr::msg(other.to_string())),
+    }
+}
+
+fn map_tv_refine_err(tv: &crate::tv::TvOutput, source: &str, domain: &str) -> Option<RefineErr> {
+    let why = tv.failure(source, domain)?;
+    if tv.has_rejected() {
+        let safe_path = tools::printable_str(source);
+        let safe_reason = tools::one_line(&tv.reason);
+        Some(RefineErr::Rejected(format!(
+            "xiryu-kernel rejected 1-step translation validation proof on {safe_path} (declarative domain '{domain}'): {safe_reason}"
+        )))
+    } else {
+        Some(RefineErr::Cli(CliErr::msg(why)))
+    }
+}
+
 fn input(
     cfg: &SolverConfig,
     path: &Path,
     name: Option<&str>,
     registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
-) -> Result<(Spec, Option<Domain>), CliErr> {
+) -> Result<(Spec, Option<Domain>), RefineErr> {
     if let Some(dom) = crate::verified_domain_registry::resolve_verified_domain(
         registry,
         name,
@@ -787,7 +846,7 @@ fn input(
             &src_name,
             cfg,
         )
-        .map_err(|e| CliErr::msg(e.to_string()))?;
+        .map_err(map_verified_domain_refine_err)?;
         return Ok((
             model.spec,
             Some(Domain {
@@ -802,7 +861,8 @@ fn input(
         return Ok((parse_xry_file_as(path, refine_source(path))?, None));
     };
     let schema = schema(name)?;
-    let (spec, decl, _) = validated(cfg, path, &schema, crate::tv::TvScope::DeclaredHorizon)?;
+    let (spec, decl, _) =
+        validated_for_refine(cfg, path, &schema, crate::tv::TvScope::DeclaredHorizon)?;
     Ok((
         spec,
         Some(Domain {
@@ -820,6 +880,19 @@ pub(super) fn validated(
     schema: &DeclarativeSchema,
     scope: crate::tv::TvScope,
 ) -> Result<(Spec, DeclarativeSpec, crate::tv::BSemantics), CliErr> {
+    match validated_for_refine(cfg, path, schema, scope) {
+        Ok(v) => Ok(v),
+        Err(RefineErr::Cli(e)) => Err(e),
+        Err(RefineErr::Rejected(detail)) => Err(CliErr::msg(format!("REJECTED: {detail}"))),
+    }
+}
+
+fn validated_for_refine(
+    cfg: &SolverConfig,
+    path: &Path,
+    schema: &DeclarativeSchema,
+    scope: crate::tv::TvScope,
+) -> Result<(Spec, DeclarativeSpec, crate::tv::BSemantics), RefineErr> {
     use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
     let (base, _) = include_base_for_path(path);
     let (_, source) = refine_source(path);
@@ -837,8 +910,8 @@ pub(super) fn validated(
     let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(CliErr::msg)?;
     let tv = crate::tv::validate_translation_for(cfg, &sem, &spec, scope)
         .map_err(|e| CliErr::msg(e.message()))?;
-    if let Some(why) = tv.failure(&path.display().to_string(), &schema.name) {
-        return Err(CliErr::msg(why));
+    if let Some(err) = map_tv_refine_err(&tv, &path.display().to_string(), &schema.name) {
+        return Err(err);
     }
     Ok((spec, decl, sem))
 }
@@ -893,6 +966,14 @@ fn enum_name(dom: Option<&Domain>, name: &str, value: &str, to_xry: bool) -> Str
     }
     value.to_owned()
 }
+fn render_rejected(detail: &str) -> (ExitCode, String) {
+    let text = format!(
+        "[xiryu] Result: REJECTED\n[xiryu] Detail: {}\n",
+        tools::one_line(detail)
+    );
+    (ExitCode::from(4), text)
+}
+
 pub(super) fn cmd_refine_with_registry(
     args: &[String],
     registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
@@ -906,14 +987,19 @@ pub(super) fn cmd_refine_with_registry(
             ExitCode::from(1)
         }
         Ok(None) => ExitCode::SUCCESS,
-        Err(e) => e.print_and_exit(),
+        Err(RefineErr::Rejected(detail)) => {
+            let (code, text) = render_rejected(&detail);
+            print!("{text}");
+            code
+        }
+        Err(RefineErr::Cli(e)) => e.print_and_exit(),
     }
 }
 fn input_with_plugin(
     cfg: &SolverConfig,
     path: &Path,
     manifest: &crate::frontend_plugin_stdio::PluginManifest,
-) -> Result<(Spec, Option<Domain>), CliErr> {
+) -> Result<(Spec, Option<Domain>), RefineErr> {
     let text = read_utf8_file(path)?;
     let (_, src) = refine_source(path);
     let src_name = src.unwrap_or_else(|| path.display().to_string());
@@ -922,19 +1008,15 @@ fn input_with_plugin(
             let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
                 manifest, &text, &src_name,
             )
-            .map_err(|e| CliErr::msg(e.to_string()))?;
+            .map_err(map_plugin_refine_err)?;
             let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
                 &compiled.schema_path.to_string_lossy(),
                 None,
                 None,
             )
             .map_err(|e| CliErr::msg(e.message))?;
-            let (spec, decl, _) = validated(
-                cfg,
-                &compiled.dsl_path,
-                &schema,
-                crate::tv::TvScope::DeclaredHorizon,
-            )?;
+            let (spec, decl, _) =
+                validated_for_refine(cfg, &compiled.dsl_path, &schema, TIER1_REFINE_TV_SCOPE)?;
             Ok((
                 spec,
                 Some(Domain {
@@ -953,7 +1035,7 @@ fn input_with_plugin(
                 crate::tv::TvScope::IncludeTransitions,
                 cfg,
             )
-            .map_err(|e| CliErr::msg(e.to_string()))?;
+            .map_err(map_plugin_refine_err)?;
             Ok((
                 loaded.spec,
                 Some(Domain {
@@ -970,7 +1052,7 @@ fn input_with_plugin(
 fn run(
     args: &[String],
     registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
-) -> Result<Option<String>, CliErr> {
+) -> Result<Option<String>, RefineErr> {
     let mut files: Vec<&String> = vec![];
     let (mut domain, mut design_domain, mut req_domain) = (None, None, None);
     let mut frontend_plugin: Option<&str> = None;
@@ -988,7 +1070,8 @@ fn run(
             {
                 return Err(CliErr::msg(format!(
                     "argument {flag}: ignored explicit argument"
-                )))
+                ))
+                .into())
             }
             "--" if val.is_none() => {
                 files.extend(&args[i + 1..]);
@@ -1003,7 +1086,8 @@ fn run(
                 {
                     return Err(CliErr::msg(format!(
                         "argument {flag}: expected one argument"
-                    )));
+                    ))
+                    .into());
                 }
                 match flag {
                     "--domain" => domain = Some(value),
@@ -1025,33 +1109,36 @@ fn run(
         i += 1;
     }
     if let Some(flag) = unknown {
-        return Err(CliErr::msg(format!("unrecognized arguments: {flag}")));
+        return Err(CliErr::msg(format!("unrecognized arguments: {flag}")).into());
     }
     if files.len() != 3 {
         return Err(CliErr::msg(
             "refine requires design, requirements and mapping",
-        ));
+        )
+        .into());
     }
     if !enabled && !terminals.is_empty() {
         return Err(CliErr::msg(
             "--terminal requires --check-deadlock-free / --check-enabledness",
-        ));
+        )
+        .into());
     }
     if limit < 1 {
-        return Err(CliErr::msg("--max-states must be >= 1"));
+        return Err(CliErr::msg("--max-states must be >= 1").into());
     }
     if steps.is_some() && !live {
-        return Err(CliErr::msg("--liveness-steps requires --check-liveness"));
+        return Err(CliErr::msg("--liveness-steps requires --check-liveness").into());
     }
     if steps.is_some_and(|n| n < 1) {
-        return Err(CliErr::msg("--liveness-steps must be >= 1"));
+        return Err(CliErr::msg("--liveness-steps must be >= 1").into());
     }
     if frontend_plugin.is_some()
         && (domain.is_some() || design_domain.is_some() || req_domain.is_some())
     {
         return Err(CliErr::msg(
             "--frontend-plugin cannot be combined with --domain / --design-domain / --req-domain",
-        ));
+        )
+        .into());
     }
     if let Some(name) = domain {
         if crate::verified_domain_registry::resolve_verified_domain(registry, Some(name), None)
@@ -1124,13 +1211,15 @@ fn run(
         return Err(CliErr::spec(format!(
             "refine --check-liveness requires requirements with mode ltl or ltl_complete, not {}",
             req.mode.as_str()
-        )));
+        ))
+        .into());
     }
     if !live && !matches!(req.mode, Mode::Bmc | Mode::Induction) {
         return Err(CliErr::spec(format!(
             "requirements must use mode bmc or induction, not {}",
             req.mode.as_str()
-        )));
+        ))
+        .into());
     }
     let (rank_non_neg, rank_decreases) = if let Some(x) = &m.rank {
         let (a, b) = StateExpr::new(&design, "mapping", Some(&map_label))
@@ -1155,7 +1244,8 @@ fn run(
     if out.vacuous {
         return Err(CliErr::msg(
             "refine: vacuous design: no legal initial state (init and rules are inconsistent)",
-        ));
+        )
+        .into());
     }
     if let Some(s) = out.init_state {
         let cur = atoms(&r.design, &s).map_err(public)?;
@@ -1164,14 +1254,15 @@ fn run(
         {
             return Err(CliErr::msg(
                 "refine: internal error: initial state SAT model did not replay",
-            ));
+            )
+            .into());
         }
     }
     for result in out.results {
         if let Some(trace) = result.trace {
-            return replay(&r, &m, &result.name, &trace)
+            return Ok(replay(&r, &m, &result.name, &trace)
                 .map(Some)
-                .map_err(public);
+                .map_err(public)?);
         }
     }
     if enabled {
@@ -1285,5 +1376,110 @@ mod tests {
         let (r, m) = request("y := x\n");
         assert_eq!(replay(&r, &m, "Init", &[st(false)]), Err(no_replay("Init")));
         assert_eq!(replay(&r, &m, "Step(go)", &[st(false), st(true)]), Err(no_replay("Step(go)")));
+    }
+
+    #[test]
+    fn plugin_and_verified_domain_kernel_rejected_map_to_refine_err_rejected() {
+        use crate::frontend_plugin_spec::FrontendPluginError;
+        use crate::verified_domain_spec::VerifiedDomainError;
+
+        let p_rej = map_plugin_refine_err(FrontendPluginError::KernelRejected {
+            domain: "plug_d".into(),
+            source_name: "design.dsl".into(),
+            detail: "bad proof".into(),
+        });
+        match p_rej {
+            RefineErr::Rejected(detail) => {
+                assert!(detail.contains("bad proof"), "{detail}");
+                assert!(detail.contains("design.dsl"), "{detail}");
+                let (code, text) = render_rejected(&detail);
+                assert_eq!(code, ExitCode::from(4));
+                assert!(text.contains("[xiryu] Result: REJECTED\n"), "{text}");
+                assert!(text.contains(&format!("[xiryu] Detail: {detail}\n")), "{text}");
+            }
+            RefineErr::Cli(e) => panic!("expected RefineErr::Rejected, got CliErr: {}", e.line()),
+        }
+
+        let p_other = map_plugin_refine_err(FrontendPluginError::Solver {
+            domain: "plug_d".into(),
+            detail: "solver failed".into(),
+        });
+        assert!(matches!(p_other, RefineErr::Cli(_)));
+
+        let v_rej = map_verified_domain_refine_err(VerifiedDomainError::KernelRejected {
+            domain: "nat_d".into(),
+            source_name: "req.dsl".into(),
+            detail: "kernel rejected drat".into(),
+        });
+        match v_rej {
+            RefineErr::Rejected(detail) => {
+                assert!(detail.contains("kernel rejected drat"), "{detail}");
+                assert!(detail.contains("req.dsl"), "{detail}");
+                let (code, text) = render_rejected(&detail);
+                assert_eq!(code, ExitCode::from(4));
+                assert!(text.contains("[xiryu] Result: REJECTED\n"), "{text}");
+                assert!(text.contains(&format!("[xiryu] Detail: {detail}\n")), "{text}");
+            }
+            RefineErr::Cli(e) => panic!("expected RefineErr::Rejected, got CliErr: {}", e.line()),
+        }
+
+        let v_other = map_verified_domain_refine_err(VerifiedDomainError::DomainMismatch {
+            domain: "nat_d".into(),
+            source_name: "req.dsl".into(),
+            detail: "mismatch".into(),
+        });
+        assert!(matches!(v_other, RefineErr::Cli(_)));
+    }
+
+    #[test]
+    fn tier1_refine_uses_include_transitions_tv_scope_for_zero_horizon_bmc() {
+        assert!(TIER1_REFINE_TV_SCOPE == crate::tv::TvScope::IncludeTransitions);
+        let Ok(cadical) = find_cadical() else {
+            eprintln!("requires CaDiCaL");
+            return;
+        };
+        let Ok(kernel) = find_kernel("XIRYU_KERNEL", "xiryu-kernel") else {
+            eprintln!("requires xiryu-kernel");
+            return;
+        };
+        let cfg = SolverConfig {
+            cadical,
+            kernel,
+            threads: 1,
+            skip_protocol_check: false,
+            cancel: None,
+            parent_cancel: None,
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "xiryu-r16-refine-t1-scope-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dsl_path = dir.join("spec.dsl");
+        let dsl_text = "mode bmc\nsteps 0\nvar x\ninit not x\ntrans next.x\nforbid false\n";
+        std::fs::write(&dsl_path, dsl_text).unwrap();
+        let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+            "protocol",
+            domains_dir_if_present().as_deref(),
+            templates_dir_if_present().as_deref(),
+        )
+        .unwrap();
+
+        // With DeclaredHorizon, mode bmc / steps 0 skips transition-dependent parsing.
+        let declared =
+            validated_for_refine(&cfg, &dsl_path, &schema, crate::tv::TvScope::DeclaredHorizon);
+        if let Err(ref e) = declared {
+            panic!("expected DeclaredHorizon to accept transition without action at steps 0, got: {e:?}");
+        }
+
+        // With TIER1_REFINE_TV_SCOPE (IncludeTransitions), transition-dependent parsing runs and rejects it.
+        let tier1 = validated_for_refine(&cfg, &dsl_path, &schema, TIER1_REFINE_TV_SCOPE);
+        assert!(
+            tier1.is_err(),
+            "expected TIER1_REFINE_TV_SCOPE to enforce transition-dependent parsing at steps 0"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
