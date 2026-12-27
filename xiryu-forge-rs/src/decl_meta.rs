@@ -20,8 +20,8 @@ use xiryu_decl_ir::schema::{
 };
 use xiryu_decl_ir::step_macro_impl::DefaultStepMacroPlanner;
 use xiryu_decl_ir::step_macro_spec::{
-    StepMacroCallRequest, StepMacroDef, StepMacroLimits, StepMacroPlanner, StepMacroRole,
-    StepMacroStepBody,
+    StepMacroCallRequest, StepMacroDef, StepMacroExpansion, StepMacroLimits, StepMacroPlanner,
+    StepMacroRole, StepMacroStepBody,
 };
 use xiryu_decl_ir::DeclErrorKind;
 use xiryu_decl_semantics::build_semantics;
@@ -577,16 +577,212 @@ fn collect_ascii_idents(text: &str, out: &mut HashSet<String>) {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn build_decl_allowed_clause_kws<'a>(schema: &'a DeclarativeSchema) -> (HashSet<&'a str>, &'a str) {
+    let mut allowed_kws: HashSet<&'a str> = HashSet::new();
+    for &k in CLAUSE_KEYWORDS {
+        if k != "havoc" && k != "apply" {
+            allowed_kws.insert(k);
+        }
+    }
+    if schema.features.queues {
+        for &k in QUEUE_CLAUSE_KEYWORDS {
+            allowed_kws.insert(k);
+        }
+    }
+    if schema.features.bags {
+        for &k in BAG_CLAUSE_KEYWORDS {
+            allowed_kws.insert(k);
+        }
+    }
+    if schema.features.maps {
+        for &k in MAP_CLAUSE_KEYWORDS {
+            allowed_kws.insert(k);
+        }
+    }
+    let apply_kw = schema
+        .keywords
+        .get("apply")
+        .map(String::as_str)
+        .unwrap_or("apply");
+    allowed_kws.insert(apply_kw);
+    if let Some(hk) = schema.keywords.get("havoc") {
+        allowed_kws.insert(hk.as_str());
+    }
+    (allowed_kws, apply_kw)
+}
+
+struct DeclStepMacroCtx {
+    defs: Vec<StepMacroDef>,
+    limits: StepMacroLimits,
+    used_idents: HashSet<String>,
+    bv_counter: usize,
+}
+
+impl DeclStepMacroCtx {
+    fn new(schema: &DeclarativeSchema, original_lines: &[&str]) -> Self {
+        let mut defs: Vec<StepMacroDef> = schema.step_macros.values().cloned().collect();
+        defs.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut used_idents: HashSet<String> = HashSet::new();
+        if !defs.is_empty() {
+            for line in original_lines {
+                collect_ascii_idents(line, &mut used_idents);
+            }
+            for k in schema.expr_macros.keys() {
+                used_idents.insert(k.clone());
+            }
+            for kw in schema.keywords.values() {
+                used_idents.insert(kw.clone());
+            }
+            for def in &defs {
+                for st in &def.steps {
+                    if let StepMacroStepBody::Leaf { ref clauses } = st.body {
+                        collect_ascii_idents(clauses, &mut used_idents);
+                    }
+                }
+            }
+        }
+        let limits = StepMacroLimits {
+            max_step_macros: schema.limits.max_step_macros,
+            max_steps_per_macro: schema.limits.max_steps_per_macro,
+            max_step_macro_depth: schema.limits.max_step_macro_depth,
+            max_expanded_steps_per_sequence: schema.limits.max_sequence_steps,
+        };
+        Self {
+            defs,
+            limits,
+            used_idents,
+            bv_counter: 0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn expand_call(
+        &mut self,
+        schema: &DeclarativeSchema,
+        states: &[String],
+        seq_name: &str,
+        call_label: &str,
+        call_raw: &str,
+        file: &Option<String>,
+        line_no: usize,
+    ) -> Option<StepMacroExpansion> {
+        let (macro_name, args) = split_balanced_call(call_raw.trim())?;
+        let req = StepMacroCallRequest {
+            sequence_name: seq_name.to_string(),
+            call_label: call_label.to_string(),
+            macro_name,
+            args,
+            sequence_enabled: schema.features.sequences,
+            existing_step_labels: HashSet::new(),
+            source_file: file.clone(),
+            source_line: Some(line_no),
+            frontend_origin: None,
+        };
+        let mut alloc_fresh = || loop {
+            let name = format!("_smmeta{}", self.bv_counter);
+            self.bv_counter += 1;
+            if self.used_idents.insert(name.clone()) {
+                return name;
+            }
+        };
+        let sm_planner = DefaultStepMacroPlanner;
+        let mut resolve_meta_arg =
+            |_mname: &str, param: &PropertyParam, raw_arg: &str| -> Result<String, DeclError> {
+                if param.kind == "state_or_flag" {
+                    if let Some(st_name) = raw_arg.strip_prefix("state:") {
+                        return Ok(format!("(state == {st_name})"));
+                    }
+                    if let Some(fl_name) = raw_arg.strip_prefix("flag:") {
+                        return Ok(fl_name.to_string());
+                    }
+                    if states.iter().any(|s| s == raw_arg) {
+                        return Ok(format!("(state == {raw_arg})"));
+                    }
+                }
+                Ok(raw_arg.to_string())
+            };
+        sm_planner
+            .expand_call_validated(
+                &self.defs,
+                &req,
+                &self.limits,
+                &mut alloc_fresh,
+                &mut resolve_meta_arg,
+            )
+            .ok()
+    }
+}
+
+fn wrap_sequence_replacement(
+    original_lines: &[&str],
+    idx: usize,
+    inline_prefix: &str,
+    inline_suffix: &str,
+    replacement_block: &str,
+) -> String {
+    if inline_prefix.is_empty() && inline_suffix.is_empty() {
+        decl_replace_line(original_lines, idx, replacement_block)
+    } else if replacement_block.contains('\n') {
+        let wrapped = format!("{inline_prefix}\n{replacement_block}\n{inline_suffix}");
+        decl_replace_line(original_lines, idx, &wrapped)
+    } else {
+        let wrapped = format!("{inline_prefix}{replacement_block}{inline_suffix}");
+        decl_replace_line(original_lines, idx, &wrapped)
+    }
+}
+
+fn disable_step_replacement(
+    lbl: &str,
+    body: &str,
+    indent: &str,
+    allowed_kws: &HashSet<&str>,
+) -> Option<(&'static str, String)> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(arrow_pos) = split_top_level_arrow_imp(trimmed) {
+        let guard_s = trimmed[..arrow_pos].trim();
+        let eff_s = trimmed[arrow_pos + 2..].trim();
+        if guard_s == "false" {
+            return None;
+        }
+        Some((
+            "guard -> false",
+            format!("{indent}step {lbl}: false => {eff_s}"),
+        ))
+    } else {
+        let spans = find_clause_spans(trimmed, allowed_kws);
+        if let Some(when_idx) = spans.iter().position(|(_, _, kw)| kw == "when") {
+            let (ws, we, _) = spans[when_idx];
+            let nx = spans.get(when_idx + 1).map(|s| s.0).unwrap_or(trimmed.len());
+            if trimmed[we..nx].trim() == "false" {
+                return None;
+            }
+            let new_cl = format!(
+                "{}when false {}",
+                &trimmed[..ws],
+                trimmed[nx..].trim_start()
+            )
+            .trim()
+            .to_string();
+            Some(("disable transition", format!("{indent}step {lbl}: {new_cl}")))
+        } else {
+            Some((
+                "disable transition",
+                format!("{indent}step {lbl}: when false {trimmed}"),
+            ))
+        }
+    }
+}
+
 fn mutate_sequence_entry(
     schema: &DeclarativeSchema,
     states: &[String],
     original_lines: &[&str],
     allowed_kws: &HashSet<&str>,
     apply_kw: &str,
-    step_macro_defs: &[StepMacroDef],
-    step_macro_limits: &StepMacroLimits,
-    meta_bv_counter: &mut usize,
-    meta_used_idents: &mut HashSet<String>,
+    step_macro_ctx: &mut DeclStepMacroCtx,
     mutants: &mut Vec<MutantCase>,
     seen_texts: &mut HashSet<String>,
     idx: usize,
@@ -604,15 +800,7 @@ fn mutate_sequence_entry(
     }
     let has_wrapper = !inline_prefix.is_empty() || !inline_suffix.is_empty();
     let wrap_mutated = |replacement_block: &str| -> String {
-        if !has_wrapper {
-            decl_replace_line(original_lines, idx, replacement_block)
-        } else if replacement_block.contains('\n') {
-            let wrapped = format!("{inline_prefix}\n{replacement_block}\n{inline_suffix}");
-            decl_replace_line(original_lines, idx, &wrapped)
-        } else {
-            let wrapped = format!("{inline_prefix}{replacement_block}{inline_suffix}");
-            decl_replace_line(original_lines, idx, &wrapped)
-        }
+        wrap_sequence_replacement(original_lines, idx, inline_prefix, inline_suffix, replacement_block)
     };
 
     let (eword, erest) = split_head_rest(inner_line);
@@ -718,49 +906,16 @@ fn mutate_sequence_entry(
     } else if eword == "apply" {
         if let Some((lbl_raw, call_raw)) = erest.split_once(':') {
             let call_label = lbl_raw.trim();
-            if let Some((macro_name, args)) = split_balanced_call(call_raw.trim()) {
-                let req = StepMacroCallRequest {
-                    sequence_name: seq_name.to_string(),
-                    call_label: call_label.to_string(),
-                    macro_name,
-                    args,
-                    sequence_enabled: schema.features.sequences,
-                    existing_step_labels: HashSet::new(),
-                    source_file: file.clone(),
-                    source_line: Some(line_no),
-                    frontend_origin: None,
-                };
-                let mut alloc_fresh = || loop {
-                    let name = format!("_smmeta{}", *meta_bv_counter);
-                    *meta_bv_counter += 1;
-                    if meta_used_idents.insert(name.clone()) {
-                        return name;
-                    }
-                };
-                let sm_planner = DefaultStepMacroPlanner;
-                let mut resolve_meta_arg =
-                    |_mname: &str, param: &PropertyParam, raw_arg: &str| -> Result<String, DeclError> {
-                        if param.kind == "state_or_flag" {
-                            if let Some(st_name) = raw_arg.strip_prefix("state:") {
-                                return Ok(format!("(state == {st_name})"));
-                            }
-                            if let Some(fl_name) = raw_arg.strip_prefix("flag:") {
-                                return Ok(fl_name.to_string());
-                            }
-                            if states.iter().any(|s| s == raw_arg) {
-                                return Ok(format!("(state == {raw_arg})"));
-                            }
-                        }
-                        Ok(raw_arg.to_string())
-                    };
-                if let Ok(expanded) = sm_planner.expand_call_validated(
-                    step_macro_defs,
-                    &req,
-                    step_macro_limits,
-                    &mut alloc_fresh,
-                    &mut resolve_meta_arg,
-                ) {
-                    let rendered_steps: Vec<String> = expanded
+            if let Some(expanded) = step_macro_ctx.expand_call(
+                schema,
+                states,
+                seq_name,
+                call_label,
+                call_raw,
+                file,
+                line_no,
+            ) {
+                let rendered_steps: Vec<String> = expanded
                         .steps
                         .iter()
                         .map(|x| format!("  step {}: {}", x.label, x.clauses))
@@ -861,7 +1016,6 @@ fn mutate_sequence_entry(
                             });
                         }
                     }
-                }
             }
         }
     }
@@ -877,67 +1031,11 @@ fn generate_decl_mutants(
     let mut mutants = Vec::new();
     let mut seen_texts: HashSet<String> = HashSet::new();
 
-    let mut allowed_kws: HashSet<&str> = HashSet::new();
-    for &k in CLAUSE_KEYWORDS {
-        if k != "havoc" && k != "apply" {
-            allowed_kws.insert(k);
-        }
-    }
-    if schema.features.queues {
-        for &k in QUEUE_CLAUSE_KEYWORDS {
-            allowed_kws.insert(k);
-        }
-    }
-    if schema.features.bags {
-        for &k in BAG_CLAUSE_KEYWORDS {
-            allowed_kws.insert(k);
-        }
-    }
-    if schema.features.maps {
-        for &k in MAP_CLAUSE_KEYWORDS {
-            allowed_kws.insert(k);
-        }
-    }
-    let apply_kw = schema
-        .keywords
-        .get("apply")
-        .map(String::as_str)
-        .unwrap_or("apply");
-    allowed_kws.insert(apply_kw);
-    if let Some(hk) = schema.keywords.get("havoc") {
-        allowed_kws.insert(hk.as_str());
-    }
+    let (allowed_kws, apply_kw) = build_decl_allowed_clause_kws(schema);
 
     let mut block_depth: isize = 0;
     let mut in_sequence: Option<String> = None;
-    let mut meta_bv_counter = 0usize;
-    let mut step_macro_defs: Vec<StepMacroDef> = schema.step_macros.values().cloned().collect();
-    step_macro_defs.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut meta_used_idents: HashSet<String> = HashSet::new();
-    if !step_macro_defs.is_empty() {
-        for line in &original_lines {
-            collect_ascii_idents(line, &mut meta_used_idents);
-        }
-        for k in schema.expr_macros.keys() {
-            meta_used_idents.insert(k.clone());
-        }
-        for kw in schema.keywords.values() {
-            meta_used_idents.insert(kw.clone());
-        }
-        for def in &step_macro_defs {
-            for st in &def.steps {
-                if let StepMacroStepBody::Leaf { ref clauses } = st.body {
-                    collect_ascii_idents(clauses, &mut meta_used_idents);
-                }
-            }
-        }
-    }
-    let step_macro_limits = StepMacroLimits {
-        max_step_macros: schema.limits.max_step_macros,
-        max_steps_per_macro: schema.limits.max_steps_per_macro,
-        max_step_macro_depth: schema.limits.max_step_macro_depth,
-        max_expanded_steps_per_sequence: schema.limits.max_sequence_steps,
-    };
+    let mut step_macro_ctx = DeclStepMacroCtx::new(schema, &original_lines);
     let mut pending_allow_mode: Option<AllowMode> = None;
 
     for (idx, sl) in resolved_lines.iter().enumerate() {
@@ -984,10 +1082,7 @@ fn generate_decl_mutants(
                         &original_lines,
                         &allowed_kws,
                         apply_kw,
-                        &step_macro_defs,
-                        &step_macro_limits,
-                        &mut meta_bv_counter,
-                        &mut meta_used_idents,
+                        &mut step_macro_ctx,
                         &mut mutants,
                         &mut seen_texts,
                         idx,
@@ -1050,10 +1145,7 @@ fn generate_decl_mutants(
                                     &original_lines,
                                     &allowed_kws,
                                     apply_kw,
-                                    &step_macro_defs,
-                                    &step_macro_limits,
-                                    &mut meta_bv_counter,
-                                    &mut meta_used_idents,
+                                    &mut step_macro_ctx,
                                     &mut mutants,
                                     &mut seen_texts,
                                     idx,
@@ -1092,10 +1184,7 @@ fn generate_decl_mutants(
                                 &original_lines,
                                 &allowed_kws,
                                 apply_kw,
-                                &step_macro_defs,
-                                &step_macro_limits,
-                                &mut meta_bv_counter,
-                                &mut meta_used_idents,
+                                &mut step_macro_ctx,
                                 &mut mutants,
                                 &mut seen_texts,
                                 idx,
@@ -1868,11 +1957,16 @@ fn generate_decl_prop_strengthening_mutants(
 
 #[allow(clippy::too_many_arguments)]
 fn mutate_sequence_step_liveness_support(
+    schema: &DeclarativeSchema,
+    states: &[String],
     original_lines: &[&str],
     allowed_kws: &HashSet<&str>,
+    step_macro_ctx: &mut DeclStepMacroCtx,
     mutants: &mut Vec<MutantCase>,
     seen_texts: &mut HashSet<String>,
     idx: usize,
+    file: &Option<String>,
+    line_no: usize,
     loc: &str,
     seq_name: &str,
     inner_line: &str,
@@ -1880,34 +1974,30 @@ fn mutate_sequence_step_liveness_support(
     inline_suffix: &str,
     allow_mode: Option<AllowMode>,
 ) {
-    let (eword, erest) = split_head_rest(inner_line);
-    if eword != "step" {
-        return;
-    }
-    let Some((lbl_raw, body_raw)) = erest.split_once(':') else {
-        return;
-    };
-    let lbl = lbl_raw.trim();
-    let body = body_raw.trim();
-    if body.is_empty() {
-        return;
-    }
-
-    let has_wrapper = !inline_prefix.is_empty() || !inline_suffix.is_empty();
     let is_allowed = allows_mutant_kind(allow_mode, "disable_transition");
-
-    let mut push_step_mut = |label: String, replacement_step: String| {
-        let new_line = if has_wrapper {
-            format!("{inline_prefix}{replacement_step}{inline_suffix}")
-        } else {
-            replacement_step
+    let (eword, erest) = split_head_rest(inner_line);
+    if eword == "step" {
+        let Some((lbl_raw, body_raw)) = erest.split_once(':') else {
+            return;
         };
-        let m_text = decl_replace_line(original_lines, idx, &new_line);
+        let lbl = lbl_raw.trim();
+        let Some((desc, replacement_step)) =
+            disable_step_replacement(lbl, body_raw, "", allowed_kws)
+        else {
+            return;
+        };
+        let m_text = wrap_sequence_replacement(
+            original_lines,
+            idx,
+            inline_prefix,
+            inline_suffix,
+            &replacement_step,
+        );
         if !seen_texts.insert(m_text.clone()) {
             return;
         }
         mutants.push(MutantCase {
-            label,
+            label: format!("{loc}{inner_line}  [{desc}]"),
             mutated_text: m_text,
             allow_redundant: is_allowed,
             kind: "disable_transition".to_string(),
@@ -1916,56 +2006,75 @@ fn mutate_sequence_step_liveness_support(
             meta_group: Some(format!("sequence:{seq_name}")),
             meta_role: None,
         });
-    };
-
-    if let Some(arrow_pos) = split_top_level_arrow_imp(body) {
-        let guard_s = body[..arrow_pos].trim();
-        let eff_s = body[arrow_pos + 2..].trim();
-        if guard_s != "false" {
-            push_step_mut(
-                format!("{loc}{inner_line}  [guard -> false]"),
-                format!("step {lbl}: false => {eff_s}"),
+    } else if eword == "apply" {
+        let Some((lbl_raw, call_raw)) = erest.split_once(':') else {
+            return;
+        };
+        let call_label = lbl_raw.trim();
+        let Some(expanded) = step_macro_ctx.expand_call(
+            schema,
+            states,
+            seq_name,
+            call_label,
+            call_raw,
+            file,
+            line_no,
+        ) else {
+            return;
+        };
+        let rendered_steps: Vec<String> = expanded
+            .steps
+            .iter()
+            .map(|x| format!("  step {}: {}", x.label, x.clauses))
+            .collect();
+        let rendered_refs: Vec<&str> = rendered_steps.iter().map(String::as_str).collect();
+        for (si, es) in expanded.steps.iter().enumerate() {
+            let Some((desc, replacement_line)) =
+                disable_step_replacement(&es.label, &es.clauses, "  ", allowed_kws)
+            else {
+                continue;
+            };
+            let replacement_block = decl_replace_line(&rendered_refs, si, &replacement_line);
+            let m_text = wrap_sequence_replacement(
+                original_lines,
+                idx,
+                inline_prefix,
+                inline_suffix,
+                replacement_block.trim_end_matches('\n'),
             );
-        }
-    } else {
-        let spans = find_clause_spans(body, allowed_kws);
-        if let Some(when_idx) = spans.iter().position(|(_, _, kw)| kw == "when") {
-            let (ws, we, _) = spans[when_idx];
-            let nx = spans.get(when_idx + 1).map(|s| s.0).unwrap_or(body.len());
-            if body[we..nx].trim() == "false" {
-                return;
+            if !seen_texts.insert(m_text.clone()) {
+                continue;
             }
-            let new_cl = format!("{}when false {}", &body[..ws], body[nx..].trim_start())
-                .trim()
-                .to_string();
-            push_step_mut(
-                format!("{loc}{inner_line}  [disable transition]"),
-                format!("step {lbl}: {new_cl}"),
-            );
-        } else {
-            push_step_mut(
-                format!("{loc}{inner_line}  [disable transition]"),
-                format!("step {lbl}: when false {body}"),
-            );
+            let m_role = match es.role {
+                StepMacroRole::Synthetic => MetaRole::Synthetic,
+                StepMacroRole::User => MetaRole::User,
+            };
+            let step_strip = rendered_steps[si].trim();
+            mutants.push(MutantCase {
+                label: format!("{loc}{step_strip}  [{desc}]"),
+                mutated_text: m_text,
+                allow_redundant: is_allowed,
+                kind: "disable_transition".to_string(),
+                assume_target: String::new(),
+                line_idx: idx,
+                meta_group: Some(es.group_id.clone()),
+                meta_role: Some(m_role),
+            });
         }
     }
 }
 
 fn generate_decl_liveness_support_mutants(
     schema: &DeclarativeSchema,
+    states: &[String],
     resolved_lines: &[SourceLine],
 ) -> Vec<MutantCase> {
     let original_lines: Vec<&str> = resolved_lines.iter().map(|sl| sl.text.as_str()).collect();
     let mut mutants = Vec::new();
     let mut seen_texts: HashSet<String> = HashSet::new();
 
-    let mut allowed_kws: HashSet<&str> = CLAUSE_KEYWORDS.iter().copied().collect();
-    let apply_kw = schema
-        .keywords
-        .get("apply")
-        .map(String::as_str)
-        .unwrap_or("apply");
-    allowed_kws.insert(apply_kw);
+    let (allowed_kws, _apply_kw) = build_decl_allowed_clause_kws(schema);
+    let mut step_macro_ctx = DeclStepMacroCtx::new(schema, &original_lines);
 
     let mut block_depth: isize = 0;
     let mut in_seq: Option<String> = None;
@@ -2024,11 +2133,16 @@ fn generate_decl_liveness_support_mutants(
                         None => String::new(),
                     };
                     mutate_sequence_step_liveness_support(
+                        schema,
+                        states,
                         &original_lines,
                         &allowed_kws,
+                        &mut step_macro_ctx,
                         &mut mutants,
                         &mut seen_texts,
                         idx,
+                        &sl.file,
+                        sl.line_no,
                         &loc,
                         &seq_name,
                         inner_line,
@@ -2080,11 +2194,16 @@ fn generate_decl_liveness_support_mutants(
                                     None => String::new(),
                                 };
                                 mutate_sequence_step_liveness_support(
+                                    schema,
+                                    states,
                                     &original_lines,
                                     &allowed_kws,
+                                    &mut step_macro_ctx,
                                     &mut mutants,
                                     &mut seen_texts,
                                     idx,
+                                    &sl.file,
+                                    sl.line_no,
                                     &loc,
                                     sname,
                                     inner_line,
@@ -2113,11 +2232,16 @@ fn generate_decl_liveness_support_mutants(
                                 None => String::new(),
                             };
                             mutate_sequence_step_liveness_support(
+                                schema,
+                                states,
                                 &original_lines,
                                 &allowed_kws,
+                                &mut step_macro_ctx,
                                 &mut mutants,
                                 &mut seen_texts,
                                 idx,
+                                &sl.file,
+                                sl.line_no,
                                 &loc,
                                 sname,
                                 inner_line,
@@ -3451,7 +3575,8 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         let mut liveness_failures = 0usize;
         if check_liveness_support {
             logs.push("[meta] Liveness support:".to_string());
-            let raw_l_muts = generate_decl_liveness_support_mutants(&schema, &resolved_lines);
+            let raw_l_muts =
+                generate_decl_liveness_support_mutants(&schema, &decl_spec.states, &resolved_lines);
             let raw_liv_records: Vec<MetaTargetRecord> = raw_l_muts
                 .iter()
                 .enumerate()
@@ -4104,7 +4229,7 @@ pub fn mutants(schema: &DeclarativeSchema, text: &str, base_dir: Option<&Path>, 
     let opts = ParseOptions { base_dir: None, source_name, ..Default::default() };
     let spec = parse_declarative_spec(schema, &original, &opts).map_err(spec_err)?;
     let weakening = generate_decl_mutants(schema, &spec, &lines, source_name);
-    let liveness = generate_decl_liveness_support_mutants(schema, &lines);
+    let liveness = generate_decl_liveness_support_mutants(schema, &spec.states, &lines);
     let sources = extract_declarative_properties(schema, &spec, &lines);
     let strengthening = generate_decl_prop_strengthening_mutants(schema, &spec, &lines, &sources);
 

@@ -841,3 +841,263 @@ eventually p
         "expected meta:allow-redundant to be honored on sequence step:\n{so_allow}"
     );
 }
+
+#[test]
+fn meta_check_liveness_support_includes_expanded_step_macros_and_synthetic_role() {
+    let dir = temp_dir("meta_liveness_step_macro");
+    let schema_path = dir.join("macro_liveness.toml");
+    std::fs::write(
+        &schema_path,
+        r#"
+[domain]
+name = "macro_liveness"
+default_mode = "ltl_complete"
+allowed_modes = ["bmc", "ltl", "ltl_complete"]
+default_steps = 4
+
+[features]
+state_machine = false
+sequences = true
+
+[steps.deploy_pair]
+params = [
+  { name = "a", type = "flag" },
+  { name = "b", type = "flag" },
+]
+distinct_params = [["a", "b"]]
+steps = [
+  { suffix = "main", clauses = "when not {a} set {a}" },
+  { suffix = "audit", clauses = "when {a} and not {b} set {b}", role = "synthetic" },
+]
+
+[[examples]]
+name = "ok"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 3
+var a
+var b
+init not a and not b
+sequence deploy {
+  apply roll: deploy_pair(a, b)
+}
+forbid b and not a
+"""
+
+[[examples]]
+name = "reach_b"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 3
+var a
+var b
+init not a and not b
+sequence deploy {
+  apply roll: deploy_pair(a, b)
+}
+forbid b
+"""
+"#,
+    )
+    .expect("write macro schema");
+
+    let spec_path = dir.join("macro_liveness.dsl");
+    std::fs::write(
+        &spec_path,
+        r#"
+mode ltl_complete
+steps 4
+var a
+var b
+init not a and not b
+sequence deploy {
+  apply roll: deploy_pair(a, b)
+}
+action idle: deploy.pc == done => unchanged(a, b)
+weak_fair deploy.roll_main
+weak_fair deploy.roll_audit
+eventually deploy.pc == done
+"#,
+    )
+    .expect("write macro spec");
+
+    let json_default = dir.join("default.json");
+    let out_default = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        "--check-liveness-support",
+        "--json-out",
+        json_default.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ]);
+    let so_def = stdout_str(&out_default);
+    let se_def = stderr_str(&out_default);
+    assert!(
+        matches!(out_default.status.code(), Some(0) | Some(1)),
+        "default macro liveness exit={:?}\nstdout={so_def}\nstderr={se_def}",
+        out_default.status.code()
+    );
+    let liv_def = so_def
+        .split("[meta] Liveness support:")
+        .nth(1)
+        .expect("missing [meta] Liveness support: section in default output");
+    let liv_def = liv_def.split("[meta] Groups:").next().unwrap_or(liv_def);
+    assert!(
+        liv_def.contains("step roll_main: when not a set a  [disable transition]"),
+        "default output missing user macro leaf liveness-support mutant:\n{so_def}"
+    );
+    assert!(
+        !liv_def.contains("step roll_audit:"),
+        "default output must exclude synthetic macro leaf from liveness support:\n{so_def}"
+    );
+    let report_def = std::fs::read_to_string(&json_default).expect("read default json report");
+    assert!(
+        report_def.contains("\"group\":\"step_macro:deploy:roll\""),
+        "default json report missing step_macro:deploy:roll group:\n{report_def}"
+    );
+    let excluded_pos = report_def
+        .find("\"excluded_synthetic_count\":")
+        .expect("default json report missing excluded_synthetic_count");
+    let excluded_rest = &report_def[excluded_pos + "\"excluded_synthetic_count\":".len()..];
+    let excluded_digits: String = excluded_rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let excluded_count: usize = excluded_digits.parse().expect("parse excluded_synthetic_count");
+    assert!(
+        excluded_count >= 1,
+        "expected excluded_synthetic_count >= 1 in default report:\n{report_def}"
+    );
+
+    let json_inc = dir.join("include_synthetic.json");
+    let out_inc = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        "--check-liveness-support",
+        "--include-synthetic",
+        "--json-out",
+        json_inc.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ]);
+    let so_inc = stdout_str(&out_inc);
+    let se_inc = stderr_str(&out_inc);
+    assert!(
+        matches!(out_inc.status.code(), Some(0) | Some(1)),
+        "include-synthetic macro liveness exit={:?}\nstdout={so_inc}\nstderr={se_inc}",
+        out_inc.status.code()
+    );
+    let liv_inc = so_inc
+        .split("[meta] Liveness support:")
+        .nth(1)
+        .expect("missing [meta] Liveness support: section in --include-synthetic output");
+    let liv_inc = liv_inc.split("[meta] Groups:").next().unwrap_or(liv_inc);
+    assert!(
+        liv_inc.contains("step roll_main: when not a set a  [disable transition]"),
+        "--include-synthetic output missing user macro leaf:\n{so_inc}"
+    );
+    assert!(
+        liv_inc.contains("step roll_audit: when a and not b set b  [disable transition]"),
+        "--include-synthetic output missing synthetic macro leaf:\n{so_inc}"
+    );
+    let report_inc = std::fs::read_to_string(&json_inc).expect("read include-synthetic json report");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        report_inc.contains("\"group\":\"step_macro:deploy:roll\""),
+        "include-synthetic json report missing step_macro:deploy:roll group:\n{report_inc}"
+    );
+    assert!(
+        report_inc.contains("\"role\":\"synthetic\""),
+        "include-synthetic json report missing role=synthetic:\n{report_inc}"
+    );
+}
+
+#[test]
+fn meta_check_liveness_support_preserves_queue_effect_clauses() {
+    let dir = temp_dir("meta_liveness_queue_clause");
+    let schema_path = dir.join("queue_seq.toml");
+    let schema_text = r#"
+[domain]
+name = "queue_seq"
+extends = "cluster"
+default_mode = "ltl_complete"
+allowed_modes = ["bmc", "ltl", "ltl_complete"]
+default_steps = 4
+
+[features]
+queues = true
+sequences = true
+"#;
+    std::fs::write(&schema_path, schema_text).expect("write queue schema");
+
+    let spec_path = dir.join("queue_seq.dsl");
+    let spec_text = r#"
+mode ltl_complete
+steps 4
+var ready
+queue q cap 1 of (ev)
+init ready
+sequence tx {
+  step put: when ready enqueue q ev
+}
+action idle: true => unchanged(ready)
+weak_fair tx.put
+eventually tx.pc == done and q.len == 1
+"#;
+    std::fs::write(&spec_path, spec_text).expect("write queue spec");
+
+    // Directly assert the generated liveness-support mutant replaces only the guard
+    // and keeps the `enqueue q ev` effect clause intact (would fail if queue clauses
+    // were omitted from `allowed_kws`).
+    let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+        schema_path.to_str().unwrap(),
+        None,
+        Some(&repo_root().join("xiryu-forge/declarative_templates")),
+    )
+    .expect("load queue schema");
+    let gen = xiryu_forge_rs::decl_meta::mutants(&schema, spec_text, None, Some("queue_seq.dsl"))
+        .expect("generate mutants");
+    let liv_mut = gen
+        .each
+        .iter()
+        .find(|m| m.category == "liveness_support" && m.label.contains("step put:"))
+        .expect("missing step put liveness_support mutant");
+    assert!(
+        liv_mut.text.contains("step put: when false enqueue q ev"),
+        "expected queue effect clause to be preserved in mutant text:\n{}",
+        liv_mut.text
+    );
+
+    let out = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        "--check-liveness-support",
+        spec_path.to_str().unwrap(),
+    ]);
+    let so = stdout_str(&out);
+    let se = stderr_str(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        matches!(out.status.code(), Some(0) | Some(1)),
+        "queue liveness meta exit={:?}\nstdout={so}\nstderr={se}",
+        out.status.code()
+    );
+    assert!(
+        !so.contains("SPEC ERROR"),
+        "queue liveness-support mutant must not fail with SPEC ERROR:\n{so}"
+    );
+    let liv_section = so
+        .split("[meta] Liveness support:")
+        .nth(1)
+        .expect("missing [meta] Liveness support: section");
+    assert!(
+        liv_section.contains(
+            "PASS (liveness-supporting -> VIOLATION): 'queue_seq.dsl:8: step put: when ready enqueue q ev  [disable transition]'"
+        ),
+        "expected queue step liveness-support mutant to disable guard while preserving enqueue clause:\n{so}"
+    );
+}
