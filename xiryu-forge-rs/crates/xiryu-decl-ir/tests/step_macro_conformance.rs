@@ -1691,6 +1691,97 @@ fn expand_rejects_exponential_substitution_bomb_with_limit() {
     assert!(small.steps[0].clauses.len() <= MAX_STEP_MACRO_EXPANDED_BYTES);
 }
 
+/// Oracle: `[Q8]` cumulative bytes of emitted leaf `clauses` across a single expansion must
+/// stay `<= MAX_STEP_MACRO_EXPANDED_BYTES` (1 MiB) independently of the per-substitution
+/// single-output limit: multiple leaves that each fit comfortably under 1 MiB fail with
+/// `DeclErrorKind::Limit` when their sum exceeds 1 MiB, exact equality succeeds, and +1 byte
+/// fails with `DeclErrorKind::Limit`.
+#[test]
+fn expand_enforces_cumulative_leaf_byte_budget_independently_of_single_output_limit() {
+    assert_eq!(MAX_STEP_MACRO_EXPANDED_BYTES, 1024 * 1024);
+
+    let planner = DefaultStepMacroPlanner;
+    let limits = StepMacroLimits::default();
+    let overhead = "set ()".len(); // "set {x}" with unparenthesized expr arg wraps arg in `(...)`
+
+    // 1. Multi-leaf cumulative overflow: 3 leaves (~400 KiB each, ~1.2 MiB combined).
+    let triple_defs = vec![def(
+        "triple",
+        vec![param("a", "expr"), param("b", "expr"), param("c", "expr")],
+        vec![],
+        vec![
+            leaf("s1", "set {a}"),
+            leaf("s2", "set {b}"),
+            leaf("s3", "set {c}"),
+        ],
+    )];
+    planner
+        .validate_definitions(&val_input(triple_defs.clone()))
+        .expect("triple leaf macro must satisfy default definition limits");
+
+    let chunk_len = 400 * 1024;
+    let arg_a = "a".repeat(chunk_len);
+    let arg_b = "b".repeat(chunk_len);
+    let arg_c = "c".repeat(chunk_len);
+    let single_leaf_len = chunk_len + overhead;
+    assert!(chunk_len < MAX_STEP_MACRO_EXPANDED_BYTES);
+    assert!(single_leaf_len < MAX_STEP_MACRO_EXPANDED_BYTES);
+    assert!(3 * single_leaf_len > MAX_STEP_MACRO_EXPANDED_BYTES);
+
+    let overflow_err = planner
+        .expand_call(
+            &triple_defs,
+            &call_req("seq", "overflow", "triple", &[&arg_a, &arg_b, &arg_c]),
+            &limits,
+            &mut fresh_alloc(),
+        )
+        .expect_err("cumulative leaf output exceeding 1 MiB must fail with Limit");
+    assert_eq!(overflow_err.kind, DeclErrorKind::Limit);
+
+    // 2. Exact-at-budget success: 2 leaves summing to exact MAX_STEP_MACRO_EXPANDED_BYTES.
+    let pair_defs = vec![def(
+        "pair",
+        vec![param("a", "expr"), param("b", "expr")],
+        vec![],
+        vec![leaf("s1", "set {a}"), leaf("s2", "set {b}")],
+    )];
+    planner
+        .validate_definitions(&val_input(pair_defs.clone()))
+        .expect("pair leaf macro must satisfy default definition limits");
+
+    let half = MAX_STEP_MACRO_EXPANDED_BYTES / 2;
+    let exact_arg = "a".repeat(half - overhead);
+    assert_eq!(exact_arg.len() + overhead, half);
+
+    let exact_ok = planner
+        .expand_call(
+            &pair_defs,
+            &call_req("seq", "exact", "pair", &[&exact_arg, &exact_arg]),
+            &limits,
+            &mut fresh_alloc(),
+        )
+        .expect("cumulative leaf output at exact 1 MiB budget must succeed");
+    assert_eq!(exact_ok.steps.len(), 2);
+    assert_eq!(exact_ok.steps[0].clauses.len(), half);
+    assert_eq!(exact_ok.steps[1].clauses.len(), half);
+    let exact_total: usize = exact_ok.steps.iter().map(|s| s.clauses.len()).sum();
+    assert_eq!(exact_total, MAX_STEP_MACRO_EXPANDED_BYTES);
+
+    // 3. 1-byte over budget failure: leaf 1 = 524_288, leaf 2 = 524_289 (total = 1 MiB + 1).
+    let over_arg = "b".repeat(half - overhead + 1);
+    assert_eq!(over_arg.len() + overhead, half + 1);
+
+    let over_err = planner
+        .expand_call(
+            &pair_defs,
+            &call_req("seq", "over", "pair", &[&exact_arg, &over_arg]),
+            &limits,
+            &mut fresh_alloc(),
+        )
+        .expect_err("cumulative leaf output 1 byte over 1 MiB must fail with Limit");
+    assert_eq!(over_err.kind, DeclErrorKind::Limit);
+}
+
 /// Oracle: `[Q10]` empty `own_step_macros` is a passing no-op; each own macro must be
 /// exercised in a passing non-`SPEC ERROR` example AND dropping/mutating it must flip at least
 /// one verdict strictly between `VERIFIED` and `VIOLATION`.
