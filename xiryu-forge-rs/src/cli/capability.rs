@@ -1513,9 +1513,12 @@ pub(super) fn run_with_registry(
                     }
                     Err(e) => return Err(CliErr::msg(e.to_string())),
                 };
+                let schema =
+                    crate::frontend_plugin_stdio::load_schema_from_toml(&loaded.schema_toml)
+                        .map_err(|e| CliErr::msg(e.to_string()))?;
                 let dname = loaded.domain_name.clone();
                 let model = Model::from_validated(loaded.spec, loaded.decl, loaded.sem, "capability")?;
-                (None, cfg, model, Some(dname), Vec::new())
+                (Some(schema), cfg, model, Some(dname), Vec::new())
             }
         }
     } else if let Some(dom) = vdom {

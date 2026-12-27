@@ -9,6 +9,7 @@
 //! Plugins run **unsandboxed**; every subprocess spawn emits the sanitized
 //! warning line from [`FrontendPluginEngine::unsandboxed_warning`] to stderr.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -16,7 +17,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use xiryu_decl_ir::schema::load_declarative_schema_from_source;
 use xiryu_decl_ir::toml::{parse_toml, TomlVal};
+use xiryu_decl_ir::{DeclErrorKind, DeclarativeSchema};
 
 use crate::cnf::{Mode, Val};
 use crate::decl::DEFAULT_EXPLICIT_MAX_STATES;
@@ -25,7 +28,7 @@ use crate::frontend_plugin_impl::DefaultFrontendPluginEngine;
 use crate::frontend_plugin_spec::{
     FrontendPluginEngine, FrontendPluginError, PluginCommand, PluginLimits, PluginRole,
     PluginRunner, PluginRunnerOutput, Tier1PluginConfig, Tier1PluginResult, Tier2PluginConfig,
-    Tier2PluginResult, FRONTEND_PLUGIN_PROTOCOL,
+    Tier2PluginResult, DEFAULT_MAX_DIAGNOSTIC_CHARS, FRONTEND_PLUGIN_PROTOCOL,
 };
 use crate::json::Json;
 use crate::meta_common::printable;
@@ -897,6 +900,63 @@ impl PluginRunner for StageTrackingRunner {
     }
 }
 
+fn sanitize_diag(s: &str, max_chars: usize) -> String {
+    let prefix: String = s.chars().take(max_chars).collect();
+    printable(&prefix).chars().take(max_chars).collect()
+}
+
+/// Parse a Tier 2 plugin's `schema_toml` string into a [`DeclarativeSchema`].
+pub(crate) fn load_schema_from_toml(
+    schema_toml: &str,
+) -> Result<DeclarativeSchema, FrontendPluginError> {
+    let guard = TempDirGuard::new().map_err(|e| FrontendPluginError::Io {
+        detail: sanitize_diag(e.message(), DEFAULT_MAX_DIAGNOSTIC_CHARS),
+    })?;
+    let schema_path = guard.path().join("schema.toml");
+    std::fs::write(&schema_path, schema_toml.as_bytes()).map_err(|e| FrontendPluginError::Io {
+        detail: sanitize_diag(&e.to_string(), DEFAULT_MAX_DIAGNOSTIC_CHARS),
+    })?;
+    let schema_path_str = schema_path
+        .to_str()
+        .ok_or_else(|| FrontendPluginError::Io {
+            detail: "non-UTF-8 temporary schema path".to_string(),
+        })?;
+    load_declarative_schema_from_source(schema_path_str, None, None).map_err(|e| {
+        let detail = sanitize_diag(&e.message, DEFAULT_MAX_DIAGNOSTIC_CHARS);
+        match e.kind {
+            DeclErrorKind::Schema => FrontendPluginError::Schema { detail },
+            DeclErrorKind::Limit => FrontendPluginError::Limit { detail },
+            DeclErrorKind::Spec => FrontendPluginError::Spec { detail },
+        }
+    })
+}
+
+fn canonicalize_tier2_transition_labels(
+    res: &mut Tier2PluginResult,
+    source_name: &str,
+) -> Result<(), FrontendPluginError> {
+    let decl_labels: HashMap<String, String> = res
+        .decl
+        .effective_action_entries()
+        .into_iter()
+        .map(|(xry_name, label, _)| (xry_name, label))
+        .collect();
+    for tr in &mut res.sem.transitions {
+        let Some(decl_label) = decl_labels.get(&tr.name) else {
+            return Err(FrontendPluginError::DomainMismatch {
+                domain: res.domain_name.clone(),
+                source_name: source_name.to_string(),
+                detail: format!(
+                    "reference transition {:?} missing from translated declarative actions",
+                    tr.name
+                ),
+            });
+        };
+        tr.label = decl_label.clone();
+    }
+    Ok(())
+}
+
 fn compile_tier2_manifest_staged(
     manifest: &PluginManifest,
     source: &str,
@@ -921,9 +981,13 @@ fn compile_tier2_manifest_staged(
         inner: StdioPluginRunner::new(manifest_dir.clone()),
         reference_invoked: false,
     };
-    DefaultFrontendPluginEngine
+    let mut res = DefaultFrontendPluginEngine
         .compile_and_validate_tier2_with_tv_count(&mut runner, config, source, source_name, scope, cfg)
-        .map_err(|(err, obs)| (err, runner.reference_invoked, obs))
+        .map_err(|(err, obs)| (err, runner.reference_invoked, obs))?;
+    if let Err(err) = canonicalize_tier2_transition_labels(&mut res, source_name) {
+        return Err((err, true, res.tv_obligations));
+    }
+    Ok(res)
 }
 
 /// Run a Tier 2 plugin manifest against `(source, source_name)` with direct 1-step DRAT TV.

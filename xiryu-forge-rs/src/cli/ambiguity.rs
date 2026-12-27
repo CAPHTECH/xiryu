@@ -1817,9 +1817,12 @@ fn run(
                     sem.transitions.iter().map(|t| t.label.clone()).collect();
                 let action_xry_names: Vec<String> =
                     sem.transitions.iter().map(|t| t.name.clone()).collect();
+                let schema =
+                    crate::frontend_plugin_stdio::load_schema_from_toml(&loaded.schema_toml)
+                        .map_err(|e| CliErr::msg(e.to_string()))?;
                 let m = Model {
                     spec,
-                    domain: Some((decl, None)),
+                    domain: Some((decl, Some(schema))),
                     sem,
                     var_names,
                     action_labels,

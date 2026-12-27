@@ -1078,10 +1078,12 @@ fn input_with_plugin(
                 cfg,
             )
             .map_err(map_plugin_refine_err)?;
+            let schema = crate::frontend_plugin_stdio::load_schema_from_toml(&loaded.schema_toml)
+                .map_err(map_plugin_refine_err)?;
             Ok((
                 loaded.spec,
                 Some(Domain {
-                    schema: None,
+                    schema: Some(schema),
                     decl: loaded.decl,
                     verified_domain: Some(loaded.domain_name),
                     tier1_origins: Vec::new(),

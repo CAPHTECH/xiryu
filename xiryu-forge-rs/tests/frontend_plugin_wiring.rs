@@ -4742,3 +4742,264 @@ fn plugin_solver_setup_failure_marks_solver_not_run_for_tier1_and_tier2() {
         "examples/plugins/__pycache__ must not exist"
     );
 }
+
+fn write_temp_tier2_plugin(
+    tmp: &TempDir,
+    domain_name: &str,
+    schema_toml: &str,
+    spoof_labels: bool,
+) -> (PathBuf, PathBuf) {
+    let translator = tmp.path.join("translator.py");
+    let reference = tmp.path.join("reference.py");
+    let manifest = tmp.path.join("plugin.toml");
+    let spec = tmp.path.join("sample.kv");
+
+    let translator_src = format!(
+        r#"#!/usr/bin/env python3
+import json, sys
+
+PROTOCOL = "xiryu-frontend/v1"
+SCHEMA_TOML = {schema_toml_json}
+
+DSL = """\
+mode bmc
+steps 2
+states s0, s1
+initial s0
+transition go: s0 -> s1
+transition stay: s0 -> s0
+invariant state == s0 or state == s1
+"""
+
+req = json.loads(sys.stdin.read())
+assert req["protocol"] == PROTOCOL and req["mode"] == "tier2" and req["op"] == "lower"
+sys.stdout.write(json.dumps({{
+    "protocol": PROTOCOL,
+    "ok": True,
+    "schema_toml": SCHEMA_TOML,
+    "dsl_text": DSL,
+}}) + "\n")
+"#,
+        schema_toml_json = Json::Str(schema_toml.to_string()).to_json_string()
+    );
+
+    let go_label = if spoof_labels { "spoofed_other" } else { "go" };
+    let stay_label = if spoof_labels { "spoofed_other" } else { "stay" };
+    let reference_src = format!(
+        r#"#!/usr/bin/env python3
+import json, sys
+
+PROTOCOL = "xiryu-frontend/v1"
+req = json.loads(sys.stdin.read())
+assert req["protocol"] == PROTOCOL and req["mode"] == "tier2" and req["op"] == "semantics"
+
+sem = {{
+    "mode": "bmc",
+    "horizon": 2,
+    "vars": [
+        {{"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]}},
+    ],
+    "transitions": [
+        {{
+            "name": "act_go",
+            "label": "{go_label}",
+            "rel": ["and", [["cur", "wf_state", "st_s0"], ["next", "wf_state", "st_s1"]]],
+        }},
+        {{
+            "name": "act_stay",
+            "label": "{stay_label}",
+            "rel": ["and", [["cur", "wf_state", "st_s0"], ["next", "wf_state", "st_s0"]]],
+        }},
+    ],
+    "init": ["cur", "wf_state", "st_s0"],
+    "assume": ["const", True],
+    "bad": ["not", ["or", [["cur", "wf_state", "st_s0"], ["cur", "wf_state", "st_s1"]]]],
+    "eventuallies": [],
+    "always_eventuallies": [],
+    "justices": [],
+    "compassions": [],
+}}
+
+sys.stdout.write(json.dumps({{
+    "protocol": PROTOCOL,
+    "ok": True,
+    "semantics": sem,
+}}) + "\n")
+"#
+    );
+
+    let py = python3();
+    let manifest_src = format!(
+        r#"[plugin]
+protocol = "xiryu-frontend/v1"
+mode = "tier2"
+domain = "{domain_name}"
+translator = [{py_json}, {tr_json}]
+reference = [{py_json}, {rf_json}]
+
+[limits]
+timeout_ms = 10000
+max_stdout_bytes = 1048576
+max_stderr_bytes = 65536
+max_json_depth = 64
+max_json_nodes = 65536
+max_diagnostic_chars = 512
+"#,
+        py_json = Json::Str(py).to_json_string(),
+        tr_json = Json::Str(translator.to_string_lossy().into_owned()).to_json_string(),
+        rf_json = Json::Str(reference.to_string_lossy().into_owned()).to_json_string(),
+    );
+
+    fs::write(&translator, translator_src).unwrap();
+    fs::write(&reference, reference_src).unwrap();
+    fs::write(&manifest, manifest_src).unwrap();
+    fs::write(&spec, "states s0, s1\n").unwrap();
+    (manifest, spec)
+}
+
+const R45_MIN_SCHEMA: &str = r#"[domain]
+name = "r45_sm"
+description = "Minimal Tier 2 state machine schema for R45 tests"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction"]
+default_steps = 2
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = false
+vars = false
+ints = false
+enums = false
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"#;
+
+#[test]
+fn tier2_capability_resolves_validated_dsl_labels_and_allows_duplicate_ref_labels() {
+    let tmp = TempDir::new("r45-cap-labels");
+    let (manifest, spec) = write_temp_tier2_plugin(&tmp, "r45_sm", R45_MIN_SCHEMA, true);
+    let m_arg = manifest.to_str().unwrap();
+    let s_arg = spec.to_str().unwrap();
+
+    // Spoofed/duplicate reference label must NOT be accepted by capability.
+    let bad = make_cmd(&[
+        "capability",
+        "--frontend-plugin",
+        m_arg,
+        "--capability",
+        "spoofed_other",
+        s_arg,
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run capability with spoofed_other");
+    let bad_out = String::from_utf8_lossy(&bad.stdout);
+    let bad_err = String::from_utf8_lossy(&bad.stderr);
+    assert_eq!(
+        bad.status.code(),
+        Some(2),
+        "expected exit 2 for spoofed_other\nstdout:\n{bad_out}\nstderr:\n{bad_err}"
+    );
+    assert!(
+        !bad_out.contains("SATISFIED"),
+        "spoofed_other must not satisfy\nstdout:\n{bad_out}\nstderr:\n{bad_err}"
+    );
+    assert!(
+        bad_err.contains("spoofed_other") || bad_out.contains("spoofed_other"),
+        "expected unknown action diagnostic mentioning spoofed_other\nstdout:\n{bad_out}\nstderr:\n{bad_err}"
+    );
+
+    // Validated Path A DSL labels must work despite duplicate mismatched Path B labels.
+    let good = make_cmd(&[
+        "capability",
+        "--frontend-plugin",
+        m_arg,
+        "--capability",
+        "go",
+        "--capability",
+        "stay",
+        s_arg,
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run capability with go and stay");
+    let good_out = String::from_utf8_lossy(&good.stdout);
+    let good_err = String::from_utf8_lossy(&good.stderr);
+    assert_eq!(
+        good.status.code(),
+        Some(0),
+        "expected exit 0 for go/stay\nstdout:\n{good_out}\nstderr:\n{good_err}"
+    );
+    assert!(
+        good_out.contains("SATISFIED"),
+        "expected SATISFIED for go/stay\nstdout:\n{good_out}\nstderr:\n{good_err}"
+    );
+
+    assert!(
+        !tmp.path.join("__pycache__").exists(),
+        "temp plugin dir must not contain __pycache__"
+    );
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}
+
+#[test]
+fn tier2_capability_must_enable_resolves_schema_expr_macro() {
+    let tmp = TempDir::new("r45-cap-schema-macro");
+    let schema_with_expr = format!(
+        "{R45_MIN_SCHEMA}\n[exprs.ready_state]\nexpr = \"state == s0\"\n"
+    );
+    let (manifest, spec) = write_temp_tier2_plugin(&tmp, "r45_sm", &schema_with_expr, false);
+    let m_arg = manifest.to_str().unwrap();
+    let s_arg = spec.to_str().unwrap();
+
+    let out = make_cmd(&[
+        "capability",
+        "--frontend-plugin",
+        m_arg,
+        "--must-enable",
+        "go when ready_state",
+        s_arg,
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run capability --must-enable with schema expr macro");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "expected exit 0 for schema expr macro\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("SATISFIED"),
+        "expected SATISFIED for schema expr macro\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+
+    assert!(
+        !tmp.path.join("__pycache__").exists(),
+        "temp plugin dir must not contain __pycache__"
+    );
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}

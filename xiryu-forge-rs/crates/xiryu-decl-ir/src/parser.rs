@@ -191,6 +191,69 @@ fn is_seq_step_or_apply_entry(s: &str) -> bool {
     matches!(s.trim().split_whitespace().next(), Some("step") | Some("apply"))
 }
 
+fn is_seq_forbidden_keyword(w: &str) -> bool {
+    matches!(w, "while" | "for" | "loop" | "repeat" | "goto")
+}
+
+/// First token at statement head of a non-arrow `step` body.
+/// Returns `None` if the body contains a top-level `=>` guard/effect arrow.
+fn first_non_arrow_step_keyword(body: &str) -> Option<&str> {
+    let mut pdepth = 0usize;
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' | b'{' => {
+                pdepth += 1;
+                i += 1;
+            }
+            b')' | b'}' => {
+                pdepth = pdepth.saturating_sub(1);
+                i += 1;
+            }
+            b'=' if pdepth == 0 && bytes.get(i + 1) == Some(&b'>') => {
+                return None;
+            }
+            _ => i += 1,
+        }
+    }
+    body.split(|c: char| {
+        c.is_whitespace() || c == '(' || c == ')' || c == '{' || c == '}' || c == ','
+    })
+    .find(|t| !t.is_empty())
+}
+
+fn is_seq_forbidden_entry(entry: &str) -> bool {
+    let entry = entry.trim();
+    if entry.is_empty() {
+        return false;
+    }
+    let (eword, erest) = match entry.split_once(char::is_whitespace) {
+        Some((w, r)) => (w, r.trim()),
+        None => (entry, ""),
+    };
+    if eword == "sequence" || entry.starts_with("sequence{") {
+        return true;
+    }
+    if is_seq_forbidden_keyword(eword)
+        || eword
+            .split(|c| c == '(' || c == '{')
+            .next()
+            .map_or(false, is_seq_forbidden_keyword)
+    {
+        return true;
+    }
+    if eword == "step" {
+        if let Some((_, body_raw)) = erest.split_once(':') {
+            let body = body_raw.trim();
+            if let Some(first_tok) = first_non_arrow_step_keyword(body) {
+                return first_tok == "sequence" || is_seq_forbidden_keyword(first_tok);
+            }
+        }
+    }
+    false
+}
+
 fn seq_step_limit_err(header_line: Option<&str>, count: usize, max: usize) -> DeclError {
     let sname = header_line
         .and_then(|t| t.split_once('{'))
@@ -951,6 +1014,7 @@ pub fn parse_declarative_spec(
     let mut seq_forbidden: Vec<SequenceForbiddenConstruct> = Vec::new();
     let mut seq_buf_lines: Vec<(usize, Option<String>, String)> = Vec::new();
     let mut seq_explicit_entries: usize = 0;
+    let mut seq_saw_forbidden: bool = false;
     let mut used_step_macros: Vec<String> = Vec::new();
     let mut fresh_bv_counter = 0usize;
     let mut step_macro_defs: Vec<StepMacroDef> = schema.step_macros.values().cloned().collect();
@@ -1034,8 +1098,6 @@ pub fn parse_declarative_spec(
                 b_fn,
             ));
         }
-        let is_loop_kw = |w: &str| matches!(w, "while" | "for" | "loop" | "repeat" | "goto");
-
         // Extract inner body lines while tracking source line numbers.
         let mut inner_entries: Vec<(usize, Option<String>, String)> = Vec::new();
         let mut inner_depth: i32 = 0;
@@ -1088,11 +1150,11 @@ pub fn parse_declarative_spec(
                 });
                 continue;
             }
-            if is_loop_kw(eword)
+            if is_seq_forbidden_keyword(eword)
                 || eword
                     .split(|c| c == '(' || c == '{')
                     .next()
-                    .map_or(false, is_loop_kw)
+                    .map_or(false, is_seq_forbidden_keyword)
             {
                 let kw = eword
                     .split(|c| c == '(' || c == '{')
@@ -1178,46 +1240,14 @@ pub fn parse_declarative_spec(
             // Detect forbidden control-flow keywords at statement head of non-arrow step bodies
             // while allowing declared identifiers with those names inside `<guard> => <effect>`
             // expressions or clause arguments.
-            let mut pdepth = 0usize;
-            let mut has_top_level_arrow = false;
-            let bytes = body.as_bytes();
-            let mut i = 0usize;
-            while i < bytes.len() {
-                match bytes[i] {
-                    b'(' | b'{' => {
-                        pdepth += 1;
-                        i += 1;
-                    }
-                    b')' | b'}' => {
-                        pdepth = pdepth.saturating_sub(1);
-                        i += 1;
-                    }
-                    b'=' if pdepth == 0 && bytes.get(i + 1) == Some(&b'>') => {
-                        has_top_level_arrow = true;
-                        break;
-                    }
-                    _ => i += 1,
-                }
-            }
-            if !has_top_level_arrow {
-                let first_tok = body
-                    .split(|c: char| {
-                        c.is_whitespace()
-                            || c == '('
-                            || c == ')'
-                            || c == '{'
-                            || c == '}'
-                            || c == ','
-                    })
-                    .find(|t| !t.is_empty())
-                    .unwrap_or("");
+            if let Some(first_tok) = first_non_arrow_step_keyword(body) {
                 if first_tok == "sequence" {
                     seq_forbidden.push(SequenceForbiddenConstruct::NestedSequence {
                         parent: sname.to_string(),
                         detail: format!("line {sln}: nested `sequence` inside step `{lbl}`"),
                     });
                     continue;
-                } else if is_loop_kw(first_tok) {
+                } else if is_seq_forbidden_keyword(first_tok) {
                     seq_forbidden.push(SequenceForbiddenConstruct::DynamicLoop {
                         sequence: sname.to_string(),
                         step: Some(lbl.to_string()),
@@ -1818,15 +1848,26 @@ pub fn parse_declarative_spec(
                         } else {
                             stripped
                         };
-                        if !entry_slice.is_empty() && is_seq_step_or_apply_entry(entry_slice) {
-                            seq_explicit_entries += 1;
-                            if seq_explicit_entries > schema.limits.max_sequence_steps {
-                                let header = seq_buf_lines.first().map(|(_, _, t)| t.as_str());
-                                return Err(seq_step_limit_err(
-                                    header,
-                                    seq_explicit_entries,
-                                    schema.limits.max_sequence_steps,
-                                ));
+                        if !entry_slice.is_empty() {
+                            if is_seq_forbidden_entry(entry_slice) {
+                                seq_saw_forbidden = true;
+                            } else if is_seq_step_or_apply_entry(entry_slice) {
+                                seq_explicit_entries += 1;
+                                if seq_explicit_entries > schema.limits.max_sequence_steps {
+                                    if seq_saw_forbidden {
+                                        return Err(spec_err(
+                                            "forbidden dynamic loop or nested `sequence` inside `sequence`",
+                                            Some(ln),
+                                            fn_opt,
+                                        ));
+                                    }
+                                    let header = seq_buf_lines.first().map(|(_, _, t)| t.as_str());
+                                    return Err(seq_step_limit_err(
+                                        header,
+                                        seq_explicit_entries,
+                                        schema.limits.max_sequence_steps,
+                                    ));
+                                }
                             }
                         }
                     }
@@ -1847,6 +1888,7 @@ pub fn parse_declarative_spec(
                     "map" => parse_map_decl(&taken, b_ln, saved_fn.as_deref(), &types, &mut maps, &mut map_map)?,
                     "sequence" => {
                         seq_explicit_entries = 0;
+                        seq_saw_forbidden = false;
                         let taken_lines = std::mem::take(&mut seq_buf_lines);
                         parse_sequence_block(
                             &taken_lines,
@@ -2267,17 +2309,29 @@ pub fn parse_declarative_spec(
                 } else if bal > 0 {
                     seq_buf_lines.clear();
                     seq_explicit_entries = 0;
+                    seq_saw_forbidden = false;
                     if schema.features.sequences {
                         if let Some(pos) = rest.find('{') {
                             let after_open = rest[pos + 1..].trim();
-                            if !after_open.is_empty() && is_seq_step_or_apply_entry(after_open) {
-                                seq_explicit_entries += 1;
-                                if seq_explicit_entries > schema.limits.max_sequence_steps {
-                                    return Err(seq_step_limit_err(
-                                        Some(rest),
-                                        seq_explicit_entries,
-                                        schema.limits.max_sequence_steps,
-                                    ));
+                            if !after_open.is_empty() {
+                                if is_seq_forbidden_entry(after_open) {
+                                    seq_saw_forbidden = true;
+                                } else if is_seq_step_or_apply_entry(after_open) {
+                                    seq_explicit_entries += 1;
+                                    if seq_explicit_entries > schema.limits.max_sequence_steps {
+                                        if seq_saw_forbidden {
+                                            return Err(spec_err(
+                                                "forbidden dynamic loop or nested `sequence` inside `sequence`",
+                                                Some(ln),
+                                                fn_opt,
+                                            ));
+                                        }
+                                        return Err(seq_step_limit_err(
+                                            Some(rest),
+                                            seq_explicit_entries,
+                                            schema.limits.max_sequence_steps,
+                                        ));
+                                    }
                                 }
                             }
                         }

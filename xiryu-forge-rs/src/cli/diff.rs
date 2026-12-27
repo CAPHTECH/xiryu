@@ -2212,7 +2212,7 @@ fn run(
                 }
                 crate::frontend_plugin_stdio::PluginManifest::Tier2 { config, .. } => {
                     let max_diagnostic_chars = config.limits.max_diagnostic_chars;
-                    let load_t2 = |p: &str| -> Result<(Model, String), LoadErr> {
+                    let load_t2 = |p: &str| -> Result<(xiryu_decl_ir::DeclarativeSchema, Model, String), LoadErr> {
                         let path = Path::new(p);
                         let text = read_utf8_file(path)?;
                         let sha = crate::sha256::sha256_hex(text.as_bytes());
@@ -2222,6 +2222,10 @@ fn run(
                             p,
                             crate::tv::TvScope::IncludeTransitions,
                             &cfg,
+                        )
+                        .map_err(map_plugin_load_err)?;
+                        let schema = crate::frontend_plugin_stdio::load_schema_from_toml(
+                            &loaded.schema_toml,
                         )
                         .map_err(map_plugin_load_err)?;
                         let dname = loaded.domain_name.clone();
@@ -2241,15 +2245,15 @@ fn run(
                             prop_ids,
                             frontend_origins: Vec::new(),
                         };
-                        Ok((Model::from_validated(side).map_err(CliErr::msg)?, dname))
+                        Ok((schema, Model::from_validated(side).map_err(CliErr::msg)?, dname))
                     };
-                    let (old, dname) = match load_t2(left) {
+                    let (old_schema, old, dname) = match load_t2(left) {
                         Ok(v) => v,
                         Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
                         Err(LoadErr::Cli(e)) => return Err(e),
                     };
                     check_interrupted()?;
-                    let (new, _) = match load_t2(right) {
+                    let (new_schema, new, _) = match load_t2(right) {
                         Ok(v) => v,
                         Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
                         Err(LoadErr::Cli(e)) => return Err(e),
@@ -2263,7 +2267,7 @@ fn run(
                     }
                     check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
                     tier2_domain = Some(dname);
-                    (None, None, old, new, None)
+                    (Some(old_schema), Some(new_schema), old, new, None)
                 }
             }
         }

@@ -206,3 +206,59 @@ forbid false
     assert_eq!(count_err.kind, DeclErrorKind::Limit, "unexpected error: {count_err:?}");
     assert_eq!(count_err.message, "sequence count (2) exceeds limit (1)");
 }
+
+#[test]
+fn forbidden_sequence_step_preserves_spec_error_under_tight_step_limit() {
+    let tmp = TempDir::new("xiryu-r45-seq-spec-precedence");
+    let tight_schema = load_schema_with_limits(&tmp, "tight.toml", true, None, Some(1));
+
+    // 1. Forbidden step first, then 1 valid step (within max_sequence_steps = 1).
+    let forbidden_first = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence s_first {
+  step a: while true
+  step b: set ok
+}
+forbid false
+";
+    let err1 = parse_declarative_spec(&tight_schema, forbidden_first, &ParseOptions::default())
+        .expect_err("forbidden step followed by valid step must fail with Spec");
+    assert_eq!(err1.kind, DeclErrorKind::Spec, "unexpected error: {err1:?}");
+
+    // 2. Valid step first, then forbidden step (within max_sequence_steps = 1).
+    let forbidden_second = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence s_second {
+  step a: set ok
+  step b: while true
+}
+forbid false
+";
+    let err2 = parse_declarative_spec(&tight_schema, forbidden_second, &ParseOptions::default())
+        .expect_err("valid step followed by forbidden step must fail with Spec");
+    assert_eq!(err2.kind, DeclErrorKind::Spec, "unexpected error: {err2:?}");
+
+    // 3. Forbidden step followed by steps exceeding max_sequence_steps = 1 still reports Spec.
+    let forbidden_then_overflow = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence s_overflow {
+  step a: while true
+  step b: set ok
+  step c: set ok
+}
+forbid false
+";
+    let err3 =
+        parse_declarative_spec(&tight_schema, forbidden_then_overflow, &ParseOptions::default())
+            .expect_err("forbidden step before step limit overflow must fail with Spec");
+    assert_eq!(err3.kind, DeclErrorKind::Spec, "unexpected error: {err3:?}");
+}

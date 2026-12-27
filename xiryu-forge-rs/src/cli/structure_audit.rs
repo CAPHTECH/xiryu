@@ -446,8 +446,11 @@ impl Model {
                                 .ok_or("missing translated variable")
                         })
                         .collect::<std::result::Result<Vec<_>, _>>()?;
+                    let schema =
+                        crate::frontend_plugin_stdio::load_schema_from_toml(&loaded.schema_toml)
+                            .map_err(|e| Error::Cli(CliErr::msg(e.to_string())))?;
                     verified_domain = Some(loaded.domain_name);
-                    (spec, Some((decl, None)), labels, names)
+                    (spec, Some((decl, Some(schema))), labels, names)
                 }
             }
         } else if let Some(vdom) =
