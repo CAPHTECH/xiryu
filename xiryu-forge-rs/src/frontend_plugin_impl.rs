@@ -4,12 +4,14 @@
 //! Implemented strictly against the frozen contract in `frontend_plugin_spec.rs`
 //! and `tests/frontend_plugin_conformance.rs`. Zero external crate dependencies.
 
+use std::collections::HashSet;
 use std::fs;
 
 use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
 use xiryu_decl_ir::schema::load_declarative_schema_from_source;
 use xiryu_decl_ir::DeclarativeSpec;
 
+use crate::cnf::{DeclKind, Val};
 use crate::conformance::strict_json;
 use crate::frontend_plugin_spec::{
     FrontendPluginEngine, FrontendPluginError, PluginCommand, PluginLimits, PluginRole,
@@ -443,6 +445,72 @@ fn upsert_object_field(ev: &mut Json, key: &str, value: Json) {
     }
 }
 
+#[derive(PartialEq, Eq, Hash)]
+enum ValKey<'a> {
+    Bool(bool),
+    Enum(&'a str),
+    Int(i64),
+}
+
+fn validate_unique_semantics_ids(
+    role: PluginRole,
+    sem: &BSemantics,
+    max_diag_chars: usize,
+) -> Result<(), FrontendPluginError> {
+    let mut seen_vars = HashSet::with_capacity(sem.vars.len());
+    for var in &sem.vars {
+        if !seen_vars.insert(var.name.as_str()) {
+            return Err(FrontendPluginError::InvalidSemantics {
+                role,
+                detail: format!(
+                    "duplicate variable name {:?}",
+                    sanitize_diag(&var.name, max_diag_chars)
+                ),
+            });
+        }
+        if var.kind != DeclKind::Bool {
+            let mut seen_vals = HashSet::with_capacity(var.values.len());
+            for val in &var.values {
+                let key = match val {
+                    Val::Bool(b) => ValKey::Bool(*b),
+                    Val::Enum(s) => ValKey::Enum(s.as_str()),
+                    Val::Int(i) => ValKey::Int(*i),
+                };
+                if !seen_vals.insert(key) {
+                    let rendered = match val {
+                        Val::Bool(b) => b.to_string(),
+                        Val::Enum(s) => sanitize_diag(s, max_diag_chars),
+                        Val::Int(i) => i.to_string(),
+                    };
+                    return Err(FrontendPluginError::InvalidSemantics {
+                        role,
+                        detail: format!(
+                            "duplicate domain value {:?} in variable {:?}",
+                            rendered,
+                            sanitize_diag(&var.name, max_diag_chars)
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    let mut seen_transitions = HashSet::with_capacity(sem.transitions.len());
+    for tr in &sem.transitions {
+        if !seen_transitions.insert(tr.name.as_str()) {
+            return Err(FrontendPluginError::InvalidSemantics {
+                role,
+                detail: format!(
+                    "duplicate transition name {:?}",
+                    sanitize_diag(&tr.name, max_diag_chars)
+                ),
+            });
+        }
+    }
+
+    Ok(())
+}
+
 impl FrontendPluginEngine for DefaultFrontendPluginEngine {
     fn unsandboxed_warning(&self, role: PluginRole, argv: &[String]) -> String {
         let sanitized_cmd = printable(&argv.join(" "));
@@ -594,6 +662,7 @@ impl FrontendPluginEngine for DefaultFrontendPluginEngine {
                 detail: sanitize_diag(&e, limits.max_diagnostic_chars),
             }
         })?;
+        validate_unique_semantics_ids(role, &sem, limits.max_diagnostic_chars)?;
 
         Ok(Tier2SemanticsResponse { sem })
     }
@@ -898,7 +967,7 @@ impl FrontendPluginEngine for DefaultFrontendPluginEngine {
                 ("mode".to_string(), Json::Str("tier2".to_string())),
                 ("domain".to_string(), Json::Str(domain_name.to_string())),
                 ("sandboxed".to_string(), Json::Bool(false)),
-                ("separate_executables".to_string(), Json::Bool(true)),
+                ("distinct_commands".to_string(), Json::Bool(true)),
             ]),
         );
         Ok(())
