@@ -390,7 +390,16 @@ impl Model {
                                 .ok_or("missing translated variable")
                         })
                         .collect::<std::result::Result<Vec<_>, _>>()?;
-                    tier1_origin = Some(compiled.result.origin);
+                    let mut origins = vec![compiled.result.origin];
+                    origins.extend(tools::extract_dsl_frontend_origins(
+                        &compiled.result.dsl_text,
+                        &schema,
+                        None,
+                        Some(&src_name),
+                    )?);
+                    origins.sort();
+                    origins.dedup();
+                    tier1_origin = Some(origins.join(", "));
                     (spec, Some((decl, Some(schema))), labels, names)
                 }
                 crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
@@ -504,9 +513,10 @@ impl Model {
             )
             .map_err(|e| CliErr::spec(e.message))?;
             let (base, file) = super::structure_source(path);
+            let text = super::read_utf8_file(path)?;
             let decl = parse_declarative_spec(
                 &schema,
-                &super::read_utf8_file(path)?,
+                &text,
                 &ParseOptions {
                     base_dir: base.as_deref(),
                     source_name: file.as_deref(),
@@ -520,6 +530,15 @@ impl Model {
             let sem = xiryu_decl_semantics::build_semantics(&decl)
                 .map_err(|e| CliErr::spec(e.message))?;
             tv_gate(tv(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path, &schema.name)?;
+            let origins = tools::extract_dsl_frontend_origins(
+                &text,
+                &schema,
+                base.as_deref(),
+                file.as_deref(),
+            )?;
+            if !origins.is_empty() {
+                tier1_origin = Some(origins.join(", "));
+            }
             // Exclude the implicit stutter only after TV. A stutter-only domain has no user transitions.
             let mut labels = Vec::new();
             let mut actions = Vec::new();

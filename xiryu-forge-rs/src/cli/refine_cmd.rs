@@ -750,7 +750,7 @@ struct Domain {
     schema: Option<DeclarativeSchema>,
     decl: DeclarativeSpec,
     verified_domain: Option<String>,
-    tier1_origin: Option<String>,
+    tier1_origins: Vec<String>,
 }
 fn schema(name: &str) -> Result<DeclarativeSchema, CliErr> {
     xiryu_decl_ir::schema::load_declarative_schema_from_source(
@@ -853,7 +853,7 @@ fn input(
                 schema: None,
                 decl: model.bundle.decl,
                 verified_domain: Some(model.domain_name),
-                tier1_origin: None,
+                tier1_origins: Vec::new(),
             }),
         ));
     }
@@ -861,21 +861,35 @@ fn input(
         return Ok((parse_xry_file_as(path, refine_source(path))?, None));
     };
     let schema = schema(name)?;
-    let (spec, decl, _) = validated(cfg, path, &schema, crate::tv::TvScope::DeclaredHorizon)?;
+    let text = read_utf8_file(path)?;
+    let (spec, decl, _, tv) =
+        parse_and_validate_tv_text(cfg, path, &text, &schema, crate::tv::TvScope::DeclaredHorizon)?;
+    if let Some(why) = tv.failure(&path.display().to_string(), &schema.name) {
+        return Err(CliErr::msg(why).into());
+    }
+    let (base, _) = include_base_for_path(path);
+    let (_, source) = refine_source(path);
+    let tier1_origins = tools::extract_dsl_frontend_origins(
+        &text,
+        &schema,
+        base.as_deref(),
+        source.as_deref(),
+    )?;
     Ok((
         spec,
         Some(Domain {
             schema: Some(schema),
             decl,
             verified_domain: None,
-            tier1_origin: None,
+            tier1_origins,
         }),
     ))
 }
 
-fn parse_and_validate_tv(
+fn parse_and_validate_tv_text(
     cfg: &SolverConfig,
     path: &Path,
+    text: &str,
     schema: &DeclarativeSchema,
     scope: crate::tv::TvScope,
 ) -> Result<(Spec, DeclarativeSpec, crate::tv::BSemantics, crate::tv::TvOutput), CliErr> {
@@ -888,7 +902,7 @@ fn parse_and_validate_tv(
         needs_steps: scope == crate::tv::TvScope::IncludeTransitions,
         ..Default::default()
     };
-    let decl = parse_declarative_spec(schema, &read_utf8_file(path)?, &opts)
+    let decl = parse_declarative_spec(schema, text, &opts)
         .map_err(|e| CliErr::spec(e.message))?;
     let xry = xiryu_decl_xry::emit_xry_checked(&decl).map_err(|e| CliErr::spec(e.message))?;
     let spec = crate::xry_parser::parse_xry_spec(&xry).map_err(CliErr::spec)?;
@@ -897,6 +911,16 @@ fn parse_and_validate_tv(
     let tv = crate::tv::validate_translation_for(cfg, &sem, &spec, scope)
         .map_err(|e| CliErr::msg(e.message()))?;
     Ok((spec, decl, sem, tv))
+}
+
+fn parse_and_validate_tv(
+    cfg: &SolverConfig,
+    path: &Path,
+    schema: &DeclarativeSchema,
+    scope: crate::tv::TvScope,
+) -> Result<(Spec, DeclarativeSpec, crate::tv::BSemantics, crate::tv::TvOutput), CliErr> {
+    let text = read_utf8_file(path)?;
+    parse_and_validate_tv_text(cfg, path, &text, schema, scope)
 }
 
 pub(super) fn validated(
@@ -1026,13 +1050,22 @@ fn input_with_plugin(
             .map_err(|e| CliErr::msg(e.message))?;
             let (spec, decl, _) =
                 validated_for_refine(cfg, &compiled.dsl_path, &schema, TIER1_REFINE_TV_SCOPE)?;
+            let mut tier1_origins = vec![compiled.result.origin];
+            tier1_origins.extend(tools::extract_dsl_frontend_origins(
+                &compiled.result.dsl_text,
+                &schema,
+                None,
+                Some(&compiled.dsl_path.display().to_string()),
+            )?);
+            tier1_origins.sort();
+            tier1_origins.dedup();
             Ok((
                 spec,
                 Some(Domain {
                     schema: Some(schema),
                     decl,
                     verified_domain: None,
-                    tier1_origin: Some(compiled.result.origin),
+                    tier1_origins,
                 }),
             ))
         }
@@ -1051,7 +1084,7 @@ fn input_with_plugin(
                     schema: None,
                     decl: loaded.decl,
                     verified_domain: Some(loaded.domain_name),
-                    tier1_origin: None,
+                    tier1_origins: Vec::new(),
                 }),
             ))
         }
@@ -1179,13 +1212,13 @@ fn run(
         .as_ref()
         .and_then(|d| d.verified_domain.clone())
         .or_else(|| rd.as_ref().and_then(|d| d.verified_domain.clone()));
-    let mut tier1_origins: Vec<String> = [
-        dd.as_ref().and_then(|d| d.tier1_origin.clone()),
-        rd.as_ref().and_then(|d| d.tier1_origin.clone()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let mut tier1_origins: Vec<String> = Vec::new();
+    if let Some(ref d) = dd {
+        tier1_origins.extend(d.tier1_origins.iter().cloned());
+    }
+    if let Some(ref d) = rd {
+        tier1_origins.extend(d.tier1_origins.iter().cloned());
+    }
     tier1_origins.sort();
     tier1_origins.dedup();
     let tier1_origin = (!tier1_origins.is_empty()).then(|| tier1_origins.join(", "));

@@ -223,8 +223,9 @@ impl Model {
         domain_arg: Option<&str>,
         compare_when_raw: &[String],
         registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
-    ) -> Result<(Self, Option<String>), CliErr> {
+    ) -> Result<(Self, Option<String>, Vec<String>), CliErr> {
         let mut verified_domain = None;
+        let mut frontend_origins = Vec::new();
         let (spec, domain, mut sem, var_names, slots) = if let Some(vdom) =
             crate::verified_domain_registry::resolve_verified_domain(
                 registry,
@@ -321,6 +322,15 @@ impl Model {
             let cfg = check_solver()?;
             let (spec, decl, mut sem) =
                 refine_cmd::validated(&cfg, path, &schema, crate::tv::TvScope::IncludeTransitions)?;
+            let text = read_utf8_file(path)?;
+            let (base, _) = include_base_for_path(path);
+            let (_, source) = refine_source(path);
+            frontend_origins = tools::extract_dsl_frontend_origins(
+                &text,
+                &schema,
+                base.as_deref(),
+                source.as_deref(),
+            )?;
             // Exclude implicit stutter transitions after 1-step DRAT TV.
             let stutter_names: HashSet<&str> = decl
                 .actions
@@ -463,6 +473,7 @@ impl Model {
                 compare_when,
             },
             verified_domain,
+            frontend_origins,
         ))
     }
 
@@ -1725,13 +1736,16 @@ fn run(
                 )
                 .map_err(|e| CliErr::msg(e.to_string()))?;
                 let origin = compiled.result.origin.clone();
-                let (m, _) = Model::load(
+                let (m, _, mut origins) = Model::load(
                     &compiled.dsl_path,
                     Some(&compiled.schema_path.to_string_lossy()),
                     &compare_when,
                     registry,
                 )?;
-                (m, None, Some(origin))
+                origins.push(origin);
+                origins.sort();
+                origins.dedup();
+                (m, None, Some(origins.join(", ")))
             }
             crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
                 let cfg = check_solver()?;
@@ -1816,8 +1830,10 @@ fn run(
             }
         }
     } else {
-        let (m, t2) = Model::load(Path::new(spec_path), domain.as_deref(), &compare_when, registry)?;
-        (m, t2, None)
+        let (m, t2, origins) =
+            Model::load(Path::new(spec_path), domain.as_deref(), &compare_when, registry)?;
+        let tier1_origin = (!origins.is_empty()).then(|| origins.join(", "));
+        (m, t2, tier1_origin)
     };
     let part = build_partition(&model, &input_actions, &env_actions, &internal_actions)?;
     let obs_vars = resolve_observe(&model, &observe)?;

@@ -45,7 +45,7 @@ fn load_validated_for_capability(
     cfg: &SolverConfig,
     path: &Path,
     schema: &DeclarativeSchema,
-) -> Result<(Spec, DeclarativeSpec, BSemantics), LoadErr> {
+) -> Result<(Spec, DeclarativeSpec, BSemantics, Vec<String>), LoadErr> {
     use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
     let (base, _) = include_base_for_path(path);
     let (_, source) = refine_source(path);
@@ -55,7 +55,8 @@ fn load_validated_for_capability(
         needs_steps: true,
         ..Default::default()
     };
-    let decl = parse_declarative_spec(schema, &read_utf8_file(path)?, &opts)
+    let text = read_utf8_file(path)?;
+    let decl = parse_declarative_spec(schema, &text, &opts)
         .map_err(|e| CliErr::spec(e.message))?;
     let xry = xiryu_decl_xry::emit_xry_checked(&decl).map_err(|e| CliErr::spec(e.message))?;
     let spec = crate::xry_parser::parse_xry_spec(&xry).map_err(CliErr::spec)?;
@@ -84,7 +85,13 @@ fn load_validated_for_capability(
             tv.reason
         ))));
     }
-    Ok((spec, decl, sem))
+    let frontend_origins = tools::extract_dsl_frontend_origins(
+        &text,
+        schema,
+        base.as_deref(),
+        source.as_deref(),
+    )?;
+    Ok((spec, decl, sem, frontend_origins))
 }
 
 impl Model {
@@ -92,9 +99,12 @@ impl Model {
         cfg: &SolverConfig,
         path: &Path,
         schema: &DeclarativeSchema,
-    ) -> Result<Self, LoadErr> {
-        let (spec, decl, sem) = load_validated_for_capability(cfg, path, schema)?;
-        Ok(Self::from_validated(spec, decl, sem, "capability")?)
+    ) -> Result<(Self, Vec<String>), LoadErr> {
+        let (spec, decl, sem, frontend_origins) = load_validated_for_capability(cfg, path, schema)?;
+        Ok((
+            Self::from_validated(spec, decl, sem, "capability")?,
+            frontend_origins,
+        ))
     }
 
     pub(super) fn from_validated(
@@ -1411,7 +1421,7 @@ pub(super) fn run_with_registry(
     } else {
         None
     };
-    let (schema, cfg, model, tier2_domain, tier1_origin) = if let Some(mp) = frontend_plugin {
+    let (schema, cfg, model, tier2_domain, tier1_origins) = if let Some(mp) = frontend_plugin {
         let manifest = crate::frontend_plugin_stdio::load_manifest(Path::new(mp))
             .map_err(|e| CliErr::msg(e.to_string()))?;
         let cfg = check_solver()?;
@@ -1428,7 +1438,7 @@ pub(super) fn run_with_registry(
                     None,
                 )
                 .map_err(|e| CliErr::msg(format!("capability requires a declarative domain: {}", e.message)))?;
-                let model = match Model::load(&cfg, &compiled.dsl_path, &schema) {
+                let (model, mut origins) = match Model::load(&cfg, &compiled.dsl_path, &schema) {
                     Ok(m) => m,
                     Err(LoadErr::Cli(e)) => return Err(e),
                     Err(LoadErr::Rejected(msg)) => {
@@ -1458,7 +1468,10 @@ pub(super) fn run_with_registry(
                         return Ok(4);
                     }
                 };
-                (Some(schema), cfg, model, None, Some(compiled.result.origin))
+                origins.push(compiled.result.origin);
+                origins.sort();
+                origins.dedup();
+                (Some(schema), cfg, model, None, origins)
             }
             crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
                 let loaded = match crate::frontend_plugin_stdio::compile_tier2_manifest(
@@ -1502,7 +1515,7 @@ pub(super) fn run_with_registry(
                 };
                 let dname = loaded.domain_name.clone();
                 let model = Model::from_validated(loaded.spec, loaded.decl, loaded.sem, "capability")?;
-                (None, cfg, model, Some(dname), None)
+                (None, cfg, model, Some(dname), Vec::new())
             }
         }
     } else if let Some(dom) = vdom {
@@ -1551,7 +1564,7 @@ pub(super) fn run_with_registry(
         };
         let dname = loaded.domain_name.clone();
         let model = Model::from_validated(loaded.spec, loaded.bundle.decl, loaded.sem, "capability")?;
-        (None, cfg, model, Some(dname), None)
+        (None, cfg, model, Some(dname), Vec::new())
     } else {
         let domain_name = domain.expect("domain checked above");
         let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
@@ -1561,7 +1574,7 @@ pub(super) fn run_with_registry(
         )
         .map_err(|e| CliErr::msg(format!("capability requires a declarative domain: {}", e.message)))?;
         let cfg = check_solver()?;
-        let model = match Model::load(&cfg, Path::new(spec_path), &schema) {
+        let (model, origins) = match Model::load(&cfg, Path::new(spec_path), &schema) {
             Ok(m) => m,
             Err(LoadErr::Cli(e)) => return Err(e),
             Err(LoadErr::Rejected(msg)) => {
@@ -1591,8 +1604,9 @@ pub(super) fn run_with_registry(
                 return Ok(4);
             }
         };
-        (Some(schema), cfg, model, None, None)
+        (Some(schema), cfg, model, None, origins)
     };
+    let tier1_origin = (!tier1_origins.is_empty()).then(|| tier1_origins.join(", "));
 
     // Compile all requirements against the validated model.
     let mut compiled_caps = Vec::new();
@@ -1807,10 +1821,10 @@ pub(super) fn run_with_registry(
                 ),
             ));
             fields.push(("domain".into(), Json::Str(dname.clone())));
-        } else if let Some(ref origin) = tier1_origin {
+        } else if !tier1_origins.is_empty() {
             fields.push((
                 "frontend_origins".into(),
-                Json::Array(vec![Json::Str(origin.clone())]),
+                Json::Array(tier1_origins.iter().cloned().map(Json::Str).collect()),
             ));
         }
         if let Some(paths) = test_paths {

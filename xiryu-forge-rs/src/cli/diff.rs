@@ -87,6 +87,7 @@ struct Model {
     spec_sha256: String,
     code_refs: Vec<crate::evidence::CodeRef>,
     prop_ids: BTreeMap<(String, usize), String>,
+    frontend_origins: Vec<String>,
 }
 
 // Mirror trace refine's name resolution. An alias may repeat for the same
@@ -115,6 +116,7 @@ struct ValidatedSide {
     spec_sha256: String,
     code_refs: Vec<crate::evidence::CodeRef>,
     prop_ids: BTreeMap<(String, usize), String>,
+    frontend_origins: Vec<String>,
 }
 
 enum SideLoad {
@@ -331,10 +333,32 @@ fn load_side_independently(
         ));
     }
     let spec_sha256 = crate::sha256::sha256_hex(text.as_bytes());
-    let (code_refs, prop_ids) =
-        crate::annotations::read_dsl_annotations(text, schema, base.as_deref(), source.as_deref())
-            .map(annotations_to_diff_meta)
-            .unwrap_or_default();
+    let anns = match crate::annotations::read_dsl_annotations(
+        text,
+        schema,
+        base.as_deref(),
+        source.as_deref(),
+    ) {
+        Ok(a) => a,
+        Err(crate::annotations::DslAnnotationError::Spec(se)) => {
+            return match se.kind {
+                xiryu_decl_ir::DeclErrorKind::Schema => SideLoad::ToolError(se.message),
+                _ => SideLoad::RejectedSyntax(se.message),
+            };
+        }
+        Err(crate::annotations::DslAnnotationError::Annotation(ae)) => {
+            return SideLoad::RejectedSyntax(format!("ANNOTATION ERROR: {ae}"));
+        }
+    };
+    let frontend_origins = {
+        use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+        use crate::meta_origin_spec::MetaOriginPolicy;
+        match DefaultMetaOriginPolicy.extract_spec_origin(&anns) {
+            Ok(meta) => meta.frontend_origins,
+            Err(e) => return SideLoad::RejectedSyntax(format!("ANNOTATION ERROR: {e}")),
+        }
+    };
+    let (code_refs, prop_ids) = annotations_to_diff_meta(anns);
     SideLoad::Validated(ValidatedSide {
         spec,
         decl,
@@ -342,6 +366,7 @@ fn load_side_independently(
         spec_sha256,
         code_refs,
         prop_ids,
+        frontend_origins,
     })
 }
 
@@ -369,6 +394,7 @@ impl Model {
             spec_sha256,
             code_refs,
             prop_ids,
+            frontend_origins,
         } = v;
         if sem.transitions.is_empty() {
             return Err("diff requires named operations".into());
@@ -435,6 +461,7 @@ impl Model {
             spec_sha256,
             code_refs,
             prop_ids,
+            frontend_origins,
         })
     }
 
@@ -2158,6 +2185,7 @@ fn run(
                             spec_sha256: sha,
                             code_refs,
                             prop_ids,
+                            frontend_origins: Vec::new(),
                         };
                         Ok((Model::from_validated(side).map_err(CliErr::msg)?, dname))
                     };
@@ -2215,6 +2243,7 @@ fn run(
                         spec_sha256: sha,
                         code_refs: Vec::new(),
                         prop_ids: BTreeMap::new(),
+                        frontend_origins: Vec::new(),
                     };
                     Ok(Model::from_validated(side).map_err(CliErr::msg)?)
                 };
@@ -2327,6 +2356,11 @@ fn run(
             }
         }
     };
+
+    tier1_origins.extend(old.frontend_origins.iter().cloned());
+    tier1_origins.extend(new.frontend_origins.iter().cloned());
+    tier1_origins.sort();
+    tier1_origins.dedup();
 
     let allowances = match (old_schema.as_ref(), new_schema.as_ref()) {
         (Some(os), Some(ns)) => bind_allowances(raw_allowances, os, ns, &old, &new)?,
@@ -3572,6 +3606,7 @@ expr = "not ({cond})"
             spec_sha256: String::new(),
             code_refs: Vec::new(),
             prop_ids: BTreeMap::new(),
+            frontend_origins: Vec::new(),
         };
         assert_eq!(
             model.state_json(&vec![0]),

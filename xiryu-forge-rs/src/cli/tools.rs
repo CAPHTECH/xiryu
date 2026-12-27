@@ -1118,6 +1118,28 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
     }
 }
 
+/// Extract and validate `x.frontend.origin` values from a declarative `.dsl` spec's `#:`
+/// annotations, failing closed with [`CliErr`] on invalid annotations or origin/meta keys.
+pub(crate) fn extract_dsl_frontend_origins(
+    text: &str,
+    schema: &xiryu_decl_ir::DeclarativeSchema,
+    base_dir: Option<&Path>,
+    source_name: Option<&str>,
+) -> Result<Vec<String>, CliErr> {
+    use crate::annotations::{read_dsl_annotations, DslAnnotationError};
+    use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+    use crate::meta_origin_spec::MetaOriginPolicy;
+
+    let anns = read_dsl_annotations(text, schema, base_dir, source_name).map_err(|e| match e {
+        DslAnnotationError::Spec(se) => CliErr::spec(se.message),
+        DslAnnotationError::Annotation(ae) => CliErr::msg(format!("ANNOTATION ERROR: {ae}")),
+    })?;
+    let meta = DefaultMetaOriginPolicy
+        .extract_spec_origin(&anns)
+        .map_err(|e| CliErr::msg(format!("ANNOTATION ERROR: {e}")))?;
+    Ok(meta.frontend_origins)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -292,7 +292,7 @@ fn example_generated_meta_origin_check_meta_and_diff() {
     assert_eq!(groups[1].get("group_id"), Some(&Json::Str("gen/scaffolding:settle".into())));
     assert_eq!(groups[1].get("rollup_outcome"), Some(&Json::Str("failed".into())));
 
-    // 5. diff runs cleanly on the stable public names.
+    // 5. Self-diff (text and --json) runs cleanly and discloses Tier 1 external frontend origin.
     let diff = run_xiryu(&[
         "diff",
         "--domain",
@@ -301,7 +301,104 @@ fn example_generated_meta_origin_check_meta_and_diff() {
         example.to_str().unwrap(),
     ]);
     assert_eq!(code(&diff), 0, "stderr={}", stderr_str(&diff));
-    assert!(stdout_str(&diff).contains("[xiryu] Result: MATCH"));
+    let diff_out = stdout_str(&diff);
+    assert!(diff_out.contains("[xiryu] Result: MATCH"), "stdout={diff_out}");
+    assert!(
+        diff_out.contains("[xiryu] Assurance:")
+            && diff_out.contains("external frontend origin: openapi-gen/3.1")
+            && diff_out.contains("NOT independently translation-validated"),
+        "stdout={diff_out}"
+    );
+    assert!(
+        diff_out.contains("[xiryu] Scope:")
+            && diff_out.contains("unmodeled:")
+            && diff_out.contains("openapi-gen/3.1"),
+        "stdout={diff_out}"
+    );
+
+    let diff_json = run_xiryu(&[
+        "diff",
+        "--json",
+        "--domain",
+        schema.to_str().unwrap(),
+        example.to_str().unwrap(),
+        example.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&diff_json), 0, "stderr={}", stderr_str(&diff_json));
+    let dj = parse_json(&stdout_str(&diff_json)).expect("valid diff json");
+    assert_eq!(dj.get("status"), Some(&Json::Str("MATCH".into())));
+    assert_eq!(
+        dj.get("frontend_origins").and_then(Json::as_array),
+        Some([Json::Str("openapi-gen/3.1".into())].as_slice())
+    );
+    assert!(
+        dj.get("unmodeled")
+            .and_then(Json::as_str)
+            .is_some_and(|s| s.contains("openapi-gen/3.1") && s.contains("NOT independently translation-validated")),
+        "diff json={}",
+        stdout_str(&diff_json)
+    );
+
+    // 6. Self-refinement discloses Tier 1 external frontend origin.
+    let id_map = tmp.write(
+        "id_map.txt",
+        "state := case (state == created) -> created | (state == reserved) -> reserved | (state == paid) -> paid | (state == settled) -> settled\ninventory_ok := inventory_ok\nattempts := attempts\n",
+    );
+    let refine = run_xiryu(&[
+        "refine",
+        "--domain",
+        schema.to_str().unwrap(),
+        example.to_str().unwrap(),
+        example.to_str().unwrap(),
+        id_map.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        code(&refine),
+        0,
+        "stdout={} stderr={}",
+        stdout_str(&refine),
+        stderr_str(&refine)
+    );
+    let refine_out = stdout_str(&refine);
+    assert!(refine_out.contains("REFINES"), "stdout={refine_out}");
+    assert!(
+        refine_out.contains("[xiryu] Assurance:")
+            && refine_out.contains("openapi-gen/3.1")
+            && refine_out.contains("NOT independently translation-validated"),
+        "stdout={refine_out}"
+    );
+    assert!(
+        refine_out.contains("[xiryu] Scope:")
+            && refine_out.contains("unmodeled:")
+            && refine_out.contains("openapi-gen/3.1"),
+        "stdout={refine_out}"
+    );
+
+    // 7. Structure audit spot-check discloses Tier 1 external frontend origin.
+    let st = run_xiryu(&[
+        "structure",
+        "--domain",
+        schema.to_str().unwrap(),
+        example.to_str().unwrap(),
+    ]);
+    let st_out = stdout_str(&st);
+    assert!(
+        matches!(code(&st), 0 | 1),
+        "stdout={st_out} stderr={}",
+        stderr_str(&st)
+    );
+    assert!(
+        st_out.contains("[xiryu] Assurance:")
+            && st_out.contains("openapi-gen/3.1")
+            && st_out.contains("NOT independently translation-validated"),
+        "stdout={st_out}"
+    );
+    assert!(
+        st_out.contains("[xiryu] Scope:")
+            && st_out.contains("unmodeled:")
+            && st_out.contains("openapi-gen/3.1"),
+        "stdout={st_out}"
+    );
 }
 
 #[test]
