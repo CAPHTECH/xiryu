@@ -1811,6 +1811,7 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         .get("include_evidence")
         .and_then(Json::as_bool)
         .unwrap_or(false);
+    let mut extracted_frontend_origins: Vec<String> = Vec::new();
     let res: Result<Json, DeclFail> = (|| -> Result<Json, DeclFail> {
         if !cfg.skip_protocol_check {
             verify_kernel_protocol(&cfg.kernel).map_err(|e| match e {
@@ -1948,22 +1949,26 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 return Err(DeclFail::with_evidence(DeclRunErr::from_decl(se), ev));
             }
         };
-        let frontend_origins = if let Some(ref anns) = spec_annotations {
+        if let Some(ref anns) = spec_annotations {
             use crate::meta_origin_impl::DefaultMetaOriginPolicy;
             use crate::meta_origin_spec::MetaOriginPolicy;
-            DefaultMetaOriginPolicy
+            let extracted = DefaultMetaOriginPolicy
                 .extract_spec_origin(anns)
-                .map_err(|e| DeclRunErr::Annotation(e.to_string()))?
-                .frontend_origins
-        } else {
-            Vec::new()
-        };
+                .map_err(|e| DeclRunErr::Annotation(e.to_string()))?;
+            extracted_frontend_origins = extracted.frontend_origins;
+        }
         let mut meta = verify_one_decl_with_evidence(cfg, &schema, spec_text, &params)?;
-        if !frontend_origins.is_empty() {
+        if !extracted_frontend_origins.is_empty() {
             if let Json::Object(ref mut pairs) = meta.result_json {
                 pairs.push((
                     "frontend_origins".to_string(),
-                    Json::Array(frontend_origins.iter().cloned().map(Json::Str).collect()),
+                    Json::Array(
+                        extracted_frontend_origins
+                            .iter()
+                            .cloned()
+                            .map(Json::Str)
+                            .collect(),
+                    ),
                 ));
             }
         }
@@ -1995,7 +2000,7 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                         Some(&spec_sha),
                         &code_refs,
                     );
-                    crate::evidence::apply_frontend_origins(ev, &frontend_origins);
+                    crate::evidence::apply_frontend_origins(ev, &extracted_frontend_origins);
                 }
             }
         }
@@ -2020,6 +2025,22 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 })
             });
             let (ok, mut resp) = fail.err.to_json_pair();
+            if !extracted_frontend_origins.is_empty() {
+                if let Json::Object(ref mut pairs) = resp {
+                    if !pairs.iter().any(|(k, _)| k == "frontend_origins") {
+                        pairs.push((
+                            "frontend_origins".to_string(),
+                            Json::Array(
+                                extracted_frontend_origins
+                                    .iter()
+                                    .cloned()
+                                    .map(Json::Str)
+                                    .collect(),
+                            ),
+                        ));
+                    }
+                }
+            }
             if let (Json::Object(ref mut pairs), Some(mut ev)) = (&mut resp, ev) {
                 let status_label = match fail.err {
                     DeclRunErr::Spec(_) => "SPEC ERROR",
@@ -2039,6 +2060,7 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     spec_sha.as_deref(),
                     &[],
                 );
+                crate::evidence::apply_frontend_origins(&mut ev, &extracted_frontend_origins);
                 pairs.push(("evidence".to_string(), ev));
             }
             (ok, resp)

@@ -801,3 +801,123 @@ fn diff_dual_domain_early_exit_preserves_tier1_frontend_origins() {
         stdout_str(&new_json)
     );
 }
+
+#[test]
+fn decl_check_failure_preserves_frontend_origin_evidence() {
+    let root = repo_root();
+    let schema = root.join("examples/declarative/order_flow.toml");
+    let spec_path = root.join("examples/declarative/generated_meta_origin.dsl");
+    let spec_text = std::fs::read_to_string(&spec_path).expect("read example spec");
+
+    let assert_origin_evidence = |ev: &Json, ctx: &str| {
+        let ext = ev
+            .get("external_frontend")
+            .unwrap_or_else(|| panic!("missing external_frontend in {ctx}"));
+        assert_eq!(ext.get("present"), Some(&Json::Bool(true)), "{ctx}");
+        assert_eq!(
+            ext.get("origins").and_then(Json::as_array),
+            Some([Json::Str("openapi-gen/3.1".into())].as_slice()),
+            "{ctx}"
+        );
+        assert_eq!(
+            ext.get("translation_validated"),
+            Some(&Json::Bool(false)),
+            "{ctx}"
+        );
+        assert_eq!(
+            ext.get("assumption"),
+            Some(&Json::Str("external_frontend_lowering_unproved".into())),
+            "{ctx}"
+        );
+        assert!(
+            ev.get("assumptions")
+                .and_then(Json::as_array)
+                .is_some_and(|arr| arr
+                    .iter()
+                    .any(|v| v.as_str() == Some("external_frontend_lowering_unproved"))),
+            "missing external_frontend_lowering_unproved in assumptions: {ctx}"
+        );
+        assert_eq!(
+            ev.get("kernel_certified"),
+            Some(&Json::Bool(false)),
+            "{ctx}"
+        );
+    };
+
+    // 1. CLI E2E: `--auto-steps` on a `mode bmc` spec passes annotation parsing and fails
+    //    inside `verify_one_decl_with_evidence` (post-annotation failure via `handle_decl_check`).
+    let cli_out = run_xiryu(&[
+        "check",
+        "--json",
+        "--evidence",
+        "--auto-steps",
+        "10",
+        "--domain",
+        schema.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ]);
+    let cli_stdout = stdout_str(&cli_out);
+    let cli_stderr = stderr_str(&cli_out);
+    assert_eq!(
+        code(&cli_out),
+        2,
+        "stdout={cli_stdout} stderr={cli_stderr}"
+    );
+    let doc = parse_json(&cli_stdout).expect("valid check json");
+    let r0 = &doc.get("results").and_then(Json::as_array).unwrap()[0];
+    assert_eq!(r0.get("status"), Some(&Json::Str("ERROR".into())), "{cli_stdout}");
+    assert_eq!(
+        r0.get("frontend_origins").and_then(Json::as_array),
+        Some([Json::Str("openapi-gen/3.1".into())].as_slice()),
+        "{cli_stdout}"
+    );
+    let cli_ev = r0
+        .get("evidence")
+        .unwrap_or_else(|| panic!("missing evidence in {cli_stdout}"));
+    assert_origin_evidence(cli_ev, &cli_stdout);
+
+    // 2. Direct `handle_decl_check`: solver/kernel failure after annotation parsing also
+    //    preserves `frontend_origins` and `external_frontend` evidence.
+    let bad_cfg = xiryu_forge_rs::solver::SolverConfig {
+        cadical: PathBuf::from("/nonexistent/cadical"),
+        kernel: PathBuf::from("/nonexistent/xiryu-kernel"),
+        threads: 1,
+        skip_protocol_check: true,
+        cancel: None,
+        parent_cancel: None,
+    };
+    let payload = Json::Object(vec![
+        (
+            "schema_source".to_string(),
+            Json::Str(schema.to_string_lossy().into_owned()),
+        ),
+        ("spec_text".to_string(), Json::Str(spec_text)),
+        (
+            "base_dir".to_string(),
+            Json::Str(
+                spec_path
+                    .parent()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        ),
+        (
+            "source_name".to_string(),
+            Json::Str("generated_meta_origin.dsl".to_string()),
+        ),
+        ("include_evidence".to_string(), Json::Bool(true)),
+    ]);
+    let (ok, resp) = xiryu_forge_rs::decl::handle_decl_check(&bad_cfg, &payload);
+    let resp_str = format!("{resp:?}");
+    assert!(!ok, "expected failure from nonexistent kernel/cadical: {resp_str}");
+    assert_eq!(
+        resp.get("frontend_origins").and_then(Json::as_array),
+        Some([Json::Str("openapi-gen/3.1".into())].as_slice()),
+        "{resp_str}"
+    );
+    let ev = resp
+        .get("evidence")
+        .unwrap_or_else(|| panic!("missing evidence in {resp_str}"));
+    assert_origin_evidence(ev, &resp_str);
+}

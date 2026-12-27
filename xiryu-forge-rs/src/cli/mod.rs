@@ -1444,7 +1444,15 @@ fn check_decl_specs(
                 );
                 e
             });
-            report_domain_error(&mut output, multi, &safe_path, status_label, &line, ev);
+            report_domain_error_with_context(
+                &mut output,
+                multi,
+                &safe_path,
+                status_label,
+                &line,
+                &resp,
+                ev,
+            );
             worst = worst.max(2);
             summary.push((safe_path, status_label.to_string(), 2));
             continue;
