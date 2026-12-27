@@ -2885,7 +2885,7 @@ fn cmd_meta_with_registry(
                     ),
                     ("spec_text".to_string(), Json::Str(compiled.result.dsl_text.clone())),
                     ("base_dir".to_string(), Json::Null),
-                    ("source_name".to_string(), Json::Str(src_name)),
+                    ("source_name".to_string(), Json::Str(src_name.clone())),
                     ("depth".to_string(), depth.map(Json::Int).unwrap_or(Json::Null)),
                     ("auto_steps".to_string(), auto_steps.map(Json::Int).unwrap_or(Json::Null)),
                     ("jobs".to_string(), jobs.map(Json::Int).unwrap_or(Json::Null)),
@@ -2926,6 +2926,54 @@ fn cmd_meta_with_registry(
                     };
                 }
                 let origin = compiled.result.origin.clone();
+                let base_status = resp
+                    .get("logs")
+                    .and_then(Json::as_array)
+                    .and_then(|logs| {
+                        logs.iter()
+                            .filter_map(Json::as_str)
+                            .find_map(|line| line.strip_prefix("[meta] Base spec: "))
+                    })
+                    .map(|rest| rest.split(" (").next().unwrap_or(rest).trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let report_is_null = matches!(resp.get("json_report"), None | Some(Json::Null));
+                let base_failed = matches!(base_status.as_deref(), Some(s) if s != "VERIFIED");
+                let resp_domain = resp
+                    .get("domain")
+                    .and_then(Json::as_str)
+                    .map(str::to_string)
+                    .or_else(|| {
+                        resp.get("logs")
+                            .and_then(Json::as_array)
+                            .and_then(|logs| {
+                                logs.iter()
+                                    .filter_map(Json::as_str)
+                                    .find_map(|line| line.strip_prefix("[meta] Domain: "))
+                            })
+                            .map(|rest| rest.split(" (").next().unwrap_or(rest).trim().to_string())
+                            .filter(|s| !s.is_empty())
+                    });
+                let tier1_meta_error = if json_out.is_some() && report_is_null && !base_failed {
+                    Some(
+                        resp.get("logs")
+                            .and_then(Json::as_array)
+                            .and_then(|logs| {
+                                logs.iter()
+                                    .rev()
+                                    .filter_map(Json::as_str)
+                                    .find(|s| s.starts_with("[meta] FAIL: "))
+                                    .map(str::to_string)
+                            })
+                            .or_else(|| {
+                                resp.get("message")
+                                    .and_then(Json::as_str)
+                                    .map(str::to_string)
+                            })
+                            .unwrap_or_else(|| "meta produced no mutants".to_string()),
+                    )
+                } else {
+                    None
+                };
                 if let Json::Object(ref mut entries) = resp {
                     if let Some((_, Json::Array(logs))) = entries.iter_mut().find(|(k, _)| k == "logs") {
                         logs.push(Json::Str(format!(
@@ -2940,7 +2988,49 @@ fn cmd_meta_with_registry(
                             )
                         )));
                     }
+                    if json_out.is_some() && !entries.iter().any(|(k, _)| k == "json_report") {
+                        entries.push(("json_report".to_string(), Json::Null));
+                    }
                     if let Some((_, jr)) = entries.iter_mut().find(|(k, _)| k == "json_report") {
+                        if json_out.is_some() && report_is_null {
+                            let status = base_status.as_deref().unwrap_or("UNKNOWN");
+                            let meta_status = if base_failed { "SKIPPED" } else { "FAILED" };
+                            let mut obj = vec![
+                                ("schema".to_string(), Json::Str("xiryu-meta/v1".to_string())),
+                                (
+                                    "domain".to_string(),
+                                    Json::Str(
+                                        resp_domain
+                                            .clone()
+                                            .unwrap_or_else(|| "frontend_plugin_tier1".to_string()),
+                                    ),
+                                ),
+                                ("source".to_string(), Json::Str(src_name.clone())),
+                                ("base_status".to_string(), Json::Str(status.to_string())),
+                                ("meta_status".to_string(), Json::Str(meta_status.to_string())),
+                            ];
+                            if let Some(ref reason) = tier1_meta_error {
+                                obj.push(("meta_error".to_string(), Json::Str(reason.clone())));
+                            }
+                            obj.extend([
+                                ("assurance".to_string(), Json::Str("none".to_string())),
+                                (
+                                    "unmodeled".to_string(),
+                                    Json::Str(crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                                        "anything not lowered by the external plugin",
+                                        &origin,
+                                    )),
+                                ),
+                                (
+                                    "frontend_origins".to_string(),
+                                    Json::Array(vec![Json::Str(origin.clone())]),
+                                ),
+                                ("filtered_synthetic".to_string(), Json::Int(0)),
+                                ("mutants".to_string(), Json::Array(Vec::new())),
+                                ("groups".to_string(), Json::Array(Vec::new())),
+                            ]);
+                            *jr = Json::Object(obj);
+                        }
                         use crate::frontend_plugin_impl::DefaultFrontendPluginEngine;
                         use crate::frontend_plugin_spec::FrontendPluginEngine;
                         if let Err(err) = DefaultFrontendPluginEngine.attach_tier1_evidence(jr, &origin) {
@@ -3074,7 +3164,7 @@ fn cmd_meta_with_registry(
                 } else {
                     crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
                 };
-                let unmodeled_line = crate::verified_domain_registry::tier2_unmodeled_line(
+                let unmodeled_line = crate::frontend_plugin_stdio::tier2_plugin_unmodeled_line(
                     "per-mutant Path B semantics re-validation",
                     &dname,
                 );
@@ -3082,7 +3172,7 @@ fn cmd_meta_with_registry(
                     if let Some((_, Json::Array(logs))) = entries.iter_mut().find(|(k, _)| k == "logs") {
                         logs.push(Json::Str(format!(
                             "[xiryu] Assurance: {}",
-                            crate::verified_domain_registry::tier2_assurance_line(
+                            crate::frontend_plugin_stdio::tier2_plugin_assurance_line(
                                 &dname,
                                 assurance_level,
                             )
@@ -3109,6 +3199,13 @@ fn cmd_meta_with_registry(
                         logs.push(Json::Str(scope_line));
                     }
                     if let Some((_, jr)) = entries.iter_mut().find(|(k, _)| k == "json_report") {
+                        let upsert = |fields: &mut Vec<(String, Json)>, key: &str, value: Json| {
+                            if let Some((_, existing)) = fields.iter_mut().find(|(k, _)| k == key) {
+                                *existing = value;
+                            } else {
+                                fields.push((key.to_string(), value));
+                            }
+                        };
                         if json_out.is_some() && matches!(jr, Json::Null) {
                             let status = base_status.as_deref().unwrap_or("UNKNOWN");
                             let meta_status = if base_failed { "SKIPPED" } else { "FAILED" };
@@ -3127,7 +3224,7 @@ fn cmd_meta_with_registry(
                                     "assurance".to_string(),
                                     Json::Str(assurance_level.tag().to_string()),
                                 ),
-                                ("unmodeled".to_string(), Json::Str(unmodeled_line)),
+                                ("unmodeled".to_string(), Json::Str(unmodeled_line.clone())),
                                 ("filtered_synthetic".to_string(), Json::Int(0)),
                                 ("mutants".to_string(), Json::Array(Vec::new())),
                                 ("groups".to_string(), Json::Array(Vec::new())),
@@ -3135,13 +3232,6 @@ fn cmd_meta_with_registry(
                             *jr = Json::Object(obj);
                         } else if meta_no_checks_failed {
                             if let Json::Object(ref mut fields) = jr {
-                                let upsert = |fields: &mut Vec<(String, Json)>, key: &str, value: Json| {
-                                    if let Some((_, existing)) = fields.iter_mut().find(|(k, _)| k == key) {
-                                        *existing = value;
-                                    } else {
-                                        fields.push((key.to_string(), value));
-                                    }
-                                };
                                 if !fields.iter().any(|(k, _)| k == "base_status") {
                                     fields.push((
                                         "base_status".to_string(),
@@ -3158,6 +3248,21 @@ fn cmd_meta_with_registry(
                                     fields,
                                     "assurance",
                                     Json::Str(assurance_level.tag().to_string()),
+                                );
+                                upsert(fields, "unmodeled", Json::Str(unmodeled_line.clone()));
+                            }
+                        } else if json_out.is_some() && !base_failed && !meta_no_checks_failed {
+                            if let Json::Object(ref mut fields) = jr {
+                                upsert(
+                                    fields,
+                                    "assurance",
+                                    Json::Str(assurance_level.tag().to_string()),
+                                );
+                                upsert(fields, "unmodeled", Json::Str(unmodeled_line.clone()));
+                                upsert(
+                                    fields,
+                                    "tv_scope",
+                                    Json::Str("base_model_only".to_string()),
                                 );
                             }
                         }

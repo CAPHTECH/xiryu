@@ -1034,6 +1034,30 @@ pub fn tier1_unmodeled_line(base_unmodeled: &str, origin: &str) -> String {
     DefaultMetaOriginPolicy.apply_origin_to_unmodeled(base_unmodeled, &[origin.to_string()])
 }
 
+pub fn tier2_plugin_assurance_line(
+    domain_name: &str,
+    level: crate::verified_domain_spec::Tier2Assurance,
+) -> String {
+    match level {
+        crate::verified_domain_spec::Tier2Assurance::None => "none (not a verdict)".to_string(),
+        _ => format!(
+            "native_domain+tv (external Tier 2 plugin {domain_name:?}: translator returned declarative DSL parsed to .xry and a separate command supplied BSemantics; distinct commands do not prove independent implementations; 1-step DRAT TV passed; mutants run on lowered .xry without per-mutant Path B TV)"
+        ),
+    }
+}
+
+pub fn tier2_plugin_unmodeled_line(base_unmodeled: &str, domain_name: &str) -> String {
+    let plugin_disclosure = format!(
+        "correlated bugs between external Tier 2 plugin {domain_name:?} translator and reference commands or shared declarative parser (DRAT TV checks Path A == Path B on the parsed semantics, not against external runtime/specification intent)"
+    );
+    let base = base_unmodeled.trim();
+    if base.is_empty() {
+        plugin_disclosure
+    } else {
+        format!("{base}; {plugin_disclosure}")
+    }
+}
+
 /// Print mandatory Tier 1 `[xiryu] Assurance:` and `[xiryu] Scope: ...; unmodeled:` lines.
 pub fn print_tier1_disclosure(origin: &str, base_scope: &str, base_unmodeled: &str) {
     println!("[xiryu] Assurance: {}", tier1_assurance_line(origin));

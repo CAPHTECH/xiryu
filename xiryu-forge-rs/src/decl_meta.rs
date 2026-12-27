@@ -2991,13 +2991,22 @@ fn collect_synthetic_action_xry_names(
 
         if matches!(canon, Some("transition" | "action")) && line_synth {
             if let Some((hdr, _)) = rest.split_once(':') {
-                let base = hdr
-                    .trim()
-                    .split(|c: char| c == '(' || c == ':' || c.is_whitespace())
-                    .next()
-                    .unwrap_or("");
-                if !base.is_empty() {
-                    synthetic_base_names.insert(base.to_string());
+                let hdr_trim = hdr.trim();
+                if !hdr_trim.contains('(') && hdr_trim.contains(',') {
+                    for part in hdr_trim.split(',') {
+                        let name = part.trim();
+                        if !name.is_empty() {
+                            synthetic_base_names.insert(name.to_string());
+                        }
+                    }
+                } else {
+                    let base = hdr_trim
+                        .split(|c: char| c == '(' || c == ':' || c.is_whitespace())
+                        .next()
+                        .unwrap_or("");
+                    if !base.is_empty() {
+                        synthetic_base_names.insert(base.to_string());
+                    }
                 }
             }
         }
@@ -3010,6 +3019,7 @@ fn collect_synthetic_action_xry_names(
                     act.label == *b
                         || act.label.starts_with(&format!("{b}("))
                         || act.label.starts_with(&format!("{b} by "))
+                        || act.label.starts_with(&format!("{b}__"))
                 })
             {
                 out.insert(act.xry_name.clone());

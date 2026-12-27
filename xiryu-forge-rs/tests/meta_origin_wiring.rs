@@ -1093,3 +1093,106 @@ must_settle s2 -> s2
         "helper MUST be LIVENESS_TRIGGER_REQUIRED when --include-synthetic includes synthetic AE trigger: {inc_helper:?}\n{inc_combined}"
     );
 }
+
+#[test]
+fn meta_strict_reachability_excludes_synthetic_legacy_pool_and_grouped_actions() {
+    let tmp = TempDir::new("xiryu-r50-synth-pool-grouped");
+    let schema = tmp.write(
+        "synth_pool_grouped.toml",
+        r#"
+[domain]
+name = "synth_pool_grouped_test"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 2
+
+[features]
+state_machine = false
+actions = true
+pools = true
+"#,
+    );
+    let spec = tmp.write(
+        "synth_pool_grouped.dsl",
+        r#"
+mode bmc
+steps 2
+var ok
+var done
+pool workers 2 {
+  active: bool = false
+}
+init not done
+action go: when ok set done
+#: x.meta.role: synthetic
+action tick(w in workers): when false set done
+#: x.meta.role: synthetic
+action a, b: when false set done
+#: x.meta.role: synthetic
+action c,d: when false set done
+forbid done and not ok
+"#,
+    );
+
+    // Default (include_synthetic = false): legacy pool instances `tick__0`, `tick__1`
+    // and grouped actions `a`, `b`, `c`, `d` are all excluded from reachability.
+    let out_def = run_xiryu(&[
+        "meta",
+        "--strict",
+        "--domain",
+        schema.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    let def_combined = format!("{}\n{}", stdout_str(&out_def), stderr_str(&out_def));
+    assert_eq!(
+        code(&out_def),
+        0,
+        "meta --strict should exclude synthetic pool and grouped actions by default:\n{def_combined}"
+    );
+    assert!(
+        !def_combined.contains("DEAD ACTION"),
+        "default meta --strict must not emit DEAD ACTION for synthetic pool/grouped actions:\n{def_combined}"
+    );
+    assert!(
+        def_combined.contains("(6 synthetic action(s) excluded)"),
+        "expected 6 synthetic actions excluded (tick__0, tick__1, a, b, c, d):\n{def_combined}"
+    );
+
+    // With --include-synthetic: all dead synthetic actions are reported and strict fails (exit 1).
+    let out_inc = run_xiryu(&[
+        "meta",
+        "--strict",
+        "--include-synthetic",
+        "--domain",
+        schema.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    let inc_combined = format!("{}\n{}", stdout_str(&out_inc), stderr_str(&out_inc));
+    assert_eq!(
+        code(&out_inc),
+        1,
+        "meta --strict --include-synthetic should fail on unreachable synthetic actions:\n{inc_combined}"
+    );
+    for expected in ["tick__0", "tick__1", " a ", " b ", " c ", " d "] {
+        assert!(
+            inc_combined.contains("DEAD ACTION") && inc_combined.contains(expected.trim()),
+            "expected DEAD ACTION for {expected:?} with --include-synthetic:\n{inc_combined}"
+        );
+    }
+    assert!(
+        inc_combined.contains("DEAD ACTION (within 2 steps): tick__0"),
+        "expected DEAD ACTION for tick__0:\n{inc_combined}"
+    );
+    assert!(
+        inc_combined.contains("DEAD ACTION (within 2 steps): a never fires"),
+        "expected DEAD ACTION for grouped action a:\n{inc_combined}"
+    );
+    assert!(
+        inc_combined.contains("DEAD ACTION (within 2 steps): c never fires"),
+        "expected DEAD ACTION for grouped action c:\n{inc_combined}"
+    );
+    assert!(
+        inc_combined.contains("DEAD ACTION (within 2 steps): d never fires"),
+        "expected DEAD ACTION for grouped action d:\n{inc_combined}"
+    );
+}

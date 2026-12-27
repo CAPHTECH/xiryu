@@ -5079,3 +5079,203 @@ fn frontend_plugin_batch_prints_summary_lines() {
         "examples/plugins/__pycache__ must not exist"
     );
 }
+
+#[test]
+fn tier1_meta_overwrites_stale_json_out_on_violation_or_no_mutants() {
+    let tmp = TempDir::new("r50-tier1-meta-stale-json");
+    let report_path = tmp.path.join("report.json");
+    let stale_json = "{\"stale\":true,\"base_status\":\"VERIFIED\",\"assurance\":\"declarative+tv+explore\"}\n";
+
+    // 1. Violating .kv spec with shipped Tier 1 plugin overwrites stale --json-out.
+    let bad_kv = tmp.path.join("bad.kv");
+    let sample_text = fs::read_to_string(repo_root().join("examples/plugins/sample.kv"))
+        .expect("read sample.kv");
+    let bad_text = sample_text.replace("invariant state != s1 or ok", "invariant ok");
+    assert_ne!(sample_text, bad_text, "expected invariant replacement to apply");
+    fs::write(&bad_kv, bad_text).expect("write bad.kv");
+    fs::write(&report_path, stale_json).expect("seed stale report.json");
+
+    let bad_out = make_cmd(&[
+        "meta",
+        "--frontend-plugin",
+        "examples/plugins/tier1.toml",
+        "--json-out",
+        report_path.to_str().unwrap(),
+        bad_kv.to_str().unwrap(),
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run Tier 1 meta on bad.kv");
+    let bad_stdout = String::from_utf8_lossy(&bad_out.stdout);
+    let bad_stderr = String::from_utf8_lossy(&bad_out.stderr);
+    assert_eq!(
+        bad_out.status.code(),
+        Some(1),
+        "expected exit 1 on violating Tier 1 spec:\nstdout:\n{bad_stdout}\nstderr:\n{bad_stderr}"
+    );
+    let bad_report_text = fs::read_to_string(&report_path).expect("read overwritten bad report");
+    let bad_doc = parse_json(bad_report_text.trim()).expect("parse overwritten bad report");
+    assert!(bad_doc.get("stale").is_none(), "stale report not overwritten:\n{bad_report_text}");
+    assert_eq!(bad_doc.get("schema").and_then(Json::as_str), Some("xiryu-meta/v1"));
+    assert_eq!(bad_doc.get("base_status").and_then(Json::as_str), Some("VIOLATION"));
+    assert_eq!(bad_doc.get("meta_status").and_then(Json::as_str), Some("SKIPPED"));
+    assert_eq!(bad_doc.get("assurance").and_then(Json::as_str), Some("none"));
+    assert!(
+        bad_doc
+            .get("frontend_origins")
+            .and_then(Json::as_array)
+            .is_some_and(|a| !a.is_empty()),
+        "expected frontend_origins on overwritten violation report:\n{bad_report_text}"
+    );
+
+    // 2. No-mutant VERIFIED Tier 1 plugin overwrites stale --json-out with meta_status=FAILED.
+    let nomut_py = tmp.path.join("tier1_nomut.py");
+    let nomut_manifest = tmp.path.join("tier1_nomut.toml");
+    let nomut_spec = tmp.path.join("nomut.kv");
+    fs::write(&nomut_spec, "const\n").unwrap();
+    fs::write(
+        &nomut_py,
+        r#"import json, sys
+sys.dont_write_bytecode = True
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier1"
+schema = """
+[domain]
+name = "tier1_nomut_sm"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[features]
+state_machine = false
+flags = true
+init = true
+actions = true
+raw_forbid = true
+"""
+dsl = """
+mode bmc
+steps 1
+flags ok
+forbid ok
+"""
+print(json.dumps({
+    "protocol": "xiryu-frontend/v1",
+    "mode": "tier1",
+    "ok": True,
+    "origin": "tier1-nomut/1.0",
+    "schema_toml": schema,
+    "dsl_text": dsl,
+}))
+"#,
+    )
+    .unwrap();
+    let py = python3();
+    fs::write(
+        &nomut_manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier1\"\ncommand = [{py:?}, {:?}]\n",
+            nomut_py.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    fs::write(&report_path, stale_json).expect("re-seed stale report.json");
+
+    let nomut_out = make_cmd(&[
+        "meta",
+        "--frontend-plugin",
+        nomut_manifest.to_str().unwrap(),
+        "--json-out",
+        report_path.to_str().unwrap(),
+        nomut_spec.to_str().unwrap(),
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run Tier 1 meta on no-mutant spec");
+    let nomut_stdout = String::from_utf8_lossy(&nomut_out.stdout);
+    let nomut_stderr = String::from_utf8_lossy(&nomut_out.stderr);
+    assert_eq!(
+        nomut_out.status.code(),
+        Some(1),
+        "expected exit 1 on no-mutant Tier 1 spec:\nstdout:\n{nomut_stdout}\nstderr:\n{nomut_stderr}"
+    );
+    let nomut_report_text = fs::read_to_string(&report_path).expect("read overwritten nomut report");
+    let nomut_doc = parse_json(nomut_report_text.trim()).expect("parse overwritten nomut report");
+    assert!(
+        nomut_doc.get("stale").is_none(),
+        "stale report not overwritten on no-mutants:\n{nomut_report_text}"
+    );
+    assert_eq!(nomut_doc.get("schema").and_then(Json::as_str), Some("xiryu-meta/v1"));
+    assert_eq!(nomut_doc.get("base_status").and_then(Json::as_str), Some("VERIFIED"));
+    assert_eq!(nomut_doc.get("meta_status").and_then(Json::as_str), Some("FAILED"));
+    assert_eq!(nomut_doc.get("assurance").and_then(Json::as_str), Some("none"));
+    assert!(
+        nomut_doc.get("meta_error").and_then(Json::as_str).is_some_and(|s| !s.is_empty()),
+        "expected meta_error on no-mutant report:\n{nomut_report_text}"
+    );
+    assert!(
+        nomut_doc
+            .get("frontend_origins")
+            .and_then(Json::as_array)
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("tier1-nomut/1.0"))),
+        "expected tier1-nomut/1.0 in frontend_origins:\n{nomut_report_text}"
+    );
+}
+
+#[test]
+fn tier2_meta_uses_plugin_specific_assurance_and_base_only_tv_disclosure() {
+    let tmp = TempDir::new("r50-tier2-meta-wording");
+    let report_path = tmp.path.join("meta.json");
+    let out = make_cmd(&[
+        "meta",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "--json-out",
+        report_path.to_str().unwrap(),
+        "examples/plugins/sample.kv",
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run Tier 2 meta on sample.kv");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        matches!(out.status.code(), Some(0 | 1)),
+        "expected exit 0 or 1:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let report_text = fs::read_to_string(&report_path).expect("read meta.json");
+    let doc = parse_json(report_text.trim()).expect("parse meta.json");
+    let all = format!("{stdout}\n{stderr}\n{report_text}");
+    assert!(
+        !all.contains("native frontend"),
+        "Tier 2 meta output must not claim 'native frontend':\n{all}"
+    );
+    assert!(
+        !all.contains("independent source-syntax BSemantics"),
+        "Tier 2 meta output must not claim 'independent source-syntax BSemantics':\n{all}"
+    );
+    assert!(
+        stdout.contains("external Tier 2 plugin"),
+        "stdout must disclose external Tier 2 plugin:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("distinct commands do not prove independent implementations"),
+        "stdout must disclose distinct commands limitation:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("without per-mutant Path B TV"),
+        "stdout must disclose base-only TV limitation:\n{stdout}"
+    );
+    assert_eq!(
+        doc.get("tv_scope").and_then(Json::as_str),
+        Some("base_model_only"),
+        "meta JSON must record tv_scope: base_model_only:\n{report_text}"
+    );
+    let unmodeled = doc.get("unmodeled").and_then(Json::as_str).unwrap_or("");
+    assert!(
+        unmodeled.contains("external Tier 2 plugin")
+            && unmodeled.contains("shared declarative parser")
+            && unmodeled.contains("per-mutant Path B"),
+        "meta JSON unmodeled must disclose plugin risk and per-mutant Path B limitation: {unmodeled:?}"
+    );
+}
