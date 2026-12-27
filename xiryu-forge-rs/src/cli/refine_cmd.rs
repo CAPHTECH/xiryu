@@ -1083,10 +1083,16 @@ fn run(
         .as_ref()
         .and_then(|d| d.verified_domain.clone())
         .or_else(|| rd.as_ref().and_then(|d| d.verified_domain.clone()));
-    let tier1_origin = dd
-        .as_ref()
-        .and_then(|d| d.tier1_origin.clone())
-        .or_else(|| rd.as_ref().and_then(|d| d.tier1_origin.clone()));
+    let mut tier1_origins: Vec<String> = [
+        dd.as_ref().and_then(|d| d.tier1_origin.clone()),
+        rd.as_ref().and_then(|d| d.tier1_origin.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    tier1_origins.sort();
+    tier1_origins.dedup();
+    let tier1_origin = (!tier1_origins.is_empty()).then(|| tier1_origins.join(", "));
     let terminal_parser = StateExpr::new(&design, "--terminal", None);
     let terminal = make_or(
         terminals

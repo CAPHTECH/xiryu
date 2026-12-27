@@ -526,23 +526,29 @@ impl PluginRunner for StdioPluginRunner {
                 break;
             }
             match child.try_wait() {
-                Ok(Some(st)) => {
-                    status = Some(st);
-                    if Instant::now() >= deadline {
-                        timed_out = true;
+                Ok(Some(st)) => match decide_poll_step(true, Instant::now(), deadline, pause) {
+                    PollDecision::Completed => {
+                        status = Some(st);
+                        break;
                     }
-                    break;
-                }
-                Ok(None) => {
-                    let now = Instant::now();
-                    if now >= deadline {
+                    PollDecision::TimedOut => {
+                        status = Some(st);
                         timed_out = true;
                         break;
                     }
-                    let remaining = deadline.saturating_duration_since(now);
-                    std::thread::sleep(pause.min(remaining));
-                    pause = (pause * 2).min(Duration::from_millis(10));
-                }
+                    PollDecision::Sleep(_) => unreachable!("exited process never sleeps"),
+                },
+                Ok(None) => match decide_poll_step(false, Instant::now(), deadline, pause) {
+                    PollDecision::TimedOut => {
+                        timed_out = true;
+                        break;
+                    }
+                    PollDecision::Sleep(delay) => {
+                        std::thread::sleep(delay);
+                        pause = (pause * 2).min(Duration::from_millis(10));
+                    }
+                    PollDecision::Completed => unreachable!("running process cannot be completed"),
+                },
                 Err(e) => {
                     group::kill(&mut child, &mut tie);
                     let _ = wait_reap(&mut child, REAP_TIMEOUT);
@@ -1424,6 +1430,23 @@ pub fn check_tier2_plugin_spec(
     (true, Json::Object(pairs), exit_code)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PollDecision {
+    Completed,
+    TimedOut,
+    Sleep(Duration),
+}
+
+fn decide_poll_step(exited: bool, now: Instant, deadline: Instant, pause: Duration) -> PollDecision {
+    if now >= deadline {
+        PollDecision::TimedOut
+    } else if exited {
+        PollDecision::Completed
+    } else {
+        PollDecision::Sleep(pause.min(deadline.saturating_duration_since(now)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1523,6 +1546,47 @@ mod tests {
         assert!(
             runner.reference_invoked,
             "Tier2Reference must mark reference_invoked"
+        );
+    }
+
+    #[test]
+    fn decide_poll_step_covers_deadline_and_sleep_clamp() {
+        let base = Instant::now();
+        let deadline = base + Duration::from_millis(50);
+
+        // exited=true, now < deadline -> Completed
+        assert_eq!(
+            decide_poll_step(true, base + Duration::from_millis(49), deadline, Duration::from_millis(10)),
+            PollDecision::Completed
+        );
+        // exited=true, now == deadline -> TimedOut
+        assert_eq!(
+            decide_poll_step(true, deadline, deadline, Duration::from_millis(10)),
+            PollDecision::TimedOut
+        );
+        // exited=true, now > deadline -> TimedOut
+        assert_eq!(
+            decide_poll_step(true, deadline + Duration::from_millis(1), deadline, Duration::from_millis(10)),
+            PollDecision::TimedOut
+        );
+        // exited=false, remaining < pause (2ms left vs 10ms pause) -> Sleep(2ms)
+        assert_eq!(
+            decide_poll_step(false, base + Duration::from_millis(48), deadline, Duration::from_millis(10)),
+            PollDecision::Sleep(Duration::from_millis(2))
+        );
+        // exited=false, remaining > pause (50ms left vs 2ms pause) -> Sleep(2ms)
+        assert_eq!(
+            decide_poll_step(false, base, deadline, Duration::from_millis(2)),
+            PollDecision::Sleep(Duration::from_millis(2))
+        );
+        // exited=false, now >= deadline -> TimedOut
+        assert_eq!(
+            decide_poll_step(false, deadline, deadline, Duration::from_millis(10)),
+            PollDecision::TimedOut
+        );
+        assert_eq!(
+            decide_poll_step(false, deadline + Duration::from_millis(5), deadline, Duration::from_millis(10)),
+            PollDecision::TimedOut
         );
     }
 }

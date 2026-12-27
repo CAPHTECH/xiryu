@@ -1896,7 +1896,7 @@ fn run(
     let raw_allowances = parse_allowance_files(&allow_files)?;
     let cfg = check_solver()?;
     let mut tier2_domain: Option<String> = None;
-    let mut tier1_origin: Option<String> = None;
+    let mut tier1_origins: Vec<String> = Vec::new();
     let (old_schema, new_schema, old, new, domain_comp) = match target {
         DiffTarget::Plugin {
             manifest_path,
@@ -1910,6 +1910,7 @@ fn run(
                     let load_t1 = |p: &str| -> Result<(Model, xiryu_decl_ir::DeclarativeSchema, String), CliErr> {
                         let path = Path::new(p);
                         let text = read_utf8_file(path)?;
+                        let sha = crate::sha256::sha256_hex(text.as_bytes());
                         let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
                             &manifest, &text, p,
                         )
@@ -1920,18 +1921,19 @@ fn run(
                             None,
                         )
                         .map_err(|e| CliErr::msg(e.message))?;
-                        let model = match Model::load(&cfg, &compiled.dsl_path, &schema) {
+                        let mut model = match Model::load(&cfg, &compiled.dsl_path, &schema) {
                             Ok(m) => m,
                             Err(LoadErr::Rejected(detail)) => {
                                 return Err(CliErr::msg(format!("REJECTED: {detail}")));
                             }
                             Err(LoadErr::Cli(e)) => return Err(e),
                         };
+                        model.spec_sha256 = sha;
                         Ok((model, schema, compiled.result.origin))
                     };
                     let (old, old_schema, origin_old) = load_t1(left)?;
                     check_interrupted()?;
-                    let (new, new_schema, _origin_new) = load_t1(right)?;
+                    let (new, new_schema, origin_new) = load_t1(right)?;
                     if old.decl.effective_decls() != new.decl.effective_decls()
                         || old.actions.keys().ne(new.actions.keys())
                     {
@@ -1940,7 +1942,10 @@ fn run(
                         ));
                     }
                     check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
-                    tier1_origin = Some(origin_old);
+                    let mut origins = vec![origin_old, origin_new];
+                    origins.sort();
+                    origins.dedup();
+                    tier1_origins = origins;
                     (Some(old_schema), Some(new_schema), old, new, None)
                 }
                 crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
@@ -2405,16 +2410,17 @@ fn run(
                     dname,
                 )),
             ));
-        } else if let Some(ref origin) = tier1_origin {
+        } else if !tier1_origins.is_empty() {
+            let joined = tier1_origins.join(", ");
             doc_fields.push((
                 "frontend_origins".into(),
-                Json::Array(vec![Json::Str(origin.clone())]),
+                Json::Array(tier1_origins.iter().cloned().map(Json::Str).collect()),
             ));
             doc_fields.push((
                 "unmodeled".into(),
                 Json::Str(crate::frontend_plugin_stdio::tier1_unmodeled_line(
                     "Property and fairness equivalence unchecked",
-                    origin,
+                    &joined,
                 )),
             ));
         }
@@ -2438,16 +2444,17 @@ fn run(
                 )
             );
             println!("[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");
-        } else if let Some(ref origin) = tier1_origin {
+        } else if !tier1_origins.is_empty() {
+            let joined = tier1_origins.join(", ");
             println!(
                 "[xiryu] Assurance: {}",
-                crate::frontend_plugin_stdio::tier1_assurance_line(origin)
+                crate::frontend_plugin_stdio::tier1_assurance_line(&joined)
             );
             println!(
                 "[xiryu] Scope: {scope}; unmodeled: {}",
                 crate::frontend_plugin_stdio::tier1_unmodeled_line(
                     "Property and fairness equivalence unchecked",
-                    origin
+                    &joined
                 )
             );
             println!("[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");

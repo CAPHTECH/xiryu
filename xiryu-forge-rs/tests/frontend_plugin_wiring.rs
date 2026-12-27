@@ -2315,3 +2315,204 @@ print(json.dumps({
         "unexpected error: {err:?}"
     );
 }
+
+#[test]
+fn tier1_diff_hashes_original_inputs_and_preserves_distinct_origins() {
+    let sha256_file = |p: &Path| -> String {
+        let out = Command::new(python3())
+            .args([
+                "-c",
+                "import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())",
+                p.to_str().unwrap(),
+            ])
+            .output()
+            .expect("compute sha256");
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let hex = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_eq!(hex.len(), 64);
+        hex
+    };
+
+    let sample_path = repo_root().join("examples/plugins/sample.kv");
+    let sample_v2_path = repo_root().join("examples/plugins/sample_v2.kv");
+    let expected_old_sha = sha256_file(&sample_path);
+    let expected_new_sha = sha256_file(&sample_v2_path);
+    assert_ne!(expected_old_sha, expected_new_sha);
+
+    // 1. diff --json with examples/plugins/tier1.toml hashes original .kv inputs.
+    let diff = make_cmd(&[
+        "diff",
+        "--frontend-plugin",
+        "examples/plugins/tier1.toml",
+        "--json",
+        "examples/plugins/sample.kv",
+        "examples/plugins/sample_v2.kv",
+    ])
+    .output()
+    .expect("run tier1 diff --json");
+    let d_out = String::from_utf8_lossy(&diff.stdout);
+    let d_err = String::from_utf8_lossy(&diff.stderr);
+    assert!(
+        matches!(diff.status.code(), Some(0 | 1)),
+        "diff exit {:?}\nstdout:\n{d_out}\nstderr:\n{d_err}",
+        diff.status.code()
+    );
+    let d_doc = parse_json(d_out.trim()).expect("diff json");
+    assert_eq!(
+        d_doc.get("old_spec_sha256").and_then(Json::as_str),
+        Some(expected_old_sha.as_str()),
+        "old_spec_sha256 must match SHA-256 of sample.kv, got:\n{d_out}"
+    );
+    assert_eq!(
+        d_doc.get("new_spec_sha256").and_then(Json::as_str),
+        Some(expected_new_sha.as_str()),
+        "new_spec_sha256 must match SHA-256 of sample_v2.kv, got:\n{d_out}"
+    );
+
+    // 2. Temporary Tier 1 plugin returning distinct origins preserves both in diff (JSON + text) and refine.
+    let tmp = TempDir::new("r14-dual-origins");
+    let plugin_dir = repo_root().join("examples/plugins");
+    let script = tmp.path.join("dual_origin_tier1.py");
+    fs::write(
+        &script,
+        format!(
+            r#"import json, sys
+sys.path.insert(0, {plugin_dir:?})
+import tier1_plugin
+
+req = json.loads(sys.stdin.read())
+name = req.get("source_name", "")
+dsl_text = tier1_plugin.lower_kv(req.get("source", ""))
+origin = "origin-new/2.0" if (name.endswith("sample_v2.kv") or name.endswith("req.kv")) else "origin-old/1.0"
+print(json.dumps({{
+    "protocol": "xiryu-frontend/v1",
+    "ok": True,
+    "schema_toml": tier1_plugin.SCHEMA_TOML,
+    "dsl_text": dsl_text,
+    "origin": origin,
+}}))
+"#,
+            plugin_dir = plugin_dir.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let manifest = tmp.path.join("dual_origin.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier1\"\ncommand = [\"{}\", \"{}\"]\n",
+            python3().replace('\\', "\\\\").replace('"', "\\\""),
+            script.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\""),
+        ),
+    )
+    .unwrap();
+
+    // diff --json
+    let diff_json = make_cmd(&[
+        "diff",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        "--json",
+        "examples/plugins/sample.kv",
+        "examples/plugins/sample_v2.kv",
+    ])
+    .output()
+    .expect("run dual-origin diff --json");
+    let dj_out = String::from_utf8_lossy(&diff_json.stdout);
+    let dj_err = String::from_utf8_lossy(&diff_json.stderr);
+    assert!(
+        matches!(diff_json.status.code(), Some(0 | 1)),
+        "dual-origin diff --json exit {:?}\nstdout:\n{dj_out}\nstderr:\n{dj_err}",
+        diff_json.status.code()
+    );
+    let dj_doc = parse_json(dj_out.trim()).expect("dual-origin diff json");
+    let origins: Vec<&str> = dj_doc
+        .get("frontend_origins")
+        .and_then(Json::as_array)
+        .expect("frontend_origins array")
+        .iter()
+        .map(|v| v.as_str().expect("origin string"))
+        .collect();
+    assert_eq!(origins, vec!["origin-new/2.0", "origin-old/1.0"], "{dj_out}");
+    let unmodeled = dj_doc
+        .get("unmodeled")
+        .and_then(Json::as_str)
+        .expect("unmodeled string");
+    assert!(
+        unmodeled.contains("origin-new/2.0") && unmodeled.contains("origin-old/1.0"),
+        "unmodeled must contain both origins: {unmodeled}"
+    );
+
+    // diff text
+    let diff_txt = make_cmd(&[
+        "diff",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        "examples/plugins/sample.kv",
+        "examples/plugins/sample_v2.kv",
+    ])
+    .output()
+    .expect("run dual-origin diff text");
+    let dt_out = String::from_utf8_lossy(&diff_txt.stdout);
+    let dt_err = String::from_utf8_lossy(&diff_txt.stderr);
+    assert!(
+        matches!(diff_txt.status.code(), Some(0 | 1)),
+        "dual-origin diff text exit {:?}\nstdout:\n{dt_out}\nstderr:\n{dt_err}",
+        diff_txt.status.code()
+    );
+    let assurance_line = dt_out
+        .lines()
+        .find(|l| l.starts_with("[xiryu] Assurance:"))
+        .expect("assurance line");
+    let scope_line = dt_out
+        .lines()
+        .find(|l| l.starts_with("[xiryu] Scope:"))
+        .expect("scope line");
+    assert!(
+        assurance_line.contains("origin-new/2.0") && assurance_line.contains("origin-old/1.0"),
+        "Assurance line must contain both origins: {assurance_line}"
+    );
+    assert!(
+        scope_line.contains("origin-new/2.0") && scope_line.contains("origin-old/1.0"),
+        "Scope line must contain both origins: {scope_line}"
+    );
+
+    // refine with distinct origins for design vs requirement
+    let design_kv = tmp.path.join("design.kv");
+    let req_kv = tmp.path.join("req.kv");
+    let sample_bytes = fs::read(&sample_path).unwrap();
+    fs::write(&design_kv, &sample_bytes).unwrap();
+    fs::write(&req_kv, &sample_bytes).unwrap();
+    let map_path = tmp.path.join("map.txt");
+    fs::write(
+        &map_path,
+        "state := case (state == s0) -> s0 | (state == s1) -> s1\nok := ok\n",
+    )
+    .unwrap();
+    let refine = make_cmd(&[
+        "refine",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        design_kv.to_str().unwrap(),
+        req_kv.to_str().unwrap(),
+        map_path.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run dual-origin refine");
+    let r_out = String::from_utf8_lossy(&refine.stdout);
+    let r_err = String::from_utf8_lossy(&refine.stderr);
+    assert_eq!(
+        refine.status.code(),
+        Some(0),
+        "refine stdout:\n{r_out}\nstderr:\n{r_err}"
+    );
+    assert!(r_out.contains("REFINES"), "{r_out}");
+    assert!(
+        r_out.contains("origin-new/2.0") && r_out.contains("origin-old/1.0"),
+        "refine output must disclose both origins:\n{r_out}"
+    );
+}
