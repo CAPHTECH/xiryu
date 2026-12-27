@@ -266,30 +266,43 @@ fn scan_template_placeholders(
     Ok(())
 }
 
-fn push_checked(out: &mut String, slice: &str, context: &str) -> Result<(), DeclError> {
+fn push_checked(
+    out: &mut String,
+    slice: &str,
+    max_bytes: usize,
+    context: &str,
+) -> Result<(), DeclError> {
     let next_len = out.len().checked_add(slice.len()).ok_or_else(|| {
         DeclError::limit(format!(
             "{context}: expanded step macro text overflows MAX_STEP_MACRO_EXPANDED_BYTES ({MAX_STEP_MACRO_EXPANDED_BYTES})"
         ))
     })?;
-    if next_len > MAX_STEP_MACRO_EXPANDED_BYTES {
-        return Err(DeclError::limit(format!(
-            "{context}: expanded step macro text exceeds MAX_STEP_MACRO_EXPANDED_BYTES ({MAX_STEP_MACRO_EXPANDED_BYTES})"
-        )));
+    if next_len > max_bytes {
+        let detail = if max_bytes == MAX_STEP_MACRO_EXPANDED_BYTES {
+            format!(
+                "{context}: expanded step macro text ({next_len}) exceeds MAX_STEP_MACRO_EXPANDED_BYTES ({MAX_STEP_MACRO_EXPANDED_BYTES})"
+            )
+        } else {
+            format!(
+                "{context}: expanded step macro text ({next_len}) exceeds remaining byte budget ({max_bytes}) of MAX_STEP_MACRO_EXPANDED_BYTES ({MAX_STEP_MACRO_EXPANDED_BYTES})"
+            )
+        };
+        return Err(DeclError::limit(detail));
     }
     out.push_str(slice);
     Ok(())
 }
 
 /// Replaces `{placeholder}` tokens in a single left-to-right pass without re-scanning
-/// substituted values, enforcing [`MAX_STEP_MACRO_EXPANDED_BYTES`] before appending each
-/// literal segment or substituted value (`[Q8]`).
+/// substituted values, enforcing `max_bytes` (capped by [`MAX_STEP_MACRO_EXPANDED_BYTES`])
+/// before appending each literal segment or substituted value (`[Q8]`).
 fn substitute_placeholders(
     tmpl: &str,
     subs: &HashMap<&str, &str>,
+    max_bytes: usize,
     context: &str,
 ) -> Result<String, DeclError> {
-    let mut out = String::with_capacity(tmpl.len().min(MAX_STEP_MACRO_EXPANDED_BYTES));
+    let mut out = String::with_capacity(tmpl.len().min(max_bytes));
     let mut i = 0usize;
     let bytes = tmpl.as_bytes();
     let len = bytes.len();
@@ -317,7 +330,7 @@ fn substitute_placeholders(
                         "{context}: undeclared placeholder `{{{inner}}}` in template {tmpl:?}"
                     )));
                 };
-                push_checked(&mut out, value, context)?;
+                push_checked(&mut out, value, max_bytes, context)?;
                 i += 1;
             }
             b'}' => {
@@ -330,7 +343,7 @@ fn substitute_placeholders(
                 while i < len && bytes[i] != b'{' && bytes[i] != b'}' {
                     i += 1;
                 }
-                push_checked(&mut out, &tmpl[start..i], context)?;
+                push_checked(&mut out, &tmpl[start..i], max_bytes, context)?;
             }
         }
     }
@@ -578,8 +591,10 @@ fn expand_into<'a>(
 
                     // Capture-avoiding order: alpha-rename bound variables BEFORE substitution.
                     let renamed = alpha_rename_template(clauses, alloc_fresh)?;
+                    let remaining_bytes =
+                        MAX_STEP_MACRO_EXPANDED_BYTES.saturating_sub(*total_emitted_bytes);
                     let expanded_clauses =
-                        substitute_placeholders(&renamed, &leaf_subs, &step_ctx)?;
+                        substitute_placeholders(&renamed, &leaf_subs, remaining_bytes, &step_ctx)?;
                     let next_total_bytes = total_emitted_bytes
                         .checked_add(expanded_clauses.len())
                         .ok_or_else(|| {
@@ -642,7 +657,12 @@ fn expand_into<'a>(
                         } else {
                             &leaf_subs
                         };
-                        sub_args.push(substitute_placeholders(raw_arg, subs, &step_ctx)?);
+                        sub_args.push(substitute_placeholders(
+                            raw_arg,
+                            subs,
+                            MAX_STEP_MACRO_EXPANDED_BYTES,
+                            &step_ctx,
+                        )?);
                     }
                     let next_depth = depth.checked_add(1).ok_or_else(|| {
                         DeclError::limit("step macro nesting depth overflow")
