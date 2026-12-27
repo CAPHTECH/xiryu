@@ -1292,7 +1292,7 @@ pub fn check_tier2_plugin_spec(
         manifest,
         source,
         source_name,
-        TvScope::DeclaredHorizon,
+        TvScope::IncludeTransitions,
         cfg,
     ) {
         Ok(r) => r,
