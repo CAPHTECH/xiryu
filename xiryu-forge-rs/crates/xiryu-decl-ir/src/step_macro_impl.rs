@@ -562,6 +562,11 @@ fn expand_into<'a>(
             let step_label = format!("{label_prefix}_{}", step.suffix);
             let effective_synthetic = force_synthetic || step.role == StepMacroRole::Synthetic;
             let step_ctx = format!("step macro `{}` step `{}`", def.name, step.suffix);
+            if !is_valid_step_macro_ident(&step_label) {
+                return Err(DeclError::spec(format!(
+                    "{step_ctx}: expanded step label `{step_label}` must be a valid identifier without `__`"
+                )));
+            }
 
             match &step.body {
                 StepMacroStepBody::Leaf { clauses } => {
@@ -735,6 +740,11 @@ fn plan_labels_into<'a>(
         for step in &def.steps {
             let step_label = format!("{label_prefix}_{}", step.suffix);
             let step_ctx = format!("step macro `{}` step `{}`", def.name, step.suffix);
+            if !is_valid_step_macro_ident(&step_label) {
+                return Err(DeclError::spec(format!(
+                    "{step_ctx}: expanded step label `{step_label}` must be a valid identifier without `__`"
+                )));
+            }
 
             match &step.body {
                 StepMacroStepBody::Leaf { .. } => {
