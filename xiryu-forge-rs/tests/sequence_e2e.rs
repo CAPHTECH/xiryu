@@ -229,33 +229,81 @@ max_transitions = 3
         );
     }
 
-    let limit_cases: &[(&str, &str)] = &[
+    let limit_cases: &[(&str, &str, &str)] = &[
         (
             "max_sequences",
             "mode bmc\nsteps 2\nvar p\nsequence s1 {\n  step a: set p\n}\nsequence s2 {\n  step b: set p\n}\nforbid false\n",
+            "sequence count (2) exceeds limit (1)",
         ),
         (
             "max_sequence_steps",
             "mode bmc\nsteps 2\nvar p\nsequence s1 {\n  step a: set p\n  step b: set p\n  step c: set p\n}\nforbid false\n",
+            "sequence `s1` has 3 steps, exceeding limit (2)",
         ),
         (
             "max_transitions",
             "mode bmc\nsteps 2\nvar p\naction x1: true => next.p\naction x2: true => next.p\nsequence s1 {\n  step a: set p\n  step b: set p\n}\nforbid false\n",
+            "total transitions (4) exceed limit (3)",
         ),
     ];
 
-    for (tag, text) in limit_cases {
+    for (tag, text, expected_err) in limit_cases {
         let p = dir.join(format!("{tag}.dsl"));
         std::fs::write(&p, text).expect("write limit spec");
         let out = run_xiryu(&["check", "--domain", schema_lim.to_str().unwrap(), p.to_str().unwrap()]);
         let code = out.status.code().unwrap_or(-1);
+        let so = stdout_str(&out);
+        let se = stderr_str(&out);
+        assert_eq!(
+            code, 2,
+            "{tag}: expected fail-closed exit 2, got {code}\nstdout={so}\nstderr={se}"
+        );
         assert!(
-            code == 2 || code == 3,
-            "{tag}: expected fail-closed exit 2 or 3, got {code}\nstdout={}\nstderr={}",
-            stdout_str(&out),
-            stderr_str(&out)
+            se.contains("[xiryu] ERROR:"),
+            "{tag}: expected `[xiryu] ERROR:` in stderr\nstdout={so}\nstderr={se}"
+        );
+        assert!(
+            se.contains(expected_err),
+            "{tag}: expected `{expected_err}` in stderr\nstdout={so}\nstderr={se}"
         );
     }
+
+    // Verify `--json` contract for DeclRunErr::Limit (mapped to ERROR exit 2 in cli/mod.rs).
+    let json_limit_spec = dir.join("max_sequence_steps.dsl");
+    let out_json = run_xiryu(&[
+        "check",
+        "--domain",
+        schema_lim.to_str().unwrap(),
+        "--json",
+        json_limit_spec.to_str().unwrap(),
+    ]);
+    let json_code = out_json.status.code().unwrap_or(-1);
+    let json_so = stdout_str(&out_json);
+    let json_se = stderr_str(&out_json);
+    assert_eq!(
+        json_code, 2,
+        "max_sequence_steps --json: expected exit 2, got {json_code}\nstdout={json_so}\nstderr={json_se}"
+    );
+    assert!(
+        json_se.contains("[xiryu] ERROR:"),
+        "max_sequence_steps --json: expected `[xiryu] ERROR:` in stderr\nstdout={json_so}\nstderr={json_se}"
+    );
+    assert!(
+        json_so.contains("\"schema\":\"xiryu-domain-check/v1\""),
+        "max_sequence_steps --json: missing schema in {json_so}"
+    );
+    assert!(
+        json_so.contains("\"exit_code\":2"),
+        "max_sequence_steps --json: missing exit_code 2 in {json_so}"
+    );
+    assert!(
+        json_so.contains("\"status\":\"ERROR\""),
+        "max_sequence_steps --json: missing status ERROR in {json_so}"
+    );
+    assert!(
+        json_so.contains("\"error\":\"sequence `s1` has 3 steps, exceeding limit (2)\""),
+        "max_sequence_steps --json: missing expected error message in {json_so}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
