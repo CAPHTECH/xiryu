@@ -4652,6 +4652,89 @@ fn plugin_manifest_load_error_emits_json_and_overwrites_stale_json_out() {
             Some("no_verdict"),
             "case={label} evidence:\n{estdout}"
         );
+        assert_eq!(
+            ev.get("stages")
+                .and_then(|s| s.get("parsing"))
+                .and_then(|p| p.get("status"))
+                .and_then(Json::as_str),
+            Some("not_run"),
+            "case={label} parsing stage must be not_run on manifest load failure\nevidence:\n{estdout}"
+        );
+    }
+
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}
+
+#[test]
+fn plugin_solver_setup_failure_marks_solver_not_run_for_tier1_and_tier2() {
+    for (label, manifest_arg) in [
+        ("tier1", "examples/plugins/tier1.toml"),
+        ("tier2", "examples/plugins/tier2.toml"),
+    ] {
+        let out = make_cmd(&[
+            "check",
+            "--json",
+            "--evidence",
+            "--frontend-plugin",
+            manifest_arg,
+            "examples/plugins/sample.kv",
+        ])
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .env("XIRYU_KERNEL", "/nonexistent/xiryu-kernel")
+        .output()
+        .expect("run xiryu check with missing kernel");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "case={label} exit={:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            out.status.code()
+        );
+        let doc = parse_json(stdout.trim()).unwrap_or_else(|e| {
+            panic!("case={label} expected valid JSON on stdout: {e}\nstdout:\n{stdout}\nstderr:\n{stderr}")
+        });
+        let res = doc
+            .get("results")
+            .and_then(Json::as_array)
+            .and_then(|a| a.first())
+            .expect("one result");
+        assert_eq!(
+            res.get("status").and_then(Json::as_str),
+            Some("ERROR"),
+            "case={label} json:\n{stdout}"
+        );
+        let ev = res.get("evidence").expect("evidence object present");
+        assert_eq!(
+            ev.get("kernel_certified").and_then(Json::as_bool),
+            Some(false),
+            "case={label} evidence:\n{stdout}"
+        );
+        assert_eq!(
+            ev.get("scope_kind").and_then(Json::as_str),
+            Some("no_verdict"),
+            "case={label} evidence:\n{stdout}"
+        );
+        let stages = ev.get("stages").expect("stages object present");
+        assert_eq!(
+            stages
+                .get("parsing")
+                .and_then(|p| p.get("status"))
+                .and_then(Json::as_str),
+            Some("not_run"),
+            "case={label} parsing stage must be not_run on solver setup failure\nevidence:\n{stdout}"
+        );
+        assert_eq!(
+            stages
+                .get("solver")
+                .and_then(|s| s.get("status"))
+                .and_then(Json::as_str),
+            Some("not_run"),
+            "case={label} solver stage must be not_run on solver setup failure\nevidence:\n{stdout}"
+        );
     }
 
     assert!(

@@ -744,7 +744,7 @@ fn check_frontend_plugin_specs(
                 }
                 let ev = evidence.then(|| {
                     let mut e = crate::evidence::decl_evidence(
-                        "failed",
+                        "not_run",
                         &crate::evidence::DeclTvEvidence::NotRun,
                         false,
                         None,
@@ -821,7 +821,7 @@ fn check_frontend_plugin_specs(
                             "not_run",
                             &crate::evidence::DeclTvEvidence::NotRun,
                             false,
-                            true,
+                            false,
                             "ERROR",
                             None,
                             &crate::evidence::ExplicitOutcome::NotRun,
