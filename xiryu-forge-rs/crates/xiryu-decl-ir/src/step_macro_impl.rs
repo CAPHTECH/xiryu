@@ -458,32 +458,46 @@ fn expand_into<'a>(
         )));
     }
 
-    let mut resolved_args: Vec<String> = Vec::with_capacity(def.params.len());
+    let mut leaf_args: Vec<String> = Vec::with_capacity(def.params.len());
+    let mut forward_args: Vec<String> = Vec::with_capacity(def.params.len());
     for (param, raw_arg) in def.params.iter().zip(args.iter()) {
         let trimmed = raw_arg.trim();
         validate_arg_syntax(&def.name, param, trimmed)?;
         let validated = validate_arg(&def.name, param, trimmed)?;
-        let final_val = if param.kind == "expr" {
+        let leaf_val = if param.kind == "expr" {
             wrap_expr_if_needed(&validated)
         } else {
             validated
         };
-        resolved_args.push(final_val);
+        let forward_val = if param.kind == "state_or_flag" {
+            trimmed.to_string()
+        } else {
+            leaf_val.clone()
+        };
+        leaf_args.push(leaf_val);
+        forward_args.push(forward_val);
     }
 
-    let mut subs: HashMap<&str, &str> = HashMap::with_capacity(def.params.len());
-    for (param, arg) in def.params.iter().zip(resolved_args.iter()) {
-        subs.insert(param.name.as_str(), arg.as_str());
+    let mut leaf_subs: HashMap<&str, &str> = HashMap::with_capacity(def.params.len());
+    let mut forward_subs: HashMap<&str, &str> = HashMap::with_capacity(def.params.len());
+    for ((param, leaf_arg), forward_arg) in def
+        .params
+        .iter()
+        .zip(leaf_args.iter())
+        .zip(forward_args.iter())
+    {
+        leaf_subs.insert(param.name.as_str(), leaf_arg.as_str());
+        forward_subs.insert(param.name.as_str(), forward_arg.as_str());
     }
 
     for (p1, p2) in &def.distinct_params {
-        let Some(a1) = subs.get(p1.as_str()) else {
+        let Some(a1) = leaf_subs.get(p1.as_str()) else {
             return Err(DeclError::schema(format!(
                 "step macro `{}` distinct_params references unknown param `{p1}`",
                 def.name
             )));
         };
-        let Some(a2) = subs.get(p2.as_str()) else {
+        let Some(a2) = leaf_subs.get(p2.as_str()) else {
             return Err(DeclError::schema(format!(
                 "step macro `{}` distinct_params references unknown param `{p2}`",
                 def.name
@@ -547,7 +561,8 @@ fn expand_into<'a>(
 
                     // Capture-avoiding order: alpha-rename bound variables BEFORE substitution.
                     let renamed = alpha_rename_template(clauses, alloc_fresh)?;
-                    let expanded_clauses = substitute_placeholders(&renamed, &subs, &step_ctx)?;
+                    let expanded_clauses =
+                        substitute_placeholders(&renamed, &leaf_subs, &step_ctx)?;
 
                     let role = if effective_synthetic {
                         StepMacroRole::Synthetic
@@ -587,8 +602,17 @@ fn expand_into<'a>(
                         )));
                     }
                     let mut sub_args = Vec::with_capacity(call_args.len());
-                    for raw_arg in call_args {
-                        sub_args.push(substitute_placeholders(raw_arg, &subs, &step_ctx)?);
+                    for (arg_idx, raw_arg) in call_args.iter().enumerate() {
+                        let subs = if target_def
+                            .params
+                            .get(arg_idx)
+                            .is_some_and(|p| p.kind == "state_or_flag")
+                        {
+                            &forward_subs
+                        } else {
+                            &leaf_subs
+                        };
+                        sub_args.push(substitute_placeholders(raw_arg, subs, &step_ctx)?);
                     }
                     let next_depth = depth.checked_add(1).ok_or_else(|| {
                         DeclError::limit("step macro nesting depth overflow")
