@@ -1543,10 +1543,7 @@ pub(crate) fn validate_translation_for_with_count(
     if workers <= 1 {
         for idx in 0..total {
             if cfg.is_cancelled() {
-                return Err((
-                    SolveError::Tool("translation validation cancelled".to_string()),
-                    0,
-                ));
+                break;
             }
             let res = run_one_obligation(
                 cfg,
@@ -1563,6 +1560,10 @@ pub(crate) fn validate_translation_for_with_count(
             *slots[idx].lock().unwrap() = Some(res);
             if fail_or_err {
                 break;
+            }
+            #[cfg(test)]
+            if idx == 0 {
+                tests::maybe_trigger_cancel_after_first();
             }
         }
     } else {
@@ -1707,5 +1708,86 @@ mod tests {
         let mut bad_mode = spec;
         bad_mode.mode = Mode::Ltl;
         assert_eq!(check_correspondence(&sem, &bad_mode).unwrap().status, "FAIL");
+    }
+
+    std::thread_local! {
+        static CANCEL_AFTER_FIRST: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn maybe_trigger_cancel_after_first() {
+        CANCEL_AFTER_FIRST.with(|slot| {
+            if let Some(flag) = slot.borrow().as_ref() {
+                flag.store(true, Ordering::Release);
+            }
+        });
+    }
+
+    struct CancelAfterFirstGuard;
+
+    impl CancelAfterFirstGuard {
+        fn install(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+            CANCEL_AFTER_FIRST.with(|slot| {
+                *slot.borrow_mut() = Some(flag);
+            });
+            Self
+        }
+    }
+
+    impl Drop for CancelAfterFirstGuard {
+        fn drop(&mut self) {
+            CANCEL_AFTER_FIRST.with(|slot| {
+                *slot.borrow_mut() = None;
+            });
+        }
+    }
+
+    #[test]
+    fn sequential_cancel_after_first_obligation_preserves_count() {
+        let cadical =
+            crate::cli::tools::find_cadical().expect("cadical binary required for TV unit test");
+        let kernel = std::env::var_os("XIRYU_KERNEL")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| crate::cli::tools::find_kernel("XIRYU_KERNEL", "xiryu-kernel").ok())
+            .or_else(|| {
+                let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .parent()?
+                    .join("xiryu-kernel/target/release/xiryu-kernel");
+                p.is_file().then_some(p)
+            })
+            .expect("xiryu-kernel binary required for TV unit test");
+
+        let (sem, spec) = base_ltl_pair();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let _guard = CancelAfterFirstGuard::install(std::sync::Arc::clone(&cancel));
+        let cfg = SolverConfig {
+            cadical,
+            kernel,
+            threads: 1,
+            skip_protocol_check: true,
+            cancel: Some(cancel),
+            parent_cancel: None,
+        };
+
+        let err = match validate_translation_for_with_count(
+            &cfg,
+            &sem,
+            &spec,
+            TvScope::DeclaredHorizon,
+        ) {
+            Err(e) => e,
+            Ok(out) => panic!(
+                "sequential cancellation after obligation 1 must return Err, got status={}",
+                out.status
+            ),
+        };
+        assert!(
+            matches!(
+                &err,
+                (SolveError::Tool(msg), 1) if msg == "translation validation cancelled"
+            ),
+            "expected Err((SolveError::Tool(\"translation validation cancelled\"), 1)), got: {err:?}"
+        );
     }
 }

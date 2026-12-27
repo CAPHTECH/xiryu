@@ -1428,10 +1428,8 @@ mod tests {
     fn tv_solver_error_on_second_obligation_preserves_partial_count() {
         use std::os::unix::fs::PermissionsExt;
 
-        let real_cadical = test_tool(
-            "XIRYU_CADICAL",
-            &["/home/rizumita/.local/bin/cadical", "/usr/bin/cadical"],
-        );
+        let real_cadical = crate::cli::tools::find_cadical()
+            .expect("cadical binary required for frontend plugin TV unit test");
         let kernel_fallback = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
