@@ -1,6 +1,8 @@
 //! Path A `.xry` IR code generator for declarative DSFL specs.
 //! Physically isolated from Path B (`xiryu-decl-semantics`): depends ONLY on `xiryu-decl-ir`.
 
+pub mod sequence_impl;
+pub mod sequence_spec;
 pub mod sym_write_impl;
 pub mod sym_write_spec;
 

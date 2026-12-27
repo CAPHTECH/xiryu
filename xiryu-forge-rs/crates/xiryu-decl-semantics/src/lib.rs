@@ -1,6 +1,8 @@
 //! Path B independent `BSemantics` builder for declarative DSFL specs.
 //! Physically isolated from Path A (`xiryu-decl-xry`): depends ONLY on `xiryu-decl-ir`.
 
+pub mod sequence_impl;
+pub mod sequence_spec;
 pub mod sym_write_impl;
 pub mod sym_write_spec;
 

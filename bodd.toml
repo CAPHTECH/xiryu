@@ -25,6 +25,14 @@ spec_paths = [
   "xiryu-forge-rs/tests/rbac_iam_guard_e2e.rs",
   "xiryu-forge-rs/src/meta_origin_spec.rs",
   "xiryu-forge-rs/tests/meta_origin_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/sequence_spec.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/sequence_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/tests/sequence_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-xry/src/sequence_spec.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-xry/tests/sequence_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-semantics/src/sequence_spec.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-semantics/tests/sequence_conformance.rs",
+  "xiryu-forge-rs/tests/sequence_tv.rs",
 ]
 
 [volatile]
@@ -37,6 +45,9 @@ impl_paths = [
   "xiryu-forge-rs/src/config_extract/k8s_rbac_impl.rs",
   "xiryu-forge-rs/src/config_extract/aws_iam_impl.rs",
   "xiryu-forge-rs/src/meta_origin_impl.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/sequence_impl.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-xry/src/sequence_impl.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-semantics/src/sequence_impl.rs",
 ]
 
 [commands]
