@@ -116,8 +116,14 @@
 //!     - `attach_tier1_evidence` rejects any evidence already carrying Tier 2
 //!       (`surface == "native_verified_domain"`, `native_domain.present == true`,
 //!       or `native_domain_correlated_misreading_risk` in `assumptions`) with
-//!       [`FrontendPluginError::TierConflict`] (exit 2), otherwise attaches
-//!       `#421`'s `external_frontend` and adds
+//!       [`FrontendPluginError::TierConflict`] (exit 2), otherwise merges
+//!       `origin` with any existing non-empty string entries in
+//!       `external_frontend.origins` and top-level `frontend_origins` (sorted
+//!       and deduplicated; never replacing distinct valid origins), attaches
+//!       `#421`'s `external_frontend` using the merged list, sets/updates
+//!       top-level `frontend_origins` to that same merged list whenever
+//!       `frontend_origins` or `external_frontend.origins` was already present,
+//!       and adds
 //!       `"frontend_plugin": {"protocol": "xiryu-frontend/v1", "mode": "tier1", "origin": <origin>, "sandboxed": false}`
 //!       without modifying `kernel_certified`.
 //!   - Tier 2 feeds `domain_name` into `#423` disclosure (`native_domain` +
@@ -670,6 +676,27 @@ pub trait FrontendPluginEngine {
 
     /// Idempotently attach Tier 1 `external_frontend` (`#421`) and `frontend_plugin` metadata,
     /// rejecting Tier 2 evidence conflicts with [`FrontendPluginError::TierConflict`] (`[Q8]`).
+    ///
+    /// Postconditions:
+    /// - Rejects invalid `origin` (`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`) with
+    ///   [`FrontendPluginError::InvalidField`].
+    /// - Non-object `ev` is a no-op.
+    /// - Rejects Tier 2 evidence (`surface == "native_verified_domain"`,
+    ///   `native_domain.present == true`, or `native_domain_correlated_misreading_risk` in
+    ///   `assumptions`) with [`FrontendPluginError::TierConflict`] without mutating `ev`.
+    /// - Merges `origin` with all existing non-empty string entries in
+    ///   `external_frontend.origins` (if an array) and top-level `frontend_origins` (if an
+    ///   array), sorted ascending and deduplicated (`merged`) — never replacing distinct valid
+    ///   origins.
+    /// - Attaches `#421`'s `external_frontend` using `merged`, keeping
+    ///   `external_frontend.origins == merged` and ensuring `external_frontend_lowering_unproved`
+    ///   appears once in `assumptions`.
+    /// - When top-level `frontend_origins` or `external_frontend.origins` was already present,
+    ///   sets/updates top-level `frontend_origins` to `merged` so both fields remain identical,
+    ///   sorted, and deduplicated.
+    /// - Leaves `kernel_certified` untouched.
+    /// - Sets `"frontend_plugin"` with `protocol`, `mode: "tier1"`, `origin`, and
+    ///   `sandboxed: false`.
     fn attach_tier1_evidence(
         &self,
         ev: &mut Json,
@@ -1399,6 +1426,177 @@ invariant state != s1 or ok
             .attach_tier1_evidence(&mut ev_t2, "gen/1")
             .expect_err("tier1 on tier2 evidence must fail closed");
         assert!(matches!(conflict_1, FrontendPluginError::TierConflict { .. }));
+    }
+
+    /// Oracle: `[Q8]` (Codex R4 #3) `attach_tier1_evidence` merges the plugin `origin` with any
+    /// distinct valid origins already present in `external_frontend.origins` and/or top-level
+    /// `frontend_origins`, keeping both arrays sorted, deduplicated, and consistent without
+    /// replacing existing origins.
+    pub fn contract_attach_tier1_evidence_merges_existing_origins<E: FrontendPluginEngine>(
+        engine: &E,
+    ) {
+        let mut ev_both = Json::Object(vec![
+            ("kernel_certified".to_string(), Json::Bool(true)),
+            (
+                "frontend_origins".to_string(),
+                Json::Array(vec![
+                    Json::Str("zeta-dsl/1.0".to_string()),
+                    Json::Str("alpha-dsl/0.9".to_string()),
+                    Json::Str("zeta-dsl/1.0".to_string()),
+                ]),
+            ),
+            (
+                "external_frontend".to_string(),
+                Json::Object(vec![
+                    ("present".to_string(), Json::Bool(true)),
+                    (
+                        "origins".to_string(),
+                        Json::Array(vec![Json::Str("zeta-dsl/1.0".to_string())]),
+                    ),
+                    ("translation_validated".to_string(), Json::Bool(false)),
+                    (
+                        "assumption".to_string(),
+                        Json::Str(EXTERNAL_FRONTEND_ASSUMPTION.to_string()),
+                    ),
+                ]),
+            ),
+            (
+                "assumptions".to_string(),
+                Json::Array(vec![
+                    Json::Str("xiryu_kernel_tcb".to_string()),
+                    Json::Str(EXTERNAL_FRONTEND_ASSUMPTION.to_string()),
+                ]),
+            ),
+        ]);
+        engine
+            .attach_tier1_evidence(&mut ev_both, "middle-plugin/2.0")
+            .expect("attach_tier1_evidence must merge distinct origins");
+        let once = ev_both.clone();
+
+        let expected_three = Json::Array(vec![
+            Json::Str("alpha-dsl/0.9".to_string()),
+            Json::Str("middle-plugin/2.0".to_string()),
+            Json::Str("zeta-dsl/1.0".to_string()),
+        ]);
+        assert_eq!(ev_both.get("frontend_origins"), Some(&expected_three));
+        assert_eq!(
+            ev_both
+                .get("external_frontend")
+                .and_then(|v| v.get("origins")),
+            Some(&expected_three)
+        );
+        assert_eq!(
+            ev_both
+                .get("external_frontend")
+                .and_then(|v| v.get("present")),
+            Some(&Json::Bool(true))
+        );
+        assert_eq!(
+            ev_both
+                .get("external_frontend")
+                .and_then(|v| v.get("translation_validated")),
+            Some(&Json::Bool(false))
+        );
+        assert_eq!(
+            ev_both
+                .get("external_frontend")
+                .and_then(|v| v.get("assumption")),
+            Some(&Json::Str(EXTERNAL_FRONTEND_ASSUMPTION.to_string()))
+        );
+        assert_eq!(
+            ev_both.get("kernel_certified").and_then(Json::as_bool),
+            Some(true)
+        );
+        let assumptions = ev_both
+            .get("assumptions")
+            .and_then(Json::as_array)
+            .expect("assumptions array");
+        assert_eq!(
+            assumptions
+                .iter()
+                .filter(|x| x.as_str() == Some("xiryu_kernel_tcb"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            assumptions
+                .iter()
+                .filter(|x| x.as_str() == Some(EXTERNAL_FRONTEND_ASSUMPTION))
+                .count(),
+            1
+        );
+        let fp = ev_both
+            .get("frontend_plugin")
+            .expect("frontend_plugin metadata");
+        assert_eq!(
+            fp.get("protocol").and_then(Json::as_str),
+            Some(FRONTEND_PLUGIN_PROTOCOL)
+        );
+        assert_eq!(fp.get("mode").and_then(Json::as_str), Some("tier1"));
+        assert_eq!(
+            fp.get("origin").and_then(Json::as_str),
+            Some("middle-plugin/2.0")
+        );
+        assert_eq!(fp.get("sandboxed").and_then(Json::as_bool), Some(false));
+
+        engine
+            .attach_tier1_evidence(&mut ev_both, "middle-plugin/2.0")
+            .expect("repeated attach_tier1_evidence must be idempotent");
+        assert_eq!(ev_both, once);
+
+        let expected_two = Json::Array(vec![
+            Json::Str("alpha-plugin/1.0".to_string()),
+            Json::Str("zeta-dsl/1.0".to_string()),
+        ]);
+
+        // Only external_frontend.origins was present before attach_tier1_evidence.
+        let mut ev_ext_only = Json::Object(vec![
+            ("kernel_certified".to_string(), Json::Bool(false)),
+            (
+                "external_frontend".to_string(),
+                Json::Object(vec![
+                    ("present".to_string(), Json::Bool(true)),
+                    (
+                        "origins".to_string(),
+                        Json::Array(vec![Json::Str("zeta-dsl/1.0".to_string())]),
+                    ),
+                    ("translation_validated".to_string(), Json::Bool(false)),
+                    (
+                        "assumption".to_string(),
+                        Json::Str(EXTERNAL_FRONTEND_ASSUMPTION.to_string()),
+                    ),
+                ]),
+            ),
+        ]);
+        engine
+            .attach_tier1_evidence(&mut ev_ext_only, "alpha-plugin/1.0")
+            .expect("merge external_frontend.origins with plugin origin");
+        assert_eq!(ev_ext_only.get("frontend_origins"), Some(&expected_two));
+        assert_eq!(
+            ev_ext_only
+                .get("external_frontend")
+                .and_then(|v| v.get("origins")),
+            Some(&expected_two)
+        );
+
+        // Only top-level frontend_origins was present before attach_tier1_evidence.
+        let mut ev_top_only = Json::Object(vec![
+            ("kernel_certified".to_string(), Json::Bool(false)),
+            (
+                "frontend_origins".to_string(),
+                Json::Array(vec![Json::Str("zeta-dsl/1.0".to_string())]),
+            ),
+        ]);
+        engine
+            .attach_tier1_evidence(&mut ev_top_only, "alpha-plugin/1.0")
+            .expect("merge frontend_origins with plugin origin");
+        assert_eq!(ev_top_only.get("frontend_origins"), Some(&expected_two));
+        assert_eq!(
+            ev_top_only
+                .get("external_frontend")
+                .and_then(|v| v.get("origins")),
+            Some(&expected_two)
+        );
     }
 
     /// Oracle: `[Q2]`/`[Q9]` zero limits fail closed with `InvalidConfig` (exit 2), and

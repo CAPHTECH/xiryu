@@ -135,6 +135,13 @@ fn tier_conflict_rejected_in_payload_and_evidence() {
 }
 
 #[test]
+fn attach_tier1_evidence_merges_existing_origins() {
+    conformance::contract_attach_tier1_evidence_merges_existing_origins(
+        &DefaultFrontendPluginEngine,
+    );
+}
+
+#[test]
 fn zero_limits_and_exit_codes() {
     conformance::contract_zero_limits_and_exit_codes(&DefaultFrontendPluginEngine);
 }
