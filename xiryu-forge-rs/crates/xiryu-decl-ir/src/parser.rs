@@ -6,8 +6,8 @@ use std::path::Path;
 use crate::ast::{
     ActionDef, BagDef, BoolExpr, BoundSource, BoundVar, DeclError, DeclarativeSchema,
     DeclarativeSpec, FairImpItem, FairItem, IntExpr, MapDef, MapKey, MapValueKind, PoolDef,
-    PoolFieldDef, PoolFieldDefault, PoolFieldKind, QueueDef, StructDef, SymWriteTarget,
-    TransitionMeta, TypeDef, VarDecl, VarKind, VarValues,
+    PoolFieldDef, PoolFieldDefault, PoolFieldKind, PropertyParam, QueueDef, StructDef,
+    SymWriteTarget, TransitionMeta, TypeDef, VarDecl, VarKind, VarValues,
 };
 use crate::expr::{
     did_you_mean, expand_alpha_template, parse_expr, rename_caller_bound_vars_in_arg,
@@ -894,6 +894,21 @@ pub fn parse_declarative_spec(
     let mut macro_calls: Vec<RawMacroCall> = Vec::new();
     let mut fair_raw: Vec<(String, usize, Option<String>, String)> = Vec::new();
 
+    enum RawSeqEntry {
+        Step {
+            ln: usize,
+            fn_opt: Option<String>,
+            label: String,
+            body: String,
+        },
+        MacroCall {
+            ln: usize,
+            fn_opt: Option<String>,
+            call_label: String,
+            macro_name: String,
+            args: Vec<String>,
+        },
+    }
     #[derive(Clone)]
     struct RawSeqStep {
         ln: usize,
@@ -906,6 +921,8 @@ pub fn parse_declarative_spec(
         ln: usize,
         fn_opt: Option<String>,
         name: String,
+        entries: Vec<RawSeqEntry>,
+        explicit_labels: HashSet<String>,
         steps: Vec<RawSeqStep>,
     }
     let mut raw_sequences: Vec<RawSequence> = Vec::new();
@@ -948,10 +965,7 @@ pub fn parse_declarative_spec(
                                 b_ln: usize,
                                 b_fn: Option<&str>,
                                 raw_sequences: &mut Vec<RawSequence>,
-                                seq_forbidden: &mut Vec<SequenceForbiddenConstruct>,
-                                used_step_macros: &mut Vec<String>,
-                                fresh_ctr: &mut usize,
-                                sm_used_idents: &mut HashSet<String>|
+                                seq_forbidden: &mut Vec<SequenceForbiddenConstruct>|
      -> Result<(), DeclError> {
         let joined: String = lines
             .iter()
@@ -1038,23 +1052,8 @@ pub fn parse_declarative_spec(
             }
         }
 
-        enum RawSeqEntry {
-            Step {
-                ln: usize,
-                fn_opt: Option<String>,
-                label: String,
-                body: String,
-            },
-            MacroCall {
-                ln: usize,
-                fn_opt: Option<String>,
-                call_label: String,
-                macro_name: String,
-                args: Vec<String>,
-            },
-        }
         let mut entries: Vec<RawSeqEntry> = Vec::new();
-        let mut existing_labels: HashSet<String> = HashSet::new();
+        let mut explicit_labels: HashSet<String> = HashSet::new();
         for (sln, sfn, entry) in inner_entries {
             let (eword, erest) = match entry.split_once(char::is_whitespace) {
                 Some((w, r)) => (w, r.trim()),
@@ -1205,7 +1204,7 @@ pub fn parse_declarative_spec(
                     continue;
                 }
             }
-            existing_labels.insert(lbl.to_string());
+            explicit_labels.insert(lbl.to_string());
             entries.push(RawSeqEntry::Step {
                 ln: sln,
                 fn_opt: sfn,
@@ -1214,86 +1213,14 @@ pub fn parse_declarative_spec(
             });
         }
 
-        let mut steps: Vec<RawSeqStep> = Vec::with_capacity(entries.len());
-        let sm_planner = DefaultStepMacroPlanner;
-        for entry in entries {
-            match entry {
-                RawSeqEntry::Step { ln, fn_opt, label, body } => {
-                    steps.push(RawSeqStep {
-                        ln,
-                        fn_opt,
-                        label,
-                        body,
-                        origin: None,
-                    });
-                }
-                RawSeqEntry::MacroCall { ln, fn_opt, call_label, macro_name, args } => {
-                    let req = StepMacroCallRequest {
-                        sequence_name: sname.to_string(),
-                        call_label,
-                        macro_name,
-                        args,
-                        sequence_enabled: schema.features.sequences,
-                        existing_step_labels: existing_labels.clone(),
-                        source_file: fn_opt.clone(),
-                        source_line: Some(ln),
-                        frontend_origin: None,
-                    };
-                    let mut alloc_fresh = || loop {
-                        let name = format!("_smbv{}", *fresh_ctr);
-                        *fresh_ctr += 1;
-                        if sm_used_idents.insert(name.clone()) {
-                            return name;
-                        }
-                    };
-                    let expanded = sm_planner
-                        .expand_call(&step_macro_defs, &req, &step_macro_limits, &mut alloc_fresh)
-                        .map_err(|e| DeclError {
-                            kind: e.kind,
-                            message: spec_err(&e.message, Some(ln), fn_opt.as_deref()).message,
-                        })?;
-                    for mname in expanded.used_macros {
-                        if !used_step_macros.contains(&mname) {
-                            used_step_macros.push(mname);
-                        }
-                    }
-                    for es in expanded.steps {
-                        if !opts.disabled_step_macros.is_empty()
-                            && es
-                                .source_macros
-                                .iter()
-                                .any(|m| opts.disabled_step_macros.contains(m))
-                        {
-                            continue;
-                        }
-                        let body = if !opts.neutralized_step_macros.is_empty()
-                            && es
-                                .source_macros
-                                .iter()
-                                .any(|m| opts.neutralized_step_macros.contains(m))
-                        {
-                            "true => true".to_string()
-                        } else {
-                            es.clauses
-                        };
-                        existing_labels.insert(es.label.clone());
-                        steps.push(RawSeqStep {
-                            ln,
-                            fn_opt: fn_opt.clone(),
-                            label: es.label,
-                            body,
-                            origin: Some(es.origin),
-                        });
-                    }
-                }
-            }
-        }
-
+        // Defer step macro argument validation & expansion until after `parse_env` is built.
         raw_sequences.push(RawSequence {
             ln: b_ln,
             fn_opt: b_fn.map(str::to_string),
             name: sname.to_string(),
-            steps,
+            entries,
+            explicit_labels,
+            steps: Vec::new(),
         });
         Ok(())
     };
@@ -1882,9 +1809,6 @@ pub fn parse_declarative_spec(
                             saved_fn.as_deref(),
                             &mut raw_sequences,
                             &mut seq_forbidden,
-                            &mut used_step_macros,
-                            &mut fresh_bv_counter,
-                            &mut step_macro_used_idents,
                         )?;
                     }
                     "action_first_match" => expand_first_match_block(
@@ -2284,9 +2208,6 @@ pub fn parse_declarative_spec(
                         fn_opt,
                         &mut raw_sequences,
                         &mut seq_forbidden,
-                        &mut used_step_macros,
-                        &mut fresh_bv_counter,
-                        &mut step_macro_used_idents,
                     )?;
                 } else if bal > 0 {
                     seq_buf_lines.clear();
@@ -3279,28 +3200,77 @@ pub fn parse_declarative_spec(
     }
 
     // Build stub SequenceDefs so `<name>.pc` resolves during expression parsing (incl. forward/cross refs).
-    let seq_stubs: Vec<SequenceDef> = raw_sequences
-        .iter()
-        .map(|rs| SequenceDef {
-            name: rs.name.clone(),
-            steps: rs
-                .steps
-                .iter()
-                .map(|st| SequenceStepDef {
-                    label: st.label.clone(),
-                    guard: BoolExpr::Const(true),
-                    effect: BoolExpr::Const(true),
-                    modified: Vec::new(),
-                    sym_writes: Vec::new(),
-                    origin: SequenceOriginMeta {
-                        source_file: st.fn_opt.clone(),
-                        source_line: Some(st.ln),
-                        group_id: Some(format!("sequence:{}", rs.name)),
-                        synthetic_role: None,
+    let sm_planner = DefaultStepMacroPlanner;
+    let mut seq_stubs: Vec<SequenceDef> = Vec::with_capacity(raw_sequences.len());
+    for rs in &raw_sequences {
+        let mut stub_existing_labels = rs.explicit_labels.clone();
+        let mut stub_steps: Vec<SequenceStepDef> = Vec::with_capacity(rs.entries.len());
+        for entry in &rs.entries {
+            match entry {
+                RawSeqEntry::Step { ln, fn_opt, label, .. } => {
+                    stub_steps.push(SequenceStepDef {
+                        label: label.clone(),
+                        guard: BoolExpr::Const(true),
+                        effect: BoolExpr::Const(true),
+                        modified: Vec::new(),
+                        sym_writes: Vec::new(),
+                        origin: SequenceOriginMeta {
+                            source_file: fn_opt.clone(),
+                            source_line: Some(*ln),
+                            group_id: Some(format!("sequence:{}", rs.name)),
+                            synthetic_role: None,
+                            frontend_origin: None,
+                        },
+                    });
+                }
+                RawSeqEntry::MacroCall { ln, fn_opt, call_label, macro_name, args } => {
+                    let req = StepMacroCallRequest {
+                        sequence_name: rs.name.clone(),
+                        call_label: call_label.clone(),
+                        macro_name: macro_name.clone(),
+                        args: args.clone(),
+                        sequence_enabled: schema.features.sequences,
+                        existing_step_labels: stub_existing_labels.clone(),
+                        source_file: fn_opt.clone(),
+                        source_line: Some(*ln),
                         frontend_origin: None,
-                    },
-                })
-                .collect(),
+                    };
+                    let planned = sm_planner
+                        .plan_call_labels(&step_macro_defs, &req, &step_macro_limits)
+                        .map_err(|e| DeclError {
+                            kind: e.kind,
+                            message: spec_err(&e.message, Some(*ln), fn_opt.as_deref()).message,
+                        })?;
+                    for (label, source_macros) in planned {
+                        if !opts.disabled_step_macros.is_empty()
+                            && source_macros
+                                .iter()
+                                .any(|m| opts.disabled_step_macros.contains(m))
+                        {
+                            continue;
+                        }
+                        stub_existing_labels.insert(label.clone());
+                        stub_steps.push(SequenceStepDef {
+                            label,
+                            guard: BoolExpr::Const(true),
+                            effect: BoolExpr::Const(true),
+                            modified: Vec::new(),
+                            sym_writes: Vec::new(),
+                            origin: SequenceOriginMeta {
+                                source_file: fn_opt.clone(),
+                                source_line: Some(*ln),
+                                group_id: Some(format!("step_macro:{}:{call_label}", rs.name)),
+                                synthetic_role: None,
+                                frontend_origin: None,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        seq_stubs.push(SequenceDef {
+            name: rs.name.clone(),
+            steps: stub_steps,
             origin: SequenceOriginMeta {
                 source_file: rs.fn_opt.clone(),
                 source_line: Some(rs.ln),
@@ -3308,8 +3278,8 @@ pub fn parse_declarative_spec(
                 synthetic_role: None,
                 frontend_origin: None,
             },
-        })
-        .collect();
+        });
+    }
 
     let parse_env = ParseExprEnv {
         decls: &decls,
@@ -3332,9 +3302,143 @@ pub fn parse_declarative_spec(
         expr_macro_overrides: &opts.expr_macro_overrides,
     };
 
+    let empty_bvs = HashMap::new();
     let mut used_expr_macros: Vec<String> = Vec::new();
     let mut used_effect_macros: Vec<String> = Vec::new();
     let mut used_macros: Vec<String> = Vec::new();
+
+    // Expand deferred step macro calls now that `parse_env` (incl. forward vars & `seq_stubs`) is complete.
+    let mut sm_bv_counter = 0usize;
+    for rs in &mut raw_sequences {
+        let mut existing_labels = rs.explicit_labels.clone();
+        let entries = std::mem::take(&mut rs.entries);
+        let mut steps: Vec<RawSeqStep> = Vec::with_capacity(entries.len());
+        for entry in entries {
+            match entry {
+                RawSeqEntry::Step { ln, fn_opt, label, body } => {
+                    steps.push(RawSeqStep {
+                        ln,
+                        fn_opt,
+                        label,
+                        body,
+                        origin: None,
+                    });
+                }
+                RawSeqEntry::MacroCall { ln, fn_opt, call_label, macro_name, args } => {
+                    let req = StepMacroCallRequest {
+                        sequence_name: rs.name.clone(),
+                        call_label,
+                        macro_name,
+                        args,
+                        sequence_enabled: schema.features.sequences,
+                        existing_step_labels: existing_labels.clone(),
+                        source_file: fn_opt.clone(),
+                        source_line: Some(ln),
+                        frontend_origin: None,
+                    };
+                    let mut alloc_fresh = || loop {
+                        let name = format!("_smbv{sm_bv_counter}");
+                        sm_bv_counter += 1;
+                        if step_macro_used_idents.insert(name.clone()) {
+                            return name;
+                        }
+                    };
+                    let mut single_validate =
+                        |mname: &str, param: &PropertyParam, raw_arg: &str| -> Result<String, DeclError> {
+                            let mut parse_expr_cb = |e_s: &str, w_s: &str| {
+                                let res = parse_expr(
+                                    e_s,
+                                    Some(ln),
+                                    fn_opt.as_deref(),
+                                    w_s,
+                                    &parse_env,
+                                    true,
+                                    false,
+                                    &empty_bvs,
+                                    &mut fresh_bv_counter,
+                                    &existing_syms_hs,
+                                )?;
+                                for em in res.used_expr_macros {
+                                    if !used_expr_macros.contains(&em) {
+                                        used_expr_macros.push(em);
+                                    }
+                                }
+                                Ok(())
+                            };
+                            let mut subs = validate_macro_args(
+                                mname,
+                                std::slice::from_ref(param),
+                                &[],
+                                &[raw_arg.to_string()],
+                                &parse_env,
+                                &empty_bvs,
+                                true,
+                                &mut parse_expr_cb,
+                                Some(ln),
+                                fn_opt.as_deref(),
+                            )
+                            .map_err(|e| e.decl)?;
+                            subs.remove(&param.name).ok_or_else(|| {
+                                spec_err(
+                                    &format!(
+                                        "step macro `{mname}` parameter `{}` produced no validated value",
+                                        param.name
+                                    ),
+                                    Some(ln),
+                                    fn_opt.as_deref(),
+                                )
+                            })
+                        };
+                    let expanded = sm_planner
+                        .expand_call_validated(
+                            &step_macro_defs,
+                            &req,
+                            &step_macro_limits,
+                            &mut alloc_fresh,
+                            &mut single_validate,
+                        )
+                        .map_err(|e| DeclError {
+                            kind: e.kind,
+                            message: spec_err(&e.message, Some(ln), fn_opt.as_deref()).message,
+                        })?;
+                    for mname in expanded.used_macros {
+                        if !used_step_macros.contains(&mname) {
+                            used_step_macros.push(mname);
+                        }
+                    }
+                    for es in expanded.steps {
+                        if !opts.disabled_step_macros.is_empty()
+                            && es
+                                .source_macros
+                                .iter()
+                                .any(|m| opts.disabled_step_macros.contains(m))
+                        {
+                            continue;
+                        }
+                        let body = if !opts.neutralized_step_macros.is_empty()
+                            && es
+                                .source_macros
+                                .iter()
+                                .any(|m| opts.neutralized_step_macros.contains(m))
+                        {
+                            "true => true".to_string()
+                        } else {
+                            es.clauses
+                        };
+                        existing_labels.insert(es.label.clone());
+                        steps.push(RawSeqStep {
+                            ln,
+                            fn_opt: fn_opt.clone(),
+                            label: es.label,
+                            body,
+                            origin: Some(es.origin),
+                        });
+                    }
+                }
+            }
+        }
+        rs.steps = steps;
+    }
 
     #[allow(clippy::too_many_arguments)]
     fn run_parse_expr_res_fn(
@@ -3401,7 +3505,6 @@ pub fn parse_declarative_spec(
     }
 
     // Initializations
-    let empty_bvs = HashMap::new();
     let mut inits: Vec<BoolExpr> = Vec::new();
     if let Some(ref init_st) = initial_state {
         inits.push(BoolExpr::StateEq {

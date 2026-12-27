@@ -9,7 +9,9 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use xiryu_decl_ir::ast::{DeclarativeSchema, DeclarativeSpec, SourceLine, VarKind, VarValues};
+use xiryu_decl_ir::ast::{
+    DeclError, DeclarativeSchema, DeclarativeSpec, PropertyParam, SourceLine, VarKind, VarValues,
+};
 use xiryu_decl_ir::expr::{resolve_includes, strip_optional_when};
 use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
 use xiryu_decl_ir::schema::{
@@ -577,6 +579,7 @@ fn collect_ascii_idents(text: &str, out: &mut HashSet<String>) {
 #[allow(clippy::too_many_arguments)]
 fn mutate_sequence_entry(
     schema: &DeclarativeSchema,
+    states: &[String],
     original_lines: &[&str],
     allowed_kws: &HashSet<&str>,
     apply_kw: &str,
@@ -735,11 +738,27 @@ fn mutate_sequence_entry(
                     }
                 };
                 let sm_planner = DefaultStepMacroPlanner;
-                if let Ok(expanded) = sm_planner.expand_call(
+                let mut resolve_meta_arg =
+                    |_mname: &str, param: &PropertyParam, raw_arg: &str| -> Result<String, DeclError> {
+                        if param.kind == "state_or_flag" {
+                            if let Some(st_name) = raw_arg.strip_prefix("state:") {
+                                return Ok(format!("(state == {st_name})"));
+                            }
+                            if let Some(fl_name) = raw_arg.strip_prefix("flag:") {
+                                return Ok(fl_name.to_string());
+                            }
+                            if states.iter().any(|s| s == raw_arg) {
+                                return Ok(format!("(state == {raw_arg})"));
+                            }
+                        }
+                        Ok(raw_arg.to_string())
+                    };
+                if let Ok(expanded) = sm_planner.expand_call_validated(
                     step_macro_defs,
                     &req,
                     step_macro_limits,
                     &mut alloc_fresh,
+                    &mut resolve_meta_arg,
                 ) {
                     let rendered_steps: Vec<String> = expanded
                         .steps
@@ -961,6 +980,7 @@ fn generate_decl_mutants(
                     };
                     mutate_sequence_entry(
                         schema,
+                        &decl_spec.states,
                         &original_lines,
                         &allowed_kws,
                         apply_kw,
@@ -1026,6 +1046,7 @@ fn generate_decl_mutants(
                                 };
                                 mutate_sequence_entry(
                                     schema,
+                                    &decl_spec.states,
                                     &original_lines,
                                     &allowed_kws,
                                     apply_kw,
@@ -1067,6 +1088,7 @@ fn generate_decl_mutants(
                             };
                             mutate_sequence_entry(
                                 schema,
+                                &decl_spec.states,
                                 &original_lines,
                                 &allowed_kws,
                                 apply_kw,

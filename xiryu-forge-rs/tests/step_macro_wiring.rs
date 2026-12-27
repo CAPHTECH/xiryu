@@ -842,6 +842,423 @@ forbid committed and not forall(w in workers: w.ready)
 }
 
 #[test]
+fn expr_precedence_preserved_in_top_level_and_nested_step_macros() {
+    let tmp = TempDir::new("xiryu-r12-precedence");
+    let schema_path = tmp.write(
+        "prec.toml",
+        r#"
+[domain]
+name = "prec_test"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction"]
+default_steps = 2
+
+[features]
+state_machine = false
+sequences = true
+
+[steps.test]
+params = [{ name = "cond", type = "expr" }]
+steps = [
+  { suffix = "check", clauses = "when not {cond} set bad" },
+]
+
+[steps.inner]
+params = [{ name = "c", type = "expr" }]
+steps = [
+  { suffix = "fire", clauses = "when not {c} set bad" },
+]
+
+[steps.outer]
+params = [{ name = "cond", type = "expr" }]
+steps = [
+  { suffix = "wrap", call = "inner(not {cond})" },
+]
+"#,
+    );
+
+    // Top-level: init a and b and not bad, forbid bad.
+    // `when not (a or b) set bad` is disabled when a=true, b=true -> VERIFIED (exit 0).
+    for (label, call_arg) in [
+        ("bare_or", "a or b"),
+        ("wrapped_or", "(a or b)"),
+        ("split_parens_or", "(a) or (b)"),
+    ] {
+        let spec_path = tmp.write(
+            &format!("top_{label}.dsl"),
+            &format!(
+                r#"
+mode bmc
+steps 2
+var a
+var b
+var bad
+init a and b and not bad
+sequence s {{
+  apply t: test({call_arg})
+}}
+forbid bad
+"#
+            ),
+        );
+        let out = run_xiryu(&[
+            "check",
+            "--domain",
+            schema_path.to_str().unwrap(),
+            spec_path.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            code(&out),
+            0,
+            "top-level {label} ({call_arg}) expected VERIFIED (exit 0): stdout={}\nstderr={}",
+            stdout_str(&out),
+            stderr_str(&out)
+        );
+        assert!(
+            stdout_str(&out).contains("Result: VERIFIED"),
+            "top-level {label} missing VERIFIED: {}",
+            stdout_str(&out)
+        );
+    }
+
+    // Nested: outer(a or b) -> inner(not (a or b)) -> when not (not (a or b)) set bad.
+    // With a=true, b=true, not (not (a or b)) is true -> bad becomes true -> VIOLATION (exit 1).
+    for (label, call_arg) in [("nested_bare_or", "a or b"), ("nested_wrapped_or", "(a or b)")] {
+        let spec_path = tmp.write(
+            &format!("{label}.dsl"),
+            &format!(
+                r#"
+mode bmc
+steps 2
+var a
+var b
+var bad
+init a and b and not bad
+sequence s {{
+  apply o: outer({call_arg})
+}}
+forbid bad
+"#
+            ),
+        );
+        let out = run_xiryu(&[
+            "check",
+            "--domain",
+            schema_path.to_str().unwrap(),
+            spec_path.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            code(&out),
+            1,
+            "{label} ({call_arg}) expected VIOLATION (exit 1): stdout={}\nstderr={}",
+            stdout_str(&out),
+            stderr_str(&out)
+        );
+        assert!(
+            stdout_str(&out).contains("Result: VIOLATION"),
+            "{label} missing VIOLATION: {}",
+            stdout_str(&out)
+        );
+    }
+}
+
+#[test]
+fn typed_step_macro_args_reject_clause_injection_and_type_mismatch() {
+    let tmp = TempDir::new("xiryu-r12-typed-args");
+    let schema_path = tmp.write(
+        "typed.toml",
+        r#"
+[domain]
+name = "typed_test"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction"]
+default_steps = 2
+
+[features]
+state_machine = true
+sequences = true
+
+[steps.flag_clear]
+params = [{ name = "cond", type = "flag" }]
+steps = [
+  { suffix = "go", clauses = "when {cond} clear b" },
+]
+
+[steps.int_inc]
+params = [{ name = "cnt", type = "int" }]
+steps = [
+  { suffix = "up", clauses = "when {cnt} < 3 inc {cnt}" },
+]
+
+[steps.expr_guard]
+params = [{ name = "e", type = "expr" }]
+steps = [
+  { suffix = "hit", clauses = "when {e} set bad" },
+]
+
+[steps.outer_wrong_nested]
+params = [{ name = "n", type = "int" }]
+steps = [
+  { suffix = "bad", call = "flag_clear({n})" },
+]
+
+[steps.state_or_flag_guard]
+params = [{ name = "sf", type = "state_or_flag" }]
+steps = [
+  { suffix = "fire", clauses = "when {sf} set bad" },
+]
+"#,
+    );
+
+    let reject_cases: &[(&str, &str, &str)] = &[
+        (
+            "clause_injection_flag",
+            r#"
+mode bmc
+steps 2
+states idle, active
+initial idle
+var a
+var b
+var bad
+init a and b and not bad
+sequence s {
+  apply t: flag_clear(a set bad)
+}
+forbid bad
+"#,
+            "flag_clear",
+        ),
+        (
+            "int_passed_to_flag",
+            r#"
+mode bmc
+steps 2
+states idle, active
+initial idle
+var b
+int x 0..3
+init b and x == 0
+sequence s {
+  apply t: flag_clear(x)
+}
+forbid not b
+"#,
+            "flag_clear",
+        ),
+        (
+            "flag_passed_to_int",
+            r#"
+mode bmc
+steps 2
+states idle, active
+initial idle
+var a
+init a
+sequence s {
+  apply t: int_inc(a)
+}
+forbid a
+"#,
+            "int_inc",
+        ),
+        (
+            "undeclared_var_flag",
+            r#"
+mode bmc
+steps 2
+states idle, active
+initial idle
+var b
+init b
+sequence s {
+  apply t: flag_clear(no_such_var)
+}
+forbid not b
+"#,
+            "flag_clear",
+        ),
+        (
+            "clause_injection_expr",
+            r#"
+mode bmc
+steps 2
+states idle, active
+initial idle
+var a
+var bad
+init a and not bad
+sequence s {
+  apply t: expr_guard(a set bad)
+}
+forbid bad
+"#,
+            "expr_guard",
+        ),
+        (
+            "nested_wrong_type",
+            r#"
+mode bmc
+steps 2
+states idle, active
+initial idle
+var b
+int x 0..3
+init b and x == 0
+sequence s {
+  apply t: outer_wrong_nested(x)
+}
+forbid not b
+"#,
+            "flag_clear",
+        ),
+    ];
+
+    for (name, spec_text, expected_macro) in reject_cases {
+        let spec_path = tmp.write(&format!("rej_{name}.dsl"), spec_text);
+        let out = run_xiryu(&[
+            "check",
+            "--domain",
+            schema_path.to_str().unwrap(),
+            spec_path.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            code(&out),
+            2,
+            "case {name} expected SPEC ERROR (exit 2), got {}: stdout={}\nstderr={}",
+            code(&out),
+            stdout_str(&out),
+            stderr_str(&out)
+        );
+        let combined = format!("{}\n{}", stdout_str(&out), stderr_str(&out));
+        assert!(
+            !combined.contains("Result: VIOLATION")
+                && combined.contains("SPEC ERROR")
+                && combined.contains(expected_macro),
+            "case {name} must report SPEC ERROR naming `{expected_macro}` (not VIOLATION):\n{combined}"
+        );
+    }
+
+    // Valid `state_or_flag` with bare state name works in both `check` and `meta`.
+    let sof_spec = tmp.write(
+        "sof_state.dsl",
+        r#"
+mode bmc
+steps 2
+states idle, active
+initial idle
+var bad
+init not bad
+sequence s {
+  apply g: state_or_flag_guard(idle)
+}
+forbid bad
+"#,
+    );
+    let out_sof = run_xiryu(&[
+        "check",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        sof_spec.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        code(&out_sof),
+        1,
+        "state_or_flag(idle) expected VIOLATION (exit 1): stdout={}\nstderr={}",
+        stdout_str(&out_sof),
+        stderr_str(&out_sof)
+    );
+    assert!(
+        stdout_str(&out_sof).contains("Result: VIOLATION"),
+        "state_or_flag(idle) missing VIOLATION: {}",
+        stdout_str(&out_sof)
+    );
+
+    let sof_meta_spec = tmp.write(
+        "sof_meta.dsl",
+        r#"
+mode bmc
+steps 2
+states idle, active
+initial active
+var bad
+init not bad
+sequence s {
+  apply g: state_or_flag_guard(idle)
+}
+forbid bad
+"#,
+    );
+    let meta_json_path = tmp.0.join("sof_meta.json");
+    let out_sof_meta = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        "--json-out",
+        meta_json_path.to_str().unwrap(),
+        sof_meta_spec.to_str().unwrap(),
+    ]);
+    let so_sof = std::fs::read_to_string(&meta_json_path).unwrap_or_else(|e| {
+        panic!(
+            "state_or_flag meta json missing ({e}): stdout={}\nstderr={}",
+            stdout_str(&out_sof_meta),
+            stderr_str(&out_sof_meta)
+        )
+    });
+    let j_sof = parse_json(&so_sof).expect("sof meta json");
+    let sof_weak = j_sof
+        .get("weakening_mutants")
+        .and_then(Json::as_array)
+        .expect("weakening_mutants");
+    assert!(
+        sof_weak
+            .iter()
+            .any(|m| m.get("group").and_then(Json::as_str) == Some("step_macro:s:g")
+                && m.get("status").and_then(Json::as_str) == Some("CAUGHT")),
+        "expected CAUGHT weakening mutant for state_or_flag step macro in meta json:\n{so_sof}"
+    );
+
+    // Forward-declared var and cross-sequence `<seq>.pc` inside `expr` arg resolve cleanly.
+    let fwd_spec = tmp.write(
+        "fwd_cross_seq.dsl",
+        r#"
+mode bmc
+steps 3
+states idle, active
+initial idle
+sequence s1 {
+  apply g: expr_guard(later_flag and s2.pc == at_done_flag)
+}
+sequence s2 {
+  step done_flag: when not later_flag set later_flag
+}
+var later_flag
+var bad
+init not later_flag and not bad
+forbid bad
+"#,
+    );
+    let out_fwd = run_xiryu(&[
+        "check",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        fwd_spec.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        code(&out_fwd),
+        0,
+        "forward var + cross-sequence pc in expr arg expected VERIFIED (exit 0): stdout={}\nstderr={}",
+        stdout_str(&out_fwd),
+        stderr_str(&out_fwd)
+    );
+    assert!(
+        stdout_str(&out_fwd).contains("Result: VERIFIED"),
+        "forward var + cross-sequence pc missing VERIFIED: {}",
+        stdout_str(&out_fwd)
+    );
+}
+
+#[test]
 fn builtin_db_migration_and_cluster_gates_pass() {
     for name in ["db_migration", "cluster"] {
         let out = run_xiryu(&["domain", "check", name]);
