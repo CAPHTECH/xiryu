@@ -70,6 +70,7 @@ struct WiringDomain {
     tier1_origin_in_entry: bool,
     tier1_origin_in_dsl: bool,
     inject_bad_sequence: bool,
+    dsl_annotation: Option<&'static str>,
 }
 
 impl WiringDomain {
@@ -81,6 +82,7 @@ impl WiringDomain {
             tier1_origin_in_entry: false,
             tier1_origin_in_dsl: false,
             inject_bad_sequence: false,
+            dsl_annotation: None,
         }
     }
 }
@@ -149,8 +151,12 @@ impl VerifiedDomain for WiringDomain {
         } else {
             ""
         };
+        let annot = self
+            .dsl_annotation
+            .map(|line| format!("{line}\n"))
+            .unwrap_or_default();
         let dsl = format!(
-            "{header}mode {mode}\nsteps {steps}\nstates s0, s1\ninitial s0\nflags ok\ntransition go: s0 -> s1 {effect}\ninvariant state != s1 or ok\n"
+            "{header}mode {mode}\nsteps {steps}\nstates s0, s1\ninitial s0\nflags ok\n{annot}transition go: s0 -> s1 {effect}\ninvariant state != s1 or ok\n"
         );
         let schema = load_declarative_schema_from_source("state_machine", None, None).map_err(
             |e| VerifiedDomainError::Schema {
@@ -1791,4 +1797,58 @@ fn native_pre_tv_domain_mismatch_does_not_fabricate_tv_counterexample() {
             Some(false)
         );
     }
+}
+
+#[test]
+fn tier2_verified_domain_rejects_non_leading_frontend_origin_key() {
+    let (cadical, kernel) = ensure_env();
+    let cfg = SolverConfig {
+        cadical,
+        kernel,
+        threads: 1,
+        skip_protocol_check: true,
+        cancel: None,
+        parent_cancel: None,
+    };
+
+    // 1. Quoted literal containing `x.frontend.origin:` is NOT an annotation key -> accepted.
+    let mut quoted_reg = DefaultVerifiedDomainRegistry::default();
+    quoted_reg
+        .register(Box::new(WiringDomain {
+            dsl_annotation: Some("#: id: P1 src: \"foo x.frontend.origin: bar\""),
+            ..WiringDomain::ok()
+        }))
+        .unwrap();
+    load_verified_domain_model(
+        &quoted_reg,
+        VerifiedDomainCommand::Check,
+        "wiring_sm",
+        "mode bmc\nsteps 1\ntoggle ok\n",
+        "quoted.wsm",
+        &cfg,
+    )
+    .expect("quoted literal containing x.frontend.origin: must be accepted");
+
+    // 2. Non-leading `x.frontend.origin:` annotation key MUST fail closed with TierConflict.
+    let mut bad_reg = DefaultVerifiedDomainRegistry::default();
+    bad_reg
+        .register(Box::new(WiringDomain {
+            dsl_annotation: Some("#: id: P1 x.frontend.origin: generator"),
+            ..WiringDomain::ok()
+        }))
+        .unwrap();
+    let err = load_verified_domain_model(
+        &bad_reg,
+        VerifiedDomainCommand::Check,
+        "wiring_sm",
+        "mode bmc\nsteps 1\ntoggle ok\n",
+        "non_leading_origin.wsm",
+        &cfg,
+    )
+    .expect_err("non-leading x.frontend.origin: key must fail closed with TierConflict");
+    assert_eq!(err.exit_code(), 2);
+    assert!(
+        matches!(err, VerifiedDomainError::TierConflict { .. }),
+        "expected VerifiedDomainError::TierConflict, got: {err:?}"
+    );
 }

@@ -2835,3 +2835,121 @@ sys.stdout.flush()
         "expected action go, got:\n{stdout}"
     );
 }
+
+#[test]
+fn tier2_rejects_non_leading_frontend_origin_annotation_key() {
+    let tmp = TempDir::new("tier2-non-leading-origin");
+    let tr_py = repo_root().join("examples/plugins/tier2_translator.py");
+    let ref_py = repo_root().join("examples/plugins/tier2_reference.py");
+    let wrapper_py = tmp.path.join("annotated_translator.py");
+    fs::write(
+        &wrapper_py,
+        format!(
+            r#"import importlib.util
+import json
+import sys
+
+spec = importlib.util.spec_from_file_location("tier2_translator", {tr_py:?})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+annotation_line = sys.argv[1]
+req = json.loads(sys.stdin.read())
+dsl_text = mod.lower_kv(req.get("source", ""))
+assert "invariant " in dsl_text
+dsl_text = dsl_text.replace("invariant ", f"{{annotation_line}}\ninvariant ", 1)
+sys.stdout.write(json.dumps({{
+    "protocol": mod.PROTOCOL,
+    "ok": True,
+    "schema_toml": mod.SCHEMA_TOML,
+    "dsl_text": dsl_text,
+}}) + "\n")
+sys.stdout.flush()
+"#,
+            tr_py = tr_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let write_manifest = |label: &str, annotation_line: &str| -> PathBuf {
+        let manifest = tmp.path.join(format!("{label}.toml"));
+        fs::write(
+            &manifest,
+            format!(
+                "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"sample_kv_sm\"\ntranslator = [{py:?}, \"-B\", {tr:?}, {ann:?}]\nreference = [{py:?}, {rf:?}]\n",
+                py = python3(),
+                tr = wrapper_py.to_string_lossy(),
+                ann = annotation_line,
+                rf = ref_py.to_string_lossy(),
+            ),
+        )
+        .unwrap();
+        manifest
+    };
+
+    // 1. Quoted literal containing `x.frontend.origin:` is NOT an annotation key -> VERIFIED (exit 0).
+    let quoted_manifest = write_manifest(
+        "quoted_literal",
+        "#: id: P1 src: \"foo x.frontend.origin: bar\"",
+    );
+    let q_out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        quoted_manifest.to_str().unwrap(),
+        "--json",
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run xiryu tier2 check with quoted literal");
+    let q_stdout = String::from_utf8_lossy(&q_out.stdout);
+    let q_stderr = String::from_utf8_lossy(&q_out.stderr);
+    assert_eq!(
+        q_out.status.code(),
+        Some(0),
+        "quoted literal should pass:\nstdout:\n{q_stdout}\nstderr:\n{q_stderr}"
+    );
+    assert!(
+        !q_stderr.contains("TIER CONFLICT") && !q_stdout.contains("TIER CONFLICT"),
+        "unexpected TIER CONFLICT on quoted literal:\nstdout:\n{q_stdout}\nstderr:\n{q_stderr}"
+    );
+    let q_doc = parse_json(q_stdout.trim()).expect("valid json");
+    let q_res = q_doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(
+        q_res.get("status").and_then(Json::as_str),
+        Some("VERIFIED"),
+        "quoted literal should yield VERIFIED:\nstdout:\n{q_stdout}\nstderr:\n{q_stderr}"
+    );
+
+    // 2. Non-leading `x.frontend.origin:` annotation key MUST fail closed with TIER CONFLICT (exit 2).
+    let bad_manifest = write_manifest(
+        "non_leading_origin",
+        "#: id: P1 x.frontend.origin: generator",
+    );
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        bad_manifest.to_str().unwrap(),
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run xiryu tier2 check with non-leading origin key");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "non-leading x.frontend.origin key must fail closed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("TIER CONFLICT") || stdout.contains("TIER CONFLICT"),
+        "expected TIER CONFLICT for non-leading x.frontend.origin key:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        !stdout.contains("VERIFIED"),
+        "non-leading x.frontend.origin key must not return VERIFIED:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
