@@ -52,11 +52,96 @@ fn is_valid_extension(ext: &str) -> bool {
     })
 }
 
+const SHARED_FRONTEND_UNPROVED: &str = "shared_declarative_frontend_unproved";
+const SHARED_FRONTEND_NOT_COVERED: &str = "shared_declarative_frontend_not_covered_by_tv";
+const DECLARATIVE_PARSING_SUBJECT: &str = "declarative_schema_and_dsl_spec";
+const INDEPENDENT_PARSING_SUBJECT: &str = "independent_domain_source_path_a_and_path_b";
+const DECLARATIVE_COMPONENT: &str = "xiryu-decl-ir";
+const POST_IR_TV_SUBJECT: &str = "post_ir_lowering_path_a_vs_path_b";
+const INDEPENDENT_TV_SUBJECT: &str = "independent_source_path_a_vs_path_b";
+
 fn upsert_object_field(fields: &mut Vec<(String, Json)>, key: &str, value: Json) {
     if let Some((_, slot)) = fields.iter_mut().find(|(k, _)| k == key) {
         *slot = value;
     } else {
         fields.push((key.to_string(), value));
+    }
+}
+
+fn replace_str_field_if_eq(fields: &mut [(String, Json)], key: &str, expected: &str, replacement: &str) {
+    if let Some((_, slot)) = fields.iter_mut().find(|(k, _)| k == key) {
+        if slot.as_str() == Some(expected) {
+            *slot = Json::Str(replacement.to_string());
+        }
+    }
+}
+
+fn is_stale_shared_frontend_assumption(item: &Json) -> bool {
+    matches!(
+        item.as_str(),
+        Some(SHARED_FRONTEND_UNPROVED | SHARED_FRONTEND_NOT_COVERED)
+    )
+}
+
+fn strip_stale_shared_frontend_assumptions(arr: &mut Vec<Json>) {
+    arr.retain(|item| !is_stale_shared_frontend_assumption(item));
+}
+
+fn ensure_assumption(arr: &mut Vec<Json>, assumption: &str) {
+    if !arr.iter().any(|item| item.as_str() == Some(assumption)) {
+        arr.push(Json::Str(assumption.to_string()));
+    }
+}
+
+fn update_tier2_stages(stages_fields: &mut [(String, Json)], domain_name: &str) {
+    for (stage_name, stage_val) in stages_fields {
+        let Json::Object(stage_fields) = stage_val else {
+            continue;
+        };
+        match stage_name.as_str() {
+            "parsing" => {
+                upsert_object_field(stage_fields, "shared_frontend", Json::Bool(false));
+                replace_str_field_if_eq(
+                    stage_fields,
+                    "subject",
+                    DECLARATIVE_PARSING_SUBJECT,
+                    INDEPENDENT_PARSING_SUBJECT,
+                );
+                replace_str_field_if_eq(
+                    stage_fields,
+                    "component",
+                    DECLARATIVE_COMPONENT,
+                    domain_name,
+                );
+                if let Some((_, Json::Array(arr))) =
+                    stage_fields.iter_mut().find(|(k, _)| k == "assumptions")
+                {
+                    strip_stale_shared_frontend_assumptions(arr);
+                    ensure_assumption(arr, NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION);
+                }
+            }
+            "dsfl_translation" => {
+                replace_str_field_if_eq(
+                    stage_fields,
+                    "subject",
+                    POST_IR_TV_SUBJECT,
+                    INDEPENDENT_TV_SUBJECT,
+                );
+                if let Some((_, Json::Array(arr))) =
+                    stage_fields.iter_mut().find(|(k, _)| k == "assumptions")
+                {
+                    strip_stale_shared_frontend_assumptions(arr);
+                    ensure_assumption(arr, NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION);
+                }
+            }
+            _ => {
+                if let Some((_, Json::Array(arr))) =
+                    stage_fields.iter_mut().find(|(k, _)| k == "assumptions")
+                {
+                    strip_stale_shared_frontend_assumptions(arr);
+                }
+            }
+        }
     }
 }
 
@@ -415,16 +500,16 @@ impl VerifiedDomainEngine for DefaultVerifiedDomainEngine {
             ]),
         );
 
+        if let Some((_, Json::Object(stages_fields))) =
+            fields.iter_mut().find(|(k, _)| k == "stages")
+        {
+            update_tier2_stages(stages_fields, domain_name);
+        }
+
         match fields.iter_mut().find(|(k, _)| k == "assumptions") {
             Some((_, Json::Array(arr))) => {
-                let already_present = arr
-                    .iter()
-                    .any(|item| item.as_str() == Some(NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION));
-                if !already_present {
-                    arr.push(Json::Str(
-                        NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION.to_string(),
-                    ));
-                }
+                strip_stale_shared_frontend_assumptions(arr);
+                ensure_assumption(arr, NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION);
             }
             Some(_) => {}
             None => {
