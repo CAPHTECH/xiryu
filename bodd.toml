@@ -23,6 +23,8 @@ spec_paths = [
   "xiryu-forge-rs/tests/k8s_rbac_conformance.rs",
   "xiryu-forge-rs/tests/aws_iam_conformance.rs",
   "xiryu-forge-rs/tests/rbac_iam_guard_e2e.rs",
+  "xiryu-forge-rs/src/meta_origin_spec.rs",
+  "xiryu-forge-rs/tests/meta_origin_conformance.rs",
 ]
 
 [volatile]
@@ -34,6 +36,7 @@ impl_paths = [
   "xiryu-forge-rs/src/config_extract/openapi_impl.rs",
   "xiryu-forge-rs/src/config_extract/k8s_rbac_impl.rs",
   "xiryu-forge-rs/src/config_extract/aws_iam_impl.rs",
+  "xiryu-forge-rs/src/meta_origin_impl.rs",
 ]
 
 [commands]
