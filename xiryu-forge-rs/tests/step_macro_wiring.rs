@@ -1259,6 +1259,304 @@ forbid bad
 }
 
 #[test]
+fn nested_state_or_flag_forwarding_works_in_check_and_meta() {
+    let tmp = TempDir::new("xiryu-r13-nested-sof");
+    let schema_path = tmp.write(
+        "nested_sof.toml",
+        r#"
+[domain]
+name = "nested_sof_test"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction"]
+default_steps = 2
+
+[features]
+state_machine = true
+sequences = true
+
+[steps.inner_sof]
+params = [{ name = "d", type = "state_or_flag" }]
+steps = [
+  { suffix = "fire", clauses = "when {d} set bad" },
+]
+
+[steps.outer_sof]
+params = [{ name = "c", type = "state_or_flag" }]
+steps = [
+  { suffix = "fwd", call = "inner_sof({c})" },
+]
+
+[steps.inner_expr]
+params = [{ name = "e", type = "expr" }]
+steps = [
+  { suffix = "hit", clauses = "when {e} set bad" },
+]
+
+[steps.outer_neg_expr]
+params = [{ name = "c", type = "state_or_flag" }]
+steps = [
+  { suffix = "neg", call = "inner_expr(not {c})" },
+]
+
+[steps.pair_inner]
+params = [
+  { name = "x", type = "state_or_flag" },
+  { name = "y", type = "state_or_flag" },
+]
+distinct_params = [["x", "y"]]
+steps = [
+  { suffix = "go", clauses = "when {x} and {y} set bad" },
+]
+
+[steps.pair_outer]
+params = [
+  { name = "a", type = "state_or_flag" },
+  { name = "b", type = "state_or_flag" },
+]
+steps = [
+  { suffix = "fwd", call = "pair_inner({a}, {b})" },
+]
+"#,
+    );
+
+    // 1. Nested state_or_flag -> state_or_flag with state:ready, bare ready, and flag:f
+    //    through both `xiryu check --json` (VERIFIED exit 0 + VIOLATION exit 1)
+    //    and `xiryu meta --json-out`.
+    let nested_cases: &[(&str, &str, &str, &str, &str, &str)] = &[
+        ("state_prefix", "state:ready", "idle", "not f and not bad", "ready", "not f and not bad"),
+        ("bare_state", "ready", "idle", "not f and not bad", "ready", "not f and not bad"),
+        ("flag_prefix", "flag:f", "idle", "not f and not bad", "idle", "f and not bad"),
+    ];
+
+    for (label, arg, ver_state, ver_init, viol_state, viol_init) in nested_cases {
+        let ver_spec = tmp.write(
+            &format!("nested_{label}_ver.dsl"),
+            &format!(
+                r#"
+mode bmc
+steps 2
+states idle, ready
+initial {ver_state}
+var f
+var bad
+init {ver_init}
+sequence s {{
+  apply g: outer_sof({arg})
+}}
+forbid bad
+"#
+            ),
+        );
+        let out_v = run_xiryu(&[
+            "check",
+            "--domain",
+            schema_path.to_str().unwrap(),
+            "--json",
+            ver_spec.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            code(&out_v),
+            0,
+            "nested {label} ({arg}) expected VERIFIED (exit 0): stdout={}\nstderr={}",
+            stdout_str(&out_v),
+            stderr_str(&out_v)
+        );
+        let jv = parse_json(&stdout_str(&out_v)).expect("verified check json");
+        let rv = &jv.get("results").and_then(Json::as_array).expect("results")[0];
+        assert_eq!(rv.get("status").and_then(Json::as_str), Some("VERIFIED"));
+        assert_eq!(
+            rv.get("assurance").and_then(Json::as_str),
+            Some("declarative+tv+explore")
+        );
+
+        let viol_spec = tmp.write(
+            &format!("nested_{label}_viol.dsl"),
+            &format!(
+                r#"
+mode bmc
+steps 2
+states idle, ready
+initial {viol_state}
+var f
+var bad
+init {viol_init}
+sequence s {{
+  apply g: outer_sof({arg})
+}}
+forbid bad
+"#
+            ),
+        );
+        let out_f = run_xiryu(&[
+            "check",
+            "--domain",
+            schema_path.to_str().unwrap(),
+            "--json",
+            viol_spec.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            code(&out_f),
+            1,
+            "nested {label} ({arg}) expected VIOLATION (exit 1): stdout={}\nstderr={}",
+            stdout_str(&out_f),
+            stderr_str(&out_f)
+        );
+        let jf = parse_json(&stdout_str(&out_f)).expect("violation check json");
+        let rf = &jf.get("results").and_then(Json::as_array).expect("results")[0];
+        assert_eq!(rf.get("status").and_then(Json::as_str), Some("VIOLATION"));
+        assert_eq!(
+            rf.get("assurance").and_then(Json::as_str),
+            Some("declarative+tv+explore")
+        );
+
+        let meta_json_path = tmp.0.join(format!("nested_{label}_meta.json"));
+        let out_m = run_xiryu(&[
+            "meta",
+            "--domain",
+            schema_path.to_str().unwrap(),
+            "--json-out",
+            meta_json_path.to_str().unwrap(),
+            ver_spec.to_str().unwrap(),
+        ]);
+        let m_combined = format!("{}\n{}", stdout_str(&out_m), stderr_str(&out_m));
+        assert!(
+            !m_combined.contains("SPEC ERROR"),
+            "nested {label} ({arg}) meta hit SPEC ERROR:\n{m_combined}"
+        );
+        let so_m = std::fs::read_to_string(&meta_json_path).unwrap_or_else(|e| {
+            panic!("nested {label} ({arg}) meta json missing ({e}):\n{m_combined}")
+        });
+        let jm = parse_json(&so_m).expect("meta json");
+        let weak = jm
+            .get("weakening_mutants")
+            .and_then(Json::as_array)
+            .expect("weakening_mutants");
+        assert!(
+            weak.iter()
+                .any(|m| m.get("group").and_then(Json::as_str) == Some("step_macro:s:g")
+                    && m.get("status").and_then(Json::as_str) == Some("CAUGHT")),
+            "nested {label} ({arg}) expected CAUGHT weakening mutant for step_macro:s:g:\n{so_m}"
+        );
+    }
+
+    // 2. Nested state_or_flag -> expr via `call = "inner_expr(not {c})"` in `xiryu check`.
+    let neg_cases: &[(&str, &str, &str, &str, &str, &str)] = &[
+        ("state_prefix", "state:ready", "ready", "not f and not bad", "idle", "not f and not bad"),
+        ("bare_state", "ready", "ready", "not f and not bad", "idle", "not f and not bad"),
+        ("flag_prefix", "flag:f", "idle", "f and not bad", "idle", "not f and not bad"),
+    ];
+
+    for (label, arg, ver_state, ver_init, viol_state, viol_init) in neg_cases {
+        let ver_spec = tmp.write(
+            &format!("neg_{label}_ver.dsl"),
+            &format!(
+                r#"
+mode bmc
+steps 2
+states idle, ready
+initial {ver_state}
+var f
+var bad
+init {ver_init}
+sequence s {{
+  apply g: outer_neg_expr({arg})
+}}
+forbid bad
+"#
+            ),
+        );
+        let out_v = run_xiryu(&[
+            "check",
+            "--domain",
+            schema_path.to_str().unwrap(),
+            "--json",
+            ver_spec.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            code(&out_v),
+            0,
+            "neg {label} ({arg}) expected VERIFIED (exit 0): stdout={}\nstderr={}",
+            stdout_str(&out_v),
+            stderr_str(&out_v)
+        );
+        let jv = parse_json(&stdout_str(&out_v)).expect("neg verified json");
+        let rv = &jv.get("results").and_then(Json::as_array).expect("results")[0];
+        assert_eq!(rv.get("status").and_then(Json::as_str), Some("VERIFIED"));
+
+        let viol_spec = tmp.write(
+            &format!("neg_{label}_viol.dsl"),
+            &format!(
+                r#"
+mode bmc
+steps 2
+states idle, ready
+initial {viol_state}
+var f
+var bad
+init {viol_init}
+sequence s {{
+  apply g: outer_neg_expr({arg})
+}}
+forbid bad
+"#
+            ),
+        );
+        let out_f = run_xiryu(&[
+            "check",
+            "--domain",
+            schema_path.to_str().unwrap(),
+            "--json",
+            viol_spec.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            code(&out_f),
+            1,
+            "neg {label} ({arg}) expected VIOLATION (exit 1): stdout={}\nstderr={}",
+            stdout_str(&out_f),
+            stderr_str(&out_f)
+        );
+        let jf = parse_json(&stdout_str(&out_f)).expect("neg violation json");
+        let rf = &jf.get("results").and_then(Json::as_array).expect("results")[0];
+        assert_eq!(rf.get("status").and_then(Json::as_str), Some("VIOLATION"));
+    }
+
+    // 3. Nested distinct_params rejects equivalent `state:ready` and bare `ready`.
+    let distinct_spec = tmp.write(
+        "nested_distinct.dsl",
+        r#"
+mode bmc
+steps 2
+states idle, ready
+initial ready
+var bad
+init not bad
+sequence s {
+  apply p: pair_outer(state:ready, ready)
+}
+forbid bad
+"#,
+    );
+    let out_dist = run_xiryu(&[
+        "check",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        distinct_spec.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        code(&out_dist),
+        2,
+        "nested distinct_params expected exit 2: stdout={}\nstderr={}",
+        stdout_str(&out_dist),
+        stderr_str(&out_dist)
+    );
+    let dist_combined = format!("{}\n{}", stdout_str(&out_dist), stderr_str(&out_dist));
+    assert!(
+        dist_combined.contains("SPEC ERROR") && !dist_combined.contains("Result: VIOLATION"),
+        "nested distinct_params must report SPEC ERROR (not VIOLATION):\n{dist_combined}"
+    );
+}
+
+#[test]
 fn builtin_db_migration_and_cluster_gates_pass() {
     for name in ["db_migration", "cluster"] {
         let out = run_xiryu(&["domain", "check", name]);
