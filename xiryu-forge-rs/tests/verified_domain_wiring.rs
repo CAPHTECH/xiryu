@@ -1426,7 +1426,15 @@ fn all_eight_commands_support_tier2_verified_domain() {
         "schema = \"xiryu-obs/v1\"\n[map]\n\"state\" = \"$.wf_state\"\n\"ok\" = \"$.flg_ok\"\n",
     );
     let script = mock_conformance_script(&dir);
-    let cmd = format!("python3 {}", script.to_string_lossy());
+    let py = std::env::var("XIRYU_PYTHON").unwrap_or_else(|_| {
+        if cfg!(windows) {
+            "python".to_string()
+        } else {
+            "python3".to_string()
+        }
+    });
+    let shlex_q = |s: &str| format!("'{}'", s.replace('\'', "'\"'\"'"));
+    let cmd = format!("{} {}", shlex_q(&py), shlex_q(&script.to_string_lossy()));
     let out = run_child(
         "ok",
         &[
