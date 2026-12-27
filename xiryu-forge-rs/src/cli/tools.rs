@@ -467,7 +467,7 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
         .get("translator_trace")
         .and_then(Json::as_array)
         .filter(|t| !t.is_empty());
-    if verbose {
+    if verbose || witness.is_none() {
         if let Some(ttrace) = ttrace {
             let tloop = resp
                 .get("translator_loop_start")

@@ -629,3 +629,352 @@ fn timeout_stdout_cap_bad_json_wrong_protocol_and_prove_rejection() {
     .unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn tier2_bounded_ltl_beyond_bound_returns_inconclusive_exit_3() {
+    let tmp = TempDir::new("tier2-ltl-beyond");
+    let tr_py = tmp.path.join("ltl_translator.py");
+    let ref_py = tmp.path.join("ltl_reference.py");
+    let dummy_spec = tmp.path.join("beyond.ltl");
+    fs::write(&dummy_spec, "placeholder\n").unwrap();
+
+    fs::write(
+        &tr_py,
+        r#"import json, sys
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "lower"
+schema = """\
+[domain]
+name = "beyond_ltl_sm"
+description = "Minimal bounded-LTL state machine"
+default_mode = "ltl"
+allowed_modes = ["ltl", "ltl_complete"]
+default_steps = 2
+
+[limits]
+max_steps = 16
+max_states = 16
+max_enums = 4
+max_enum_values = 16
+max_flags = 4
+max_ints = 2
+max_int_width = 8
+max_roles = 1
+max_users = 0
+max_records = 0
+max_transitions = 16
+
+[features]
+state_machine = true
+initial_required = true
+roles = true
+users = false
+flags = false
+vars = false
+ints = false
+enums = false
+init = true
+assume = false
+actions = true
+raw_trans = false
+raw_forbid = false
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.must_settle]
+kind = "always_eventually"
+params = [{ name = "from_state", type = "state" }, { name = "to_state", type = "state" }]
+trigger = "state == {from_state}"
+goal = "state == {to_state}"
+"""
+dsl = """\
+mode ltl
+steps 2
+states s0, s1, s2, bad
+initial s0
+roles u
+transition ok1: s0 -> s1 by u
+transition ok_loop: s1 -> s1 by u
+transition go2: s0 -> s2 by u
+transition go3: s2 -> bad by u
+transition bad_loop: bad -> bad by u
+must_settle s0 -> s1
+"""
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "schema_toml": schema, "dsl_text": dsl}))
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        &ref_py,
+        r#"import json, sys
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "semantics"
+def tr(name, src, dst):
+    return {
+        "name": name,
+        "label": name[4:] if name.startswith("act_") else name,
+        "rel": ["and", [["cur", "wf_state", src], ["next", "wf_state", dst]]],
+    }
+sem = {
+    "mode": "ltl",
+    "horizon": 2,
+    "vars": [{"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1", "st_s2", "st_bad"]}],
+    "transitions": [
+        tr("act_ok1", "st_s0", "st_s1"),
+        tr("act_ok_loop", "st_s1", "st_s1"),
+        tr("act_go2", "st_s0", "st_s2"),
+        tr("act_go3", "st_s2", "st_bad"),
+        tr("act_bad_loop", "st_bad", "st_bad"),
+    ],
+    "init": ["cur", "wf_state", "st_s0"],
+    "assume": ["const", True],
+    "bad": ["const", False],
+    "eventuallies": [],
+    "always_eventuallies": [[["cur", "wf_state", "st_s0"], ["cur", "wf_state", "st_s1"]]],
+    "justices": [],
+    "compassions": [],
+}
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}))
+"#,
+    )
+    .unwrap();
+
+    let manifest = tmp.path.join("beyond_tier2.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"beyond_ltl_sm\"\ntranslator = [{py:?}, {tr:?}]\nreference = [{py:?}, {rf:?}]\n",
+            py = python3(),
+            tr = tr_py.to_string_lossy(),
+            rf = ref_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        "--json",
+        "--evidence",
+        dummy_spec.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run xiryu tier2 bounded ltl");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    let doc = parse_json(stdout.trim()).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(res.get("status").and_then(Json::as_str), Some("INCONCLUSIVE"));
+    assert_eq!(
+        res.get("phase").and_then(Json::as_str),
+        Some("bounded_ltl_beyond_bound")
+    );
+    assert_eq!(res.get("assurance").and_then(Json::as_str), Some("none"));
+    let ev = res.get("evidence").expect("evidence present");
+    let exp = ev
+        .get("stages")
+        .and_then(|s| s.get("explicit_search"))
+        .expect("explicit_search stage");
+    assert_eq!(exp.get("status").and_then(Json::as_str), Some("checked"));
+    assert_eq!(
+        exp.get("explicit_verdict").and_then(Json::as_str),
+        Some("VIOLATION")
+    );
+    let assumptions: Vec<&str> = ev
+        .get("assumptions")
+        .and_then(Json::as_array)
+        .expect("assumptions array")
+        .iter()
+        .filter_map(Json::as_str)
+        .collect();
+    assert!(
+        assumptions.contains(&"bounded_ltl_counterexample_beyond_bound"),
+        "assumptions: {assumptions:?}"
+    );
+    assert!(assumptions.contains(&"no_verdict"), "assumptions: {assumptions:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn relative_manifest_with_dot_slash_executable_resolves_against_manifest_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new("rel-manifest");
+    let plugins_dir = tmp.path.join("plugins");
+    fs::create_dir_all(&plugins_dir).unwrap();
+
+    let src_py = repo_root().join("examples/plugins/tier1_plugin.py");
+    let exec_path = plugins_dir.join("frontend");
+    fs::write(
+        &exec_path,
+        format!("#!/bin/sh\nexec {:?} {:?}\n", python3(), src_py.to_string_lossy()),
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&exec_path).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&exec_path, perms).unwrap();
+
+    fs::write(
+        plugins_dir.join("tier1.toml"),
+        "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier1\"\ncommand = [\"./frontend\"]\n",
+    )
+    .unwrap();
+
+    let sample = repo_root().join("examples/plugins/sample.kv");
+    let mut cmd = Command::new(xiryu_bin());
+    cmd.args([
+        "check",
+        "--frontend-plugin",
+        "plugins/tier1.toml",
+        sample.to_str().unwrap(),
+    ])
+    .current_dir(&tmp.path);
+    if let Some(c) = cadical_env() {
+        cmd.env("XIRYU_CADICAL", c);
+    }
+    if let Some(k) = kernel_env() {
+        cmd.env("XIRYU_KERNEL", k);
+    }
+    let out = cmd.output().expect("run xiryu with relative manifest");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.contains("[xiryu] Result: VERIFIED"), "stdout:\n{stdout}");
+}
+
+#[test]
+fn tier2_reserved_variable_name_step_is_nested_under_variables() {
+    let tmp = TempDir::new("tier2-reserved-var");
+    let kv = tmp.path.join("reserved_step.kv");
+    fs::write(
+        &kv,
+        "steps 1\nstates s0, s1\ninitial s0\nflag step\nstep go: s0 -> s1\ninvariant state != s1 or step\n",
+    )
+    .unwrap();
+
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "--json",
+        kv.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run xiryu tier2 reserved var");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    // `parse_json` rejects duplicate object keys strictly.
+    let doc = parse_json(stdout.trim()).expect("valid JSON with no duplicate keys");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(res.get("status").and_then(Json::as_str), Some("VIOLATION"));
+    assert!(res.get("witness").is_some_and(|w| matches!(w, Json::Null)));
+    let tt = res.get("translator_trace").expect("translator_trace field");
+    let init = tt.get("initial").expect("translator_trace.initial");
+    assert_eq!(init.get("step").and_then(Json::as_i64), Some(0));
+    assert_eq!(
+        init.get("variables")
+            .and_then(|v| v.get("step"))
+            .and_then(Json::as_bool),
+        Some(false)
+    );
+}
+
+#[test]
+fn tier2_violation_labels_pipeline_trace_as_translator_trace_not_reference() {
+    let tmp = TempDir::new("tier2-trace-source");
+    let kv = tmp.path.join("viol.kv");
+    fs::write(
+        &kv,
+        "steps 1\nstates s0, s1\ninitial s0\nflag ok\nstep go: s0 -> s1\ninvariant state != s1 or ok\n",
+    )
+    .unwrap();
+
+    // (a) Truncated explicit exploration must never claim independent reference counterexample.
+    let text_trunc = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "--reference-timeout",
+        "0",
+        kv.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run xiryu tier2 truncated text");
+    let t_out = String::from_utf8_lossy(&text_trunc.stdout);
+    let t_err = String::from_utf8_lossy(&text_trunc.stderr);
+    assert_eq!(text_trunc.status.code(), Some(1), "stdout:\n{t_out}\nstderr:\n{t_err}");
+    assert!(
+        !t_out.contains("Counterexample from the independent reference"),
+        "stdout:\n{t_out}"
+    );
+    assert!(
+        t_out.contains("Translator-level .xry trace (NOT independently confirmed):"),
+        "stdout:\n{t_out}"
+    );
+
+    // (b) JSON output puts the pipeline trace under `translator_trace`, not `witness`.
+    let j_trunc = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "--reference-timeout",
+        "0",
+        "--json",
+        kv.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run xiryu tier2 truncated json");
+    let j_out = String::from_utf8_lossy(&j_trunc.stdout);
+    let j_err = String::from_utf8_lossy(&j_trunc.stderr);
+    assert_eq!(j_trunc.status.code(), Some(1), "stdout:\n{j_out}\nstderr:\n{j_err}");
+    assert!(
+        !j_out.contains("Counterexample from the independent reference"),
+        "stdout:\n{j_out}"
+    );
+    let doc = parse_json(j_out.trim()).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(res.get("status").and_then(Json::as_str), Some("VIOLATION"));
+    assert!(res.get("witness").is_some_and(|w| matches!(w, Json::Null)));
+    let tt = res.get("translator_trace").expect("translator_trace field");
+    assert!(matches!(tt, Json::Object(_)), "translator_trace: {tt:?}");
+    assert_eq!(tt.get("kind").and_then(Json::as_str), Some("counterexample"));
+
+    // (c) Normal Tier 2 VIOLATION without --verbose still labels trace as translator-level.
+    let text_ok = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        kv.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run xiryu tier2 violation text");
+    let ok_out = String::from_utf8_lossy(&text_ok.stdout);
+    assert_eq!(text_ok.status.code(), Some(1), "stdout:\n{ok_out}");
+    assert!(
+        !ok_out.contains("Counterexample from the independent reference"),
+        "stdout:\n{ok_out}"
+    );
+    assert!(
+        ok_out.contains("Translator-level .xry trace (NOT independently confirmed):"),
+        "stdout:\n{ok_out}"
+    );
+}

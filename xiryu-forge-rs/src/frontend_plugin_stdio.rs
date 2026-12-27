@@ -70,13 +70,25 @@ impl PluginManifest {
     }
 }
 
+fn absolute_dir(dir: &Path) -> PathBuf {
+    if dir.is_absolute() {
+        return dir.to_path_buf();
+    }
+    match std::env::current_dir() {
+        Ok(cwd) if dir == Path::new(".") || dir.as_os_str().is_empty() => cwd,
+        Ok(cwd) => cwd.join(dir),
+        Err(_) => dir.to_path_buf(),
+    }
+}
+
 fn manifest_dir_of(path: &Path) -> Option<PathBuf> {
     let parent = path.parent()?;
-    if parent.as_os_str().is_empty() {
-        Some(PathBuf::from("."))
+    let dir = if parent.as_os_str().is_empty() {
+        Path::new(".")
     } else {
-        Some(parent.to_path_buf())
-    }
+        parent
+    };
+    Some(absolute_dir(dir))
 }
 
 fn require_string_array(
@@ -337,7 +349,9 @@ fn resolve_program(argv0: &str, working_dir: Option<&Path>) -> PathBuf {
     let p = Path::new(argv0);
     if p.is_relative() && (argv0.contains('/') || argv0.contains('\\')) {
         if let Some(dir) = working_dir {
-            return dir.join(p);
+            let base = absolute_dir(dir);
+            let rel = p.strip_prefix("./").unwrap_or(p);
+            return base.join(rel);
         }
     }
     p.to_path_buf()
@@ -849,7 +863,21 @@ fn error_kind_for(err: &FrontendPluginError) -> &'static str {
     }
 }
 
-fn format_tier2_witness(result: &Tier2PluginResult, out: &VerifyOutput) -> Json {
+fn schema_steps_keyword(schema_toml: &str) -> String {
+    if let Ok(doc) = parse_toml(schema_toml) {
+        if let Some(kw) = doc
+            .get("keywords")
+            .and_then(|t| t.get("steps"))
+            .and_then(TomlVal::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            return kw.to_string();
+        }
+    }
+    "steps".to_string()
+}
+
+fn format_tier2_translator_trace(result: &Tier2PluginResult, out: &VerifyOutput) -> Json {
     let Some(trace) = out.trace.as_ref() else {
         return Json::Array(Vec::new());
     };
@@ -858,6 +886,7 @@ fn format_tier2_witness(result: &Tier2PluginResult, out: &VerifyOutput) -> Json 
         .enumerate()
         .map(|(step, row)| {
             let mut fields = vec![("step".to_string(), Json::Int(step as i64))];
+            let mut nested = Vec::new();
             for (d, val) in result.spec.decls.iter().zip(row.iter()) {
                 let label = result
                     .decl
@@ -869,7 +898,17 @@ fn format_tier2_witness(result: &Tier2PluginResult, out: &VerifyOutput) -> Json 
                     Val::Int(n) => Json::Int(*n),
                     Val::Enum(s) => Json::Str(s.clone()),
                 };
-                fields.push((label, jval));
+                if crate::cli::agent::names_a_step_field(&label) {
+                    nested.push((label, jval));
+                } else {
+                    fields.push((label, jval));
+                }
+            }
+            if !nested.is_empty() {
+                fields.push((
+                    crate::cli::agent::WITNESS_VARIABLES.to_string(),
+                    Json::Object(nested),
+                ));
             }
             Json::Object(fields)
         })
@@ -1000,12 +1039,26 @@ pub fn check_tier2_plugin_spec(
                 status: exp_status,
                 ..
             }) => {
+                let is_beyond_bound = matches!(result.spec.mode, Mode::Ltl)
+                    && exp_status == "VIOLATION"
+                    && pipe_res.status == "VERIFIED";
                 explicit_outcome = ExplicitOutcome::Completed {
                     states,
                     verdict: exp_status,
-                    beyond_bound: false,
+                    beyond_bound: is_beyond_bound,
                 };
-                assurance = Tier2Assurance::NativeDomainTvExplore;
+                if is_beyond_bound {
+                    let steps_kw = schema_steps_keyword(&result.schema_toml);
+                    status = "INCONCLUSIVE";
+                    phase = "bounded_ltl_beyond_bound".to_string();
+                    detail = format!(
+                        "NO LASSO WITHIN {final_steps} STEPS (bounded LTL), but explicit search found an infinite fair counterexample beyond this bound ({states} states); increase `{steps_kw}` or use `mode ltl_complete`; 1-step TV passed ({} obligations checked)",
+                        result.tv_obligations
+                    );
+                    assurance = Tier2Assurance::None;
+                } else {
+                    assurance = Tier2Assurance::NativeDomainTvExplore;
+                }
             }
             Ok(ExplicitCheck::Truncated(reason)) => {
                 if require_reference {
@@ -1047,7 +1100,7 @@ pub fn check_tier2_plugin_spec(
         explicit_outcome = ExplicitOutcome::NotRun;
     }
 
-    let witness = format_tier2_witness(&result, &pipe_res);
+    let translator_trace = format_tier2_translator_trace(&result, &pipe_res);
     let mode_str = match result.spec.mode {
         Mode::Bmc => "bmc",
         Mode::Induction => "induction",
@@ -1069,7 +1122,9 @@ pub fn check_tier2_plugin_spec(
             Json::Int(result.tv_obligations as i64),
         ),
         ("tv_status".into(), Json::Str(result.tv_status.into())),
-        ("reference_witness".into(), witness),
+        // Translator-side `pipe_res` traces are never labeled as independent Path B witnesses.
+        ("reference_witness".into(), Json::Array(Vec::new())),
+        ("translator_trace".into(), translator_trace),
         (
             "auto_steps_log".into(),
             Json::Array(auto_steps_log.into_iter().map(Json::Str).collect()),
@@ -1077,6 +1132,7 @@ pub fn check_tier2_plugin_spec(
     ];
     if let Some(ls) = pipe_res.loop_start {
         pairs.push(("loop_start".into(), Json::Int(ls as i64)));
+        pairs.push(("translator_loop_start".into(), Json::Int(ls as i64)));
     }
     if include_xry {
         pairs.push(("xry".into(), Json::Str(result.xry_text.clone())));

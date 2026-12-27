@@ -340,7 +340,7 @@ pub(super) fn domain_record(
         "" => super::tools::REFERENCE_WITNESS_TITLE,
         s => s,
     };
-    let translator = t.filter(|_| verbose).map_or(Json::Null, |rows| {
+    let translator = t.filter(|_| verbose || w.is_none()).map_or(Json::Null, |rows| {
         let mut fields = vec![
             ("kind".into(), Json::Str(trace_kind(status, phase).into())),
             (

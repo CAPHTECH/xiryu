@@ -110,6 +110,16 @@ Pass `--frontend-plugin <manifest.toml>` (cannot be combined with `--domain`):
   In `xiryu meta`, the base model passes 1-step DRAT TV while mutations run on
   the lowered `.xry` without per-mutant Path B re-validation (disclosed in
   `Scope:` / `unmodeled:`).
+  In bounded `mode ltl`, when explicit search finds a fair counterexample past
+  `steps`, Tier 2 returns `INCONCLUSIVE` (`phase: "bounded_ltl_beyond_bound"`,
+  exit `3`, `assurance: "none"`) and records `bounded_ltl_counterexample_beyond_bound`
+  in evidence.
+  Translator-side pipeline traces are emitted under `translator_trace`
+  (`Translator-level .xry trace (NOT independently confirmed):`) rather than
+  `reference_witness`, which is reserved for traces produced by independent
+  Path B exploration. Variables whose names collide with step metadata keys
+  (`step`, `transition`, `role`, `user`, `loop_start`, `action`, `variables`)
+  are nested under `variables`.
 - **Limits & exit codes:** timeouts, stdout/stderr byte caps, invalid JSON,
   protocol mismatches, plugin errors, tier conflicts, and `DOMAIN MISMATCH` exit
   `2`. Kernel proof rejection during TV exits `4` (`REJECTED`).
