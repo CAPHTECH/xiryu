@@ -53,12 +53,20 @@
 //! - **`[Q4]` Unsandboxed execution warning contract**:
 //!   [`UNSANDBOXED_PLUGIN_WARNING_PREFIX`] is
 //!   `"[xiryu] WARNING: unsandboxed external stdio plugin execution"`.
-//!   [`FrontendPluginEngine::unsandboxed_warning`] returns the exact single line:
+//!   [`FrontendPluginEngine::unsandboxed_warning_with_limit`] returns the exact
+//!   single line:
 //!   `"[xiryu] WARNING: unsandboxed external stdio plugin execution (<role>): <sanitized_cmd> (xiryu provides no OS sandbox or Wasm runtime; isolate untrusted plugins externally)"`
 //!   where `<role>` is [`PluginRole::as_str`] (`"tier1"`, `"tier2_translator"`,
-//!   `"tier2_reference"`) and `<sanitized_cmd>` is `printable(&argv.join(" "))`.
-//!   Tier 1 records 1 warning; Tier 2 records 2 warnings (translator then
-//!   reference).
+//!   `"tier2_reference"`) and `<sanitized_cmd>` is `argv.join(" ")` sanitized
+//!   with [`crate::meta_common::printable`] and capped to at most
+//!   `max_diagnostic_chars` Unicode scalar values
+//!   ([`DEFAULT_MAX_DIAGNOSTIC_CHARS`] for
+//!   [`FrontendPluginEngine::unsandboxed_warning`], or
+//!   `limits.max_diagnostic_chars` for
+//!   [`FrontendPluginEngine::unsandboxed_warning_with_limit`], which
+//!   `compile_tier1`, `compile_and_validate_tier2`, and `StdioPluginRunner`
+//!   MUST use). Tier 1 records 1 warning; Tier 2 records 2 warnings (translator
+//!   then reference).
 //! - **`[Q5]` Request wire format**:
 //!   - Tier 1 (`compile`):
 //!     `{"protocol":"xiryu-frontend/v1","mode":"tier1","op":"compile","source":...,"source_name":...}`
@@ -613,8 +621,21 @@ pub trait PluginRunner {
 
 /// Pure protocol, validation, orchestration, and evidence contract for `xiryu-frontend/v1`.
 pub trait FrontendPluginEngine {
-    /// Build the exact unsandboxed execution warning line for `role` and `argv` (`[Q4]`).
-    fn unsandboxed_warning(&self, role: PluginRole, argv: &[String]) -> String;
+    /// Build the exact unsandboxed execution warning line for `role` and `argv`,
+    /// sanitizing `<sanitized_cmd>` with `printable` and capping it to at most
+    /// `max_diagnostic_chars` Unicode scalar values (`[Q4]`).
+    fn unsandboxed_warning_with_limit(
+        &self,
+        role: PluginRole,
+        argv: &[String],
+        max_diagnostic_chars: usize,
+    ) -> String;
+
+    /// Build the exact unsandboxed execution warning line for `role` and `argv`
+    /// using [`DEFAULT_MAX_DIAGNOSTIC_CHARS`] (`[Q4]`).
+    fn unsandboxed_warning(&self, role: PluginRole, argv: &[String]) -> String {
+        self.unsandboxed_warning_with_limit(role, argv, DEFAULT_MAX_DIAGNOSTIC_CHARS)
+    }
 
     /// Build the wire-format JSON request document for `role` (`[Q5]`).
     fn build_request_json(&self, role: PluginRole, source: &str, source_name: &str) -> Json;
@@ -761,8 +782,23 @@ pub mod conformance {
     use super::{
         FrontendPluginEngine, FrontendPluginError, PluginCommand, PluginLimits, PluginRole,
         PluginRunner, PluginRunnerOutput, Tier1PluginConfig, Tier2PluginConfig,
-        FRONTEND_PLUGIN_PROTOCOL, UNSANDBOXED_PLUGIN_WARNING_PREFIX,
+        DEFAULT_MAX_DIAGNOSTIC_CHARS, FRONTEND_PLUGIN_PROTOCOL, UNSANDBOXED_PLUGIN_WARNING_PREFIX,
     };
+
+    fn extract_sanitized_cmd<'a>(warn: &'a str, role: PluginRole) -> &'a str {
+        let head = format!(
+            "{UNSANDBOXED_PLUGIN_WARNING_PREFIX} ({}): ",
+            role.as_str()
+        );
+        let tail = " (xiryu provides no OS sandbox";
+        let rest = warn
+            .strip_prefix(&head)
+            .unwrap_or_else(|| panic!("warning missing prefix {head:?}: {warn:?}"));
+        let end = rest
+            .rfind(tail)
+            .unwrap_or_else(|| panic!("warning missing suffix marker {tail:?}: {warn:?}"));
+        &rest[..end]
+    }
 
     /// Minimal valid `state_machine` schema TOML fixture used in Tier 1/Tier 2 conformance tests.
     pub const FIXTURE_SCHEMA_TOML: &str = r#"[domain]
@@ -1025,6 +1061,33 @@ invariant state != s1 or ok
         assert!(res
             .unmodeled_note
             .contains("NOT independently translation-validated"));
+
+        // Oracle: `[Q4]` compile_tier1 uses limits.max_diagnostic_chars for warning command cap.
+        let mut capped_cfg = tier1_cfg();
+        capped_cfg.command.argv = vec![
+            "long-frontend\n\r\x1b[31m".to_string(),
+            "z".repeat(200),
+        ];
+        capped_cfg.limits.max_diagnostic_chars = 40;
+        let mut capped_runner = FakePluginRunner::with_outputs(vec![ok_output(&tier1_ok_json(
+            "custom-dsl/1.0",
+        ))]);
+        let capped_res = engine
+            .compile_tier1(&mut capped_runner, &capped_cfg, "raw src", "input.custom")
+            .expect("valid tier1 plugin compile with diagnostic cap");
+        assert_eq!(capped_res.warnings.len(), 1);
+        let capped_cmd = extract_sanitized_cmd(&capped_res.warnings[0], PluginRole::Tier1);
+        assert!(
+            !capped_cmd
+                .chars()
+                .any(|c| c == '\n' || c == '\r' || c == '\x1b' || c == '\x07'),
+            "tier1 capped warning contained raw control char: {capped_cmd:?}"
+        );
+        assert!(
+            capped_cmd.chars().count() <= 40,
+            "expected tier1 sanitized_cmd <= 40 chars, got {}: {capped_cmd:?}",
+            capped_cmd.chars().count()
+        );
     }
 
     /// Oracle: `[Q1]` wrong or missing `"protocol"` fails closed with `ProtocolMismatch` (exit 2)
@@ -1182,6 +1245,51 @@ invariant state != s1 or ok
         );
         assert!(warn.starts_with(UNSANDBOXED_PLUGIN_WARNING_PREFIX));
         assert!(!has_raw_ctl(&warn), "warning contained raw control char: {warn:?}");
+
+        // Oracle: `[Q4]` unsandboxed_warning_with_limit caps <sanitized_cmd> to max_diagnostic_chars
+        // and strips raw control characters.
+        let long_argv = vec![
+            "plugin\n[xiryu]\r\x1b[31m".to_string(),
+            "a".repeat(200),
+        ];
+        for role in [
+            PluginRole::Tier1,
+            PluginRole::Tier2Translator,
+            PluginRole::Tier2Reference,
+        ] {
+            let warn_limited = engine.unsandboxed_warning_with_limit(role, &long_argv, 32);
+            assert!(warn_limited.starts_with(UNSANDBOXED_PLUGIN_WARNING_PREFIX));
+            assert!(
+                !has_raw_ctl(&warn_limited),
+                "limited warning contained raw control char: {warn_limited:?}"
+            );
+            let cmd_limited = extract_sanitized_cmd(&warn_limited, role);
+            assert!(
+                !has_raw_ctl(cmd_limited),
+                "sanitized_cmd contained raw control char: {cmd_limited:?}"
+            );
+            assert!(
+                cmd_limited.chars().count() <= 32,
+                "expected sanitized_cmd <= 32 chars for {}, got {}: {cmd_limited:?}",
+                role.as_str(),
+                cmd_limited.chars().count()
+            );
+        }
+
+        // Oracle: `[Q4]` unsandboxed_warning caps <sanitized_cmd> to DEFAULT_MAX_DIAGNOSTIC_CHARS.
+        let huge_argv = vec![
+            "huge-plugin".to_string(),
+            "x".repeat(DEFAULT_MAX_DIAGNOSTIC_CHARS * 3),
+        ];
+        let warn_huge = engine.unsandboxed_warning(PluginRole::Tier1, &huge_argv);
+        assert!(warn_huge.starts_with(UNSANDBOXED_PLUGIN_WARNING_PREFIX));
+        assert!(!has_raw_ctl(&warn_huge));
+        let cmd_huge = extract_sanitized_cmd(&warn_huge, PluginRole::Tier1);
+        assert!(
+            cmd_huge.chars().count() <= DEFAULT_MAX_DIAGNOSTIC_CHARS,
+            "expected default sanitized_cmd <= {DEFAULT_MAX_DIAGNOSTIC_CHARS} chars, got {}",
+            cmd_huge.chars().count()
+        );
 
         let reported = Json::Object(vec![
             (
@@ -1590,6 +1698,53 @@ invariant state != s1 or ok
         assert!(res.warnings[0].contains("tier2_translator"));
         assert!(res.warnings[1].starts_with(UNSANDBOXED_PLUGIN_WARNING_PREFIX));
         assert!(res.warnings[1].contains("tier2_reference"));
+
+        // Oracle: `[Q4]` compile_and_validate_tier2 uses limits.max_diagnostic_chars for
+        // both translator and reference warning command caps.
+        let mut capped_cfg = tier2_cfg();
+        capped_cfg.translator.argv = vec![
+            "long-translator\n\r\x1b[31m".to_string(),
+            "t".repeat(200),
+        ];
+        capped_cfg.reference.argv = vec![
+            "long-reference\n\r\x1b[31m".to_string(),
+            "r".repeat(200),
+        ];
+        capped_cfg.limits.max_diagnostic_chars = 40;
+        let mut capped_runner = FakePluginRunner::with_outputs(vec![
+            ok_output(&tier2_lower_ok_json(FIXTURE_DSL_GOOD, None)),
+            ok_output(&tier2_semantics_ok_json(FIXTURE_SEMANTICS_JSON)),
+        ]);
+        let capped_res = engine
+            .compile_and_validate_tier2(
+                &mut capped_runner,
+                &capped_cfg,
+                "fixture source",
+                "model.fxp",
+                TvScope::DeclaredHorizon,
+                cfg,
+            )
+            .expect("valid tier2 plugin compile with diagnostic cap");
+        assert_eq!(capped_res.warnings.len(), 2);
+        for (warn, role) in capped_res
+            .warnings
+            .iter()
+            .zip([PluginRole::Tier2Translator, PluginRole::Tier2Reference])
+        {
+            let capped_cmd = extract_sanitized_cmd(warn, role);
+            assert!(
+                !capped_cmd
+                    .chars()
+                    .any(|c| c == '\n' || c == '\r' || c == '\x1b' || c == '\x07'),
+                "tier2 capped warning contained raw control char: {capped_cmd:?}"
+            );
+            assert!(
+                capped_cmd.chars().count() <= 40,
+                "expected tier2 ({}) sanitized_cmd <= 40 chars, got {}: {capped_cmd:?}",
+                role.as_str(),
+                capped_cmd.chars().count()
+            );
+        }
     }
 
     /// Oracle: `[Q7]` fault-injected Path A omitting `set ok` disagrees with Path B semantics
