@@ -458,6 +458,7 @@ const TINY_OBS_TOML: &str = r#"schema = "xiryu-obs/v1"
 "t.x.check_valid" = "$.x_chkval"
 "#;
 
+#[cfg(unix)]
 const TINY_MOCK_SH: &str = r#"#!/bin/sh
 pc=0
 x_ex=false
@@ -482,6 +483,33 @@ while IFS= read -r line; do
 done
 "#;
 
+#[cfg(windows)]
+const TINY_MOCK_PS1: &str = r#"$pc = 0
+$x_ex = 'false'
+$x_null = 'false'
+function Emit-State {
+  '{"pc":' + $pc + ',"rw":false,"bf":false,"lk":false,"fk":false,"sd":false,"id_ex":true,"id_nn":true,"id_def":false,"id_uq":true,"id_null":false,"id_chknn":false,"id_chkval":false,"x_ex":' + $x_ex + ',"x_nn":false,"x_def":false,"x_uq":false,"x_null":' + $x_null + ',"x_chknn":false,"x_chkval":false}'
+}
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  if ($line.Contains('"handshake"')) {
+    [Console]::Out.WriteLine('{"protocol":"xiryu-stdio/v1","env":[],"parallel":false}')
+  } elseif ($line.Contains('"reset"')) {
+    $pc = 0; $x_ex = 'false'; $x_null = 'false'
+    [Console]::Out.WriteLine('{"state":' + (Emit-State) + '}')
+  } elseif ($line.Contains('"step"')) {
+    if ($pc -eq 0) {
+      $pc = 1; $x_ex = 'true'; $x_null = 'true'
+      [Console]::Out.WriteLine('{"outcome":"applied","state":' + (Emit-State) + '}')
+    } else {
+      [Console]::Out.WriteLine('{"outcome":"rejected","state":' + (Emit-State) + '}')
+    }
+  } else {
+    [Console]::Out.WriteLine('{"state":' + (Emit-State) + '}')
+  }
+  [Console]::Out.Flush()
+}
+"#;
+
 #[test]
 fn all_eight_commands_and_prove_rejection_run_without_python() {
     let dir = TempDir::new("xiryu-425-nopython");
@@ -491,19 +519,35 @@ fn all_eight_commands_and_prove_rejection_run_without_python() {
     let tiny = dir.write("tiny.sqlm", TINY_SQLM);
     let map = dir.write("map.txt", TINY_MAP);
     let obs = dir.write("obs.toml", TINY_OBS_TOML);
-    let mock = dir.write("mock.sh", TINY_MOCK_SH);
+    let shlex_q = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', "'\"'\"'"));
     #[cfg(unix)]
-    {
+    let mock_cmd = {
         use std::os::unix::fs::PermissionsExt;
+        let mock = dir.write("mock.sh", TINY_MOCK_SH);
         let mut perms = std::fs::metadata(&mock).unwrap().permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&mock, perms).unwrap();
-    }
+        shlex_q(&mock)
+    };
+    #[cfg(windows)]
+    let mock_cmd = {
+        let mock = dir.write("mock.ps1", TINY_MOCK_PS1);
+        let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        let ps_exe = PathBuf::from(sys_root)
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        format!(
+            "{} -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {}",
+            shlex_q(&ps_exe),
+            shlex_q(&mock)
+        )
+    };
 
     let tiny_s = tiny.to_string_lossy().into_owned();
     let map_s = map.to_string_lossy().into_owned();
     let obs_s = obs.to_string_lossy().into_owned();
-    let mock_s = mock.to_string_lossy().into_owned();
 
     // 1. check
     let out = run_xiryu_no_python(&["check", "--domain", "sql_migration", &tiny_s], &empty_bin);
@@ -625,14 +669,16 @@ fn all_eight_commands_and_prove_rejection_run_without_python() {
     assert!(stdout.contains(NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY), "{stdout}");
     assert!(stdout.contains("residual correlated-misreading risk"), "{stdout}");
 
-    // 8. conformance (using POSIX /bin/sh mock — zero Python)
+    // 8. conformance (zero Python: POSIX /bin/sh on Unix, PowerShell on Windows)
     let out = run_xiryu_no_python(
         &[
             "conformance",
             "--domain",
             "sql_migration",
+            "--timeout",
+            "30",
             "--cmd",
-            &mock_s,
+            &mock_cmd,
             &tiny_s,
             &obs_s,
         ],
