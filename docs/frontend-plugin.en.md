@@ -109,13 +109,16 @@ Pass `--frontend-plugin <manifest.toml>` (cannot be combined with `--domain`):
   (`native_domain_correlated_misreading_risk`) in `unmodeled`.
   In `xiryu meta`, the base model passes 1-step DRAT TV while mutations run on
   the lowered `.xry` without per-mutant Path B re-validation (disclosed in
-  `Scope:` / `unmodeled:`).
+  `Scope:` / `unmodeled:`); `--verify-mutants-tv`, `--auto-steps`, `--strict`,
+  `--no-reachability`, and `--include-synthetic` are rejected with exit `2`.
   In bounded `mode ltl`, when explicit search finds a fair counterexample past
   `steps`, Tier 2 returns `INCONCLUSIVE` (`phase: "bounded_ltl_beyond_bound"`,
   exit `3`, `assurance: "none"`) and records `bounded_ltl_counterexample_beyond_bound`
   in evidence.
-  Translator-side pipeline traces are emitted under `translator_trace`
-  (`Translator-level .xry trace (NOT independently confirmed):`) rather than
+  Translator-side pipeline traces are emitted under `translator_trace` (including
+  without `-v` when `reference_witness` is empty/null, without a synthetic `step`
+  counter so stuttering steps produce empty diffs;
+  `Translator-level .xry trace (NOT independently confirmed):`) rather than
   `reference_witness`, which is reserved for traces produced by independent
   Path B exploration. Variables whose names collide with step metadata keys
   (`step`, `transition`, `role`, `user`, `loop_start`, `action`, `variables`)

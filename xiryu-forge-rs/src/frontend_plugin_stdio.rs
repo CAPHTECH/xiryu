@@ -883,9 +883,8 @@ fn format_tier2_translator_trace(result: &Tier2PluginResult, out: &VerifyOutput)
     };
     let rows = trace
         .iter()
-        .enumerate()
-        .map(|(step, row)| {
-            let mut fields = vec![("step".to_string(), Json::Int(step as i64))];
+        .map(|row| {
+            let mut fields = Vec::new();
             let mut nested = Vec::new();
             for (d, val) in result.spec.decls.iter().zip(row.iter()) {
                 let label = result

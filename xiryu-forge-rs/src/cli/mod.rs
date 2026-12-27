@@ -499,6 +499,147 @@ fn check_verified_domain_specs(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn check_mixed_auto_specs(
+    specs: &[PathBuf],
+    per_spec_vdom: &[Option<&str>],
+    auto_steps: Option<i64>,
+    verbose: bool,
+    no_cache: bool,
+    reference_timeout: Option<f64>,
+    reference_memory: Option<i64>,
+    require_reference: bool,
+    full_trace: bool,
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
+    let timeout_s = reference_timeout.unwrap_or(DEFAULT_REFERENCE_TIMEOUT_S);
+    if timeout_s.is_nan() || timeout_s < 0.0 {
+        return CliErr::msg("--reference-timeout must be a non-negative number (not NaN)")
+            .print_and_exit();
+    }
+    if reference_memory.is_some() {
+        eprintln!(
+            "[domain] Note: --reference-memory is ignored for in-process native domain explicit search"
+        );
+    }
+    if no_cache {
+        eprintln!("[domain] Note: --no-cache has no effect on native verified domains");
+    }
+    let cfg = match check_solver() {
+        Ok(c) => c,
+        Err(e) => return e.print_and_exit(),
+    };
+    let mut worst = 0i32;
+    let mut summary = Vec::new();
+    for (sp, vdom_opt) in specs.iter().zip(per_spec_vdom.iter()) {
+        let label = tools::printable_str(&sp.to_string_lossy());
+        println!("=== {label} ===");
+        if let Some(domain_name) = vdom_opt {
+            let spec_text = match read_utf8_file(sp) {
+                Ok(t) => t,
+                Err(e) => {
+                    let msg = tools::one_line(&match e {
+                        CliErr::Msg(m) | CliErr::Spec(m) => m,
+                    });
+                    println!("[xiryu] ERROR: {msg}");
+                    worst = worst.max(2);
+                    summary.push((label, "ERROR", 2));
+                    continue;
+                }
+            };
+            let (ok, resp, code) = crate::verified_domain_registry::check_verified_domain_spec(
+                &cfg,
+                registry,
+                domain_name,
+                &spec_text,
+                &label,
+                auto_steps,
+                crate::verified_domain_registry::default_max_states(),
+                timeout_s.is_finite().then_some(timeout_s),
+                require_reference,
+                false,
+                false,
+            );
+            if !ok {
+                let ekind = resp
+                    .get("error_kind")
+                    .and_then(Json::as_str)
+                    .unwrap_or("tool");
+                let msg = resp
+                    .get("message")
+                    .and_then(Json::as_str)
+                    .unwrap_or("native domain check failed");
+                let status_label = match ekind {
+                    "spec" => "SPEC ERROR",
+                    "annotation" => "ANNOTATION ERROR",
+                    "domain_mismatch" => "DOMAIN MISMATCH",
+                    "tier_conflict" => "TIER CONFLICT",
+                    "kernel_rejected" => "REJECTED",
+                    _ => "ERROR",
+                };
+                println!("[xiryu] {status_label}: {}", tools::one_line(msg));
+                let rc = code as i32;
+                worst = worst.max(rc);
+                summary.push((label, status_label, rc));
+                continue;
+            }
+            let status = resp
+                .get("status")
+                .and_then(Json::as_str)
+                .unwrap_or("ERROR")
+                .to_string();
+            let printed_code = print_domain_check_response(&resp, verbose, full_trace);
+            let status_ref: &'static str = match status.as_str() {
+                "VERIFIED" => "VERIFIED",
+                "VIOLATION" => "VIOLATION",
+                "INCONCLUSIVE" => "INCONCLUSIVE",
+                "VACUOUS" => "VACUOUS",
+                "REJECTED" => "REJECTED",
+                "SPEC ERROR" => "SPEC ERROR",
+                _ => "ERROR",
+            };
+            worst = worst.max(printed_code);
+            summary.push((label, status_ref, printed_code));
+        } else {
+            let (base, name) = include_base_for_path(sp);
+            let text = read_utf8_file(sp);
+            let source = check_json::Source {
+                text: text.as_deref().unwrap_or_default(),
+                base_dir: base.as_deref(),
+                name: name.as_deref(),
+            };
+            let staged = match text.as_ref() {
+                Ok(_) => run_single_xry_check_staged(&source, auto_steps),
+                Err(e) => Err((crate::evidence::XryFailStage::Parsing, None, e.clone())),
+            };
+            if crate::solver::is_interrupted() {
+                return ExitCode::from(130);
+            }
+            let status = match staged {
+                Ok((spec, out)) => {
+                    print_check_result_opts(&spec, &out, full_trace);
+                    out.status
+                }
+                Err((_, _, e)) => {
+                    println!("{}", e.line());
+                    if matches!(e, CliErr::Spec(_)) {
+                        "SPEC ERROR"
+                    } else {
+                        "ERROR"
+                    }
+                }
+            };
+            let code = tools::check_exit_code(status);
+            worst = worst.max(code);
+            summary.push((label, status, code));
+        }
+    }
+    for (label, status, code) in summary {
+        println!("[xiryu] Summary: exit {code} {status}: {label}");
+    }
+    ExitCode::from(worst as u8)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn check_frontend_plugin_specs(
     manifest_path: &Path,
     specs: &[PathBuf],
@@ -1369,33 +1510,32 @@ fn cmd_check_with_registry(
             output,
         );
     }
-    let resolved_vdom = crate::verified_domain_registry::resolve_verified_domain(
-        registry,
-        domain.as_deref(),
-        specs.first().map(PathBuf::as_path),
-    );
-    if let Some(vdom) = resolved_vdom {
-        if recheck_bundle || proof_bundle.is_some() {
-            return CliErr::msg("proof bundles are not supported with native VerifiedDomain specs")
-                .print_and_exit();
-        }
-        return check_verified_domain_specs(
-            vdom.name(),
-            &specs,
-            auto_steps,
-            emit_xry.as_deref(),
-            verbose,
-            no_cache,
-            reference_timeout,
-            reference_memory,
-            require_reference,
-            full_trace,
-            evidence,
-            output,
-            registry,
-        );
-    }
     if let Some(ref dom) = domain {
+        if let Some(vdom) = crate::verified_domain_registry::resolve_verified_domain(
+            registry,
+            Some(dom.as_str()),
+            specs.first().map(PathBuf::as_path),
+        ) {
+            if recheck_bundle || proof_bundle.is_some() {
+                return CliErr::msg("proof bundles are not supported with native VerifiedDomain specs")
+                    .print_and_exit();
+            }
+            return check_verified_domain_specs(
+                vdom.name(),
+                &specs,
+                auto_steps,
+                emit_xry.as_deref(),
+                verbose,
+                no_cache,
+                reference_timeout,
+                reference_memory,
+                require_reference,
+                full_trace,
+                evidence,
+                output,
+                registry,
+            );
+        }
         return check_decl_specs(
             dom,
             &specs,
@@ -1410,6 +1550,64 @@ fn cmd_check_with_registry(
             evidence,
             output,
             raw_args,
+        );
+    }
+
+    let per_spec_vdom: Vec<Option<&str>> = specs
+        .iter()
+        .map(|sp| {
+            crate::verified_domain_registry::resolve_verified_domain(registry, None, Some(sp))
+                .map(|v| v.name())
+        })
+        .collect();
+    if per_spec_vdom.iter().any(Option::is_some) {
+        if recheck_bundle || proof_bundle.is_some() {
+            return CliErr::msg("proof bundles are not supported with native VerifiedDomain specs")
+                .print_and_exit();
+        }
+        let first_vdom = per_spec_vdom[0];
+        let homogeneous = per_spec_vdom.iter().all(|v| *v == first_vdom);
+        if homogeneous {
+            let dom_name = first_vdom.expect("some spec matched a VerifiedDomain");
+            return check_verified_domain_specs(
+                dom_name,
+                &specs,
+                auto_steps,
+                emit_xry.as_deref(),
+                verbose,
+                no_cache,
+                reference_timeout,
+                reference_memory,
+                require_reference,
+                full_trace,
+                evidence,
+                output,
+                registry,
+            );
+        }
+        if emit_xry.is_some() {
+            return CliErr::msg(
+                "--emit-xry is not supported for mixed-format batches without --domain",
+            )
+            .print_and_exit();
+        }
+        if output.enabled() {
+            return CliErr::msg(
+                "--json / --json-out cannot mix core .xry and auto-detected domain specs in one report; pass them separately or use one format per run",
+            )
+            .print_and_exit();
+        }
+        return check_mixed_auto_specs(
+            &specs,
+            &per_spec_vdom,
+            auto_steps,
+            verbose,
+            no_cache,
+            reference_timeout,
+            reference_memory,
+            require_reference,
+            full_trace,
+            registry,
         );
     }
 
@@ -2304,6 +2502,29 @@ fn cmd_meta_with_registry(
                 return ExitCode::from(code);
             }
             crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
+                let mut unsupported = Vec::new();
+                if verify_mutants_tv {
+                    unsupported.push("--verify-mutants-tv");
+                }
+                if auto_steps.is_some() {
+                    unsupported.push("--auto-steps");
+                }
+                if strict {
+                    unsupported.push("--strict");
+                }
+                if no_reachability {
+                    unsupported.push("--no-reachability");
+                }
+                if include_synthetic {
+                    unsupported.push("--include-synthetic");
+                }
+                if !unsupported.is_empty() {
+                    return CliErr::msg(format!(
+                        "{} not supported with Tier 2 --frontend-plugin",
+                        unsupported.join(" / ")
+                    ))
+                    .print_and_exit();
+                }
                 let loaded = match crate::frontend_plugin_stdio::compile_tier2_manifest(
                     &manifest,
                     &spec_text,
@@ -2379,6 +2600,45 @@ fn cmd_meta_with_registry(
         domain.as_deref(),
         Some(&spec_path),
     ) {
+        let mut unsupported = Vec::new();
+        if depth.is_some() {
+            unsupported.push("--depth");
+        }
+        if auto_steps.is_some() {
+            unsupported.push("--auto-steps");
+        }
+        if strict {
+            unsupported.push("--strict");
+        }
+        if verify_mutants_tv {
+            unsupported.push("--verify-mutants-tv");
+        }
+        if no_reachability {
+            unsupported.push("--no-reachability");
+        }
+        if check_properties {
+            unsupported.push("--check-properties");
+        }
+        if !matches!(observation, Json::Null) {
+            unsupported.push("--obs");
+        }
+        if traceability {
+            unsupported.push("--traceability");
+        }
+        if check_liveness_support {
+            unsupported.push("--check-liveness-support");
+        }
+        if check_reachability {
+            unsupported.push("--check-reachability");
+        }
+        if !unsupported.is_empty() {
+            return CliErr::msg(format!(
+                "{} not supported with native domain {:?}",
+                unsupported.join(" / "),
+                vdom.name()
+            ))
+            .print_and_exit();
+        }
         let cfg = SolverConfig {
             cadical: match find_cadical() {
                 Ok(p) => p,

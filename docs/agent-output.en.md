@@ -57,8 +57,9 @@ list different fields, that has a single step, or in which a value changes while
 (e.g. a set `["a", "b"]` becoming `["a, b"]`, both printed `{a, b}`), is printed in full without the legend.
 The renderer re-expands what it printed and stops with exit 2 if that does not give every full step, or if a
 printed `(no change)` / omitted field would hide a value change. Changes are detected type-strictly at every depth
-(`[true]` to `[1]` is a change), in the text and in the JSON `changes[].set`. With `-v`, the unconfirmed
-translator `.xry` trace uses the core diff form. `--full-trace` (on `check --domain` and `domain verify`) prints
+(`[true]` to `[1]` is a change), in the text and in the JSON `changes[].set`. With `-v` (or when no independent
+`witness` exists, such as Tier 2 `--frontend-plugin` runs), the unconfirmed translator `.xry` trace uses the core
+diff form without a synthetic `step` counter. `--full-trace` (on `check --domain` and `domain verify`) prints
 full steps, identical to the output before Issue #36.
 
 ## `check --domain --json` (`xiryu-domain-check/v1`)
@@ -82,8 +83,14 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
     In a declarative DSFL an int or enum variable named like a step field (or `variables`) is kept apart from it. It
     stands in the state field `variables`: `{"step":1,"transition":"up","variables":{"step":0},"true":[]}`. If one of
     them changes, `set` has the whole `variables` object. The text prints them as `step=0`, like any other variable.
-  - `translator_trace`: null unless `-v` (as in the human output); otherwise the core `trace` form
-    (`{kind, format, loop_start, initial, changes}` or `states`).
+  - `translator_trace`: null unless `-v` for `--domain` declarative/Python runs (as in the human output),
+    or emitted without `-v` when no `witness` is present (e.g., Tier 2 `--frontend-plugin` runs, which never
+    populate `witness` from translator-side pipeline traces); otherwise the core `trace` form
+    (`{kind, format, loop_start, initial, changes}` or `states`, with no synthetic `step` counter so stuttering
+    steps produce empty diffs).
+  - Bounded `mode ltl`: when explicit search finds an infinite fair counterexample beyond `steps`, the result
+    is `status: "INCONCLUSIVE"`, `phase: "bounded_ltl_beyond_bound"`, `exit_code: 3`, `assurance: "none"`
+    (with `--evidence`, `evidence.assumptions` includes `bounded_ltl_counterexample_beyond_bound`).
   - `status` of an error record: `SPEC ERROR`, `ERROR` or `DOMAIN MISMATCH` (`exit_code` 2, `error` set).
 - `--json` prints one compact line and nothing else on stdout; gate and progress lines go to stderr. A single
   spec that fails keeps its one-line stderr error. `--json-out PATH` writes the same line to PATH and keeps the

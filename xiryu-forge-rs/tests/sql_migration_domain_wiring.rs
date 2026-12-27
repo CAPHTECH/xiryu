@@ -661,3 +661,108 @@ fn all_eight_commands_and_prove_rejection_run_without_python() {
         "prove: stderr={stderr}"
     );
 }
+
+#[test]
+fn check_mixed_auto_detected_sqlm_and_xry_resolves_per_file() {
+    // Forward order: .sqlm first, .xry second.
+    let out = run_xiryu(&[
+        "check",
+        "examples/db/expand_contract_safe.sqlm",
+        "examples/conformance/booking.xry",
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout}\nstderr={stderr}");
+    assert!(stdout.contains("=== examples/db/expand_contract_safe.sqlm ==="), "{stdout}");
+    assert!(stdout.contains("=== examples/conformance/booking.xry ==="), "{stdout}");
+    assert!(
+        stdout.contains("[xiryu] Summary: exit 0 VERIFIED: examples/db/expand_contract_safe.sqlm"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("[xiryu] Summary: exit 0 VERIFIED: examples/conformance/booking.xry"),
+        "{stdout}"
+    );
+
+    // Reverse order: .xry first, .sqlm second.
+    let rev = run_xiryu(&[
+        "check",
+        "examples/conformance/booking.xry",
+        "examples/db/expand_contract_safe.sqlm",
+    ]);
+    let r_out = String::from_utf8_lossy(&rev.stdout);
+    let r_err = String::from_utf8_lossy(&rev.stderr);
+    assert_eq!(rev.status.code(), Some(0), "stdout={r_out}\nstderr={r_err}");
+    assert!(
+        r_out.contains("[xiryu] Summary: exit 0 VERIFIED: examples/conformance/booking.xry"),
+        "{r_out}"
+    );
+    assert!(
+        r_out.contains("[xiryu] Summary: exit 0 VERIFIED: examples/db/expand_contract_safe.sqlm"),
+        "{r_out}"
+    );
+
+    // Mixed batch under --json fails closed with exit 2 (incompatible schemas).
+    let j_out = run_xiryu(&[
+        "check",
+        "--json",
+        "examples/db/expand_contract_safe.sqlm",
+        "examples/conformance/booking.xry",
+    ]);
+    let j_err = String::from_utf8_lossy(&j_out.stderr);
+    assert_eq!(j_out.status.code(), Some(2), "stderr={j_err}");
+    assert!(j_err.contains("cannot mix core .xry and auto-detected domain specs"), "{j_err}");
+}
+
+#[test]
+fn meta_native_verified_domain_rejects_unsupported_flags() {
+    let cases: &[(&[&str], &str)] = &[
+        (&["--auto-steps", "16"], "--auto-steps"),
+        (&["--verify-mutants-tv"], "--verify-mutants-tv"),
+        (&["--strict"], "--strict"),
+        (&["--depth", "4"], "--depth"),
+        (&["--no-reachability"], "--no-reachability"),
+        (&["--check-properties"], "--check-properties"),
+        (&["--traceability"], "--traceability"),
+        (&["--check-liveness-support"], "--check-liveness-support"),
+        (&["--check-reachability"], "--check-reachability"),
+    ];
+    for (flags, expected) in cases {
+        let mut args = vec!["meta", "--domain", "sql_migration"];
+        args.extend_from_slice(flags);
+        args.push("examples/db/expand_contract_safe.sqlm");
+        let out = run_xiryu(&args);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "flags={flags:?}: stdout={stdout}\nstderr={stderr}"
+        );
+        assert!(
+            stderr.contains(expected) && stderr.contains("not supported with native domain \"sql_migration\""),
+            "flags={flags:?}: unexpected stderr={stderr}"
+        );
+    }
+
+    // --obs requires --json-out; verify it is also rejected cleanly before dispatch.
+    let dir = TempDir::new("xiryu-meta-obs-reject");
+    let obs_path = dir.write("obs.toml", TINY_OBS_TOML);
+    let out_path = dir.0.join("report.json");
+    let out = run_xiryu(&[
+        "meta",
+        "--domain",
+        "sql_migration",
+        "--obs",
+        obs_path.to_str().unwrap(),
+        "--json-out",
+        out_path.to_str().unwrap(),
+        "examples/db/expand_contract_safe.sqlm",
+    ]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr={stderr}");
+    assert!(
+        stderr.contains("--obs") && stderr.contains("not supported with native domain \"sql_migration\""),
+        "unexpected stderr={stderr}"
+    );
+}

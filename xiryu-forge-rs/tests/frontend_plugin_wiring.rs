@@ -885,13 +885,240 @@ fn tier2_reserved_variable_name_step_is_nested_under_variables() {
     assert!(res.get("witness").is_some_and(|w| matches!(w, Json::Null)));
     let tt = res.get("translator_trace").expect("translator_trace field");
     let init = tt.get("initial").expect("translator_trace.initial");
-    assert_eq!(init.get("step").and_then(Json::as_i64), Some(0));
+    assert!(
+        init.get("step").is_none(),
+        "synthetic step counter must not appear in translator_trace: {init:?}"
+    );
     assert_eq!(
         init.get("variables")
             .and_then(|v| v.get("step"))
             .and_then(Json::as_bool),
         Some(false)
     );
+    let changes = tt
+        .get("changes")
+        .and_then(Json::as_array)
+        .expect("translator_trace.changes");
+    assert_eq!(changes.len(), 1);
+    assert!(
+        changes[0].get("step").is_none(),
+        "synthetic step counter must not appear in translator_trace diff: {:?}",
+        changes[0]
+    );
+}
+
+#[test]
+fn tier2_stuttering_translator_trace_omits_synthetic_step_counter() {
+    let tmp = TempDir::new("tier2-stutter-trace");
+    let tr_py = tmp.path.join("stutter_tr.py");
+    let ref_py = tmp.path.join("stutter_ref.py");
+    let dummy_spec = tmp.path.join("stutter.st");
+    fs::write(&dummy_spec, "stutter\n").unwrap();
+
+    fs::write(
+        &tr_py,
+        r#"import json, sys
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "lower"
+schema = """
+[domain]
+name = "stutter_step_sm"
+description = "Stuttering Tier 2 test domain"
+default_mode = "ltl"
+allowed_modes = ["ltl"]
+default_steps = 1
+
+[limits]
+max_steps = 8
+max_states = 8
+max_enums = 4
+max_enum_values = 8
+max_flags = 4
+max_ints = 0
+max_int_width = 0
+max_roles = 1
+max_users = 1
+max_records = 0
+max_transitions = 8
+
+[features]
+state_machine = true
+initial_required = true
+roles = true
+users = true
+flags = true
+vars = false
+ints = false
+enums = false
+init = true
+assume = false
+actions = true
+raw_trans = false
+raw_forbid = false
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.must_reach]
+kind = "always_eventually"
+params = [{ name = "from_state", type = "state" }, { name = "to_state", type = "state" }]
+trigger = "state == {from_state}"
+goal = "state == {to_state}"
+"""
+dsl = """
+mode ltl
+steps 1
+roles u
+states s0, s1
+initial s0
+flags step
+transition idle: s0 -> s0 by u
+must_reach s0 -> s1
+"""
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "schema_toml": schema, "dsl_text": dsl}))
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        &ref_py,
+        r#"import json, sys
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "semantics"
+sem = {
+    "mode": "ltl",
+    "horizon": 1,
+    "vars": [
+        {"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1"]},
+        {"name": "flg_step", "kind": "bool", "values": [True, False]},
+    ],
+    "transitions": [{
+        "name": "act_idle",
+        "label": "idle",
+        "rel": ["and", [
+            ["cur", "wf_state", "st_s0"],
+            ["next", "wf_state", "st_s0"],
+            ["or", [
+                ["and", [["cur", "flg_step", True], ["next", "flg_step", True]]],
+                ["and", [["cur", "flg_step", False], ["next", "flg_step", False]]],
+            ]],
+        ]],
+    }],
+    "init": ["and", [["cur", "wf_state", "st_s0"], ["cur", "flg_step", False]]],
+    "assume": ["const", True],
+    "bad": ["const", False],
+    "eventuallies": [],
+    "always_eventuallies": [[["cur", "wf_state", "st_s0"], ["cur", "wf_state", "st_s1"]]],
+    "justices": [],
+    "compassions": [],
+}
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}))
+"#,
+    )
+    .unwrap();
+
+    let manifest = tmp.path.join("stutter_tier2.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"stutter_step_sm\"\ntranslator = [{py:?}, {tr:?}]\nreference = [{py:?}, {rf:?}]\n",
+            py = python3(),
+            tr = tr_py.to_string_lossy(),
+            rf = ref_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    // JSON output: no synthetic `step` counter, real `variables.step` preserved, empty stutter diff.
+    let j_out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        "--json",
+        dummy_spec.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run stuttering tier2 json");
+    let j_stdout = String::from_utf8_lossy(&j_out.stdout);
+    let j_stderr = String::from_utf8_lossy(&j_out.stderr);
+    assert_eq!(j_out.status.code(), Some(1), "stdout:\n{j_stdout}\nstderr:\n{j_stderr}");
+    let doc = parse_json(j_stdout.trim()).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(res.get("status").and_then(Json::as_str), Some("VIOLATION"));
+    let tt = res.get("translator_trace").expect("translator_trace");
+    let init = tt.get("initial").expect("translator_trace.initial");
+    assert!(init.get("step").is_none(), "init: {init:?}");
+    assert_eq!(
+        init.get("variables")
+            .and_then(|v| v.get("step"))
+            .and_then(Json::as_bool),
+        Some(false)
+    );
+    let changes = tt
+        .get("changes")
+        .and_then(Json::as_array)
+        .expect("translator_trace.changes");
+    assert_eq!(changes.len(), 1);
+    let Json::Object(delta) = &changes[0] else {
+        panic!("expected object diff, got {:?}", changes[0]);
+    };
+    assert!(delta.is_empty(), "stuttering step must have empty diff, got {delta:?}");
+
+    // Human output: prints `(no change)` and never `step==1`.
+    let t_out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        dummy_spec.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run stuttering tier2 text");
+    let t_stdout = String::from_utf8_lossy(&t_out.stdout);
+    let t_stderr = String::from_utf8_lossy(&t_out.stderr);
+    assert_eq!(t_out.status.code(), Some(1), "stdout:\n{t_stdout}\nstderr:\n{t_stderr}");
+    assert!(
+        t_stdout.contains("Step 1: (no change)"),
+        "expected stuttering '(no change)' line:\n{t_stdout}"
+    );
+    assert!(!t_stdout.contains("step==1"), "unexpected synthetic step==1:\n{t_stdout}");
+}
+
+#[test]
+fn tier2_meta_rejects_unsupported_flags_including_verify_mutants_tv() {
+    let cases: &[(&[&str], &str)] = &[
+        (&["--verify-mutants-tv"], "--verify-mutants-tv"),
+        (&["--auto-steps", "8"], "--auto-steps"),
+        (&["--strict"], "--strict"),
+        (&["--no-reachability"], "--no-reachability"),
+        (&["--include-synthetic"], "--include-synthetic"),
+    ];
+    for (flags, expected) in cases {
+        let mut args = vec!["meta", "--frontend-plugin", "examples/plugins/tier2.toml"];
+        args.extend_from_slice(flags);
+        args.push("examples/plugins/sample.kv");
+        let out = make_cmd(&args).output().expect("run tier2 meta with unsupported flag");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "flags={flags:?}: stdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains(expected) && stderr.contains("not supported with Tier 2 --frontend-plugin"),
+            "flags={flags:?}: unexpected stderr:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("WARNING: unsandboxed external stdio plugin execution"),
+            "flags={flags:?}: must fail before spawning plugin:\n{stderr}"
+        );
+    }
 }
 
 #[test]
