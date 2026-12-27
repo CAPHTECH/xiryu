@@ -1240,3 +1240,28 @@ fn sql_migration_emit_xry_write_failure_emits_json_error_and_overwrites_stale_re
         );
     }
 }
+
+#[test]
+fn native_sql_migration_batch_prints_summary_lines() {
+    let dir = TempDir::new("xiryu-r48-sqlm-batch-sum");
+    let missing = dir.0.join("missing.sqlm");
+    let missing_s = missing.to_string_lossy().into_owned();
+    let out = run_xiryu(&[
+        "check",
+        "--domain",
+        "sql_migration",
+        "examples/db/expand_contract_safe.sqlm",
+        &missing_s,
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stdout={stdout}\nstderr={stderr}");
+    assert!(
+        stdout.contains("[xiryu] Summary: exit 0 VERIFIED: examples/db/expand_contract_safe.sqlm"),
+        "missing VERIFIED summary line:\n{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("[xiryu] Summary: exit 2 ERROR: {missing_s}")),
+        "missing ERROR summary line:\n{stdout}"
+    );
+}

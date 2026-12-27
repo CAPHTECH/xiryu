@@ -412,6 +412,7 @@ fn check_verified_domain_specs(
     };
     let multi = specs.len() > 1;
     let mut worst = 0i32;
+    let mut summary: Vec<(String, String, i32)> = Vec::new();
     for sp in specs {
         let safe_path = tools::printable_str(&sp.to_string_lossy());
         if multi && !output.stdout {
@@ -440,6 +441,7 @@ fn check_verified_domain_specs(
                 });
                 report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
                 worst = worst.max(2);
+                summary.push((safe_path, "ERROR".to_string(), 2));
                 continue;
             }
         };
@@ -500,6 +502,7 @@ fn check_verified_domain_specs(
                 ev,
             );
             worst = worst.max(code as i32);
+            summary.push((safe_path, status_label.to_string(), code as i32));
             continue;
         }
         let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
@@ -539,6 +542,7 @@ fn check_verified_domain_specs(
                     });
                     report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
                     worst = worst.max(2);
+                    summary.push((safe_path, "ERROR".to_string(), 2));
                     continue;
                 }
             }
@@ -565,6 +569,12 @@ fn check_verified_domain_specs(
             print_domain_check_response(&resp, verbose, full_trace)
         };
         worst = worst.max(printed_code);
+        summary.push((safe_path, status.to_string(), printed_code));
+    }
+    if multi && !output.stdout {
+        for (safe_path, status_label, code) in summary {
+            println!("[xiryu] Summary: exit {code} {status_label}: {safe_path}");
+        }
     }
     output.finish(Some(domain_name), worst)
 }
@@ -846,6 +856,7 @@ fn check_frontend_plugin_specs(
     };
     let multi = specs.len() > 1;
     let mut worst = 0i32;
+    let mut summary: Vec<(String, String, i32)> = Vec::new();
     let templates_dir = templates_dir_if_present().map(|p| p.to_string_lossy().into_owned());
 
     for sp in specs {
@@ -891,6 +902,7 @@ fn check_frontend_plugin_specs(
                     ev,
                 );
                 worst = worst.max(2);
+                summary.push((safe_path, "ERROR".to_string(), 2));
                 continue;
             }
         };
@@ -930,6 +942,7 @@ fn check_frontend_plugin_specs(
                             ev,
                         );
                         worst = worst.max(code as i32);
+                        summary.push((safe_path, status_label.to_string(), code as i32));
                         continue;
                     }
                 };
@@ -1000,6 +1013,7 @@ fn check_frontend_plugin_specs(
                             ev,
                         );
                         worst = worst.max(code as i32);
+                        summary.push((safe_path, "TIER CONFLICT".to_string(), code as i32));
                         continue;
                     }
                 } else if evidence {
@@ -1129,7 +1143,15 @@ fn check_frontend_plugin_specs(
                 ev,
             );
             worst = worst.max(code as i32);
+            summary.push((safe_path, status_label.to_string(), code as i32));
             continue;
+        }
+        if let Some(arr) = resp.get("auto_steps_log").and_then(Json::as_array) {
+            for item in arr {
+                if let Some(line) = item.as_str() {
+                    eprintln!("{line}");
+                }
+            }
         }
         let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
         if matches!(status, "VERIFIED" | "VIOLATION") {
@@ -1188,6 +1210,7 @@ fn check_frontend_plugin_specs(
                         ev,
                     );
                     worst = worst.max(2);
+                    summary.push((safe_path, "ERROR".to_string(), 2));
                     continue;
                 }
             }
@@ -1213,8 +1236,14 @@ fn check_frontend_plugin_specs(
         } else {
             print_domain_check_response(&resp, verbose, full_trace)
         };
-        let _ = &mut resp;
         worst = worst.max(printed_code);
+        summary.push((safe_path, status.to_string(), printed_code));
+        let _ = &mut resp;
+    }
+    if multi && !output.stdout {
+        for (safe_path, status_label, code) in summary {
+            println!("[xiryu] Summary: exit {code} {status_label}: {safe_path}");
+        }
     }
     output.finish(Some(domain_label), worst)
 }

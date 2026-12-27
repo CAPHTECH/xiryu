@@ -1823,6 +1823,10 @@ print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(
+        stderr.contains("[xiryu] steps=0:"),
+        "expected auto_steps_log retry line on stderr even in --json mode:\n{stderr}"
+    );
 
     let doc = parse_json(stdout.trim()).expect("valid json");
     let res = doc
@@ -5037,6 +5041,38 @@ fn domain_and_frontend_plugin_conflict_clears_stale_json_out() {
     assert!(
         !json_out.exists(),
         "stale --json-out report must be removed on --domain + --frontend-plugin conflict"
+    );
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}
+
+#[test]
+fn frontend_plugin_batch_prints_summary_lines() {
+    let tmp = TempDir::new("r48-plugin-batch-sum");
+    let missing = tmp.path.join("missing.kv");
+    let missing_s = missing.to_string_lossy().into_owned();
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier1.toml",
+        "examples/plugins/sample.kv",
+        &missing_s,
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run frontend plugin batch");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(
+        stdout.contains("[xiryu] Summary: exit 0 VERIFIED: examples/plugins/sample.kv"),
+        "missing VERIFIED summary line:\n{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("[xiryu] Summary: exit 2 ERROR: {missing_s}")),
+        "missing ERROR summary line:\n{stdout}"
     );
     assert!(
         !repo_root().join("examples/plugins/__pycache__").exists(),
