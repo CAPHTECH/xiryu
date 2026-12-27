@@ -99,9 +99,11 @@ impl<'a> PcRegistry<'a> {
     }
 
     fn is_pc_var(&self, name: &str) -> bool {
-        name.ends_with(PC_SUFFIX)
-            || self.domain_names.contains(name)
-            || self.xry_names.contains(name)
+        name.ends_with(PC_SUFFIX) || self.domain_names.contains(name)
+    }
+
+    fn is_pc_modified_var(&self, name: &str) -> bool {
+        self.is_pc_var(name) || self.xry_names.contains(name)
     }
 }
 
@@ -453,7 +455,7 @@ fn validate_modified_list(
         .collect();
     let mut seen: HashSet<&str> = HashSet::with_capacity(modified.len());
     for mod_var in modified {
-        if registry.is_pc_var(mod_var) {
+        if registry.is_pc_modified_var(mod_var) {
             return Err(DeclError::spec(format!(
                 "direct modification of sequence PC `{mod_var}` is forbidden at {site}"
             )));

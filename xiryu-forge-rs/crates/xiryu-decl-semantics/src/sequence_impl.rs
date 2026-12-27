@@ -78,7 +78,11 @@ impl<'a> SequencePcIndex<'a> {
     }
 
     fn mentions_pc(&self, name: &str) -> bool {
-        name.ends_with(PC_SUFFIX) || self.domains.contains(name) || self.xry_vars.contains(name)
+        name.ends_with(PC_SUFFIX) || self.domains.contains(name)
+    }
+
+    fn mentions_pc_modified(&self, name: &str) -> bool {
+        self.mentions_pc(name) || self.xry_vars.contains(name)
     }
 }
 
@@ -472,7 +476,7 @@ fn check_modified_vars(
         .collect();
     let mut seen: HashSet<&str> = HashSet::with_capacity(modified.len());
     for name in modified {
-        if pc_index.mentions_pc(name) {
+        if pc_index.mentions_pc_modified(name) {
             return Err(DeclError::spec(format!(
                 "direct modification of sequence PC `{name}` forbidden in {context}"
             )));

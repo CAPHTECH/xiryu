@@ -1843,3 +1843,44 @@ fn e2e_sequence_refine_violation_uses_step_action_label() {
         "raw internal sequence action name leaked:\n{so}"
     );
 }
+
+#[test]
+fn e2e_sequence_user_var_named_like_generated_pc_xry_name() {
+    let dir = temp_dir("user_var_pc_xry_name");
+    let spec = dir.join("user_var_seq_2_tx_pc.dsl");
+    std::fs::write(
+        &spec,
+        r#"
+mode bmc
+steps 4
+var prepared
+var seq_2_tx_pc
+init not prepared and not seq_2_tx_pc
+sequence tx {
+  step prepare: set prepared
+}
+action tick: when not seq_2_tx_pc set seq_2_tx_pc
+forbid tx.pc == done and not prepared
+"#,
+    )
+    .expect("write spec");
+
+    let out = run_xiryu(&["check", "--domain", "cluster", "--json", spec.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let so = stdout_str(&out);
+    let se = stderr_str(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "expected VERIFIED exit 0\nstdout={so}\nstderr={se}"
+    );
+    assert!(
+        so.contains("\"status\":\"VERIFIED\""),
+        "expected VERIFIED in json output:\n{so}"
+    );
+    assert!(
+        so.contains("\"assurance\":\"declarative+tv+explore\""),
+        "expected declarative+tv+explore in json output:\n{so}"
+    );
+}
