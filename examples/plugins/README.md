@@ -14,10 +14,11 @@ Zero-dependency Python 3 (stdlib-only) sample plugins demonstrating the
 - `tier1.toml` / `tier1_plugin.py` — Tier 1 single frontend (`op: "compile"`).
   Emits `external_frontend` disclosure and marks lowering as unproved.
 - `tier2.toml` / `tier2_translator.py` / `tier2_reference.py` — Tier 2
-  two-executable plugin (`op: "lower"` and `op: "semantics"` in separate
-  executables). Validated directly by 1-step DRAT translation validation
-  (`xiryu-kernel`); fails closed with `DOMAIN MISMATCH` (exit 2) if Path A and
-  Path B disagree.
+  distinct-command plugin (`op: "lower"` and `op: "semantics"` invoked via
+  distinct `argv` lists; shared interpreters like `python3` are allowed and do
+  not prove distinct underlying binaries or independent authors). Validated
+  directly by 1-step DRAT translation validation (`xiryu-kernel`); fails closed
+  with `DOMAIN MISMATCH` (exit 2) if Path A and Path B disagree.
 - `sample.kv` — safe minimal key-value state-machine spec.
 - `sample_v2.kv` — modified version of `sample.kv` (for `xiryu diff`).
 

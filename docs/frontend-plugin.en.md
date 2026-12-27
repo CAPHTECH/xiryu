@@ -34,7 +34,7 @@ max_json_nodes = 65536
 max_diagnostic_chars = 512
 ```
 
-### Tier 2: two separate executables (direct 1-step DRAT TV)
+### Tier 2: two distinct commands (direct 1-step DRAT TV)
 
 ```toml
 [plugin]
@@ -49,7 +49,10 @@ timeout_ms = 30000
 ```
 
 `translator` and `reference` must be non-empty and distinct command arrays;
-identical `argv` lists fail closed with exit code `2`.
+identical `argv` lists fail closed with exit code `2`. Shared interpreters with
+distinct script/argument lists (such as `python3`) are permitted;
+`distinct_commands: true` records only that `translator.argv != reference.argv`
+and does **not** prove distinct underlying binaries or independent authors.
 
 Relative `argv[0]` paths containing a path separator are resolved relative to
 the manifest directory, and the subprocess working directory is set to the
@@ -76,7 +79,11 @@ node counts `> max_json_nodes` fail closed with exit `2`):
 - Tier 2 Path A success: `{"protocol":"xiryu-frontend/v1","ok":true,"schema_toml":"...","dsl_text":"..."}`
   (must **not** include non-null `origin` or `#: x.frontend.origin:`).
 - Tier 2 Path B success: `{"protocol":"xiryu-frontend/v1","ok":true,"semantics":{...}}`
-  (`semantics` matches `BSemantics::from_json_at`).
+  (`semantics` matches `BSemantics::from_json_at`). Duplicate `vars[*].name`,
+  duplicate `transitions[*].name`, and duplicate values within any non-bool
+  `vars[*].values` fail closed with `InvalidSemantics` (exit `2`) before TV
+  runs. Duplicate transition display `label` values remain permitted because
+  correspondence keys transitions by `name`.
 
 ## CLI usage & supported commands
 
@@ -104,7 +111,10 @@ Pass `--frontend-plugin <manifest.toml>` (cannot be combined with `--domain`):
   (`reference`) and performs direct 1-step DRAT TV via `xiryu-kernel` with zero
   single-path fallback. Sets `evidence.surface = "native_verified_domain"`,
   `evidence.native_domain.present = true`, and
-  `evidence.frontend_plugin = {"protocol":"xiryu-frontend/v1","mode":"tier2","domain":"...","sandboxed":false,"separate_executables":true}`.
+  `evidence.frontend_plugin = {"protocol":"xiryu-frontend/v1","mode":"tier2","domain":"...","sandboxed":false,"distinct_commands":true}`.
+  (`distinct_commands: true` records only that `translator.argv != reference.argv`;
+  shared interpreters such as `python3` are allowed, and this field does not
+  prove distinct underlying binaries or independent authors.)
   Discloses residual correlated-misreading risk
   (`native_domain_correlated_misreading_risk`) in `unmodeled`.
   In `xiryu meta`, the base model passes 1-step DRAT TV while mutations run on

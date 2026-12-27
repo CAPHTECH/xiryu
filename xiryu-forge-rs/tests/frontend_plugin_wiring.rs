@@ -401,7 +401,11 @@ fn tier2_check_passes_direct_tv_and_discloses_native_domain() {
     assert_eq!(fp.get("mode").and_then(Json::as_str), Some("tier2"));
     assert_eq!(fp.get("domain").and_then(Json::as_str), Some("sample_kv_sm"));
     assert_eq!(fp.get("sandboxed").and_then(Json::as_bool), Some(false));
-    assert_eq!(fp.get("separate_executables").and_then(Json::as_bool), Some(true));
+    assert_eq!(fp.get("distinct_commands").and_then(Json::as_bool), Some(true));
+    assert!(
+        fp.get("separate_executables").is_none(),
+        "must not emit overclaiming separate_executables field"
+    );
     assert!(ev.get("external_frontend").is_none());
 }
 
@@ -611,7 +615,7 @@ fn timeout_stdout_cap_bad_json_wrong_protocol_and_prove_rejection() {
     .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("distinct executables"),
+        String::from_utf8_lossy(&out.stderr).contains("distinct argv lists"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );

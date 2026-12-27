@@ -291,7 +291,7 @@ pub fn load_manifest(path: &Path) -> Result<PluginManifest, FrontendPluginError>
             let reference_argv = require_string_array(plugin_tbl, "reference", "[plugin]")?;
             if translator_argv == reference_argv {
                 return Err(FrontendPluginError::InvalidConfig {
-                    detail: "tier2 translator and reference commands must be distinct executables"
+                    detail: "tier2 translator and reference commands must have distinct argv lists"
                         .to_string(),
                 });
             }
@@ -1143,7 +1143,7 @@ pub(crate) fn tier2_plugin_failure_evidence(
             ("mode".to_string(), Json::Str("tier2".to_string())),
             ("domain".to_string(), Json::Str(domain_name.to_string())),
             ("sandboxed".to_string(), Json::Bool(false)),
-            ("separate_executables".to_string(), Json::Bool(true)),
+            ("distinct_commands".to_string(), Json::Bool(true)),
         ]);
         if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| k == "frontend_plugin") {
             *existing = plugin_val;
