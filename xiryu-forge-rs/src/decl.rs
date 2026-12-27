@@ -1233,6 +1233,7 @@ pub(crate) fn verify_one_decl_with_evidence(
 
     sem_base.horizon = final_steps;
 
+    let translator_trace_kind = crate::cli::check_json::trace_kind(pipe_res.status, &pipe_res.phase);
     let build_res_json = |status: &str,
                           mode_s: &str,
                           phase: &str,
@@ -1252,6 +1253,10 @@ pub(crate) fn verify_one_decl_with_evidence(
             ("steps".to_string(), Json::Int(final_steps as i64)),
             ("detail".to_string(), Json::Str(detail.to_string())),
             ("translator_trace".to_string(), trace_j),
+            (
+                "translator_trace_kind".to_string(),
+                Json::Str(translator_trace_kind.to_string()),
+            ),
             ("translator_loop_start".to_string(), loop_j),
             (
                 "reference_witness".to_string(),

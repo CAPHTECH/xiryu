@@ -933,6 +933,10 @@ pub fn check_verified_domain_spec(
         ("reference_witness".into(), Json::Array(Vec::new())),
         ("translator_trace".into(), translator_trace),
         (
+            "translator_trace_kind".into(),
+            Json::Str(crate::cli::check_json::trace_kind(pipe_res.status, &pipe_res.phase).into()),
+        ),
+        (
             "auto_steps_log".into(),
             Json::Array(auto_steps_log.into_iter().map(Json::Str).collect()),
         ),

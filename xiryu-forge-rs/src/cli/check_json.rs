@@ -221,13 +221,21 @@ fn document(records: Vec<Json>, domain: Option<&str>) -> Json {
     Json::Object(fields)
 }
 
-fn domain_hint(status: &str, mode: &str, phase: &str) -> Option<&'static str> {
+fn domain_hint(
+    status: &str,
+    mode: &str,
+    phase: &str,
+    has_witness: bool,
+    has_translator_trace: bool,
+) -> Option<&'static str> {
     Some(match phase {
         "reference_budget" | "explicit_budget" => "no verdict: raise --reference-timeout (and --reference-memory for Python DSFLs) and rerun",
         "bounded_ltl_beyond_bound" => "raise `steps` or use `mode ltl_complete`: a fair counterexample exists beyond the bound",
         _ => match status {
             "VERIFIED" if matches!(mode, "bmc" | "ltl") => "bounded result: raise the spec's step bound (the DSFL's `steps` keyword, e.g. `horizon`), or use an unbounded mode if the DSFL offers one",
-            "VIOLATION" => "read the witness (domain terms): fix the spec so its last transition is not allowed, or the property if the run is legitimate; rerun",
+            "VIOLATION" if has_witness => "read the witness (domain terms): fix the spec so its last transition is not allowed, or the property if the run is legitimate; rerun",
+            "VIOLATION" if has_translator_trace => "read translator_trace (translator-level .xry trace, not independently confirmed): fix the spec so its last transition is not allowed, or the property if the run is legitimate; rerun",
+            "VIOLATION" => "fix the spec so the violated transition is not allowed, or the property if the run is legitimate; rerun",
             "DOMAIN MISMATCH" => "tool/DSFL problem: two independent implementations disagree; report it, no verdict either way",
             _ => return hint(status, mode, phase),
         }
@@ -340,9 +348,13 @@ pub(super) fn domain_record(
         "" => super::tools::REFERENCE_WITNESS_TITLE,
         s => s,
     };
+    let translator_kind = resp
+        .get("translator_trace_kind")
+        .and_then(Json::as_str)
+        .unwrap_or_else(|| trace_kind(status, phase));
     let translator = t.filter(|_| verbose || w.is_none()).map_or(Json::Null, |rows| {
         let mut fields = vec![
-            ("kind".into(), Json::Str(trace_kind(status, phase).into())),
+            ("kind".into(), Json::Str(translator_kind.into())),
             (
                 "format".into(),
                 Json::Str(if full { "full" } else { "diff" }.into()),
@@ -422,7 +434,8 @@ pub(super) fn domain_record(
         ("translator_trace".into(), translator),
         (
             "hint".into(),
-            domain_hint(status, mode, phase).map_or(Json::Null, |s| Json::Str(s.into())),
+            domain_hint(status, mode, phase, w.is_some(), t.is_some())
+                .map_or(Json::Null, |s| Json::Str(s.into())),
         ),
         (
             "error".into(),
@@ -438,7 +451,7 @@ pub(super) fn domain_record(
     Json::Object(rec_fields)
 }
 
-fn trace_kind(status: &str, phase: &str) -> &'static str {
+pub(crate) fn trace_kind(status: &str, phase: &str) -> &'static str {
     match (status, phase) {
         ("INCONCLUSIVE", "ltl_completeness") => "completeness_witness",
         ("INCONCLUSIVE", _) => "cti",

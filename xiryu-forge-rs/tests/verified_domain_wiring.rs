@@ -1852,3 +1852,112 @@ fn tier2_verified_domain_rejects_non_leading_frontend_origin_key() {
         "expected VerifiedDomainError::TierConflict, got: {err:?}"
     );
 }
+
+#[test]
+fn sql_migration_violation_hint_and_timeout_trace_kind() {
+    let (cadical, kernel) = ensure_env();
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root");
+    let xiryu_bin = PathBuf::from(env!("CARGO_BIN_EXE_xiryu"));
+    let run = |args: &[&str]| {
+        Command::new(&xiryu_bin)
+            .args(args)
+            .current_dir(repo_root)
+            .env("XIRYU_CADICAL", &cadical)
+            .env("XIRYU_KERNEL", &kernel)
+            .output()
+            .expect("run xiryu")
+    };
+
+    // 1. Timeout override under --require-reference preserves translator_trace.kind == "counterexample".
+    let timeout_out = run(&[
+        "check",
+        "--domain",
+        "sql_migration",
+        "--reference-timeout",
+        "0",
+        "--require-reference",
+        "--json",
+        "examples/db/postgres_lock_unsafe.sqlm",
+    ]);
+    let t_stdout = String::from_utf8_lossy(&timeout_out.stdout);
+    let t_stderr = String::from_utf8_lossy(&timeout_out.stderr);
+    assert_eq!(
+        timeout_out.status.code(),
+        Some(3),
+        "stdout:\n{t_stdout}\nstderr:\n{t_stderr}"
+    );
+    let t_doc = parse_json(t_stdout.trim()).expect("valid timeout json");
+    let t_res = t_doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(
+        t_res.get("status").and_then(Json::as_str),
+        Some("INCONCLUSIVE"),
+        "json:\n{t_stdout}"
+    );
+    assert_eq!(
+        t_res.get("phase").and_then(Json::as_str),
+        Some("explicit_budget"),
+        "json:\n{t_stdout}"
+    );
+    assert_eq!(
+        t_res
+            .get("translator_trace")
+            .and_then(|tr| tr.get("kind"))
+            .and_then(Json::as_str),
+        Some("counterexample"),
+        "timeout override must preserve original counterexample kind, json:\n{t_stdout}"
+    );
+
+    // 2. VIOLATION with null witness points hint at translator_trace (not "read the witness").
+    let viol_out = run(&[
+        "check",
+        "--domain",
+        "sql_migration",
+        "--json",
+        "examples/db/postgres_lock_unsafe.sqlm",
+    ]);
+    let v_stdout = String::from_utf8_lossy(&viol_out.stdout);
+    let v_stderr = String::from_utf8_lossy(&viol_out.stderr);
+    assert_eq!(
+        viol_out.status.code(),
+        Some(1),
+        "stdout:\n{v_stdout}\nstderr:\n{v_stderr}"
+    );
+    let v_doc = parse_json(v_stdout.trim()).expect("valid violation json");
+    let v_res = v_doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(
+        v_res.get("status").and_then(Json::as_str),
+        Some("VIOLATION"),
+        "json:\n{v_stdout}"
+    );
+    assert_eq!(
+        v_res.get("witness"),
+        Some(&Json::Null),
+        "sql_migration violation must keep witness null, json:\n{v_stdout}"
+    );
+    assert_eq!(
+        v_res
+            .get("translator_trace")
+            .and_then(|tr| tr.get("kind"))
+            .and_then(Json::as_str),
+        Some("counterexample"),
+        "json:\n{v_stdout}"
+    );
+    let hint = v_res
+        .get("hint")
+        .and_then(Json::as_str)
+        .expect("hint present");
+    assert!(
+        hint.contains("translator_trace") && !hint.contains("read the witness"),
+        "unexpected hint: {hint:?}\njson:\n{v_stdout}"
+    );
+}

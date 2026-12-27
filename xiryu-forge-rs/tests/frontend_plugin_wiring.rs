@@ -3834,3 +3834,106 @@ print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}
         "examples/plugins/__pycache__ must not exist"
     );
 }
+
+#[test]
+fn tier2_violation_hint_and_timeout_trace_kind() {
+    // 1. Timeout override under --require-reference must preserve translator_trace.kind == "counterexample".
+    let timeout_out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "--reference-timeout",
+        "0",
+        "--require-reference",
+        "--json",
+        "examples/plugins/sample_v2.kv",
+    ])
+    .output()
+    .expect("run xiryu tier2 timeout override");
+    let t_stdout = String::from_utf8_lossy(&timeout_out.stdout);
+    let t_stderr = String::from_utf8_lossy(&timeout_out.stderr);
+    assert_eq!(
+        timeout_out.status.code(),
+        Some(3),
+        "stdout:\n{t_stdout}\nstderr:\n{t_stderr}"
+    );
+    let t_doc = parse_json(t_stdout.trim()).expect("valid timeout json");
+    let t_res = t_doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(
+        t_res.get("status").and_then(Json::as_str),
+        Some("INCONCLUSIVE"),
+        "json:\n{t_stdout}"
+    );
+    assert_eq!(
+        t_res.get("phase").and_then(Json::as_str),
+        Some("explicit_budget"),
+        "json:\n{t_stdout}"
+    );
+    assert_eq!(
+        t_res
+            .get("translator_trace")
+            .and_then(|tr| tr.get("kind"))
+            .and_then(Json::as_str),
+        Some("counterexample"),
+        "timeout override must preserve original counterexample kind, json:\n{t_stdout}"
+    );
+
+    // 2. VIOLATION with null witness must point hint at translator_trace (not "read the witness").
+    let viol_out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "--json",
+        "examples/plugins/sample_v2.kv",
+    ])
+    .output()
+    .expect("run xiryu tier2 violation");
+    let v_stdout = String::from_utf8_lossy(&viol_out.stdout);
+    let v_stderr = String::from_utf8_lossy(&viol_out.stderr);
+    assert_eq!(
+        viol_out.status.code(),
+        Some(1),
+        "stdout:\n{v_stdout}\nstderr:\n{v_stderr}"
+    );
+    let v_doc = parse_json(v_stdout.trim()).expect("valid violation json");
+    let v_res = v_doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(
+        v_res.get("status").and_then(Json::as_str),
+        Some("VIOLATION"),
+        "json:\n{v_stdout}"
+    );
+    assert_eq!(
+        v_res.get("witness"),
+        Some(&Json::Null),
+        "tier2 violation must keep witness null, json:\n{v_stdout}"
+    );
+    assert_eq!(
+        v_res
+            .get("translator_trace")
+            .and_then(|tr| tr.get("kind"))
+            .and_then(Json::as_str),
+        Some("counterexample"),
+        "json:\n{v_stdout}"
+    );
+    let hint = v_res
+        .get("hint")
+        .and_then(Json::as_str)
+        .expect("hint present");
+    assert!(
+        hint.contains("translator_trace") && !hint.contains("read the witness"),
+        "unexpected hint: {hint:?}\njson:\n{v_stdout}"
+    );
+
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}
