@@ -1889,3 +1889,88 @@ fn observability_gate_requires_exercise_and_verified_violation_flip() {
     assert_eq!(bad.failures[1].macro_name, "m_dead");
     assert_eq!(bad.failures[1].kind, StepMacroGateFailureKind::Unobservable);
 }
+
+/// Oracle: `[Q5]`/`[Q5c]` joining `label_prefix` and `step.suffix` with `"_"` must never
+/// produce a composed step label containing `"__"`; both `expand_call` and `plan_call_labels`
+/// must reject such boundary underscores with `DeclErrorKind::Spec` (while valid single-`_`
+/// joins succeed).
+#[test]
+fn expand_and_plan_reject_composed_label_with_double_underscore() {
+    let planner = DefaultStepMacroPlanner;
+    let limits = StepMacroLimits::default();
+
+    // 1. Trailing underscore on call_label + leaf suffix "go" -> "roll__go"
+    let simple_defs = vec![def("m", vec![], vec![], vec![leaf("go", "set ok")])];
+    let req_trailing = call_req("seq", "roll_", "m", &[]);
+    assert_eq!(
+        planner
+            .expand_call(&simple_defs, &req_trailing, &limits, &mut fresh_alloc())
+            .expect_err("trailing underscore call_label composing roll__go must fail")
+            .kind,
+        DeclErrorKind::Spec
+    );
+    assert_eq!(
+        planner
+            .plan_call_labels(&simple_defs, &req_trailing, &limits)
+            .expect_err("plan_call_labels must reject roll__go")
+            .kind,
+        DeclErrorKind::Spec
+    );
+
+    // 2. Leading underscore on leaf suffix + call_label "roll" -> "roll__go"
+    let leading_defs = vec![def("m", vec![], vec![], vec![leaf("_go", "set ok")])];
+    let req_leading = call_req("seq", "roll", "m", &[]);
+    assert_eq!(
+        planner
+            .expand_call(&leading_defs, &req_leading, &limits, &mut fresh_alloc())
+            .expect_err("leading underscore leaf suffix composing roll__go must fail")
+            .kind,
+        DeclErrorKind::Spec
+    );
+    assert_eq!(
+        planner
+            .plan_call_labels(&leading_defs, &req_leading, &limits)
+            .expect_err("plan_call_labels must reject roll__go from leading suffix underscore")
+            .kind,
+        DeclErrorKind::Spec
+    );
+
+    // 3. Nested macro step trailing underscore: "roll" + "mid_" + "go" -> "roll_mid__go"
+    let nested_defs = vec![
+        def("inner", vec![], vec![], vec![leaf("go", "set ok")]),
+        def(
+            "outer",
+            vec![],
+            vec![],
+            vec![call_step("mid_", "inner", &[])],
+        ),
+    ];
+    let req_nested = call_req("seq", "roll", "outer", &[]);
+    assert_eq!(
+        planner
+            .expand_call(&nested_defs, &req_nested, &limits, &mut fresh_alloc())
+            .expect_err("nested step suffix trailing underscore composing roll_mid__go must fail")
+            .kind,
+        DeclErrorKind::Spec
+    );
+    assert_eq!(
+        planner
+            .plan_call_labels(&nested_defs, &req_nested, &limits)
+            .expect_err("plan_call_labels must reject roll_mid__go")
+            .kind,
+        DeclErrorKind::Spec
+    );
+
+    // 4. Control case: "roll" + "go" succeeds with "roll_go" in both APIs.
+    let req_ok = call_req("seq", "roll", "m", &[]);
+    let expanded = planner
+        .expand_call(&simple_defs, &req_ok, &limits, &mut fresh_alloc())
+        .expect("control roll_go expansion must succeed");
+    assert_eq!(expanded.steps.len(), 1);
+    assert_eq!(expanded.steps[0].label, "roll_go");
+
+    let planned = planner
+        .plan_call_labels(&simple_defs, &req_ok, &limits)
+        .expect("control roll_go plan_call_labels must succeed");
+    assert_eq!(planned, vec![("roll_go".to_string(), vec!["m".to_string()])]);
+}
