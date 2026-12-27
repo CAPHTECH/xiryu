@@ -1,103 +1,875 @@
-//! Disposable BoDD Phase B implementation stub for the `xiryu-frontend/v1`
+//! Disposable BoDD Phase B implementation of the `xiryu-frontend/v1`
 //! JSON-over-stdio external DSFL plugin protocol (Issue #426).
 //!
-//! Phase A: EMPTY HOLE STUBS ONLY. Replace in a fresh Phase B context against
-//! the frozen contract in `frontend_plugin_spec.rs` and
-//! `tests/frontend_plugin_conformance.rs`.
+//! Implemented strictly against the frozen contract in `frontend_plugin_spec.rs`
+//! and `tests/frontend_plugin_conformance.rs`. Zero external crate dependencies.
 
+use std::fs;
+
+use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
+use xiryu_decl_ir::schema::load_declarative_schema_from_source;
+use xiryu_decl_ir::DeclarativeSpec;
+
+use crate::conformance::strict_json;
 use crate::frontend_plugin_spec::{
-    FrontendPluginEngine, FrontendPluginError, PluginLimits, PluginRole, PluginRunner,
-    PluginRunnerOutput, Tier1PluginConfig, Tier1PluginResponse, Tier1PluginResult,
+    FrontendPluginEngine, FrontendPluginError, PluginCommand, PluginLimits, PluginRole,
+    PluginRunner, PluginRunnerOutput, Tier1PluginConfig, Tier1PluginResponse, Tier1PluginResult,
     Tier2LowerResponse, Tier2PluginConfig, Tier2PluginResult, Tier2SemanticsResponse,
+    FRONTEND_PLUGIN_PROTOCOL, UNSANDBOXED_PLUGIN_WARNING_PREFIX,
 };
 use crate::json::Json;
-use crate::solver::SolverConfig;
-use crate::tv::TvScope;
-use crate::verified_domain_spec::Tier2Assurance;
+use crate::meta_common::printable;
+use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+use crate::meta_origin_spec::{
+    MetaOriginPolicy, EXTERNAL_FRONTEND_ASSUMPTION, EXT_FRONTEND_ORIGIN,
+};
+use crate::solver::{SolverConfig, TempDirGuard};
+use crate::trace_json::{int_str, PyVal, ESC};
+use crate::tv::{validate_translation_for, BSemantics, TvScope};
+use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+use crate::verified_domain_spec::{
+    Tier2Assurance, VerifiedDomainEngine, NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION,
+    NATIVE_DOMAIN_SURFACE,
+};
+use crate::xry_parser::parse_xry_spec;
 
 /// Default stateless engine implementing the `xiryu-frontend/v1` protocol contract.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DefaultFrontendPluginEngine;
 
-impl FrontendPluginEngine for DefaultFrontendPluginEngine {
-    fn unsandboxed_warning(&self, _role: PluginRole, _argv: &[String]) -> String {
-        todo!("ASSUMPTION_NEEDED: Phase B implement FrontendPluginEngine::unsandboxed_warning ([Q4])")
+fn sanitize_diag(s: &str, max_chars: usize) -> String {
+    let prefix: String = s.chars().take(max_chars).collect();
+    printable(&prefix).chars().take(max_chars).collect()
+}
+
+fn validate_limits(limits: &PluginLimits) -> Result<(), FrontendPluginError> {
+    let zero_field = if limits.timeout_ms == 0 {
+        Some("timeout_ms")
+    } else if limits.max_stdout_bytes == 0 {
+        Some("max_stdout_bytes")
+    } else if limits.max_stderr_bytes == 0 {
+        Some("max_stderr_bytes")
+    } else if limits.max_json_depth == 0 {
+        Some("max_json_depth")
+    } else if limits.max_json_nodes == 0 {
+        Some("max_json_nodes")
+    } else if limits.max_diagnostic_chars == 0 {
+        Some("max_diagnostic_chars")
+    } else {
+        None
+    };
+    if let Some(field) = zero_field {
+        return Err(FrontendPluginError::InvalidConfig {
+            detail: format!("limit `{field}` must be greater than 0"),
+        });
+    }
+    Ok(())
+}
+
+fn validate_command(label: &str, cmd: &PluginCommand) -> Result<(), FrontendPluginError> {
+    if cmd.argv.is_empty() || cmd.argv[0].is_empty() {
+        return Err(FrontendPluginError::InvalidConfig {
+            detail: format!("{label} command argv must be non-empty with non-empty executable"),
+        });
+    }
+    Ok(())
+}
+
+/// Validates Tier 1 `origin` against `^[A-Za-z0-9][A-Za-z0-9._:/-]*$` (`[Q3]`).
+fn is_valid_origin(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
+}
+
+/// Validates Tier 2 `domain_name` against `^[a-z][a-z0-9_]*$` (`[Q3]`).
+fn is_valid_domain_name(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !first.is_ascii_lowercase() {
+        return false;
+    }
+    bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn has_origin_annotation_line(dsl_text: &str) -> bool {
+    dsl_text.lines().any(|line| {
+        let Some(after_marker) = line.trim_start().strip_prefix("#:") else {
+            return false;
+        };
+        after_marker
+            .trim_start()
+            .strip_prefix(EXT_FRONTEND_ORIGIN)
+            .is_some_and(|rest| rest.starts_with(':'))
+    })
+}
+
+fn check_runner_output(
+    role: PluginRole,
+    output: &PluginRunnerOutput,
+    limits: &PluginLimits,
+) -> Result<(), FrontendPluginError> {
+    if output.timed_out {
+        return Err(FrontendPluginError::Timeout {
+            role,
+            timeout_ms: limits.timeout_ms,
+        });
+    }
+    if output.stdout_truncated || output.stdout.len() > limits.max_stdout_bytes {
+        return Err(FrontendPluginError::OutputLimitExceeded {
+            role,
+            stream: "stdout",
+            limit_bytes: limits.max_stdout_bytes,
+        });
+    }
+    if output.stderr_truncated || output.stderr.len() > limits.max_stderr_bytes {
+        return Err(FrontendPluginError::OutputLimitExceeded {
+            role,
+            stream: "stderr",
+            limit_bytes: limits.max_stderr_bytes,
+        });
+    }
+    if output.exit_code != Some(0) {
+        let lossy = String::from_utf8_lossy(&output.stderr);
+        let stderr_excerpt = sanitize_diag(&lossy, limits.max_diagnostic_chars);
+        return Err(FrontendPluginError::PluginExit {
+            role,
+            exit_code: output.exit_code,
+            stderr_excerpt,
+        });
+    }
+    Ok(())
+}
+
+fn decode_jtext(s: &str) -> String {
+    if !s.contains(ESC) {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch == ESC {
+            if let Some(real) = chars.next() {
+                out.push(real);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+enum ConvertFrame<'a> {
+    Enter(&'a PyVal, usize),
+    BuildArray(usize),
+    BuildObject(Vec<String>),
+}
+
+fn convert_pyval_checked(
+    role: PluginRole,
+    root: &PyVal,
+    limits: &PluginLimits,
+) -> Result<Json, FrontendPluginError> {
+    let mut work: Vec<ConvertFrame<'_>> = vec![ConvertFrame::Enter(root, 1)];
+    let mut values: Vec<Json> = Vec::new();
+    let mut node_count: usize = 0;
+
+    while let Some(frame) = work.pop() {
+        match frame {
+            ConvertFrame::Enter(val, depth) => {
+                node_count = node_count.saturating_add(1);
+                if node_count > limits.max_json_nodes {
+                    return Err(FrontendPluginError::OutputLimitExceeded {
+                        role,
+                        stream: "json_nodes",
+                        limit_bytes: limits.max_json_nodes,
+                    });
+                }
+                match val {
+                    PyVal::Null => values.push(Json::Null),
+                    PyVal::Bool(b) => values.push(Json::Bool(*b)),
+                    PyVal::Int(pi) => {
+                        let raw = int_str(pi);
+                        let n = raw.parse::<i64>().map_err(|_| {
+                            FrontendPluginError::InvalidJson {
+                                role,
+                                detail: format!(
+                                    "integer out of supported i64 range: {}",
+                                    sanitize_diag(&raw, limits.max_diagnostic_chars)
+                                ),
+                            }
+                        })?;
+                        values.push(Json::Int(n));
+                    }
+                    PyVal::Float(raw) => {
+                        let f = raw.parse::<f64>().map_err(|_| {
+                            FrontendPluginError::InvalidJson {
+                                role,
+                                detail: format!(
+                                    "invalid float literal: {}",
+                                    sanitize_diag(raw, limits.max_diagnostic_chars)
+                                ),
+                            }
+                        })?;
+                        if !f.is_finite() {
+                            return Err(FrontendPluginError::InvalidJson {
+                                role,
+                                detail: format!(
+                                    "non-finite JSON number: {}",
+                                    sanitize_diag(raw, limits.max_diagnostic_chars)
+                                ),
+                            });
+                        }
+                        values.push(Json::Float(f));
+                    }
+                    PyVal::Str(s) => values.push(Json::Str(decode_jtext(s))),
+                    PyVal::List(items) => {
+                        if depth > limits.max_json_depth {
+                            return Err(FrontendPluginError::OutputLimitExceeded {
+                                role,
+                                stream: "json_depth",
+                                limit_bytes: limits.max_json_depth,
+                            });
+                        }
+                        let len = items.len();
+                        let child_depth = depth.saturating_add(1);
+                        work.push(ConvertFrame::BuildArray(len));
+                        for item in items.iter().rev() {
+                            work.push(ConvertFrame::Enter(item, child_depth));
+                        }
+                    }
+                    PyVal::Dict(entries) => {
+                        if depth > limits.max_json_depth {
+                            return Err(FrontendPluginError::OutputLimitExceeded {
+                                role,
+                                stream: "json_depth",
+                                limit_bytes: limits.max_json_depth,
+                            });
+                        }
+                        let child_depth = depth.saturating_add(1);
+                        let mut keys = Vec::with_capacity(entries.len());
+                        for (k, _) in entries {
+                            keys.push(decode_jtext(k));
+                        }
+                        work.push(ConvertFrame::BuildObject(keys));
+                        for (_, v) in entries.iter().rev() {
+                            work.push(ConvertFrame::Enter(v, child_depth));
+                        }
+                    }
+                }
+            }
+            ConvertFrame::BuildArray(len) => {
+                let split = values.len().saturating_sub(len);
+                let items = values.split_off(split);
+                values.push(Json::Array(items));
+            }
+            ConvertFrame::BuildObject(keys) => {
+                let split = values.len().saturating_sub(keys.len());
+                let vals = values.split_off(split);
+                let entries = keys.into_iter().zip(vals).collect();
+                values.push(Json::Object(entries));
+            }
+        }
     }
 
-    fn build_request_json(&self, _role: PluginRole, _source: &str, _source_name: &str) -> Json {
-        todo!("ASSUMPTION_NEEDED: Phase B implement FrontendPluginEngine::build_request_json ([Q5])")
+    values.pop().ok_or_else(|| FrontendPluginError::InvalidJson {
+        role,
+        detail: "empty JSON conversion result".to_string(),
+    })
+}
+
+fn format_conf_err(err: crate::conformance::ConfErr) -> String {
+    use crate::conformance::ConfErr;
+    match err {
+        ConfErr::Msg(m) | ConfErr::Unsupported(m) | ConfErr::Annotation(m) => m,
+        ConfErr::Limit(kind, msg) => format!("{kind}: {msg}"),
+        ConfErr::Cli(cli) => format!("{cli:?}"),
+    }
+}
+
+fn check_envelope(
+    role: PluginRole,
+    doc: &Json,
+    limits: &PluginLimits,
+) -> Result<(), FrontendPluginError> {
+    match doc.get("protocol") {
+        None => {
+            return Err(FrontendPluginError::ProtocolMismatch {
+                role,
+                expected: FRONTEND_PLUGIN_PROTOCOL,
+                actual: "<missing>".to_string(),
+            });
+        }
+        Some(Json::Str(s)) if s == FRONTEND_PLUGIN_PROTOCOL => {}
+        Some(Json::Str(s)) => {
+            return Err(FrontendPluginError::ProtocolMismatch {
+                role,
+                expected: FRONTEND_PLUGIN_PROTOCOL,
+                actual: sanitize_diag(s, limits.max_diagnostic_chars),
+            });
+        }
+        Some(other) => {
+            return Err(FrontendPluginError::ProtocolMismatch {
+                role,
+                expected: FRONTEND_PLUGIN_PROTOCOL,
+                actual: sanitize_diag(&other.to_json_string(), limits.max_diagnostic_chars),
+            });
+        }
+    }
+
+    let ok = doc.get("ok").and_then(Json::as_bool).ok_or_else(|| {
+        FrontendPluginError::InvalidField {
+            role,
+            field: "ok".to_string(),
+            detail: "missing or non-boolean `ok` field".to_string(),
+        }
+    })?;
+
+    if !ok {
+        let error_kind = match doc.get("error_kind").and_then(Json::as_str) {
+            Some(k) if !k.is_empty() => sanitize_diag(k, limits.max_diagnostic_chars),
+            _ => {
+                return Err(FrontendPluginError::InvalidField {
+                    role,
+                    field: "error_kind".to_string(),
+                    detail: "missing or empty string `error_kind` field".to_string(),
+                });
+            }
+        };
+        let message = match doc.get("message").and_then(Json::as_str) {
+            Some(m) => sanitize_diag(m, limits.max_diagnostic_chars),
+            None => {
+                return Err(FrontendPluginError::InvalidField {
+                    role,
+                    field: "message".to_string(),
+                    detail: "missing or non-string `message` field".to_string(),
+                });
+            }
+        };
+        return Err(FrontendPluginError::PluginReported {
+            role,
+            error_kind,
+            message,
+        });
+    }
+
+    Ok(())
+}
+
+fn require_non_empty_str(
+    role: PluginRole,
+    doc: &Json,
+    field: &str,
+) -> Result<String, FrontendPluginError> {
+    match doc.get(field).and_then(Json::as_str) {
+        Some(s) if !s.trim().is_empty() => Ok(s.to_string()),
+        Some(_) => Err(FrontendPluginError::InvalidField {
+            role,
+            field: field.to_string(),
+            detail: "must be a non-empty string".to_string(),
+        }),
+        None => Err(FrontendPluginError::InvalidField {
+            role,
+            field: field.to_string(),
+            detail: "missing or non-string field".to_string(),
+        }),
+    }
+}
+
+fn reject_tier1_origin_field(doc: &Json, role: PluginRole) -> Result<(), FrontendPluginError> {
+    if let Some(val) = doc.get("origin") {
+        if !matches!(val, Json::Null) {
+            return Err(FrontendPluginError::TierConflict {
+                detail: format!(
+                    "tier2 response ({}) must not declare non-null `origin`",
+                    role.as_str()
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn load_schema_and_parse_dsl(
+    schema_toml: &str,
+    dsl_text: &str,
+    source_name: &str,
+    max_diag_chars: usize,
+) -> Result<DeclarativeSpec, FrontendPluginError> {
+    let guard = TempDirGuard::new().map_err(|e| FrontendPluginError::Io {
+        detail: sanitize_diag(e.message(), max_diag_chars),
+    })?;
+    let schema_path = guard.path().join("schema.toml");
+    fs::write(&schema_path, schema_toml.as_bytes()).map_err(|e| FrontendPluginError::Io {
+        detail: sanitize_diag(&e.to_string(), max_diag_chars),
+    })?;
+    let schema_path_str = schema_path
+        .to_str()
+        .ok_or_else(|| FrontendPluginError::Io {
+            detail: "non-UTF-8 temporary schema path".to_string(),
+        })?;
+    let schema = load_declarative_schema_from_source(schema_path_str, None, None).map_err(|e| {
+        FrontendPluginError::Schema {
+            detail: sanitize_diag(&e.message, max_diag_chars),
+        }
+    })?;
+    parse_declarative_spec(
+        &schema,
+        dsl_text,
+        &ParseOptions {
+            source_name: Some(source_name),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| FrontendPluginError::Spec {
+        detail: sanitize_diag(&e.message, max_diag_chars),
+    })
+}
+
+fn upsert_object_field(ev: &mut Json, key: &str, value: Json) {
+    if let Json::Object(entries) = ev {
+        if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| k == key) {
+            *existing = value;
+        } else {
+            entries.push((key.to_string(), value));
+        }
+    }
+}
+
+impl FrontendPluginEngine for DefaultFrontendPluginEngine {
+    fn unsandboxed_warning(&self, role: PluginRole, argv: &[String]) -> String {
+        let sanitized_cmd = printable(&argv.join(" "));
+        format!(
+            "{UNSANDBOXED_PLUGIN_WARNING_PREFIX} ({}): {sanitized_cmd} (xiryu provides no OS sandbox or Wasm runtime; isolate untrusted plugins externally)",
+            role.as_str()
+        )
+    }
+
+    fn build_request_json(&self, role: PluginRole, source: &str, source_name: &str) -> Json {
+        Json::Object(vec![
+            (
+                "protocol".to_string(),
+                Json::Str(FRONTEND_PLUGIN_PROTOCOL.to_string()),
+            ),
+            ("mode".to_string(), Json::Str(role.mode_str().to_string())),
+            ("op".to_string(), Json::Str(role.op_str().to_string())),
+            ("source".to_string(), Json::Str(source.to_string())),
+            (
+                "source_name".to_string(),
+                Json::Str(source_name.to_string()),
+            ),
+        ])
     }
 
     fn parse_response_json(
         &self,
-        _role: PluginRole,
-        _stdout: &[u8],
-        _limits: &PluginLimits,
+        role: PluginRole,
+        stdout: &[u8],
+        limits: &PluginLimits,
     ) -> Result<Json, FrontendPluginError> {
-        todo!("ASSUMPTION_NEEDED: Phase B implement FrontendPluginEngine::parse_response_json ([Q1], [Q2])")
+        if stdout.len() > limits.max_stdout_bytes {
+            return Err(FrontendPluginError::OutputLimitExceeded {
+                role,
+                stream: "stdout",
+                limit_bytes: limits.max_stdout_bytes,
+            });
+        }
+        let text = std::str::from_utf8(stdout).map_err(|e| FrontendPluginError::InvalidJson {
+            role,
+            detail: sanitize_diag(&format!("invalid UTF-8: {e}"), limits.max_diagnostic_chars),
+        })?;
+        let py = strict_json(text, "plugin response").map_err(|e| {
+            FrontendPluginError::InvalidJson {
+                role,
+                detail: sanitize_diag(&format_conf_err(e), limits.max_diagnostic_chars),
+            }
+        })?;
+        if !matches!(py, PyVal::Dict(_)) {
+            return Err(FrontendPluginError::InvalidJson {
+                role,
+                detail: "response root must be a JSON object".to_string(),
+            });
+        }
+        convert_pyval_checked(role, &py, limits)
     }
 
     fn decode_tier1_output(
         &self,
-        _output: &PluginRunnerOutput,
-        _limits: &PluginLimits,
+        output: &PluginRunnerOutput,
+        limits: &PluginLimits,
     ) -> Result<Tier1PluginResponse, FrontendPluginError> {
-        todo!("ASSUMPTION_NEEDED: Phase B implement FrontendPluginEngine::decode_tier1_output ([Q2], [Q3], [Q6])")
+        let role = PluginRole::Tier1;
+        check_runner_output(role, output, limits)?;
+        let doc = self.parse_response_json(role, &output.stdout, limits)?;
+        check_envelope(role, &doc, limits)?;
+
+        let schema_toml = require_non_empty_str(role, &doc, "schema_toml")?;
+        let dsl_text = require_non_empty_str(role, &doc, "dsl_text")?;
+        let origin = match doc.get("origin").and_then(Json::as_str) {
+            Some(o) if is_valid_origin(o) => o.to_string(),
+            Some(o) => {
+                return Err(FrontendPluginError::InvalidField {
+                    role,
+                    field: "origin".to_string(),
+                    detail: format!(
+                        "invalid origin identifier {:?} (expected [A-Za-z0-9][A-Za-z0-9._:/-]*)",
+                        sanitize_diag(o, limits.max_diagnostic_chars)
+                    ),
+                });
+            }
+            None => {
+                return Err(FrontendPluginError::InvalidField {
+                    role,
+                    field: "origin".to_string(),
+                    detail: "missing or non-string `origin` field".to_string(),
+                });
+            }
+        };
+
+        Ok(Tier1PluginResponse {
+            schema_toml,
+            dsl_text,
+            origin,
+        })
     }
 
     fn decode_tier2_lower_output(
         &self,
-        _output: &PluginRunnerOutput,
-        _limits: &PluginLimits,
+        output: &PluginRunnerOutput,
+        limits: &PluginLimits,
     ) -> Result<Tier2LowerResponse, FrontendPluginError> {
-        todo!("ASSUMPTION_NEEDED: Phase B implement FrontendPluginEngine::decode_tier2_lower_output ([Q2], [Q6])")
+        let role = PluginRole::Tier2Translator;
+        check_runner_output(role, output, limits)?;
+        let doc = self.parse_response_json(role, &output.stdout, limits)?;
+        check_envelope(role, &doc, limits)?;
+        reject_tier1_origin_field(&doc, role)?;
+
+        let schema_toml = require_non_empty_str(role, &doc, "schema_toml")?;
+        let dsl_text = require_non_empty_str(role, &doc, "dsl_text")?;
+        if has_origin_annotation_line(&dsl_text) {
+            return Err(FrontendPluginError::TierConflict {
+                detail: format!(
+                    "tier2 DSL output ({}) must not contain `#: {EXT_FRONTEND_ORIGIN}:`",
+                    role.as_str()
+                ),
+            });
+        }
+
+        Ok(Tier2LowerResponse {
+            schema_toml,
+            dsl_text,
+        })
     }
 
     fn decode_tier2_semantics_output(
         &self,
-        _output: &PluginRunnerOutput,
-        _limits: &PluginLimits,
+        output: &PluginRunnerOutput,
+        limits: &PluginLimits,
     ) -> Result<Tier2SemanticsResponse, FrontendPluginError> {
-        todo!("ASSUMPTION_NEEDED: Phase B implement FrontendPluginEngine::decode_tier2_semantics_output ([Q2], [Q6])")
+        let role = PluginRole::Tier2Reference;
+        check_runner_output(role, output, limits)?;
+        let doc = self.parse_response_json(role, &output.stdout, limits)?;
+        check_envelope(role, &doc, limits)?;
+        reject_tier1_origin_field(&doc, role)?;
+
+        let sem_json = match doc.get("semantics") {
+            Some(obj @ Json::Object(_)) => obj,
+            _ => {
+                return Err(FrontendPluginError::InvalidSemantics {
+                    role,
+                    detail: "missing or non-object `semantics` field".to_string(),
+                });
+            }
+        };
+        let sem = BSemantics::from_json_at(sem_json, 1).map_err(|e| {
+            FrontendPluginError::InvalidSemantics {
+                role,
+                detail: sanitize_diag(&e, limits.max_diagnostic_chars),
+            }
+        })?;
+
+        Ok(Tier2SemanticsResponse { sem })
     }
 
     fn compile_tier1<R: PluginRunner>(
         &self,
-        _runner: &mut R,
-        _config: &Tier1PluginConfig,
-        _source: &str,
-        _source_name: &str,
+        runner: &mut R,
+        config: &Tier1PluginConfig,
+        source: &str,
+        source_name: &str,
     ) -> Result<Tier1PluginResult, FrontendPluginError> {
-        todo!("ASSUMPTION_NEEDED: Phase B implement FrontendPluginEngine::compile_tier1 ([Q2]-[Q6], [Q8])")
+        validate_limits(&config.limits)?;
+        validate_command("tier1", &config.command)?;
+
+        let warnings = vec![self.unsandboxed_warning(PluginRole::Tier1, &config.command.argv)];
+        let req_json = self
+            .build_request_json(PluginRole::Tier1, source, source_name)
+            .to_json_string();
+        let output = runner.run(PluginRole::Tier1, &config.command, &req_json, &config.limits)?;
+        let resp = self.decode_tier1_output(&output, &config.limits)?;
+
+        let _ = load_schema_and_parse_dsl(
+            &resp.schema_toml,
+            &resp.dsl_text,
+            source_name,
+            config.limits.max_diagnostic_chars,
+        )?;
+
+        let origins = std::slice::from_ref(&resp.origin);
+        let assurance_note = DefaultMetaOriginPolicy.apply_origin_to_assurance("", origins);
+        let unmodeled_note = DefaultMetaOriginPolicy.apply_origin_to_unmodeled("", origins);
+
+        Ok(Tier1PluginResult {
+            origin: resp.origin,
+            source_name: source_name.to_string(),
+            schema_toml: resp.schema_toml,
+            dsl_text: resp.dsl_text,
+            warnings,
+            assurance_note,
+            unmodeled_note,
+        })
     }
 
     fn compile_and_validate_tier2<R: PluginRunner>(
         &self,
-        _runner: &mut R,
-        _config: &Tier2PluginConfig,
-        _source: &str,
-        _source_name: &str,
-        _scope: TvScope,
-        _cfg: &SolverConfig,
+        runner: &mut R,
+        config: &Tier2PluginConfig,
+        source: &str,
+        source_name: &str,
+        scope: TvScope,
+        cfg: &SolverConfig,
     ) -> Result<Tier2PluginResult, FrontendPluginError> {
-        todo!("ASSUMPTION_NEEDED: Phase B implement FrontendPluginEngine::compile_and_validate_tier2 ([Q7])")
+        if !is_valid_domain_name(&config.domain_name) {
+            return Err(FrontendPluginError::InvalidConfig {
+                detail: format!(
+                    "invalid domain_name {:?} (expected [a-z][a-z0-9_]*)",
+                    printable(&config.domain_name)
+                ),
+            });
+        }
+        validate_limits(&config.limits)?;
+        validate_command("tier2 translator", &config.translator)?;
+        validate_command("tier2 reference", &config.reference)?;
+        if config.translator.argv == config.reference.argv {
+            return Err(FrontendPluginError::InvalidConfig {
+                detail: "tier2 translator and reference commands must be distinct executables"
+                    .to_string(),
+            });
+        }
+
+        let warnings = vec![
+            self.unsandboxed_warning(PluginRole::Tier2Translator, &config.translator.argv),
+            self.unsandboxed_warning(PluginRole::Tier2Reference, &config.reference.argv),
+        ];
+
+        // Path A: lower via translator executable; abort immediately on failure without invoking Path B.
+        let req_a = self
+            .build_request_json(PluginRole::Tier2Translator, source, source_name)
+            .to_json_string();
+        let out_a = runner.run(
+            PluginRole::Tier2Translator,
+            &config.translator,
+            &req_a,
+            &config.limits,
+        )?;
+        let resp_a = self.decode_tier2_lower_output(&out_a, &config.limits)?;
+        let decl = load_schema_and_parse_dsl(
+            &resp_a.schema_toml,
+            &resp_a.dsl_text,
+            source_name,
+            config.limits.max_diagnostic_chars,
+        )?;
+        let xry_text = xiryu_decl_xry::emit_xry_checked(&decl).map_err(|e| {
+            FrontendPluginError::DomainMismatch {
+                domain: config.domain_name.clone(),
+                source_name: source_name.to_string(),
+                detail: sanitize_diag(&e.message, config.limits.max_diagnostic_chars),
+            }
+        })?;
+        let spec = parse_xry_spec(&xry_text).map_err(|e| FrontendPluginError::DomainMismatch {
+            domain: config.domain_name.clone(),
+            source_name: source_name.to_string(),
+            detail: sanitize_diag(&e, config.limits.max_diagnostic_chars),
+        })?;
+
+        // Path B: independent reference semantics executable; no fallback on failure.
+        let req_b = self
+            .build_request_json(PluginRole::Tier2Reference, source, source_name)
+            .to_json_string();
+        let out_b = runner.run(
+            PluginRole::Tier2Reference,
+            &config.reference,
+            &req_b,
+            &config.limits,
+        )?;
+        let resp_b = self.decode_tier2_semantics_output(&out_b, &config.limits)?;
+
+        // Direct 1-step DRAT TV against xiryu-kernel.
+        let tv_out = validate_translation_for(cfg, &resp_b.sem, &spec, scope).map_err(|e| {
+            FrontendPluginError::Solver {
+                domain: config.domain_name.clone(),
+                detail: sanitize_diag(e.message(), config.limits.max_diagnostic_chars),
+            }
+        })?;
+
+        match tv_out.status {
+            "PASS" => Ok(Tier2PluginResult {
+                domain_name: config.domain_name.clone(),
+                source_name: source_name.to_string(),
+                scope,
+                schema_toml: resp_a.schema_toml,
+                dsl_text: resp_a.dsl_text,
+                decl,
+                xry_text,
+                spec,
+                sem: resp_b.sem,
+                tv_status: "PASS",
+                tv_obligations: tv_out.obligations_checked(),
+                tv_seconds: tv_out.seconds(),
+                warnings,
+            }),
+            "FAIL" => Err(FrontendPluginError::DomainMismatch {
+                domain: config.domain_name.clone(),
+                source_name: source_name.to_string(),
+                detail: sanitize_diag(&tv_out.reason, config.limits.max_diagnostic_chars),
+            }),
+            "NOT_APPLICABLE" => Err(FrontendPluginError::TvNotApplicable {
+                domain: config.domain_name.clone(),
+                source_name: source_name.to_string(),
+                detail: sanitize_diag(&tv_out.reason, config.limits.max_diagnostic_chars),
+            }),
+            _ => {
+                let detail = sanitize_diag(&tv_out.reason, config.limits.max_diagnostic_chars);
+                if tv_out.has_rejected() {
+                    Err(FrontendPluginError::KernelRejected {
+                        domain: config.domain_name.clone(),
+                        source_name: source_name.to_string(),
+                        detail,
+                    })
+                } else {
+                    Err(FrontendPluginError::Solver {
+                        domain: config.domain_name.clone(),
+                        detail,
+                    })
+                }
+            }
+        }
     }
 
     fn attach_tier1_evidence(
         &self,
-        _ev: &mut Json,
-        _origin: &str,
+        ev: &mut Json,
+        origin: &str,
     ) -> Result<(), FrontendPluginError> {
-        todo!("ASSUMPTION_NEEDED: Phase B implement FrontendPluginEngine::attach_tier1_evidence ([Q8])")
+        if !is_valid_origin(origin) {
+            return Err(FrontendPluginError::InvalidField {
+                role: PluginRole::Tier1,
+                field: "origin".to_string(),
+                detail: format!(
+                    "invalid origin identifier {:?} (expected [A-Za-z0-9][A-Za-z0-9._:/-]*)",
+                    printable(origin)
+                ),
+            });
+        }
+        if !matches!(ev, Json::Object(_)) {
+            return Ok(());
+        }
+
+        let has_t2_surface = ev.get("surface").and_then(Json::as_str) == Some(NATIVE_DOMAIN_SURFACE);
+        let has_t2_domain = ev
+            .get("native_domain")
+            .and_then(|v| v.get("present"))
+            .and_then(Json::as_bool)
+            == Some(true);
+        let has_t2_assumption = ev
+            .get("assumptions")
+            .and_then(Json::as_array)
+            .is_some_and(|arr| {
+                arr.iter()
+                    .any(|x| x.as_str() == Some(NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION))
+            });
+        if has_t2_surface || has_t2_domain || has_t2_assumption {
+            return Err(FrontendPluginError::TierConflict {
+                detail: "cannot attach Tier 1 external_frontend evidence to Tier 2 native_verified_domain evidence".to_string(),
+            });
+        }
+
+        DefaultMetaOriginPolicy.attach_origin_evidence(ev, &[origin.to_string()]);
+        upsert_object_field(
+            ev,
+            "frontend_plugin",
+            Json::Object(vec![
+                (
+                    "protocol".to_string(),
+                    Json::Str(FRONTEND_PLUGIN_PROTOCOL.to_string()),
+                ),
+                ("mode".to_string(), Json::Str("tier1".to_string())),
+                ("origin".to_string(), Json::Str(origin.to_string())),
+                ("sandboxed".to_string(), Json::Bool(false)),
+            ]),
+        );
+        Ok(())
     }
 
     fn attach_tier2_evidence(
         &self,
-        _ev: &mut Json,
-        _domain_name: &str,
-        _level: Tier2Assurance,
-        _tv_obligations: usize,
+        ev: &mut Json,
+        domain_name: &str,
+        level: Tier2Assurance,
+        tv_obligations: usize,
     ) -> Result<(), FrontendPluginError> {
-        todo!("ASSUMPTION_NEEDED: Phase B implement FrontendPluginEngine::attach_tier2_evidence ([Q8])")
+        if !is_valid_domain_name(domain_name) {
+            return Err(FrontendPluginError::InvalidConfig {
+                detail: format!(
+                    "invalid domain_name {:?} (expected [a-z][a-z0-9_]*)",
+                    printable(domain_name)
+                ),
+            });
+        }
+        if !matches!(ev, Json::Object(_)) {
+            return Ok(());
+        }
+
+        let has_t1_ext = ev
+            .get("external_frontend")
+            .and_then(|v| v.get("present"))
+            .and_then(Json::as_bool)
+            == Some(true);
+        let has_t1_assumption = ev
+            .get("assumptions")
+            .and_then(Json::as_array)
+            .is_some_and(|arr| {
+                arr.iter()
+                    .any(|x| x.as_str() == Some(EXTERNAL_FRONTEND_ASSUMPTION))
+            });
+        if has_t1_ext || has_t1_assumption {
+            return Err(FrontendPluginError::TierConflict {
+                detail: "cannot attach Tier 2 native_verified_domain evidence to Tier 1 external_frontend evidence".to_string(),
+            });
+        }
+
+        DefaultVerifiedDomainEngine.attach_tier2_evidence(ev, domain_name, level, tv_obligations);
+        upsert_object_field(
+            ev,
+            "frontend_plugin",
+            Json::Object(vec![
+                (
+                    "protocol".to_string(),
+                    Json::Str(FRONTEND_PLUGIN_PROTOCOL.to_string()),
+                ),
+                ("mode".to_string(), Json::Str("tier2".to_string())),
+                ("domain".to_string(), Json::Str(domain_name.to_string())),
+                ("sandboxed".to_string(), Json::Bool(false)),
+                ("separate_executables".to_string(), Json::Bool(true)),
+            ]),
+        );
+        Ok(())
     }
 }
