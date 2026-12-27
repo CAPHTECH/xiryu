@@ -861,8 +861,7 @@ fn input(
         return Ok((parse_xry_file_as(path, refine_source(path))?, None));
     };
     let schema = schema(name)?;
-    let (spec, decl, _) =
-        validated_for_refine(cfg, path, &schema, crate::tv::TvScope::DeclaredHorizon)?;
+    let (spec, decl, _) = validated(cfg, path, &schema, crate::tv::TvScope::DeclaredHorizon)?;
     Ok((
         spec,
         Some(Domain {
@@ -874,25 +873,12 @@ fn input(
     ))
 }
 
-pub(super) fn validated(
+fn parse_and_validate_tv(
     cfg: &SolverConfig,
     path: &Path,
     schema: &DeclarativeSchema,
     scope: crate::tv::TvScope,
-) -> Result<(Spec, DeclarativeSpec, crate::tv::BSemantics), CliErr> {
-    match validated_for_refine(cfg, path, schema, scope) {
-        Ok(v) => Ok(v),
-        Err(RefineErr::Cli(e)) => Err(e),
-        Err(RefineErr::Rejected(detail)) => Err(CliErr::msg(format!("REJECTED: {detail}"))),
-    }
-}
-
-fn validated_for_refine(
-    cfg: &SolverConfig,
-    path: &Path,
-    schema: &DeclarativeSchema,
-    scope: crate::tv::TvScope,
-) -> Result<(Spec, DeclarativeSpec, crate::tv::BSemantics), RefineErr> {
+) -> Result<(Spec, DeclarativeSpec, crate::tv::BSemantics, crate::tv::TvOutput), CliErr> {
     use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
     let (base, _) = include_base_for_path(path);
     let (_, source) = refine_source(path);
@@ -910,6 +896,29 @@ fn validated_for_refine(
     let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(CliErr::msg)?;
     let tv = crate::tv::validate_translation_for(cfg, &sem, &spec, scope)
         .map_err(|e| CliErr::msg(e.message()))?;
+    Ok((spec, decl, sem, tv))
+}
+
+pub(super) fn validated(
+    cfg: &SolverConfig,
+    path: &Path,
+    schema: &DeclarativeSchema,
+    scope: crate::tv::TvScope,
+) -> Result<(Spec, DeclarativeSpec, crate::tv::BSemantics), CliErr> {
+    let (spec, decl, sem, tv) = parse_and_validate_tv(cfg, path, schema, scope)?;
+    if let Some(why) = tv.failure(&path.display().to_string(), &schema.name) {
+        return Err(CliErr::msg(why));
+    }
+    Ok((spec, decl, sem))
+}
+
+fn validated_for_refine(
+    cfg: &SolverConfig,
+    path: &Path,
+    schema: &DeclarativeSchema,
+    scope: crate::tv::TvScope,
+) -> Result<(Spec, DeclarativeSpec, crate::tv::BSemantics), RefineErr> {
+    let (spec, decl, sem, tv) = parse_and_validate_tv(cfg, path, schema, scope)?;
     if let Some(err) = map_tv_refine_err(&tv, &path.display().to_string(), &schema.name) {
         return Err(err);
     }
@@ -1479,6 +1488,78 @@ mod tests {
             tier1.is_err(),
             "expected TIER1_REFINE_TV_SCOPE to enforce transition-dependent parsing at steps 0"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn declarative_validated_preserves_exit_2_while_tier1_preserves_rejected_exit_4() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let Ok(cadical) = find_cadical() else {
+            eprintln!("requires CaDiCaL");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "xiryu-r16-refine-tv-contract-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let kernel_path = dir.join("refusing-kernel.sh");
+        std::fs::write(&kernel_path, "#!/bin/sh\necho 'bad cert' >&2\nexit 1\n").unwrap();
+        let mut perms = std::fs::metadata(&kernel_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&kernel_path, perms).unwrap();
+
+        let dsl_path = dir.join("spec.dsl");
+        std::fs::write(
+            &dsl_path,
+            "mode bmc\nsteps 1\nvar x\ninit not x\naction go: not x => next.x\nforbid false\n",
+        )
+        .unwrap();
+        let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+            "protocol",
+            domains_dir_if_present().as_deref(),
+            templates_dir_if_present().as_deref(),
+        )
+        .unwrap();
+        let cfg = SolverConfig {
+            cadical,
+            kernel: kernel_path,
+            threads: 1,
+            skip_protocol_check: true,
+            cancel: None,
+            parent_cancel: None,
+        };
+
+        // Existing declarative `--domain` path (`ambiguity` and `refine`) must stay exit 2
+        // with "translation validation did not complete".
+        let decl_err = validated(&cfg, &dsl_path, &schema, crate::tv::TvScope::DeclaredHorizon)
+            .expect_err("refusing kernel must fail validated()");
+        let line = decl_err.line();
+        assert!(
+            line.contains("translation validation did not complete"),
+            "{line}"
+        );
+        assert!(!line.contains("MISMATCH"), "{line}");
+        assert!(!line.contains("REJECTED"), "{line}");
+
+        // Tier 1 plugin refine path preserves TV rejection as RefineErr::Rejected -> exit 4.
+        let t1_err = validated_for_refine(&cfg, &dsl_path, &schema, TIER1_REFINE_TV_SCOPE)
+            .expect_err("refusing kernel must fail validated_for_refine()");
+        match t1_err {
+            RefineErr::Rejected(detail) => {
+                let (code, text) = render_rejected(&detail);
+                assert_eq!(code, ExitCode::from(4));
+                assert!(text.contains("[xiryu] Result: REJECTED\n"), "{text}");
+            }
+            RefineErr::Cli(e) => {
+                panic!("expected RefineErr::Rejected, got CliErr: {}", e.line())
+            }
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }
