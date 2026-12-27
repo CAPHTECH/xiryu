@@ -11,6 +11,8 @@ pub mod decl_meta;
 pub mod ending;
 pub mod evidence;
 pub mod explore;
+pub mod frontend_plugin_impl;
+pub mod frontend_plugin_spec;
 pub mod json;
 pub mod mem_cap;
 pub mod meta_common;
