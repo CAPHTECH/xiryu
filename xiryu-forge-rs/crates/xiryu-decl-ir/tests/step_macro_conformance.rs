@@ -12,7 +12,7 @@ use xiryu_decl_ir::step_macro_spec::{
     StepMacroCallRequest, StepMacroDef, StepMacroDefValidationInput, StepMacroExampleSummary,
     StepMacroGateFailureKind, StepMacroLimits, StepMacroObservabilityInput, StepMacroPlanner,
     StepMacroProbeKind, StepMacroProbeResult, StepMacroRole, StepMacroStepBody,
-    StepMacroStepTemplate,
+    StepMacroStepTemplate, MAX_STEP_MACRO_EXPANDED_BYTES,
 };
 
 fn param(name: &str, kind: &str) -> PropertyParam {
@@ -1619,6 +1619,76 @@ fn expand_fails_closed_on_gate_collisions_and_limits() {
             .kind,
         DeclErrorKind::Limit
     );
+}
+
+/// Oracle: `[Q8]` every single `substitute_placeholders` output (for both leaf `clauses` and
+/// nested `MacroCall` `args`) and the cumulative bytes of emitted leaf `clauses` in one
+/// expansion must stay `<= MAX_STEP_MACRO_EXPANDED_BYTES` (1 MiB), checked via `checked_add`
+/// before appending each slice so exponential substitution bombs fail immediately with
+/// `DeclErrorKind::Limit` without allocating oversized strings.
+#[test]
+fn expand_rejects_exponential_substitution_bomb_with_limit() {
+    assert_eq!(MAX_STEP_MACRO_EXPANDED_BYTES, 1024 * 1024);
+
+    let planner = DefaultStepMacroPlanner;
+    let repeat_100 = vec!["{x}"; 100].join(" and ");
+    let bomb_defs = vec![
+        def(
+            "l3",
+            vec![param("x", "expr")],
+            vec![],
+            vec![leaf("s", "when {x} set ok")],
+        ),
+        def(
+            "l2",
+            vec![param("x", "expr")],
+            vec![],
+            vec![call_step("c", "l3", &[&repeat_100])],
+        ),
+        def(
+            "l1",
+            vec![param("x", "expr")],
+            vec![],
+            vec![call_step("c", "l2", &[&repeat_100])],
+        ),
+        def(
+            "l0",
+            vec![param("x", "expr")],
+            vec![],
+            vec![call_step("c", "l1", &[&repeat_100])],
+        ),
+    ];
+
+    // All 4 macros satisfy every default definition limit (count 4 <= 32, steps 1 <= 16, depth 3 <= 4).
+    planner
+        .validate_definitions(&val_input(bomb_defs.clone()))
+        .expect("4-level chain must satisfy default definition limits");
+
+    // 4-level chain repeating `{x}` 100x per nested call (100^3 = 1M copies of "ready",
+    // > 12 MiB in 1 leaf step) must be rejected cleanly with DeclErrorKind::Limit once the
+    // 1 MiB byte budget is exceeded.
+    let err = planner
+        .expand_call(
+            &bomb_defs,
+            &call_req("seq", "bomb", "l0", &["ready"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+        )
+        .expect_err("exponential substitution bomb must fail with Limit");
+    assert_eq!(err.kind, DeclErrorKind::Limit);
+
+    // Normal small macro well under 1 MiB continues to succeed.
+    let small = planner
+        .expand_call(
+            &bomb_defs,
+            &call_req("seq", "ok", "l3", &["ready"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+        )
+        .expect("small macro well under byte budget must succeed");
+    assert_eq!(small.steps.len(), 1);
+    assert_eq!(small.steps[0].clauses, "when (ready) set ok");
+    assert!(small.steps[0].clauses.len() <= MAX_STEP_MACRO_EXPANDED_BYTES);
 }
 
 /// Oracle: `[Q10]` empty `own_step_macros` is a passing no-op; each own macro must be

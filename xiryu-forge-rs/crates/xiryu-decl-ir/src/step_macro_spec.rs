@@ -171,6 +171,14 @@
 //!     `DeclErrorKind::Limit`.
 //!   - Checked sum `existing_step_labels.len() + expanded_steps.len()` overflowing or
 //!     exceeding `limits.max_expanded_steps_per_sequence` -> `DeclErrorKind::Limit`.
+//!   - **Expansion byte budget** ([`MAX_STEP_MACRO_EXPANDED_BYTES`], `1024 * 1024` = 1 MiB):
+//!     every single `substitute_placeholders` output (for both leaf `clauses` and nested
+//!     `MacroCall` `args`) AND the cumulative bytes of emitted leaf `clauses` across one
+//!     `expand_call` / `expand_call_validated` invocation MUST stay
+//!     `<= MAX_STEP_MACRO_EXPANDED_BYTES`. Each literal or substituted slice length MUST be
+//!     checked with `checked_add` **before** appending; overflowing or exceeding the budget
+//!     MUST return `Err(DeclErrorKind::Limit)` immediately without allocating the oversized
+//!     string.
 //!
 //! - **`[Q9]` Error taxonomy & CLI exit code**:
 //!   - Definition validation errors return `DeclErrorKind::Schema` (or `Limit`).
@@ -238,6 +246,11 @@ pub const DEFAULT_MAX_STEPS_PER_MACRO: usize = 16;
 
 /// Default `limits.max_step_macro_depth` (`[Q1]`, `[Q4]`).
 pub const DEFAULT_MAX_STEP_MACRO_DEPTH: usize = 4;
+
+/// Maximum expanded bytes allowed per single `substitute_placeholders` output (leaf `clauses`
+/// or nested `MacroCall` arg) and cumulatively across emitted leaf `clauses` in one expansion
+/// (`[Q8]`).
+pub const MAX_STEP_MACRO_EXPANDED_BYTES: usize = 1024 * 1024;
 
 /// Prefix for `#421`-compatible `x.meta.group` IDs emitted for expanded macro steps (`[Q7]`).
 pub const STEP_MACRO_GROUP_PREFIX: &str = "step_macro";
@@ -483,6 +496,11 @@ pub trait StepMacroPlanner {
     /// - Nesting depth `> limits.max_step_macro_depth`, or checked sum
     ///   `existing_step_labels.len() + expanded_steps.len() > limits.max_expanded_steps_per_sequence`,
     ///   returns `Err(DeclErrorKind::Limit)`.
+    /// - Every single `substitute_placeholders` output (for both leaf `clauses` and nested
+    ///   `MacroCall` `args`) AND the cumulative bytes of emitted leaf `clauses` in one
+    ///   expansion MUST stay `<= MAX_STEP_MACRO_EXPANDED_BYTES`, checked **before** appending
+    ///   each literal/substituted slice via `checked_add`; overflowing or exceeding it returns
+    ///   `Err(DeclErrorKind::Limit)` immediately without allocating the oversized string (`[Q8]`).
     /// - Each leaf `clauses` template is alpha-renamed with `alloc_fresh` **before**
     ///   single-pass `{placeholder}` substitution so bound vars cannot capture caller names.
     /// - Every emitted [`ExpandedStepEntry`] sets `group_id` to
