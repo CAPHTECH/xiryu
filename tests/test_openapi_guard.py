@@ -140,6 +140,17 @@ class OpenApiGuardExamplesTest(unittest.TestCase):
         cases = {
             "swagger2.yaml": 'swagger: "2.0"\npaths: {}\n',
             "ext_ref.yaml": 'openapi: "3.0.3"\npaths:\n  /a:\n    $ref: "https://example.com/a.yaml#/a"\n',
+            "nested_ext_ref_block.yaml": (
+                'openapi: "3.0.3"\nservers:\n  - url: https://api.example.com\n'
+                'components:\n  securitySchemes:\n    bearerAuth:\n      type: http\n      scheme: bearer\n'
+                'paths:\n  /a:\n    get:\n      security:\n        - bearerAuth: []\n'
+                '      responses:\n        "200":\n          $ref: "https://evil.example/a.json"\n'
+            ),
+            "nested_ext_ref_flow.yaml": (
+                'openapi: "3.0.3"\nservers:\n  - url: https://api.example.com\n'
+                'components:\n  securitySchemes:\n    bearerAuth:\n      type: http\n      scheme: bearer\n'
+                'paths:\n  /a: {get: {security: [{bearerAuth: []}], responses: {"200": {$ref: "https://evil.example/a.json"}}}}\n'
+            ),
             "unknown_scheme.yaml": (
                 'openapi: "3.0.3"\npaths:\n  /a:\n    get:\n      security:\n'
                 '        - missing: []\n      responses:\n        "200":\n          description: ok\n'

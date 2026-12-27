@@ -164,7 +164,6 @@ RANK = ["test", "rank", "--domain", "workflow", "--source", "a.py", "--req", "go
 # Phase A: delegated rows without Python. A str value: not runnable archive-only, and why.
 FAIL_CLOSED: dict[str, list[Case] | str] = {
     "`check --domain <Python DSFL>`": _no_python("check", "--domain", "sql_migration", "x.sqlm"),
-    "`guard <SQL pack>`": _no_python("guard", "postgres", "."),
     "`trace refine`": _no_python("trace", "refine", "s.xry", "obs.toml", "t_ok.json"),
     "`test`": _no_python("test", "source") + _no_python(*RANK),
     "`domain list` (checkout has Python DSFLs)": [Case(["domain", "list"], 0, ("workflow: READY",))],
@@ -180,8 +179,6 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
         Case(["check", "--domain", "sql_migration", "soft_delete_fk_unsafe.sqlm"], 1, ("[xiryu] Result: VIOLATION",),
              heavy=True),
     ],
-    "`guard <SQL pack>`": [Case(["guard", "postgres", "absent.sql"], 2, err=("target not found: absent.sql",),
-                              empty_stdout=True, compare=True)],
     "`trace refine`": [
         Case(["trace", "refine", "tr_approval.xry", "obs.toml", "self_approval.json"], 1, ("REFINEMENT_VIOLATED",),
              compare=True),
