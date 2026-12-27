@@ -662,8 +662,9 @@ fn expand_into<'a>(
                         } else {
                             &leaf_subs
                         };
+                        let renamed_arg = alpha_rename_template(raw_arg, alloc_fresh)?;
                         sub_args.push(substitute_placeholders(
-                            raw_arg,
+                            &renamed_arg,
                             subs,
                             MAX_STEP_MACRO_EXPANDED_BYTES,
                             &step_ctx,
