@@ -5588,3 +5588,61 @@ print(json.dumps({{
         "temp plugin __pycache__ must not exist"
     );
 }
+
+#[test]
+fn sample_plugins_reject_duplicate_singleton_directives() {
+    let tmp = TempDir::new("sample-dup-directives");
+    let cases = [
+        (
+            "dup_steps.kv",
+            "steps 1\nsteps 0\nstates s0, s1\ninitial s0\nflag ok\nstep go: s0 -> s1\ninvariant state != s1 or ok\n",
+            "duplicate steps directive",
+        ),
+        (
+            "dup_states.kv",
+            "steps 1\nstates s0, s1\nstates s0, s1\ninitial s0\nflag ok\nstep go: s0 -> s1 set ok\ninvariant state != s1 or ok\n",
+            "duplicate states directive",
+        ),
+        (
+            "dup_initial.kv",
+            "steps 1\nstates s0, s1\ninitial s0\ninitial s0\nflag ok\nstep go: s0 -> s1 set ok\ninvariant state != s1 or ok\n",
+            "duplicate initial directive",
+        ),
+    ];
+
+    for manifest in ["examples/plugins/tier1.toml", "examples/plugins/tier2.toml"] {
+        for (filename, content, expected_msg) in cases {
+            let spec_path = tmp.path.join(filename);
+            fs::write(&spec_path, content).unwrap();
+            let out = make_cmd(&[
+                "check",
+                "--frontend-plugin",
+                manifest,
+                spec_path.to_str().unwrap(),
+            ])
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .output()
+            .expect("run xiryu");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                out.status.code(),
+                Some(2),
+                "{manifest} {filename}: expected exit 2, got {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+                out.status.code()
+            );
+            assert!(
+                stderr.contains(expected_msg),
+                "{manifest} {filename}: expected stderr to contain {expected_msg:?}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+            );
+            assert!(
+                stderr.contains("duplicate"),
+                "{manifest} {filename}: expected stderr to mention duplicate\nstdout:\n{stdout}\nstderr:\n{stderr}"
+            );
+        }
+    }
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}

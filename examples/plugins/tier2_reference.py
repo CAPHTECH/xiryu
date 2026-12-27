@@ -33,8 +33,8 @@ def parse_atom(atom: str) -> list:
 
 
 def build_semantics(source: str) -> dict:
-    horizon = 1
-    states = []
+    horizon = None
+    states = None
     initial = None
     flags = []
     raw_steps = []
@@ -47,10 +47,16 @@ def build_semantics(source: str) -> dict:
         if not line or line.startswith("#"):
             continue
         if line.startswith("steps "):
+            if horizon is not None:
+                raise ValueError(f"line {lineno}: duplicate steps directive")
             horizon = int(line[len("steps "):].strip())
         elif line.startswith("states "):
+            if states is not None:
+                raise ValueError(f"line {lineno}: duplicate states directive")
             states = [s.strip() for s in line[len("states "):].split(",") if s.strip()]
         elif line.startswith("initial "):
+            if initial is not None:
+                raise ValueError(f"line {lineno}: duplicate initial directive")
             initial = line[len("initial "):].strip()
         elif line.startswith("flag "):
             flags.append(line[len("flag "):].strip())
@@ -72,6 +78,8 @@ def build_semantics(source: str) -> dict:
 
     if not states or initial is None or not raw_steps or not invariants:
         raise ValueError("source must define states, initial, at least one step, and invariant")
+    if horizon is None:
+        horizon = 1
 
     # Pass 2: build transitions framing every declared flag not explicitly set.
     transitions = []

@@ -60,8 +60,8 @@ expr = "not ({cond})"
 
 
 def lower_kv(source: str) -> str:
-    steps = "1"
-    states = []
+    steps = None
+    states = None
     initial = None
     flags = []
     transitions = []
@@ -72,10 +72,16 @@ def lower_kv(source: str) -> str:
         if not line or line.startswith("#"):
             continue
         if line.startswith("steps "):
+            if steps is not None:
+                raise ValueError(f"line {lineno}: duplicate steps directive")
             steps = line[len("steps "):].strip()
         elif line.startswith("states "):
+            if states is not None:
+                raise ValueError(f"line {lineno}: duplicate states directive")
             states = [s.strip() for s in line[len("states "):].split(",") if s.strip()]
         elif line.startswith("initial "):
+            if initial is not None:
+                raise ValueError(f"line {lineno}: duplicate initial directive")
             initial = line[len("initial "):].strip()
         elif line.startswith("flag "):
             flags.append(line[len("flag "):].strip())
@@ -102,6 +108,8 @@ def lower_kv(source: str) -> str:
 
     if not states or initial is None or not transitions or not invariants:
         raise ValueError("source must define states, initial, at least one step, and invariant")
+    if steps is None:
+        steps = "1"
 
     out = [
         "mode bmc",
