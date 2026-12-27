@@ -693,3 +693,151 @@ fn diff_reports_changed_sequence_step_and_modified_var() {
         "expected committed and untouched in affected_vars:\n{so_eff}"
     );
 }
+
+#[test]
+fn meta_check_liveness_support_includes_sequence_steps() {
+    let schema = "examples/declarative/sequence_flow.toml";
+    let dir = temp_dir("meta_liveness_seq");
+    let json_path = dir.join("liveness_report.json");
+
+    let out = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema,
+        "--check-liveness-support",
+        "--json-out",
+        json_path.to_str().unwrap(),
+        "examples/declarative/sequence_liveness.dsl",
+    ]);
+    let so = stdout_str(&out);
+    let se = stderr_str(&out);
+    assert!(
+        matches!(out.status.code(), Some(0) | Some(1)),
+        "meta --check-liveness-support exit={:?}\nstdout={so}\nstderr={se}",
+        out.status.code()
+    );
+    assert!(
+        so.contains("3 action(s) reachable"),
+        "expected 3 reachable actions:\n{so}"
+    );
+    let liv_section = so
+        .split("[meta] Liveness support:")
+        .nth(1)
+        .expect("missing [meta] Liveness support: section");
+    let liv_section = liv_section
+        .split("[meta] Groups:")
+        .next()
+        .unwrap_or(liv_section);
+    assert!(
+        liv_section.contains("step prepare: set prepared  [disable transition]"),
+        "missing tx.prepare liveness-support mutant:\n{so}"
+    );
+    assert!(
+        liv_section.contains("step commit: when prepared set committed  [disable transition]"),
+        "missing tx.commit liveness-support mutant:\n{so}"
+    );
+    assert!(
+        liv_section.contains(
+            "action idle: tx.pc == done => unchanged(prepared, committed)  [guard -> false]"
+        ),
+        "missing idle liveness-support mutant:\n{so}"
+    );
+    assert_eq!(
+        liv_section.lines().filter(|l| l.contains("liveness-support")).count(),
+        3,
+        "expected all 3 reachable actions to be tested under liveness support:\n{liv_section}"
+    );
+    assert!(
+        so.contains("group sequence:tx: outcome=failed members=3"),
+        "expected sequence:tx group to include 1 weakening + 2 liveness-support members:\n{so}"
+    );
+
+    let report = std::fs::read_to_string(&json_path).expect("read json report");
+    assert!(
+        report.contains("\"label\":\"sequence_liveness.dsl:12: step prepare: set prepared  [disable transition]\""),
+        "json report missing tx.prepare:\n{report}"
+    );
+    assert!(
+        report.contains("\"label\":\"sequence_liveness.dsl:13: step commit: when prepared set committed  [disable transition]\""),
+        "json report missing tx.commit:\n{report}"
+    );
+    assert!(
+        report.contains("\"group\":\"sequence:tx\""),
+        "json report missing sequence:tx group metadata:\n{report}"
+    );
+
+    // Also verify arrow form, single-line sequence, and `# meta:allow-redundant` handling.
+    let arrow_spec = dir.join("arrow_liveness.dsl");
+    std::fs::write(
+        &arrow_spec,
+        r#"
+mode ltl_complete
+steps 4
+var p
+init not p
+sequence tx { step go: not p => next.p }
+action idle: true => unchanged(p)
+weak_fair tx.go
+eventually tx.pc == done
+"#,
+    )
+    .unwrap();
+    let out_arrow = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema,
+        "--check-liveness-support",
+        arrow_spec.to_str().unwrap(),
+    ]);
+    let so_arrow = stdout_str(&out_arrow);
+    let se_arrow = stderr_str(&out_arrow);
+    assert!(
+        matches!(out_arrow.status.code(), Some(0) | Some(1)),
+        "arrow meta exit={:?}\nstdout={so_arrow}\nstderr={se_arrow}",
+        out_arrow.status.code()
+    );
+    assert!(
+        so_arrow.contains(
+            "PASS (liveness-supporting -> VIOLATION): 'arrow_liveness.dsl:6: step go: not p => next.p  [guard -> false]'"
+        ),
+        "missing arrow-form single-line sequence step mutant:\n{so_arrow}"
+    );
+
+    let allow_spec = dir.join("allow_liveness.dsl");
+    std::fs::write(
+        &allow_spec,
+        r#"
+mode ltl_complete
+steps 4
+var p
+init not p
+sequence tx {
+  step skip_me: not p => next.p # meta:allow-redundant
+}
+action done_act: not p => next.p
+action idle: true => unchanged(p)
+weak_fair done_act
+eventually p
+"#,
+    )
+    .unwrap();
+    let out_allow = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema,
+        "--check-liveness-support",
+        allow_spec.to_str().unwrap(),
+    ]);
+    let so_allow = stdout_str(&out_allow);
+    let se_allow = stderr_str(&out_allow);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        matches!(out_allow.status.code(), Some(0) | Some(1)),
+        "allow meta exit={:?}\nstdout={so_allow}\nstderr={se_allow}",
+        out_allow.status.code()
+    );
+    assert!(
+        so_allow.contains("REDUNDANT (allowed): 'allow_liveness.dsl:7: step skip_me: not p => next.p  [guard -> false]'"),
+        "expected meta:allow-redundant to be honored on sequence step:\n{so_allow}"
+    );
+}

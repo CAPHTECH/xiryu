@@ -1866,6 +1866,91 @@ fn generate_decl_prop_strengthening_mutants(
     cases
 }
 
+#[allow(clippy::too_many_arguments)]
+fn mutate_sequence_step_liveness_support(
+    original_lines: &[&str],
+    allowed_kws: &HashSet<&str>,
+    mutants: &mut Vec<MutantCase>,
+    seen_texts: &mut HashSet<String>,
+    idx: usize,
+    loc: &str,
+    seq_name: &str,
+    inner_line: &str,
+    inline_prefix: &str,
+    inline_suffix: &str,
+    allow_mode: Option<AllowMode>,
+) {
+    let (eword, erest) = split_head_rest(inner_line);
+    if eword != "step" {
+        return;
+    }
+    let Some((lbl_raw, body_raw)) = erest.split_once(':') else {
+        return;
+    };
+    let lbl = lbl_raw.trim();
+    let body = body_raw.trim();
+    if body.is_empty() {
+        return;
+    }
+
+    let has_wrapper = !inline_prefix.is_empty() || !inline_suffix.is_empty();
+    let is_allowed = allows_mutant_kind(allow_mode, "disable_transition");
+
+    let mut push_step_mut = |label: String, replacement_step: String| {
+        let new_line = if has_wrapper {
+            format!("{inline_prefix}{replacement_step}{inline_suffix}")
+        } else {
+            replacement_step
+        };
+        let m_text = decl_replace_line(original_lines, idx, &new_line);
+        if !seen_texts.insert(m_text.clone()) {
+            return;
+        }
+        mutants.push(MutantCase {
+            label,
+            mutated_text: m_text,
+            allow_redundant: is_allowed,
+            kind: "disable_transition".to_string(),
+            assume_target: String::new(),
+            line_idx: idx,
+            meta_group: Some(format!("sequence:{seq_name}")),
+            meta_role: None,
+        });
+    };
+
+    if let Some(arrow_pos) = split_top_level_arrow_imp(body) {
+        let guard_s = body[..arrow_pos].trim();
+        let eff_s = body[arrow_pos + 2..].trim();
+        if guard_s != "false" {
+            push_step_mut(
+                format!("{loc}{inner_line}  [guard -> false]"),
+                format!("step {lbl}: false => {eff_s}"),
+            );
+        }
+    } else {
+        let spans = find_clause_spans(body, allowed_kws);
+        if let Some(when_idx) = spans.iter().position(|(_, _, kw)| kw == "when") {
+            let (ws, we, _) = spans[when_idx];
+            let nx = spans.get(when_idx + 1).map(|s| s.0).unwrap_or(body.len());
+            if body[we..nx].trim() == "false" {
+                return;
+            }
+            let new_cl = format!("{}when false {}", &body[..ws], body[nx..].trim_start())
+                .trim()
+                .to_string();
+            push_step_mut(
+                format!("{loc}{inner_line}  [disable transition]"),
+                format!("step {lbl}: {new_cl}"),
+            );
+        } else {
+            push_step_mut(
+                format!("{loc}{inner_line}  [disable transition]"),
+                format!("step {lbl}: when false {body}"),
+            );
+        }
+    }
+}
+
 fn generate_decl_liveness_support_mutants(
     schema: &DeclarativeSchema,
     resolved_lines: &[SourceLine],
@@ -1883,6 +1968,7 @@ fn generate_decl_liveness_support_mutants(
     allowed_kws.insert(apply_kw);
 
     let mut block_depth: isize = 0;
+    let mut in_seq: Option<String> = None;
     let mut pending_allow: Option<AllowMode> = None;
 
     for (idx, sl) in resolved_lines.iter().enumerate() {
@@ -1893,10 +1979,70 @@ fn generate_decl_liveness_support_mutants(
         };
         let stripped = code_part.trim();
         if block_depth > 0 {
+            if stripped.is_empty() {
+                if in_seq.is_some() {
+                    pending_allow = if comment_part.is_empty() {
+                        None
+                    } else {
+                        combine_allow_modes(
+                            pending_allow,
+                            parse_allow_redundant_mode(comment_part),
+                        )
+                    };
+                } else {
+                    pending_allow = None;
+                }
+                continue;
+            }
+            let line_allow =
+                combine_allow_modes(pending_allow, parse_allow_redundant_mode(comment_part));
             pending_allow = None;
             let opens = stripped.matches('{').count() as isize;
             let closes = stripped.matches('}').count() as isize;
-            block_depth = (block_depth + opens - closes).max(0);
+            let next_depth = (block_depth + opens - closes).max(0);
+            if let Some(seq_name) = in_seq.clone() {
+                let (inner_line, inline_prefix, inline_suffix) = if next_depth == 0 {
+                    if let Some(rb) = code_part.find('}') {
+                        let inner_raw = &code_part[..rb];
+                        let trimmed = inner_raw.trim();
+                        if trimmed.is_empty() {
+                            ("", "", "")
+                        } else {
+                            let start = inner_raw.len() - inner_raw.trim_start().len();
+                            let end = start + trimmed.len();
+                            (trimmed, &code_part[..start], &code_part[end..])
+                        }
+                    } else {
+                        (stripped.split('}').next().unwrap_or("").trim(), "", "")
+                    }
+                } else {
+                    (stripped, "", "")
+                };
+                if !inner_line.is_empty() {
+                    let loc = match sl.file {
+                        Some(ref f) => format!("{f}:{}: ", sl.line_no),
+                        None => String::new(),
+                    };
+                    mutate_sequence_step_liveness_support(
+                        &original_lines,
+                        &allowed_kws,
+                        &mut mutants,
+                        &mut seen_texts,
+                        idx,
+                        &loc,
+                        &seq_name,
+                        inner_line,
+                        inline_prefix,
+                        inline_suffix,
+                        line_allow,
+                    );
+                }
+            }
+            block_depth = next_depth;
+            if block_depth == 0 {
+                in_seq = None;
+                pending_allow = None;
+            }
             continue;
         }
         if stripped.is_empty() && comment_part.is_empty() {
@@ -1918,6 +2064,70 @@ fn generate_decl_liveness_support_mutants(
             let closes = rest.matches('}').count() as isize;
             if opens > closes {
                 block_depth = opens - closes;
+                if canon == Some("sequence") {
+                    let sname = rest.split('{').next().unwrap_or("").trim();
+                    if !sname.is_empty() {
+                        in_seq = Some(sname.to_string());
+                        if let Some(lb) = code_part.find('{') {
+                            let inner_raw = &code_part[lb + 1..];
+                            let inner_line = inner_raw.trim();
+                            if !inner_line.is_empty() {
+                                let inner_lead = inner_raw.len() - inner_raw.trim_start().len();
+                                let inner_start = lb + 1 + inner_lead;
+                                let inner_end = inner_start + inner_line.len();
+                                let loc = match sl.file {
+                                    Some(ref f) => format!("{f}:{}: ", sl.line_no),
+                                    None => String::new(),
+                                };
+                                mutate_sequence_step_liveness_support(
+                                    &original_lines,
+                                    &allowed_kws,
+                                    &mut mutants,
+                                    &mut seen_texts,
+                                    idx,
+                                    &loc,
+                                    sname,
+                                    inner_line,
+                                    &code_part[..inner_start],
+                                    &code_part[inner_end..],
+                                    allow_mode,
+                                );
+                            }
+                        }
+                    }
+                }
+            } else if canon == Some("sequence") && opens > 0 && opens == closes {
+                let sname = rest.split('{').next().unwrap_or("").trim();
+                if let (false, Some(lb), Some(rb)) =
+                    (sname.is_empty(), code_part.find('{'), code_part.rfind('}'))
+                {
+                    if rb > lb {
+                        let inner_raw = &code_part[lb + 1..rb];
+                        let inner_line = inner_raw.trim();
+                        if !inner_line.is_empty() {
+                            let inner_lead = inner_raw.len() - inner_raw.trim_start().len();
+                            let inner_start = lb + 1 + inner_lead;
+                            let inner_end = inner_start + inner_line.len();
+                            let loc = match sl.file {
+                                Some(ref f) => format!("{f}:{}: ", sl.line_no),
+                                None => String::new(),
+                            };
+                            mutate_sequence_step_liveness_support(
+                                &original_lines,
+                                &allowed_kws,
+                                &mut mutants,
+                                &mut seen_texts,
+                                idx,
+                                &loc,
+                                sname,
+                                inner_line,
+                                &code_part[..inner_start],
+                                &code_part[inner_end..],
+                                allow_mode,
+                            );
+                        }
+                    }
+                }
             }
             continue;
         }
@@ -2889,7 +3099,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 rec
             })
             .collect();
-        let has_origin_meta = has_origin_meta
+        let mut has_origin_meta = has_origin_meta
             || raw_weak_records
                 .iter()
                 .any(|r| r.group.is_some() || r.role == MetaRole::Synthetic);
@@ -3246,7 +3456,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 .iter()
                 .enumerate()
                 .map(|(i, m)| {
-                    build_meta_record(
+                    let mut rec = build_meta_record(
                         &meta_policy,
                         &spec_annotations,
                         &spec_origin,
@@ -3256,9 +3466,22 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                         m.kind.clone(),
                         m.label.clone(),
                         Some(m.line_idx),
-                    )
+                    );
+                    if rec.group.is_none() {
+                        rec.group = m.meta_group.clone();
+                    }
+                    if let Some(mr) = m.meta_role {
+                        if mr == MetaRole::Synthetic || rec.role == MetaRole::User {
+                            rec.role = mr;
+                        }
+                    }
+                    rec
                 })
                 .collect();
+            has_origin_meta = has_origin_meta
+                || raw_liv_records
+                    .iter()
+                    .any(|r| r.group.is_some() || r.role == MetaRole::Synthetic);
             let liv_filtered = meta_policy.filter_targets(&raw_liv_records, include_synthetic);
             total_excluded_synthetic += liv_filtered.excluded_synthetic_count;
             let mut active_liv_records = liv_filtered.active;
