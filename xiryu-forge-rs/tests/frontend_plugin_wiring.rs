@@ -2517,3 +2517,100 @@ print(json.dumps({{
         "refine output must disclose both origins:\n{r_out}"
     );
 }
+
+#[test]
+fn plugin_early_stdin_close_with_exit_zero_fails_closed() {
+    use xiryu_forge_rs::frontend_plugin_spec::{
+        FrontendPluginError, PluginCommand, PluginLimits, PluginRole, PluginRunner,
+    };
+    use xiryu_forge_rs::frontend_plugin_stdio::StdioPluginRunner;
+
+    let tmp = TempDir::new("r15-early-stdin-close");
+    let script = tmp.path.join("early_close_tier1.py");
+    fs::write(
+        &script,
+        r#"import json, sys
+sys.stdin.close()
+print(json.dumps({
+    "protocol": "xiryu-frontend/v1",
+    "ok": True,
+    "schema_toml": "[domain]\nname = \"early_close_sm\"\n",
+    "dsl_text": "states s0\ninitial s0\n",
+    "origin": "early-close/1.0",
+}))
+sys.stdout.flush()
+"#,
+    )
+    .unwrap();
+
+    let cmd = PluginCommand {
+        argv: vec![
+            python3(),
+            "-B".to_string(),
+            script.to_string_lossy().into_owned(),
+        ],
+    };
+    let large_source = "a".repeat(2 * 1024 * 1024);
+    let request = format!(
+        r#"{{"protocol":"xiryu-frontend/v1","mode":"tier1","op":"compile","source":"{large_source}","source_name":"big.kv"}}"#
+    );
+    let mut runner = StdioPluginRunner::silent(Some(tmp.path.clone()));
+    let err = runner
+        .run(PluginRole::Tier1, &cmd, &request, &PluginLimits::default())
+        .expect_err("early stdin close with exit 0 must fail closed");
+    assert_eq!(err.exit_code(), 2);
+    assert!(
+        matches!(err, FrontendPluginError::Io { ref detail } if detail.contains("failed writing request to tier1 plugin stdin")),
+        "unexpected error: {err:?}"
+    );
+}
+
+#[test]
+fn plugin_grandchild_holding_stdout_open_fails_closed() {
+    use xiryu_forge_rs::frontend_plugin_spec::{
+        FrontendPluginError, PluginCommand, PluginLimits, PluginRole, PluginRunner,
+    };
+    use xiryu_forge_rs::frontend_plugin_stdio::StdioPluginRunner;
+
+    let tmp = TempDir::new("r15-grandchild-stdout");
+    let script = tmp.path.join("grandchild_stdout_tier1.py");
+    fs::write(
+        &script,
+        r#"import json, subprocess, sys
+_ = sys.stdin.read()
+subprocess.Popen(
+    [sys.executable, "-B", "-c", "import time; time.sleep(5)"],
+    stdin=subprocess.DEVNULL,
+    stdout=sys.stdout,
+    stderr=subprocess.DEVNULL,
+)
+print(json.dumps({
+    "protocol": "xiryu-frontend/v1",
+    "ok": True,
+    "schema_toml": "[domain]\nname = \"grandchild_stdout_sm\"\n",
+    "dsl_text": "states s0\ninitial s0\n",
+    "origin": "grandchild-stdout/1.0",
+}))
+sys.stdout.flush()
+"#,
+    )
+    .unwrap();
+
+    let cmd = PluginCommand {
+        argv: vec![
+            python3(),
+            "-B".to_string(),
+            script.to_string_lossy().into_owned(),
+        ],
+    };
+    let request = r#"{"protocol":"xiryu-frontend/v1","mode":"tier1","op":"compile","source":"","source_name":"s.kv"}"#;
+    let mut runner = StdioPluginRunner::silent(Some(tmp.path.clone()));
+    let err = runner
+        .run(PluginRole::Tier1, &cmd, request, &PluginLimits::default())
+        .expect_err("grandchild holding stdout open after exit 0 must fail closed");
+    assert_eq!(err.exit_code(), 2);
+    assert!(
+        matches!(err, FrontendPluginError::Io { ref detail } if detail.contains("tier1 plugin stdout did not close cleanly before drain timeout")),
+        "unexpected error: {err:?}"
+    );
+}

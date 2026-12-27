@@ -486,10 +486,17 @@ impl PluginRunner for StdioPluginRunner {
         };
 
         let req_bytes = request_json.as_bytes().to_vec();
-        let _writer = std::thread::spawn(move || {
-            let _ = stdin.write_all(&req_bytes);
-            let _ = stdin.flush();
+        let write_result: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+        let write_result_tx = Arc::clone(&write_result);
+        let writer_handle = std::thread::spawn(move || {
+            let res = stdin
+                .write_all(&req_bytes)
+                .and_then(|()| stdin.flush())
+                .map_err(|e| e.to_string());
             drop(stdin);
+            if let Ok(mut slot) = write_result_tx.lock() {
+                *slot = Some(res);
+            }
         });
 
         let stdout_buf = Arc::new(Mutex::new(Vec::new()));
@@ -572,10 +579,14 @@ impl PluginRunner for StdioPluginRunner {
             }
         }
 
+        let mut stdout_drain_incomplete = false;
+        let mut stderr_drain_incomplete = false;
         let out_rem = wait_thread_bounded(out_handle, DRAIN_GRACE);
         let err_rem = wait_thread_bounded(err_handle, DRAIN_GRACE);
         if (out_rem.is_some() || err_rem.is_some()) && !killed {
             // Grandchild kept stdout/stderr open after leader exited; terminate the process group.
+            stdout_drain_incomplete = out_rem.is_some();
+            stderr_drain_incomplete = err_rem.is_some();
             group::kill(&mut child, &mut tie);
             killed = true;
             if let Some(h) = out_rem {
@@ -594,6 +605,7 @@ impl PluginRunner for StdioPluginRunner {
             }
             group::release();
         }
+        let writer_rem = wait_thread_bounded(writer_handle, DRAIN_GRACE);
         let _ = files;
 
         if interrupted {
@@ -604,6 +616,60 @@ impl PluginRunner for StdioPluginRunner {
 
         let stdout_truncated = stdout_trunc.load(Ordering::Acquire);
         let stderr_truncated = stderr_trunc.load(Ordering::Acquire);
+        if !timed_out
+            && !stdout_truncated
+            && !stderr_truncated
+            && (stdout_drain_incomplete || stderr_drain_incomplete)
+        {
+            let which = match (stdout_drain_incomplete, stderr_drain_incomplete) {
+                (true, true) => "stdout and stderr",
+                (true, false) => "stdout",
+                (false, true) => "stderr",
+                (false, false) => unreachable!(),
+            };
+            return Err(FrontendPluginError::Io {
+                detail: format!(
+                    "{} plugin {} did not close cleanly before drain timeout",
+                    role.as_str(),
+                    which
+                ),
+            });
+        }
+        if !timed_out
+            && !stdout_truncated
+            && !stderr_truncated
+            && status.is_some_and(|s| s.success())
+        {
+            if writer_rem.is_some() {
+                return Err(FrontendPluginError::Io {
+                    detail: format!(
+                        "{} plugin request delivery did not finish cleanly",
+                        role.as_str()
+                    ),
+                });
+            }
+            match write_result.lock().ok().and_then(|mut slot| slot.take()) {
+                Some(Ok(())) => {}
+                Some(Err(msg)) => {
+                    return Err(FrontendPluginError::Io {
+                        detail: format!(
+                            "failed writing request to {} plugin stdin: {}",
+                            role.as_str(),
+                            printable(&msg)
+                        ),
+                    });
+                }
+                None => {
+                    return Err(FrontendPluginError::Io {
+                        detail: format!(
+                            "failed writing request to {} plugin stdin: {}",
+                            role.as_str(),
+                            printable("writer thread did not complete")
+                        ),
+                    });
+                }
+            }
+        }
         let stdout_bytes = stdout_buf.lock().map(|b| b.clone()).unwrap_or_default();
         let stderr_bytes = stderr_buf.lock().map(|b| b.clone()).unwrap_or_default();
         let reaped = status.is_some();
