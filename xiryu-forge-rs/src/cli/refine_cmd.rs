@@ -841,7 +841,20 @@ pub(super) fn validated(
 }
 fn expr(dom: Option<&Domain>, raw: &str, int: bool) -> Result<String, String> {
     match dom {
-        Some(d) => to_xry_expr_opt(&d.decl, d.schema.as_ref(), raw, int),
+        Some(d) => {
+            if d.verified_domain.is_some() {
+                let trimmed = crate::py_text::py_strip(raw);
+                if let Some(v) = d
+                    .decl
+                    .effective_decls()
+                    .into_iter()
+                    .find(|v| display_name(v) == trimmed || v.xry_name == trimmed)
+                {
+                    return Ok(v.xry_name);
+                }
+            }
+            to_xry_expr_opt(&d.decl, d.schema.as_ref(), raw, int)
+        }
         None => Ok(raw.to_owned()),
     }
 }

@@ -10,7 +10,7 @@
 //! - Verifies fault-injected Path A miscompilation fails closed with `DOMAIN MISMATCH` (exit 2).
 //! - Verifies Tier 1 + Tier 2 `TierConflict` fails closed (exit 2).
 //! - Verifies invalid `SequenceDef` fails closed with `SPEC ERROR` (exit 2) via `emit_xry_checked`.
-//! - Verifies `default_verified_domain_registry()` starts empty (does not touch `sql_migration`).
+//! - Verifies `default_verified_domain_registry()` registers built-in `sql_migration` (`.sqlm`).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
@@ -460,10 +460,16 @@ fn child_dispatch_entry() {
 }
 
 #[test]
-fn default_registry_does_not_migrate_sql_migration() {
+fn default_registry_registers_sql_migration() {
     let reg = default_verified_domain_registry();
-    assert!(reg.list().is_empty());
-    assert!(reg.lookup_by_name("sql_migration").is_none());
+    assert_eq!(
+        reg.lookup_by_name("sql_migration").map(|d| d.name()),
+        Some("sql_migration")
+    );
+    assert_eq!(
+        reg.lookup_by_extension("schema.sqlm").map(|d| d.name()),
+        Some("sql_migration")
+    );
 }
 
 #[test]

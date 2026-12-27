@@ -224,10 +224,10 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 <!-- cli-coverage:begin -->
 | コマンド | ネイティブ `xiryu` | 補足 |
 | :--- | :--- | :--- |
-| `check` | ネイティブ | `.xry`（`bmc` の任意 `--proof-bundle` 出力とソルバー不要 `--recheck-bundle` を含む）と宣言的 DSFL（`--domain` に組み込みテンプレートまたは `.toml`） |
-| `check --domain <Python DSFL>` | 委譲 | `domain.toml` のない `domains/<name>/`: 同梱の `sql_migration`（`.sqlm`）・`approval_flow`（`.aflow`）と `domain new` で作った DSFL |
-| `check --json` / `check --json-out` | ネイティブ | `.xry` の `xiryu-check/v1` と宣言的 DSFL の `xiryu-domain-check/v1` を出力（任意の `--evidence` で `xiryu-evidence/v1` を付与）。Python 製 DSFL は引き続き委譲（[JSON レポート](docs/agent-output.en.md)） |
-| `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否。既定で `#: x.meta.role: synthetic` を除外（`--include-synthetic` で監査対象に含める）し、`#: x.meta.group` での集約、`#: src:` 表示、`#: x.frontend.origin` の Tier 1 信頼境界開示に対応。[`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) で生存変異を分類する。全探索で差がない場合だけ、指定した観測の範囲で等価と判定する。分類によって監査のスコアと終了コードは変わらない。観測定義とレポートには別々のファイルを指定する。 |
+| `check` | ネイティブ | `.xry`（`bmc` の任意 `--proof-bundle` 出力とソルバー不要 `--recheck-bundle` を含む）、宣言的 DSFL（`--domain` に組み込みテンプレートまたは `.toml`）、および組み込み Tier 2 ネイティブ `VerifiedDomain` の `sql_migration`（`.sqlm`、拡張子自動判別を含む。Issue #425） |
+| `check --domain <Python DSFL>` | 委譲 | ネイティブ未登録かつ `domain.toml` のない `domains/<name>/`: 同梱の `approval_flow`（`.aflow`）と `domain new` で作った DSFL |
+| `check --json` / `check --json-out` | ネイティブ | `.xry` の `xiryu-check/v1` と宣言的 DSFL・ネイティブ `sql_migration` の `xiryu-domain-check/v1` を出力（任意の `--evidence` で `xiryu-evidence/v1` を付与、`sql_migration` は `surface: "native_verified_domain"`）。Python 製 DSFL は引き続き委譲（[JSON レポート](docs/agent-output.en.md)） |
+| `meta` | ネイティブ | `--domain` は宣言的 DSFL と Tier 2 ネイティブ `VerifiedDomain`（`sql_migration`）に対応。その他の Python DSFL は終了コード 2 で拒否。既定で `#: x.meta.role: synthetic` を除外（`--include-synthetic` で監査対象に含める）し、`#: x.meta.group` での集約、`#: src:` 表示、`#: x.frontend.origin` の Tier 1 信頼境界開示に対応。[`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) で生存変異を分類する。全探索で差がない場合だけ、指定した観測の範囲で等価と判定する。分類によって監査のスコアと終了コードは変わらない。観測定義とレポートには別々のファイルを指定する。 |
 | `forge` | ネイティブ | |
 | `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ。Tier 2 ネイティブ `VerifiedDomain` プラグインは終了コード 2 で拒否（`xiryu-tt` はドメイン向けに拡張しない） |
 | `compose` | ネイティブ | 宣言的 DSFL・Boolean .xry を TOML / JSON で合成。退行の分岐点を確認し、SAFE の場合は `test plan generate --compose MODEL [--depth N] [--max-tuples N] --out DIR` でテストを生成。[決済と在庫の例](skills/xiryu/references/composition.md) |
@@ -235,8 +235,8 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `capability` | ネイティブ | 宣言的 DSFL 単体での操作列到達可能性（`capability`）と条件付き実行可能性（`must_enable`）検査 |
 | `ambiguity` | ネイティブ | 単一の有限状態安全モデル（`.xry`・宣言的 DSFL）で同一初期状態・同一外部入力列から観測結果が分かれる実行対を探索（`--max-findings N` で複数の未決分岐を `judgment --from-ambiguity` 向けに一括抽出） |
 | `judgment` | ネイティブ | `diff`/`ambiguity` の具体例を人間判断用に提示・保存（`xiryu-judgments/v1`）し、将来の仕様変更での再検査とベースライン改ざん検知（`--baseline`）を実行 |
-| `refine` | ネイティブ | `.xry` と宣言的 DSFL。ランキング関数・デッドロック・活性の検査を含む |
-| `structure` | ネイティブ | `.xry` と宣言的 DSFL。Python DSFL は終了コード 2: `check --domain NAME --emit-xry` の `.xry` を監査 |
+| `refine` | ネイティブ | `.xry`、宣言的 DSFL、および Tier 2 ネイティブ `sql_migration`（`.sqlm`）。ランキング関数・デッドロック・活性の検査を含む |
+| `structure` | ネイティブ | `.xry`、宣言的 DSFL、および Tier 2 ネイティブ `sql_migration`（`.sqlm`）。その他の Python DSFL は終了コード 2: `check --domain NAME --emit-xry` の `.xry` を監査 |
 | `trace check` | ネイティブ | トレース照合（Issue #13、`--map` の宣言的 `xiryu-trace-map/v1` ログ射影・射影/カバレッジ統計・未観測/ドリフト検知・`--require-action` を含む）。Issue #137 P4b からネイティブ。`--help` と使い方の誤り（`trace check --bogus`）もネイティブ。`trace check` または `trace -- check` で始まらない `trace` の行（`xiryu trace --help`、サブコマンドの欠落・不明、その前のオプション）は引き続き `xiryu-forge/delegate.py` 経由 |
 | `trace refine` | 委譲 | Rust で仕様を解析し、Python で行うトレース詳細化 |
 | `trace attest` | 委譲 | Rust で仕様を解析し、Python で行う `#: src:` × LCOV によるソース実行証跡ゲート（Issue #29 Phase 2） |
@@ -254,14 +254,14 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `domain new` (Python DSFL) | 委譲 | 2 回の LLM 呼び出しと `domains/<name>/` への書き出しはネイティブ、受け入れゲート（`domain check <name>`）は `xiryu-forge/delegate.py` 経由 |
 | `domain init` | ネイティブ | |
 | `domain extract` | ネイティブ | Compose / Kubernetes / Terraform |
-| `domain sql-extract` | ネイティブ | `.sqlm` を出力。その検査（`check --domain sql_migration`）は委譲 |
+| `domain sql-extract` | ネイティブ | `.sqlm` を出力。その検査（`check --domain sql_migration` や `check file.sqlm`）も Tier 2 `VerifiedDomain` としてネイティブで実行 |
 | `test <plan, triage, diagnose>` | ネイティブ | （任意・探索/研究用）計画の生成・比較・補充・縮小、PBT の反例収集、要求の不足の診断。ドライバーの実行にも Python は不要 |
 | `test` | 委譲 | （任意・探索/研究用）`source`・`mutate`（実装解析、実装の変異テスト。Python 3.11 以上が必要）。モデル・計画・再生はネイティブのバイナリを呼ぶ。`rank`（観測の順位付け）はソース解析だけ `test source` に委譲し、それ以外はネイティブ。Python がなければ終了 2 |
 <!-- cli-coverage:end -->
 
 ネイティブ CLI は `trace refine`（`--concurrent` を含む）、`trace attest`、`test source`・`mutate`、`test rank` のソース解析を `xiryu-forge/delegate.py` に委譲します。`trace check` と設定ファイル・SQL 両方の `guard` パックはネイティブで動きます（#137, #375）。Python DSFL のゲート実行、キャッシュ検証、決定性プローブも Python で維持します（#54）。独立したコマンドの `refine` と `structure` は .xry と宣言的 DSFL をネイティブで処理します（#53）。
 
-`sql_migration` Python DSFL（`.sqlm`）は `check --domain sql_migration`・`domain check sql_migration` 向けに Python DSFL（`domains/sql_migration/`: `translator.py`・`reference.py`・1-step DRAT 翻訳検証）のまま維持します。一方 `xiryu guard postgres|mysql`（およびカスタム `sql_migration` パック）は、2 つの分離した降格経路と 1-step DRAT TV を備えた Rust ネイティブ実装（`xiryu-forge-rs/src/sql_migration/`）で Python なしに動きます（`xiryu-forge/delegate.py` はパリティテスト用の Python 参照 `guard` を保持しています）。`tests/test_cli_coverage.py` がこの表を両 CLI と照合します: ネイティブ `--help`（と `xiryu-forge/delegate.py trace --help`）のサブコマンド、各行についてネイティブバイナリが本当に自分で実行するか `xiryu-forge/delegate.py` に渡すか（引数と終了コードを記録するスタブ `xiryu-forge/delegate.py` を使用）、`xiryu-forge/delegate.py --help` のサブコマンドが委譲の行から渡されるものとちょうど一致すること、チェックアウトがないときの終了コード 2 のメッセージ。
+Issue #425 以降、`sql_migration`（`.sqlm`）は `check`・`meta`・`refine`・`diff`・`structure`・`capability`・`ambiguity`・`conformance` の 8 コマンドで組み込み Tier 2 ネイティブ `VerifiedDomain` として登録されており、Python なしで動きます（分離された Path A `sql_migration::translator` と Path B `sql_migration::reference` の直接 1-step DRAT TV、`native_domain+tv(+explore)` 保証、`unmodeled` での相関誤読リスク開示。`prove --domain sql_migration` は終了コード 2 で拒否）。`domain check sql_migration` と `domain verify sql_migration` は引き続き Python DSFL 受け入れゲート（`domains/sql_migration/`）に委譲します。`xiryu guard postgres|mysql`（およびカスタム `sql_migration` パック）も引き続き Rust ネイティブ実装（`xiryu-forge-rs/src/sql_migration/`）で動きます（`xiryu-forge/delegate.py` はパリティテスト用の Python 参照 `guard` を保持しています）。`tests/test_cli_coverage.py` がこの表を両 CLI と照合します: ネイティブ `--help`（と `xiryu-forge/delegate.py trace --help`）のサブコマンド、各行についてネイティブバイナリが本当に自分で実行するか `xiryu-forge/delegate.py` に渡すか（引数と終了コードを記録するスタブ `xiryu-forge/delegate.py` を使用）、`xiryu-forge/delegate.py --help` のサブコマンドが委譲の行から渡されるものとちょうど一致すること、チェックアウトがないときの終了コード 2 のメッセージ。
 
 両 CLI で、`--auto-steps` は次の引数が整数のときだけそれを `MAX` とします（`check --auto-steps spec.dsl` は `--auto-steps 32 spec.dsl` の意味）。ネイティブの行の `--help` は、チェックアウトの有無にかかわらず使い方を表示して終了コード 0 で終わります。ネイティブバイナリのヘルプ判定は、argparse（Python 3.12 以降）の次の規則に従います（ネイティブで解析するすべてのコマンドについて、両 CLI がまだそのコマンドを持っていた時点の argparse から固定した `tests/golden/help_detection.json` で検査）。`-h`・`--help`・`--help` の一意な省略形（`--he`）・短いオプションの連結の中の `-h`（`-hx`・`-vh`）は使い方を表示し、`--help=x` はエラー（終了コード 2）、`--` の後ろの `--help` は位置引数です。同じ行でそれより前に argparse のエラー（オプションの値の誤り・値の欠落・あいまいな省略形）があれば、そちらが優先されます。
 

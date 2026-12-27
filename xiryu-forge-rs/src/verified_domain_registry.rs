@@ -6,8 +6,7 @@
 //! `structure`, `capability`, `ambiguity`, `conformance`) and fails closed on `prove --domain`,
 //! `DOMAIN MISMATCH`, `TIER CONFLICT`, and `KernelRejected`.
 //!
-//! Note: `sql_migration` is NOT migrated in #423 (that is Issue #425), so
-//! [`default_verified_domain_registry`] starts empty.
+//! Note: `sql_migration` (`.sqlm`) is registered in [`default_verified_domain_registry`] (Issue #425).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -31,9 +30,13 @@ use crate::verify::{verify_spec, VerifyOutput};
 
 /// Build the default host registry of native Tier 2 verified domains.
 ///
-/// Initially empty; Issue #425 will register `sql_migration` here.
+/// Registers built-in `sql_migration` (`.sqlm`, Issue #425).
 pub fn default_verified_domain_registry() -> DefaultVerifiedDomainRegistry {
-    DefaultVerifiedDomainRegistry::default()
+    let mut reg = DefaultVerifiedDomainRegistry::default();
+    let _ = reg.register(Box::new(
+        crate::sql_migration_domain_impl::SqlMigrationDomain::new(),
+    ));
+    reg
 }
 
 /// Resolve a Tier 2 native verified domain either by explicit `--domain <name>` or, when

@@ -766,12 +766,13 @@ pub fn is_declarative_domain_arg(domain: &str) -> bool {
 }
 
 /// `unknown domain "<name>"`, plus a hint when no xiryu checkout is reachable: Python DSFLs
-/// (`domains/<name>/`, e.g. the shipped `sql_migration` and `approval_flow`) are only visible
-/// from a checkout, so from a bare release archive they would otherwise look nonexistent.
+/// (`domains/<name>/`, e.g. `approval_flow` and custom DSFLs) are only visible from a checkout,
+/// so from a bare release archive they would otherwise look nonexistent. (`sql_migration` is a
+/// built-in native Tier 2 `VerifiedDomain` since Issue #425.)
 pub fn unknown_domain_err(domain: &str) -> CliErr {
     if find_repo_root().is_none() {
         CliErr::msg(format!(
-            "unknown domain {domain:?} (no xiryu checkout found: Python DSFLs such as sql_migration and approval_flow live in domains/<name>/ of a checkout and run through xiryu-forge/delegate.py; set XIRYU_HOME)"
+            "unknown domain {domain:?} (no xiryu checkout found: Python DSFLs such as approval_flow and custom DSFLs live in domains/<name>/ of a checkout and run through xiryu-forge/delegate.py; set XIRYU_HOME)"
         ))
     } else {
         CliErr::msg(format!("unknown domain {domain:?}"))

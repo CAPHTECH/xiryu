@@ -216,3 +216,17 @@ xiryu check --domain ./my_flow.toml my_spec.dsl
 - **`assume` と `rule` は未検証の前提です。** 仮定が強すぎると違反を隠すため、変更時は `xiryu diff` や `xiryu meta` で影響を確認してください。
 - **終了コードは `0` だけを成功として扱います。** `1` は違反、`2` は構文誤りや実行エラー、`3` は未判定（`INCONCLUSIVE` / `VACUOUS`）、`4` は証明チェッカーによる拒否、`5` は実行ログの不一致や必須観測欠落です。
 - **CI やレビューで使う前の判断材料:** 平文チェックリストとの盲検比較や複数ランタイム契約ゲート評価（#381）では、効果だけでなくコストや見逃しも記録しています。詳しくは [dsfl-adoption.ja.md](dsfl-adoption.ja.md) を参照してください。
+
+## 6. 組み込み Tier 2 ネイティブ `VerifiedDomain`: `sql_migration`（`.sqlm`）
+
+Issue #425 以降、`sql_migration`（`.sqlm`）は Python なしで 8 コマンド（`check`、`meta`、`refine`、`diff`、`structure`、`capability`、`ambiguity`、`conformance`）すべてでネイティブ動作します（`check examples/db/expand_contract_safe.sqlm` のような拡張子自動判別にも対応）。
+
+- **独立 2 経路と直接 1-step DRAT TV:** Path A（`sql_migration::translator`）と Path B（`sql_migration::reference::semantics`）は共有コードを持たず、直接 1-step DRAT TV で一致を確認します。不一致は単一経路へフォールバックせず `DOMAIN MISMATCH`（終了コード 2）で停止します。
+- **保証レベルと残余リスク:** `check` は `native_domain+tv+explore`（または探索打切り時は `native_domain+tv`）、`--json --evidence` は `surface: "native_verified_domain"` と `native_domain_correlated_misreading_risk` を出力します。Path A と Path B は同じ `.sqlm` 仕様を読むため、DRAT TV は外部ランタイム仕様との一致ではなく 2 経路間の一致を示します。
+- **`meta` と `prove`:** `meta --domain sql_migration` はソースレベルの変異（`concurrently`/`not_valid`/`lock_none`/`allow_rollback`/`assume` の削除など）を実行し、合成変異 `enable_allow_rollback` は既定で除外（`--include-synthetic` で対象化）します。`prove --domain sql_migration` は終了コード 2 で拒否されます（`xiryu-tt` はドメイン向けに拡張しません）。
+- **確認済みの実行例:**
+  - `xiryu check --domain sql_migration examples/db/expand_contract_safe.sqlm` → `VERIFIED`（終了コード 0）
+  - `xiryu check --json --evidence examples/db/postgres_lock_unsafe.sqlm` → `VIOLATION`（終了コード 1）
+  - `xiryu meta --domain sql_migration examples/db/expand_contract_safe.sqlm` → 終了コード 0
+  - `xiryu prove --domain sql_migration --equiv true true` → 終了コード 2
+- `domain check sql_migration` と `domain verify sql_migration` は引き続き `domains/sql_migration/` の Python 受け入れゲートへ委譲します。

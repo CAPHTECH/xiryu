@@ -287,10 +287,10 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 <!-- cli-coverage:begin -->
 | Command | Native `xiryu` | Notes |
 | :--- | :--- | :--- |
-| `check` | native | `.xry` (incl. opt-in `--proof-bundle` export and solver-free `--recheck-bundle` for `bmc`), and declarative DSFLs (`--domain` built-in template or `.toml`) |
-| `check --domain <Python DSFL>` | delegated | `domains/<name>/` without `domain.toml`: the shipped `sql_migration` (`.sqlm`) and `approval_flow` (`.aflow`), and DSFLs from `domain new` |
-| `check --json` / `check --json-out` | native | `xiryu-check/v1` for `.xry` and `xiryu-domain-check/v1` for declarative DSFLs (optional `--evidence` adds `xiryu-evidence/v1`). Python DSFLs still delegate ([JSON reports](docs/agent-output.en.md)) |
-| `meta` | native | `--domain` accepts declarative DSFLs only; a Python DSFL is rejected with exit 2. Excludes `#: x.meta.role: synthetic` targets by default (pass `--include-synthetic` to audit them), groups by `#: x.meta.group`, surfaces `#: src:`, and discloses `#: x.frontend.origin` Tier 1 trusted boundaries. Use [`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) to classify survivors. Only exhaustive search establishes equivalence under the chosen observations. Classification preserves the audit score and exit code. Use separate files for the observation contract and report. |
+| `check` | native | `.xry` (incl. opt-in `--proof-bundle` export and solver-free `--recheck-bundle` for `bmc`), declarative DSFLs (`--domain` built-in template or `.toml`), and built-in native Tier 2 `VerifiedDomain` `sql_migration` (`.sqlm`, incl. extension auto-lookup, Issue #425) |
+| `check --domain <Python DSFL>` | delegated | `domains/<name>/` without `domain.toml` (not registered native): the shipped `approval_flow` (`.aflow`) and custom DSFLs from `domain new` |
+| `check --json` / `check --json-out` | native | `xiryu-check/v1` for `.xry` and `xiryu-domain-check/v1` for declarative DSFLs and native `sql_migration` (optional `--evidence` adds `xiryu-evidence/v1`, `surface: "native_verified_domain"` for `sql_migration`). Python DSFLs still delegate ([JSON reports](docs/agent-output.en.md)) |
+| `meta` | native | `--domain` accepts declarative DSFLs and native Tier 2 `VerifiedDomain` plugins (`sql_migration`); other Python DSFLs are rejected with exit 2. Excludes `#: x.meta.role: synthetic` targets by default (pass `--include-synthetic` to audit them), groups by `#: x.meta.group`, surfaces `#: src:`, and discloses `#: x.frontend.origin` Tier 1 trusted boundaries. Use [`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) to classify survivors. Only exhaustive search establishes equivalence under the chosen observations. Classification preserves the audit score and exit code. Use separate files for the observation contract and report. |
 | `forge` | native | |
 | `prove` | native | `--domain` accepts declarative DSFLs only; Tier 2 native `VerifiedDomain` plugins reject with exit 2 (`xiryu-tt` is not extended for domains) |
 | `compose` | native | Compose declarative DSFLs or Boolean .xry files in TOML or JSON. Inspect regression paths and run `test plan generate --compose MODEL [--depth N] [--max-tuples N] --out DIR` on SAFE products. [Checkout example](skills/xiryu/references/composition.md) |
@@ -298,8 +298,8 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `capability` | native | Action-sequence reachability (`capability`) and conditional enabledness (`must_enable`) on a declarative DSFL |
 | `ambiguity` | native | Search one finite-state safety model (`.xry` or declarative DSFL) for observationally diverging execution pairs on identical initial state and external inputs (`--max-findings N` batches distinct divergences for `judgment --from-ambiguity`) |
 | `judgment` | native | Present `diff`/`ambiguity` examples to stakeholders, store explicit human decisions (`xiryu-judgments/v1`), re-check against future specs, and detect baseline tampering (`--baseline`) |
-| `refine` | native | `.xry` and declarative DSFLs, including ranking, deadlock freedom and liveness |
-| `structure` | native | `.xry` and declarative DSFLs. A Python DSFL exits 2: audit the `.xry` of `check --domain NAME --emit-xry` |
+| `refine` | native | `.xry`, declarative DSFLs, and native Tier 2 `sql_migration` (`.sqlm`), including ranking, deadlock freedom and liveness |
+| `structure` | native | `.xry`, declarative DSFLs, and native Tier 2 `sql_migration` (`.sqlm`). Other Python DSFLs exit 2: audit the `.xry` of `check --domain NAME --emit-xry` |
 | `trace check` | native | trace conformance (Issue #13, plus `--map` declarative `xiryu-trace-map/v1` log projection, projection/coverage reporting, zero-matched drift detection and `--require-action`), native since Issue #137 P4b, including its `--help` and usage errors (`trace check --bogus`); every other `trace` line, i.e. one that does not start `trace check` or `trace -- check` (`xiryu trace --help`, a missing or unknown subcommand, an option before it), still goes through `xiryu-forge/delegate.py` |
 | `trace refine` | delegated | Python (Rust spec parser) trace refinement |
 | `trace attest` | delegated | Python (Rust spec parser) `#: src:` x LCOV source-execution attestation (Issue #29 Phase 2) |
@@ -317,7 +317,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 | `domain new` (Python DSFL) | delegated | the two LLM calls and writing `domains/<name>/` are native; the acceptance gate (`domain check <name>`) runs through `xiryu-forge/delegate.py` |
 | `domain init` | native | |
 | `domain extract` | native | Compose / Kubernetes / Terraform |
-| `domain sql-extract` | native | writes `.sqlm`; checking it (`check --domain sql_migration`) is delegated |
+| `domain sql-extract` | native | writes `.sqlm`; checking it (`check --domain sql_migration` or `check file.sqlm`) also runs natively via Tier 2 `VerifiedDomain` |
 | `test <plan, triage, diagnose>` | native | (optional / exploratory) Plan generation, comparison, guidance and reduction, collecting PBT failures and diagnosing requirement gaps. The drivers run without Python too. |
 | `test` | delegated | (optional / exploratory) `source` and `mutate`: source review and implementation mutations (Python 3.11+). They call the native binary for models, plans and replays. `rank` is native except for its source review, which runs `test source` and exits 2 without Python. |
 <!-- cli-coverage:end -->
@@ -325,10 +325,7 @@ tests. `python3 xiryu-forge/delegate.py` gave the same exit codes on the golden 
 The native CLI continues to delegate `trace refine` (including `--concurrent`), `trace attest`, `test source` / `mutate` and the source review of `test rank` to `xiryu-forge/delegate.py`. `trace check` and both configuration and SQL `guard` packs run natively (#137, #375). Python DSFL gates, cache validation and determinism probes also
 stay in Python (#54). The separate `refine` and `structure` commands run natively on .xry and declarative inputs (#53).
 
-The `sql_migration` Python DSFL (`.sqlm`) stays a Python DSFL (`domains/sql_migration/`: `translator.py`,
-`reference.py`, 1-step DRAT translation validation) for `check --domain sql_migration` and `domain check sql_migration`,
-while `xiryu guard postgres|mysql` (and custom `sql_migration` packs) run natively in Rust with two isolated lowering paths
-and 1-step DRAT TV (`xiryu-forge-rs/src/sql_migration/`). `xiryu-forge/delegate.py` retains the Python reference `guard` only for parity tests (per `tests/test_cli_coverage.py`). `tests/test_cli_coverage.py` checks this table against both CLIs:
+Since Issue #425, `sql_migration` (`.sqlm`) is registered as a built-in native Tier 2 `VerifiedDomain` across `check`, `meta`, `refine`, `diff`, `structure`, `capability`, `ambiguity`, and `conformance` (with zero Python required, direct 1-step DRAT TV between isolated Path A `sql_migration::translator` and Path B `sql_migration::reference`, `native_domain+tv(+explore)` assurance, and residual correlated-misreading risk disclosed in `unmodeled`; `prove --domain sql_migration` rejects cleanly with exit 2). `domain check sql_migration` and `domain verify sql_migration` remain delegated to the Python DSFL acceptance gate (`domains/sql_migration/`). `xiryu guard postgres|mysql` (and custom `sql_migration` packs) continue to run natively in Rust (`xiryu-forge-rs/src/sql_migration/`). `xiryu-forge/delegate.py` retains the Python reference `guard` only for parity tests (per `tests/test_cli_coverage.py`). `tests/test_cli_coverage.py` checks this table against both CLIs:
 the subcommands of the native `--help` (and of `xiryu-forge/delegate.py trace --help`); for every row, whether the native binary really
 runs it itself or hands it to `xiryu-forge/delegate.py` (with a stub `xiryu-forge/delegate.py` that records its arguments and exit code); that
 `xiryu-forge/delegate.py --help` lists exactly the commands the delegated rows hand to it; and the exit-2 messages without a checkout.

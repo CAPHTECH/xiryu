@@ -380,7 +380,9 @@ fn check_verified_domain_specs(
     auto_steps: Option<i64>,
     emit_xry: Option<&Path>,
     verbose: bool,
+    no_cache: bool,
     reference_timeout: Option<f64>,
+    reference_memory: Option<i64>,
     require_reference: bool,
     full_trace: bool,
     evidence: bool,
@@ -394,6 +396,15 @@ fn check_verified_domain_specs(
     if timeout_s.is_nan() || timeout_s < 0.0 {
         return CliErr::msg("--reference-timeout must be a non-negative number (not NaN)")
             .print_and_exit();
+    }
+    let _ = DEFAULT_REFERENCE_MEMORY_MB;
+    if reference_memory.is_some() {
+        eprintln!(
+            "[domain] Note: --reference-memory is ignored for in-process native domain explicit search"
+        );
+    }
+    if no_cache {
+        eprintln!("[domain] Note: --no-cache has no effect on native verified domains");
     }
     let cfg = match check_solver() {
         Ok(c) => c,
@@ -1115,7 +1126,9 @@ fn cmd_check_with_registry(
             auto_steps,
             emit_xry.as_deref(),
             verbose,
+            no_cache,
             reference_timeout,
+            reference_memory,
             require_reference,
             full_trace,
             evidence,
