@@ -921,3 +921,175 @@ fn decl_check_failure_preserves_frontend_origin_evidence() {
         .unwrap_or_else(|| panic!("missing evidence in {resp_str}"));
     assert_origin_evidence(ev, &resp_str);
 }
+
+#[test]
+fn meta_strict_reachability_excludes_synthetic_action_by_default() {
+    let tmp = TempDir::new("xiryu-r49-synth-action");
+    let schema = tmp.write(
+        "synth_action.toml",
+        r#"
+[domain]
+name = "synth_action_test"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 2
+
+[features]
+state_machine = false
+actions = true
+"#,
+    );
+    let spec = tmp.write(
+        "synth_action.dsl",
+        r#"
+mode bmc
+steps 2
+var ok
+var done
+init not done
+action go: when ok set done
+#: x.meta.role: synthetic
+action tick: when false set done
+forbid done and not ok
+"#,
+    );
+
+    // Default (include_synthetic = false): synthetic action `tick` is excluded from strict
+    // reachability failures and counts.
+    let out_def = run_xiryu(&[
+        "meta",
+        "--strict",
+        "--domain",
+        schema.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    let def_combined = format!("{}\n{}", stdout_str(&out_def), stderr_str(&out_def));
+    assert_eq!(
+        code(&out_def),
+        0,
+        "meta --strict should exclude synthetic action by default:\n{def_combined}"
+    );
+    assert!(
+        !def_combined.contains("DEAD ACTION"),
+        "default meta --strict must not emit DEAD ACTION for tick:\n{def_combined}"
+    );
+    assert!(
+        def_combined.contains("(1 synthetic action(s) excluded)"),
+        "expected synthetic action exclusion summary in reachability line:\n{def_combined}"
+    );
+
+    // With --include-synthetic: `tick` is checked and fails strict meta (exit 1).
+    let out_inc = run_xiryu(&[
+        "meta",
+        "--strict",
+        "--include-synthetic",
+        "--domain",
+        schema.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    let inc_combined = format!("{}\n{}", stdout_str(&out_inc), stderr_str(&out_inc));
+    assert_eq!(
+        code(&out_inc),
+        1,
+        "meta --strict --include-synthetic should fail on unreachable synthetic action:\n{inc_combined}"
+    );
+    assert!(
+        inc_combined.contains("DEAD ACTION") && inc_combined.contains("tick"),
+        "expected DEAD ACTION for tick with --include-synthetic:\n{inc_combined}"
+    );
+}
+
+#[test]
+fn meta_liveness_support_ignores_synthetic_ae_triggers_by_default() {
+    let tmp = TempDir::new("xiryu-r49-synth-ae");
+    let schema = repo_root().join("examples/declarative/order_flow.toml");
+    let spec = tmp.write(
+        "synth_ae.dsl",
+        r#"
+mode ltl_complete
+horizon 1
+states s0, s1, s2
+initial s0
+roles r
+
+transition start: s0 -> s1 by r
+transition helper: s1 -> s2 by r
+transition loop_s1: s1 -> s1 by r
+
+weak_fair start
+must_settle s0 -> s1
+#: x.meta.role: synthetic
+must_settle s2 -> s2
+"#,
+    );
+
+    let def_path = tmp.0.join("synth_ae_def.json");
+    let out_def = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema.to_str().unwrap(),
+        "--check-liveness-support",
+        "--auto-steps",
+        "6",
+        "--json-out",
+        def_path.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    let def_combined = format!("{}\n{}", stdout_str(&out_def), stderr_str(&out_def));
+    assert_eq!(
+        code(&out_def),
+        1,
+        "default meta --check-liveness-support should flag helper as redundant:\n{def_combined}"
+    );
+    let def_j = parse_json(&std::fs::read_to_string(&def_path).unwrap()).unwrap();
+    let def_liv = def_j.get("liveness_support").and_then(Json::as_array).unwrap();
+    let def_helper = def_liv
+        .iter()
+        .find(|row| {
+            row.get("label")
+                .and_then(Json::as_str)
+                .is_some_and(|l| l.contains("transition helper:"))
+        })
+        .unwrap_or_else(|| panic!("missing helper row in def_liv: {def_liv:?}"));
+    assert_eq!(
+        def_helper.get("status").and_then(Json::as_str),
+        Some("LIVENESS_REDUNDANT"),
+        "helper must NOT be LIVENESS_TRIGGER_REQUIRED when synthetic AE trigger is excluded: {def_helper:?}"
+    );
+    assert!(
+        !def_combined.contains("LIVENESS_TRIGGER_REQUIRED"),
+        "default meta --check-liveness-support must not report LIVENESS_TRIGGER_REQUIRED for synthetic AE:\n{def_combined}"
+    );
+
+    let inc_path = tmp.0.join("synth_ae_inc.json");
+    let out_inc = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema.to_str().unwrap(),
+        "--check-liveness-support",
+        "--include-synthetic",
+        "--auto-steps",
+        "6",
+        "--json-out",
+        inc_path.to_str().unwrap(),
+        spec.to_str().unwrap(),
+    ]);
+    let inc_combined = format!("{}\n{}", stdout_str(&out_inc), stderr_str(&out_inc));
+    let inc_j = parse_json(&std::fs::read_to_string(&inc_path).unwrap()).unwrap_or_else(|e| {
+        panic!("missing inc json ({e}):\n{inc_combined}")
+    });
+    let inc_liv = inc_j.get("liveness_support").and_then(Json::as_array).unwrap();
+    let inc_helper = inc_liv
+        .iter()
+        .find(|row| {
+            row.get("label")
+                .and_then(Json::as_str)
+                .is_some_and(|l| l.contains("transition helper:"))
+        })
+        .unwrap_or_else(|| panic!("missing helper row in inc_liv: {inc_liv:?}"));
+    assert_eq!(
+        inc_helper.get("status").and_then(Json::as_str),
+        Some("LIVENESS_TRIGGER_REQUIRED"),
+        "helper MUST be LIVENESS_TRIGGER_REQUIRED when --include-synthetic includes synthetic AE trigger: {inc_helper:?}\n{inc_combined}"
+    );
+}

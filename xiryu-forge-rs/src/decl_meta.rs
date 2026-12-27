@@ -2878,6 +2878,147 @@ fn attach_meta_summary_fields(
     policy.attach_origin_evidence(report, frontend_origins);
 }
 
+fn collect_synthetic_action_xry_names(
+    schema: &DeclarativeSchema,
+    decl_spec: &DeclarativeSpec,
+    resolved_lines: &[SourceLine],
+    policy: &DefaultMetaOriginPolicy,
+    spec_origin: &SpecMetaOrigin,
+) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let is_synthetic_loc = |file: Option<&str>, ln: usize| -> bool {
+        ln > 0 && policy.effective_role(spec_origin, file, ln) == MetaRole::Synthetic
+    };
+
+    // 1. Sequence steps (macro-expanded or literal) and synthetic-annotated sequences.
+    for seq in &decl_spec.sequences {
+        let seq_synth = seq
+            .origin
+            .source_line
+            .is_some_and(|ln| is_synthetic_loc(seq.origin.source_file.as_deref(), ln));
+        for step in &seq.steps {
+            let step_synth = step.origin.synthetic_role.as_deref() == Some("synthetic")
+                || seq_synth
+                || step
+                    .origin
+                    .source_line
+                    .is_some_and(|ln| is_synthetic_loc(step.origin.source_file.as_deref(), ln));
+            if step_synth {
+                out.insert(seq.step_action_xry_name(&step.label));
+            }
+        }
+    }
+
+    // 2. Ordinary `transition` / `action` declarations (including `action first_match`).
+    let mut synthetic_base_names: HashSet<String> = HashSet::new();
+    let mut block_depth: isize = 0;
+    let mut in_first_match: Option<bool> = None;
+    for sl in resolved_lines {
+        let code_part = sl.text.split('#').next().unwrap_or("");
+        let stripped = code_part.trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        let line_synth = is_synthetic_loc(sl.file.as_deref(), sl.line_no);
+        if block_depth > 0 {
+            let opens = stripped.matches('{').count() as isize;
+            let closes = stripped.matches('}').count() as isize;
+            let next_depth = (block_depth + opens - closes).max(0);
+            if block_depth == 1 {
+                if let Some(hdr_synth) = in_first_match {
+                    let inner = if next_depth == 0 {
+                        stripped.split('}').next().unwrap_or("").trim()
+                    } else {
+                        stripped
+                    };
+                    if !inner.is_empty() {
+                        if let Some((branch_raw, _)) = inner.split_once(':') {
+                            let branch = branch_raw.trim();
+                            if !branch.is_empty() && (hdr_synth || line_synth) {
+                                synthetic_base_names.insert(branch.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            block_depth = next_depth;
+            if block_depth == 0 {
+                in_first_match = None;
+            }
+            continue;
+        }
+
+        let (head, rest) = split_head_rest(stripped);
+        let canon = schema.surface_to_canonical.get(head).map(String::as_str);
+
+        if matches!(canon, Some("pool" | "struct" | "map" | "type" | "sequence")) {
+            let opens = rest.matches('{').count() as isize;
+            let closes = rest.matches('}').count() as isize;
+            if opens > closes {
+                block_depth = opens - closes;
+            }
+            continue;
+        }
+
+        if canon == Some("action")
+            && rest
+                .strip_prefix("first_match")
+                .is_some_and(|r| r.starts_with(char::is_whitespace) || r.starts_with('{'))
+        {
+            let opens = rest.matches('{').count() as isize;
+            let closes = rest.matches('}').count() as isize;
+            if line_synth {
+                if let Some((_, after_lb)) = rest.split_once('{') {
+                    let inner = if opens == closes {
+                        after_lb.split('}').next().unwrap_or("").trim()
+                    } else {
+                        after_lb.trim()
+                    };
+                    if let Some((branch_raw, _)) = inner.split_once(':') {
+                        let branch = branch_raw.trim();
+                        if !branch.is_empty() {
+                            synthetic_base_names.insert(branch.to_string());
+                        }
+                    }
+                }
+            }
+            if opens > closes {
+                block_depth = opens - closes;
+                in_first_match = Some(line_synth);
+            }
+            continue;
+        }
+
+        if matches!(canon, Some("transition" | "action")) && line_synth {
+            if let Some((hdr, _)) = rest.split_once(':') {
+                let base = hdr
+                    .trim()
+                    .split(|c: char| c == '(' || c == ':' || c.is_whitespace())
+                    .next()
+                    .unwrap_or("");
+                if !base.is_empty() {
+                    synthetic_base_names.insert(base.to_string());
+                }
+            }
+        }
+    }
+
+    if !synthetic_base_names.is_empty() {
+        for act in &decl_spec.actions {
+            if !act.is_stutter
+                && synthetic_base_names.iter().any(|b| {
+                    act.label == *b
+                        || act.label.starts_with(&format!("{b}("))
+                        || act.label.starts_with(&format!("{b} by "))
+                })
+            {
+                out.insert(act.xry_name.clone());
+            }
+        }
+    }
+    out
+}
+
 pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
     let res: Result<Json, DeclRunErr> = (|| {
         let depth = match payload.get("depth") {
@@ -3171,26 +3312,23 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                         dead_states.push(s.clone());
                     }
                 }
-                let synthetic_step_xry_names: HashSet<String> = if include_synthetic {
+                let synthetic_action_xry_names: HashSet<String> = if include_synthetic {
                     HashSet::new()
                 } else {
-                    decl_spec
-                        .sequences
-                        .iter()
-                        .flat_map(|seq| {
-                            seq.steps.iter().filter_map(|step| {
-                                (step.origin.synthetic_role.as_deref() == Some("synthetic"))
-                                    .then(|| seq.step_action_xry_name(&step.label))
-                            })
-                        })
-                        .collect()
+                    collect_synthetic_action_xry_names(
+                        &schema,
+                        &decl_spec,
+                        &resolved_lines,
+                        &meta_policy,
+                        &spec_origin,
+                    )
                 };
                 let mut dead_actions = Vec::new();
                 let effective_actions = decl_spec.effective_action_entries();
                 if !(base_meta.sem_final.mode == Mode::Bmc && base_meta.sem_final.horizon == 0) {
                     for (xry_name, label, is_stutter) in &effective_actions {
                         if !is_stutter
-                            && !synthetic_step_xry_names.contains(xry_name)
+                            && !synthetic_action_xry_names.contains(xry_name)
                             && !reach_res.fired_actions.contains(xry_name)
                         {
                             dead_actions.push(label.clone());
@@ -3231,19 +3369,19 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     let act_count = effective_actions
                         .iter()
                         .filter(|(xry_name, _, is_stutter)| {
-                            !is_stutter && !synthetic_step_xry_names.contains(xry_name)
+                            !is_stutter && !synthetic_action_xry_names.contains(xry_name)
                         })
                         .count();
-                    if synthetic_step_xry_names.is_empty() {
+                    if synthetic_action_xry_names.is_empty() {
                         logs.push(format!(
                             "[meta] Reachability: {} state(s) explored; all {st_count} declared state(s) and {act_count} action(s) reachable",
                             reach_res.explored_states
                         ));
                     } else {
                         logs.push(format!(
-                            "[meta] Reachability: {} state(s) explored; all {st_count} declared state(s) and {act_count} action(s) reachable ({} synthetic step(s) excluded)",
+                            "[meta] Reachability: {} state(s) explored; all {st_count} declared state(s) and {act_count} action(s) reachable ({} synthetic action(s) excluded)",
                             reach_res.explored_states,
-                            synthetic_step_xry_names.len()
+                            synthetic_action_xry_names.len()
                         ));
                     }
                 }
@@ -3702,7 +3840,21 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
 
             let ae_sources: Vec<&DeclPropSource> = prop_sources
                 .iter()
-                .filter(|ps| ps.entry.kind == "always_eventually")
+                .filter(|ps| {
+                    if ps.entry.kind != "always_eventually" {
+                        return false;
+                    }
+                    if include_synthetic {
+                        return true;
+                    }
+                    let role = match ps.line_idx.and_then(|i| resolved_lines.get(i)) {
+                        Some(sl) if sl.line_no > 0 => {
+                            meta_policy.effective_role(&spec_origin, sl.file.as_deref(), sl.line_no)
+                        }
+                        _ => MetaRole::User,
+                    };
+                    role == MetaRole::User
+                })
                 .collect();
             let any_verified = l_outcomes.iter().any(|o| o.raw_status == "VERIFIED");
             let base_reachable_ae: Vec<PropertyEntry> = if any_verified && !ae_sources.is_empty() {

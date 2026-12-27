@@ -1621,7 +1621,7 @@ forbid a and not ok
         "default meta --strict must not emit DEAD ACTION for synthetic step:\n{def_combined}"
     );
     assert!(
-        def_combined.contains("all 0 declared state(s) and 1 action(s) reachable (1 synthetic step(s) excluded)"),
+        def_combined.contains("all 0 declared state(s) and 1 action(s) reachable (1 synthetic action(s) excluded)"),
         "expected synthetic step exclusion summary in reachability line:\n{def_combined}"
     );
 
