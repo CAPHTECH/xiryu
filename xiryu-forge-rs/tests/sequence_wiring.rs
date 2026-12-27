@@ -401,3 +401,95 @@ forbid false
         inc_err.message
     );
 }
+
+#[test]
+fn sequence_keyword_only_reserved_when_feature_enabled() {
+    let tmp = TempDir::new("xiryu-r54-seq-kw");
+
+    // 1. Schema extending protocol with `[keywords] steps = "sequence"` and sequences omitted loads
+    //    and parses a spec using `sequence 2`.
+    let alias_schema_src = r#"[domain]
+name = "seq_kw_alias_test"
+extends = "protocol"
+
+[keywords]
+steps = "sequence"
+"#;
+    let alias_schema_path = tmp.write("alias_steps.toml", alias_schema_src);
+    let alias_schema = load_declarative_schema_from_source(alias_schema_path.to_str().unwrap(), None, None)
+        .expect("steps = \"sequence\" must load when features.sequences is false/omitted");
+    assert!(!alias_schema.features.sequences);
+
+    let alias_spec = "\
+mode bmc
+sequence 2
+var ok
+init not ok
+action flip: true => next.ok
+never ok
+";
+    let decl = parse_declarative_spec(&alias_schema, alias_spec, &ParseOptions::default())
+        .expect("spec using aliased `sequence 2` must parse");
+    assert_eq!(decl.steps, 2);
+
+    // 2. Schema extending protocol with `[properties.sequence]` and `features.sequences = false` loads cleanly.
+    let prop_schema_src = r#"[domain]
+name = "seq_prop_test"
+extends = "protocol"
+
+[features]
+sequences = false
+
+[properties.sequence]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "{cond}"
+"#;
+    let prop_schema_path = tmp.write("prop_sequence.toml", prop_schema_src);
+    let prop_schema = load_declarative_schema_from_source(prop_schema_path.to_str().unwrap(), None, None)
+        .expect("[properties.sequence] must load when features.sequences = false");
+    assert!(!prop_schema.features.sequences);
+
+    // 3. Schema with `features.sequences = true` and `[keywords] steps = "sequence"` is rejected with Schema error.
+    let enabled_alias_src = r#"[domain]
+name = "seq_kw_enabled_alias_test"
+extends = "protocol"
+
+[features]
+sequences = true
+
+[keywords]
+steps = "sequence"
+"#;
+    let enabled_alias_path = tmp.write("enabled_alias.toml", enabled_alias_src);
+    let enabled_alias_err =
+        load_declarative_schema_from_source(enabled_alias_path.to_str().unwrap(), None, None)
+            .expect_err("steps = \"sequence\" must be rejected when features.sequences = true");
+    assert_eq!(
+        enabled_alias_err.kind,
+        DeclErrorKind::Schema,
+        "unexpected error: {enabled_alias_err:?}"
+    );
+
+    // 4. Schema with `features.sequences = false` (no alias) still rejects `sequence s { step a: set ok }`
+    //    with Spec error ("is not enabled").
+    let disabled_schema = load_schema_with_limits(&tmp, "disabled_no_alias.toml", false, None, None);
+    let seq_spec = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence s {
+  step a: set ok
+}
+forbid false
+";
+    let disabled_err = parse_declarative_spec(&disabled_schema, seq_spec, &ParseOptions::default())
+        .expect_err("unaliased `sequence` block must fail when features.sequences = false");
+    assert_eq!(disabled_err.kind, DeclErrorKind::Spec, "unexpected error: {disabled_err:?}");
+    assert!(
+        disabled_err.message.contains("is not enabled"),
+        "expected 'is not enabled' message, got: {}",
+        disabled_err.message
+    );
+}

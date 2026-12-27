@@ -1961,8 +1961,9 @@ pub fn parse_declarative_spec(
                     fn_opt,
                 ));
             }
-            if let Some((canon_key, _)) = schema.keywords.iter().find(|(_, surf)| surf.as_str() == head) {
-                let _ = canon_key;
+            if head == "sequence"
+                || schema.keywords.iter().any(|(_, surf)| surf.as_str() == head)
+            {
                 return Err(spec_err(
                     &format!("`{head}` is not enabled in domain `{}`", schema.name),
                     Some(ln),

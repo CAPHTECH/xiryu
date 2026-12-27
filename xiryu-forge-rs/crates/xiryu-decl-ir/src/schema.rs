@@ -50,7 +50,6 @@ pub const CANONICAL_KEYWORDS: &[&str] = &[
     "rel",
     "struct",
     "type",
-    "sequence",
     "init",
     "assume",
     "rule",
@@ -1919,11 +1918,14 @@ pub fn load_declarative_schema_from_source(
         .iter()
         .map(|&k| (k.to_string(), k.to_string()))
         .collect();
+    if features.sequences {
+        keywords.insert("sequence".to_string(), "sequence".to_string());
+    }
     let kw_tbl = require_table(root, "keywords", &ctx_path)?;
     for (kk, kv) in kw_tbl {
         if !RENAMEABLE_KEYWORDS_ORDER.contains(&kk.as_str()) {
             let allowed_list = RENAMEABLE_KEYWORDS_ORDER.join(", ");
-            if CANONICAL_KEYWORDS.contains(&kk.as_str()) {
+            if CANONICAL_KEYWORDS.contains(&kk.as_str()) || (features.sequences && kk == "sequence") {
                 return Err(DeclError::schema(format!(
                     "{ctx_path}: cannot rename `{kk}`; allowed renameable keywords: {allowed_list}"
                 )));
@@ -1948,7 +1950,10 @@ pub fn load_declarative_schema_from_source(
                 "{ctx_path}: `[keywords].{kk}` must not contain '__'"
             )));
         }
-        if is_non_renameable_keyword(kvs) || (kvs != kk && RENAMEABLE_KEYWORDS_ORDER.contains(&kvs)) {
+        if is_non_renameable_keyword(kvs)
+            || (features.sequences && kvs == "sequence")
+            || (kvs != kk && RENAMEABLE_KEYWORDS_ORDER.contains(&kvs))
+        {
             return Err(DeclError::schema(format!(
                 "{ctx_path}: `[keywords].{kk}` cannot be renamed to structural or reserved keyword {kvs:?}"
             )));
