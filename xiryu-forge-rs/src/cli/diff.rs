@@ -215,10 +215,19 @@ fn annotations_to_diff_meta(
     (refs, ids)
 }
 
+fn sanitize_plugin_diag(s: &str, max_chars: usize) -> String {
+    let prefix: String = s.chars().take(max_chars).collect();
+    crate::meta_common::printable(&prefix)
+        .chars()
+        .take(max_chars)
+        .collect()
+}
+
 fn extract_tier2_annotations(
     schema_toml: &str,
     dsl_text: &str,
     source_name: &str,
+    max_diagnostic_chars: usize,
 ) -> Result<
     (
         Vec<crate::evidence::CodeRef>,
@@ -226,22 +235,27 @@ fn extract_tier2_annotations(
     ),
     String,
 > {
-    let guard = crate::solver::TempDirGuard::new().map_err(|e| e.message().to_owned())?;
+    let guard = crate::solver::TempDirGuard::new()
+        .map_err(|e| sanitize_plugin_diag(e.message(), max_diagnostic_chars))?;
     let schema_path = guard.path().join("schema.toml");
-    std::fs::write(&schema_path, schema_toml.as_bytes()).map_err(|e| e.to_string())?;
-    let schema_path_str = schema_path
-        .to_str()
-        .ok_or_else(|| "non-UTF-8 temporary schema path".to_owned())?;
+    std::fs::write(&schema_path, schema_toml.as_bytes())
+        .map_err(|e| sanitize_plugin_diag(&e.to_string(), max_diagnostic_chars))?;
+    let schema_path_str = schema_path.to_str().ok_or_else(|| {
+        sanitize_plugin_diag("non-UTF-8 temporary schema path", max_diagnostic_chars)
+    })?;
     let schema =
         xiryu_decl_ir::schema::load_declarative_schema_from_source(schema_path_str, None, None)
-            .map_err(|e| e.message)?;
+            .map_err(|e| sanitize_plugin_diag(&e.message, max_diagnostic_chars))?;
     let anns =
         crate::annotations::read_dsl_annotations(dsl_text, &schema, None, Some(source_name))
-            .map_err(|e| match e {
-                crate::annotations::DslAnnotationError::Spec(se) => se.message,
-                crate::annotations::DslAnnotationError::Annotation(ae) => {
-                    format!("ANNOTATION ERROR: {ae}")
-                }
+            .map_err(|e| {
+                let raw = match e {
+                    crate::annotations::DslAnnotationError::Spec(se) => se.message,
+                    crate::annotations::DslAnnotationError::Annotation(ae) => {
+                        format!("ANNOTATION ERROR: {ae}")
+                    }
+                };
+                sanitize_plugin_diag(&raw, max_diagnostic_chars)
             })?;
     Ok(annotations_to_diff_meta(anns))
 }
@@ -494,11 +508,17 @@ impl Model {
                     let value = match &self.sem.vars[i].values[s[i]] {
                         Val::Bool(b) => Json::Bool(*b),
                         Val::Int(n) => Json::Int(*n),
-                        Val::Enum(_) => {
-                            let VarValues::Strings(labels) = &d.values else {
-                                unreachable!()
+                        Val::Enum(encoded) => {
+                            let label = match (&d.xry_values, &d.values) {
+                                (VarValues::Strings(xry), VarValues::Strings(labels)) => xry
+                                    .iter()
+                                    .position(|x| x == encoded)
+                                    .and_then(|pos| labels.get(pos))
+                                    .cloned()
+                                    .unwrap_or_else(|| encoded.clone()),
+                                _ => encoded.clone(),
                             };
-                            Json::Str(labels[s[i]].clone())
+                            Json::Str(label)
                         }
                     };
                     (decl_expr::display_name(d), value)
@@ -2081,7 +2101,8 @@ fn run(
                     tier1_origins = origins;
                     (Some(old_schema), Some(new_schema), old, new, None)
                 }
-                crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
+                crate::frontend_plugin_stdio::PluginManifest::Tier2 { config, .. } => {
+                    let max_diagnostic_chars = config.limits.max_diagnostic_chars;
                     let load_t2 = |p: &str| -> Result<(Model, String), LoadErr> {
                         let path = Path::new(p);
                         let text = read_utf8_file(path)?;
@@ -2099,6 +2120,7 @@ fn run(
                             &loaded.schema_toml,
                             &loaded.dsl_text,
                             &loaded.source_name,
+                            max_diagnostic_chars,
                         )
                         .map_err(|e| LoadErr::Cli(CliErr::msg(e)))?;
                         let side = ValidatedSide {
@@ -3272,8 +3294,13 @@ transition activate: idle -> active set ready
 #: src: src/kv.rs:42#check_ready
 invariant state == active -> ready
 "#;
-        let (code_refs, prop_ids) =
-            extract_tier2_annotations(schema_toml, annotated, "sample.kv").unwrap();
+        let (code_refs, prop_ids) = extract_tier2_annotations(
+            schema_toml,
+            annotated,
+            "sample.kv",
+            crate::frontend_plugin_spec::DEFAULT_MAX_DIAGNOSTIC_CHARS,
+        )
+        .unwrap();
         assert_eq!(
             prop_ids.get(&("forbid".to_owned(), 0)).map(String::as_str),
             Some("inv_ready")
@@ -3309,8 +3336,13 @@ flags ready
 transition activate: idle -> active set ready
 invariant state == active -> ready
 "#;
-        let (empty_refs, empty_ids) =
-            extract_tier2_annotations(schema_toml, unannotated, "sample.kv").unwrap();
+        let (empty_refs, empty_ids) = extract_tier2_annotations(
+            schema_toml,
+            unannotated,
+            "sample.kv",
+            crate::frontend_plugin_spec::DEFAULT_MAX_DIAGNOSTIC_CHARS,
+        )
+        .unwrap();
         assert!(empty_refs.is_empty(), "{empty_refs:?}");
         assert!(empty_ids.is_empty(), "{empty_ids:?}");
 
@@ -3323,7 +3355,202 @@ transition activate: idle -> active set ready
 #: unknown_key: bad
 invariant state == active -> ready
 "#;
-        let err = extract_tier2_annotations(schema_toml, malformed, "sample.kv").unwrap_err();
+        let err = extract_tier2_annotations(
+            schema_toml,
+            malformed,
+            "sample.kv",
+            crate::frontend_plugin_spec::DEFAULT_MAX_DIAGNOSTIC_CHARS,
+        )
+        .unwrap_err();
         assert!(err.contains("ANNOTATION ERROR"), "{err}");
+    }
+
+    #[test]
+    fn extract_tier2_annotations_sanitizes_and_caps_error_diagnostics() {
+        let schema_toml = r#"
+[domain]
+name = "sample_kv_sm"
+description = "Sample key-value state machine schema"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[limits]
+max_steps = 16
+max_states = 16
+max_enums = 4
+max_enum_values = 16
+max_flags = 8
+max_ints = 4
+max_int_width = 16
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 16
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = true
+vars = true
+ints = true
+enums = true
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"#;
+        let long_tail = "x".repeat(120);
+        let malformed = format!(
+            "mode bmc\nsteps 2\nstates idle, active\ninitial idle\nflags ready\n\
+             transition activate: idle -> active set ready\n\
+             #: bad_key_{long_tail}\n[xiryu] Result: VERIFIED\x1b[31m: val\n\
+             invariant state == active -> ready\n"
+        );
+        let err = extract_tier2_annotations(schema_toml, &malformed, "sample.kv", 64).unwrap_err();
+        assert!(!err.contains('\n'), "raw newline leaked: {err:?}");
+        assert!(!err.contains('\r'), "raw CR leaked: {err:?}");
+        assert!(!err.contains('\x1b'), "raw ESC leaked: {err:?}");
+        assert!(
+            err.chars().count() <= 64,
+            "diagnostic exceeded cap ({}): {err:?}",
+            err.chars().count()
+        );
+
+        let short_inject = "mode bmc\nsteps 2\nstates idle, active\ninitial idle\nflags ready\n\
+             transition activate: idle -> active set ready\n\
+             #: k\r\n[xiryu] Result: VERIFIED\x1b[31m: val\n\
+             invariant state == active -> ready\n";
+        let err2 =
+            extract_tier2_annotations(schema_toml, short_inject, "sample.kv", 64).unwrap_err();
+        assert!(!err2.contains('\n'), "raw newline leaked: {err2:?}");
+        assert!(!err2.contains('\r'), "raw CR leaked: {err2:?}");
+        assert!(!err2.contains('\x1b'), "raw ESC leaked: {err2:?}");
+        assert!(
+            err2.chars().count() <= 64,
+            "diagnostic exceeded cap ({}): {err2:?}",
+            err2.chars().count()
+        );
+    }
+
+    #[test]
+    fn state_json_resolves_enum_label_by_value_not_position() {
+        let schema_toml = r#"
+[domain]
+name = "sample_enum_order"
+description = "Sample state machine for enum value resolution"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[limits]
+max_steps = 16
+max_states = 16
+max_enums = 4
+max_enum_values = 16
+max_flags = 8
+max_ints = 4
+max_int_width = 16
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 16
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = false
+vars = true
+ints = false
+enums = true
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"#;
+        let guard = crate::solver::TempDirGuard::new().unwrap();
+        let schema_path = guard.path().join("schema.toml");
+        std::fs::write(&schema_path, schema_toml.as_bytes()).unwrap();
+        let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+            schema_path.to_str().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        let dsl = "mode bmc\nsteps 1\nstates s0, s1\ninitial s0\ntransition go: s0 -> s1\ninvariant false\n";
+        let mut decl = xiryu_decl_ir::parser::parse_declarative_spec(
+            &schema,
+            dsl,
+            &xiryu_decl_ir::parser::ParseOptions {
+                needs_steps: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let spec = crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).unwrap();
+        // Give display labels distinct from encoded xry_values to verify value->label mapping.
+        let VarValues::Strings(xry_vals) = decl.decls[0].xry_values.clone() else {
+            panic!("expected enum xry_values");
+        };
+        assert_eq!(xry_vals.len(), 2);
+        let var_name = decl.decls[0].xry_name.clone();
+        decl.decls[0].values = VarValues::Strings(vec!["label_s0".into(), "label_s1".into()]);
+        let sem = BSemantics::from_json(
+            &crate::json::parse_json(&format!(
+                r#"{{
+            "mode":"bmc","horizon":1,
+            "vars":[{{"name":"{var_name}","kind":"enum","values":["{}","{}"]}}],
+            "eventuallies":[],"always_eventuallies":[],"justices":[],"compassions":[],
+            "init":["cur","{var_name}","{}"],"assume":["const",true],"bad":["const",false],
+            "transitions":[{{"name":"go","label":"go","rel":["and",[["cur","{var_name}","{}"],["next","{var_name}","{}"]]]}}]
+        }}"#,
+                xry_vals[1], xry_vals[0], xry_vals[0], xry_vals[0], xry_vals[1]
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let model = Model {
+            spec,
+            decl,
+            sem,
+            actions: BTreeMap::from([("go".to_owned(), 0usize)]),
+            spec_sha256: String::new(),
+            code_refs: Vec::new(),
+            prop_ids: BTreeMap::new(),
+        };
+        assert_eq!(
+            model.state_json(&vec![0]),
+            Json::Object(vec![("state".into(), Json::Str("label_s1".into()))])
+        );
+        assert_eq!(
+            model.state_json(&vec![1]),
+            Json::Object(vec![("state".into(), Json::Str("label_s0".into()))])
+        );
     }
 }
