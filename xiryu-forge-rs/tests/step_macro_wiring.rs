@@ -716,6 +716,132 @@ forbid c and not a
 }
 
 #[test]
+fn quantified_step_macro_check_and_meta_e2e() {
+    let tmp = TempDir::new("xiryu-424-quant");
+    let schema_path = tmp.write(
+        "quant_macro.toml",
+        r#"
+[domain]
+name = "quant_macro_test"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction"]
+default_steps = 4
+
+[features]
+state_machine = false
+sequences = true
+pools = true
+maps = true
+
+[steps.commit_when_all_ready]
+params = [
+  { name = "nodes", type = "pool" },
+  { name = "out", type = "flag" },
+]
+steps = [
+  { suffix = "check", clauses = "when forall(n in {nodes}: n.ready) and exists(m in {nodes}: m.ready) and count(c in {nodes}: c.ready) >= 2 and not {out} set {out}" },
+]
+"#,
+    );
+    let schema = load_declarative_schema_from_source(schema_path.to_str().unwrap(), None, None)
+        .expect("load quantified macro schema");
+
+    let spec_text = r#"
+mode bmc
+steps 4
+pool workers {n1, n2} {
+  ready: bool = false
+}
+var committed
+var _smbv0
+var _smmeta0
+init not committed and not _smbv0 and not _smmeta0
+action mark(w in workers): when not w.ready set w.ready
+sequence deploy {
+  apply q: commit_when_all_ready(workers, committed)
+}
+forbid committed and not forall(w in workers: w.ready)
+"#;
+    let spec_path = tmp.write("quant.dsl", spec_text);
+    let ir = parse_declarative_spec(&schema, spec_text, &ParseOptions::default())
+        .expect("parse quantified step macro spec");
+    assert_eq!(ir.used_step_macros, vec!["commit_when_all_ready"]);
+    assert_eq!(ir.sequences.len(), 1);
+    assert_eq!(ir.sequences[0].steps[0].label, "q_check");
+
+    // 1. xiryu check: VERIFIED with 1-step DRAT TV (exit 0)
+    let out_v = run_xiryu(&[
+        "check",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        "--json",
+        spec_path.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        code(&out_v),
+        0,
+        "quantified macro check failed: stdout={}\nstderr={}",
+        stdout_str(&out_v),
+        stderr_str(&out_v)
+    );
+    let jv = parse_json(&stdout_str(&out_v)).expect("check json");
+    let rv = &jv.get("results").and_then(Json::as_array).expect("results")[0];
+    assert_eq!(rv.get("status").and_then(Json::as_str), Some("VERIFIED"));
+    assert_eq!(
+        rv.get("assurance").and_then(Json::as_str),
+        Some("declarative+tv+explore")
+    );
+
+    // 2. xiryu meta: mutation auditing parses and evaluates quantified macro mutants
+    let meta_json_path = tmp.0.join("quant_meta.json");
+    let out_m = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema_path.to_str().unwrap(),
+        "--json-out",
+        meta_json_path.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ]);
+    let m_combined = format!("{}\n{}", stdout_str(&out_m), stderr_str(&out_m));
+    assert!(
+        !m_combined.contains("must not contain '__'")
+            && !m_combined.contains("__smbv")
+            && !m_combined.contains("__smmeta"),
+        "invalid bound var leaked in meta output:\n{m_combined}"
+    );
+    let so_m = std::fs::read_to_string(&meta_json_path).unwrap_or_else(|e| {
+        panic!("quant meta json missing ({e}):\n{m_combined}")
+    });
+    assert!(
+        !so_m.contains("__smbv") && !so_m.contains("__smmeta") && !so_m.contains("_smmeta0"),
+        "invalid or colliding bound var in meta json:\n{so_m}"
+    );
+    let jm = parse_json(&so_m).expect("meta json");
+    let weak = jm
+        .get("weakening_mutants")
+        .and_then(Json::as_array)
+        .expect("weakening_mutants");
+    let step_muts: Vec<&Json> = weak
+        .iter()
+        .filter(|m| m.get("group").and_then(Json::as_str) == Some("step_macro:deploy:q"))
+        .collect();
+    assert!(
+        !step_muts.is_empty(),
+        "expected weakening mutants for step_macro:deploy:q:\n{so_m}"
+    );
+    assert!(
+        so_m.contains("_smmeta1") && so_m.contains("_smmeta2") && so_m.contains("_smmeta3"),
+        "expected collision-free _smmeta1..3 bound vars in meta json:\n{so_m}"
+    );
+    assert!(
+        step_muts
+            .iter()
+            .any(|m| m.get("status").and_then(Json::as_str) == Some("CAUGHT")),
+        "expected at least one CAUGHT mutant for quantified step macro:\n{so_m}"
+    );
+}
+
+#[test]
 fn builtin_db_migration_and_cluster_gates_pass() {
     for name in ["db_migration", "cluster"] {
         let out = run_xiryu(&["domain", "check", name]);

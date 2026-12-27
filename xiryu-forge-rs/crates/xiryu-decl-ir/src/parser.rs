@@ -26,7 +26,7 @@ use crate::sequence_spec::{
 };
 use crate::step_macro_impl::DefaultStepMacroPlanner;
 use crate::step_macro_spec::{
-    StepMacroCallRequest, StepMacroDef, StepMacroLimits, StepMacroPlanner,
+    StepMacroCallRequest, StepMacroDef, StepMacroLimits, StepMacroPlanner, StepMacroStepBody,
 };
 use crate::schema::{
     is_enum_val_ident, is_ident, parse_transition_clauses, spec_err, split_balanced_call,
@@ -813,6 +813,24 @@ fn expand_grouped_actions(act: &RawKv, max_transitions: usize) -> Result<Vec<Raw
         .collect())
 }
 
+fn collect_ascii_idents(text: &str, out: &mut HashSet<String>) {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            out.insert(text[start..i].to_string());
+        } else {
+            i += 1;
+        }
+    }
+}
+
 pub fn parse_declarative_spec(
     schema: &DeclarativeSchema,
     text: &str,
@@ -897,6 +915,25 @@ pub fn parse_declarative_spec(
     let mut fresh_bv_counter = 0usize;
     let mut step_macro_defs: Vec<StepMacroDef> = schema.step_macros.values().cloned().collect();
     step_macro_defs.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut step_macro_used_idents: HashSet<String> = HashSet::new();
+    if !step_macro_defs.is_empty() {
+        for sl in &resolved_lines {
+            collect_ascii_idents(&sl.text, &mut step_macro_used_idents);
+        }
+        for k in schema.expr_macros.keys() {
+            step_macro_used_idents.insert(k.clone());
+        }
+        for kw in schema.keywords.values() {
+            step_macro_used_idents.insert(kw.clone());
+        }
+        for def in &step_macro_defs {
+            for st in &def.steps {
+                if let StepMacroStepBody::Leaf { ref clauses } = st.body {
+                    collect_ascii_idents(clauses, &mut step_macro_used_idents);
+                }
+            }
+        }
+    }
     let step_macro_limits = StepMacroLimits {
         max_step_macros: schema.limits.max_step_macros,
         max_steps_per_macro: schema.limits.max_steps_per_macro,
@@ -913,7 +950,8 @@ pub fn parse_declarative_spec(
                                 raw_sequences: &mut Vec<RawSequence>,
                                 seq_forbidden: &mut Vec<SequenceForbiddenConstruct>,
                                 used_step_macros: &mut Vec<String>,
-                                fresh_ctr: &mut usize|
+                                fresh_ctr: &mut usize,
+                                sm_used_idents: &mut HashSet<String>|
      -> Result<(), DeclError> {
         let joined: String = lines
             .iter()
@@ -1201,10 +1239,12 @@ pub fn parse_declarative_spec(
                         source_line: Some(ln),
                         frontend_origin: None,
                     };
-                    let mut alloc_fresh = || {
-                        let name = format!("__smbv_{}", *fresh_ctr);
+                    let mut alloc_fresh = || loop {
+                        let name = format!("_smbv{}", *fresh_ctr);
                         *fresh_ctr += 1;
-                        name
+                        if sm_used_idents.insert(name.clone()) {
+                            return name;
+                        }
                     };
                     let expanded = sm_planner
                         .expand_call(&step_macro_defs, &req, &step_macro_limits, &mut alloc_fresh)
@@ -1844,6 +1884,7 @@ pub fn parse_declarative_spec(
                             &mut seq_forbidden,
                             &mut used_step_macros,
                             &mut fresh_bv_counter,
+                            &mut step_macro_used_idents,
                         )?;
                     }
                     "action_first_match" => expand_first_match_block(
@@ -2245,6 +2286,7 @@ pub fn parse_declarative_spec(
                         &mut seq_forbidden,
                         &mut used_step_macros,
                         &mut fresh_bv_counter,
+                        &mut step_macro_used_idents,
                     )?;
                 } else if bal > 0 {
                     seq_buf_lines.clear();

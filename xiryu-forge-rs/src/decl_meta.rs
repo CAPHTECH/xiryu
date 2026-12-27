@@ -19,6 +19,7 @@ use xiryu_decl_ir::schema::{
 use xiryu_decl_ir::step_macro_impl::DefaultStepMacroPlanner;
 use xiryu_decl_ir::step_macro_spec::{
     StepMacroCallRequest, StepMacroDef, StepMacroLimits, StepMacroPlanner, StepMacroRole,
+    StepMacroStepBody,
 };
 use xiryu_decl_ir::DeclErrorKind;
 use xiryu_decl_semantics::build_semantics;
@@ -555,6 +556,24 @@ fn mutate_clauses_when(
     }
 }
 
+fn collect_ascii_idents(text: &str, out: &mut HashSet<String>) {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            out.insert(text[start..i].to_string());
+        } else {
+            i += 1;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn mutate_sequence_entry(
     schema: &DeclarativeSchema,
@@ -564,6 +583,7 @@ fn mutate_sequence_entry(
     step_macro_defs: &[StepMacroDef],
     step_macro_limits: &StepMacroLimits,
     meta_bv_counter: &mut usize,
+    meta_used_idents: &mut HashSet<String>,
     mutants: &mut Vec<MutantCase>,
     seen_texts: &mut HashSet<String>,
     idx: usize,
@@ -707,10 +727,12 @@ fn mutate_sequence_entry(
                     source_line: Some(line_no),
                     frontend_origin: None,
                 };
-                let mut alloc_fresh = || {
-                    let name = format!("__smmeta_{}", *meta_bv_counter);
+                let mut alloc_fresh = || loop {
+                    let name = format!("_smmeta{}", *meta_bv_counter);
                     *meta_bv_counter += 1;
-                    name
+                    if meta_used_idents.insert(name.clone()) {
+                        return name;
+                    }
                 };
                 let sm_planner = DefaultStepMacroPlanner;
                 if let Ok(expanded) = sm_planner.expand_call(
@@ -872,6 +894,25 @@ fn generate_decl_mutants(
     let mut meta_bv_counter = 0usize;
     let mut step_macro_defs: Vec<StepMacroDef> = schema.step_macros.values().cloned().collect();
     step_macro_defs.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut meta_used_idents: HashSet<String> = HashSet::new();
+    if !step_macro_defs.is_empty() {
+        for line in &original_lines {
+            collect_ascii_idents(line, &mut meta_used_idents);
+        }
+        for k in schema.expr_macros.keys() {
+            meta_used_idents.insert(k.clone());
+        }
+        for kw in schema.keywords.values() {
+            meta_used_idents.insert(kw.clone());
+        }
+        for def in &step_macro_defs {
+            for st in &def.steps {
+                if let StepMacroStepBody::Leaf { ref clauses } = st.body {
+                    collect_ascii_idents(clauses, &mut meta_used_idents);
+                }
+            }
+        }
+    }
     let step_macro_limits = StepMacroLimits {
         max_step_macros: schema.limits.max_step_macros,
         max_steps_per_macro: schema.limits.max_steps_per_macro,
@@ -926,6 +967,7 @@ fn generate_decl_mutants(
                         &step_macro_defs,
                         &step_macro_limits,
                         &mut meta_bv_counter,
+                        &mut meta_used_idents,
                         &mut mutants,
                         &mut seen_texts,
                         idx,
@@ -990,6 +1032,7 @@ fn generate_decl_mutants(
                                     &step_macro_defs,
                                     &step_macro_limits,
                                     &mut meta_bv_counter,
+                                    &mut meta_used_idents,
                                     &mut mutants,
                                     &mut seen_texts,
                                     idx,
@@ -1030,6 +1073,7 @@ fn generate_decl_mutants(
                                 &step_macro_defs,
                                 &step_macro_limits,
                                 &mut meta_bv_counter,
+                                &mut meta_used_idents,
                                 &mut mutants,
                                 &mut seen_texts,
                                 idx,
