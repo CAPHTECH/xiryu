@@ -22,6 +22,11 @@ Zero-dependency Python 3 (stdlib-only) sample plugins demonstrating the
 - `sample.kv` — safe minimal key-value state-machine spec.
 - `sample_v2.kv` — modified version of `sample.kv` (for `xiryu diff`).
 
+The reference `.kv` sample plugins (`tier1_plugin.py`, `tier2_translator.py`,
+`tier2_reference.py`) treat `steps`, `states`, and `initial` as singleton
+directives (defaulting `steps` to `1` when omitted) and reject duplicate
+occurrences with exit `2`.
+
 ## Quick Examples
 
 ```sh

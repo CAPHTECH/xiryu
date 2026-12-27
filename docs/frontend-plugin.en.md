@@ -172,7 +172,11 @@ Pass `--frontend-plugin <manifest.toml>` (cannot be combined with `--domain`):
 ## Runnable reference samples
 
 Zero-dependency Python 3 (stdlib-only) sample plugins live under
-[`examples/plugins/`](../examples/plugins/README.md):
+[`examples/plugins/`](../examples/plugins/README.md).
+The reference `.kv` sample plugins (`tier1_plugin.py`, `tier2_translator.py`,
+`tier2_reference.py`) treat `steps`, `states`, and `initial` as singleton
+directives (defaulting `steps` to `1` when omitted) and reject duplicate
+occurrences with exit `2`:
 
 ```sh
 xiryu check --frontend-plugin examples/plugins/tier1.toml examples/plugins/sample.kv
