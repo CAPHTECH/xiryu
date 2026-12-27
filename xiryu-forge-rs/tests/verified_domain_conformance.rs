@@ -65,7 +65,7 @@ fn solver_cfg() -> SolverConfig {
 
 #[test]
 fn registry_validates_names_extensions_and_duplicates() {
-    let mut reg = DefaultVerifiedDomainRegistry;
+    let mut reg = DefaultVerifiedDomainRegistry::default();
     conformance::contract_registry_validates_names_extensions_and_duplicates(&mut reg);
 }
 
@@ -96,7 +96,7 @@ fn path_b_error_after_path_a_success_fails_closed() {
 #[test]
 fn loader_rejects_prove_unknown_and_unsupported_commands() {
     let cfg = solver_cfg();
-    let mut reg = DefaultVerifiedDomainRegistry;
+    let mut reg = DefaultVerifiedDomainRegistry::default();
     conformance::contract_loader_rejects_prove_unknown_and_unsupported_commands(
         &mut reg,
         &DefaultVerifiedDomainEngine,
@@ -107,7 +107,7 @@ fn loader_rejects_prove_unknown_and_unsupported_commands() {
 #[test]
 fn loader_supports_all_eight_tier2_commands() {
     let cfg = solver_cfg();
-    let mut reg = DefaultVerifiedDomainRegistry;
+    let mut reg = DefaultVerifiedDomainRegistry::default();
     conformance::contract_loader_supports_all_eight_tier2_commands(
         &mut reg,
         &DefaultVerifiedDomainEngine,
