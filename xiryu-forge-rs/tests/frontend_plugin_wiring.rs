@@ -4434,13 +4434,16 @@ fn plugin_steps_over_max_steps_reports_error_not_spec_error_for_tier1_and_tier2(
             !combined.contains("SPEC ERROR"),
             "manifest={manifest} must not report SPEC ERROR\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
+        let (_, detail) = combined
+            .split_once("LIMIT ERROR (plugin):")
+            .unwrap_or_else(|| {
+                panic!(
+                    "manifest={manifest} expected LIMIT ERROR (plugin):\nstdout:\n{stdout}\nstderr:\n{stderr}"
+                )
+            });
         assert!(
-            combined.contains("LIMIT ERROR (plugin):"),
-            "manifest={manifest} expected LIMIT ERROR (plugin):\nstdout:\n{stdout}\nstderr:\n{stderr}"
-        );
-        assert!(
-            combined.contains("max_steps") || combined.to_ascii_lowercase().contains("limit"),
-            "manifest={manifest} expected max_steps or limit in diagnostic\nstdout:\n{stdout}\nstderr:\n{stderr}"
+            detail.contains("max_steps") && detail.contains("16") && detail.contains("17"),
+            "manifest={manifest} expected max_steps, 16, and 17 after LIMIT ERROR (plugin): prefix, got {detail:?}\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
 
         // JSON mode
@@ -4476,13 +4479,178 @@ fn plugin_steps_over_max_steps_reports_error_not_spec_error_for_tier1_and_tier2(
             !err_msg.contains("SPEC ERROR"),
             "manifest={manifest} json error must not mention SPEC ERROR: {err_msg:?}"
         );
+        let (_, jdetail) = err_msg
+            .split_once("LIMIT ERROR (plugin):")
+            .unwrap_or_else(|| {
+                panic!(
+                    "manifest={manifest} json error expected LIMIT ERROR (plugin): {err_msg:?}\nfull:\n{jstdout}"
+                )
+            });
         assert!(
-            err_msg.contains("LIMIT ERROR (plugin):"),
-            "manifest={manifest} json error expected LIMIT ERROR (plugin): {err_msg:?}\nfull:\n{jstdout}"
+            jdetail.contains("max_steps") && jdetail.contains("16") && jdetail.contains("17"),
+            "manifest={manifest} json error expected max_steps, 16, and 17 after LIMIT ERROR (plugin): prefix, got {jdetail:?}\nfull:\n{jstdout}"
+        );
+    }
+
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}
+
+#[test]
+fn plugin_manifest_load_error_emits_json_and_overwrites_stale_json_out() {
+    let tmp = TempDir::new("plugin-manifest-err-r41");
+    let spec_file = tmp.path.join("sample.kv");
+    fs::write(
+        &spec_file,
+        "steps 1\nstates s0, s1\ninitial s0\nflag ok\nstep go: s0 -> s1 set ok\ninvariant state != s1 or ok\n",
+    )
+    .unwrap();
+    let spec_arg = spec_file.to_str().unwrap();
+
+    let missing_manifest = tmp.path.join("missing_manifest.toml");
+    let bad_manifest = tmp.path.join("bad_manifest.toml");
+    fs::write(&bad_manifest, "[plugin\nnot valid toml = = =").unwrap();
+
+    let stale_payload = r#"{"schema":"xiryu-domain-check/v1","exit_code":0,"domain":"sample_kv_sm","results":[{"status":"VERIFIED"}]}"#;
+
+    for (label, manifest_path) in [
+        ("missing", &missing_manifest),
+        ("malformed", &bad_manifest),
+    ] {
+        let manifest_arg = manifest_path.to_str().unwrap();
+
+        // --json
+        let jout = make_cmd(&["check", "--json", "--frontend-plugin", manifest_arg, spec_arg])
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .output()
+            .expect("run xiryu check --json on bad manifest");
+        let jstdout = String::from_utf8_lossy(&jout.stdout);
+        let jstderr = String::from_utf8_lossy(&jout.stderr);
+        assert_eq!(
+            jout.status.code(),
+            Some(2),
+            "case={label} --json exit={:?}\nstdout:\n{jstdout}\nstderr:\n{jstderr}",
+            jout.status.code()
+        );
+        let doc = parse_json(jstdout.trim()).unwrap_or_else(|e| {
+            panic!("case={label} expected valid JSON on stdout: {e}\nstdout:\n{jstdout}\nstderr:\n{jstderr}")
+        });
+        assert_eq!(
+            doc.get("schema").and_then(Json::as_str),
+            Some("xiryu-domain-check/v1"),
+            "case={label} json:\n{jstdout}"
+        );
+        assert_eq!(
+            doc.get("exit_code").and_then(Json::as_i64),
+            Some(2),
+            "case={label} json:\n{jstdout}"
+        );
+        let res = doc
+            .get("results")
+            .and_then(Json::as_array)
+            .and_then(|a| a.first())
+            .expect("one result");
+        assert_eq!(
+            res.get("status").and_then(Json::as_str),
+            Some("ERROR"),
+            "case={label} json:\n{jstdout}"
         );
         assert!(
-            err_msg.contains("max_steps") || err_msg.to_ascii_lowercase().contains("limit"),
-            "manifest={manifest} json error expected max_steps or limit: {err_msg:?}\nfull:\n{jstdout}"
+            res.get("error").and_then(Json::as_str).is_some_and(|s| !s.is_empty()),
+            "case={label} expected non-null error string\njson:\n{jstdout}"
+        );
+
+        // --json-out overwriting stale report
+        let json_out_path = tmp.path.join(format!("out-{label}.json"));
+        fs::write(&json_out_path, stale_payload).unwrap();
+        let json_out_arg = json_out_path.to_str().unwrap();
+        let fout = make_cmd(&[
+            "check",
+            "--json-out",
+            json_out_arg,
+            "--frontend-plugin",
+            manifest_arg,
+            spec_arg,
+        ])
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+        .expect("run xiryu check --json-out on bad manifest");
+        let fstdout = String::from_utf8_lossy(&fout.stdout);
+        let fstderr = String::from_utf8_lossy(&fout.stderr);
+        assert_eq!(
+            fout.status.code(),
+            Some(2),
+            "case={label} --json-out exit={:?}\nstdout:\n{fstdout}\nstderr:\n{fstderr}",
+            fout.status.code()
+        );
+        let file_text = fs::read_to_string(&json_out_path).expect("read overwritten json-out");
+        let fdoc = parse_json(file_text.trim()).unwrap_or_else(|e| {
+            panic!("case={label} expected valid JSON in --json-out: {e}\ncontent:\n{file_text}")
+        });
+        assert_eq!(
+            fdoc.get("schema").and_then(Json::as_str),
+            Some("xiryu-domain-check/v1"),
+            "case={label} file:\n{file_text}"
+        );
+        assert_eq!(
+            fdoc.get("exit_code").and_then(Json::as_i64),
+            Some(2),
+            "case={label} file:\n{file_text}"
+        );
+        let fres = fdoc
+            .get("results")
+            .and_then(Json::as_array)
+            .and_then(|a| a.first())
+            .expect("one result in json-out");
+        assert_eq!(
+            fres.get("status").and_then(Json::as_str),
+            Some("ERROR"),
+            "case={label} file:\n{file_text}"
+        );
+        assert_ne!(
+            fres.get("status").and_then(Json::as_str),
+            Some("VERIFIED"),
+            "case={label} stale VERIFIED report must be overwritten\nfile:\n{file_text}"
+        );
+
+        // --json --evidence
+        let eout = make_cmd(&[
+            "check",
+            "--json",
+            "--evidence",
+            "--frontend-plugin",
+            manifest_arg,
+            spec_arg,
+        ])
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+        .expect("run xiryu check --json --evidence on bad manifest");
+        let estdout = String::from_utf8_lossy(&eout.stdout);
+        let estderr = String::from_utf8_lossy(&eout.stderr);
+        assert_eq!(
+            eout.status.code(),
+            Some(2),
+            "case={label} --json --evidence exit={:?}\nstdout:\n{estdout}\nstderr:\n{estderr}",
+            eout.status.code()
+        );
+        let edoc = parse_json(estdout.trim()).expect("valid evidence json");
+        let eres = edoc
+            .get("results")
+            .and_then(Json::as_array)
+            .and_then(|a| a.first())
+            .expect("one result");
+        let ev = eres.get("evidence").expect("evidence object present");
+        assert_eq!(
+            ev.get("kernel_certified").and_then(Json::as_bool),
+            Some(false),
+            "case={label} evidence:\n{estdout}"
+        );
+        assert_eq!(
+            ev.get("scope_kind").and_then(Json::as_str),
+            Some("no_verdict"),
+            "case={label} evidence:\n{estdout}"
         );
     }
 

@@ -730,7 +730,37 @@ fn check_frontend_plugin_specs(
     }
     let manifest = match crate::frontend_plugin_stdio::load_manifest(manifest_path) {
         Ok(m) => m,
-        Err(err) => return crate::frontend_plugin_stdio::print_plugin_error(&err),
+        Err(err) => {
+            if !output.enabled() {
+                return crate::frontend_plugin_stdio::print_plugin_error(&err);
+            }
+            let code = err.exit_code() as i32;
+            let msg = tools::one_line(&err.to_string());
+            let multi = specs.len() > 1;
+            for sp in specs {
+                let safe_path = tools::printable_str(&sp.to_string_lossy());
+                if multi && !output.stdout {
+                    println!("=== {safe_path} ===");
+                }
+                let ev = evidence.then(|| {
+                    let mut e = crate::evidence::decl_evidence(
+                        "failed",
+                        &crate::evidence::DeclTvEvidence::NotRun,
+                        false,
+                        None,
+                        None,
+                        None,
+                        false,
+                        false,
+                        &crate::evidence::ExplicitOutcome::NotRun,
+                    );
+                    crate::evidence::attach_bridge_metadata(&mut e, "ERROR", None, None, None, &[]);
+                    e
+                });
+                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, ev);
+            }
+            return output.finish(Some("frontend_plugin"), code);
+        }
     };
     let timeout_s = reference_timeout.unwrap_or(DEFAULT_REFERENCE_TIMEOUT_S);
     if timeout_s.is_nan() || timeout_s < 0.0 {
@@ -745,10 +775,6 @@ fn check_frontend_plugin_specs(
     if no_cache {
         eprintln!("[domain] Note: --no-cache has no effect on frontend plugins");
     }
-    let cfg = match check_solver() {
-        Ok(c) => c,
-        Err(e) => return e.print_and_exit(),
-    };
     let domain_label = match &manifest {
         crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => "frontend_plugin_tier1",
         crate::frontend_plugin_stdio::PluginManifest::Tier2 { config, .. } => {
@@ -767,6 +793,56 @@ fn check_frontend_plugin_specs(
                 Json::Str(config.domain_name.clone()),
             ),
         ]),
+    };
+    let cfg = match check_solver() {
+        Ok(c) => c,
+        Err(e) => {
+            if !output.enabled() {
+                return e.print_and_exit();
+            }
+            let msg = tools::one_line(&match e {
+                CliErr::Msg(m) | CliErr::Spec(m) => m,
+            });
+            let multi = specs.len() > 1;
+            for sp in specs {
+                let safe_path = tools::printable_str(&sp.to_string_lossy());
+                if multi && !output.stdout {
+                    println!("=== {safe_path} ===");
+                }
+                let ev = evidence.then(|| match &manifest {
+                    crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                        crate::frontend_plugin_stdio::tier1_failure_evidence(
+                            None, "not_run", None, "ERROR",
+                        )
+                    }
+                    crate::frontend_plugin_stdio::PluginManifest::Tier2 { config, .. } => {
+                        crate::frontend_plugin_stdio::tier2_plugin_failure_evidence(
+                            &config.domain_name,
+                            "not_run",
+                            &crate::evidence::DeclTvEvidence::NotRun,
+                            false,
+                            true,
+                            "ERROR",
+                            None,
+                            &crate::evidence::ExplicitOutcome::NotRun,
+                            None,
+                            None,
+                            None,
+                        )
+                    }
+                });
+                report_domain_error_with_context(
+                    &mut output,
+                    multi,
+                    &safe_path,
+                    "ERROR",
+                    &msg,
+                    &plugin_err_ctx,
+                    ev,
+                );
+            }
+            return output.finish(Some(domain_label), 2);
+        }
     };
     let multi = specs.len() > 1;
     let mut worst = 0i32;

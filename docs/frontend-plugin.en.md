@@ -149,9 +149,16 @@ Pass `--frontend-plugin <manifest.toml>` (cannot be combined with `--domain`):
   Path B exploration. Variables whose names collide with step metadata keys
   (`step`, `transition`, `role`, `user`, `loop_start`, `action`, `variables`)
   are nested under `variables`.
-- **Limits & exit codes:** timeouts, stdout/stderr byte caps, invalid JSON,
-  protocol mismatches, plugin errors, tier conflicts, and `DOMAIN MISMATCH` exit
-  `2`. Kernel proof rejection during TV exits `4` (`REJECTED`).
+- **Limits & exit codes:** `DOMAIN MISMATCH` (exit `2`) reports Path A/B
+  disagreement; `SPEC ERROR` (exit `2`) reports lowered DSL syntax/spec errors;
+  `ERROR` (exit `2`) reports declarative compilation limits
+  (`LIMIT ERROR (plugin):`, `error_kind: "limit"`), schema errors, manifest load
+  failures, tier conflicts, and transport/protocol errors (`PLUGIN TIMEOUT`,
+  `PLUGIN LIMIT EXCEEDED` for stdout/stderr byte caps, invalid JSON, protocol
+  mismatches). Under `--json`/`--json-out`, manifest load failures emit
+  structured `ERROR` JSON (`xiryu-domain-check/v1`, `exit_code: 2`) and
+  overwrite any stale `--json-out` file. Kernel proof rejection during TV exits
+  `4` (`REJECTED`).
 - **Process lifecycle:** each invocation runs in a dedicated process group / Job
   Object with its own temporary directory, bounded reader threads, wall-clock
   timeout, and deterministic kill/reap on timeout, overflow, or signal.
