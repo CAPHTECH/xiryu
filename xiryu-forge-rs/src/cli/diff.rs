@@ -283,7 +283,15 @@ fn load_side_independently(
         }
         Err(e) => return SideLoad::RejectedSyntax(e.message),
     };
-    let spec = match crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)) {
+    let xry = match xiryu_decl_xry::emit_xry_checked(&decl) {
+        Ok(x) => x,
+        Err(e) => match e.kind {
+            xiryu_decl_ir::DeclErrorKind::Spec => return SideLoad::RejectedSyntax(e.message),
+            xiryu_decl_ir::DeclErrorKind::Limit => return SideLoad::LoweringError(e.message),
+            xiryu_decl_ir::DeclErrorKind::Schema => return SideLoad::ToolError(e.message),
+        },
+    };
+    let spec = match crate::xry_parser::parse_xry_spec(&xry) {
         Ok(s) => s,
         Err(e) => return SideLoad::LoweringError(e),
     };

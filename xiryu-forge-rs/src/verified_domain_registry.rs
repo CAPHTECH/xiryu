@@ -600,12 +600,30 @@ pub(crate) fn tier2_at_final_steps<'a>(
     final_decl.steps = final_steps;
     let mut final_spec = spec.clone();
     final_spec.steps = final_steps;
-    let final_xry_text = xiryu_decl_xry::emit_xry(&final_decl);
+    let final_xry_text = xiryu_decl_xry::emit_xry_checked(&final_decl)
+        .unwrap_or_else(|_| rewrite_xry_steps_line(xry_text, final_steps));
     (
         Cow::Owned(final_decl),
         Cow::Owned(final_spec),
         Cow::Owned(final_xry_text),
     )
+}
+
+fn rewrite_xry_steps_line(xry_text: &str, final_steps: usize) -> String {
+    let mut replaced = false;
+    let mut out = String::with_capacity(xry_text.len() + 16);
+    for (idx, line) in xry_text.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        if !replaced && line.starts_with("steps ") {
+            out.push_str(&format!("steps {final_steps}"));
+            replaced = true;
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 fn tier2_error_status_label(err: &VerifiedDomainError) -> &'static str {

@@ -356,8 +356,9 @@ impl Model {
                         },
                     )
                     .map_err(|e| CliErr::spec(e.message))?;
-                    let mut spec =
-                        parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).map_err(CliErr::spec)?;
+                    let xry = xiryu_decl_xry::emit_xry_checked(&decl)
+                        .map_err(|e| CliErr::spec(e.message))?;
+                    let mut spec = parse_xry_spec(&xry).map_err(CliErr::spec)?;
                     let sem = xiryu_decl_semantics::build_semantics(&decl)
                         .map_err(|e| CliErr::spec(e.message))?;
                     tv_gate(tv(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path, &schema.name)?;
@@ -513,8 +514,9 @@ impl Model {
                 },
             )
             .map_err(|e| CliErr::spec(e.message))?;
-            let mut spec =
-                parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).map_err(CliErr::spec)?;
+            let xry =
+                xiryu_decl_xry::emit_xry_checked(&decl).map_err(|e| CliErr::spec(e.message))?;
+            let mut spec = parse_xry_spec(&xry).map_err(CliErr::spec)?;
             let sem = xiryu_decl_semantics::build_semantics(&decl)
                 .map_err(|e| CliErr::spec(e.message))?;
             tv_gate(tv(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path, &schema.name)?;

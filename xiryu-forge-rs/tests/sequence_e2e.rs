@@ -1566,3 +1566,64 @@ fn e2e_sequence_diff_json_preserves_sequence_pc_in_trace_states() {
         );
     }
 }
+
+#[test]
+fn e2e_sequence_lowering_error_returns_spec_error_without_panic() {
+    let schema = "examples/declarative/sequence_flow.toml";
+    let dir = temp_dir("seq_lowering_err");
+    let spec = dir.join("bad_iff_next.dsl");
+    std::fs::write(
+        &spec,
+        "mode bmc\nsteps 2\nvar p\ninit not p\nsequence tx {\n  step a: set p\n}\naction normal: true => (next.p <-> tx.pc == done)\nforbid false\n",
+    )
+    .expect("write bad_iff_next.dsl");
+    let spec_str = spec.to_str().unwrap();
+
+    let commands: &[(&str, &[&str])] = &[
+        ("check", &["check", "--domain", schema, spec_str]),
+        ("diff", &["diff", "--domain", schema, spec_str, spec_str]),
+        (
+            "capability",
+            &[
+                "capability",
+                "--domain",
+                schema,
+                "--capability",
+                "tx.a -> normal",
+                spec_str,
+            ],
+        ),
+        ("structure", &["structure", "--domain", schema, spec_str]),
+    ];
+
+    for (label, args) in commands {
+        let out = run_xiryu(args);
+        let so = stdout_str(&out);
+        let se = stderr_str(&out);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{label}: expected exit 2, got {:?}\nstdout={so}\nstderr={se}",
+            out.status.code()
+        );
+        let combined = format!("{so}\n{se}");
+        assert!(
+            !combined.contains("internal error"),
+            "{label}: unexpected internal error:\n{combined}"
+        );
+        assert!(
+            !combined.contains("panicked"),
+            "{label}: unexpected panic:\n{combined}"
+        );
+        assert!(
+            !combined.contains("validated DeclarativeSpec sequence lowering failed"),
+            "{label}: unexpected emit_xry panic message:\n{combined}"
+        );
+        assert!(
+            se.contains("[xiryu] SPEC ERROR:") || combined.contains("SPEC ERROR"),
+            "{label}: expected spec error output, got stdout={so}\nstderr={se}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -18,7 +18,7 @@ use xiryu_decl_ir::step_macro_spec::{
 };
 use xiryu_decl_ir::{DeclError, DeclErrorKind, DeclarativeSchema, DeclarativeSpec};
 use xiryu_decl_semantics::{build_semantics, SemExpr, SemObject, SemVal};
-use xiryu_decl_xry::{emit_xry, emit_xry_checked};
+use xiryu_decl_xry::emit_xry_checked;
 
 use crate::cnf::{DeclKind, Mode, Spec, Val};
 use crate::evidence::{decl_evidence, DeclTvEvidence, ExplicitOutcome};
@@ -1199,7 +1199,8 @@ pub(crate) fn verify_one_decl_with_evidence(
         }
         if last_st != decl_spec.steps {
             decl_spec.steps = last_st;
-            xry_text = emit_xry(&decl_spec);
+            xry_text = emit_xry_checked(&decl_spec)
+                .map_err(|e| lowering_fail(DeclRunErr::from_decl(e), &decl_spec))?;
             final_xry.steps = last_st;
         }
         (last_res.unwrap(), last_st)
@@ -1734,7 +1735,7 @@ pub fn handle_decl_compile(payload: &Json) -> (bool, Json) {
             needs_steps: false,
         };
         let decl_spec = parse_declarative_spec(&schema, spec_text, &opts).map_err(DeclRunErr::from_decl)?;
-        let xry = emit_xry(&decl_spec);
+        let xry = emit_xry_checked(&decl_spec).map_err(DeclRunErr::from_decl)?;
         let sem_obj = build_semantics(&decl_spec).map_err(DeclRunErr::from_decl)?;
         let sem_json = parse_json(&sem_obj.to_python_json()).map_err(DeclRunErr::Tool)?;
 
@@ -2120,7 +2121,7 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     };
                     let decl_spec = parse_declarative_spec(&schema, &ex.spec, &opts)
                         .map_err(|e| e.message)?;
-                    let xry = emit_xry(&decl_spec);
+                    let xry = emit_xry_checked(&decl_spec).map_err(|e| e.message)?;
                     let _ = parse_xry_spec(&xry)?;
                     let sem_obj = build_semantics(&decl_spec).map_err(|e| e.message)?;
                     let _ = sem_object_to_tv(&sem_obj)?;

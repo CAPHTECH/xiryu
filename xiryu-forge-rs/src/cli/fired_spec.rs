@@ -121,7 +121,7 @@ pub(super) fn translate(schema: &DeclarativeSchema, Source { text, base, name }:
     use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
     let opts = ParseOptions { base_dir: base, source_name: name, needs_steps: scope == TvScope::IncludeTransitions, ..Default::default() };
     let decl = parse_declarative_spec(schema, text, &opts).map_err(|e| CliErr::spec(e.message))?;
-    let xry = xiryu_decl_xry::emit_xry(&decl);
+    let xry = xiryu_decl_xry::emit_xry_checked(&decl).map_err(|e| CliErr::spec(e.message))?;
     Ok((decl, xry))
 }
 

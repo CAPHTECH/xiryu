@@ -291,7 +291,12 @@ impl VerifiedDomainEngine for DefaultVerifiedDomainEngine {
         let bundle = domain.lower_to_decl(source, source_name)?;
         self.validate_bundle_tier(domain_name, &bundle)?;
 
-        let xry_text = xiryu_decl_xry::emit_xry(&bundle.decl);
+        let xry_text = xiryu_decl_xry::emit_xry_checked(&bundle.decl).map_err(|err| {
+            VerifiedDomainError::Spec {
+                domain: domain_name.to_string(),
+                detail: err.message,
+            }
+        })?;
         let spec = xry_parser::parse_xry_spec(&xry_text).map_err(|detail| {
             VerifiedDomainError::DomainMismatch {
                 domain: domain_name.to_string(),

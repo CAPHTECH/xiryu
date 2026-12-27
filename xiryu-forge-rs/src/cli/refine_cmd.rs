@@ -890,8 +890,8 @@ fn parse_and_validate_tv(
     };
     let decl = parse_declarative_spec(schema, &read_utf8_file(path)?, &opts)
         .map_err(|e| CliErr::spec(e.message))?;
-    let spec = crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl))
-        .map_err(CliErr::spec)?;
+    let xry = xiryu_decl_xry::emit_xry_checked(&decl).map_err(|e| CliErr::spec(e.message))?;
+    let spec = crate::xry_parser::parse_xry_spec(&xry).map_err(CliErr::spec)?;
     let sem = xiryu_decl_semantics::build_semantics(&decl).map_err(|e| CliErr::spec(e.message))?;
     let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(CliErr::msg)?;
     let tv = crate::tv::validate_translation_for(cfg, &sem, &spec, scope)

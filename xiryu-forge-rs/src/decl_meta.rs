@@ -25,7 +25,7 @@ use xiryu_decl_ir::step_macro_spec::{
 };
 use xiryu_decl_ir::DeclErrorKind;
 use xiryu_decl_semantics::build_semantics;
-use xiryu_decl_xry::emit_xry;
+use xiryu_decl_xry::emit_xry_checked;
 
 use crate::cli::tools::CliErr;
 use crate::cnf::{Mode, Spec};
@@ -2425,7 +2425,20 @@ fn verify_single_mutant(
         }
     };
 
-    let xry_text = emit_xry(&m_decl);
+    let xry_text = match emit_xry_checked(&m_decl) {
+        Ok(t) => t,
+        Err(e) if e.kind == DeclErrorKind::Spec => {
+            return Ok(MutantOutcome {
+                case: case.clone(),
+                status: "INCONCLUSIVE",
+                raw_status: format!("SPEC ERROR: {}", e.message),
+                detail: String::new(),
+                violated_properties: Vec::new(),
+                parsed_xry: None,
+            });
+        }
+        Err(e) => return Err(DeclRunErr::from_decl(e)),
+    };
     let parsed_xry = parse_xry_spec(&xry_text).map_err(DeclRunErr::Spec)?;
     let sem_obj = build_semantics(&m_decl).map_err(DeclRunErr::from_decl)?;
     let (mut sem_base, _) = sem_object_to_tv(&sem_obj).map_err(DeclRunErr::Tool)?;
@@ -3432,7 +3445,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         let mut strengthening_records: Vec<MetaTargetRecord> = Vec::new();
         let mut prop_failures = 0usize;
         if check_properties {
-            let base_xry_text = emit_xry(&decl_spec);
+            let base_xry_text = emit_xry_checked(&decl_spec).map_err(DeclRunErr::from_decl)?;
             let base_xry_spec = parse_xry_spec(&base_xry_text).map_err(DeclRunErr::Spec)?;
             logs.push("[meta] Property strengthening:".to_string());
 
@@ -3666,7 +3679,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 .collect();
             let any_verified = l_outcomes.iter().any(|o| o.raw_status == "VERIFIED");
             let base_reachable_ae: Vec<PropertyEntry> = if any_verified && !ae_sources.is_empty() {
-                let base_xry_text = emit_xry(&decl_spec);
+                let base_xry_text = emit_xry_checked(&decl_spec).map_err(DeclRunErr::from_decl)?;
                 let base_xry = parse_xry_spec(&base_xry_text).map_err(DeclRunErr::Spec)?;
                 let mut reach = Vec::new();
                 for ps_ae in &ae_sources {
@@ -4289,6 +4302,7 @@ pub fn mutants(schema: &DeclarativeSchema, text: &str, base_dir: Option<&Path>, 
 mod tests {
     use super::*;
     use std::path::Path;
+    use xiryu_decl_xry::emit_xry;
 
     fn test_cfg_and_templates() -> Option<(SolverConfig, String)> {
         let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
