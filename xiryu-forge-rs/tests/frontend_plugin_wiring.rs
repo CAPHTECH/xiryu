@@ -2955,3 +2955,131 @@ sys.stdout.flush()
         "non-leading x.frontend.origin key must not return VERIFIED:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
+
+#[test]
+fn tier2_meta_overwrites_stale_report_on_violation_and_marks_generated_xry() {
+    let tmp = TempDir::new("tier2-meta-r21");
+    let report_path = tmp.path.join("report.json");
+
+    // 1. Run meta on the safe Tier 2 sample -> VERIFIED, generated .xry source labeling.
+    let ok_out = make_cmd(&[
+        "meta",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "--json-out",
+        report_path.to_str().unwrap(),
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run xiryu tier2 meta on sample.kv");
+    let ok_stdout = String::from_utf8_lossy(&ok_out.stdout);
+    let ok_stderr = String::from_utf8_lossy(&ok_out.stderr);
+    assert!(
+        matches!(ok_out.status.code(), Some(0 | 1)),
+        "expected exit 0 or 1 on sample.kv:\nstdout:\n{ok_stdout}\nstderr:\n{ok_stderr}"
+    );
+    assert!(
+        ok_stdout.contains("[meta] Base spec: VERIFIED"),
+        "expected VERIFIED base spec on sample.kv:\nstdout:\n{ok_stdout}"
+    );
+    assert!(
+        ok_stdout.contains("(generated .xry)"),
+        "expected console mutant location to label generated .xry:\nstdout:\n{ok_stdout}"
+    );
+    assert!(
+        !ok_stdout.contains("sample.kv:7:"),
+        "console mutant location must not be misattributed to bare sample.kv:7:\nstdout:\n{ok_stdout}"
+    );
+    let ok_text = fs::read_to_string(&report_path).expect("read VERIFIED report.json");
+    let ok_doc = parse_json(ok_text.trim()).expect("parse VERIFIED report.json");
+    assert_eq!(
+        ok_doc.get("base_status").and_then(Json::as_str),
+        Some("VERIFIED"),
+        "report:\n{ok_text}"
+    );
+    let mutants = ok_doc
+        .get("weakening_mutants")
+        .and_then(Json::as_array)
+        .expect("weakening_mutants array");
+    assert!(!mutants.is_empty(), "expected at least one weakening mutant:\n{ok_text}");
+    for m in mutants {
+        let label = m.get("label").and_then(Json::as_str).unwrap_or("");
+        assert!(
+            label.contains("(generated .xry)"),
+            "expected mutant label to reference (generated .xry), got: {label:?}"
+        );
+        assert!(
+            !label.contains("sample.kv:7:"),
+            "mutant label must not attribute generated line to bare sample.kv:7: {label:?}"
+        );
+    }
+
+    // 2. Rerun against a violating copy reusing the exact same --json-out path.
+    let bad_kv = tmp.path.join("bad.kv");
+    let sample_text = fs::read_to_string(repo_root().join("examples/plugins/sample.kv"))
+        .expect("read sample.kv");
+    let bad_text = sample_text.replace("invariant state != s1 or ok", "invariant ok");
+    assert_ne!(sample_text, bad_text, "expected invariant replacement to apply");
+    fs::write(&bad_kv, bad_text).expect("write bad.kv");
+
+    let bad_out = make_cmd(&[
+        "meta",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "--json-out",
+        report_path.to_str().unwrap(),
+        bad_kv.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run xiryu tier2 meta on bad.kv");
+    let bad_stdout = String::from_utf8_lossy(&bad_out.stdout);
+    let bad_stderr = String::from_utf8_lossy(&bad_out.stderr);
+    assert_eq!(
+        bad_out.status.code(),
+        Some(1),
+        "expected exit 1 (VIOLATION) on bad.kv:\nstdout:\n{bad_stdout}\nstderr:\n{bad_stderr}"
+    );
+    assert!(
+        bad_stdout.contains("[meta] Base spec: VIOLATION"),
+        "expected VIOLATION base spec on bad.kv:\nstdout:\n{bad_stdout}"
+    );
+    let bad_report_text = fs::read_to_string(&report_path).expect("read overwritten report.json");
+    let bad_doc = parse_json(bad_report_text.trim()).expect("parse overwritten report.json");
+    assert_eq!(
+        bad_doc.get("base_status").and_then(Json::as_str),
+        Some("VIOLATION"),
+        "stale report was not overwritten:\n{bad_report_text}"
+    );
+    assert!(
+        bad_doc.get("weakening_mutants").is_none(),
+        "failure report must replace stale VERIFIED report:\n{bad_report_text}"
+    );
+    assert_eq!(
+        bad_doc.get("assurance").and_then(Json::as_str),
+        Some("none"),
+        "expected assurance field on failure report:\n{bad_report_text}"
+    );
+    assert!(
+        bad_doc.get("unmodeled").and_then(Json::as_str).is_some(),
+        "expected unmodeled field on failure report:\n{bad_report_text}"
+    );
+    assert_eq!(
+        bad_doc.get("source").and_then(Json::as_str),
+        Some("bad.kv"),
+        "expected source field on failure report:\n{bad_report_text}"
+    );
+    let fp = bad_doc
+        .get("frontend_plugin")
+        .expect("frontend_plugin present on failure report");
+    assert_eq!(fp.get("protocol").and_then(Json::as_str), Some("xiryu-frontend/v1"));
+    assert_eq!(fp.get("mode").and_then(Json::as_str), Some("tier2"));
+    assert_eq!(fp.get("domain").and_then(Json::as_str), Some("sample_kv_sm"));
+    assert_eq!(
+        bad_doc
+            .get("native_domain")
+            .and_then(|nd| nd.get("present"))
+            .and_then(Json::as_bool),
+        Some(true),
+        "expected native_domain evidence on failure report:\n{bad_report_text}"
+    );
+}

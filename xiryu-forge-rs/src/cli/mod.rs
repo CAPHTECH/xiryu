@@ -2837,10 +2837,11 @@ fn cmd_meta_with_registry(
                     Ok(r) => r,
                     Err(err) => return crate::frontend_plugin_stdio::print_plugin_error(&err),
                 };
+                let generated_source_name = format!("{src_name} (generated .xry)");
                 let pvec = vec![
                     ("spec_text".to_string(), Json::Str(loaded.xry_text.clone())),
                     ("base_dir".to_string(), Json::Null),
-                    ("source_name".to_string(), Json::Str(src_name)),
+                    ("source_name".to_string(), Json::Str(generated_source_name)),
                     ("depth".to_string(), depth.map(Json::Int).unwrap_or(Json::Null)),
                     ("check_properties".to_string(), Json::Bool(check_properties)),
                     ("observation".into(), observation),
@@ -2859,30 +2860,68 @@ fn cmd_meta_with_registry(
                 }
                 let dname = loaded.domain_name.clone();
                 let tv_obls = loaded.tv_obligations;
+                let base_status = resp
+                    .get("logs")
+                    .and_then(Json::as_array)
+                    .and_then(|logs| logs.first())
+                    .and_then(Json::as_str)
+                    .and_then(|line| line.strip_prefix("[meta] Base spec: "))
+                    .map(str::to_string);
+                let base_failed = matches!(base_status.as_deref(), Some(s) if s != "VERIFIED");
+                let assurance_level = if base_failed {
+                    crate::verified_domain_spec::Tier2Assurance::None
+                } else {
+                    crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
+                };
+                let unmodeled_line = crate::verified_domain_registry::tier2_unmodeled_line(
+                    "per-mutant Path B semantics re-validation",
+                    &dname,
+                );
                 if let Json::Object(ref mut entries) = resp {
                     if let Some((_, Json::Array(logs))) = entries.iter_mut().find(|(k, _)| k == "logs") {
                         logs.push(Json::Str(format!(
                             "[xiryu] Assurance: {}",
                             crate::verified_domain_registry::tier2_assurance_line(
                                 &dname,
-                                crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
+                                assurance_level,
                             )
                         )));
-                        logs.push(Json::Str(format!(
-                            "[xiryu] Scope: Tier 2 external plugin base model passed 1-step DRAT TV ({tv_obls} obligations); mutants run on lowered .xry without per-mutant Path B TV; unmodeled: {}",
-                            crate::verified_domain_registry::tier2_unmodeled_line(
-                                "per-mutant Path B semantics re-validation",
-                                &dname,
+                        let scope_line = if base_failed {
+                            let status = base_status.as_deref().unwrap_or("UNKNOWN");
+                            format!(
+                                "[xiryu] Scope: Tier 2 external plugin base model passed 1-step DRAT TV ({tv_obls} obligations); mutation analysis skipped (base spec is {status}); unmodeled: {unmodeled_line}"
                             )
-                        )));
+                        } else {
+                            format!(
+                                "[xiryu] Scope: Tier 2 external plugin base model passed 1-step DRAT TV ({tv_obls} obligations); mutants run on lowered .xry without per-mutant Path B TV; unmodeled: {unmodeled_line}"
+                            )
+                        };
+                        logs.push(Json::Str(scope_line));
                     }
                     if let Some((_, jr)) = entries.iter_mut().find(|(k, _)| k == "json_report") {
+                        if json_out.is_some() && matches!(jr, Json::Null) {
+                            let status = base_status.as_deref().unwrap_or("UNKNOWN");
+                            *jr = Json::Object(vec![
+                                ("schema".to_string(), Json::Str("xiryu-meta/v1".to_string())),
+                                ("domain".to_string(), Json::Str(dname.clone())),
+                                ("source".to_string(), Json::Str(src_name)),
+                                ("base_status".to_string(), Json::Str(status.to_string())),
+                                (
+                                    "assurance".to_string(),
+                                    Json::Str(assurance_level.tag().to_string()),
+                                ),
+                                ("unmodeled".to_string(), Json::Str(unmodeled_line)),
+                                ("filtered_synthetic".to_string(), Json::Int(0)),
+                                ("mutants".to_string(), Json::Array(Vec::new())),
+                                ("groups".to_string(), Json::Array(Vec::new())),
+                            ]);
+                        }
                         use crate::frontend_plugin_impl::DefaultFrontendPluginEngine;
                         use crate::frontend_plugin_spec::FrontendPluginEngine;
                         if let Err(err) = DefaultFrontendPluginEngine.attach_tier2_evidence(
                             jr,
                             &dname,
-                            crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
+                            assurance_level,
                             tv_obls,
                         ) {
                             return crate::frontend_plugin_stdio::print_plugin_error(&err);
@@ -2892,13 +2931,7 @@ fn cmd_meta_with_registry(
                 if let Err(m) = write_report_then_logs(&resp, json_out.as_deref()) {
                     return CliErr::msg(m).print_and_exit();
                 }
-                let base_status = resp
-                    .get("logs")
-                    .and_then(Json::as_array)
-                    .and_then(|logs| logs.first())
-                    .and_then(Json::as_str)
-                    .and_then(|line| line.strip_prefix("[meta] Base spec: "));
-                let code = match base_status {
+                let code = match base_status.as_deref() {
                     Some(status) if status != "VERIFIED" => tools::check_exit_code(status) as u8,
                     _ => {
                         let ok_meta = resp.get("ok").and_then(Json::as_bool).unwrap_or(false);
