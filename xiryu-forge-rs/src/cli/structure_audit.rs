@@ -333,11 +333,12 @@ impl Model {
                 .map_err(|e| Error::Cli(CliErr::msg(e.to_string())))?;
             let (_, file) = super::structure_source(path);
             let src_name = file.unwrap_or_else(|| o.path.clone());
+            let plugin_source_name = super::tools::printable_str(&o.path);
             let src_text = super::read_utf8_file(path)?;
             match manifest {
                 crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
                     let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
-                        &manifest, &src_text, &src_name,
+                        &manifest, &src_text, &plugin_source_name,
                     )
                     .map_err(|e| Error::Cli(CliErr::msg(e.to_string())))?;
                     let schema = load_declarative_schema_from_source(
@@ -406,7 +407,7 @@ impl Model {
                     let loaded = crate::frontend_plugin_stdio::compile_tier2_manifest(
                         &manifest,
                         &src_text,
-                        &src_name,
+                        &plugin_source_name,
                         crate::tv::TvScope::IncludeTransitions,
                         &cfg,
                     )

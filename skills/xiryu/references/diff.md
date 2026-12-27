@@ -162,7 +162,11 @@ from both sides, sorted and deduplicated). `code_refs` are author-declared
 references, not proof that code matches the model. For declarative specs with
 `sequence` blocks, changing a sequence step also includes its implicit
 `<sequence>.pc` variable in `affected_vars` (even when the DSL does not
-explicitly assign `<sequence>.pc`). Absent witnesses and their
+explicitly assign `<sequence>.pc`). When an action's `modified` list is empty
+(such as native Tier 2 `sql_migration` actions), `diff` also derives written
+variables from lowered action effects (`next.*` references, excluding
+`unchanged(...)` frame clauses), so `affected_vars` includes variables written
+by changed actions even when they do not differ in the final witness state. Absent witnesses and their
 step are null. Each trace starts with a full
 `state`, then records `action` and resulting `state` using domain labels.
 For another domain supply its own observation map when replaying JSONL.

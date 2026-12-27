@@ -1034,12 +1034,11 @@ fn input_with_plugin(
     manifest: &crate::frontend_plugin_stdio::PluginManifest,
 ) -> Result<(Spec, Option<Domain>), RefineErr> {
     let text = read_utf8_file(path)?;
-    let (_, src) = refine_source(path);
-    let src_name = src.unwrap_or_else(|| path.display().to_string());
+    let plugin_source_name = super::tools::printable_str(&path.to_string_lossy());
     match manifest {
         crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
             let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
-                manifest, &text, &src_name,
+                manifest, &text, &plugin_source_name,
             )
             .map_err(map_plugin_refine_err)?;
             let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
@@ -1073,7 +1072,7 @@ fn input_with_plugin(
             let loaded = crate::frontend_plugin_stdio::compile_tier2_manifest(
                 manifest,
                 &text,
-                &src_name,
+                &plugin_source_name,
                 crate::tv::TvScope::IncludeTransitions,
                 cfg,
             )

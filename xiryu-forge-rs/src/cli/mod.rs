@@ -2868,12 +2868,13 @@ fn cmd_meta_with_registry(
             parent_cancel: None,
         };
         let src_name = source_name.unwrap_or_else(|| spec_path.display().to_string());
+        let plugin_source_name = tools::printable_str(&spec_path.to_string_lossy());
         match manifest {
             crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
                 let compiled = match crate::frontend_plugin_stdio::compile_tier1_manifest(
                     &manifest,
                     &spec_text,
-                    &src_name,
+                    &plugin_source_name,
                 ) {
                     Ok(c) => c,
                     Err(err) => return crate::frontend_plugin_stdio::print_plugin_error(&err),
@@ -3124,7 +3125,7 @@ fn cmd_meta_with_registry(
                 let loaded = match crate::frontend_plugin_stdio::compile_tier2_manifest(
                     &manifest,
                     &spec_text,
-                    &src_name,
+                    &plugin_source_name,
                     crate::tv::TvScope::IncludeTransitions,
                     &cfg,
                 ) {

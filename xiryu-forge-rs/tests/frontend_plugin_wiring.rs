@@ -5405,3 +5405,186 @@ print(json.dumps({
         "temp plugin __pycache__ must not exist"
     );
 }
+
+#[test]
+fn frontend_plugin_source_name_consistent_across_check_meta_diff_structure() {
+    let tmp = TempDir::new("r52-src-name-consistent");
+    let spec_path = tmp.path.join("sample.kv");
+    let log_path = tmp.path.join("source_names.log");
+    let plugin_py = tmp.path.join("record_tier1.py");
+    let manifest_path = tmp.path.join("record_tier1.toml");
+    let map_path = tmp.path.join("map.txt");
+
+    fs::copy(repo_root().join("examples/plugins/sample.kv"), &spec_path).unwrap();
+    fs::write(
+        &map_path,
+        "state := case (state == s0) -> s0 | (state == s1) -> s1\nok := ok\n",
+    )
+    .unwrap();
+    fs::write(
+        &plugin_py,
+        format!(
+            r#"import json, sys
+sys.dont_write_bytecode = True
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier1"
+with open({log:?}, "a", encoding="utf-8") as f:
+    f.write(req["source_name"] + "\n")
+schema = """
+[domain]
+name = "sample_kv_sm"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[features]
+state_machine = true
+roles = true
+flags = true
+init = true
+actions = true
+raw_forbid = true
+"""
+dsl = """
+mode bmc
+steps 1
+states s0, s1
+initial s0
+roles r
+flags ok
+action go: state == s0 => next.state == s1 and next.ok
+forbid state == s1 and not ok
+"""
+print(json.dumps({{
+    "protocol": "xiryu-frontend/v1",
+    "mode": "tier1",
+    "ok": True,
+    "origin": "record-tier1/1.0",
+    "schema_toml": schema,
+    "dsl_text": dsl,
+}}))
+"#,
+            log = log_path.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+    let py = python3();
+    fs::write(
+        &manifest_path,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier1\"\ncommand = [{py:?}, {:?}]\n",
+            plugin_py.to_string_lossy()
+        ),
+    )
+    .unwrap();
+
+    let spec_str = spec_path.to_str().unwrap();
+    let manifest_str = manifest_path.to_str().unwrap();
+    let map_str = map_path.to_str().unwrap();
+
+    let check = make_cmd(&["check", "--frontend-plugin", manifest_str, spec_str])
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+        .expect("run check");
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "check failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let meta = make_cmd(&["meta", "--frontend-plugin", manifest_str, spec_str])
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+        .expect("run meta");
+    assert!(
+        matches!(meta.status.code(), Some(0 | 1)),
+        "meta failed ({:?}):\nstdout:\n{}\nstderr:\n{}",
+        meta.status.code(),
+        String::from_utf8_lossy(&meta.stdout),
+        String::from_utf8_lossy(&meta.stderr)
+    );
+
+    let diff = make_cmd(&[
+        "diff",
+        "--frontend-plugin",
+        manifest_str,
+        "--json",
+        spec_str,
+        spec_str,
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run diff");
+    assert_eq!(
+        diff.status.code(),
+        Some(0),
+        "diff failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&diff.stdout),
+        String::from_utf8_lossy(&diff.stderr)
+    );
+
+    let structure = make_cmd(&[
+        "structure",
+        "--frontend-plugin",
+        manifest_str,
+        "--checks",
+        "coverage",
+        spec_str,
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run structure");
+    assert_eq!(
+        structure.status.code(),
+        Some(0),
+        "structure failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&structure.stdout),
+        String::from_utf8_lossy(&structure.stderr)
+    );
+
+    let refine = make_cmd(&[
+        "refine",
+        "--frontend-plugin",
+        manifest_str,
+        spec_str,
+        spec_str,
+        map_str,
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run refine");
+    assert_eq!(
+        refine.status.code(),
+        Some(0),
+        "refine failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&refine.stdout),
+        String::from_utf8_lossy(&refine.stderr)
+    );
+
+    let recorded: Vec<String> = fs::read_to_string(&log_path)
+        .expect("read source_names.log")
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        recorded.len(),
+        7,
+        "expected 7 plugin calls (check, meta, diff x2, structure, refine x2), got {recorded:?}"
+    );
+    for (idx, got) in recorded.iter().enumerate() {
+        assert_eq!(
+            got, spec_str,
+            "plugin call #{idx} received source_name {got:?}, expected full path {spec_str:?}"
+        );
+        assert_ne!(
+            got, "sample.kv",
+            "plugin call #{idx} stripped source_name to basename"
+        );
+    }
+    assert!(
+        !tmp.path.join("__pycache__").exists(),
+        "temp plugin __pycache__ must not exist"
+    );
+}
