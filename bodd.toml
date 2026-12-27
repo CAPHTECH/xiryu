@@ -33,6 +33,8 @@ spec_paths = [
   "xiryu-forge-rs/crates/xiryu-decl-semantics/src/sequence_spec.rs",
   "xiryu-forge-rs/crates/xiryu-decl-semantics/tests/sequence_conformance.rs",
   "xiryu-forge-rs/tests/sequence_tv.rs",
+  "xiryu-forge-rs/src/verified_domain_spec.rs",
+  "xiryu-forge-rs/tests/verified_domain_conformance.rs",
 ]
 
 [volatile]
@@ -48,6 +50,7 @@ impl_paths = [
   "xiryu-forge-rs/crates/xiryu-decl-ir/src/sequence_impl.rs",
   "xiryu-forge-rs/crates/xiryu-decl-xry/src/sequence_impl.rs",
   "xiryu-forge-rs/crates/xiryu-decl-semantics/src/sequence_impl.rs",
+  "xiryu-forge-rs/src/verified_domain_impl.rs",
 ]
 
 [commands]

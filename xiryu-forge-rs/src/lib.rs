@@ -31,6 +31,8 @@ pub mod trace_json;
 pub mod trace_map;
 pub mod tt_bridge;
 pub mod tv;
+pub mod verified_domain_impl;
+pub mod verified_domain_spec;
 pub mod verify;
 pub mod xry_meta;
 pub mod xry_parser;
