@@ -2204,3 +2204,114 @@ fn frontend_plugin_emit_xry_write_failure_emits_json_error_for_tier1_and_tier2()
         }
     }
 }
+
+#[test]
+fn plugin_large_flat_json_array_fails_fast_on_node_budget() {
+    use xiryu_forge_rs::frontend_plugin_impl::DefaultFrontendPluginEngine;
+    use xiryu_forge_rs::frontend_plugin_spec::{
+        FrontendPluginEngine, FrontendPluginError, PluginLimits, PluginRole,
+    };
+
+    let mut payload = String::with_capacity(400_016);
+    payload.push_str("{\"a\":[");
+    for i in 0..200_000 {
+        if i > 0 {
+            payload.push(',');
+        }
+        payload.push('0');
+    }
+    payload.push_str("]}");
+
+    let limits = PluginLimits {
+        max_json_nodes: 128,
+        ..PluginLimits::default()
+    };
+    assert!(
+        payload.len() < limits.max_stdout_bytes,
+        "payload length {} should be below max_stdout_bytes {}",
+        payload.len(),
+        limits.max_stdout_bytes
+    );
+
+    let err = DefaultFrontendPluginEngine
+        .parse_response_json(PluginRole::Tier1, payload.as_bytes(), &limits)
+        .expect_err("large flat array must exceed json_nodes budget");
+    assert_eq!(err.exit_code(), 2);
+    assert!(
+        matches!(
+            err,
+            FrontendPluginError::OutputLimitExceeded {
+                role: PluginRole::Tier1,
+                stream: "json_nodes",
+                limit_bytes: 128,
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}
+
+#[test]
+fn plugin_deadline_clamps_sleep_and_rejects_expired_completion() {
+    use xiryu_forge_rs::frontend_plugin_impl::DefaultFrontendPluginEngine;
+    use xiryu_forge_rs::frontend_plugin_spec::{
+        FrontendPluginEngine, FrontendPluginError, PluginCommand, PluginLimits, PluginRole,
+        PluginRunner,
+    };
+    use xiryu_forge_rs::frontend_plugin_stdio::StdioPluginRunner;
+
+    let tmp = TempDir::new("r13-deadline-clamp");
+    let script = tmp.path.join("slow_valid_tier1.py");
+    fs::write(
+        &script,
+        r#"import json, sys, time
+_ = sys.stdin.read()
+time.sleep(0.06)
+print(json.dumps({
+    "protocol": "xiryu-frontend/v1",
+    "ok": True,
+    "schema_toml": "[domain]\nname = \"late_sm\"\n",
+    "dsl_text": "states s0\ninitial s0\n",
+    "origin": "late-plugin/1.0",
+}))
+"#,
+    )
+    .unwrap();
+
+    let limits = PluginLimits {
+        timeout_ms: 25,
+        ..PluginLimits::default()
+    };
+    let cmd = PluginCommand {
+        argv: vec![python3(), script.to_string_lossy().into_owned()],
+    };
+    let mut runner = StdioPluginRunner::silent(Some(tmp.path.clone()));
+    let output = runner
+        .run(
+            PluginRole::Tier1,
+            &cmd,
+            r#"{"protocol":"xiryu-frontend/v1","mode":"tier1","op":"compile","source":"","source_name":"s.kv"}"#,
+            &limits,
+        )
+        .expect("runner should return timed-out output");
+
+    assert!(output.timed_out, "expected timed_out=true, got {output:?}");
+    assert!(
+        output.exit_code.is_none(),
+        "expected exit_code=None on timeout, got {:?}",
+        output.exit_code
+    );
+    let err = DefaultFrontendPluginEngine
+        .decode_tier1_output(&output, &limits)
+        .expect_err("expired completion must be rejected as Timeout");
+    assert_eq!(err.exit_code(), 2);
+    assert!(
+        matches!(
+            err,
+            FrontendPluginError::Timeout {
+                role: PluginRole::Tier1,
+                timeout_ms: 25,
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}

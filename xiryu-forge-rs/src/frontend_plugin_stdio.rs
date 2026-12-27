@@ -528,14 +528,19 @@ impl PluginRunner for StdioPluginRunner {
             match child.try_wait() {
                 Ok(Some(st)) => {
                     status = Some(st);
+                    if Instant::now() >= deadline {
+                        timed_out = true;
+                    }
                     break;
                 }
                 Ok(None) => {
-                    if Instant::now() >= deadline {
+                    let now = Instant::now();
+                    if now >= deadline {
                         timed_out = true;
                         break;
                     }
-                    std::thread::sleep(pause);
+                    let remaining = deadline.saturating_duration_since(now);
+                    std::thread::sleep(pause.min(remaining));
                     pause = (pause * 2).min(Duration::from_millis(10));
                 }
                 Err(e) => {
