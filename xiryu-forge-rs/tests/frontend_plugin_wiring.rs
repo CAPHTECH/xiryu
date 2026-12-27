@@ -2702,3 +2702,42 @@ sys.stdout.flush()
         );
     }
 }
+
+#[test]
+fn tier2_sample_plugin_frames_flag_declared_after_step() {
+    let tmp = TempDir::new("tier2-late-flag-frame");
+    let kv = tmp.path.join("late_flag.kv");
+    fs::write(
+        &kv,
+        "steps 1\nstates s0, s1\ninitial s0\nstep wait: s0 -> s0\nflag ok\nstep go: s0 -> s1 set ok\ninvariant state != s1 or ok\n",
+    )
+    .unwrap();
+
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "--json",
+        kv.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run xiryu tier2 check with flag declared after step");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("DOMAIN MISMATCH") && !stdout.contains("DOMAIN MISMATCH"),
+        "unexpected DOMAIN MISMATCH:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let doc = parse_json(stdout.trim()).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(res.get("status").and_then(Json::as_str), Some("VERIFIED"));
+}

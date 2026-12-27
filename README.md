@@ -278,7 +278,7 @@ stdout, stderr and the exit code through unchanged (on Unix, a child killed by s
 through `XIRYU_HOME` (set by the `install.sh` wrapper), then `share/xiryu` next to the binary (the release archive), then a directory above the binary that contains `xiryu-forge/delegate.py`, and
 Python through `XIRYU_PYTHON` or `python3` / `python` (3.11+) on `PATH`. Without them a delegated command prints one
 line `[xiryu] ERROR: <command> is not implemented in the native binary and runs through xiryu-forge/delegate.py, which needs ...` and
-exits 2, and a Python DSFL name such as `sql_migration` gives `[xiryu] ERROR: unknown domain "sql_migration" (no xiryu
+exits 2, and a Python DSFL name such as `approval_flow` gives `[xiryu] ERROR: unknown domain "approval_flow" (no xiryu
 checkout found: ...)` (exit 2). So the release archive runs every row when Python 3.11+ is available, and only the native rows without it (v0.8.1 and earlier: only the native rows).
 For the native rows the native binary is the reference: its exit codes and output are pinned by the goldens in
 `tests/golden/` (checked by `tests/test_golden.py`; see [tests/golden/README.md](tests/golden/README.md)) and by native-only

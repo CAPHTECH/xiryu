@@ -37,9 +37,11 @@ def build_semantics(source: str) -> dict:
     states = []
     initial = None
     flags = []
-    transitions = []
+    raw_steps = []
     invariants = []
 
+    # Pass 1: collect all declarations (including all flags) before building
+    # transition frame clauses so flags declared after a step are still framed.
     for lineno, raw in enumerate(source.splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -62,33 +64,38 @@ def build_semantics(source: str) -> dict:
                 set_flag = set_flag.strip()
             else:
                 dst = rhs
-            clauses = [
-                ["cur", "wf_state", f"st_{src.strip()}"],
-                ["next", "wf_state", f"st_{dst.strip()}"],
-            ]
-            if set_flag:
-                clauses.append(["next", f"flg_{set_flag}", True])
-            for f in flags:
-                if f != set_flag:
-                    clauses.append([
-                        "or",
-                        [
-                            ["and", [["cur", f"flg_{f}", True], ["next", f"flg_{f}", True]]],
-                            ["and", [["cur", f"flg_{f}", False], ["next", f"flg_{f}", False]]],
-                        ],
-                    ])
-            transitions.append({
-                "name": f"act_{label.strip()}",
-                "label": label.strip(),
-                "rel": ["and", clauses],
-            })
+            raw_steps.append((label.strip(), src.strip(), dst.strip(), set_flag))
         elif line.startswith("invariant "):
             invariants.append(line[len("invariant "):].strip())
         else:
             raise ValueError(f"line {lineno}: unknown directive: {line}")
 
-    if not states or initial is None or not transitions or not invariants:
+    if not states or initial is None or not raw_steps or not invariants:
         raise ValueError("source must define states, initial, at least one step, and invariant")
+
+    # Pass 2: build transitions framing every declared flag not explicitly set.
+    transitions = []
+    for label, src, dst, set_flag in raw_steps:
+        clauses = [
+            ["cur", "wf_state", f"st_{src}"],
+            ["next", "wf_state", f"st_{dst}"],
+        ]
+        if set_flag:
+            clauses.append(["next", f"flg_{set_flag}", True])
+        for f in flags:
+            if f != set_flag:
+                clauses.append([
+                    "or",
+                    [
+                        ["and", [["cur", f"flg_{f}", True], ["next", f"flg_{f}", True]]],
+                        ["and", [["cur", f"flg_{f}", False], ["next", f"flg_{f}", False]]],
+                    ],
+                ])
+        transitions.append({
+            "name": f"act_{label}",
+            "label": label,
+            "rel": ["and", clauses],
+        })
 
     vars_list = [{"name": "wf_state", "kind": "enum", "values": [f"st_{s}" for s in states]}]
     init_clauses = [["cur", "wf_state", f"st_{initial}"]]
