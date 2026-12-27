@@ -1696,3 +1696,100 @@ fn e2e_sequence_diff_json_affected_vars_includes_sequence_pc() {
         "expected tx.pc in affected_vars, got {affected_vars:?}:\n{so}"
     );
 }
+
+#[test]
+fn e2e_sequence_meta_preceding_allow_redundant_waiver() {
+    let schema = "examples/declarative/sequence_flow.toml";
+    let base_src =
+        std::fs::read_to_string(repo_root().join("examples/declarative/sequence_safe.dsl"))
+            .expect("read sequence_safe.dsl");
+    let target = "  step commit: when prepared set committed";
+    assert!(
+        base_src.contains(target),
+        "sequence_safe.dsl no longer contains `{target}`:\n{base_src}"
+    );
+
+    let dir = temp_dir("meta_seq_preceding_waiver");
+    let inline_path = dir.join("inline.dsl");
+    let preceding_path = dir.join("preceding.dsl");
+    let separated_path = dir.join("separated.dsl");
+
+    std::fs::write(
+        &inline_path,
+        base_src.replacen(
+            target,
+            "  step commit: when prepared set committed  # meta:allow-redundant:all",
+            1,
+        ),
+    )
+    .expect("write inline.dsl");
+    std::fs::write(
+        &preceding_path,
+        base_src.replacen(
+            target,
+            "  # meta:allow-redundant:all\n  step commit: when prepared set committed",
+            1,
+        ),
+    )
+    .expect("write preceding.dsl");
+    std::fs::write(
+        &separated_path,
+        base_src.replacen(
+            target,
+            "  # meta:allow-redundant:all\n\n  step commit: when prepared set committed",
+            1,
+        ),
+    )
+    .expect("write separated.dsl");
+
+    let out_inline = run_xiryu(&["meta", "--domain", schema, inline_path.to_str().unwrap()]);
+    let out_prec = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema,
+        preceding_path.to_str().unwrap(),
+    ]);
+    let out_sep = run_xiryu(&[
+        "meta",
+        "--domain",
+        schema,
+        separated_path.to_str().unwrap(),
+    ]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let so_inline = stdout_str(&out_inline);
+    let se_inline = stderr_str(&out_inline);
+    assert_eq!(
+        out_inline.status.code(),
+        Some(0),
+        "inline waiver failed:\nstdout={so_inline}\nstderr={se_inline}"
+    );
+    assert!(
+        so_inline.contains("REDUNDANT (allowed)"),
+        "inline waiver missing REDUNDANT (allowed):\n{so_inline}"
+    );
+
+    let so_prec = stdout_str(&out_prec);
+    let se_prec = stderr_str(&out_prec);
+    assert_eq!(
+        out_prec.status.code(),
+        Some(0),
+        "preceding waiver failed:\nstdout={so_prec}\nstderr={se_prec}"
+    );
+    assert!(
+        so_prec.contains("REDUNDANT (allowed)"),
+        "preceding waiver missing REDUNDANT (allowed):\n{so_prec}"
+    );
+
+    let so_sep = stdout_str(&out_sep);
+    let se_sep = stderr_str(&out_sep);
+    assert_eq!(
+        out_sep.status.code(),
+        Some(1),
+        "blank-line-separated waiver should not apply:\nstdout={so_sep}\nstderr={se_sep}"
+    );
+    assert!(
+        so_sep.contains("WARN (survived"),
+        "blank-line-separated waiver missing WARN (survived):\n{so_sep}"
+    );
+}

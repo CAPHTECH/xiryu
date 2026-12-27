@@ -1064,6 +1064,15 @@ fn generate_decl_mutants(
             None => (raw.as_str(), ""),
         };
         let stripped = code_part.trim();
+        if stripped.is_empty() && comment_part.is_empty() {
+            pending_allow_mode = None;
+            continue;
+        }
+        if stripped.is_empty() {
+            pending_allow_mode =
+                combine_allow_modes(pending_allow_mode, parse_allow_redundant_mode(comment_part));
+            continue;
+        }
         if block_depth > 0 {
             let line_allow_mode =
                 combine_allow_modes(pending_allow_mode, parse_allow_redundant_mode(comment_part));
@@ -1120,15 +1129,6 @@ fn generate_decl_mutants(
             if block_depth == 0 {
                 in_sequence = None;
             }
-            continue;
-        }
-        if stripped.is_empty() && comment_part.is_empty() {
-            pending_allow_mode = None;
-            continue;
-        }
-        if stripped.is_empty() {
-            pending_allow_mode =
-                combine_allow_modes(pending_allow_mode, parse_allow_redundant_mode(comment_part));
             continue;
         }
         let line_allow_mode =

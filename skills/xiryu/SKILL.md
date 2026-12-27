@@ -275,7 +275,9 @@ Check `unused_allowances` and never auto-widen allowances to make a check pass. 
 `xiryu-diff/v1` (with `old_spec_sha256`, `new_spec_sha256`, `affected_actions`,
 `affected_vars`, `affected_properties`, and author-declared `code_refs` from
 non-URL `#: src:` annotations for drift checks; adding `domain_comparison` in
-dual-domain mode).
+dual-domain mode). For declarative specs with `sequence` blocks, changing a
+sequence step also includes its implicit `<sequence>.pc` variable in
+`affected_vars` (even when the DSL does not explicitly assign `<sequence>.pc`).
 Translation validation checks each side's transitions even at `steps 0`. Use unambiguous
 names for trace replay (see the guide above).
 
