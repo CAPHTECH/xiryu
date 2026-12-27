@@ -49,34 +49,39 @@ fn xiryu_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_xiryu"))
 }
 
-fn find_tool(env_key: &str, fallback_paths: &[&str]) -> PathBuf {
-    if let Ok(v) = std::env::var(env_key) {
-        let p = PathBuf::from(v);
+fn resolve_cadical() -> PathBuf {
+    if let Ok(p) = xiryu_forge_rs::cli::tools::find_cadical() {
+        return p;
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let p = PathBuf::from(home).join(format!(
+            ".local/bin/cadical{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         if p.is_file() {
             return p;
         }
     }
-    for f in fallback_paths {
-        let p = PathBuf::from(f);
-        if p.is_file() {
-            return p;
-        }
+    panic!("cadical not found in XIRYU_CADICAL or PATH");
+}
+
+fn resolve_kernel() -> PathBuf {
+    if let Ok(p) = xiryu_forge_rs::cli::tools::find_kernel("XIRYU_KERNEL", "xiryu-kernel") {
+        return p;
     }
-    panic!("missing required tool for {env_key}");
+    let cand = repo_root().join(format!(
+        "xiryu-kernel/target/release/xiryu-kernel{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    if cand.is_file() {
+        return cand;
+    }
+    panic!("xiryu-kernel not found in XIRYU_KERNEL or checkout");
 }
 
 fn run_xiryu(args: &[&str]) -> Output {
-    let cadical = find_tool(
-        "XIRYU_CADICAL",
-        &["/home/rizumita/.local/bin/cadical", "/usr/bin/cadical"],
-    );
-    let kernel = find_tool(
-        "XIRYU_KERNEL",
-        &[
-            "/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel",
-            "../xiryu-kernel/target/release/xiryu-kernel",
-        ],
-    );
+    let cadical = resolve_cadical();
+    let kernel = resolve_kernel();
     Command::new(xiryu_bin())
         .args(args)
         .current_dir(repo_root())
@@ -87,17 +92,8 @@ fn run_xiryu(args: &[&str]) -> Output {
 }
 
 fn run_xiryu_no_python(args: &[&str], empty_bin_dir: &Path) -> Output {
-    let cadical = find_tool(
-        "XIRYU_CADICAL",
-        &["/home/rizumita/.local/bin/cadical", "/usr/bin/cadical"],
-    );
-    let kernel = find_tool(
-        "XIRYU_KERNEL",
-        &[
-            "/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel",
-            "../xiryu-kernel/target/release/xiryu-kernel",
-        ],
-    );
+    let cadical = resolve_cadical();
+    let kernel = resolve_kernel();
     Command::new(xiryu_bin())
         .args(args)
         .current_dir(repo_root())
@@ -931,17 +927,8 @@ fn sql_migration_violation_emits_translator_trace_not_reference_witness() {
     }
 
     // Direct API check_verified_domain_spec also keeps reference_witness empty.
-    let cadical = find_tool(
-        "XIRYU_CADICAL",
-        &["/home/rizumita/.local/bin/cadical", "/usr/bin/cadical"],
-    );
-    let kernel = find_tool(
-        "XIRYU_KERNEL",
-        &[
-            "/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel",
-            "../xiryu-kernel/target/release/xiryu-kernel",
-        ],
-    );
+    let cadical = resolve_cadical();
+    let kernel = resolve_kernel();
     let cfg = xiryu_forge_rs::solver::SolverConfig {
         cadical,
         kernel,
@@ -1009,17 +996,8 @@ fn sql_migration_emit_xry_suppressed_on_require_reference_truncation() {
     );
 
     // Direct API check with max_states=0 must return INCONCLUSIVE (exit 3) and omit `xry`.
-    let cadical = find_tool(
-        "XIRYU_CADICAL",
-        &["/home/rizumita/.local/bin/cadical", "/usr/bin/cadical"],
-    );
-    let kernel = find_tool(
-        "XIRYU_KERNEL",
-        &[
-            "/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel",
-            "../xiryu-kernel/target/release/xiryu-kernel",
-        ],
-    );
+    let cadical = resolve_cadical();
+    let kernel = resolve_kernel();
     let cfg = xiryu_forge_rs::solver::SolverConfig {
         cadical,
         kernel,

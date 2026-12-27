@@ -53,19 +53,26 @@ fn run_xiryu(args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_xiryu"));
     cmd.args(args);
     cmd.current_dir(repo_root());
-    if std::env::var_os("XIRYU_CADICAL").is_none() {
-        let fallback = Path::new("/home/rizumita/.local/bin/cadical");
+    if let Ok(p) = xiryu_forge_rs::cli::tools::find_cadical() {
+        cmd.env("XIRYU_CADICAL", p);
+    } else if let Ok(home) = std::env::var("HOME") {
+        let fallback = PathBuf::from(home).join(format!(
+            ".local/bin/cadical{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         if fallback.is_file() {
             cmd.env("XIRYU_CADICAL", fallback);
         }
     }
-    if std::env::var_os("XIRYU_KERNEL").is_none() {
-        let local_k = repo_root().join("xiryu-kernel/target/release/xiryu-kernel");
-        let main_k = Path::new("/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel");
+    if let Ok(p) = xiryu_forge_rs::cli::tools::find_kernel("XIRYU_KERNEL", "xiryu-kernel") {
+        cmd.env("XIRYU_KERNEL", p);
+    } else {
+        let local_k = repo_root().join(format!(
+            "xiryu-kernel/target/release/xiryu-kernel{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         if local_k.is_file() {
             cmd.env("XIRYU_KERNEL", local_k);
-        } else if main_k.is_file() {
-            cmd.env("XIRYU_KERNEL", main_k);
         }
     }
     cmd.output().expect("run xiryu")

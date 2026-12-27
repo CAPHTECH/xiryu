@@ -1,6 +1,6 @@
 //! End-to-end CLI and multi-mode integration tests for named `sequence` blocks (Issue #422).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 fn repo_root() -> PathBuf {
@@ -14,25 +14,36 @@ fn xiryu_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_xiryu"))
 }
 
-fn run_xiryu(args: &[&str]) -> Output {
-    let mut cmd = Command::new(xiryu_bin());
-    cmd.args(args);
-    cmd.current_dir(repo_root());
-    if std::env::var_os("XIRYU_CADICAL").is_none() {
-        let fallback = Path::new("/home/rizumita/.local/bin/cadical");
+fn apply_tool_env(cmd: &mut Command) {
+    if let Ok(p) = xiryu_forge_rs::cli::tools::find_cadical() {
+        cmd.env("XIRYU_CADICAL", p);
+    } else if let Ok(home) = std::env::var("HOME") {
+        let fallback = PathBuf::from(home).join(format!(
+            ".local/bin/cadical{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         if fallback.is_file() {
             cmd.env("XIRYU_CADICAL", fallback);
         }
     }
-    if std::env::var_os("XIRYU_KERNEL").is_none() {
-        let local_k = repo_root().join("xiryu-kernel/target/release/xiryu-kernel");
-        let main_k = Path::new("/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel");
+    if let Ok(p) = xiryu_forge_rs::cli::tools::find_kernel("XIRYU_KERNEL", "xiryu-kernel") {
+        cmd.env("XIRYU_KERNEL", p);
+    } else {
+        let local_k = repo_root().join(format!(
+            "xiryu-kernel/target/release/xiryu-kernel{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         if local_k.is_file() {
             cmd.env("XIRYU_KERNEL", local_k);
-        } else if main_k.is_file() {
-            cmd.env("XIRYU_KERNEL", main_k);
         }
     }
+}
+
+fn run_xiryu(args: &[&str]) -> Output {
+    let mut cmd = Command::new(xiryu_bin());
+    cmd.args(args);
+    cmd.current_dir(repo_root());
+    apply_tool_env(&mut cmd);
     cmd.output().expect("spawn xiryu")
 }
 
@@ -1402,21 +1413,7 @@ heartbeat = "$.heartbeat"
     ]);
     cmd.current_dir(repo_root());
     cmd.env("XIRYU_FORGE", env!("CARGO_BIN_EXE_xiryu-forge"));
-    if std::env::var_os("XIRYU_CADICAL").is_none() {
-        let fallback = Path::new("/home/rizumita/.local/bin/cadical");
-        if fallback.is_file() {
-            cmd.env("XIRYU_CADICAL", fallback);
-        }
-    }
-    if std::env::var_os("XIRYU_KERNEL").is_none() {
-        let local_k = repo_root().join("xiryu-kernel/target/release/xiryu-kernel");
-        let main_k = Path::new("/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel");
-        if local_k.is_file() {
-            cmd.env("XIRYU_KERNEL", local_k);
-        } else if main_k.is_file() {
-            cmd.env("XIRYU_KERNEL", main_k);
-        }
-    }
+    apply_tool_env(&mut cmd);
     let out = cmd.output().expect("spawn xiryu trace refine");
     let so = stdout_str(&out);
     let se = stderr_str(&out);

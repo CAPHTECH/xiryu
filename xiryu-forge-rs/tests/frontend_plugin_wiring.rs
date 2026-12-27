@@ -22,26 +22,28 @@ fn python3() -> String {
 }
 
 fn cadical_env() -> Option<String> {
-    if let Ok(p) = std::env::var("XIRYU_CADICAL") {
-        if !p.is_empty() {
-            return Some(p);
-        }
+    if let Ok(p) = xiryu_forge_rs::cli::tools::find_cadical() {
+        return Some(p.to_string_lossy().into_owned());
     }
-    let home_local = std::env::var("HOME")
-        .ok()
-        .map(|h| PathBuf::from(h).join(".local/bin/cadical"));
+    let home_local = std::env::var("HOME").ok().map(|h| {
+        PathBuf::from(h).join(format!(
+            ".local/bin/cadical{}",
+            std::env::consts::EXE_SUFFIX
+        ))
+    });
     home_local
         .filter(|p| p.is_file())
         .map(|p| p.to_string_lossy().into_owned())
 }
 
 fn kernel_env() -> Option<String> {
-    if let Ok(p) = std::env::var("XIRYU_KERNEL") {
-        if !p.is_empty() {
-            return Some(p);
-        }
+    if let Ok(p) = xiryu_forge_rs::cli::tools::find_kernel("XIRYU_KERNEL", "xiryu-kernel") {
+        return Some(p.to_string_lossy().into_owned());
     }
-    let cand = repo_root().join("xiryu-kernel/target/release/xiryu-kernel");
+    let cand = repo_root().join(format!(
+        "xiryu-kernel/target/release/xiryu-kernel{}",
+        std::env::consts::EXE_SUFFIX
+    ));
     cand.is_file().then(|| cand.to_string_lossy().into_owned())
 }
 

@@ -360,35 +360,41 @@ impl VerifiedDomain for WiringDomain {
     }
 }
 
-fn find_tool(env_key: &str, fallback_paths: &[&str]) -> PathBuf {
-    if let Ok(v) = std::env::var(env_key) {
-        let p = PathBuf::from(v);
+fn resolve_cadical() -> PathBuf {
+    if let Ok(p) = xiryu_forge_rs::cli::tools::find_cadical() {
+        return p;
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let p = PathBuf::from(home).join(format!(
+            ".local/bin/cadical{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         if p.is_file() {
             return p;
         }
     }
-    for f in fallback_paths {
-        let p = PathBuf::from(f);
-        if p.is_file() {
-            return p;
-        }
+    panic!("cadical not found in XIRYU_CADICAL or PATH");
+}
+
+fn resolve_kernel() -> PathBuf {
+    if let Ok(p) = xiryu_forge_rs::cli::tools::find_kernel("XIRYU_KERNEL", "xiryu-kernel") {
+        return p;
     }
-    panic!("missing required tool for {env_key}");
+    let cand = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root")
+        .join(format!(
+            "xiryu-kernel/target/release/xiryu-kernel{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+    if cand.is_file() {
+        return cand;
+    }
+    panic!("xiryu-kernel not found in XIRYU_KERNEL or checkout");
 }
 
 fn ensure_env() -> (PathBuf, PathBuf) {
-    let cadical = find_tool(
-        "XIRYU_CADICAL",
-        &["/home/rizumita/.local/bin/cadical", "/usr/bin/cadical"],
-    );
-    let kernel = find_tool(
-        "XIRYU_KERNEL",
-        &[
-            "/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel",
-            "../xiryu-kernel/target/release/xiryu-kernel",
-        ],
-    );
-    (cadical, kernel)
+    (resolve_cadical(), resolve_kernel())
 }
 
 fn run_child(mode: &str, args: &[String]) -> Output {
