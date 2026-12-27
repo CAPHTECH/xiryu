@@ -345,6 +345,161 @@ fn verify_with_optional_auto_steps(
     Err("internal error: empty auto-steps range".to_string())
 }
 
+pub(crate) struct Tier2ExplicitVerdict {
+    pub(crate) status: &'static str,
+    pub(crate) phase: String,
+    pub(crate) detail: String,
+    pub(crate) assurance: Tier2Assurance,
+    pub(crate) explicit_outcome: ExplicitOutcome,
+}
+
+/// Evaluate explicit-state cross-checking for both native `VerifiedDomain` and Tier 2 external
+/// plugins, matching `decl.rs` on bounded-LTL beyond-bound downgrades and `--require-reference`
+/// budget exhaustion (`INCONCLUSIVE`, exit 3).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_tier2_explicit_check(
+    pipe_res: &VerifyOutput,
+    mode: Mode,
+    sem: &crate::tv::BSemantics,
+    final_steps: usize,
+    max_states: usize,
+    timeout_s: Option<f64>,
+    require_reference: bool,
+    tv_obligations: usize,
+    steps_kw: &str,
+) -> Result<Tier2ExplicitVerdict, String> {
+    let (status, phase, detail, explicit_outcome, assurance) =
+        if matches!(pipe_res.status, "VERIFIED" | "VIOLATION" | "VACUOUS") {
+            let mut sem_at_steps = sem.clone();
+            sem_at_steps.horizon = final_steps;
+            match decl::cross_check_explicit(
+                pipe_res,
+                &sem_at_steps,
+                final_steps,
+                max_states,
+                timeout_s,
+            ) {
+                Ok(ExplicitCheck::Completed {
+                    states,
+                    status: exp_status,
+                    ..
+                }) => {
+                    let is_beyond_bound = matches!(mode, Mode::Ltl)
+                        && exp_status == "VIOLATION"
+                        && pipe_res.status == "VERIFIED";
+                    let explicit_outcome = ExplicitOutcome::Completed {
+                        states,
+                        verdict: exp_status,
+                        beyond_bound: is_beyond_bound,
+                    };
+                    if is_beyond_bound {
+                        (
+                            "INCONCLUSIVE",
+                            "bounded_ltl_beyond_bound".to_string(),
+                            format!(
+                                "NO LASSO WITHIN {final_steps} STEPS (bounded LTL), but explicit search found an infinite fair counterexample beyond this bound ({states} states); increase `{steps_kw}` or use `mode ltl_complete`; 1-step TV passed ({tv_obligations} obligations checked)"
+                            ),
+                            explicit_outcome,
+                            Tier2Assurance::None,
+                        )
+                    } else {
+                        (
+                            pipe_res.status,
+                            pipe_res.phase.clone(),
+                            pipe_res.detail.clone(),
+                            explicit_outcome,
+                            Tier2Assurance::NativeDomainTvExplore,
+                        )
+                    }
+                }
+                Ok(ExplicitCheck::Truncated(reason)) => {
+                    if require_reference {
+                        (
+                            "INCONCLUSIVE",
+                            "explicit_budget".to_string(),
+                            format!(
+                                "explicit-state search truncated ({reason}) under --require-reference; pipeline said {}; 1-step TV passed ({tv_obligations} obligations checked)",
+                                pipe_res.status
+                            ),
+                            ExplicitOutcome::Truncated {
+                                reason,
+                                forced_no_verdict: true,
+                            },
+                            Tier2Assurance::None,
+                        )
+                    } else {
+                        (
+                            pipe_res.status,
+                            pipe_res.phase.clone(),
+                            pipe_res.detail.clone(),
+                            ExplicitOutcome::Truncated {
+                                reason,
+                                forced_no_verdict: false,
+                            },
+                            Tier2Assurance::NativeDomainTv,
+                        )
+                    }
+                }
+                Err(e) => return Err(format!("{e:?}")),
+            }
+        } else if pipe_res.status == "REJECTED" {
+            (
+                pipe_res.status,
+                pipe_res.phase.clone(),
+                pipe_res.detail.clone(),
+                ExplicitOutcome::NotRun,
+                Tier2Assurance::None,
+            )
+        } else {
+            (
+                pipe_res.status,
+                pipe_res.phase.clone(),
+                pipe_res.detail.clone(),
+                ExplicitOutcome::NotRun,
+                Tier2Assurance::NativeDomainTv,
+            )
+        };
+    Ok(Tier2ExplicitVerdict {
+        status,
+        phase,
+        detail,
+        assurance,
+        explicit_outcome,
+    })
+}
+
+/// Return `(decl, spec, xry_text)` updated to `final_steps` when `--auto-steps` raised the
+/// verification horizon, mirroring `decl.rs` so `--emit-xry` and `decl_evidence(...)` agree.
+pub(crate) fn tier2_at_final_steps<'a>(
+    decl: &'a xiryu_decl_ir::DeclarativeSpec,
+    spec: &'a crate::cnf::Spec,
+    xry_text: &'a str,
+    final_steps: usize,
+) -> (
+    std::borrow::Cow<'a, xiryu_decl_ir::DeclarativeSpec>,
+    std::borrow::Cow<'a, crate::cnf::Spec>,
+    std::borrow::Cow<'a, str>,
+) {
+    use std::borrow::Cow;
+    if final_steps == spec.steps && final_steps == decl.steps {
+        return (
+            Cow::Borrowed(decl),
+            Cow::Borrowed(spec),
+            Cow::Borrowed(xry_text),
+        );
+    }
+    let mut final_decl = decl.clone();
+    final_decl.steps = final_steps;
+    let mut final_spec = spec.clone();
+    final_spec.steps = final_steps;
+    let final_xry_text = xiryu_decl_xry::emit_xry(&final_decl);
+    (
+        Cow::Owned(final_decl),
+        Cow::Owned(final_spec),
+        Cow::Owned(final_xry_text),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn check_verified_domain_spec(
     cfg: &SolverConfig,
@@ -396,68 +551,38 @@ pub fn check_verified_domain_spec(
             }
         };
 
-    let mut status = pipe_res.status;
-    let mut phase = pipe_res.phase.clone();
-    let mut detail = pipe_res.detail.clone();
-    let explicit_outcome: ExplicitOutcome;
-    let assurance: Tier2Assurance;
-
-    if matches!(pipe_res.status, "VERIFIED" | "VIOLATION" | "VACUOUS") {
-        let mut sem_at_steps = model.sem.clone();
-        sem_at_steps.horizon = final_steps;
-        match decl::cross_check_explicit(&pipe_res, &sem_at_steps, final_steps, max_states, timeout_s)
-        {
-            Ok(ExplicitCheck::Completed {
-                states,
-                status: exp_status,
-                ..
-            }) => {
-                explicit_outcome = ExplicitOutcome::Completed {
-                    states,
-                    verdict: exp_status,
-                    beyond_bound: false,
-                };
-                assurance = Tier2Assurance::NativeDomainTvExplore;
-            }
-            Ok(ExplicitCheck::Truncated(reason)) => {
-                if require_reference {
-                    status = "ERROR";
-                    phase = "explicit_budget".to_string();
-                    detail = format!(
-                        "explicit-state search truncated ({reason}) under --require-reference"
-                    );
-                    assurance = Tier2Assurance::None;
-                    explicit_outcome = ExplicitOutcome::Truncated {
-                        reason,
-                        forced_no_verdict: true,
-                    };
-                } else {
-                    assurance = Tier2Assurance::NativeDomainTv;
-                    explicit_outcome = ExplicitOutcome::Truncated {
-                        reason,
-                        forced_no_verdict: false,
-                    };
-                }
-            }
-            Err(e) => {
-                let msg = format!("{e:?}");
-                let resp = Json::Object(vec![
-                    ("ok".into(), Json::Bool(false)),
-                    ("error_kind".into(), Json::Str("domain_mismatch".into())),
-                    ("exit_code".into(), Json::Int(2)),
-                    ("domain_name".into(), Json::Str(model.domain_name.clone())),
-                    ("message".into(), Json::Str(msg)),
-                ]);
-                return (false, resp, 2);
-            }
+    let Tier2ExplicitVerdict {
+        status,
+        phase,
+        detail,
+        assurance,
+        explicit_outcome,
+    } = match evaluate_tier2_explicit_check(
+        &pipe_res,
+        model.spec.mode,
+        &model.sem,
+        final_steps,
+        max_states,
+        timeout_s,
+        require_reference,
+        model.tv_obligations,
+        "steps",
+    ) {
+        Ok(v) => v,
+        Err(msg) => {
+            let resp = Json::Object(vec![
+                ("ok".into(), Json::Bool(false)),
+                ("error_kind".into(), Json::Str("domain_mismatch".into())),
+                ("exit_code".into(), Json::Int(2)),
+                ("domain_name".into(), Json::Str(model.domain_name.clone())),
+                ("message".into(), Json::Str(msg)),
+            ]);
+            return (false, resp, 2);
         }
-    } else if pipe_res.status == "REJECTED" {
-        assurance = Tier2Assurance::None;
-        explicit_outcome = ExplicitOutcome::NotRun;
-    } else {
-        assurance = Tier2Assurance::NativeDomainTv;
-        explicit_outcome = ExplicitOutcome::NotRun;
-    }
+    };
+
+    let (final_decl, final_spec, final_xry_text) =
+        tier2_at_final_steps(&model.bundle.decl, &model.spec, &model.xry_text, final_steps);
 
     let translator_trace = format_domain_translator_trace(&model, &pipe_res);
     let mode_str = match model.spec.mode {
@@ -494,7 +619,7 @@ pub fn check_verified_domain_spec(
         pairs.push(("translator_loop_start".into(), Json::Int(ls as i64)));
     }
     if include_xry && matches!(status, "VERIFIED" | "VIOLATION") {
-        pairs.push(("xry".into(), Json::Str(model.xry_text.clone())));
+        pairs.push(("xry".into(), Json::Str(final_xry_text.into_owned())));
     }
     if include_evidence {
         let mut ev = evidence::decl_evidence(
@@ -503,8 +628,8 @@ pub fn check_verified_domain_spec(
                 obligations_checked: model.tv_obligations,
             },
             true,
-            Some(&model.spec),
-            Some(&model.bundle.decl),
+            Some(final_spec.as_ref()),
+            Some(final_decl.as_ref()),
             Some(&pipe_res),
             status == "ERROR",
             false,

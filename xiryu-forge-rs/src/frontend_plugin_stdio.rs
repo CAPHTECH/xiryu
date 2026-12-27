@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use xiryu_decl_ir::toml::{parse_toml, TomlVal};
 
 use crate::cnf::{Mode, Val};
-use crate::decl::{self, ExplicitCheck, DEFAULT_EXPLICIT_MAX_STATES};
-use crate::evidence::{self, DeclTvEvidence, ExplicitOutcome};
+use crate::decl::DEFAULT_EXPLICIT_MAX_STATES;
+use crate::evidence::{self, DeclTvEvidence};
 use crate::frontend_plugin_impl::DefaultFrontendPluginEngine;
 use crate::frontend_plugin_spec::{
     FrontendPluginEngine, FrontendPluginError, PluginCommand, PluginLimits, PluginRole,
@@ -31,7 +31,6 @@ use crate::json::Json;
 use crate::meta_common::printable;
 use crate::solver::{SolverConfig, TempDirGuard};
 use crate::tv::TvScope;
-use crate::verified_domain_spec::Tier2Assurance;
 use crate::verify::{verify_spec, VerifyOutput};
 
 const REAP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -999,87 +998,44 @@ pub fn check_tier2_plugin_spec(
             }
         };
 
-    let mut status = pipe_res.status;
-    let mut phase = pipe_res.phase.clone();
-    let mut detail = pipe_res.detail.clone();
-    let explicit_outcome: ExplicitOutcome;
-    let assurance: Tier2Assurance;
-
-    if matches!(pipe_res.status, "VERIFIED" | "VIOLATION" | "VACUOUS") {
-        let mut sem_at_steps = result.sem.clone();
-        sem_at_steps.horizon = final_steps;
-        match decl::cross_check_explicit(
-            &pipe_res,
-            &sem_at_steps,
-            final_steps,
-            DEFAULT_EXPLICIT_MAX_STATES,
-            timeout_s,
-        ) {
-            Ok(ExplicitCheck::Completed {
-                states,
-                status: exp_status,
-                ..
-            }) => {
-                let is_beyond_bound = matches!(result.spec.mode, Mode::Ltl)
-                    && exp_status == "VIOLATION"
-                    && pipe_res.status == "VERIFIED";
-                explicit_outcome = ExplicitOutcome::Completed {
-                    states,
-                    verdict: exp_status,
-                    beyond_bound: is_beyond_bound,
-                };
-                if is_beyond_bound {
-                    let steps_kw = schema_steps_keyword(&result.schema_toml);
-                    status = "INCONCLUSIVE";
-                    phase = "bounded_ltl_beyond_bound".to_string();
-                    detail = format!(
-                        "NO LASSO WITHIN {final_steps} STEPS (bounded LTL), but explicit search found an infinite fair counterexample beyond this bound ({states} states); increase `{steps_kw}` or use `mode ltl_complete`; 1-step TV passed ({} obligations checked)",
-                        result.tv_obligations
-                    );
-                    assurance = Tier2Assurance::None;
-                } else {
-                    assurance = Tier2Assurance::NativeDomainTvExplore;
-                }
-            }
-            Ok(ExplicitCheck::Truncated(reason)) => {
-                if require_reference {
-                    status = "ERROR";
-                    phase = "explicit_budget".to_string();
-                    detail = format!(
-                        "explicit-state search truncated ({reason}) under --require-reference"
-                    );
-                    assurance = Tier2Assurance::None;
-                    explicit_outcome = ExplicitOutcome::Truncated {
-                        reason,
-                        forced_no_verdict: true,
-                    };
-                } else {
-                    assurance = Tier2Assurance::NativeDomainTv;
-                    explicit_outcome = ExplicitOutcome::Truncated {
-                        reason,
-                        forced_no_verdict: false,
-                    };
-                }
-            }
-            Err(e) => {
-                let msg = format!("{e:?}");
-                let resp = Json::Object(vec![
-                    ("ok".into(), Json::Bool(false)),
-                    ("error_kind".into(), Json::Str("domain_mismatch".into())),
-                    ("exit_code".into(), Json::Int(2)),
-                    ("domain_name".into(), Json::Str(result.domain_name)),
-                    ("message".into(), Json::Str(msg)),
-                ]);
-                return (false, resp, 2);
-            }
+    let steps_kw = schema_steps_keyword(&result.schema_toml);
+    let crate::verified_domain_registry::Tier2ExplicitVerdict {
+        status,
+        phase,
+        detail,
+        assurance,
+        explicit_outcome,
+    } = match crate::verified_domain_registry::evaluate_tier2_explicit_check(
+        &pipe_res,
+        result.spec.mode,
+        &result.sem,
+        final_steps,
+        DEFAULT_EXPLICIT_MAX_STATES,
+        timeout_s,
+        require_reference,
+        result.tv_obligations,
+        &steps_kw,
+    ) {
+        Ok(v) => v,
+        Err(msg) => {
+            let resp = Json::Object(vec![
+                ("ok".into(), Json::Bool(false)),
+                ("error_kind".into(), Json::Str("domain_mismatch".into())),
+                ("exit_code".into(), Json::Int(2)),
+                ("domain_name".into(), Json::Str(result.domain_name)),
+                ("message".into(), Json::Str(msg)),
+            ]);
+            return (false, resp, 2);
         }
-    } else if pipe_res.status == "REJECTED" {
-        assurance = Tier2Assurance::None;
-        explicit_outcome = ExplicitOutcome::NotRun;
-    } else {
-        assurance = Tier2Assurance::NativeDomainTv;
-        explicit_outcome = ExplicitOutcome::NotRun;
-    }
+    };
+
+    let (final_decl, final_spec, final_xry_text) =
+        crate::verified_domain_registry::tier2_at_final_steps(
+            &result.decl,
+            &result.spec,
+            &result.xry_text,
+            final_steps,
+        );
 
     let translator_trace = format_tier2_translator_trace(&result, &pipe_res);
     let mode_str = match result.spec.mode {
@@ -1116,7 +1072,7 @@ pub fn check_tier2_plugin_spec(
         pairs.push(("translator_loop_start".into(), Json::Int(ls as i64)));
     }
     if include_xry && matches!(status, "VERIFIED" | "VIOLATION") {
-        pairs.push(("xry".into(), Json::Str(result.xry_text.clone())));
+        pairs.push(("xry".into(), Json::Str(final_xry_text.into_owned())));
     }
     if include_evidence {
         let mut ev = evidence::decl_evidence(
@@ -1125,8 +1081,8 @@ pub fn check_tier2_plugin_spec(
                 obligations_checked: result.tv_obligations,
             },
             true,
-            Some(&result.spec),
-            Some(&result.decl),
+            Some(final_spec.as_ref()),
+            Some(final_decl.as_ref()),
             Some(&pipe_res),
             status == "ERROR",
             false,

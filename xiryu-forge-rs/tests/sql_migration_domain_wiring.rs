@@ -1001,13 +1001,14 @@ fn sql_migration_emit_xry_suppressed_on_require_reference_truncation() {
     ]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "stdout={stdout}\nstderr={stderr}");
+    assert_eq!(out.status.code(), Some(3), "stdout={stdout}\nstderr={stderr}");
+    assert!(stdout.contains("[xiryu] Result: INCONCLUSIVE"), "stdout={stdout}");
     assert!(
         !emit_path.exists(),
         "out.xry must not be created when explicit exploration truncates under --require-reference"
     );
 
-    // Direct API check with max_states=0 must omit `xry` from response.
+    // Direct API check with max_states=0 must return INCONCLUSIVE (exit 3) and omit `xry`.
     let cadical = find_tool(
         "XIRYU_CADICAL",
         &["/home/rizumita/.local/bin/cadical", "/usr/bin/cadical"],
@@ -1043,10 +1044,12 @@ fn sql_migration_emit_xry_suppressed_on_require_reference_truncation() {
         true,
         false,
     );
-    assert!(ok && code == 2, "resp={resp:?}");
-    assert_eq!(resp.get("status").and_then(Json::as_str), Some("ERROR"));
+    assert!(ok && code == 3, "resp={resp:?}");
+    assert_eq!(resp.get("status").and_then(Json::as_str), Some("INCONCLUSIVE"));
+    assert_eq!(resp.get("phase").and_then(Json::as_str), Some("explicit_budget"));
+    assert_eq!(resp.get("assurance").and_then(Json::as_str), Some("none"));
     assert!(
         resp.get("xry").is_none(),
-        "xry must be omitted on non-verdict ERROR status: {resp:?}"
+        "xry must be omitted on non-verdict INCONCLUSIVE status: {resp:?}"
     );
 }

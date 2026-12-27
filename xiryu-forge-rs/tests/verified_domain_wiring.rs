@@ -403,24 +403,302 @@ fn run_child(mode: &str, args: &[String]) -> Output {
 
 fn build_registry(mode: &str) -> DefaultVerifiedDomainRegistry {
     let mut reg = DefaultVerifiedDomainRegistry::default();
-    let dom = match mode {
-        "ok" => WiringDomain::ok(),
-        "fault_a" => WiringDomain {
-            fault_drop_effect: true,
-            ..WiringDomain::ok()
-        },
-        "tier1_entry" => WiringDomain {
-            tier1_origin_in_entry: true,
-            ..WiringDomain::ok()
-        },
-        "tier1_dsl" => WiringDomain {
-            tier1_origin_in_dsl: true,
-            ..WiringDomain::ok()
-        },
-        _ => WiringDomain::ok(),
+    match mode {
+        "ok" => reg.register(Box::new(WiringDomain::ok())).expect("register wiring domain"),
+        "fault_a" => reg
+            .register(Box::new(WiringDomain {
+                fault_drop_effect: true,
+                ..WiringDomain::ok()
+            }))
+            .expect("register wiring domain"),
+        "tier1_entry" => reg
+            .register(Box::new(WiringDomain {
+                tier1_origin_in_entry: true,
+                ..WiringDomain::ok()
+            }))
+            .expect("register wiring domain"),
+        "tier1_dsl" => reg
+            .register(Box::new(WiringDomain {
+                tier1_origin_in_dsl: true,
+                ..WiringDomain::ok()
+            }))
+            .expect("register wiring domain"),
+        "ltl_beyond" => reg
+            .register(Box::new(BeyondBoundLtlDomain))
+            .expect("register ltl beyond domain"),
+        "auto_steps_ind" => reg
+            .register(Box::new(AutoStepsInductionDomain))
+            .expect("register auto-steps induction domain"),
+        _ => reg.register(Box::new(WiringDomain::ok())).expect("register wiring domain"),
     };
-    reg.register(Box::new(dom)).expect("register wiring domain");
     reg
+}
+
+struct BeyondBoundLtlDomain;
+
+impl VerifiedDomain for BeyondBoundLtlDomain {
+    fn name(&self) -> &'static str {
+        "beyond_ltl_native"
+    }
+
+    fn description(&self) -> &'static str {
+        "Test-only native bounded-LTL domain with counterexample beyond bound"
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        &[".bltl"]
+    }
+
+    fn lower_to_decl(
+        &self,
+        _source: &str,
+        source_name: &str,
+    ) -> Result<LoweredDomainBundle, VerifiedDomainError> {
+        let schema_toml = r#"[domain]
+name = "beyond_ltl_native"
+description = "Minimal bounded-LTL state machine"
+default_mode = "ltl"
+allowed_modes = ["ltl", "ltl_complete"]
+default_steps = 2
+
+[limits]
+max_steps = 16
+max_states = 16
+max_enums = 4
+max_enum_values = 16
+max_flags = 4
+max_ints = 2
+max_int_width = 8
+max_roles = 1
+max_users = 0
+max_records = 0
+max_transitions = 16
+
+[features]
+state_machine = true
+initial_required = true
+roles = true
+users = false
+flags = false
+vars = false
+ints = false
+enums = false
+init = true
+assume = false
+actions = true
+raw_trans = false
+raw_forbid = false
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.must_settle]
+kind = "always_eventually"
+params = [{ name = "from_state", type = "state" }, { name = "to_state", type = "state" }]
+trigger = "state == {from_state}"
+goal = "state == {to_state}"
+"#;
+        let tmp = TempDir::new("xiryu-bltl-schema");
+        let sp = tmp.write("schema.toml", schema_toml);
+        let schema = load_declarative_schema_from_source(&sp.to_string_lossy(), None, None)
+            .map_err(|e| VerifiedDomainError::Schema {
+                domain: self.name().to_string(),
+                detail: e.message,
+            })?;
+        let dsl = "mode ltl\nsteps 2\nstates s0, s1, s2, bad\ninitial s0\nroles u\ntransition ok1: s0 -> s1 by u\ntransition ok_loop: s1 -> s1 by u\ntransition go2: s0 -> s2 by u\ntransition go3: s2 -> bad by u\ntransition bad_loop: bad -> bad by u\nmust_settle s0 -> s1\n";
+        let decl = parse_declarative_spec(
+            &schema,
+            dsl,
+            &ParseOptions {
+                source_name: Some(source_name),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| VerifiedDomainError::Spec {
+            domain: self.name().to_string(),
+            detail: e.message,
+        })?;
+        Ok(LoweredDomainBundle {
+            decl,
+            annotated_dsl: Some(dsl.to_string()),
+            domain_names: DomainNames {
+                vars: vec![DomainVarName {
+                    xry_name: "wf_state".to_string(),
+                    display_name: "state".to_string(),
+                    value_labels: vec![
+                        ("st_s0".into(), "s0".into()),
+                        ("st_s1".into(), "s1".into()),
+                        ("st_s2".into(), "s2".into()),
+                        ("st_bad".into(), "bad".into()),
+                    ],
+                }],
+                actions: Vec::new(),
+            },
+            meta_groups: Vec::new(),
+            origin_entries: Vec::new(),
+            source_name: source_name.to_string(),
+        })
+    }
+
+    fn build_reference_semantics(
+        &self,
+        _source: &str,
+        _source_name: &str,
+    ) -> Result<BSemantics, VerifiedDomainError> {
+        let tr = |name: &str, label: &str, src: usize, dst: usize| BTransition {
+            name: name.to_string(),
+            label: label.to_string(),
+            rel: BExpr::And(vec![BExpr::Cur(0, src), BExpr::Next(0, dst)]),
+        };
+        Ok(BSemantics {
+            mode: Mode::Ltl,
+            horizon: 2,
+            vars: vec![BVar {
+                name: "wf_state".to_string(),
+                kind: DeclKind::Enum,
+                values: vec![
+                    Val::Enum("st_s0".into()),
+                    Val::Enum("st_s1".into()),
+                    Val::Enum("st_s2".into()),
+                    Val::Enum("st_bad".into()),
+                ],
+            }],
+            init: BExpr::Cur(0, 0),
+            assume: BExpr::Const(true),
+            bad: BExpr::Const(false),
+            transitions: vec![
+                tr("act_ok1", "ok1", 0, 1),
+                tr("act_ok_loop", "ok_loop", 1, 1),
+                tr("act_go2", "go2", 0, 2),
+                tr("act_go3", "go3", 2, 3),
+                tr("act_bad_loop", "bad_loop", 3, 3),
+            ],
+            eventuallies: Vec::new(),
+            always_eventuallies: vec![(BExpr::Cur(0, 0), BExpr::Cur(0, 1))],
+            justices: Vec::new(),
+            compassions: Vec::new(),
+        })
+    }
+
+    fn domain_mutants(
+        &self,
+        _source: &str,
+        _source_name: &str,
+    ) -> Result<Vec<DomainMutant>, VerifiedDomainError> {
+        Ok(Vec::new())
+    }
+}
+
+struct AutoStepsInductionDomain;
+
+impl VerifiedDomain for AutoStepsInductionDomain {
+    fn name(&self) -> &'static str {
+        "auto_steps_native"
+    }
+
+    fn description(&self) -> &'static str {
+        "Test-only native induction domain for --auto-steps horizon parity"
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        &[".aind"]
+    }
+
+    fn lower_to_decl(
+        &self,
+        _source: &str,
+        source_name: &str,
+    ) -> Result<LoweredDomainBundle, VerifiedDomainError> {
+        let schema = load_declarative_schema_from_source("state_machine", None, None).map_err(
+            |e| VerifiedDomainError::Schema {
+                domain: self.name().to_string(),
+                detail: e.message,
+            },
+        )?;
+        let dsl = "mode induction\nsteps 0\nstates s0, s1, bad1, bad2\ninitial s0\ntransition advance: s0 -> s1\ntransition leak: bad1 -> bad2\ninvariant state != bad2\n";
+        let decl = parse_declarative_spec(
+            &schema,
+            dsl,
+            &ParseOptions {
+                source_name: Some(source_name),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| VerifiedDomainError::Spec {
+            domain: self.name().to_string(),
+            detail: e.message,
+        })?;
+        Ok(LoweredDomainBundle {
+            decl,
+            annotated_dsl: Some(dsl.to_string()),
+            domain_names: DomainNames {
+                vars: vec![DomainVarName {
+                    xry_name: "wf_state".to_string(),
+                    display_name: "state".to_string(),
+                    value_labels: vec![
+                        ("st_s0".into(), "s0".into()),
+                        ("st_s1".into(), "s1".into()),
+                        ("st_bad1".into(), "bad1".into()),
+                        ("st_bad2".into(), "bad2".into()),
+                    ],
+                }],
+                actions: Vec::new(),
+            },
+            meta_groups: Vec::new(),
+            origin_entries: Vec::new(),
+            source_name: source_name.to_string(),
+        })
+    }
+
+    fn build_reference_semantics(
+        &self,
+        _source: &str,
+        _source_name: &str,
+    ) -> Result<BSemantics, VerifiedDomainError> {
+        Ok(BSemantics {
+            mode: Mode::Induction,
+            horizon: 0,
+            vars: vec![BVar {
+                name: "wf_state".to_string(),
+                kind: DeclKind::Enum,
+                values: vec![
+                    Val::Enum("st_s0".into()),
+                    Val::Enum("st_s1".into()),
+                    Val::Enum("st_bad1".into()),
+                    Val::Enum("st_bad2".into()),
+                ],
+            }],
+            init: BExpr::Cur(0, 0),
+            assume: BExpr::Const(true),
+            bad: BExpr::Cur(0, 3),
+            transitions: vec![
+                BTransition {
+                    name: "act_advance".to_string(),
+                    label: "advance".to_string(),
+                    rel: BExpr::And(vec![BExpr::Cur(0, 0), BExpr::Next(0, 1)]),
+                },
+                BTransition {
+                    name: "act_leak".to_string(),
+                    label: "leak".to_string(),
+                    rel: BExpr::And(vec![BExpr::Cur(0, 2), BExpr::Next(0, 3)]),
+                },
+            ],
+            eventuallies: Vec::new(),
+            always_eventuallies: Vec::new(),
+            justices: Vec::new(),
+            compassions: Vec::new(),
+        })
+    }
+
+    fn domain_mutants(
+        &self,
+        _source: &str,
+        _source_name: &str,
+    ) -> Result<Vec<DomainMutant>, VerifiedDomainError> {
+        Ok(Vec::new())
+    }
 }
 
 /// Child process entrypoint so we capture exact stdout, stderr, and exit code portably.
@@ -842,4 +1120,127 @@ fn all_eight_commands_support_tier2_verified_domain() {
     assert!(stdout.contains(NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY), "{stdout}");
     assert!(stdout.contains("residual correlated-misreading risk"), "{stdout}");
     assert!(Path::new(&good).is_file());
+}
+
+#[test]
+fn native_bounded_ltl_beyond_bound_returns_inconclusive_exit_3() {
+    let dir = TempDir::new("xiryu-r6-ltl-beyond");
+    let spec = dir.write("beyond.bltl", "placeholder\n");
+    let emit_xry = dir.0.join("out.xry");
+    let out = run_child(
+        "ltl_beyond",
+        &[
+            "check".into(),
+            "--domain".into(),
+            "beyond_ltl_native".into(),
+            "--emit-xry".into(),
+            emit_xry.to_string_lossy().into_owned(),
+            "--json".into(),
+            "--evidence".into(),
+            spec.to_string_lossy().into_owned(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "stdout={stdout}\nstderr={stderr}");
+    assert!(!emit_xry.exists(), "out.xry must not be written on INCONCLUSIVE");
+
+    let doc_line = stdout.lines().find(|l| l.starts_with('{')).expect("json line");
+    let doc = parse_json(doc_line).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(res.get("status").and_then(Json::as_str), Some("INCONCLUSIVE"));
+    assert_eq!(
+        res.get("phase").and_then(Json::as_str),
+        Some("bounded_ltl_beyond_bound")
+    );
+    assert_eq!(res.get("assurance").and_then(Json::as_str), Some("none"));
+    let ev = res.get("evidence").expect("evidence present");
+    let exp = ev
+        .get("stages")
+        .and_then(|s| s.get("explicit_search"))
+        .expect("explicit_search stage");
+    assert_eq!(exp.get("status").and_then(Json::as_str), Some("checked"));
+    assert_eq!(
+        exp.get("explicit_verdict").and_then(Json::as_str),
+        Some("VIOLATION")
+    );
+    let assumptions: Vec<&str> = ev
+        .get("assumptions")
+        .and_then(Json::as_array)
+        .expect("assumptions array")
+        .iter()
+        .filter_map(Json::as_str)
+        .collect();
+    assert!(
+        assumptions.contains(&"bounded_ltl_counterexample_beyond_bound"),
+        "assumptions: {assumptions:?}"
+    );
+    assert!(assumptions.contains(&"no_verdict"), "assumptions: {assumptions:?}");
+}
+
+#[test]
+fn native_auto_steps_emits_final_horizon_xry_and_evidence() {
+    let dir = TempDir::new("xiryu-r6-auto-steps");
+    let spec = dir.write("ind.aind", "placeholder\n");
+    let emit_xry = dir.0.join("out.xry");
+    let out = run_child(
+        "auto_steps_ind",
+        &[
+            "check".into(),
+            "--domain".into(),
+            "auto_steps_native".into(),
+            "--auto-steps".into(),
+            "2".into(),
+            "--emit-xry".into(),
+            emit_xry.to_string_lossy().into_owned(),
+            "--json".into(),
+            "--evidence".into(),
+            spec.to_string_lossy().into_owned(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout}\nstderr={stderr}");
+
+    let doc_line = stdout.lines().find(|l| l.starts_with('{')).expect("json line");
+    let doc = parse_json(doc_line).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(res.get("status").and_then(Json::as_str), Some("VERIFIED"));
+    assert_eq!(res.get("steps").and_then(Json::as_i64), Some(1));
+
+    let emitted = std::fs::read_to_string(&emit_xry).expect("read emitted xry");
+    assert!(
+        emitted.contains("steps 1\n") || emitted.contains("steps 1\r\n"),
+        "emitted .xry must record final auto-steps horizon (steps 1):\n{emitted}"
+    );
+    assert!(
+        !emitted.contains("steps 0\n") && !emitted.contains("steps 0\r\n"),
+        "emitted .xry must not keep initial horizon (steps 0):\n{emitted}"
+    );
+
+    // Rechecking the emitted .xry directly must reproduce VERIFIED (exit 0).
+    let recheck = run_child("ok", &["check".into(), emit_xry.to_string_lossy().into_owned()]);
+    assert_eq!(
+        recheck.status.code(),
+        Some(0),
+        "recheck stdout={}\nstderr={}",
+        String::from_utf8_lossy(&recheck.stdout),
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+
+    let ev = res.get("evidence").expect("evidence present");
+    assert_eq!(ev.get("bound_steps").and_then(Json::as_i64), Some(1));
+    let raw_ev = ev.to_json_string();
+    assert!(
+        !raw_ev.contains("steps_0_not_1step"),
+        "evidence must be computed from final_steps=1, not initial steps=0: {raw_ev}"
+    );
 }

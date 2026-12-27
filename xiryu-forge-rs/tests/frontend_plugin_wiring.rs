@@ -1648,13 +1648,14 @@ fn tier2_emit_xry_suppressed_on_require_reference_truncation() {
     .expect("run tier2 truncated with --emit-xry");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert_eq!(out.status.code(), Some(3), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.contains("[xiryu] Result: INCONCLUSIVE"), "stdout:\n{stdout}");
     assert!(
         !emit_path.exists(),
         "out.xry must not be created when explicit exploration truncates under --require-reference"
     );
 
-    // Direct API check_tier2_plugin_spec must omit `xry` on non-verdict ERROR status.
+    // Direct API check_tier2_plugin_spec must return INCONCLUSIVE (exit 3) and omit `xry`.
     let manifest = xiryu_forge_rs::frontend_plugin_stdio::load_manifest(
         &repo_root().join("examples/plugins/tier2.toml"),
     )
@@ -1679,10 +1680,182 @@ fn tier2_emit_xry_suppressed_on_require_reference_truncation() {
         true,
         false,
     );
-    assert!(ok && code == 2, "resp={resp:?}");
-    assert_eq!(resp.get("status").and_then(Json::as_str), Some("ERROR"));
+    assert!(ok && code == 3, "resp={resp:?}");
+    assert_eq!(resp.get("status").and_then(Json::as_str), Some("INCONCLUSIVE"));
+    assert_eq!(resp.get("phase").and_then(Json::as_str), Some("explicit_budget"));
+    assert_eq!(resp.get("assurance").and_then(Json::as_str), Some("none"));
     assert!(
         resp.get("xry").is_none(),
-        "xry must be omitted on non-verdict ERROR status: {resp:?}"
+        "xry must be omitted on non-verdict INCONCLUSIVE status: {resp:?}"
+    );
+}
+
+#[test]
+fn tier2_auto_steps_emits_final_horizon_xry_and_evidence() {
+    let tmp = TempDir::new("tier2-auto-steps");
+    let tr_py = tmp.path.join("ind_tr.py");
+    let ref_py = tmp.path.join("ind_ref.py");
+    let dummy_spec = tmp.path.join("ind.kv");
+    fs::write(&dummy_spec, "induction\n").unwrap();
+
+    fs::write(
+        &tr_py,
+        r#"import json, sys
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "lower"
+schema = """
+[domain]
+name = "auto_steps_ind_sm"
+description = "Minimal induction domain for --auto-steps horizon parity"
+default_mode = "induction"
+allowed_modes = ["induction"]
+default_steps = 0
+
+[limits]
+max_steps = 8
+max_states = 8
+max_enums = 4
+max_enum_values = 8
+max_flags = 4
+max_ints = 0
+max_int_width = 0
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 8
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = false
+vars = false
+ints = false
+enums = false
+init = true
+assume = false
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"""
+dsl = """
+mode induction
+steps 0
+states s0, s1, bad1, bad2
+initial s0
+transition advance: s0 -> s1
+transition leak: bad1 -> bad2
+invariant state != bad2
+"""
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "schema_toml": schema, "dsl_text": dsl}))
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        &ref_py,
+        r#"import json, sys
+req = json.loads(sys.stdin.read())
+assert req["mode"] == "tier2" and req["op"] == "semantics"
+sem = {
+    "mode": "induction",
+    "horizon": 0,
+    "vars": [{"name": "wf_state", "kind": "enum", "values": ["st_s0", "st_s1", "st_bad1", "st_bad2"]}],
+    "transitions": [
+        {"name": "act_advance", "label": "advance", "rel": ["and", [["cur", "wf_state", "st_s0"], ["next", "wf_state", "st_s1"]]]},
+        {"name": "act_leak", "label": "leak", "rel": ["and", [["cur", "wf_state", "st_bad1"], ["next", "wf_state", "st_bad2"]]]},
+    ],
+    "init": ["cur", "wf_state", "st_s0"],
+    "assume": ["const", True],
+    "bad": ["cur", "wf_state", "st_bad2"],
+    "eventuallies": [],
+    "always_eventuallies": [],
+    "justices": [],
+    "compassions": [],
+}
+print(json.dumps({"protocol": "xiryu-frontend/v1", "ok": True, "semantics": sem}))
+"#,
+    )
+    .unwrap();
+
+    let manifest = tmp.path.join("ind_tier2.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"auto_steps_ind_sm\"\ntranslator = [{py:?}, {tr:?}]\nreference = [{py:?}, {rf:?}]\n",
+            py = python3(),
+            tr = tr_py.to_string_lossy(),
+            rf = ref_py.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+
+    let emit_path = tmp.path.join("out.xry");
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        manifest.to_str().unwrap(),
+        "--auto-steps",
+        "2",
+        "--emit-xry",
+        emit_path.to_str().unwrap(),
+        "--json",
+        "--evidence",
+        dummy_spec.to_str().unwrap(),
+    ])
+    .output()
+    .expect("run tier2 auto-steps");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+
+    let doc = parse_json(stdout.trim()).expect("valid json");
+    let res = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(res.get("status").and_then(Json::as_str), Some("VERIFIED"));
+    assert_eq!(res.get("steps").and_then(Json::as_i64), Some(1));
+
+    let emitted = fs::read_to_string(&emit_path).expect("read emitted xry");
+    assert!(
+        emitted.contains("steps 1\n") || emitted.contains("steps 1\r\n"),
+        "emitted .xry must record final auto-steps horizon (steps 1):\n{emitted}"
+    );
+    assert!(
+        !emitted.contains("steps 0\n") && !emitted.contains("steps 0\r\n"),
+        "emitted .xry must not keep initial horizon (steps 0):\n{emitted}"
+    );
+
+    // Rechecking the emitted .xry directly must reproduce VERIFIED (exit 0).
+    let recheck = make_cmd(&["check", emit_path.to_str().unwrap()])
+        .output()
+        .expect("recheck emitted xry");
+    assert_eq!(
+        recheck.status.code(),
+        Some(0),
+        "recheck stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&recheck.stdout),
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+
+    let ev = res.get("evidence").expect("evidence present");
+    assert_eq!(ev.get("bound_steps").and_then(Json::as_i64), Some(1));
+    let raw_ev = ev.to_json_string();
+    assert!(
+        !raw_ev.contains("steps_0_not_1step"),
+        "evidence must be computed from final_steps=1, not initial steps=0: {raw_ev}"
     );
 }
