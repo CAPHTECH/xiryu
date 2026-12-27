@@ -86,12 +86,12 @@ fn values(v: &VarValues) -> Json {
 
 pub(super) fn spec(s: &DeclarativeSpec) -> Json {
     let decls = s
-        .decls
-        .iter()
+        .effective_decls()
+        .into_iter()
         .map(|d| {
             Json::Object(vec![
-                ("domain_name".into(), Json::Str(d.domain_name.clone())),
-                ("xry_name".into(), Json::Str(d.xry_name.clone())),
+                ("domain_name".into(), Json::Str(d.domain_name)),
+                ("xry_name".into(), Json::Str(d.xry_name)),
                 ("kind".into(), Json::Str(d.kind.as_str().into())),
                 ("values".into(), values(&d.values)),
                 ("xry_values".into(), values(&d.xry_values)),
@@ -102,15 +102,15 @@ pub(super) fn spec(s: &DeclarativeSpec) -> Json {
                 ),
                 (
                     "display_name".into(),
-                    match &d.display_name {
-                        Some(dn) => Json::Str(dn.clone()),
+                    match d.display_name {
+                        Some(dn) => Json::Str(dn),
                         None => Json::Null,
                     },
                 ),
             ])
         })
         .collect();
-    let actions = s
+    let mut actions: Vec<Json> = s
         .actions
         .iter()
         .map(|a| {
@@ -121,6 +121,26 @@ pub(super) fn spec(s: &DeclarativeSpec) -> Json {
             ])
         })
         .collect();
+    for seq in &s.sequences {
+        let pc_xry = seq.pc_xry_name();
+        for step in &seq.steps {
+            let mut modified = step.modified.clone();
+            if !modified.iter().any(|m| m == &pc_xry) {
+                modified.push(pc_xry.clone());
+            }
+            actions.push(Json::Object(vec![
+                (
+                    "xry_name".into(),
+                    Json::Str(seq.step_action_xry_name(&step.label)),
+                ),
+                (
+                    "label".into(),
+                    Json::Str(seq.step_action_label(&step.label)),
+                ),
+                ("modified".into(), strings(&modified)),
+            ]));
+        }
+    }
     Json::Object(vec![
         ("decls".into(), Json::Array(decls)),
         ("actions".into(), Json::Array(actions)),
@@ -138,4 +158,98 @@ pub(super) fn spec(s: &DeclarativeSpec) -> Json {
             Json::Int(s.always_eventuallies.len() as i64),
         ),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
+    use xiryu_decl_ir::schema::load_declarative_schema_from_source;
+
+    #[test]
+    fn spec_metadata_includes_sequence_pc_decl_and_step_actions() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("repo root")
+            .to_path_buf();
+        let schema_path = root.join("examples/declarative/sequence_flow.toml");
+        let spec_path = root.join("examples/declarative/sequence_safe.dsl");
+        let templates_dir = root.join("xiryu-forge/declarative_templates");
+        let schema = load_declarative_schema_from_source(
+            schema_path.to_str().expect("utf-8 schema path"),
+            None,
+            Some(&templates_dir),
+        )
+        .expect("load sequence_flow schema");
+        let spec_text = std::fs::read_to_string(&spec_path).expect("read sequence_safe.dsl");
+        let parsed = parse_declarative_spec(&schema, &spec_text, &ParseOptions::default())
+            .expect("parse sequence_safe.dsl");
+
+        let meta = spec(&parsed);
+        let decls = meta
+            .get("decls")
+            .and_then(Json::as_array)
+            .expect("decls array");
+        let pc_decl = decls
+            .iter()
+            .find(|d| d.get("xry_name").and_then(Json::as_str) == Some("seq_2_tx_pc"))
+            .expect("missing sequence PC decl seq_2_tx_pc");
+        assert_eq!(
+            pc_decl.get("domain_name").and_then(Json::as_str),
+            Some("tx.pc")
+        );
+        assert_eq!(
+            pc_decl.get("display_name").and_then(Json::as_str),
+            Some("tx.pc")
+        );
+        assert_eq!(pc_decl.get("kind").and_then(Json::as_str), Some("enum"));
+        let vals: Vec<&str> = pc_decl
+            .get("values")
+            .and_then(Json::as_array)
+            .expect("pc values")
+            .iter()
+            .filter_map(Json::as_str)
+            .collect();
+        assert_eq!(vals, vec!["at_prepare", "at_commit", "done"]);
+        let xry_vals: Vec<&str> = pc_decl
+            .get("xry_values")
+            .and_then(Json::as_array)
+            .expect("pc xry_values")
+            .iter()
+            .filter_map(Json::as_str)
+            .collect();
+        assert_eq!(xry_vals, vec!["ev_at_prepare", "ev_at_commit", "ev_done"]);
+
+        let actions = meta
+            .get("actions")
+            .and_then(Json::as_array)
+            .expect("actions array");
+        for (xry_name, label, extra_mod) in [
+            ("sq_2_tx__prepare", "tx.prepare", "var_prepared"),
+            ("sq_2_tx__commit", "tx.commit", "var_committed"),
+        ] {
+            let act = actions
+                .iter()
+                .find(|a| a.get("xry_name").and_then(Json::as_str) == Some(xry_name))
+                .unwrap_or_else(|| panic!("missing sequence step action {xry_name}"));
+            assert_eq!(act.get("label").and_then(Json::as_str), Some(label));
+            let mods: Vec<&str> = act
+                .get("modified")
+                .and_then(Json::as_array)
+                .expect("modified array")
+                .iter()
+                .filter_map(Json::as_str)
+                .collect();
+            assert!(
+                mods.contains(&extra_mod),
+                "{xry_name}: expected {extra_mod} in modified {mods:?}"
+            );
+            assert_eq!(
+                mods.iter().filter(|m| **m == "seq_2_tx_pc").count(),
+                1,
+                "{xry_name}: expected seq_2_tx_pc exactly once in modified {mods:?}"
+            );
+        }
+    }
 }

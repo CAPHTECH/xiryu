@@ -1272,3 +1272,169 @@ eventually deploy.pc == done
         "liveness json report missing normalized expanded leaf entries:\n{report}"
     );
 }
+
+#[test]
+fn e2e_sequence_transition_limit_excludes_generated_stutter() {
+    let dir = temp_dir("seq_limit_stutter");
+    let schema_for = |max_transitions: usize| {
+        format!(
+            r#"
+[domain]
+name = "seq_lim_stutter"
+extends = "cluster"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 2
+
+[features]
+sequences = true
+stutter = true
+
+[limits]
+max_sequences = 1
+max_sequence_steps = 2
+max_transitions = {max_transitions}
+"#
+        )
+    };
+    let spec_text = r#"
+mode bmc
+steps 2
+var p
+init not p
+action x1: true => next.p
+sequence s1 {
+  step a: set p
+  step b: set p
+}
+forbid false
+"#;
+    let schema_3 = dir.join("lim3.toml");
+    let schema_2 = dir.join("lim2.toml");
+    let spec_path = dir.join("spec.dsl");
+    std::fs::write(&schema_3, schema_for(3)).expect("write lim3.toml");
+    std::fs::write(&schema_2, schema_for(2)).expect("write lim2.toml");
+    std::fs::write(&spec_path, spec_text).expect("write spec.dsl");
+
+    // 1 normal action + 2 sequence steps = 3 (generated stutter must NOT count).
+    let out_ok = run_xiryu(&[
+        "check",
+        "--domain",
+        schema_3.to_str().unwrap(),
+        "--json",
+        spec_path.to_str().unwrap(),
+    ]);
+    let so_ok = stdout_str(&out_ok);
+    let se_ok = stderr_str(&out_ok);
+    assert_eq!(
+        out_ok.status.code(),
+        Some(0),
+        "max_transitions=3: expected VERIFIED (exit 0)\nstdout={so_ok}\nstderr={se_ok}"
+    );
+    assert!(
+        so_ok.contains("\"status\":\"VERIFIED\""),
+        "max_transitions=3: expected VERIFIED in {so_ok}"
+    );
+
+    // With max_transitions=2, 1 normal action + 2 sequence steps = 3 > 2 must fail closed.
+    let out_err = run_xiryu(&[
+        "check",
+        "--domain",
+        schema_2.to_str().unwrap(),
+        spec_path.to_str().unwrap(),
+    ]);
+    let so_err = stdout_str(&out_err);
+    let se_err = stderr_str(&out_err);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        out_err.status.code(),
+        Some(2),
+        "max_transitions=2: expected exit 2\nstdout={so_err}\nstderr={se_err}"
+    );
+    assert!(
+        se_err.contains("exceed limit (2)"),
+        "max_transitions=2: expected `exceed limit (2)` in stderr\nstdout={so_err}\nstderr={se_err}"
+    );
+}
+
+#[test]
+fn e2e_sequence_trace_refine_metadata_matches_emitted_xry() {
+    let dir = temp_dir("seq_trace_refine");
+    let obs_path = dir.join("obs.toml");
+    let trace_path = dir.join("trace.jsonl");
+    std::fs::write(
+        &obs_path,
+        r#"schema = "xiryu-obs/v1"
+
+[map]
+prepared = "$.prepared"
+committed = "$.committed"
+heartbeat = "$.heartbeat"
+"tx.pc" = "$.tx_pc"
+"#,
+    )
+    .expect("write obs.toml");
+    std::fs::write(
+        &trace_path,
+        concat!(
+            r#"{"state": {"prepared": false, "committed": false, "heartbeat": false, "tx_pc": "at_prepare"}}"#,
+            "\n",
+            r#"{"action": "tx.prepare", "state": {"prepared": true, "committed": false, "heartbeat": false, "tx_pc": "at_commit"}}"#,
+            "\n",
+            r#"{"action": "tick", "state": {"prepared": true, "committed": false, "heartbeat": true, "tx_pc": "at_commit"}}"#,
+            "\n",
+            r#"{"action": "tx.commit", "state": {"prepared": true, "committed": true, "heartbeat": true, "tx_pc": "done"}}"#,
+            "\n",
+        ),
+    )
+    .expect("write trace.jsonl");
+
+    let mut cmd = Command::new(xiryu_bin());
+    cmd.args([
+        "trace",
+        "refine",
+        "--domain",
+        "examples/declarative/sequence_flow.toml",
+        "--jsonl",
+        "examples/declarative/sequence_safe.dsl",
+        obs_path.to_str().unwrap(),
+        trace_path.to_str().unwrap(),
+    ]);
+    cmd.current_dir(repo_root());
+    cmd.env("XIRYU_FORGE", repo_root().join("xiryu-forge-rs/target/release/xiryu-forge"));
+    if std::env::var_os("XIRYU_CADICAL").is_none() {
+        let fallback = Path::new("/home/rizumita/.local/bin/cadical");
+        if fallback.is_file() {
+            cmd.env("XIRYU_CADICAL", fallback);
+        }
+    }
+    if std::env::var_os("XIRYU_KERNEL").is_none() {
+        let local_k = repo_root().join("xiryu-kernel/target/release/xiryu-kernel");
+        let main_k = Path::new("/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel");
+        if local_k.is_file() {
+            cmd.env("XIRYU_KERNEL", local_k);
+        } else if main_k.is_file() {
+            cmd.env("XIRYU_KERNEL", main_k);
+        }
+    }
+    let out = cmd.output().expect("spawn xiryu trace refine");
+    let so = stdout_str(&out);
+    let se = stderr_str(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        !se.contains("declarative variables/actions do not match the emitted")
+            && !se.contains("declarative variables do not match the emitted")
+            && !se.contains("declarative actions do not match the emitted"),
+        "trace refine metadata mismatch:\nstdout={so}\nstderr={se}"
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "trace refine expected CONFORMS (exit 0), got {:?}\nstdout={so}\nstderr={se}",
+        out.status.code()
+    );
+    assert!(
+        so.contains("CONFORMS"),
+        "trace refine expected CONFORMS in stdout:\nstdout={so}\nstderr={se}"
+    );
+}

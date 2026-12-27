@@ -6235,7 +6235,7 @@ pub fn parse_declarative_spec(
             existing_decl_domains,
             existing_decl_xry_names,
             existing_action_xry_names,
-            existing_action_count: actions.len(),
+            existing_action_count: actions.iter().filter(|a| !a.is_stutter).count(),
             known_var_xry_names,
             sequences: sequences.clone(),
             forbidden_constructs: seq_forbidden,
