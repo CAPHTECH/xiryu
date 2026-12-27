@@ -461,6 +461,7 @@ fn fault_injection_path_a_pc_mismatch_caught_by_tv() {
         sym_writes: Vec::new(),
         is_stutter: false,
     });
+    spec.forbids.push(BoolExpr::Const(false));
     let seq = SequenceDef {
         name: "tx".to_string(),
         steps: vec![
