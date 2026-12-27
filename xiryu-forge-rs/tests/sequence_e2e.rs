@@ -1884,3 +1884,88 @@ forbid tx.pc == done and not prepared
         "expected declarative+tv+explore in json output:\n{so}"
     );
 }
+
+#[test]
+fn sequence_pc_conditions_work_in_capability_structure_and_ambiguity() {
+    let schema = "examples/declarative/sequence_flow.toml";
+    let spec = "examples/declarative/sequence_safe.dsl";
+
+    let cap = run_xiryu(&[
+        "capability",
+        "--domain",
+        schema,
+        "--must-enable",
+        "tx.commit when tx.pc == at_commit",
+        spec,
+    ]);
+    let cap_so = stdout_str(&cap);
+    let cap_se = stderr_str(&cap);
+    assert!(
+        !cap_se.contains("no entry found for key"),
+        "capability failed with missing key:\nstdout={cap_so}\nstderr={cap_se}"
+    );
+    assert_eq!(
+        cap.status.code(),
+        Some(0),
+        "capability expected SATISFIED (exit 0), got {:?}\nstdout={cap_so}\nstderr={cap_se}",
+        cap.status.code()
+    );
+    assert!(
+        cap_so.contains("SATISFIED"),
+        "capability expected SATISFIED in stdout:\nstdout={cap_so}\nstderr={cap_se}"
+    );
+
+    let st = run_xiryu(&[
+        "structure",
+        "--domain",
+        schema,
+        "--checks",
+        "coverage",
+        "--terminal",
+        "tx.pc == done",
+        spec,
+    ]);
+    let st_so = stdout_str(&st);
+    let st_se = stderr_str(&st);
+    assert!(
+        !st_se.contains("no entry found for key"),
+        "structure failed with missing key:\nstdout={st_so}\nstderr={st_se}"
+    );
+    assert_eq!(
+        st.status.code(),
+        Some(0),
+        "structure expected exit 0, got {:?}\nstdout={st_so}\nstderr={st_se}",
+        st.status.code()
+    );
+
+    let amb = run_xiryu(&[
+        "ambiguity",
+        "--domain",
+        schema,
+        "--input-actions",
+        "tick",
+        "--internal-actions",
+        "tx.prepare",
+        "--internal-actions",
+        "tx.commit",
+        "--observe",
+        "committed",
+        "--compare-when",
+        "tx.pc == done",
+        "--depth",
+        "1",
+        spec,
+    ]);
+    let amb_so = stdout_str(&amb);
+    let amb_se = stderr_str(&amb);
+    assert!(
+        !amb_se.contains("no entry found for key"),
+        "ambiguity failed with missing key:\nstdout={amb_so}\nstderr={amb_se}"
+    );
+    assert_eq!(
+        amb.status.code(),
+        Some(0),
+        "ambiguity expected exit 0, got {:?}\nstdout={amb_so}\nstderr={amb_se}",
+        amb.status.code()
+    );
+}

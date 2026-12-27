@@ -2475,11 +2475,12 @@ fn evaluate_entry(
                     ));
                 }
             };
-            let xry_expr = xiryu_decl_xry::expr_to_xry(&bool_expr, decl);
+            let lowered_decl = decl_expr::with_sequence_pc_decls(decl);
+            let xry_expr = xiryu_decl_xry::expr_to_xry(&bool_expr, &lowered_decl);
             let cond_ast = StateExpr::new(&model.spec, &entry.id, None)
                 .boolean(&xry_expr, 1)
                 .map_err(CliErr::spec)?;
-            let sem_expr = xiryu_decl_semantics::expr_to_b(&bool_expr, decl)
+            let sem_expr = xiryu_decl_semantics::expr_to_b(&bool_expr, &lowered_decl)
                 .map_err(|e| CliErr::spec(e.message))?;
             let var_refs: HashMap<&str, usize> = model
                 .var_by_name

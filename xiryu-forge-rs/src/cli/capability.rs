@@ -1673,11 +1673,12 @@ pub(super) fn run_with_registry(
                 let bool_expr =
                     decl_expr::parse_state_bool_expr_opt(&model.decl, schema.as_ref(), &cond)
                         .map_err(|e| CliErr::spec(format!("{loc}: {e}")))?;
-                let xry_expr = xiryu_decl_xry::expr_to_xry(&bool_expr, &model.decl);
+                let lowered_decl = decl_expr::with_sequence_pc_decls(&model.decl);
+                let xry_expr = xiryu_decl_xry::expr_to_xry(&bool_expr, &lowered_decl);
                 let cond_ast = StateExpr::new(&model.spec, "must_enable", Some(&loc))
                     .boolean(&xry_expr, 1)
                     .map_err(CliErr::spec)?;
-                let sem_expr = xiryu_decl_semantics::expr_to_b(&bool_expr, &model.decl)
+                let sem_expr = xiryu_decl_semantics::expr_to_b(&bool_expr, &lowered_decl)
                     .map_err(|e| CliErr::spec(format!("{loc}: {}", e.message)))?;
                 let cond_b = crate::decl::sem_expr_to_bexpr(
                     &sem_expr,

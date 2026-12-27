@@ -122,6 +122,24 @@ pub(super) fn parse_state_bool_expr(
     parse_state_bool_expr_opt(decl, Some(schema), raw)
 }
 
+pub(super) fn with_sequence_pc_decls(decl: &DeclarativeSpec) -> std::borrow::Cow<'_, DeclarativeSpec> {
+    if decl.sequences.is_empty() {
+        return std::borrow::Cow::Borrowed(decl);
+    }
+    let mut extended = decl.clone();
+    for seq in &decl.sequences {
+        let pc_decl = seq.pc_var_decl();
+        if !extended.decl_idx_by_domain.contains_key(&pc_decl.domain_name) {
+            let idx = extended.decls.len();
+            extended
+                .decl_idx_by_domain
+                .insert(pc_decl.domain_name.clone(), idx);
+            extended.decls.push(pc_decl);
+        }
+    }
+    std::borrow::Cow::Owned(extended)
+}
+
 pub(super) fn to_xry_expr_opt(
     decl: &DeclarativeSpec,
     schema: Option<&DeclarativeSchema>,
@@ -130,7 +148,8 @@ pub(super) fn to_xry_expr_opt(
 ) -> Result<String, String> {
     if !integer {
         let expr = parse_state_bool_expr_opt(decl, schema, raw)?;
-        return Ok(expr_to_xry(&expr, decl));
+        let lowered_decl = with_sequence_pc_decls(decl);
+        return Ok(expr_to_xry(&expr, &lowered_decl));
     }
     let empty_macros = HashMap::new();
     let env = ParseExprEnv {
@@ -154,7 +173,8 @@ pub(super) fn to_xry_expr_opt(
         expr_macro_overrides: &HashMap::new(),
     };
     let value = parse_state_integer(raw, &env).map_err(|e| e.decl.message)?;
-    Ok(int_to_xry(&value, decl))
+    let lowered_decl = with_sequence_pc_decls(decl);
+    Ok(int_to_xry(&value, &lowered_decl))
 }
 
 pub(super) fn to_xry_expr(
