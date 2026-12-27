@@ -102,15 +102,7 @@ fn is_valid_domain_name(s: &str) -> bool {
 }
 
 fn has_origin_annotation_line(dsl_text: &str) -> bool {
-    dsl_text.lines().any(|line| {
-        let Some(after_marker) = line.trim_start().strip_prefix("#:") else {
-            return false;
-        };
-        after_marker
-            .trim_start()
-            .strip_prefix(EXT_FRONTEND_ORIGIN)
-            .is_some_and(|rest| rest.starts_with(':'))
-    })
+    crate::annotations::find_annotation_key_in_dsl(dsl_text, EXT_FRONTEND_ORIGIN).is_some()
 }
 
 fn check_runner_output(
