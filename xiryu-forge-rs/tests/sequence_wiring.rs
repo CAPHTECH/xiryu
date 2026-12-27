@@ -1,0 +1,208 @@
+//! Regression tests for sequence parser performance and early limit enforcement (R44).
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
+use xiryu_decl_ir::schema::load_declarative_schema_from_source;
+use xiryu_decl_ir::{DeclErrorKind, DeclarativeSchema};
+
+static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{seq}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+
+    fn write(&self, name: &str, body: &str) -> PathBuf {
+        let p = self.0.join(name);
+        std::fs::write(&p, body).expect("write temp file");
+        p
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn load_schema_with_limits(
+    tmp: &TempDir,
+    file_name: &str,
+    sequences: bool,
+    max_sequences: Option<usize>,
+    max_sequence_steps: Option<usize>,
+) -> DeclarativeSchema {
+    let mut s = format!(
+        r#"[domain]
+name = "seq_r44_test"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 4
+
+[features]
+state_machine = false
+sequences = {sequences}
+"#
+    );
+    if max_sequences.is_some() || max_sequence_steps.is_some() {
+        s.push_str("\n[limits]\n");
+        if let Some(ms) = max_sequences {
+            s.push_str(&format!("max_sequences = {ms}\n"));
+        }
+        if let Some(mss) = max_sequence_steps {
+            s.push_str(&format!("max_sequence_steps = {mss}\n"));
+        }
+    }
+    let path = tmp.write(file_name, &s);
+    load_declarative_schema_from_source(path.to_str().unwrap(), None, None).expect("load schema")
+}
+
+#[test]
+fn oversized_sequence_block_fails_fast_with_limit_error() {
+    let tmp = TempDir::new("xiryu-r44-seq-limit");
+
+    // 1. 5,000-step sequence against default max_sequence_steps = 32 must fail fast with Limit.
+    let default_schema = load_schema_with_limits(&tmp, "default.toml", true, None, None);
+
+    let mut huge_spec = String::from("mode bmc\nsteps 4\nvar ok\ninit not ok\nsequence huge {\n");
+    for i in 0..5_000 {
+        huge_spec.push_str(&format!("  step s{i}: set ok\n"));
+    }
+    huge_spec.push_str("}\nforbid false\n");
+
+    let started = Instant::now();
+    let err = parse_declarative_spec(&default_schema, &huge_spec, &ParseOptions::default())
+        .expect_err("5,000-step sequence must fail with Limit");
+    let elapsed = started.elapsed();
+    eprintln!("oversized_sequence_block (5000 steps) elapsed: {elapsed:?}");
+    assert_eq!(err.kind, DeclErrorKind::Limit, "unexpected error: {err:?}");
+    assert!(
+        err.message.contains("`huge`") && err.message.contains("33") && err.message.contains("32"),
+        "unexpected error message: {}",
+        err.message
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "5,000-step sequence took too long ({elapsed:?}); expected fast linear/fail-fast rejection"
+    );
+
+    // 2. Exact boundary (4 steps with max_sequence_steps = 4) succeeds; 5 steps fails with Limit.
+    let bounded_schema = load_schema_with_limits(&tmp, "bounded.toml", true, None, Some(4));
+
+    let exact_spec = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence ok_seq {
+  step s0: set ok
+  step s1: set ok
+  step s2: set ok
+  step s3: set ok
+}
+forbid false
+";
+    parse_declarative_spec(&bounded_schema, exact_spec, &ParseOptions::default())
+        .expect("exact max_sequence_steps boundary must succeed");
+
+    let over_spec = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence over_seq {
+  step s0: set ok
+  step s1: set ok
+  step s2: set ok
+  step s3: set ok
+  step s4: set ok
+}
+forbid false
+";
+    let over_err = parse_declarative_spec(&bounded_schema, over_spec, &ParseOptions::default())
+        .expect_err("max_sequence_steps + 1 must fail");
+    assert_eq!(over_err.kind, DeclErrorKind::Limit, "unexpected error: {over_err:?}");
+
+    // Also cover steps on the opening and closing lines.
+    let inline_over_spec = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence inline_seq { step s0: set ok
+  step s1: set ok
+  step s2: set ok
+  step s3: set ok
+  step s4: set ok }
+forbid false
+";
+    let inline_err =
+        parse_declarative_spec(&bounded_schema, inline_over_spec, &ParseOptions::default())
+            .expect_err("inline opening/closing step overflow must fail");
+    assert_eq!(inline_err.kind, DeclErrorKind::Limit, "unexpected error: {inline_err:?}");
+
+    // 3. Small sequence with forbidden construct (`while` or nested `{`) still fails with Spec.
+    let while_spec = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence bad_while {
+  while true
+  step s0: set ok
+}
+forbid false
+";
+    let while_err = parse_declarative_spec(&default_schema, while_spec, &ParseOptions::default())
+        .expect_err("while inside sequence must fail with Spec");
+    assert_eq!(while_err.kind, DeclErrorKind::Spec, "unexpected error: {while_err:?}");
+
+    let nested_brace_spec = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence bad_brace {
+  step s0: { set ok }
+}
+forbid false
+";
+    let brace_err =
+        parse_declarative_spec(&default_schema, nested_brace_spec, &ParseOptions::default())
+            .expect_err("nested brace inside sequence must fail with Spec");
+    assert_eq!(brace_err.kind, DeclErrorKind::Spec, "unexpected error: {brace_err:?}");
+
+    // 4. Disabled feature (`sequences = false`) still reports Spec even when over step/count limits.
+    let disabled_schema = load_schema_with_limits(&tmp, "disabled.toml", false, Some(1), Some(2));
+    let disabled_err = parse_declarative_spec(&disabled_schema, over_spec, &ParseOptions::default())
+        .expect_err("disabled sequences must fail with Spec");
+    assert_eq!(disabled_err.kind, DeclErrorKind::Spec, "unexpected error: {disabled_err:?}");
+
+    // 5. Sequence count exceeding max_sequences fails fast with Limit.
+    let one_seq_schema = load_schema_with_limits(&tmp, "one_seq.toml", true, Some(1), Some(4));
+    let two_seq_spec = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence s1 {
+  step a: set ok
+}
+sequence s2 {
+  step b: set ok
+}
+forbid false
+";
+    let count_err = parse_declarative_spec(&one_seq_schema, two_seq_spec, &ParseOptions::default())
+        .expect_err("sequence count > max_sequences must fail with Limit");
+    assert_eq!(count_err.kind, DeclErrorKind::Limit, "unexpected error: {count_err:?}");
+    assert_eq!(count_err.message, "sequence count (2) exceeds limit (1)");
+}

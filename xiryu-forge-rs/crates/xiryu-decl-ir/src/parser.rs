@@ -166,8 +166,7 @@ fn b_and(items: Vec<BoolExpr>) -> BoolExpr {
     }
 }
 
-fn brace_balance(s: &str) -> Result<i32, &'static str> {
-    let mut bal = 0i32;
+fn brace_balance_step(mut bal: i32, s: &str) -> Result<i32, &'static str> {
     for ch in s.chars() {
         if ch == '{' {
             bal += 1;
@@ -182,6 +181,29 @@ fn brace_balance(s: &str) -> Result<i32, &'static str> {
         }
     }
     Ok(bal)
+}
+
+fn brace_balance(s: &str) -> Result<i32, &'static str> {
+    brace_balance_step(0, s)
+}
+
+fn is_seq_step_or_apply_entry(s: &str) -> bool {
+    matches!(s.trim().split_whitespace().next(), Some("step") | Some("apply"))
+}
+
+fn seq_step_limit_err(header_line: Option<&str>, count: usize, max: usize) -> DeclError {
+    let sname = header_line
+        .and_then(|t| t.split_once('{'))
+        .map(|(h, _)| h.trim())
+        .filter(|n| is_ident(n));
+    match sname {
+        Some(name) => DeclError::limit(format!(
+            "sequence `{name}` has {count} steps, exceeding limit ({max})"
+        )),
+        None => DeclError::limit(format!(
+            "sequence exceeds `max_sequence_steps` limit ({max})"
+        )),
+    }
 }
 
 /// Split `<header> { <body> }` where `<header>` itself may contain a `{a, b}` key set before the
@@ -928,6 +950,7 @@ pub fn parse_declarative_spec(
     let mut raw_sequences: Vec<RawSequence> = Vec::new();
     let mut seq_forbidden: Vec<SequenceForbiddenConstruct> = Vec::new();
     let mut seq_buf_lines: Vec<(usize, Option<String>, String)> = Vec::new();
+    let mut seq_explicit_entries: usize = 0;
     let mut used_step_macros: Vec<String> = Vec::new();
     let mut fresh_bv_counter = 0usize;
     let mut step_macro_defs: Vec<StepMacroDef> = schema.step_macros.values().cloned().collect();
@@ -959,7 +982,7 @@ pub fn parse_declarative_spec(
     };
 
     // Multi-line `{ ... }` block accumulator (pool / struct / map / type / sequence)
-    let mut block_acc: Option<(&'static str, usize, Option<String>, String)> = None;
+    let mut block_acc: Option<(&'static str, usize, Option<String>, String, i32)> = None;
 
     let parse_sequence_block = |lines: &[(usize, Option<String>, String)],
                                 b_ln: usize,
@@ -1015,6 +1038,7 @@ pub fn parse_declarative_spec(
 
         // Extract inner body lines while tracking source line numbers.
         let mut inner_entries: Vec<(usize, Option<String>, String)> = Vec::new();
+        let mut inner_depth: i32 = 0;
         let mut started = false;
         let mut finished = false;
         for (sln, sfn, stext) in lines {
@@ -1033,13 +1057,10 @@ pub fn parse_declarative_spec(
             // Check if this is the final closing line containing the matching '}'
             if let Some(rpos) = slice.rfind('}') {
                 let before_close = slice[..rpos].trim();
-                let depth_after = inner_entries
-                    .iter()
-                    .map(|(_, _, t)| brace_balance(t).unwrap_or(0))
-                    .sum::<i32>()
-                    + brace_balance(before_close).unwrap_or(0);
+                let depth_after = inner_depth + brace_balance(before_close).unwrap_or(0);
                 if depth_after == 0 {
                     if !before_close.is_empty() {
+                        inner_depth += brace_balance(before_close).unwrap_or(0);
                         inner_entries.push((*sln, sfn.clone(), before_close.to_string()));
                     }
                     finished = true;
@@ -1048,6 +1069,7 @@ pub fn parse_declarative_spec(
             }
             let tr = slice.trim();
             if !tr.is_empty() {
+                inner_depth += brace_balance(tr).unwrap_or(0);
                 inner_entries.push((*sln, sfn.clone(), tr.to_string()));
             }
         }
@@ -1781,18 +1803,40 @@ pub fn parse_declarative_spec(
         let fn_opt = sl.file.as_deref();
         let stripped = strip_line_comment(&sl.text).trim();
 
-        if let Some((bkind, b_ln, ref b_fn, ref mut b_buf)) = block_acc {
+        if let Some((bkind, b_ln, ref b_fn, ref mut b_buf, ref mut b_bal)) = block_acc {
             if !stripped.is_empty() {
-                b_buf.push('\n');
-                b_buf.push_str(stripped);
+                *b_bal = brace_balance_step(*b_bal, stripped).map_err(|msg| {
+                    spec_err(&format!("{msg} inside `{bkind}` body"), Some(ln), fn_opt)
+                })?;
                 if bkind == "sequence" {
+                    if schema.features.sequences {
+                        let entry_slice = if *b_bal == 0 {
+                            match stripped.rfind('}') {
+                                Some(rpos) => stripped[..rpos].trim(),
+                                None => stripped,
+                            }
+                        } else {
+                            stripped
+                        };
+                        if !entry_slice.is_empty() && is_seq_step_or_apply_entry(entry_slice) {
+                            seq_explicit_entries += 1;
+                            if seq_explicit_entries > schema.limits.max_sequence_steps {
+                                let header = seq_buf_lines.first().map(|(_, _, t)| t.as_str());
+                                return Err(seq_step_limit_err(
+                                    header,
+                                    seq_explicit_entries,
+                                    schema.limits.max_sequence_steps,
+                                ));
+                            }
+                        }
+                    }
                     seq_buf_lines.push((ln, sl.file.clone(), stripped.to_string()));
+                } else {
+                    b_buf.push('\n');
+                    b_buf.push_str(stripped);
                 }
             }
-            let bal = brace_balance(b_buf).map_err(|msg| {
-                spec_err(&format!("{msg} inside `{bkind}` body"), Some(ln), fn_opt)
-            })?;
-            if bal == 0 {
+            if *b_bal == 0 {
                 let taken = std::mem::take(b_buf);
                 let saved_fn = b_fn.clone();
                 block_acc = None;
@@ -1802,6 +1846,7 @@ pub fn parse_declarative_spec(
                     "struct" => parse_struct_decl(&taken, b_ln, saved_fn.as_deref(), &types, &mut structs, &mut struct_map)?,
                     "map" => parse_map_decl(&taken, b_ln, saved_fn.as_deref(), &types, &mut maps, &mut map_map)?,
                     "sequence" => {
+                        seq_explicit_entries = 0;
                         let taken_lines = std::mem::take(&mut seq_buf_lines);
                         parse_sequence_block(
                             &taken_lines,
@@ -2155,7 +2200,7 @@ pub fn parse_declarative_spec(
                 if rest.contains('{') && bal == 0 {
                     parse_pool_block(rest, ln, fn_opt, &types, &mut pools, &mut pool_map)?;
                 } else if bal > 0 {
-                    block_acc = Some(("pool", ln, sl.file.clone(), rest.to_string()));
+                    block_acc = Some(("pool", ln, sl.file.clone(), rest.to_string(), bal));
                 } else {
                     return Err(spec_err("`pool` requires `{ <fields> }`", Some(ln), fn_opt));
                 }
@@ -2165,7 +2210,7 @@ pub fn parse_declarative_spec(
                     spec_err(&format!("{msg} inside `type` body"), Some(ln), fn_opt)
                 })?;
                 if bal > 0 {
-                    block_acc = Some(("type", ln, sl.file.clone(), rest.to_string()));
+                    block_acc = Some(("type", ln, sl.file.clone(), rest.to_string(), bal));
                 } else {
                     parse_type_decl(rest, ln, fn_opt, &mut types)?;
                 }
@@ -2175,7 +2220,7 @@ pub fn parse_declarative_spec(
                     spec_err(&format!("{msg} inside `struct` body"), Some(ln), fn_opt)
                 })?;
                 if bal > 0 {
-                    block_acc = Some(("struct", ln, sl.file.clone(), rest.to_string()));
+                    block_acc = Some(("struct", ln, sl.file.clone(), rest.to_string(), bal));
                 } else {
                     parse_struct_decl(rest, ln, fn_opt, &types, &mut structs, &mut struct_map)?;
                 }
@@ -2185,7 +2230,7 @@ pub fn parse_declarative_spec(
                     spec_err(&format!("{msg} inside `map` body"), Some(ln), fn_opt)
                 })?;
                 if bal > 0 {
-                    block_acc = Some(("map", ln, sl.file.clone(), rest.to_string()));
+                    block_acc = Some(("map", ln, sl.file.clone(), rest.to_string(), bal));
                 } else {
                     parse_map_decl(rest, ln, fn_opt, &types, &mut maps, &mut map_map)?;
                 }
@@ -2197,6 +2242,16 @@ pub fn parse_declarative_spec(
                 parse_set_decl(rest, ln, fn_opt, &types, &mut maps, &mut map_map)?;
             }
             "sequence" => {
+                if schema.features.sequences
+                    && seq_forbidden.is_empty()
+                    && raw_sequences.len() >= schema.limits.max_sequences
+                {
+                    return Err(DeclError::limit(format!(
+                        "sequence count ({}) exceeds limit ({})",
+                        raw_sequences.len() + 1,
+                        schema.limits.max_sequences
+                    )));
+                }
                 let bal = brace_balance(rest).map_err(|msg| {
                     spec_err(&format!("{msg} inside `sequence` body"), Some(ln), fn_opt)
                 })?;
@@ -2211,8 +2266,24 @@ pub fn parse_declarative_spec(
                     )?;
                 } else if bal > 0 {
                     seq_buf_lines.clear();
+                    seq_explicit_entries = 0;
+                    if schema.features.sequences {
+                        if let Some(pos) = rest.find('{') {
+                            let after_open = rest[pos + 1..].trim();
+                            if !after_open.is_empty() && is_seq_step_or_apply_entry(after_open) {
+                                seq_explicit_entries += 1;
+                                if seq_explicit_entries > schema.limits.max_sequence_steps {
+                                    return Err(seq_step_limit_err(
+                                        Some(rest),
+                                        seq_explicit_entries,
+                                        schema.limits.max_sequence_steps,
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     seq_buf_lines.push((ln, sl.file.clone(), rest.to_string()));
-                    block_acc = Some(("sequence", ln, sl.file.clone(), rest.to_string()));
+                    block_acc = Some(("sequence", ln, sl.file.clone(), String::new(), bal));
                 } else {
                     return Err(spec_err("`sequence` requires `{ step <label>: ... }`", Some(ln), fn_opt));
                 }
@@ -2419,7 +2490,7 @@ pub fn parse_declarative_spec(
                             &mut act_raw,
                         )?;
                     } else if bal > 0 {
-                        block_acc = Some(("action_first_match", ln, sl.file.clone(), rest.to_string()));
+                        block_acc = Some(("action_first_match", ln, sl.file.clone(), rest.to_string(), bal));
                     } else {
                         return Err(spec_err(
                             "`action first_match` requires `{ <branches> }`",
@@ -2470,7 +2541,7 @@ pub fn parse_declarative_spec(
         }
     }
 
-    if let Some((bkind, b_ln, b_fn, _)) = block_acc {
+    if let Some((bkind, b_ln, b_fn, _, _)) = block_acc {
         return Err(spec_err(&format!("unclosed '{{' in `{bkind}`"), Some(b_ln), b_fn.as_deref()));
     }
 
