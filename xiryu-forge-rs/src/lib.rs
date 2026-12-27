@@ -23,6 +23,8 @@ pub mod solver;
 pub mod spec_ir;
 pub mod sql_extract;
 pub mod sql_migration;
+pub mod sql_migration_domain_impl;
+pub mod sql_migration_domain_spec;
 pub mod structure;
 pub mod trace_check;
 pub mod trace_domain;
