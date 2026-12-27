@@ -57,11 +57,12 @@ fn unchanged(e: &BoolExpr) -> bool {
     }
 }
 
-pub(super) fn parse_state_bool_expr(
+pub(super) fn parse_state_bool_expr_opt(
     decl: &DeclarativeSpec,
-    schema: &DeclarativeSchema,
+    schema: Option<&DeclarativeSchema>,
     raw: &str,
 ) -> Result<BoolExpr, String> {
+    let empty_macros = HashMap::new();
     let env = ParseExprEnv {
         decls: &decl.decls,
         decl_idx_by_domain: &decl.decl_idx_by_domain,
@@ -74,11 +75,12 @@ pub(super) fn parse_state_bool_expr(
         bags: &decl.bags,
         maps: &decl.maps,
         structs: &decl.structs,
-        expr_macros: &schema.expr_macros,
-        pools_enabled: schema.features.pools,
-        queues_enabled: schema.features.queues,
-        bags_enabled: schema.features.bags,
-        maps_enabled: schema.features.maps,
+        expr_macros: schema.map_or(&empty_macros, |s| &s.expr_macros),
+        pools_enabled: schema.map_or(!decl.pools.is_empty(), |s| s.features.pools),
+        queues_enabled: schema.map_or(!decl.queues.is_empty(), |s| s.features.queues),
+        bags_enabled: schema.map_or(!decl.bags.is_empty(), |s| s.features.bags),
+        maps_enabled: schema.map_or(!decl.maps.is_empty(), |s| s.features.maps),
+        sequences: &decl.sequences,
         expr_macro_overrides: &HashMap::new(),
     };
     let syms = decl
@@ -89,6 +91,7 @@ pub(super) fn parse_state_bool_expr(
         .chain(decl.bags.keys())
         .chain(decl.maps.keys())
         .chain(decl.structs.keys())
+        .chain(decl.sequences.iter().map(|s| &s.name))
         .cloned()
         .collect();
     let expr = parse_expr(
@@ -111,16 +114,44 @@ pub(super) fn parse_state_bool_expr(
     Ok(expr)
 }
 
-pub(super) fn to_xry_expr(
+pub(super) fn parse_state_bool_expr(
     decl: &DeclarativeSpec,
     schema: &DeclarativeSchema,
+    raw: &str,
+) -> Result<BoolExpr, String> {
+    parse_state_bool_expr_opt(decl, Some(schema), raw)
+}
+
+pub(super) fn with_sequence_pc_decls(decl: &DeclarativeSpec) -> std::borrow::Cow<'_, DeclarativeSpec> {
+    if decl.sequences.is_empty() {
+        return std::borrow::Cow::Borrowed(decl);
+    }
+    let mut extended = decl.clone();
+    for seq in &decl.sequences {
+        let pc_decl = seq.pc_var_decl();
+        if !extended.decl_idx_by_domain.contains_key(&pc_decl.domain_name) {
+            let idx = extended.decls.len();
+            extended
+                .decl_idx_by_domain
+                .insert(pc_decl.domain_name.clone(), idx);
+            extended.decls.push(pc_decl);
+        }
+    }
+    std::borrow::Cow::Owned(extended)
+}
+
+pub(super) fn to_xry_expr_opt(
+    decl: &DeclarativeSpec,
+    schema: Option<&DeclarativeSchema>,
     raw: &str,
     integer: bool,
 ) -> Result<String, String> {
     if !integer {
-        let expr = parse_state_bool_expr(decl, schema, raw)?;
-        return Ok(expr_to_xry(&expr, decl));
+        let expr = parse_state_bool_expr_opt(decl, schema, raw)?;
+        let lowered_decl = with_sequence_pc_decls(decl);
+        return Ok(expr_to_xry(&expr, &lowered_decl));
     }
+    let empty_macros = HashMap::new();
     let env = ParseExprEnv {
         decls: &decl.decls,
         decl_idx_by_domain: &decl.decl_idx_by_domain,
@@ -133,13 +164,24 @@ pub(super) fn to_xry_expr(
         bags: &decl.bags,
         maps: &decl.maps,
         structs: &decl.structs,
-        expr_macros: &schema.expr_macros,
-        pools_enabled: schema.features.pools,
-        queues_enabled: schema.features.queues,
-        bags_enabled: schema.features.bags,
-        maps_enabled: schema.features.maps,
+        expr_macros: schema.map_or(&empty_macros, |s| &s.expr_macros),
+        pools_enabled: schema.map_or(!decl.pools.is_empty(), |s| s.features.pools),
+        queues_enabled: schema.map_or(!decl.queues.is_empty(), |s| s.features.queues),
+        bags_enabled: schema.map_or(!decl.bags.is_empty(), |s| s.features.bags),
+        maps_enabled: schema.map_or(!decl.maps.is_empty(), |s| s.features.maps),
+        sequences: &decl.sequences,
         expr_macro_overrides: &HashMap::new(),
     };
     let value = parse_state_integer(raw, &env).map_err(|e| e.decl.message)?;
-    Ok(int_to_xry(&value, decl))
+    let lowered_decl = with_sequence_pc_decls(decl);
+    Ok(int_to_xry(&value, &lowered_decl))
+}
+
+pub(super) fn to_xry_expr(
+    decl: &DeclarativeSpec,
+    schema: &DeclarativeSchema,
+    raw: &str,
+    integer: bool,
+) -> Result<String, String> {
+    to_xry_expr_opt(decl, Some(schema), raw, integer)
 }

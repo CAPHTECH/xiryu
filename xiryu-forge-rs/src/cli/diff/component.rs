@@ -38,8 +38,7 @@ pub(in crate::cli) fn load(owner: &str, path: &Path, domain: &str) -> Result<Loc
             || !m.decl.eventuallies.is_empty()
             || !m.decl.always_eventuallies.is_empty(),
         vars: m
-            .decl
-            .decls
+            .eff_decls
             .iter()
             .map(|v| DeclVarSummary {
                 display_name: decl_expr::display_name(v),
@@ -52,7 +51,7 @@ pub(in crate::cli) fn load(owner: &str, path: &Path, domain: &str) -> Result<Loc
         .validate_component_shape(owner, &shape)
         .map_err(|e| e.to_string())?;
     let mut columns = BTreeMap::new();
-    for d in &m.decl.decls {
+    for d in &m.eff_decls {
         let mut values = d.values.clone();
         if let VarValues::Strings(names) = &mut values {
             names.sort();

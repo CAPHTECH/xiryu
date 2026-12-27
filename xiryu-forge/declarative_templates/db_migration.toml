@@ -6,6 +6,9 @@ default_mode = "induction"
 allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
 default_steps = 1
 
+[features]
+sequences = true
+
 [exprs.has_legacy_writer]
 params = [{ name = "p", type = "pool" }]
 expr = "exists(pod in {p}: pod.healthy and pod.mode == v1_legacy)"
@@ -37,6 +40,19 @@ expr = "({constraint_cond}) and ({when})"
 kind = "eventually"
 params = [{ name = "done_cond", type = "expr" }]
 expr = "{done_cond}"
+
+[steps.expand_and_switch]
+params = [
+  { name = "new_col", type = "flag" },
+  { name = "unbackfilled", type = "flag" },
+  { name = "reads_new", type = "flag" },
+]
+distinct_params = [["new_col", "unbackfilled"], ["new_col", "reads_new"], ["unbackfilled", "reads_new"]]
+steps = [
+  { suffix = "expand", clauses = "when not {new_col} set {new_col}" },
+  { suffix = "backfill", clauses = "when {new_col} and {unbackfilled} clear {unbackfilled}" },
+  { suffix = "switch", clauses = "when {new_col} and not {unbackfilled} and not {reads_new} set {reads_new}" },
+]
 
 [[examples]]
 name = "expand_contract_safety_verified"
@@ -158,4 +174,36 @@ init old_col_present
 action contract_old: when old_col_present clear old_col_present
 action stall: true => true
 migration_completes not old_col_present
+"""
+
+[[examples]]
+name = "expand_and_switch_verified"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 4
+var new_col_present
+var has_unbackfilled_row
+var reads_on_new
+init not new_col_present and has_unbackfilled_row and not reads_on_new
+sequence migrate {
+  apply roll: expand_and_switch(new_col_present, has_unbackfilled_row, reads_on_new)
+}
+no_unmigrated_cutover reads_on_new has_unbackfilled_row
+"""
+
+[[examples]]
+name = "expand_and_switch_cutover_observed_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 4
+var new_col_present
+var has_unbackfilled_row
+var reads_on_new
+init not new_col_present and has_unbackfilled_row and not reads_on_new
+sequence migrate {
+  apply roll: expand_and_switch(new_col_present, has_unbackfilled_row, reads_on_new)
+}
+forbid reads_on_new
 """

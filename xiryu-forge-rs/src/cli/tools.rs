@@ -467,7 +467,7 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
         .get("translator_trace")
         .and_then(Json::as_array)
         .filter(|t| !t.is_empty());
-    if verbose {
+    if verbose || witness.is_none() {
         if let Some(ttrace) = ttrace {
             let tloop = resp
                 .get("translator_loop_start")
@@ -486,27 +486,75 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
         eprintln!("[xiryu] ERROR: internal error: declarative check result has no `steps` bound");
         return 2;
     };
-    let suffix = if assurance == "declarative_tv" {
+    let suffix = if assurance == "declarative_tv" || assurance == "native_domain_tv" {
         super::agent::TV_ONLY
     } else if assurance == "tv" {
         " (2-implementation agreement; explicit reference skipped)"
     } else {
         ""
     };
+    let is_tier2_plugin = resp.get("frontend_plugin_mode").and_then(Json::as_str) == Some("tier2");
     // Built whole before it is written, as in `print_check_result_opts`.
     let mut text = format!("[xiryu] Result: {status}{suffix}\n");
+    let frontend_origins: Vec<String> = resp
+        .get("frontend_origins")
+        .and_then(Json::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
     // A REJECTED passthrough (the kernel refused a certificate) has no Assurance line, as in
     // `domain_engine.print_domain_check_result` (a plain VerifyResult) and docs/agent-output.en.md.
     if status != "REJECTED" {
-        let assurance_line = match assurance {
-            "declarative_tv_explore" => {
+        use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+        use crate::meta_origin_spec::MetaOriginPolicy;
+        let assurance_line = match (assurance, is_tier2_plugin) {
+            ("declarative_tv_explore", _) => {
                 "declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)"
             }
-            "declarative_tv" => {
+            ("declarative_tv", _) => {
                 "declarative+tv (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed; explicit-state explore() skipped or over budget)"
             }
-            "none" => "none (not a verdict)",
-            other => other,
+            ("native_domain_tv_explore", true) => {
+                "native_domain+tv+explore (external Tier 2 plugin translator returned declarative DSL parsed to .xry and a separate command supplied BSemantics; distinct commands do not prove independent implementations; 1-step DRAT TV passed and explicit-state explore() agreed)"
+            }
+            ("native_domain_tv", true) => {
+                "native_domain+tv (external Tier 2 plugin translator returned declarative DSL parsed to .xry and a separate command supplied BSemantics; distinct commands do not prove independent implementations; 1-step DRAT TV passed; explicit-state explore() skipped or over budget)"
+            }
+            ("native_domain_tv_explore", false) => {
+                use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+                use crate::verified_domain_spec::{Tier2Assurance, VerifiedDomainEngine};
+                DefaultVerifiedDomainEngine.assurance_line(Tier2Assurance::NativeDomainTvExplore)
+            }
+            ("native_domain_tv", false) => {
+                use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+                use crate::verified_domain_spec::{Tier2Assurance, VerifiedDomainEngine};
+                DefaultVerifiedDomainEngine.assurance_line(Tier2Assurance::NativeDomainTv)
+            }
+            ("none", _) => "none (not a verdict)",
+            (other, _) => other,
+        };
+        let tier2_domain = resp.get("domain_name").and_then(Json::as_str);
+        let assurance_line = if let Some(dname) = tier2_domain
+            .filter(|_| matches!(assurance, "native_domain_tv_explore" | "native_domain_tv"))
+        {
+            if is_tier2_plugin {
+                format!("{assurance_line} [domain: {dname}]")
+            } else {
+                use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+                use crate::verified_domain_spec::{Tier2Assurance, VerifiedDomainEngine};
+                let lvl = if assurance == "native_domain_tv_explore" {
+                    Tier2Assurance::NativeDomainTvExplore
+                } else {
+                    Tier2Assurance::NativeDomainTv
+                };
+                DefaultVerifiedDomainEngine.apply_tier2_to_assurance("", dname, lvl)
+            }
+        } else {
+            DefaultMetaOriginPolicy.apply_origin_to_assurance(assurance_line, &frontend_origins)
         };
         text.push_str(&format!("[xiryu] Assurance: {assurance_line}\n"));
     }
@@ -518,8 +566,35 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
         text.push_str(&format!("[xiryu] Detail: {detail}\n"));
     }
     let trace_len = ttrace.map(<[Json]>::len).or(witness.map(<[Json]>::len));
-    let (scope, unmodeled) =
-        super::agent::domain_scope_contract(status, mode, steps, phase, assurance, trace_len);
+    let (scope, unmodeled) = super::agent::domain_scope_contract_with_plugin(
+        status,
+        mode,
+        steps,
+        phase,
+        assurance,
+        trace_len,
+        is_tier2_plugin,
+    );
+    let unmodeled = if let Some(dname) = resp
+        .get("domain_name")
+        .and_then(Json::as_str)
+        .filter(|_| matches!(assurance, "native_domain_tv_explore" | "native_domain_tv"))
+    {
+        if is_tier2_plugin {
+            format!(
+                "{unmodeled}; residual correlated-misreading risk for external Tier 2 plugin {dname} (DRAT TV checks Path A == Path B on the parsed semantics, not against external runtime/specification intent)"
+            )
+        } else {
+            use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+            use crate::verified_domain_spec::VerifiedDomainEngine;
+            let base_unmodeled = super::agent::strip_generic_native_domain_risk(&unmodeled);
+            DefaultVerifiedDomainEngine.apply_tier2_to_unmodeled(base_unmodeled, dname)
+        }
+    } else {
+        use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+        use crate::meta_origin_spec::MetaOriginPolicy;
+        DefaultMetaOriginPolicy.apply_origin_to_unmodeled(&unmodeled, &frontend_origins)
+    };
     text.push_str(&super::agent::scope_line(&scope, &unmodeled));
     text.push('\n');
     print!("{text}");
@@ -716,12 +791,13 @@ pub fn is_declarative_domain_arg(domain: &str) -> bool {
 }
 
 /// `unknown domain "<name>"`, plus a hint when no xiryu checkout is reachable: Python DSFLs
-/// (`domains/<name>/`, e.g. the shipped `sql_migration` and `approval_flow`) are only visible
-/// from a checkout, so from a bare release archive they would otherwise look nonexistent.
+/// (`domains/<name>/`, e.g. `approval_flow` and custom DSFLs) are only visible from a checkout,
+/// so from a bare release archive they would otherwise look nonexistent. (`sql_migration` is a
+/// built-in native Tier 2 `VerifiedDomain` since Issue #425.)
 pub fn unknown_domain_err(domain: &str) -> CliErr {
     if find_repo_root().is_none() {
         CliErr::msg(format!(
-            "unknown domain {domain:?} (no xiryu checkout found: Python DSFLs such as sql_migration and approval_flow live in domains/<name>/ of a checkout and run through xiryu-forge/delegate.py; set XIRYU_HOME)"
+            "unknown domain {domain:?} (no xiryu checkout found: Python DSFLs such as approval_flow and custom DSFLs live in domains/<name>/ of a checkout and run through xiryu-forge/delegate.py; set XIRYU_HOME)"
         ))
     } else {
         CliErr::msg(format!("unknown domain {domain:?}"))
@@ -1040,6 +1116,28 @@ pub fn delegate_to_python(raw_args: &[String], what: &str) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Extract and validate `x.frontend.origin` values from a declarative `.dsl` spec's `#:`
+/// annotations, failing closed with [`CliErr`] on invalid annotations or origin/meta keys.
+pub(crate) fn extract_dsl_frontend_origins(
+    text: &str,
+    schema: &xiryu_decl_ir::DeclarativeSchema,
+    base_dir: Option<&Path>,
+    source_name: Option<&str>,
+) -> Result<Vec<String>, CliErr> {
+    use crate::annotations::{read_dsl_annotations, DslAnnotationError};
+    use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+    use crate::meta_origin_spec::MetaOriginPolicy;
+
+    let anns = read_dsl_annotations(text, schema, base_dir, source_name).map_err(|e| match e {
+        DslAnnotationError::Spec(se) => CliErr::spec(se.message),
+        DslAnnotationError::Annotation(ae) => CliErr::msg(format!("ANNOTATION ERROR: {ae}")),
+    })?;
+    let meta = DefaultMetaOriginPolicy
+        .extract_spec_origin(&anns)
+        .map_err(|e| CliErr::msg(format!("ANNOTATION ERROR: {e}")))?;
+    Ok(meta.frontend_origins)
 }
 
 #[cfg(test)]

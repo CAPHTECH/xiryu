@@ -309,7 +309,7 @@
   "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#0": {
    "level": "exact",
    "rc": 0,
-   "sha256": "365d7087448ffb72a9edb51e8cb8a698ba37b705ef848dbe0f86ba93821e4604",
+   "sha256": "d8b1710677fd397e2496a5d77f88e6e0a824cc8cf8c3d5676898df8f4b53e6cd",
    "tagged": [
     "[domain] Checking declarative DSFL 'cluster' (<REPO>/xiryu-forge/declarative_templates/cluster.toml)...",
     "[domain]   example cluster_quorum_rolling_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (13 states); 1-step TV passed (15 obligations kernel-checked in <T>s))",
@@ -322,10 +322,12 @@
     "[domain]   example cluster_always_recovers_violation: ok (VIOLATION; cross-checked by explicit search (3 states); 1-step TV passed (9 obligations kernel-checked in <T>s))",
     "[domain]   example cluster_queue_drains_verified: ok (VERIFIED; INFINITE-STEP VERIFIED (complete LTL, steps=2); cross-checked by explicit search (2 states); 1-step TV passed (8 obligations kernel-checked in <T>s))",
     "[domain]   example cluster_queue_drains_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (7 obligations kernel-checked in <T>s))",
-    "[domain] Declarative gate PASSED: cluster (10/10 examples verified with 1-step DRAT TV)"
+    "[domain]   example drain_and_upgrade_verified: ok (VERIFIED; VERIFIED UP TO 4 STEPS (BMC); cross-checked by explicit search (4 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
+    "[domain]   example drain_and_upgrade_reaches_upgraded_violation: ok (VIOLATION; cross-checked by explicit search (4 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: cluster (12/12 examples verified with 1-step DRAT TV)"
    ],
    "verdict": [
-    "[domain] Declarative gate PASSED: cluster (10/10 examples verified with 1-step DRAT TV)"
+    "[domain] Declarative gate PASSED: cluster (12/12 examples verified with 1-step DRAT TV)"
    ]
   },
   "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#1": {
@@ -353,7 +355,7 @@
   "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#2": {
    "level": "exact",
    "rc": 0,
-   "sha256": "a563038033a6b401fe813cc930e3e788188cfb8d6f87a45cc63e007cf51c605b",
+   "sha256": "18547a76c7e54a289f0e8e795c38cc148e1c7254903a9e4e79749da0408768c7",
    "tagged": [
     "[domain] Checking declarative DSFL 'db_migration' (<REPO>/xiryu-forge/declarative_templates/db_migration.toml)...",
     "[domain]   example expand_contract_safety_verified: ok (VERIFIED; VERIFIED UP TO 7 STEPS (BMC); cross-checked by explicit search (10 states); 1-step TV passed (14 obligations kernel-checked in <T>s))",
@@ -362,10 +364,12 @@
     "[domain]   example unmigrated_cutover_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
     "[domain]   example constraint_crash_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (4 obligations kernel-checked in <T>s))",
     "[domain]   example migration_stalled_violation: ok (VIOLATION; cross-checked by explicit search (2 states); 1-step TV passed (5 obligations kernel-checked in <T>s))",
-    "[domain] Declarative gate PASSED: db_migration (6/6 examples verified with 1-step DRAT TV)"
+    "[domain]   example expand_and_switch_verified: ok (VERIFIED; VERIFIED UP TO 4 STEPS (BMC); cross-checked by explicit search (4 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
+    "[domain]   example expand_and_switch_cutover_observed_violation: ok (VIOLATION; cross-checked by explicit search (4 states); 1-step TV passed (6 obligations kernel-checked in <T>s))",
+    "[domain] Declarative gate PASSED: db_migration (8/8 examples verified with 1-step DRAT TV)"
    ],
    "verdict": [
-    "[domain] Declarative gate PASSED: db_migration (6/6 examples verified with 1-step DRAT TV)"
+    "[domain] Declarative gate PASSED: db_migration (8/8 examples verified with 1-step DRAT TV)"
    ]
   },
   "test_examples.ProveExamplesTest.test_prove_examples#0": {
@@ -982,6 +986,15 @@
     "test_showcase_examples.ShowcaseDeclarativeExamplesTest.test_payment_v2_refines_v1_and_catches_fault_injection#2"
    ],
    "reason": "Issue #137 P1b REVISE 2 (Codex review of a0d6749): each meta mutant's classification (printed lines and the status of every labelled row of a written JSON report) is part of the verdict; OS errors keep their class (<OS-ERROR:ENOENT>)",
+   "removed": []
+  },
+  {
+   "added": [],
+   "changed": [
+    "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#0",
+    "test_examples.InfraExamplesTest.test_infra_templates_pass_domain_check#2"
+   ],
+   "reason": "Issue #424: add [steps.*] examples to cluster (10->12) and db_migration (6->8) declarative templates",
    "removed": []
   }
  ]

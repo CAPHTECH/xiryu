@@ -411,6 +411,13 @@ def _main() -> None:
         help="Verify spec(s) using an accepted DSFL under domains/NAME",
     )
     p_check.add_argument(
+        "--frontend-plugin",
+        type=Path,
+        default=None,
+        metavar="MANIFEST",
+        help="Verify spec(s) using an external xiryu-frontend/v1 stdio plugin manifest (native binary only)",
+    )
+    p_check.add_argument(
         "--emit-xry",
         type=Path,
         default=None,
@@ -1102,6 +1109,8 @@ def _one_line(e: BaseException) -> str:
 
 def _dispatch(args: argparse.Namespace) -> None:
     if args.cmd == "check":
+        if getattr(args, "frontend_plugin", None) is not None:
+            raise XiryuError("`--frontend-plugin` runs in the native xiryu binary (xiryu-forge-rs)")
         if args.emit_xry is not None:
             if not args.domain:
                 raise XiryuError("--emit-xry requires --domain")

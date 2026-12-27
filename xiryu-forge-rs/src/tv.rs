@@ -1340,8 +1340,17 @@ pub fn validate_translation_for(
     spec: &Spec,
     scope: TvScope,
 ) -> Result<TvOutput, SolveError> {
+    validate_translation_for_with_count(cfg, sem, spec, scope).map_err(|(e, _)| e)
+}
+
+pub(crate) fn validate_translation_for_with_count(
+    cfg: &SolverConfig,
+    sem: &BSemantics,
+    spec: &Spec,
+    scope: TvScope,
+) -> Result<TvOutput, (SolveError, usize)> {
     if !cfg.skip_protocol_check {
-        verify_kernel_protocol(&cfg.kernel)?;
+        verify_kernel_protocol(&cfg.kernel).map_err(|e| (e, 0))?;
     }
     if let Some(fail_or_na) = check_correspondence(sem, spec) {
         return Ok(fail_or_na);
@@ -1366,7 +1375,7 @@ pub fn validate_translation_for(
     for bv in &sem.vars {
         let &di = decl_by_name
             .get(bv.name.as_str())
-            .ok_or_else(|| SolveError::Tool(format!("missing decl for var {}", bv.name)))?;
+            .ok_or_else(|| (SolveError::Tool(format!("missing decl for var {}", bv.name)), 0))?;
         bvar_to_decl_idx.push(di);
         if bv.kind == DeclKind::Bool {
             var_to_decl_slots.push(vec![spec.decls[di].atom_slots[0] as i32]);
@@ -1377,7 +1386,12 @@ pub fn validate_translation_for(
                     .values
                     .iter()
                     .position(|x| x == v)
-                    .ok_or_else(|| SolveError::Tool(format!("missing domain value in decl {}", bv.name)))?;
+                    .ok_or_else(|| {
+                        (
+                            SolveError::Tool(format!("missing domain value in decl {}", bv.name)),
+                            0,
+                        )
+                    })?;
                 slots.push(spec.decls[di].atom_slots[d_vi] as i32);
             }
             var_to_decl_slots.push(slots);
@@ -1389,7 +1403,7 @@ pub fn validate_translation_for(
         for tr in &sem.transitions {
             let &ai = act_by_name
                 .get(tr.name.as_str())
-                .ok_or_else(|| SolveError::Tool(format!("missing action {}", tr.name)))?;
+                .ok_or_else(|| (SolveError::Tool(format!("missing action {}", tr.name)), 0))?;
             trans_to_act_idx.push(ai);
         }
     }
@@ -1529,9 +1543,7 @@ pub fn validate_translation_for(
     if workers <= 1 {
         for idx in 0..total {
             if cfg.is_cancelled() {
-                return Err(SolveError::Tool(
-                    "translation validation cancelled".to_string(),
-                ));
+                break;
             }
             let res = run_one_obligation(
                 cfg,
@@ -1548,6 +1560,10 @@ pub fn validate_translation_for(
             *slots[idx].lock().unwrap() = Some(res);
             if fail_or_err {
                 break;
+            }
+            #[cfg(test)]
+            if idx == 0 {
+                tests::maybe_trigger_cancel_after_first();
             }
         }
     } else {
@@ -1584,7 +1600,10 @@ pub fn validate_translation_for(
         let Some(res) = slot.into_inner().ok().flatten() else {
             break;
         };
-        let (ob, term) = res?;
+        let (ob, term) = match res {
+            Ok(pair) => pair,
+            Err(err) => return Err((err, obligations.len())),
+        };
         obligations.push(ob);
         if let Some(kind) = term {
             let elapsed = t_start.elapsed().as_secs_f64();
@@ -1608,8 +1627,9 @@ pub fn validate_translation_for(
     }
 
     if cfg.is_cancelled() {
-        return Err(SolveError::Tool(
-            "translation validation cancelled".to_string(),
+        return Err((
+            SolveError::Tool("translation validation cancelled".to_string()),
+            obligations.len(),
         ));
     }
 
@@ -1688,5 +1708,86 @@ mod tests {
         let mut bad_mode = spec;
         bad_mode.mode = Mode::Ltl;
         assert_eq!(check_correspondence(&sem, &bad_mode).unwrap().status, "FAIL");
+    }
+
+    std::thread_local! {
+        static CANCEL_AFTER_FIRST: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn maybe_trigger_cancel_after_first() {
+        CANCEL_AFTER_FIRST.with(|slot| {
+            if let Some(flag) = slot.borrow().as_ref() {
+                flag.store(true, Ordering::Release);
+            }
+        });
+    }
+
+    struct CancelAfterFirstGuard;
+
+    impl CancelAfterFirstGuard {
+        fn install(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+            CANCEL_AFTER_FIRST.with(|slot| {
+                *slot.borrow_mut() = Some(flag);
+            });
+            Self
+        }
+    }
+
+    impl Drop for CancelAfterFirstGuard {
+        fn drop(&mut self) {
+            CANCEL_AFTER_FIRST.with(|slot| {
+                *slot.borrow_mut() = None;
+            });
+        }
+    }
+
+    #[test]
+    fn sequential_cancel_after_first_obligation_preserves_count() {
+        let cadical =
+            crate::cli::tools::find_cadical().expect("cadical binary required for TV unit test");
+        let kernel = std::env::var_os("XIRYU_KERNEL")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| crate::cli::tools::find_kernel("XIRYU_KERNEL", "xiryu-kernel").ok())
+            .or_else(|| {
+                let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .parent()?
+                    .join("xiryu-kernel/target/release/xiryu-kernel");
+                p.is_file().then_some(p)
+            })
+            .expect("xiryu-kernel binary required for TV unit test");
+
+        let (sem, spec) = base_ltl_pair();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let _guard = CancelAfterFirstGuard::install(std::sync::Arc::clone(&cancel));
+        let cfg = SolverConfig {
+            cadical,
+            kernel,
+            threads: 1,
+            skip_protocol_check: true,
+            cancel: Some(cancel),
+            parent_cancel: None,
+        };
+
+        let err = match validate_translation_for_with_count(
+            &cfg,
+            &sem,
+            &spec,
+            TvScope::DeclaredHorizon,
+        ) {
+            Err(e) => e,
+            Ok(out) => panic!(
+                "sequential cancellation after obligation 1 must return Err, got status={}",
+                out.status
+            ),
+        };
+        assert!(
+            matches!(
+                &err,
+                (SolveError::Tool(msg), 1) if msg == "translation validation cancelled"
+            ),
+            "expected Err((SolveError::Tool(\"translation validation cancelled\"), 1)), got: {err:?}"
+        );
     }
 }

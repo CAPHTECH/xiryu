@@ -221,13 +221,21 @@ fn document(records: Vec<Json>, domain: Option<&str>) -> Json {
     Json::Object(fields)
 }
 
-fn domain_hint(status: &str, mode: &str, phase: &str) -> Option<&'static str> {
+fn domain_hint(
+    status: &str,
+    mode: &str,
+    phase: &str,
+    has_witness: bool,
+    has_translator_trace: bool,
+) -> Option<&'static str> {
     Some(match phase {
         "reference_budget" | "explicit_budget" => "no verdict: raise --reference-timeout (and --reference-memory for Python DSFLs) and rerun",
         "bounded_ltl_beyond_bound" => "raise `steps` or use `mode ltl_complete`: a fair counterexample exists beyond the bound",
         _ => match status {
             "VERIFIED" if matches!(mode, "bmc" | "ltl") => "bounded result: raise the spec's step bound (the DSFL's `steps` keyword, e.g. `horizon`), or use an unbounded mode if the DSFL offers one",
-            "VIOLATION" => "read the witness (domain terms): fix the spec so its last transition is not allowed, or the property if the run is legitimate; rerun",
+            "VIOLATION" if has_witness => "read the witness (domain terms): fix the spec so its last transition is not allowed, or the property if the run is legitimate; rerun",
+            "VIOLATION" if has_translator_trace => "read translator_trace (translator-level .xry trace, not independently confirmed): fix the spec so its last transition is not allowed, or the property if the run is legitimate; rerun",
+            "VIOLATION" => "fix the spec so the violated transition is not allowed, or the property if the run is legitimate; rerun",
             "DOMAIN MISMATCH" => "tool/DSFL problem: two independent implementations disagree; report it, no verdict either way",
             _ => return hint(status, mode, phase),
         }
@@ -294,9 +302,12 @@ pub(super) fn domain_record(
     let phase = field("phase");
     let steps = resp.get("steps").and_then(Json::as_i64);
     let assurance = field("assurance");
+    let is_tier2_plugin = resp.get("frontend_plugin_mode").and_then(Json::as_str) == Some("tier2");
     let level = match assurance {
         "declarative_tv_explore" => "declarative+tv+explore",
         "declarative_tv" => "declarative+tv",
+        "native_domain_tv_explore" => crate::verified_domain_spec::NATIVE_DOMAIN_ASSURANCE_TAG_EXPLORE,
+        "native_domain_tv" => crate::verified_domain_spec::NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY,
         other => other,
     };
     let w = array("reference_witness");
@@ -307,14 +318,32 @@ pub(super) fn domain_record(
             "everything".to_owned(),
         )
     } else {
-        agent::domain_scope_contract(
+        let (sc, unm) = agent::domain_scope_contract_with_plugin(
             status,
             mode,
             steps.unwrap_or_default() as usize,
             phase,
             assurance,
             t.or(w).map(<[Json]>::len),
-        )
+            is_tier2_plugin,
+        );
+        let unm = if let Some(dname) = resp
+            .get("domain_name")
+            .and_then(Json::as_str)
+            .filter(|_| matches!(assurance, "native_domain_tv_explore" | "native_domain_tv"))
+        {
+            if is_tier2_plugin {
+                format!(
+                    "{unm}; residual correlated-misreading risk for external Tier 2 plugin {dname} (DRAT TV checks Path A == Path B on the parsed semantics, not against external runtime/specification intent)"
+                )
+            } else {
+                let base_unm = agent::strip_generic_native_domain_risk(&unm);
+                crate::verified_domain_registry::tier2_unmodeled_line(base_unm, dname)
+            }
+        } else {
+            unm
+        };
+        (sc, unm)
     };
     let optional = |s: &str| {
         if s.is_empty() {
@@ -327,9 +356,13 @@ pub(super) fn domain_record(
         "" => super::tools::REFERENCE_WITNESS_TITLE,
         s => s,
     };
-    let translator = t.filter(|_| verbose).map_or(Json::Null, |rows| {
+    let translator_kind = resp
+        .get("translator_trace_kind")
+        .and_then(Json::as_str)
+        .unwrap_or_else(|| trace_kind(status, phase));
+    let translator = t.filter(|_| verbose || w.is_none()).map_or(Json::Null, |rows| {
         let mut fields = vec![
-            ("kind".into(), Json::Str(trace_kind(status, phase).into())),
+            ("kind".into(), Json::Str(translator_kind.into())),
             (
                 "format".into(),
                 Json::Str(if full { "full" } else { "diff" }.into()),
@@ -364,7 +397,24 @@ pub(super) fn domain_record(
         }
         Json::Object(fields)
     });
-    Json::Object(vec![
+    let frontend_origins: Vec<String> = resp
+        .get("frontend_origins")
+        .and_then(Json::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let unmodeled = if error.is_some() {
+        unmodeled
+    } else {
+        use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+        use crate::meta_origin_spec::MetaOriginPolicy;
+        DefaultMetaOriginPolicy.apply_origin_to_unmodeled(&unmodeled, &frontend_origins)
+    };
+    let mut rec_fields = vec![
         ("spec".into(), Json::Str(label.into())),
         ("status".into(), Json::Str(status.into())),
         (
@@ -392,16 +442,43 @@ pub(super) fn domain_record(
         ("translator_trace".into(), translator),
         (
             "hint".into(),
-            domain_hint(status, mode, phase).map_or(Json::Null, |s| Json::Str(s.into())),
+            domain_hint(status, mode, phase, w.is_some(), t.is_some())
+                .map_or(Json::Null, |s| Json::Str(s.into())),
         ),
         (
             "error".into(),
             error.map_or(Json::Null, |s| Json::Str(s.into())),
         ),
-    ])
+    ];
+    if is_tier2_plugin {
+        let plugin_domain = resp
+            .get("domain_name")
+            .and_then(Json::as_str)
+            .map_or(Json::Null, |d| Json::Str(d.into()));
+        rec_fields.push((
+            "frontend_plugin".into(),
+            Json::Object(vec![
+                (
+                    "protocol".into(),
+                    Json::Str(crate::frontend_plugin_spec::FRONTEND_PLUGIN_PROTOCOL.into()),
+                ),
+                ("mode".into(), Json::Str("tier2".into())),
+                ("domain".into(), plugin_domain),
+                ("sandboxed".into(), Json::Bool(false)),
+                ("distinct_commands".into(), Json::Bool(true)),
+            ]),
+        ));
+    }
+    if !frontend_origins.is_empty() {
+        rec_fields.push((
+            "frontend_origins".into(),
+            Json::Array(frontend_origins.into_iter().map(Json::Str).collect()),
+        ));
+    }
+    Json::Object(rec_fields)
 }
 
-fn trace_kind(status: &str, phase: &str) -> &'static str {
+pub(crate) fn trace_kind(status: &str, phase: &str) -> &'static str {
     match (status, phase) {
         ("INCONCLUSIVE", "ltl_completeness") => "completeness_witness",
         ("INCONCLUSIVE", _) => "cti",
@@ -690,8 +767,9 @@ pub(super) fn refused(args: &[String], err: CliErr) -> ExitCode {
         eprintln!("xiryu: error: {msg}");
     } else {
         eprintln!(
-            "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH]
-                   [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH]
+            "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME]
+                   [--frontend-plugin MANIFEST] [--emit-xry PATH] [-v]
+                   [--no-cache] [--full-trace] [--json] [--json-out PATH]
                    [--evidence] [--proof-bundle DIR] [--recheck-bundle]
                    [--manifest-sha256 HEX] [--kernel PATH]
                    [--reference-timeout SECONDS] [--reference-memory MiB]

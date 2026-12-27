@@ -1,17 +1,21 @@
 //! Path A `.xry` IR code generator for declarative DSFL specs.
 //! Physically isolated from Path B (`xiryu-decl-semantics`): depends ONLY on `xiryu-decl-ir`.
 
+pub mod sequence_impl;
+pub mod sequence_spec;
 pub mod sym_write_impl;
 pub mod sym_write_spec;
 
 use std::collections::HashSet;
 
+use crate::sequence_impl::DefaultPathASequenceLowerer;
+use crate::sequence_spec::PathASequenceLowerer;
 use crate::sym_write_impl::DefaultPathASymWriteLowerer;
 use crate::sym_write_spec::PathASymWriteLowerer;
 
 use xiryu_decl_ir::{
-    BoolExpr, DeclarativeSpec, EnumOperand, FairImpItem, FairItem, IntExpr, SymIndexAxis,
-    SymIndexVal, SymLookup, VarDecl, VarKind, VarValues,
+    BoolExpr, DeclError, DeclarativeSpec, EnumOperand, FairImpItem, FairItem, IntExpr,
+    SymIndexAxis, SymIndexVal, SymLookup, VarDecl, VarKind, VarValues,
 };
 
 fn is_ident_byte(b: u8) -> bool {
@@ -173,6 +177,18 @@ fn lower_sym_disjunction_xry(
     }
 }
 
+fn resolve_enum_xry_value(decl: &VarDecl, value: &str) -> String {
+    if let (VarValues::Strings(vals), VarValues::Strings(xvals)) = (&decl.values, &decl.xry_values)
+    {
+        if let Some(pos) = vals.iter().position(|v| v == value) {
+            if let Some(xv) = xvals.get(pos) {
+                return xv.clone();
+            }
+        }
+    }
+    format!("ev_{value}")
+}
+
 fn emit_enum_eq_enum_xry(
     var1: &str,
     is_next1: bool,
@@ -283,7 +299,17 @@ pub fn expr_to_xry(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
         } => {
             let pfx = if *is_next { "next." } else { "" };
             let op = if *positive { "==" } else { "!=" };
-            format!("{pfx}{}{op}ev_{value}", spec.decl(var).xry_name)
+            let (xname, xval) = if let Some(&idx) = spec.decl_idx_by_domain.get(var) {
+                let d = &spec.decls[idx];
+                (d.xry_name.clone(), resolve_enum_xry_value(d, value))
+            } else if let Some(seq) = spec.sequences.iter().find(|s| s.pc_domain_name() == *var) {
+                let d = seq.pc_var_decl();
+                (d.xry_name.clone(), resolve_enum_xry_value(&d, value))
+            } else {
+                let d = spec.decl(var);
+                (d.xry_name.clone(), resolve_enum_xry_value(d, value))
+            };
+            format!("{pfx}{xname}{op}{xval}")
         }
         BoolExpr::SymEnumEq {
             lookup,
@@ -459,8 +485,26 @@ fn decl_xry_line(d: &VarDecl) -> String {
     }
 }
 
+/// Lower a `DeclarativeSpec` independently to `.xry` IR (Path A), returning any
+/// fail-closed sequence lowering error.
+pub fn emit_xry_checked(spec: &DeclarativeSpec) -> Result<String, DeclError> {
+    if !spec.sequences.is_empty() {
+        return DefaultPathASequenceLowerer.emit_xry_with_sequences(spec, &spec.sequences);
+    }
+    Ok(emit_xry_base(spec))
+}
+
 /// Lower a `DeclarativeSpec` independently to `.xry` IR (Path A).
 pub fn emit_xry(spec: &DeclarativeSpec) -> String {
+    if !spec.sequences.is_empty() {
+        return DefaultPathASequenceLowerer
+            .emit_xry_with_sequences(spec, &spec.sequences)
+            .expect("validated DeclarativeSpec sequence lowering failed");
+    }
+    emit_xry_base(spec)
+}
+
+fn emit_xry_base(spec: &DeclarativeSpec) -> String {
     let mut lines: Vec<String> = vec![
         format!("mode {}", spec.mode),
         format!("steps {}", spec.steps),
@@ -706,6 +750,99 @@ mod tests {
             let rules: Vec<&str> = xry.lines().filter(|l| l.starts_with("rule ")).collect();
             assert_eq!(rules, vec![*want], "{expr}");
         }
+    }
+
+    #[test]
+    fn enum_eq_honors_custom_xry_values_and_falls_back_to_ev_prefix() {
+        use std::collections::HashMap;
+        use xiryu_decl_ir::DeclarativeSpec;
+
+        let mut decl_idx_by_domain = HashMap::new();
+        decl_idx_by_domain.insert("prev_rel".to_string(), 0usize);
+        decl_idx_by_domain.insert("fallback_enm".to_string(), 1usize);
+        let spec = DeclarativeSpec {
+            schema_name: "sql_migration".to_string(),
+            mode: "bmc".to_string(),
+            steps: 1,
+            decls: vec![
+                VarDecl {
+                    domain_name: "prev_rel".to_string(),
+                    xry_name: "prev_rel".to_string(),
+                    kind: VarKind::Enum,
+                    values: VarValues::Strings(vec![
+                        "rel_none".to_string(),
+                        "rel_v1".to_string(),
+                    ]),
+                    xry_values: VarValues::Strings(vec![
+                        "rel_none".to_string(),
+                        "rel_v1".to_string(),
+                    ]),
+                    is_internal: false,
+                    is_container_internal: false,
+                    display_name: Some("migration.prev_release".to_string()),
+                },
+                VarDecl {
+                    domain_name: "fallback_enm".to_string(),
+                    xry_name: "enm_fb".to_string(),
+                    kind: VarKind::Enum,
+                    values: VarValues::Empty,
+                    xry_values: VarValues::Strings(vec!["ev_a".to_string(), "ev_b".to_string()]),
+                    is_internal: false,
+                    is_container_internal: false,
+                    display_name: None,
+                },
+            ],
+            decl_idx_by_domain,
+            pools: HashMap::new(),
+            queues: HashMap::new(),
+            bags: HashMap::new(),
+            maps: HashMap::new(),
+            structs: HashMap::new(),
+            states: Vec::new(),
+            initial_state: None,
+            roles: Vec::new(),
+            users: Vec::new(),
+            records: Vec::new(),
+            inits: vec![BoolExpr::EnumEq {
+                var: "prev_rel".to_string(),
+                value: "rel_none".to_string(),
+                positive: true,
+                is_next: false,
+            }],
+            assumes: vec![
+                BoolExpr::EnumEq {
+                    var: "prev_rel".to_string(),
+                    value: "rel_v1".to_string(),
+                    positive: false,
+                    is_next: true,
+                },
+                BoolExpr::EnumEq {
+                    var: "fallback_enm".to_string(),
+                    value: "a".to_string(),
+                    positive: true,
+                    is_next: false,
+                },
+            ],
+            raw_trans: Vec::new(),
+            actions: Vec::new(),
+            sequences: Vec::new(),
+            forbids: Vec::new(),
+            eventuallies: Vec::new(),
+            always_eventuallies: Vec::new(),
+            fairs: Vec::new(),
+            weak_fairs: Vec::new(),
+            strong_fairs: Vec::new(),
+            used_macros: Vec::new(),
+            used_expr_macros: Vec::new(),
+            used_effect_macros: Vec::new(),
+            used_step_macros: Vec::new(),
+        };
+
+        let xry = emit_xry(&spec);
+        assert!(xry.contains("enum prev_rel = rel_none | rel_v1\n"), "{xry}");
+        assert!(xry.contains("init prev_rel==rel_none\n"), "{xry}");
+        assert!(xry.contains("rule next.prev_rel!=rel_v1\n"), "{xry}");
+        assert!(xry.contains("rule enm_fb==ev_a\n"), "{xry}");
     }
 
     #[test]

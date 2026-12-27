@@ -1,0 +1,6 @@
+# Refinement mapping showing step-insertion stability (Issue #422):
+# Inserting `step audit` between `prepare` and `commit` preserves `at_prepare`,
+# `at_commit`, and `done`; `at_audit` stutters onto `at_commit`.
+prepared := prepared
+committed := committed
+tx.pc := case (tx.pc==at_prepare) -> at_prepare | (tx.pc==at_audit) -> at_commit | (tx.pc==at_commit) -> at_commit | (tx.pc==done) -> done

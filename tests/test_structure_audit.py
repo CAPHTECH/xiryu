@@ -227,14 +227,17 @@ class SoundnessGatesTest(unittest.TestCase):
         self.assertEqual(proc_unk.returncode, 2, proc_unk.stdout + proc_unk.stderr)
         self.assertIn("unknown domain", proc_unk.stderr)
 
-        # A Python DSFL is refused before anything runs (Issue #137 P2c): exit 2, pointing to
-        # `check --domain X --emit-xry` + `structure out.xry`.
-        for dom in ("sql_migration", "approval_flow"):
-            with self.subTest(domain=dom):
-                proc_py = run_cli("structure", str(spec_dsl), "--domain", dom)
-                self.assertEqual(proc_py.returncode, 2, proc_py.stdout + proc_py.stderr)
-                self.assertEqual(proc_py.stdout, "")
-                self.assertEqual(proc_py.stderr, _python_dsfl_refusal(dom))
+        # A Python DSFL (`approval_flow`) is refused before anything runs (Issue #137 P2c): exit 2, pointing to
+        # `check --domain X --emit-xry` + `structure out.xry`. `sql_migration` is a native Tier 2 VerifiedDomain
+        # (Issue #425), so passing non-.sqlm input fails closed with `SPEC ERROR (native domain "sql_migration")`.
+        proc_py = run_cli("structure", str(spec_dsl), "--domain", "approval_flow")
+        self.assertEqual(proc_py.returncode, 2, proc_py.stdout + proc_py.stderr)
+        self.assertEqual(proc_py.stdout, "")
+        self.assertEqual(proc_py.stderr, _python_dsfl_refusal("approval_flow"))
+        proc_sqlm = run_cli("structure", str(spec_dsl), "--domain", "sql_migration")
+        self.assertEqual(proc_sqlm.returncode, 2, proc_sqlm.stdout + proc_sqlm.stderr)
+        self.assertEqual(proc_sqlm.stdout, "")
+        self.assertIn('SPEC ERROR (native domain "sql_migration")', proc_sqlm.stderr)
 
     def test_local_schema_cannot_shadow_a_python_dsfl_name(self) -> None:
         """Codex review of #144: a bare `--domain approval_flow` is the checkout's Python DSFL (refused) even when the
@@ -1205,7 +1208,10 @@ class RegressionAndMutantDefenseTest(unittest.TestCase):
             out = self.tmp / name
             proc = run_cli("check", "--domain", domain, "--emit-xry", str(out), str(spec), env=cli_env, timeout=600)
             self.assertEqual(proc.returncode, expect_exit, proc.stdout + proc.stderr)
-            self.assertIn("1-step translation validated (DRAT-certified;", proc.stdout)
+            if domain == "sql_migration":
+                self.assertIn("native_domain+tv", proc.stdout)
+            else:
+                self.assertIn("1-step translation validated (DRAT-certified;", proc.stdout)
             self.assertTrue(out.is_file(), proc.stdout + proc.stderr)
             return out
 
@@ -1274,8 +1280,9 @@ class RegressionAndMutantDefenseTest(unittest.TestCase):
         self.assertIn("[xiryu] SPEC ERROR:", p_bad.stderr)
         self.assertFalse(bad_xry.exists())
         p_bad_s = run_cli("structure", "--domain", "sql_migration", str(bad_sqlm), env=cli_env, timeout=120)
-        self.assertEqual((p_bad_s.returncode, p_bad_s.stdout, p_bad_s.stderr),
-                         (2, "", _python_dsfl_refusal("sql_migration")))
+        self.assertEqual(p_bad_s.returncode, 2, p_bad_s.stdout + p_bad_s.stderr)
+        self.assertEqual(p_bad_s.stdout, "")
+        self.assertIn('SPEC ERROR (native domain "sql_migration")', p_bad_s.stderr)
 
         # 4. Accepted Python DSFL `approval_flow` also works end-to-end (real translator, live gate, 1-step DRAT TV)
         aflow_safe = REPO / "domains" / "approval_flow" / "examples" / "safe_workflow.aflow"

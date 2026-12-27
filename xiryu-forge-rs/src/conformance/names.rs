@@ -136,10 +136,12 @@ impl Names {
     pub fn domain(decl: &DeclarativeSpec, spec: &Spec) -> Result<Names, ConfErr> {
         let at: HashMap<&str, usize> = spec.decls.iter().enumerate().map(|(i, d)| (d.name.as_str(), i)).collect();
         let act: HashMap<&str, usize> = spec.actions.iter().enumerate().map(|(i, a)| (a.name.as_str(), i)).collect();
-        if decl.decls.len() != at.len() || decl.decls.iter().any(|v| !at.contains_key(v.xry_name.as_str())) {
+        let eff_decls = decl.effective_decls();
+        let eff_actions = decl.effective_action_entries();
+        if eff_decls.len() != at.len() || eff_decls.iter().any(|v| !at.contains_key(v.xry_name.as_str())) {
             return ConfErr::fail("declarative variables do not match the emitted `.xry` (no verdict)");
         }
-        if decl.actions.len() != act.len() || decl.actions.iter().any(|a| !act.contains_key(a.xry_name.as_str())) {
+        if eff_actions.len() != act.len() || eff_actions.iter().any(|(xry_name, _, _)| !act.contains_key(xry_name.as_str())) {
             return ConfErr::fail("declarative actions do not match the emitted `.xry` (no verdict)");
         }
         fn add(t: &mut HashMap<String, usize>, key: &str, val: usize, what: &str) -> Result<(), ConfErr> {
@@ -160,7 +162,7 @@ impl Names {
             records: HashSet::new(),
         };
         let mut groups: Vec<WholeMap> = vec![];
-        for v in &decl.decls {
+        for v in &eff_decls {
             let (i, shown) = (at[v.xry_name.as_str()], display_name(v));
             for key in [&shown, &v.domain_name, &v.xry_name] {
                 add(&mut n.var_in, key, i, "variable")?;
@@ -191,11 +193,11 @@ impl Names {
             Self::group(&mut n, &mut groups, &v.xry_name, &shown, i);
             n.vars[i] = shown;
         }
-        for a in &decl.actions {
-            let i = act[a.xry_name.as_str()];
-            add(&mut n.action_in, &a.label, i, "action")?;
-            add(&mut n.action_in, &a.xry_name, i, "action")?;
-            n.actions[i].clone_from(&a.label);
+        for (xry_name, label, _) in &eff_actions {
+            let i = act[xry_name.as_str()];
+            add(&mut n.action_in, label, i, "action")?;
+            add(&mut n.action_in, xry_name, i, "action")?;
+            n.actions[i].clone_from(label);
         }
         groups.retain(|g| {
             let keys: HashSet<&str> = g.cells.iter().map(|c| c.0.as_str()).collect();

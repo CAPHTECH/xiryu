@@ -48,14 +48,46 @@ impl From<CliErr> for LoadErr {
     }
 }
 
+fn map_plugin_load_err(err: crate::frontend_plugin_spec::FrontendPluginError) -> LoadErr {
+    match err {
+        crate::frontend_plugin_spec::FrontendPluginError::KernelRejected {
+            domain,
+            source_name,
+            detail,
+        } => LoadErr::Rejected(format!(
+            "xiryu-kernel rejected 1-step translation validation proof on {} (plugin domain '{domain}'): {}",
+            tools::printable_str(&source_name),
+            tools::one_line(&detail)
+        )),
+        other => LoadErr::Cli(CliErr::msg(other.to_string())),
+    }
+}
+
+fn map_verified_domain_load_err(err: crate::verified_domain_spec::VerifiedDomainError) -> LoadErr {
+    match err {
+        crate::verified_domain_spec::VerifiedDomainError::KernelRejected {
+            domain,
+            source_name,
+            detail,
+        } => LoadErr::Rejected(format!(
+            "xiryu-kernel rejected 1-step translation validation proof on {} (native domain '{domain}'): {}",
+            tools::printable_str(&source_name),
+            tools::one_line(&detail)
+        )),
+        other => LoadErr::Cli(CliErr::msg(other.to_string())),
+    }
+}
+
 struct Model {
     spec: Spec,
     decl: DeclarativeSpec,
+    eff_decls: Vec<xiryu_decl_ir::VarDecl>,
     sem: BSemantics,
     actions: BTreeMap<String, usize>,
     spec_sha256: String,
     code_refs: Vec<crate::evidence::CodeRef>,
     prop_ids: BTreeMap<(String, usize), String>,
+    frontend_origins: Vec<String>,
 }
 
 // Mirror trace refine's name resolution. An alias may repeat for the same
@@ -84,6 +116,7 @@ struct ValidatedSide {
     spec_sha256: String,
     code_refs: Vec<crate::evidence::CodeRef>,
     prop_ids: BTreeMap<(String, usize), String>,
+    frontend_origins: Vec<String>,
 }
 
 enum SideLoad {
@@ -170,6 +203,66 @@ impl DomainComparisonInfo {
     }
 }
 
+fn annotations_to_diff_meta(
+    anns: crate::annotations::SpecAnnotations,
+) -> (
+    Vec<crate::evidence::CodeRef>,
+    BTreeMap<(String, usize), String>,
+) {
+    let refs = crate::evidence::extract_code_refs(&anns);
+    let ids = anns
+        .by_property
+        .into_iter()
+        .filter_map(|(k, v)| v.id.map(|id| (k, id)))
+        .collect();
+    (refs, ids)
+}
+
+fn sanitize_plugin_diag(s: &str, max_chars: usize) -> String {
+    let prefix: String = s.chars().take(max_chars).collect();
+    crate::meta_common::printable(&prefix)
+        .chars()
+        .take(max_chars)
+        .collect()
+}
+
+fn extract_tier2_annotations(
+    schema_toml: &str,
+    dsl_text: &str,
+    source_name: &str,
+    max_diagnostic_chars: usize,
+) -> Result<
+    (
+        Vec<crate::evidence::CodeRef>,
+        BTreeMap<(String, usize), String>,
+    ),
+    String,
+> {
+    let guard = crate::solver::TempDirGuard::new()
+        .map_err(|e| sanitize_plugin_diag(e.message(), max_diagnostic_chars))?;
+    let schema_path = guard.path().join("schema.toml");
+    std::fs::write(&schema_path, schema_toml.as_bytes())
+        .map_err(|e| sanitize_plugin_diag(&e.to_string(), max_diagnostic_chars))?;
+    let schema_path_str = schema_path.to_str().ok_or_else(|| {
+        sanitize_plugin_diag("non-UTF-8 temporary schema path", max_diagnostic_chars)
+    })?;
+    let schema =
+        xiryu_decl_ir::schema::load_declarative_schema_from_source(schema_path_str, None, None)
+            .map_err(|e| sanitize_plugin_diag(&e.message, max_diagnostic_chars))?;
+    let anns =
+        crate::annotations::read_dsl_annotations(dsl_text, &schema, None, Some(source_name))
+            .map_err(|e| {
+                let raw = match e {
+                    crate::annotations::DslAnnotationError::Spec(se) => se.message,
+                    crate::annotations::DslAnnotationError::Annotation(ae) => {
+                        format!("ANNOTATION ERROR: {ae}")
+                    }
+                };
+                sanitize_plugin_diag(&raw, max_diagnostic_chars)
+            })?;
+    Ok(annotations_to_diff_meta(anns))
+}
+
 fn load_side_independently(
     cfg: &SolverConfig,
     path: &Path,
@@ -192,7 +285,15 @@ fn load_side_independently(
         }
         Err(e) => return SideLoad::RejectedSyntax(e.message),
     };
-    let spec = match crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)) {
+    let xry = match xiryu_decl_xry::emit_xry_checked(&decl) {
+        Ok(x) => x,
+        Err(e) => match e.kind {
+            xiryu_decl_ir::DeclErrorKind::Spec => return SideLoad::RejectedSyntax(e.message),
+            xiryu_decl_ir::DeclErrorKind::Limit => return SideLoad::LoweringError(e.message),
+            xiryu_decl_ir::DeclErrorKind::Schema => return SideLoad::ToolError(e.message),
+        },
+    };
+    let spec = match crate::xry_parser::parse_xry_spec(&xry) {
         Ok(s) => s,
         Err(e) => return SideLoad::LoweringError(e),
     };
@@ -232,18 +333,32 @@ fn load_side_independently(
         ));
     }
     let spec_sha256 = crate::sha256::sha256_hex(text.as_bytes());
-    let (code_refs, prop_ids) =
-        crate::annotations::read_dsl_annotations(text, schema, base.as_deref(), source.as_deref())
-            .map(|anns| {
-                let refs = crate::evidence::extract_code_refs(&anns);
-                let ids = anns
-                    .by_property
-                    .into_iter()
-                    .filter_map(|(k, v)| v.id.map(|id| (k, id)))
-                    .collect();
-                (refs, ids)
-            })
-            .unwrap_or_default();
+    let anns = match crate::annotations::read_dsl_annotations(
+        text,
+        schema,
+        base.as_deref(),
+        source.as_deref(),
+    ) {
+        Ok(a) => a,
+        Err(crate::annotations::DslAnnotationError::Spec(se)) => {
+            return match se.kind {
+                xiryu_decl_ir::DeclErrorKind::Schema => SideLoad::ToolError(se.message),
+                _ => SideLoad::RejectedSyntax(se.message),
+            };
+        }
+        Err(crate::annotations::DslAnnotationError::Annotation(ae)) => {
+            return SideLoad::RejectedSyntax(format!("ANNOTATION ERROR: {ae}"));
+        }
+    };
+    let frontend_origins = {
+        use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+        use crate::meta_origin_spec::MetaOriginPolicy;
+        match DefaultMetaOriginPolicy.extract_spec_origin(&anns) {
+            Ok(meta) => meta.frontend_origins,
+            Err(e) => return SideLoad::RejectedSyntax(format!("ANNOTATION ERROR: {e}")),
+        }
+    };
+    let (code_refs, prop_ids) = annotations_to_diff_meta(anns);
     SideLoad::Validated(ValidatedSide {
         spec,
         decl,
@@ -251,6 +366,7 @@ fn load_side_independently(
         spec_sha256,
         code_refs,
         prop_ids,
+        frontend_origins,
     })
 }
 
@@ -278,6 +394,7 @@ impl Model {
             spec_sha256,
             code_refs,
             prop_ids,
+            frontend_origins,
         } = v;
         if sem.transitions.is_empty() {
             return Err("diff requires named operations".into());
@@ -297,9 +414,10 @@ impl Model {
             .enumerate()
             .map(|(i, t)| (t.label.clone(), i))
             .collect();
+        let eff_decls = decl.effective_decls();
         check_aliases(
             "variable",
-            decl.decls.iter().map(|d| {
+            eff_decls.iter().map(|d| {
                 [
                     decl_expr::display_name(d),
                     d.domain_name.clone(),
@@ -310,7 +428,7 @@ impl Model {
         .map_err(|e| match e {
             CliErr::Spec(m) | CliErr::Msg(m) => m,
         })?;
-        for d in &decl.decls {
+        for d in &eff_decls {
             if let (VarValues::Strings(labels), VarValues::Strings(names)) =
                 (&d.values, &d.xry_values)
             {
@@ -337,11 +455,13 @@ impl Model {
         Ok(Self {
             spec,
             decl,
+            eff_decls,
             sem,
             actions,
             spec_sha256,
             code_refs,
             prop_ids,
+            frontend_origins,
         })
     }
 
@@ -417,19 +537,24 @@ impl Model {
 
     fn state_json(&self, s: &State) -> Json {
         Json::Object(
-            self.decl
-                .decls
+            self.eff_decls
                 .iter()
                 .enumerate()
                 .map(|(i, d)| {
                     let value = match &self.sem.vars[i].values[s[i]] {
                         Val::Bool(b) => Json::Bool(*b),
                         Val::Int(n) => Json::Int(*n),
-                        Val::Enum(_) => {
-                            let VarValues::Strings(labels) = &d.values else {
-                                unreachable!()
+                        Val::Enum(encoded) => {
+                            let label = match (&d.xry_values, &d.values) {
+                                (VarValues::Strings(xry), VarValues::Strings(labels)) => xry
+                                    .iter()
+                                    .position(|x| x == encoded)
+                                    .and_then(|pos| labels.get(pos))
+                                    .cloned()
+                                    .unwrap_or_else(|| encoded.clone()),
+                                _ => encoded.clone(),
                             };
-                            Json::Str(labels[s[i]].clone())
+                            Json::Str(label)
                         }
                     };
                     (decl_expr::display_name(d), value)
@@ -778,8 +903,9 @@ fn search(
 }
 
 fn decl_display_map(decl: &DeclarativeSpec) -> HashMap<String, String> {
-    let mut map = HashMap::with_capacity(decl.decls.len() * 2);
-    for d in &decl.decls {
+    let eff = decl.effective_decls();
+    let mut map = HashMap::with_capacity(eff.len() * 2);
+    for d in &eff {
         let disp = decl_expr::display_name(d);
         map.insert(d.domain_name.clone(), disp.clone());
         map.insert(d.xry_name.clone(), disp);
@@ -1137,8 +1263,10 @@ fn describe_var_mismatch(
 }
 
 fn check_model_correspondence(old: &Model, new: &Model) -> Result<(), String> {
-    if old.decl.decls != new.decl.decls {
-        let diff = describe_var_mismatch(&old.decl.decls, &new.decl.decls);
+    let old_eff = old.decl.effective_decls();
+    let new_eff = new.decl.effective_decls();
+    if old_eff != new_eff {
+        let diff = describe_var_mismatch(&old_eff, &new_eff);
         return Err(format!(
             "unsupported state declaration or domain mismatch between old and new domain interpretations ({diff})"
         ));
@@ -1210,14 +1338,168 @@ struct AffectedElements {
     code_refs: Vec<crate::evidence::CodeRef>,
 }
 
+fn collect_sym_lookup_next_vars(lookup: &xiryu_decl_ir::SymLookup, out: &mut BTreeSet<String>) {
+    if lookup.is_next {
+        for cell in &lookup.cells {
+            out.insert(cell.clone());
+        }
+    }
+}
+
+fn collect_enum_op_next_vars(op: &xiryu_decl_ir::EnumOperand, out: &mut BTreeSet<String>) {
+    match op {
+        xiryu_decl_ir::EnumOperand::Var { name, is_next } => {
+            if *is_next {
+                out.insert(name.clone());
+            }
+        }
+        xiryu_decl_ir::EnumOperand::Sym(lookup) => collect_sym_lookup_next_vars(lookup, out),
+    }
+}
+
+fn collect_int_expr_next_vars(expr: &xiryu_decl_ir::IntExpr, out: &mut BTreeSet<String>) {
+    match expr {
+        xiryu_decl_ir::IntExpr::Const(_) => {}
+        xiryu_decl_ir::IntExpr::Var { name, is_next } => {
+            if *is_next {
+                out.insert(name.clone());
+            }
+        }
+        xiryu_decl_ir::IntExpr::SymLookup(lookup) => collect_sym_lookup_next_vars(lookup, out),
+        xiryu_decl_ir::IntExpr::Neg(inner) => collect_int_expr_next_vars(inner, out),
+        xiryu_decl_ir::IntExpr::Bin { op: _, lhs, rhs } => {
+            collect_int_expr_next_vars(lhs, out);
+            collect_int_expr_next_vars(rhs, out);
+        }
+    }
+}
+
+fn collect_effect_next_vars(expr: &xiryu_decl_ir::BoolExpr, out: &mut BTreeSet<String>) {
+    match expr {
+        xiryu_decl_ir::BoolExpr::Const(_) => {}
+        xiryu_decl_ir::BoolExpr::StateEq { is_next, .. } => {
+            if *is_next {
+                out.insert("state".to_owned());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::BoolRef { name, is_next, .. } => {
+            if *is_next {
+                out.insert(name.clone());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::SymBoolRef { lookup } => {
+            collect_sym_lookup_next_vars(lookup, out);
+        }
+        xiryu_decl_ir::BoolExpr::EnumEq { var, is_next, .. } => {
+            if *is_next {
+                out.insert(var.clone());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::SymEnumEq { lookup, .. } => {
+            collect_sym_lookup_next_vars(lookup, out);
+        }
+        xiryu_decl_ir::BoolExpr::EnumEqEnum {
+            var1,
+            var2,
+            is_next1,
+            is_next2,
+            ..
+        } => {
+            if *is_next1 {
+                out.insert(var1.clone());
+            }
+            if *is_next2 {
+                out.insert(var2.clone());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::SymEnumEqOp { lhs, rhs, .. } => {
+            collect_enum_op_next_vars(lhs, out);
+            collect_enum_op_next_vars(rhs, out);
+        }
+        xiryu_decl_ir::BoolExpr::RecEqUser { slot, is_next, .. }
+        | xiryu_decl_ir::BoolExpr::RecHasRole { slot, is_next, .. } => {
+            if *is_next {
+                out.insert(slot.clone());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::RecEqRec {
+            slot1,
+            slot2,
+            is_next1,
+            is_next2,
+            ..
+        } => {
+            if *is_next1 {
+                out.insert(slot1.clone());
+            }
+            if *is_next2 {
+                out.insert(slot2.clone());
+            }
+        }
+        xiryu_decl_ir::BoolExpr::ActorEqSlot { .. } => {}
+        xiryu_decl_ir::BoolExpr::IntCmp { lhs, rhs, .. } => {
+            collect_int_expr_next_vars(lhs, out);
+            collect_int_expr_next_vars(rhs, out);
+        }
+        xiryu_decl_ir::BoolExpr::Unchanged(_) => {}
+        xiryu_decl_ir::BoolExpr::Not(inner) => collect_effect_next_vars(inner, out),
+        xiryu_decl_ir::BoolExpr::And(items) | xiryu_decl_ir::BoolExpr::Or(items) => {
+            for item in items {
+                collect_effect_next_vars(item, out);
+            }
+        }
+        xiryu_decl_ir::BoolExpr::Imp(a, b) | xiryu_decl_ir::BoolExpr::Iff(a, b) => {
+            collect_effect_next_vars(a, out);
+            collect_effect_next_vars(b, out);
+        }
+    }
+}
+
 fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> AffectedElements {
+    #[derive(PartialEq, Eq)]
+    struct ActSnap<'a> {
+        guard: &'a xiryu_decl_ir::BoolExpr,
+        effect: &'a xiryu_decl_ir::BoolExpr,
+        modified: &'a [String],
+        sym_writes: &'a [xiryu_decl_ir::SymWriteTarget],
+        implicit_pc: Option<(String, Option<String>)>,
+    }
+    fn collect_act_snaps(decl: &DeclarativeSpec) -> BTreeMap<String, ActSnap<'_>> {
+        let mut map = BTreeMap::new();
+        for a in &decl.actions {
+            map.insert(
+                a.label.clone(),
+                ActSnap {
+                    guard: &a.guard,
+                    effect: &a.effect,
+                    modified: &a.modified,
+                    sym_writes: &a.sym_writes,
+                    implicit_pc: None,
+                },
+            );
+        }
+        for seq in &decl.sequences {
+            for (idx, step) in seq.steps.iter().enumerate() {
+                map.insert(
+                    seq.step_action_label(&step.label),
+                    ActSnap {
+                        guard: &step.guard,
+                        effect: &step.effect,
+                        modified: &step.modified,
+                        sym_writes: &step.sym_writes,
+                        implicit_pc: Some((seq.pc_xry_name(), seq.step_post_pc_value(idx))),
+                    },
+                );
+            }
+        }
+        map
+    }
+
     let mut actions = BTreeSet::new();
-    let old_acts: BTreeMap<&str, &xiryu_decl_ir::ActionDef> =
-        old.decl.actions.iter().map(|a| (a.label.as_str(), a)).collect();
-    let new_acts: BTreeMap<&str, &xiryu_decl_ir::ActionDef> =
-        new.decl.actions.iter().map(|a| (a.label.as_str(), a)).collect();
-    let mut act_names: BTreeSet<&str> = old_acts.keys().copied().collect();
-    act_names.extend(new_acts.keys().copied());
+    let old_acts = collect_act_snaps(&old.decl);
+    let new_acts = collect_act_snaps(&new.decl);
+    let mut act_names: BTreeSet<&str> = old_acts.keys().map(String::as_str).collect();
+    act_names.extend(new_acts.keys().map(String::as_str));
     for name in act_names {
         if old_acts.get(name) != new_acts.get(name) {
             actions.insert(name.to_owned());
@@ -1230,27 +1512,25 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
     }
 
     let mut vars = BTreeSet::new();
-    fn display_by_var_key(m: &Model) -> BTreeMap<&str, String> {
+    fn display_by_var_key(eff: &[xiryu_decl_ir::VarDecl]) -> BTreeMap<&str, String> {
         let mut map = BTreeMap::new();
-        for d in &m.decl.decls {
+        for d in eff {
             let disp = decl_expr::display_name(d);
             map.insert(d.xry_name.as_str(), disp.clone());
             map.insert(d.domain_name.as_str(), disp);
         }
         map
     }
-    let old_disp = display_by_var_key(old);
-    let new_disp = display_by_var_key(new);
+    let old_eff = &old.eff_decls;
+    let new_eff = &new.eff_decls;
+    let old_disp = display_by_var_key(old_eff);
+    let new_disp = display_by_var_key(new_eff);
 
-    let old_decls: BTreeMap<String, &xiryu_decl_ir::VarDecl> = old
-        .decl
-        .decls
+    let old_decls: BTreeMap<String, &xiryu_decl_ir::VarDecl> = old_eff
         .iter()
         .map(|d| (decl_expr::display_name(d), d))
         .collect();
-    let new_decls: BTreeMap<String, &xiryu_decl_ir::VarDecl> = new
-        .decl
-        .decls
+    let new_decls: BTreeMap<String, &xiryu_decl_ir::VarDecl> = new_eff
         .iter()
         .map(|d| (decl_expr::display_name(d), d))
         .collect();
@@ -1261,22 +1541,64 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
     }
     for aname in &actions {
         if let Some(act) = old_acts.get(aname.as_str()) {
-            for mod_v in &act.modified {
+            if act.modified.is_empty() {
+                let mut derived = BTreeSet::new();
+                collect_effect_next_vars(act.effect, &mut derived);
+                for mod_v in derived {
+                    vars.insert(
+                        old_disp
+                            .get(mod_v.as_str())
+                            .cloned()
+                            .unwrap_or(mod_v),
+                    );
+                }
+            } else {
+                for mod_v in act.modified {
+                    vars.insert(
+                        old_disp
+                            .get(mod_v.as_str())
+                            .cloned()
+                            .unwrap_or_else(|| mod_v.clone()),
+                    );
+                }
+            }
+            if let Some((pc_xry, _)) = &act.implicit_pc {
                 vars.insert(
                     old_disp
-                        .get(mod_v.as_str())
+                        .get(pc_xry.as_str())
                         .cloned()
-                        .unwrap_or_else(|| mod_v.clone()),
+                        .unwrap_or_else(|| pc_xry.clone()),
                 );
             }
         }
         if let Some(act) = new_acts.get(aname.as_str()) {
-            for mod_v in &act.modified {
+            if act.modified.is_empty() {
+                let mut derived = BTreeSet::new();
+                collect_effect_next_vars(act.effect, &mut derived);
+                for mod_v in derived {
+                    vars.insert(
+                        new_disp
+                            .get(mod_v.as_str())
+                            .cloned()
+                            .unwrap_or(mod_v),
+                    );
+                }
+            } else {
+                for mod_v in act.modified {
+                    vars.insert(
+                        new_disp
+                            .get(mod_v.as_str())
+                            .cloned()
+                            .unwrap_or_else(|| mod_v.clone()),
+                    );
+                }
+            }
+            if let Some((pc_xry, _)) = &act.implicit_pc {
                 vars.insert(
                     new_disp
-                        .get(mod_v.as_str())
+                        .get(pc_xry.as_str())
                         .cloned()
-                        .unwrap_or_else(|| mod_v.clone()),
+                        .unwrap_or_else(|| pc_xry.clone()),
                 );
             }
         }
@@ -1388,10 +1710,11 @@ struct NonSearchContext<'a> {
     affected_vars: &'a [String],
     affected_properties: &'a [String],
     code_refs: &'a [crate::evidence::CodeRef],
+    tier1_origins: &'a [String],
 }
 
 #[allow(clippy::too_many_arguments)]
-fn emit_non_search_outcome(
+fn render_non_search_outcome(
     json: bool,
     status: &'static str,
     exit_code: u8,
@@ -1401,12 +1724,13 @@ fn emit_non_search_outcome(
     cert: CertOutcome,
     domain_comp: Option<&DomainComparisonInfo>,
     ctx: &NonSearchContext<'_>,
-) -> Result<u8, CliErr> {
+) -> Result<(u8, String), CliErr> {
     if crate::solver::is_interrupted() {
         return Err(CliErr::msg("verification cancelled"));
     }
     let detail = tools::one_line(detail);
     let cert = sanitize_cert(cert);
+    let mut out = String::new();
     if json {
         let (allow_items, unused_ids) = allowances_json_and_unused(ctx.allowances, &[]);
         let mut fields = vec![
@@ -1471,40 +1795,93 @@ fn emit_non_search_outcome(
         if let Some(dc) = domain_comp {
             fields.push(("domain_comparison".into(), dc.to_json()));
         }
-        println!("{}", Json::Object(fields).to_json_string());
+        if !ctx.tier1_origins.is_empty() {
+            let joined = ctx.tier1_origins.join(", ");
+            fields.push((
+                "frontend_origins".into(),
+                Json::Array(ctx.tier1_origins.iter().cloned().map(Json::Str).collect()),
+            ));
+            fields.push((
+                "unmodeled".into(),
+                Json::Str(crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    &joined,
+                )),
+            ));
+        }
+        out.push_str(&Json::Object(fields).to_json_string());
+        out.push('\n');
     } else {
-        println!("[xiryu] Result: {status}");
-        println!("[xiryu] Detail: {detail}");
-        println!("[xiryu] Scope: {scope}");
-        println!("[xiryu] Evidence: {evidence}");
+        use std::fmt::Write;
+        let _ = writeln!(out, "[xiryu] Result: {status}");
+        let _ = writeln!(out, "[xiryu] Detail: {detail}");
+        if !ctx.tier1_origins.is_empty() {
+            let joined = ctx.tier1_origins.join(", ");
+            let _ = writeln!(
+                out,
+                "[xiryu] Assurance: {}",
+                crate::frontend_plugin_stdio::tier1_assurance_line(&joined)
+            );
+            let _ = writeln!(
+                out,
+                "[xiryu] Scope: {scope}; unmodeled: {}",
+                crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    &joined
+                )
+            );
+        } else {
+            let _ = writeln!(out, "[xiryu] Scope: {scope}");
+        }
+        let _ = writeln!(out, "[xiryu] Evidence: {evidence}");
         if let CertOutcome::Rejected { kind, .. } = &cert {
-            println!("[xiryu] Kernel proof: REJECTED ({kind})");
+            let _ = writeln!(out, "[xiryu] Kernel proof: REJECTED ({kind})");
         }
         if let Some(dc) = domain_comp {
             let old_note = dc.old_error.as_deref().unwrap_or("ok");
             let new_note = dc.new_error.as_deref().unwrap_or("ok");
-            println!("[xiryu] Spec: {}", dc.spec);
-            println!(
+            let _ = writeln!(out, "[xiryu] Spec: {}", dc.spec);
+            let _ = writeln!(
+                out,
                 "[xiryu] Old domain ({}, schema '{}'): {} ({old_note})",
                 dc.old_domain, dc.old_schema_name, dc.old_status
             );
-            println!(
+            let _ = writeln!(
+                out,
                 "[xiryu] New domain ({}, schema '{}'): {} ({new_note})",
                 dc.new_domain, dc.new_schema_name, dc.new_status
             );
         }
     }
-    Ok(exit_code)
+    Ok((exit_code, out))
 }
 
-fn emit_tv_rejected(json: bool, detail: &str) -> Result<u8, CliErr> {
+#[allow(clippy::too_many_arguments)]
+fn emit_non_search_outcome(
+    json: bool,
+    status: &'static str,
+    exit_code: u8,
+    detail: &str,
+    scope: &str,
+    evidence: &str,
+    cert: CertOutcome,
+    domain_comp: Option<&DomainComparisonInfo>,
+    ctx: &NonSearchContext<'_>,
+) -> Result<u8, CliErr> {
+    let (code, text) =
+        render_non_search_outcome(json, status, exit_code, detail, scope, evidence, cert, domain_comp, ctx)?;
+    print!("{text}");
+    Ok(code)
+}
+
+fn render_tv_rejected(json: bool, detail: &str) -> Result<(u8, String), CliErr> {
     let scope = "no verdict (1-step translation validation proof rejected by xiryu-kernel)";
     let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
     let cert = CertOutcome::Rejected {
         kind: "translation_validation",
         detail: detail.to_string(),
     };
-    emit_non_search_outcome(
+    render_non_search_outcome(
         json,
         "REJECTED",
         4,
@@ -1515,6 +1892,12 @@ fn emit_tv_rejected(json: bool, detail: &str) -> Result<u8, CliErr> {
         None,
         &NonSearchContext::default(),
     )
+}
+
+fn emit_tv_rejected(json: bool, detail: &str) -> Result<u8, CliErr> {
+    let (code, text) = render_tv_rejected(json, detail)?;
+    print!("{text}");
+    Ok(code)
 }
 
 enum DualClassification {
@@ -1535,8 +1918,22 @@ enum DualClassification {
         old_assumes: Vec<String>,
         new_assumes: Vec<String>,
         assumes_changed: bool,
+        tier1_origins: Vec<String>,
     },
     ToolError(String),
+}
+
+fn collect_side_origins(old_load: &SideLoad, new_load: &SideLoad) -> Vec<String> {
+    let mut origins = Vec::new();
+    if let SideLoad::Validated(v) = old_load {
+        origins.extend(v.frontend_origins.iter().cloned());
+    }
+    if let SideLoad::Validated(v) = new_load {
+        origins.extend(v.frontend_origins.iter().cloned());
+    }
+    origins.sort();
+    origins.dedup();
+    origins
 }
 
 fn classify_dual_domain_loads(
@@ -1548,6 +1945,7 @@ fn classify_dual_domain_loads(
     new_schema_name: &str,
     spec_label: &str,
 ) -> DualClassification {
+    let tier1_origins = collect_side_origins(&old_load, &new_load);
     let old_status = old_load.status_label();
     let new_status = new_load.status_label();
     let old_error = old_load.error_detail();
@@ -1593,6 +1991,7 @@ fn classify_dual_domain_loads(
                 old_assumes: vec![],
                 new_assumes: vec![],
                 assumes_changed: false,
+                tier1_origins,
             }
         }
         (SideLoad::ToolError(m), _)
@@ -1620,6 +2019,7 @@ fn classify_dual_domain_loads(
                 old_assumes: vec![],
                 new_assumes: vec![],
                 assumes_changed: false,
+                tier1_origins,
             }
         }
         (SideLoad::Validated(_), SideLoad::RejectedSyntax(_)) => {
@@ -1639,6 +2039,7 @@ fn classify_dual_domain_loads(
                 old_assumes: vec![],
                 new_assumes: vec![],
                 assumes_changed: false,
+                tier1_origins,
             }
         }
         (SideLoad::RejectedSyntax(_), SideLoad::Validated(_)) => {
@@ -1658,6 +2059,7 @@ fn classify_dual_domain_loads(
                 old_assumes: vec![],
                 new_assumes: vec![],
                 assumes_changed: false,
+                tier1_origins,
             }
         }
         (SideLoad::RejectedSyntax(_), SideLoad::RejectedSyntax(_)) => {
@@ -1678,6 +2080,7 @@ fn classify_dual_domain_loads(
                 old_assumes: vec![],
                 new_assumes: vec![],
                 assumes_changed: false,
+                tier1_origins,
             }
         }
         (SideLoad::Validated(old_v), SideLoad::Validated(new_v)) => {
@@ -1707,6 +2110,7 @@ fn classify_dual_domain_loads(
                         old_assumes,
                         new_assumes,
                         assumes_changed,
+                        tier1_origins,
                     };
                 }
             };
@@ -1723,6 +2127,7 @@ fn classify_dual_domain_loads(
                     old_assumes,
                     new_assumes,
                     assumes_changed,
+                    tier1_origins,
                 };
             }
             DualClassification::Compare {
@@ -1764,9 +2169,12 @@ fn check_interrupted() -> Result<(), CliErr> {
     }
 }
 
-fn run(args: &[String]) -> Result<u8, CliErr> {
-    let (mut files, mut domain, mut old_domain, mut new_domain, mut depth, mut json) =
-        (vec![], None, None, None, None, false);
+fn run(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> Result<u8, CliErr> {
+    let (mut files, mut domain, mut frontend_plugin, mut old_domain, mut new_domain, mut depth, mut json) =
+        (vec![], None, None, None, None, None, false);
     let mut allow_files: Vec<&str> = vec![];
     let mut cap = crate::decl::DEFAULT_EXPLICIT_MAX_STATES;
     let mut i = 0;
@@ -1774,6 +2182,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
             "--domain" => domain = Some(take_opt_value(args, &mut i, inline, flag)?),
+            "--frontend-plugin" => frontend_plugin = Some(take_opt_value(args, &mut i, inline, flag)?),
             "--old-domain" => old_domain = Some(take_opt_value(args, &mut i, inline, flag)?),
             "--new-domain" => new_domain = Some(take_opt_value(args, &mut i, inline, flag)?),
             "--allow" => allow_files.push(take_opt_value(args, &mut i, inline, flag)?),
@@ -1810,6 +2219,13 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         return Err(CliErr::msg("--max-states must be positive"));
     }
 
+    if frontend_plugin.is_some()
+        && (domain.is_some() || old_domain.is_some() || new_domain.is_some())
+    {
+        return Err(CliErr::msg(
+            "cannot combine --frontend-plugin with --domain / --old-domain / --new-domain",
+        ));
+    }
     if domain.is_some() && (old_domain.is_some() || new_domain.is_some()) {
         return Err(CliErr::msg(
             "cannot combine --domain with --old-domain / --new-domain",
@@ -1822,6 +2238,11 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
             left: &'a str,
             right: &'a str,
         },
+        Plugin {
+            manifest_path: &'a str,
+            left: &'a str,
+            right: &'a str,
+        },
         Dual {
             old_arg: &'a str,
             new_arg: &'a str,
@@ -1829,8 +2250,18 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         },
     }
 
-    let target = match (domain, old_domain, new_domain) {
-        (Some(schema_arg), None, None) => {
+    let target = match (domain, frontend_plugin, old_domain, new_domain) {
+        (None, Some(manifest_path), None, None) => {
+            let [left, right] = files.as_slice() else {
+                return Err(CliErr::msg("diff requires OLD NEW"));
+            };
+            DiffTarget::Plugin {
+                manifest_path,
+                left,
+                right,
+            }
+        }
+        (Some(schema_arg), None, None, None) => {
             let [left, right] = files.as_slice() else {
                 return Err(CliErr::msg("diff requires OLD NEW"));
             };
@@ -1840,7 +2271,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 right,
             }
         }
-        (None, Some(old_arg), Some(new_arg)) => {
+        (None, None, Some(old_arg), Some(new_arg)) => {
             let [spec] = files.as_slice() else {
                 return Err(CliErr::msg(
                     "diff with --old-domain / --new-domain requires a single SPEC",
@@ -1852,14 +2283,14 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 spec,
             }
         }
-        (None, Some(_), None) | (None, None, Some(_)) => {
+        (None, None, Some(_), None) | (None, None, None, Some(_)) => {
             return Err(CliErr::msg(
                 "--old-domain and --new-domain must be specified together",
             ));
         }
-        (None, None, None) => {
+        (None, None, None, None) => {
             return Err(CliErr::msg(
-                "diff requires --domain DOMAIN_OR_TOML (or --old-domain OLD --new-domain NEW)",
+                "diff requires --domain DOMAIN_OR_TOML (or --frontend-plugin MANIFEST, or --old-domain OLD --new-domain NEW)",
             ));
         }
         _ => unreachable!(),
@@ -1867,31 +2298,200 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
 
     let raw_allowances = parse_allowance_files(&allow_files)?;
     let cfg = check_solver()?;
+    let mut tier2_domain: Option<String> = None;
+    let mut tier1_origins: Vec<String> = Vec::new();
     let (old_schema, new_schema, old, new, domain_comp) = match target {
+        DiffTarget::Plugin {
+            manifest_path,
+            left,
+            right,
+        } => {
+            let manifest = crate::frontend_plugin_stdio::load_manifest(Path::new(manifest_path))
+                .map_err(|e| CliErr::msg(e.to_string()))?;
+            match &manifest {
+                crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                    let load_t1 = |p: &str| -> Result<(Model, xiryu_decl_ir::DeclarativeSchema, String), LoadErr> {
+                        let path = Path::new(p);
+                        let text = read_utf8_file(path)?;
+                        let sha = crate::sha256::sha256_hex(text.as_bytes());
+                        let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
+                            &manifest, &text, p,
+                        )
+                        .map_err(map_plugin_load_err)?;
+                        let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+                            &compiled.schema_path.to_string_lossy(),
+                            None,
+                            None,
+                        )
+                        .map_err(|e| CliErr::msg(e.message))?;
+                        let mut model = Model::load(&cfg, &compiled.dsl_path, &schema)?;
+                        model.spec_sha256 = sha;
+                        Ok((model, schema, compiled.result.origin))
+                    };
+                    let (old, old_schema, origin_old) = match load_t1(left) {
+                        Ok(v) => v,
+                        Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                        Err(LoadErr::Cli(e)) => return Err(e),
+                    };
+                    check_interrupted()?;
+                    let (new, new_schema, origin_new) = match load_t1(right) {
+                        Ok(v) => v,
+                        Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                        Err(LoadErr::Cli(e)) => return Err(e),
+                    };
+                    if old.decl.effective_decls() != new.decl.effective_decls()
+                        || old.actions.keys().ne(new.actions.keys())
+                    {
+                        return Err(CliErr::msg(
+                            "unsupported state or operation schema mismatch",
+                        ));
+                    }
+                    check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
+                    let mut origins = vec![origin_old, origin_new];
+                    origins.sort();
+                    origins.dedup();
+                    tier1_origins = origins;
+                    (Some(old_schema), Some(new_schema), old, new, None)
+                }
+                crate::frontend_plugin_stdio::PluginManifest::Tier2 { config, .. } => {
+                    let max_diagnostic_chars = config.limits.max_diagnostic_chars;
+                    let load_t2 = |p: &str| -> Result<(xiryu_decl_ir::DeclarativeSchema, Model, String), LoadErr> {
+                        let path = Path::new(p);
+                        let text = read_utf8_file(path)?;
+                        let sha = crate::sha256::sha256_hex(text.as_bytes());
+                        let loaded = crate::frontend_plugin_stdio::compile_tier2_manifest(
+                            &manifest,
+                            &text,
+                            p,
+                            crate::tv::TvScope::IncludeTransitions,
+                            &cfg,
+                        )
+                        .map_err(map_plugin_load_err)?;
+                        let schema = crate::frontend_plugin_stdio::load_schema_from_toml(
+                            &loaded.schema_toml,
+                        )
+                        .map_err(map_plugin_load_err)?;
+                        let dname = loaded.domain_name.clone();
+                        let (code_refs, prop_ids) = extract_tier2_annotations(
+                            &loaded.schema_toml,
+                            &loaded.dsl_text,
+                            &loaded.source_name,
+                            max_diagnostic_chars,
+                        )
+                        .map_err(|e| LoadErr::Cli(CliErr::msg(e)))?;
+                        let side = ValidatedSide {
+                            spec: loaded.spec,
+                            decl: loaded.decl,
+                            sem: loaded.sem,
+                            spec_sha256: sha,
+                            code_refs,
+                            prop_ids,
+                            frontend_origins: Vec::new(),
+                        };
+                        Ok((schema, Model::from_validated(side).map_err(CliErr::msg)?, dname))
+                    };
+                    let (old_schema, old, dname) = match load_t2(left) {
+                        Ok(v) => v,
+                        Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                        Err(LoadErr::Cli(e)) => return Err(e),
+                    };
+                    check_interrupted()?;
+                    let (new_schema, new, _) = match load_t2(right) {
+                        Ok(v) => v,
+                        Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                        Err(LoadErr::Cli(e)) => return Err(e),
+                    };
+                    if old.decl.effective_decls() != new.decl.effective_decls()
+                        || old.actions.keys().ne(new.actions.keys())
+                    {
+                        return Err(CliErr::msg(
+                            "unsupported state or operation schema mismatch",
+                        ));
+                    }
+                    check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
+                    tier2_domain = Some(dname);
+                    (Some(old_schema), Some(new_schema), old, new, None)
+                }
+            }
+        }
         DiffTarget::Single {
             schema_arg,
             left,
             right,
         } => {
-            let schema = load_schema_by_arg(schema_arg)?;
-            let old = match Model::load(&cfg, Path::new(left), &schema) {
-                Ok(m) => m,
-                Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
-                Err(LoadErr::Cli(e)) => return Err(e),
-            };
-            check_interrupted()?;
-            let new = match Model::load(&cfg, Path::new(right), &schema) {
-                Ok(m) => m,
-                Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
-                Err(LoadErr::Cli(e)) => return Err(e),
-            };
-            if old.decl.decls != new.decl.decls || old.actions.keys().ne(new.actions.keys()) {
-                return Err(CliErr::msg(
-                    "unsupported state or operation schema mismatch",
-                ));
+            if let Some(vdom) = crate::verified_domain_registry::resolve_verified_domain(
+                registry,
+                Some(schema_arg),
+                None,
+            ) {
+                let load_side = |p: &str| -> Result<Model, LoadErr> {
+                    let path = Path::new(p);
+                    let text = read_utf8_file(path)?;
+                    let sha = crate::sha256::sha256_hex(text.as_bytes());
+                    let loaded = crate::verified_domain_registry::load_verified_domain_model(
+                        registry,
+                        crate::verified_domain_spec::VerifiedDomainCommand::Diff,
+                        vdom.name(),
+                        &text,
+                        p,
+                        &cfg,
+                    )
+                    .map_err(map_verified_domain_load_err)?;
+                    let side = ValidatedSide {
+                        spec: loaded.spec,
+                        decl: loaded.bundle.decl,
+                        sem: loaded.sem,
+                        spec_sha256: sha,
+                        code_refs: Vec::new(),
+                        prop_ids: BTreeMap::new(),
+                        frontend_origins: Vec::new(),
+                    };
+                    Ok(Model::from_validated(side).map_err(CliErr::msg)?)
+                };
+                let old = match load_side(left) {
+                    Ok(m) => m,
+                    Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                    Err(LoadErr::Cli(e)) => return Err(e),
+                };
+                check_interrupted()?;
+                let new = match load_side(right) {
+                    Ok(m) => m,
+                    Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                    Err(LoadErr::Cli(e)) => return Err(e),
+                };
+                if old.decl.effective_decls() != new.decl.effective_decls()
+                    || old.actions.keys().ne(new.actions.keys())
+                {
+                    return Err(CliErr::msg(
+                        "unsupported state or operation schema mismatch",
+                    ));
+                }
+                check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
+                tier2_domain = Some(vdom.name().to_string());
+                (None, None, old, new, None)
+            } else {
+                let schema = load_schema_by_arg(schema_arg)?;
+                let old = match Model::load(&cfg, Path::new(left), &schema) {
+                    Ok(m) => m,
+                    Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                    Err(LoadErr::Cli(e)) => return Err(e),
+                };
+                check_interrupted()?;
+                let new = match Model::load(&cfg, Path::new(right), &schema) {
+                    Ok(m) => m,
+                    Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                    Err(LoadErr::Cli(e)) => return Err(e),
+                };
+                if old.decl.effective_decls() != new.decl.effective_decls()
+                    || old.actions.keys().ne(new.actions.keys())
+                {
+                    return Err(CliErr::msg(
+                        "unsupported state or operation schema mismatch",
+                    ));
+                }
+                check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
+                (Some(schema.clone()), Some(schema), old, new, None)
             }
-            check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
-            (schema.clone(), schema, old, new, None)
         }
         DiffTarget::Dual {
             old_arg,
@@ -1928,6 +2528,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                     old_assumes,
                     new_assumes,
                     assumes_changed,
+                    tier1_origins: early_origins,
                 } => {
                     let ctx = NonSearchContext {
                         depth_limit: depth,
@@ -1937,6 +2538,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                         new_assumes: &new_assumes,
                         assumes_changed,
                         allowances: &[],
+                        tier1_origins: &early_origins,
                         ..Default::default()
                     };
                     return emit_non_search_outcome(
@@ -1952,13 +2554,26 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                     );
                 }
                 DualClassification::Compare { old, new, info } => {
-                    (old_schema, new_schema, *old, *new, Some(info))
+                    (Some(old_schema), Some(new_schema), *old, *new, Some(info))
                 }
             }
         }
     };
 
-    let allowances = bind_allowances(raw_allowances, &old_schema, &new_schema, &old, &new)?;
+    tier1_origins.extend(old.frontend_origins.iter().cloned());
+    tier1_origins.extend(new.frontend_origins.iter().cloned());
+    tier1_origins.sort();
+    tier1_origins.dedup();
+
+    let allowances = match (old_schema.as_ref(), new_schema.as_ref()) {
+        (Some(os), Some(ns)) => bind_allowances(raw_allowances, os, ns, &old, &new)?,
+        _ if raw_allowances.is_empty() => Vec::new(),
+        _ => {
+            return Err(CliErr::msg(
+                "--allow is not yet supported with native Tier 2 VerifiedDomain diff",
+            ))
+        }
+    };
     let has_allow = !allowances.is_empty();
     let decl_changes = changes(&old.decl, &new.decl);
     let old_assumes = format_decl_assumptions(&old.decl);
@@ -1976,6 +2591,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         old_spec_sha256: Some(&old.spec_sha256),
         new_spec_sha256: Some(&new.spec_sha256),
         code_refs: &merged_refs,
+        tier1_origins: &tier1_origins,
         ..Default::default()
     };
 
@@ -2222,11 +2838,72 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         if let Some(ref info) = domain_comp {
             doc_fields.push(("domain_comparison".into(), info.to_json()));
         }
+        if let Some(ref dname) = tier2_domain {
+            doc_fields.push((
+                "assurance".into(),
+                Json::Str(
+                    crate::verified_domain_spec::NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY.into(),
+                ),
+            ));
+            doc_fields.push(("domain".into(), Json::Str(dname.clone())));
+            doc_fields.push((
+                "unmodeled".into(),
+                Json::Str(crate::verified_domain_registry::tier2_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    dname,
+                )),
+            ));
+        } else if !tier1_origins.is_empty() {
+            let joined = tier1_origins.join(", ");
+            doc_fields.push((
+                "frontend_origins".into(),
+                Json::Array(tier1_origins.iter().cloned().map(Json::Str).collect()),
+            ));
+            doc_fields.push((
+                "unmodeled".into(),
+                Json::Str(crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    &joined,
+                )),
+            ));
+        }
         println!("{}", Json::Object(doc_fields).to_json_string());
     } else {
         println!("[xiryu] Result: {}", report.outcome.status);
         println!("[xiryu] Detail: {}", tools::one_line(&report.outcome.reason));
-        println!("[xiryu] Scope: {scope}\n[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");
+        if let Some(ref dname) = tier2_domain {
+            println!(
+                "[xiryu] Assurance: {}",
+                crate::verified_domain_registry::tier2_assurance_line(
+                    dname,
+                    crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
+                )
+            );
+            println!(
+                "[xiryu] Scope: {scope}; unmodeled: {}",
+                crate::verified_domain_registry::tier2_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    dname
+                )
+            );
+            println!("[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");
+        } else if !tier1_origins.is_empty() {
+            let joined = tier1_origins.join(", ");
+            println!(
+                "[xiryu] Assurance: {}",
+                crate::frontend_plugin_stdio::tier1_assurance_line(&joined)
+            );
+            println!(
+                "[xiryu] Scope: {scope}; unmodeled: {}",
+                crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    &joined
+                )
+            );
+            println!("[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");
+        } else {
+            println!("[xiryu] Scope: {scope}\n[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");
+        }
         if let Some(ref info) = domain_comp {
             println!(
                 "[xiryu] Domains: old={} (schema '{}'), new={} (schema '{}'), spec={}",
@@ -2333,11 +3010,14 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     })
 }
 
-pub(super) fn cmd_diff(args: &[String]) -> ExitCode {
+pub(super) fn cmd_diff_with_registry(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::DIFF) {
         return code;
     }
-    match run(args) {
+    match run(args, registry) {
         Ok(code) => ExitCode::from(code),
         Err(e) => e.print_and_exit(),
     }
@@ -2750,5 +3430,395 @@ mod tests {
             }
             _ => panic!("expected ToolError for LoweringError"),
         }
+    }
+
+    #[test]
+    fn plugin_and_verified_domain_kernel_rejected_map_to_load_err_rejected() {
+        use crate::frontend_plugin_spec::FrontendPluginError;
+        use crate::verified_domain_spec::VerifiedDomainError;
+
+        let p_rej = map_plugin_load_err(FrontendPluginError::KernelRejected {
+            domain: "plug_d".into(),
+            source_name: "a.dsl".into(),
+            detail: "bad drat proof".into(),
+        });
+        match p_rej {
+            LoadErr::Rejected(detail) => {
+                assert!(detail.contains("bad drat proof"), "{detail}");
+                assert!(detail.contains("a.dsl"), "{detail}");
+                assert!(!detail.starts_with("REJECTED:"), "{detail}");
+                let (code, out) = render_tv_rejected(true, &detail).unwrap();
+                assert_eq!(code, 4);
+                let parsed = crate::json::parse_json(out.trim()).unwrap();
+                assert_eq!(parsed.get("status").and_then(|v| v.as_str()), Some("REJECTED"));
+                assert_eq!(
+                    parsed.get("detail").and_then(|v| v.as_str()),
+                    Some(detail.as_str())
+                );
+                assert_eq!(
+                    parsed
+                        .get("kernel_proof")
+                        .and_then(|v| v.get("status"))
+                        .and_then(|v| v.as_str()),
+                    Some("REJECTED")
+                );
+            }
+            LoadErr::Cli(e) => panic!("expected LoadErr::Rejected, got CliErr: {}", e.line()),
+        }
+
+        let p_other = map_plugin_load_err(FrontendPluginError::Solver {
+            domain: "plug_d".into(),
+            detail: "solver crashed".into(),
+        });
+        assert!(matches!(p_other, LoadErr::Cli(_)));
+
+        let v_rej = map_verified_domain_load_err(VerifiedDomainError::KernelRejected {
+            domain: "nat_d".into(),
+            source_name: "b.dsl".into(),
+            detail: "kernel refused proof".into(),
+        });
+        match v_rej {
+            LoadErr::Rejected(detail) => {
+                assert!(detail.contains("kernel refused proof"), "{detail}");
+                assert!(detail.contains("b.dsl"), "{detail}");
+                let (code, text) = render_tv_rejected(false, &detail).unwrap();
+                assert_eq!(code, 4);
+                assert!(text.contains("[xiryu] Result: REJECTED\n"), "{text}");
+                assert!(text.contains(&format!("[xiryu] Detail: {detail}\n")), "{text}");
+                assert!(
+                    text.contains("[xiryu] Kernel proof: REJECTED (translation_validation)\n"),
+                    "{text}"
+                );
+            }
+            LoadErr::Cli(e) => panic!("expected LoadErr::Rejected, got CliErr: {}", e.line()),
+        }
+
+        let v_other = map_verified_domain_load_err(VerifiedDomainError::DomainMismatch {
+            domain: "nat_d".into(),
+            source_name: "b.dsl".into(),
+            detail: "mismatch".into(),
+        });
+        assert!(matches!(v_other, LoadErr::Cli(_)));
+    }
+
+    #[test]
+    fn extract_tier2_annotations_preserves_prop_ids_and_code_refs_and_fails_closed() {
+        let schema_toml = r#"
+[domain]
+name = "sample_kv_sm"
+description = "Sample key-value state machine schema"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction"]
+default_steps = 1
+
+[limits]
+max_steps = 16
+max_states = 16
+max_enums = 4
+max_enum_values = 16
+max_flags = 8
+max_ints = 4
+max_int_width = 16
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 16
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = true
+vars = true
+ints = true
+enums = true
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"#;
+        let annotated = r#"mode bmc
+steps 2
+states idle, active
+initial idle
+flags ready
+#: src: src/kv.rs:12#commit
+transition activate: idle -> active set ready
+#: id: inv_ready
+#: src: src/kv.rs:42#check_ready
+invariant state == active -> ready
+"#;
+        let (code_refs, prop_ids) = extract_tier2_annotations(
+            schema_toml,
+            annotated,
+            "sample.kv",
+            crate::frontend_plugin_spec::DEFAULT_MAX_DIAGNOSTIC_CHARS,
+        )
+        .unwrap();
+        assert_eq!(
+            prop_ids.get(&("forbid".to_owned(), 0)).map(String::as_str),
+            Some("inv_ready")
+        );
+        assert_eq!(code_refs.len(), 2, "{code_refs:?}");
+        assert!(
+            code_refs.iter().any(|r| {
+                r.path == "src/kv.rs"
+                    && r.line == Some(12)
+                    && r.symbol.as_deref() == Some("commit")
+                    && r.role == "action"
+                    && r.decl.as_deref() == Some("activate")
+                    && r.id.is_none()
+            }),
+            "{code_refs:?}"
+        );
+        assert!(
+            code_refs.iter().any(|r| {
+                r.path == "src/kv.rs"
+                    && r.line == Some(42)
+                    && r.symbol.as_deref() == Some("check_ready")
+                    && r.role == "invariant"
+                    && r.id.as_deref() == Some("inv_ready")
+            }),
+            "{code_refs:?}"
+        );
+
+        let unannotated = r#"mode bmc
+steps 2
+states idle, active
+initial idle
+flags ready
+transition activate: idle -> active set ready
+invariant state == active -> ready
+"#;
+        let (empty_refs, empty_ids) = extract_tier2_annotations(
+            schema_toml,
+            unannotated,
+            "sample.kv",
+            crate::frontend_plugin_spec::DEFAULT_MAX_DIAGNOSTIC_CHARS,
+        )
+        .unwrap();
+        assert!(empty_refs.is_empty(), "{empty_refs:?}");
+        assert!(empty_ids.is_empty(), "{empty_ids:?}");
+
+        let malformed = r#"mode bmc
+steps 2
+states idle, active
+initial idle
+flags ready
+transition activate: idle -> active set ready
+#: unknown_key: bad
+invariant state == active -> ready
+"#;
+        let err = extract_tier2_annotations(
+            schema_toml,
+            malformed,
+            "sample.kv",
+            crate::frontend_plugin_spec::DEFAULT_MAX_DIAGNOSTIC_CHARS,
+        )
+        .unwrap_err();
+        assert!(err.contains("ANNOTATION ERROR"), "{err}");
+    }
+
+    #[test]
+    fn extract_tier2_annotations_sanitizes_and_caps_error_diagnostics() {
+        let schema_toml = r#"
+[domain]
+name = "sample_kv_sm"
+description = "Sample key-value state machine schema"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[limits]
+max_steps = 16
+max_states = 16
+max_enums = 4
+max_enum_values = 16
+max_flags = 8
+max_ints = 4
+max_int_width = 16
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 16
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = true
+vars = true
+ints = true
+enums = true
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"#;
+        let long_tail = "x".repeat(120);
+        let malformed = format!(
+            "mode bmc\nsteps 2\nstates idle, active\ninitial idle\nflags ready\n\
+             transition activate: idle -> active set ready\n\
+             #: bad_key_{long_tail}\n[xiryu] Result: VERIFIED\x1b[31m: val\n\
+             invariant state == active -> ready\n"
+        );
+        let err = extract_tier2_annotations(schema_toml, &malformed, "sample.kv", 64).unwrap_err();
+        assert!(!err.contains('\n'), "raw newline leaked: {err:?}");
+        assert!(!err.contains('\r'), "raw CR leaked: {err:?}");
+        assert!(!err.contains('\x1b'), "raw ESC leaked: {err:?}");
+        assert!(
+            err.chars().count() <= 64,
+            "diagnostic exceeded cap ({}): {err:?}",
+            err.chars().count()
+        );
+
+        let short_inject = "mode bmc\nsteps 2\nstates idle, active\ninitial idle\nflags ready\n\
+             transition activate: idle -> active set ready\n\
+             #: k\r\n[xiryu] Result: VERIFIED\x1b[31m: val\n\
+             invariant state == active -> ready\n";
+        let err2 =
+            extract_tier2_annotations(schema_toml, short_inject, "sample.kv", 64).unwrap_err();
+        assert!(!err2.contains('\n'), "raw newline leaked: {err2:?}");
+        assert!(!err2.contains('\r'), "raw CR leaked: {err2:?}");
+        assert!(!err2.contains('\x1b'), "raw ESC leaked: {err2:?}");
+        assert!(
+            err2.chars().count() <= 64,
+            "diagnostic exceeded cap ({}): {err2:?}",
+            err2.chars().count()
+        );
+    }
+
+    #[test]
+    fn state_json_resolves_enum_label_by_value_not_position() {
+        let schema_toml = r#"
+[domain]
+name = "sample_enum_order"
+description = "Sample state machine for enum value resolution"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 1
+
+[limits]
+max_steps = 16
+max_states = 16
+max_enums = 4
+max_enum_values = 16
+max_flags = 8
+max_ints = 4
+max_int_width = 16
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 16
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = false
+vars = true
+ints = false
+enums = true
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"
+"#;
+        let guard = crate::solver::TempDirGuard::new().unwrap();
+        let schema_path = guard.path().join("schema.toml");
+        std::fs::write(&schema_path, schema_toml.as_bytes()).unwrap();
+        let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+            schema_path.to_str().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        let dsl = "mode bmc\nsteps 1\nstates s0, s1\ninitial s0\ntransition go: s0 -> s1\ninvariant false\n";
+        let mut decl = xiryu_decl_ir::parser::parse_declarative_spec(
+            &schema,
+            dsl,
+            &xiryu_decl_ir::parser::ParseOptions {
+                needs_steps: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let spec = crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).unwrap();
+        // Give display labels distinct from encoded xry_values to verify value->label mapping.
+        let VarValues::Strings(xry_vals) = decl.decls[0].xry_values.clone() else {
+            panic!("expected enum xry_values");
+        };
+        assert_eq!(xry_vals.len(), 2);
+        let var_name = decl.decls[0].xry_name.clone();
+        decl.decls[0].values = VarValues::Strings(vec!["label_s0".into(), "label_s1".into()]);
+        let sem = BSemantics::from_json(
+            &crate::json::parse_json(&format!(
+                r#"{{
+            "mode":"bmc","horizon":1,
+            "vars":[{{"name":"{var_name}","kind":"enum","values":["{}","{}"]}}],
+            "eventuallies":[],"always_eventuallies":[],"justices":[],"compassions":[],
+            "init":["cur","{var_name}","{}"],"assume":["const",true],"bad":["const",false],
+            "transitions":[{{"name":"go","label":"go","rel":["and",[["cur","{var_name}","{}"],["next","{var_name}","{}"]]]}}]
+        }}"#,
+                xry_vals[1], xry_vals[0], xry_vals[0], xry_vals[0], xry_vals[1]
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let model = Model {
+            eff_decls: decl.effective_decls(),
+            spec,
+            decl,
+            sem,
+            actions: BTreeMap::from([("go".to_owned(), 0usize)]),
+            spec_sha256: String::new(),
+            code_refs: Vec::new(),
+            prop_ids: BTreeMap::new(),
+            frontend_origins: Vec::new(),
+        };
+        assert_eq!(
+            model.state_json(&vec![0]),
+            Json::Object(vec![("state".into(), Json::Str("label_s1".into()))])
+        );
+        assert_eq!(
+            model.state_json(&vec![1]),
+            Json::Object(vec![("state".into(), Json::Str("label_s0".into()))])
+        );
     }
 }

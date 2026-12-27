@@ -9,16 +9,23 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use xiryu_decl_ir::ast::{DeclarativeSchema, DeclarativeSpec, SourceLine, VarKind, VarValues};
+use xiryu_decl_ir::ast::{
+    DeclError, DeclarativeSchema, DeclarativeSpec, PropertyParam, SourceLine, VarKind, VarValues,
+};
 use xiryu_decl_ir::expr::{resolve_includes, strip_optional_when};
 use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
 use xiryu_decl_ir::schema::{
     split_balanced_call, BAG_CLAUSE_KEYWORDS, CLAUSE_KEYWORDS, MAP_CLAUSE_KEYWORDS,
     QUEUE_CLAUSE_KEYWORDS,
 };
+use xiryu_decl_ir::step_macro_impl::DefaultStepMacroPlanner;
+use xiryu_decl_ir::step_macro_spec::{
+    StepMacroCallRequest, StepMacroDef, StepMacroExpansion, StepMacroLimits, StepMacroPlanner,
+    StepMacroRole, StepMacroStepBody,
+};
 use xiryu_decl_ir::DeclErrorKind;
 use xiryu_decl_semantics::build_semantics;
-use xiryu_decl_xry::emit_xry;
+use xiryu_decl_xry::emit_xry_checked;
 
 use crate::cli::tools::CliErr;
 use crate::cnf::{Mode, Spec};
@@ -34,6 +41,11 @@ use crate::meta_common::{
     identify_violated_properties, make_worker_solver_cfg, printable, split_top_level_and,
     split_top_level_imp, strengthen_int_comparisons, summarize_property_non_triviality,
     Mutant, Mutants, PropertyCheckOutcome, PropertyEntry,
+};
+use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+use crate::meta_origin_spec::{
+    MetaOriginPolicy, MetaOutcomeKind, MetaRole, MetaTargetCategory, MetaTargetRecord,
+    SpecMetaOrigin,
 };
 use crate::solver::{verify_kernel_protocol, SolveError, SolverConfig};
 use crate::tv::validate_translation;
@@ -262,6 +274,8 @@ struct MutantCase {
     kind: String,
     assume_target: String,
     line_idx: usize,
+    meta_group: Option<String>,
+    meta_role: Option<MetaRole>,
 }
 
 fn add_decl_mutant(
@@ -288,6 +302,8 @@ fn add_decl_mutant(
         kind: kind.to_string(),
         assume_target,
         line_idx,
+        meta_group: None,
+        meta_role: None,
     });
 }
 
@@ -542,17 +558,27 @@ fn mutate_clauses_when(
     }
 }
 
-fn generate_decl_mutants(
-    schema: &DeclarativeSchema,
-    decl_spec: &DeclarativeSpec,
-    resolved_lines: &[SourceLine],
-    root_source_name: Option<&str>,
-) -> Vec<MutantCase> {
-    let original_lines: Vec<&str> = resolved_lines.iter().map(|sl| sl.text.as_str()).collect();
-    let mut mutants = Vec::new();
-    let mut seen_texts: HashSet<String> = HashSet::new();
+fn collect_ascii_idents(text: &str, out: &mut HashSet<String>) {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            out.insert(text[start..i].to_string());
+        } else {
+            i += 1;
+        }
+    }
+}
 
-    let mut allowed_kws: HashSet<&str> = HashSet::new();
+#[allow(clippy::too_many_arguments)]
+fn build_decl_allowed_clause_kws<'a>(schema: &'a DeclarativeSchema) -> (HashSet<&'a str>, &'a str) {
+    let mut allowed_kws: HashSet<&'a str> = HashSet::new();
     for &k in CLAUSE_KEYWORDS {
         if k != "havoc" && k != "apply" {
             allowed_kws.insert(k);
@@ -582,8 +608,453 @@ fn generate_decl_mutants(
     if let Some(hk) = schema.keywords.get("havoc") {
         allowed_kws.insert(hk.as_str());
     }
+    (allowed_kws, apply_kw)
+}
+
+struct DeclStepMacroCtx {
+    defs: Vec<StepMacroDef>,
+    limits: StepMacroLimits,
+    used_idents: HashSet<String>,
+    bv_counter: usize,
+}
+
+impl DeclStepMacroCtx {
+    fn new(schema: &DeclarativeSchema, original_lines: &[&str]) -> Self {
+        let mut defs: Vec<StepMacroDef> = schema.step_macros.values().cloned().collect();
+        defs.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut used_idents: HashSet<String> = HashSet::new();
+        if !defs.is_empty() {
+            for line in original_lines {
+                collect_ascii_idents(line, &mut used_idents);
+            }
+            for k in schema.expr_macros.keys() {
+                used_idents.insert(k.clone());
+            }
+            for kw in schema.keywords.values() {
+                used_idents.insert(kw.clone());
+            }
+            for def in &defs {
+                for st in &def.steps {
+                    if let StepMacroStepBody::Leaf { ref clauses } = st.body {
+                        collect_ascii_idents(clauses, &mut used_idents);
+                    }
+                }
+            }
+        }
+        let limits = StepMacroLimits {
+            max_step_macros: schema.limits.max_step_macros,
+            max_steps_per_macro: schema.limits.max_steps_per_macro,
+            max_step_macro_depth: schema.limits.max_step_macro_depth,
+            max_expanded_steps_per_sequence: schema.limits.max_sequence_steps,
+        };
+        Self {
+            defs,
+            limits,
+            used_idents,
+            bv_counter: 0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn expand_call(
+        &mut self,
+        schema: &DeclarativeSchema,
+        states: &[String],
+        seq_name: &str,
+        call_label: &str,
+        call_raw: &str,
+        file: &Option<String>,
+        line_no: usize,
+    ) -> Option<StepMacroExpansion> {
+        let (macro_name, args) = split_balanced_call(call_raw.trim())?;
+        let req = StepMacroCallRequest {
+            sequence_name: seq_name.to_string(),
+            call_label: call_label.to_string(),
+            macro_name,
+            args,
+            sequence_enabled: schema.features.sequences,
+            existing_step_labels: HashSet::new(),
+            source_file: file.clone(),
+            source_line: Some(line_no),
+            frontend_origin: None,
+        };
+        let mut alloc_fresh = || loop {
+            let name = format!("_smmeta{}", self.bv_counter);
+            self.bv_counter += 1;
+            if self.used_idents.insert(name.clone()) {
+                return name;
+            }
+        };
+        let sm_planner = DefaultStepMacroPlanner;
+        let mut resolve_meta_arg =
+            |_mname: &str, param: &PropertyParam, raw_arg: &str| -> Result<String, DeclError> {
+                if param.kind == "state_or_flag" {
+                    if let Some(st_name) = raw_arg.strip_prefix("state:") {
+                        return Ok(format!("(state == {st_name})"));
+                    }
+                    if let Some(fl_name) = raw_arg.strip_prefix("flag:") {
+                        return Ok(fl_name.to_string());
+                    }
+                    if states.iter().any(|s| s == raw_arg) {
+                        return Ok(format!("(state == {raw_arg})"));
+                    }
+                }
+                Ok(raw_arg.to_string())
+            };
+        sm_planner
+            .expand_call_validated(
+                &self.defs,
+                &req,
+                &self.limits,
+                &mut alloc_fresh,
+                &mut resolve_meta_arg,
+            )
+            .ok()
+    }
+}
+
+fn normalize_inline_step_clauses(raw: &str) -> String {
+    raw.split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn wrap_sequence_replacement(
+    original_lines: &[&str],
+    idx: usize,
+    inline_prefix: &str,
+    inline_suffix: &str,
+    replacement_block: &str,
+) -> String {
+    if inline_prefix.is_empty() && inline_suffix.is_empty() {
+        decl_replace_line(original_lines, idx, replacement_block)
+    } else if replacement_block.contains('\n') {
+        let wrapped = format!("{inline_prefix}\n{replacement_block}\n{inline_suffix}");
+        decl_replace_line(original_lines, idx, &wrapped)
+    } else {
+        let wrapped = format!("{inline_prefix}{replacement_block}{inline_suffix}");
+        decl_replace_line(original_lines, idx, &wrapped)
+    }
+}
+
+fn disable_step_replacement(
+    lbl: &str,
+    body: &str,
+    indent: &str,
+    allowed_kws: &HashSet<&str>,
+) -> Option<(&'static str, String)> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(arrow_pos) = split_top_level_arrow_imp(trimmed) {
+        let guard_s = trimmed[..arrow_pos].trim();
+        let eff_s = trimmed[arrow_pos + 2..].trim();
+        if guard_s == "false" {
+            return None;
+        }
+        Some((
+            "guard -> false",
+            format!("{indent}step {lbl}: false => {eff_s}"),
+        ))
+    } else {
+        let spans = find_clause_spans(trimmed, allowed_kws);
+        if let Some(when_idx) = spans.iter().position(|(_, _, kw)| kw == "when") {
+            let (ws, we, _) = spans[when_idx];
+            let nx = spans.get(when_idx + 1).map(|s| s.0).unwrap_or(trimmed.len());
+            if trimmed[we..nx].trim() == "false" {
+                return None;
+            }
+            let new_cl = format!(
+                "{}when false {}",
+                &trimmed[..ws],
+                trimmed[nx..].trim_start()
+            )
+            .trim()
+            .to_string();
+            Some(("disable transition", format!("{indent}step {lbl}: {new_cl}")))
+        } else {
+            Some((
+                "disable transition",
+                format!("{indent}step {lbl}: when false {trimmed}"),
+            ))
+        }
+    }
+}
+
+fn mutate_sequence_entry(
+    schema: &DeclarativeSchema,
+    states: &[String],
+    original_lines: &[&str],
+    allowed_kws: &HashSet<&str>,
+    apply_kw: &str,
+    step_macro_ctx: &mut DeclStepMacroCtx,
+    mutants: &mut Vec<MutantCase>,
+    seen_texts: &mut HashSet<String>,
+    idx: usize,
+    file: &Option<String>,
+    line_no: usize,
+    loc: &str,
+    seq_name: &str,
+    inner_line: &str,
+    inline_prefix: &str,
+    inline_suffix: &str,
+    line_allow_mode: Option<AllowMode>,
+) {
+    if inner_line.is_empty() {
+        return;
+    }
+    let has_wrapper = !inline_prefix.is_empty() || !inline_suffix.is_empty();
+    let wrap_mutated = |replacement_block: &str| -> String {
+        wrap_sequence_replacement(original_lines, idx, inline_prefix, inline_suffix, replacement_block)
+    };
+
+    let (eword, erest) = split_head_rest(inner_line);
+    if eword == "step" {
+        if let Some((lbl_raw, body_raw)) = erest.split_once(':') {
+            let lbl = lbl_raw.trim();
+            let body = body_raw.trim();
+            let local_lines = [inner_line];
+            let (target_lines, target_idx): (&[&str], usize) = if has_wrapper {
+                (&local_lines, 0)
+            } else {
+                (original_lines, idx)
+            };
+            let mut local_muts: Vec<MutantCase> = Vec::new();
+            let mut local_seen: HashSet<String> = HashSet::new();
+            let (out_muts, out_seen): (&mut Vec<MutantCase>, &mut HashSet<String>) =
+                if has_wrapper {
+                    (&mut local_muts, &mut local_seen)
+                } else {
+                    (&mut *mutants, &mut *seen_texts)
+                };
+            let before_len = out_muts.len();
+            if let Some(arrow_pos) = split_top_level_arrow_imp(body) {
+                let guard_s = body[..arrow_pos].trim();
+                let eff_s = body[arrow_pos + 2..].trim();
+                if !guard_s.is_empty() && guard_s != "true" {
+                    add_decl_mutant(
+                        out_muts,
+                        out_seen,
+                        format!("{loc}{inner_line}  [guard -> true]"),
+                        decl_replace_line(
+                            target_lines,
+                            target_idx,
+                            &format!("step {lbl}: true => {eff_s}"),
+                        ),
+                        line_allow_mode,
+                        "weaken_guard_drop",
+                        String::new(),
+                        idx,
+                    );
+                    let conjuncts = split_top_level_and(guard_s);
+                    if conjuncts.len() >= 2 {
+                        for (ci, conj) in conjuncts.iter().enumerate() {
+                            let kept: Vec<&str> = conjuncts
+                                .iter()
+                                .enumerate()
+                                .filter(|&(j, _)| j != ci)
+                                .map(|(_, s)| s.as_str())
+                                .collect();
+                            add_decl_mutant(
+                                out_muts,
+                                out_seen,
+                                format!("{loc}{inner_line}  [drop guard conjunct: {conj}]"),
+                                decl_replace_line(
+                                    target_lines,
+                                    target_idx,
+                                    &format!("step {lbl}: {} => {eff_s}", kept.join(" and ")),
+                                ),
+                                line_allow_mode,
+                                "weaken_guard_conjunct",
+                                String::new(),
+                                idx,
+                            );
+                        }
+                    }
+                }
+            } else if !body.is_empty() {
+                let pfx = format!("step {lbl}:");
+                mutate_clauses_when(
+                    schema,
+                    target_lines,
+                    allowed_kws,
+                    apply_kw,
+                    out_muts,
+                    out_seen,
+                    target_idx,
+                    loc,
+                    inner_line,
+                    &pfx,
+                    body,
+                    line_allow_mode,
+                    true,
+                );
+            }
+            if has_wrapper {
+                for mut lm in local_muts {
+                    let replacement_block = lm.mutated_text.trim_end_matches('\n');
+                    let full_text = wrap_mutated(replacement_block);
+                    if !seen_texts.insert(full_text.clone()) {
+                        continue;
+                    }
+                    lm.mutated_text = full_text;
+                    lm.line_idx = idx;
+                    lm.meta_group = Some(format!("sequence:{seq_name}"));
+                    mutants.push(lm);
+                }
+            } else {
+                for m in &mut mutants[before_len..] {
+                    m.meta_group = Some(format!("sequence:{seq_name}"));
+                }
+            }
+        }
+    } else if eword == "apply" {
+        if let Some((lbl_raw, call_raw)) = erest.split_once(':') {
+            let call_label = lbl_raw.trim();
+            if let Some(expanded) = step_macro_ctx.expand_call(
+                schema,
+                states,
+                seq_name,
+                call_label,
+                call_raw,
+                file,
+                line_no,
+            ) {
+                let normalized_clauses: Vec<String> = expanded
+                    .steps
+                    .iter()
+                    .map(|x| normalize_inline_step_clauses(&x.clauses))
+                    .collect();
+                let rendered_steps: Vec<String> = expanded
+                        .steps
+                        .iter()
+                        .zip(normalized_clauses.iter())
+                        .map(|(x, clauses)| format!("  step {}: {clauses}", x.label))
+                        .collect();
+                    let rendered_refs: Vec<&str> =
+                        rendered_steps.iter().map(String::as_str).collect();
+                    for (si, (es, clauses)) in expanded
+                        .steps
+                        .iter()
+                        .zip(normalized_clauses.iter())
+                        .enumerate()
+                    {
+                        let mut local_muts: Vec<MutantCase> = Vec::new();
+                        let mut local_seen: HashSet<String> = HashSet::new();
+                        let step_strip = rendered_steps[si].trim();
+                        if let Some(arrow_pos) = split_top_level_arrow_imp(clauses) {
+                            let guard_s = clauses[..arrow_pos].trim();
+                            let eff_s = clauses[arrow_pos + 2..].trim();
+                            if !guard_s.is_empty() && guard_s != "true" {
+                                add_decl_mutant(
+                                    &mut local_muts,
+                                    &mut local_seen,
+                                    format!("{loc}{step_strip}  [guard -> true]"),
+                                    decl_replace_line(
+                                        &rendered_refs,
+                                        si,
+                                        &format!("  step {}: true => {eff_s}", es.label),
+                                    ),
+                                    line_allow_mode,
+                                    "weaken_guard_drop",
+                                    String::new(),
+                                    idx,
+                                );
+                                let conjuncts = split_top_level_and(guard_s);
+                                if conjuncts.len() >= 2 {
+                                    for (ci, conj) in conjuncts.iter().enumerate() {
+                                        let kept: Vec<&str> = conjuncts
+                                            .iter()
+                                            .enumerate()
+                                            .filter(|&(j, _)| j != ci)
+                                            .map(|(_, s)| s.as_str())
+                                            .collect();
+                                        add_decl_mutant(
+                                            &mut local_muts,
+                                            &mut local_seen,
+                                            format!(
+                                                "{loc}{step_strip}  [drop guard conjunct: {conj}]"
+                                            ),
+                                            decl_replace_line(
+                                                &rendered_refs,
+                                                si,
+                                                &format!(
+                                                    "  step {}: {} => {eff_s}",
+                                                    es.label,
+                                                    kept.join(" and ")
+                                                ),
+                                            ),
+                                            line_allow_mode,
+                                            "weaken_guard_conjunct",
+                                            String::new(),
+                                            idx,
+                                        );
+                                    }
+                                }
+                            }
+                        } else if !clauses.trim().is_empty() {
+                            let pfx = format!("  step {}:", es.label);
+                            mutate_clauses_when(
+                                schema,
+                                &rendered_refs,
+                                allowed_kws,
+                                apply_kw,
+                                &mut local_muts,
+                                &mut local_seen,
+                                si,
+                                loc,
+                                step_strip,
+                                &pfx,
+                                clauses,
+                                line_allow_mode,
+                                true,
+                            );
+                        }
+                        let m_role = match es.role {
+                            StepMacroRole::Synthetic => MetaRole::Synthetic,
+                            StepMacroRole::User => MetaRole::User,
+                        };
+                        for lm in local_muts {
+                            let replacement_block = lm.mutated_text.trim_end_matches('\n');
+                            let full_text = wrap_mutated(replacement_block);
+                            if !seen_texts.insert(full_text.clone()) {
+                                continue;
+                            }
+                            mutants.push(MutantCase {
+                                label: lm.label,
+                                mutated_text: full_text,
+                                allow_redundant: lm.allow_redundant,
+                                kind: lm.kind,
+                                assume_target: lm.assume_target,
+                                line_idx: idx,
+                                meta_group: Some(es.group_id.clone()),
+                                meta_role: Some(m_role),
+                            });
+                        }
+                    }
+            }
+        }
+    }
+}
+
+fn generate_decl_mutants(
+    schema: &DeclarativeSchema,
+    decl_spec: &DeclarativeSpec,
+    resolved_lines: &[SourceLine],
+    root_source_name: Option<&str>,
+) -> Vec<MutantCase> {
+    let original_lines: Vec<&str> = resolved_lines.iter().map(|sl| sl.text.as_str()).collect();
+    let mut mutants = Vec::new();
+    let mut seen_texts: HashSet<String> = HashSet::new();
+
+    let (allowed_kws, apply_kw) = build_decl_allowed_clause_kws(schema);
 
     let mut block_depth: isize = 0;
+    let mut in_sequence: Option<String> = None;
+    let mut step_macro_ctx = DeclStepMacroCtx::new(schema, &original_lines);
     let mut pending_allow_mode: Option<AllowMode> = None;
 
     for (idx, sl) in resolved_lines.iter().enumerate() {
@@ -593,13 +1064,6 @@ fn generate_decl_mutants(
             None => (raw.as_str(), ""),
         };
         let stripped = code_part.trim();
-        if block_depth > 0 {
-            pending_allow_mode = None;
-            let opens = stripped.matches('{').count() as isize;
-            let closes = stripped.matches('}').count() as isize;
-            block_depth = (block_depth + opens - closes).max(0);
-            continue;
-        }
         if stripped.is_empty() && comment_part.is_empty() {
             pending_allow_mode = None;
             continue;
@@ -609,6 +1073,64 @@ fn generate_decl_mutants(
                 combine_allow_modes(pending_allow_mode, parse_allow_redundant_mode(comment_part));
             continue;
         }
+        if block_depth > 0 {
+            let line_allow_mode =
+                combine_allow_modes(pending_allow_mode, parse_allow_redundant_mode(comment_part));
+            pending_allow_mode = None;
+            let opens = stripped.matches('{').count() as isize;
+            let closes = stripped.matches('}').count() as isize;
+            let next_depth = (block_depth + opens - closes).max(0);
+            if let Some(seq_name) = in_sequence.clone() {
+                let (inner_line, inline_prefix, inline_suffix) = if next_depth == 0 {
+                    if let Some(rb) = code_part.find('}') {
+                        let inner_raw = &code_part[..rb];
+                        let trimmed = inner_raw.trim();
+                        if trimmed.is_empty() {
+                            ("", "", "")
+                        } else {
+                            let lead = inner_raw.len() - inner_raw.trim_start().len();
+                            let start = lead;
+                            let end = start + trimmed.len();
+                            (trimmed, &code_part[..start], &code_part[end..])
+                        }
+                    } else {
+                        (stripped.split('}').next().unwrap_or("").trim(), "", "")
+                    }
+                } else {
+                    (stripped, "", "")
+                };
+                if !inner_line.is_empty() {
+                    let loc = match sl.file {
+                        Some(ref f) => format!("{f}:{}: ", sl.line_no),
+                        None => String::new(),
+                    };
+                    mutate_sequence_entry(
+                        schema,
+                        &decl_spec.states,
+                        &original_lines,
+                        &allowed_kws,
+                        apply_kw,
+                        &mut step_macro_ctx,
+                        &mut mutants,
+                        &mut seen_texts,
+                        idx,
+                        &sl.file,
+                        sl.line_no,
+                        &loc,
+                        &seq_name,
+                        inner_line,
+                        inline_prefix,
+                        inline_suffix,
+                        line_allow_mode,
+                    );
+                }
+            }
+            block_depth = next_depth;
+            if block_depth == 0 {
+                in_sequence = None;
+            }
+            continue;
+        }
         let line_allow_mode =
             combine_allow_modes(pending_allow_mode, parse_allow_redundant_mode(comment_part));
         pending_allow_mode = None;
@@ -616,11 +1138,87 @@ fn generate_decl_mutants(
         let (head, rest) = split_head_rest(stripped);
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
 
-        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+        if matches!(canon, Some("pool" | "struct" | "map" | "type" | "sequence")) {
             let opens = rest.matches('{').count() as isize;
             let closes = rest.matches('}').count() as isize;
             if opens > closes {
                 block_depth = opens - closes;
+                if canon == Some("sequence") {
+                    let sname = rest.split('{').next().unwrap_or("").trim();
+                    if !sname.is_empty() {
+                        in_sequence = Some(sname.to_string());
+                        if let Some(lb) = code_part.find('{') {
+                            let inner_raw = &code_part[lb + 1..];
+                            let inner_line = inner_raw.trim();
+                            if !inner_line.is_empty() {
+                                let inner_lead = inner_raw.len() - inner_raw.trim_start().len();
+                                let inner_start = lb + 1 + inner_lead;
+                                let inner_end = inner_start + inner_line.len();
+                                let loc = match sl.file {
+                                    Some(ref f) => format!("{f}:{}: ", sl.line_no),
+                                    None => String::new(),
+                                };
+                                mutate_sequence_entry(
+                                    schema,
+                                    &decl_spec.states,
+                                    &original_lines,
+                                    &allowed_kws,
+                                    apply_kw,
+                                    &mut step_macro_ctx,
+                                    &mut mutants,
+                                    &mut seen_texts,
+                                    idx,
+                                    &sl.file,
+                                    sl.line_no,
+                                    &loc,
+                                    sname,
+                                    inner_line,
+                                    &code_part[..inner_start],
+                                    &code_part[inner_end..],
+                                    line_allow_mode,
+                                );
+                            }
+                        }
+                    }
+                }
+            } else if canon == Some("sequence") && opens > 0 && opens == closes {
+                let sname = rest.split('{').next().unwrap_or("").trim();
+                if let (false, Some(lb), Some(rb)) =
+                    (sname.is_empty(), code_part.find('{'), code_part.rfind('}'))
+                {
+                    if rb > lb {
+                        let inner_raw = &code_part[lb + 1..rb];
+                        let inner_line = inner_raw.trim();
+                        if !inner_line.is_empty() {
+                            let inner_lead = inner_raw.len() - inner_raw.trim_start().len();
+                            let inner_start = lb + 1 + inner_lead;
+                            let inner_end = inner_start + inner_line.len();
+                            let loc = match sl.file {
+                                Some(ref f) => format!("{f}:{}: ", sl.line_no),
+                                None => String::new(),
+                            };
+                            mutate_sequence_entry(
+                                schema,
+                                &decl_spec.states,
+                                &original_lines,
+                                &allowed_kws,
+                                apply_kw,
+                                &mut step_macro_ctx,
+                                &mut mutants,
+                                &mut seen_texts,
+                                idx,
+                                &sl.file,
+                                sl.line_no,
+                                &loc,
+                                sname,
+                                inner_line,
+                                &code_part[..inner_start],
+                                &code_part[inner_end..],
+                                line_allow_mode,
+                            );
+                        }
+                    }
+                }
             }
             continue;
         }
@@ -936,7 +1534,7 @@ fn extract_declarative_properties(
 
         let (head, rest) = split_head_rest(stripped);
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
-        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+        if matches!(canon, Some("pool" | "struct" | "map" | "type" | "sequence")) {
             let opens = rest.matches('{').count() as isize;
             let closes = rest.matches('}').count() as isize;
             if opens > closes {
@@ -1139,6 +1737,8 @@ fn generate_decl_prop_strengthening_mutants(
             kind: kind.to_string(),
             assume_target: String::new(),
             line_idx: lidx,
+            meta_group: None,
+            meta_role: None,
         };
         cases.push((ps.clone(), kind, lbl, mc));
     };
@@ -1374,23 +1974,140 @@ fn generate_decl_prop_strengthening_mutants(
     cases
 }
 
+#[allow(clippy::too_many_arguments)]
+fn mutate_sequence_step_liveness_support(
+    schema: &DeclarativeSchema,
+    states: &[String],
+    original_lines: &[&str],
+    allowed_kws: &HashSet<&str>,
+    step_macro_ctx: &mut DeclStepMacroCtx,
+    mutants: &mut Vec<MutantCase>,
+    seen_texts: &mut HashSet<String>,
+    idx: usize,
+    file: &Option<String>,
+    line_no: usize,
+    loc: &str,
+    seq_name: &str,
+    inner_line: &str,
+    inline_prefix: &str,
+    inline_suffix: &str,
+    allow_mode: Option<AllowMode>,
+) {
+    let is_allowed = allows_mutant_kind(allow_mode, "disable_transition");
+    let (eword, erest) = split_head_rest(inner_line);
+    if eword == "step" {
+        let Some((lbl_raw, body_raw)) = erest.split_once(':') else {
+            return;
+        };
+        let lbl = lbl_raw.trim();
+        let Some((desc, replacement_step)) =
+            disable_step_replacement(lbl, body_raw, "", allowed_kws)
+        else {
+            return;
+        };
+        let m_text = wrap_sequence_replacement(
+            original_lines,
+            idx,
+            inline_prefix,
+            inline_suffix,
+            &replacement_step,
+        );
+        if !seen_texts.insert(m_text.clone()) {
+            return;
+        }
+        mutants.push(MutantCase {
+            label: format!("{loc}{inner_line}  [{desc}]"),
+            mutated_text: m_text,
+            allow_redundant: is_allowed,
+            kind: "disable_transition".to_string(),
+            assume_target: String::new(),
+            line_idx: idx,
+            meta_group: Some(format!("sequence:{seq_name}")),
+            meta_role: None,
+        });
+    } else if eword == "apply" {
+        let Some((lbl_raw, call_raw)) = erest.split_once(':') else {
+            return;
+        };
+        let call_label = lbl_raw.trim();
+        let Some(expanded) = step_macro_ctx.expand_call(
+            schema,
+            states,
+            seq_name,
+            call_label,
+            call_raw,
+            file,
+            line_no,
+        ) else {
+            return;
+        };
+        let normalized_clauses: Vec<String> = expanded
+            .steps
+            .iter()
+            .map(|x| normalize_inline_step_clauses(&x.clauses))
+            .collect();
+        let rendered_steps: Vec<String> = expanded
+            .steps
+            .iter()
+            .zip(normalized_clauses.iter())
+            .map(|(x, clauses)| format!("  step {}: {clauses}", x.label))
+            .collect();
+        let rendered_refs: Vec<&str> = rendered_steps.iter().map(String::as_str).collect();
+        for (si, (es, clauses)) in expanded
+            .steps
+            .iter()
+            .zip(normalized_clauses.iter())
+            .enumerate()
+        {
+            let Some((desc, replacement_line)) =
+                disable_step_replacement(&es.label, clauses, "  ", allowed_kws)
+            else {
+                continue;
+            };
+            let replacement_block = decl_replace_line(&rendered_refs, si, &replacement_line);
+            let m_text = wrap_sequence_replacement(
+                original_lines,
+                idx,
+                inline_prefix,
+                inline_suffix,
+                replacement_block.trim_end_matches('\n'),
+            );
+            if !seen_texts.insert(m_text.clone()) {
+                continue;
+            }
+            let m_role = match es.role {
+                StepMacroRole::Synthetic => MetaRole::Synthetic,
+                StepMacroRole::User => MetaRole::User,
+            };
+            let step_strip = rendered_steps[si].trim();
+            mutants.push(MutantCase {
+                label: format!("{loc}{step_strip}  [{desc}]"),
+                mutated_text: m_text,
+                allow_redundant: is_allowed,
+                kind: "disable_transition".to_string(),
+                assume_target: String::new(),
+                line_idx: idx,
+                meta_group: Some(es.group_id.clone()),
+                meta_role: Some(m_role),
+            });
+        }
+    }
+}
+
 fn generate_decl_liveness_support_mutants(
     schema: &DeclarativeSchema,
+    states: &[String],
     resolved_lines: &[SourceLine],
 ) -> Vec<MutantCase> {
     let original_lines: Vec<&str> = resolved_lines.iter().map(|sl| sl.text.as_str()).collect();
     let mut mutants = Vec::new();
     let mut seen_texts: HashSet<String> = HashSet::new();
 
-    let mut allowed_kws: HashSet<&str> = CLAUSE_KEYWORDS.iter().copied().collect();
-    let apply_kw = schema
-        .keywords
-        .get("apply")
-        .map(String::as_str)
-        .unwrap_or("apply");
-    allowed_kws.insert(apply_kw);
+    let (allowed_kws, _apply_kw) = build_decl_allowed_clause_kws(schema);
+    let mut step_macro_ctx = DeclStepMacroCtx::new(schema, &original_lines);
 
     let mut block_depth: isize = 0;
+    let mut in_seq: Option<String> = None;
     let mut pending_allow: Option<AllowMode> = None;
 
     for (idx, sl) in resolved_lines.iter().enumerate() {
@@ -1401,10 +2118,75 @@ fn generate_decl_liveness_support_mutants(
         };
         let stripped = code_part.trim();
         if block_depth > 0 {
+            if stripped.is_empty() {
+                if in_seq.is_some() {
+                    pending_allow = if comment_part.is_empty() {
+                        None
+                    } else {
+                        combine_allow_modes(
+                            pending_allow,
+                            parse_allow_redundant_mode(comment_part),
+                        )
+                    };
+                } else {
+                    pending_allow = None;
+                }
+                continue;
+            }
+            let line_allow =
+                combine_allow_modes(pending_allow, parse_allow_redundant_mode(comment_part));
             pending_allow = None;
             let opens = stripped.matches('{').count() as isize;
             let closes = stripped.matches('}').count() as isize;
-            block_depth = (block_depth + opens - closes).max(0);
+            let next_depth = (block_depth + opens - closes).max(0);
+            if let Some(seq_name) = in_seq.clone() {
+                let (inner_line, inline_prefix, inline_suffix) = if next_depth == 0 {
+                    if let Some(rb) = code_part.find('}') {
+                        let inner_raw = &code_part[..rb];
+                        let trimmed = inner_raw.trim();
+                        if trimmed.is_empty() {
+                            ("", "", "")
+                        } else {
+                            let start = inner_raw.len() - inner_raw.trim_start().len();
+                            let end = start + trimmed.len();
+                            (trimmed, &code_part[..start], &code_part[end..])
+                        }
+                    } else {
+                        (stripped.split('}').next().unwrap_or("").trim(), "", "")
+                    }
+                } else {
+                    (stripped, "", "")
+                };
+                if !inner_line.is_empty() {
+                    let loc = match sl.file {
+                        Some(ref f) => format!("{f}:{}: ", sl.line_no),
+                        None => String::new(),
+                    };
+                    mutate_sequence_step_liveness_support(
+                        schema,
+                        states,
+                        &original_lines,
+                        &allowed_kws,
+                        &mut step_macro_ctx,
+                        &mut mutants,
+                        &mut seen_texts,
+                        idx,
+                        &sl.file,
+                        sl.line_no,
+                        &loc,
+                        &seq_name,
+                        inner_line,
+                        inline_prefix,
+                        inline_suffix,
+                        line_allow,
+                    );
+                }
+            }
+            block_depth = next_depth;
+            if block_depth == 0 {
+                in_seq = None;
+                pending_allow = None;
+            }
             continue;
         }
         if stripped.is_empty() && comment_part.is_empty() {
@@ -1421,11 +2203,85 @@ fn generate_decl_liveness_support_mutants(
 
         let (head, rest) = split_head_rest(stripped);
         let canon = schema.surface_to_canonical.get(head).map(String::as_str);
-        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+        if matches!(canon, Some("pool" | "struct" | "map" | "type" | "sequence")) {
             let opens = rest.matches('{').count() as isize;
             let closes = rest.matches('}').count() as isize;
             if opens > closes {
                 block_depth = opens - closes;
+                if canon == Some("sequence") {
+                    let sname = rest.split('{').next().unwrap_or("").trim();
+                    if !sname.is_empty() {
+                        in_seq = Some(sname.to_string());
+                        if let Some(lb) = code_part.find('{') {
+                            let inner_raw = &code_part[lb + 1..];
+                            let inner_line = inner_raw.trim();
+                            if !inner_line.is_empty() {
+                                let inner_lead = inner_raw.len() - inner_raw.trim_start().len();
+                                let inner_start = lb + 1 + inner_lead;
+                                let inner_end = inner_start + inner_line.len();
+                                let loc = match sl.file {
+                                    Some(ref f) => format!("{f}:{}: ", sl.line_no),
+                                    None => String::new(),
+                                };
+                                mutate_sequence_step_liveness_support(
+                                    schema,
+                                    states,
+                                    &original_lines,
+                                    &allowed_kws,
+                                    &mut step_macro_ctx,
+                                    &mut mutants,
+                                    &mut seen_texts,
+                                    idx,
+                                    &sl.file,
+                                    sl.line_no,
+                                    &loc,
+                                    sname,
+                                    inner_line,
+                                    &code_part[..inner_start],
+                                    &code_part[inner_end..],
+                                    allow_mode,
+                                );
+                            }
+                        }
+                    }
+                }
+            } else if canon == Some("sequence") && opens > 0 && opens == closes {
+                let sname = rest.split('{').next().unwrap_or("").trim();
+                if let (false, Some(lb), Some(rb)) =
+                    (sname.is_empty(), code_part.find('{'), code_part.rfind('}'))
+                {
+                    if rb > lb {
+                        let inner_raw = &code_part[lb + 1..rb];
+                        let inner_line = inner_raw.trim();
+                        if !inner_line.is_empty() {
+                            let inner_lead = inner_raw.len() - inner_raw.trim_start().len();
+                            let inner_start = lb + 1 + inner_lead;
+                            let inner_end = inner_start + inner_line.len();
+                            let loc = match sl.file {
+                                Some(ref f) => format!("{f}:{}: ", sl.line_no),
+                                None => String::new(),
+                            };
+                            mutate_sequence_step_liveness_support(
+                                schema,
+                                states,
+                                &original_lines,
+                                &allowed_kws,
+                                &mut step_macro_ctx,
+                                &mut mutants,
+                                &mut seen_texts,
+                                idx,
+                                &sl.file,
+                                sl.line_no,
+                                &loc,
+                                sname,
+                                inner_line,
+                                &code_part[..inner_start],
+                                &code_part[inner_end..],
+                                allow_mode,
+                            );
+                        }
+                    }
+                }
             }
             continue;
         }
@@ -1452,6 +2308,8 @@ fn generate_decl_liveness_support_mutants(
                 kind: "disable_transition".to_string(),
                 assume_target: String::new(),
                 line_idx: idx,
+                meta_group: None,
+                meta_role: None,
             });
         };
 
@@ -1567,7 +2425,20 @@ fn verify_single_mutant(
         }
     };
 
-    let xry_text = emit_xry(&m_decl);
+    let xry_text = match emit_xry_checked(&m_decl) {
+        Ok(t) => t,
+        Err(e) if e.kind == DeclErrorKind::Spec => {
+            return Ok(MutantOutcome {
+                case: case.clone(),
+                status: "INCONCLUSIVE",
+                raw_status: format!("SPEC ERROR: {}", e.message),
+                detail: String::new(),
+                violated_properties: Vec::new(),
+                parsed_xry: None,
+            });
+        }
+        Err(e) => return Err(DeclRunErr::from_decl(e)),
+    };
     let parsed_xry = parse_xry_spec(&xry_text).map_err(DeclRunErr::Spec)?;
     let sem_obj = build_semantics(&m_decl).map_err(DeclRunErr::from_decl)?;
     let (mut sem_base, _) = sem_object_to_tv(&sem_obj).map_err(DeclRunErr::Tool)?;
@@ -1835,6 +2706,329 @@ fn check_exit_code(status: &str) -> i32 {
     }
 }
 
+fn meta_role_str(role: MetaRole) -> &'static str {
+    match role {
+        MetaRole::User => "user",
+        MetaRole::Synthetic => "synthetic",
+    }
+}
+
+fn outcome_kind_for_status(status: &str) -> Option<MetaOutcomeKind> {
+    match status {
+        "CAUGHT" | "LIVENESS_REQUIRED" | "LIVENESS_TRIGGER_REQUIRED" | "NON_TRIVIAL"
+        | "REACHABLE" => Some(MetaOutcomeKind::Passed),
+        "REDUNDANT_ALLOWED" | "STRONGER_ALLOWED" => Some(MetaOutcomeKind::Waived),
+        "ASSUME_REQUIRED" => Some(MetaOutcomeKind::ReviewRequired),
+        "INCONCLUSIVE" => Some(MetaOutcomeKind::Inconclusive),
+        "VACUOUS" => Some(MetaOutcomeKind::Vacuous),
+        "SURVIVED" | "LIVENESS_REDUNDANT" | "ANTECEDENT_FAILURE" | "STRENGTHENED_SURVIVED" => {
+            Some(MetaOutcomeKind::Failed)
+        }
+        _ => None,
+    }
+}
+
+fn outcome_kind_str(kind: MetaOutcomeKind) -> &'static str {
+    match kind {
+        MetaOutcomeKind::Failed => "failed",
+        MetaOutcomeKind::Vacuous => "vacuous",
+        MetaOutcomeKind::Inconclusive => "inconclusive",
+        MetaOutcomeKind::ReviewRequired => "review_required",
+        MetaOutcomeKind::Waived => "waived",
+        MetaOutcomeKind::Passed => "passed",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_meta_record(
+    policy: &DefaultMetaOriginPolicy,
+    spec_annotations: &crate::annotations::SpecAnnotations,
+    spec_origin: &SpecMetaOrigin,
+    resolved_lines: &[SourceLine],
+    id: String,
+    category: MetaTargetCategory,
+    kind: String,
+    label: String,
+    line_idx: Option<usize>,
+) -> MetaTargetRecord {
+    let (file, line) = match line_idx.and_then(|i| resolved_lines.get(i)) {
+        Some(sl) => (sl.file.clone(), sl.line_no),
+        None => (None, 0),
+    };
+    let role = if line > 0 {
+        policy.effective_role(spec_origin, file.as_deref(), line)
+    } else {
+        MetaRole::User
+    };
+    let loc_key = (file.clone(), line);
+    let origin_entry = (line > 0).then(|| spec_origin.by_loc.get(&loc_key)).flatten();
+    let group = origin_entry.and_then(|o| o.group.clone());
+    let src = origin_entry
+        .map(|o| o.src.clone())
+        .or_else(|| {
+            (line > 0)
+                .then(|| spec_annotations.by_loc.get(&loc_key))
+                .flatten()
+                .map(|a| a.src.clone())
+        })
+        .unwrap_or_default();
+    MetaTargetRecord {
+        id,
+        category,
+        kind,
+        label,
+        file,
+        line,
+        role,
+        group,
+        src,
+        outcome: None,
+    }
+}
+
+fn src_log_suffix(policy: &DefaultMetaOriginPolicy, src: &[String]) -> String {
+    match policy.format_src_locations(src) {
+        Some(s) => format!("  [src: {s}]"),
+        None => String::new(),
+    }
+}
+
+fn push_meta_origin_fields(
+    pairs: &mut Vec<(String, Json)>,
+    record: &MetaTargetRecord,
+    has_origin_meta: bool,
+) {
+    if !has_origin_meta {
+        return;
+    }
+    pairs.push(("role".to_string(), Json::Str(meta_role_str(record.role).to_string())));
+    if let Some(ref g) = record.group {
+        pairs.push(("group".to_string(), Json::Str(g.clone())));
+    }
+    if !record.src.is_empty() {
+        pairs.push((
+            "src".to_string(),
+            Json::Array(record.src.iter().cloned().map(Json::Str).collect()),
+        ));
+    }
+}
+
+fn attach_meta_summary_fields(
+    report: &mut Json,
+    policy: &DefaultMetaOriginPolicy,
+    frontend_origins: &[String],
+    include_synthetic: bool,
+    excluded_synthetic_count: usize,
+    all_active_records: &[MetaTargetRecord],
+) {
+    let has_groups = all_active_records.iter().any(|r| r.group.is_some());
+    if let Json::Object(pairs) = report {
+        if has_groups {
+            let groups = policy.group_targets(all_active_records);
+            let group_json: Vec<Json> = groups
+                .into_iter()
+                .map(|g| {
+                    let mut gp = vec![
+                        (
+                            "group_id".to_string(),
+                            g.group_id.map(Json::Str).unwrap_or(Json::Null),
+                        ),
+                        (
+                            "rollup_outcome".to_string(),
+                            g.rollup_outcome
+                                .map(|o| Json::Str(outcome_kind_str(o).to_string()))
+                                .unwrap_or(Json::Null),
+                        ),
+                        ("member_count".to_string(), Json::Int(g.members.len() as i64)),
+                        (
+                            "member_ids".to_string(),
+                            Json::Array(
+                                g.members
+                                    .iter()
+                                    .map(|m| Json::Str(m.id.clone()))
+                                    .collect(),
+                            ),
+                        ),
+                    ];
+                    if !g.src.is_empty() {
+                        gp.push((
+                            "src".to_string(),
+                            Json::Array(g.src.into_iter().map(Json::Str).collect()),
+                        ));
+                    }
+                    Json::Object(gp)
+                })
+                .collect();
+            pairs.push(("groups".to_string(), Json::Array(group_json)));
+        }
+        if excluded_synthetic_count > 0 || include_synthetic {
+            pairs.push(("include_synthetic".to_string(), Json::Bool(include_synthetic)));
+            pairs.push((
+                "excluded_synthetic_count".to_string(),
+                Json::Int(excluded_synthetic_count as i64),
+            ));
+        }
+        if !frontend_origins.is_empty() {
+            pairs.push((
+                "frontend_origins".to_string(),
+                Json::Array(frontend_origins.iter().cloned().map(Json::Str).collect()),
+            ));
+        }
+    }
+    policy.attach_origin_evidence(report, frontend_origins);
+}
+
+fn collect_synthetic_action_xry_names(
+    schema: &DeclarativeSchema,
+    decl_spec: &DeclarativeSpec,
+    resolved_lines: &[SourceLine],
+    policy: &DefaultMetaOriginPolicy,
+    spec_origin: &SpecMetaOrigin,
+) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let is_synthetic_loc = |file: Option<&str>, ln: usize| -> bool {
+        ln > 0 && policy.effective_role(spec_origin, file, ln) == MetaRole::Synthetic
+    };
+
+    // 1. Sequence steps (macro-expanded or literal) and synthetic-annotated sequences.
+    for seq in &decl_spec.sequences {
+        let seq_synth = seq
+            .origin
+            .source_line
+            .is_some_and(|ln| is_synthetic_loc(seq.origin.source_file.as_deref(), ln));
+        for step in &seq.steps {
+            let step_synth = step.origin.synthetic_role.as_deref() == Some("synthetic")
+                || seq_synth
+                || step
+                    .origin
+                    .source_line
+                    .is_some_and(|ln| is_synthetic_loc(step.origin.source_file.as_deref(), ln));
+            if step_synth {
+                out.insert(seq.step_action_xry_name(&step.label));
+            }
+        }
+    }
+
+    // 2. Ordinary `transition` / `action` declarations (including `action first_match`).
+    let mut synthetic_base_names: HashSet<String> = HashSet::new();
+    let mut block_depth: isize = 0;
+    let mut in_first_match: Option<bool> = None;
+    for sl in resolved_lines {
+        let code_part = sl.text.split('#').next().unwrap_or("");
+        let stripped = code_part.trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        let line_synth = is_synthetic_loc(sl.file.as_deref(), sl.line_no);
+        if block_depth > 0 {
+            let opens = stripped.matches('{').count() as isize;
+            let closes = stripped.matches('}').count() as isize;
+            let next_depth = (block_depth + opens - closes).max(0);
+            if block_depth == 1 {
+                if let Some(hdr_synth) = in_first_match {
+                    let inner = if next_depth == 0 {
+                        stripped.split('}').next().unwrap_or("").trim()
+                    } else {
+                        stripped
+                    };
+                    if !inner.is_empty() {
+                        if let Some((branch_raw, _)) = inner.split_once(':') {
+                            let branch = branch_raw.trim();
+                            if !branch.is_empty() && (hdr_synth || line_synth) {
+                                synthetic_base_names.insert(branch.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            block_depth = next_depth;
+            if block_depth == 0 {
+                in_first_match = None;
+            }
+            continue;
+        }
+
+        let (head, rest) = split_head_rest(stripped);
+        let canon = schema.surface_to_canonical.get(head).map(String::as_str);
+
+        if matches!(canon, Some("pool" | "struct" | "map" | "type" | "sequence")) {
+            let opens = rest.matches('{').count() as isize;
+            let closes = rest.matches('}').count() as isize;
+            if opens > closes {
+                block_depth = opens - closes;
+            }
+            continue;
+        }
+
+        if canon == Some("action")
+            && rest
+                .strip_prefix("first_match")
+                .is_some_and(|r| r.starts_with(char::is_whitespace) || r.starts_with('{'))
+        {
+            let opens = rest.matches('{').count() as isize;
+            let closes = rest.matches('}').count() as isize;
+            if line_synth {
+                if let Some((_, after_lb)) = rest.split_once('{') {
+                    let inner = if opens == closes {
+                        after_lb.split('}').next().unwrap_or("").trim()
+                    } else {
+                        after_lb.trim()
+                    };
+                    if let Some((branch_raw, _)) = inner.split_once(':') {
+                        let branch = branch_raw.trim();
+                        if !branch.is_empty() {
+                            synthetic_base_names.insert(branch.to_string());
+                        }
+                    }
+                }
+            }
+            if opens > closes {
+                block_depth = opens - closes;
+                in_first_match = Some(line_synth);
+            }
+            continue;
+        }
+
+        if matches!(canon, Some("transition" | "action")) && line_synth {
+            if let Some((hdr, _)) = rest.split_once(':') {
+                let hdr_trim = hdr.trim();
+                if !hdr_trim.contains('(') && hdr_trim.contains(',') {
+                    for part in hdr_trim.split(',') {
+                        let name = part.trim();
+                        if !name.is_empty() {
+                            synthetic_base_names.insert(name.to_string());
+                        }
+                    }
+                } else {
+                    let base = hdr_trim
+                        .split(|c: char| c == '(' || c == ':' || c.is_whitespace())
+                        .next()
+                        .unwrap_or("");
+                    if !base.is_empty() {
+                        synthetic_base_names.insert(base.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    if !synthetic_base_names.is_empty() {
+        for act in &decl_spec.actions {
+            if !act.is_stutter
+                && synthetic_base_names.iter().any(|b| {
+                    act.label == *b
+                        || act.label.starts_with(&format!("{b}("))
+                        || act.label.starts_with(&format!("{b} by "))
+                        || act.label.starts_with(&format!("{b}__"))
+                })
+            {
+                out.insert(act.xry_name.clone());
+            }
+        }
+    }
+    out
+}
+
 pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
     let res: Result<Json, DeclRunErr> = (|| {
         let depth = match payload.get("depth") {
@@ -1903,6 +3097,10 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             .unwrap_or(false);
         let check_liveness_support = payload
             .get("check_liveness_support")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
+        let include_synthetic = payload
+            .get("include_synthetic")
             .and_then(Json::as_bool)
             .unwrap_or(false);
 
@@ -1989,6 +3187,27 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             ));
         }
 
+        let spec_annotations = crate::annotations::read_dsl_annotations(
+            spec_text,
+            &schema,
+            base_dir.as_deref(),
+            Some(source_name),
+        )
+        .map_err(|e| match e {
+            crate::annotations::DslAnnotationError::Spec(se) => DeclRunErr::from_decl(se),
+            crate::annotations::DslAnnotationError::Annotation(ae) => {
+                DeclRunErr::Annotation(ae.to_string())
+            }
+        })?;
+        let meta_policy = DefaultMetaOriginPolicy;
+        let spec_origin = meta_policy
+            .extract_spec_origin(&spec_annotations)
+            .map_err(|e| DeclRunErr::Annotation(e.to_string()))?;
+        let frontend_origins = spec_origin.frontend_origins.clone();
+        let has_origin_meta = !spec_origin.by_loc.is_empty()
+            || !frontend_origins.is_empty()
+            || spec_annotations.by_loc.values().any(|a| !a.src.is_empty());
+
         if !cfg.skip_protocol_check {
             verify_kernel_protocol(&cfg.kernel).map_err(|e| match e {
                 SolveError::Solver(m) => DeclRunErr::Solver(m),
@@ -2041,6 +3260,16 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             format!(" ({})", base_meta.detail)
         };
         logs.push(format!("[meta] Base spec: {}{base_suffix}", base_meta.status));
+        if !frontend_origins.is_empty() {
+            logs.push(format!(
+                "[meta] Assurance: {}",
+                meta_policy.apply_origin_to_assurance("", &frontend_origins)
+            ));
+            logs.push(format!(
+                "[meta] Unmodeled: {}",
+                meta_policy.apply_origin_to_unmodeled("", &frontend_origins)
+            ));
+        }
         if base_meta.status != "VERIFIED" {
             logs.push("[meta] FAIL: Base spec must be VERIFIED before meta-check.".to_string());
             let code = check_exit_code(&base_meta.status);
@@ -2093,11 +3322,26 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                         dead_states.push(s.clone());
                     }
                 }
+                let synthetic_action_xry_names: HashSet<String> = if include_synthetic {
+                    HashSet::new()
+                } else {
+                    collect_synthetic_action_xry_names(
+                        &schema,
+                        &decl_spec,
+                        &resolved_lines,
+                        &meta_policy,
+                        &spec_origin,
+                    )
+                };
                 let mut dead_actions = Vec::new();
+                let effective_actions = decl_spec.effective_action_entries();
                 if !(base_meta.sem_final.mode == Mode::Bmc && base_meta.sem_final.horizon == 0) {
-                    for act in &decl_spec.actions {
-                        if !act.is_stutter && !reach_res.fired_actions.contains(&act.xry_name) {
-                            dead_actions.push(act.label.clone());
+                    for (xry_name, label, is_stutter) in &effective_actions {
+                        if !is_stutter
+                            && !synthetic_action_xry_names.contains(xry_name)
+                            && !reach_res.fired_actions.contains(xry_name)
+                        {
+                            dead_actions.push(label.clone());
                         }
                     }
                 }
@@ -2132,11 +3376,24 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     }
                 } else {
                     let st_count = decl_spec.states.len();
-                    let act_count = decl_spec.actions.iter().filter(|a| !a.is_stutter).count();
-                    logs.push(format!(
-                        "[meta] Reachability: {} state(s) explored; all {st_count} declared state(s) and {act_count} action(s) reachable",
-                        reach_res.explored_states
-                    ));
+                    let act_count = effective_actions
+                        .iter()
+                        .filter(|(xry_name, _, is_stutter)| {
+                            !is_stutter && !synthetic_action_xry_names.contains(xry_name)
+                        })
+                        .count();
+                    if synthetic_action_xry_names.is_empty() {
+                        logs.push(format!(
+                            "[meta] Reachability: {} state(s) explored; all {st_count} declared state(s) and {act_count} action(s) reachable",
+                            reach_res.explored_states
+                        ));
+                    } else {
+                        logs.push(format!(
+                            "[meta] Reachability: {} state(s) explored; all {st_count} declared state(s) and {act_count} action(s) reachable ({} synthetic action(s) excluded)",
+                            reach_res.explored_states,
+                            synthetic_action_xry_names.len()
+                        ));
+                    }
                 }
             }
         }
@@ -2152,17 +3409,98 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             None
         };
 
-        let mutants = generate_decl_mutants(
+        let raw_mutants = generate_decl_mutants(
             &schema,
             &decl_spec,
             &resolved_lines,
             Some(source_name),
         );
+        let raw_weak_records: Vec<MetaTargetRecord> = raw_mutants
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let mut rec = build_meta_record(
+                    &meta_policy,
+                    &spec_annotations,
+                    &spec_origin,
+                    &resolved_lines,
+                    format!("M{}", i + 1),
+                    MetaTargetCategory::Weakening,
+                    m.kind.clone(),
+                    m.label.clone(),
+                    Some(m.line_idx),
+                );
+                if rec.group.is_none() {
+                    rec.group = m.meta_group.clone();
+                }
+                if let Some(mr) = m.meta_role {
+                    if mr == MetaRole::Synthetic || rec.role == MetaRole::User {
+                        rec.role = mr;
+                    }
+                }
+                rec
+            })
+            .collect();
+        let mut has_origin_meta = has_origin_meta
+            || raw_weak_records
+                .iter()
+                .any(|r| r.group.is_some() || r.role == MetaRole::Synthetic);
+        let weak_filtered = meta_policy.filter_targets(&raw_weak_records, include_synthetic);
+        let mut active_weak_records = weak_filtered.active;
+        let mutants: Vec<MutantCase> = raw_mutants
+            .into_iter()
+            .zip(raw_weak_records.iter())
+            .filter(|(_, r)| include_synthetic || r.role == MetaRole::User)
+            .map(|(m, _)| m)
+            .collect();
+        let mut total_excluded_synthetic = weak_filtered.excluded_synthetic_count;
+
         if mutants.is_empty() && !(check_properties || check_liveness_support) {
-            logs.push(
-                "[meta] FAIL: no mutants generated (no when / guard / apply / assume / rule / deny / fair clauses); nothing was shown to matter."
-                    .to_string(),
-            );
+            if total_excluded_synthetic > 0 {
+                logs.push(format!(
+                    "[meta] Filtered out {total_excluded_synthetic} synthetic target(s) (pass --include-synthetic to audit them)"
+                ));
+                logs.push(
+                    "[meta] FAIL: no active mutants remaining after filtering synthetic scaffolding; nothing was shown to matter (pass --include-synthetic to audit synthetic targets)."
+                        .to_string(),
+                );
+            } else {
+                logs.push(
+                    "[meta] FAIL: no mutants generated (no when / guard / apply / assume / rule / deny / fair clauses); nothing was shown to matter."
+                        .to_string(),
+                );
+            }
+            let early_report = if include_json_report
+                && (total_excluded_synthetic > 0 || !frontend_origins.is_empty())
+            {
+                let mut r = Json::Object(vec![
+                    ("domain".to_string(), Json::Str(schema.name.clone())),
+                    ("base_status".to_string(), Json::Str(base_meta.status.clone())),
+                    ("mode".to_string(), Json::Str(decl_spec.mode.clone())),
+                    (
+                        "traceability_scope".to_string(),
+                        Json::Str("single_counterexample_witness".to_string()),
+                    ),
+                    ("properties".to_string(), Json::Array(Vec::new())),
+                    ("weakening_mutants".to_string(), Json::Array(Vec::new())),
+                    (
+                        "property_strengthening".to_string(),
+                        Json::Array(Vec::new()),
+                    ),
+                    ("liveness_support".to_string(), Json::Array(Vec::new())),
+                ]);
+                attach_meta_summary_fields(
+                    &mut r,
+                    &meta_policy,
+                    &frontend_origins,
+                    include_synthetic,
+                    total_excluded_synthetic,
+                    &[],
+                );
+                r
+            } else {
+                Json::Null
+            };
             return Ok(Json::Object(vec![
                 ("exit_code".to_string(), Json::Int(1)),
                 (
@@ -2173,7 +3511,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     "stderr_logs".to_string(),
                     Json::Array(stderr_logs.into_iter().map(Json::Str).collect()),
                 ),
-                ("json_report".to_string(), Json::Null),
+                ("json_report".to_string(), early_report),
             ]));
         }
 
@@ -2198,6 +3536,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             status: &'static str,
             raw_status: String,
             violated_properties: Vec<String>,
+            record: MetaTargetRecord,
         }
 
         let mut caught = 0usize;
@@ -2208,20 +3547,23 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         let mut inconclusive = 0usize;
         let mut weakening_rows: Vec<DeclRowOut> = Vec::with_capacity(outcomes.len());
 
-        for out in outcomes {
+        for (out, mut rec) in outcomes.into_iter().zip(active_weak_records.drain(..)) {
             let lbl = printable(&out.case.label);
             let st = out.status;
+            let src_suf = src_log_suffix(&meta_policy, &rec.src);
+            rec.outcome = outcome_kind_for_status(st);
             weakening_rows.push(DeclRowOut {
                 label: lbl.clone(),
                 kind: out.case.kind.clone(),
                 status: st,
                 raw_status: out.raw_status.clone(),
                 violated_properties: out.violated_properties,
+                record: rec,
             });
             match st {
                 "CAUGHT" => {
                     caught += 1;
-                    logs.push(format!("[meta] PASS (caught): '{lbl}'"));
+                    logs.push(format!("[meta] PASS (caught): '{lbl}'{src_suf}"));
                 }
                 "ASSUME_REQUIRED" => {
                     assume_required += 1;
@@ -2232,21 +3574,21 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     };
                     let what = printable(what_src);
                     logs.push(format!(
-                        "[meta] ASSUME-REQUIRED (review: removing '{what}' exposes VIOLATION — verify assumption holds in reality): '{lbl}'"
+                        "[meta] ASSUME-REQUIRED (review: removing '{what}' exposes VIOLATION — verify assumption holds in reality): '{lbl}'{src_suf}"
                     ));
                 }
                 "REDUNDANT_ALLOWED" => {
                     redundant_allowed += 1;
-                    logs.push(format!("[meta] REDUNDANT (allowed): '{lbl}'"));
+                    logs.push(format!("[meta] REDUNDANT (allowed): '{lbl}'{src_suf}"));
                 }
                 "SURVIVED" => {
                     survived += 1;
                     let tag = if strict { "FAIL" } else { "WARN" };
-                    logs.push(format!("[meta] {tag} (survived -> VERIFIED): '{lbl}'"));
+                    logs.push(format!("[meta] {tag} (survived -> VERIFIED): '{lbl}'{src_suf}"));
                 }
                 "VACUOUS" => {
                     vacuous += 1;
-                    logs.push(format!("[meta] VACUOUS (not counted as caught): '{lbl}'"));
+                    logs.push(format!("[meta] VACUOUS (not counted as caught): '{lbl}'{src_suf}"));
                 }
                 _ => {
                     inconclusive += 1;
@@ -2256,7 +3598,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                         format!("; {}", out.detail)
                     };
                     logs.push(format!(
-                        "[meta] INCONCLUSIVE (mutant -> {}; not counted as caught{extra}): '{lbl}'",
+                        "[meta] INCONCLUSIVE (mutant -> {}; not counted as caught{extra}): '{lbl}'{src_suf}",
                         out.raw_status
                     ));
                 }
@@ -2275,17 +3617,45 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
 
         // Phase 1: Property strengthening & antecedent vacuity
         let mut strengthening_rows: Vec<PropertyCheckOutcome> = Vec::new();
+        let mut strengthening_records: Vec<MetaTargetRecord> = Vec::new();
         let mut prop_failures = 0usize;
         if check_properties {
-            let base_xry_text = emit_xry(&decl_spec);
+            let base_xry_text = emit_xry_checked(&decl_spec).map_err(DeclRunErr::from_decl)?;
             let base_xry_spec = parse_xry_spec(&base_xry_text).map_err(DeclRunErr::Spec)?;
             logs.push("[meta] Property strengthening:".to_string());
 
-            let ae_sources: Vec<&DeclPropSource> = prop_sources
+            let raw_ae_sources: Vec<&DeclPropSource> = prop_sources
                 .iter()
                 .filter(|ps| ps.entry.kind == "always_eventually")
                 .collect();
-            for ps in &ae_sources {
+            let raw_ae_records: Vec<MetaTargetRecord> = raw_ae_sources
+                .iter()
+                .enumerate()
+                .map(|(i, ps)| {
+                    build_meta_record(
+                        &meta_policy,
+                        &spec_annotations,
+                        &spec_origin,
+                        &resolved_lines,
+                        format!("A{}", i + 1),
+                        MetaTargetCategory::PropertyStrengthening,
+                        "antecedent_reachability".to_string(),
+                        format!("{}: {} [antecedent]", ps.entry.id, ps.entry.label),
+                        ps.line_idx,
+                    )
+                })
+                .collect();
+            let ae_filtered = meta_policy.filter_targets(&raw_ae_records, include_synthetic);
+            total_excluded_synthetic += ae_filtered.excluded_synthetic_count;
+            let mut active_ae_records = ae_filtered.active;
+            let ae_sources: Vec<&DeclPropSource> = raw_ae_sources
+                .into_iter()
+                .zip(raw_ae_records.iter())
+                .filter(|(_, r)| include_synthetic || r.role == MetaRole::User)
+                .map(|(ps, _)| ps)
+                .collect();
+
+            for (ps, mut rec) in ae_sources.iter().zip(active_ae_records.drain(..)) {
                 let (ref trig_ast, _) = base_xry_spec.always_eventuallies[ps.entry.index];
                 let (mut ant_st, ant_raw) =
                     check_antecedent_reachability(&fast_cfg, &base_xry_spec, trig_ast, escalate_bound)
@@ -2294,22 +3664,25 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                             SolveError::Tool(m) => DeclRunErr::Tool(m),
                         })?;
                 let plbl = printable(&format!("{}: {} [antecedent]", ps.entry.id, ps.entry.label));
+                let src_suf = src_log_suffix(&meta_policy, &rec.src);
                 if ant_st == "REACHABLE" {
-                    logs.push(format!("[meta]   PASS (property non-trivial): '{plbl}'"));
+                    logs.push(format!("[meta]   PASS (property non-trivial): '{plbl}'{src_suf}"));
                 } else if ps.entry.allow_stronger {
-                    logs.push(format!("[meta]   STRONGER (allowed): '{plbl}'"));
+                    logs.push(format!("[meta]   STRONGER (allowed): '{plbl}'{src_suf}"));
                     ant_st = "STRONGER_ALLOWED";
                 } else if ant_st == "ANTECEDENT_FAILURE" {
                     let tag = if strict { "FAIL" } else { "WARN" };
                     logs.push(format!(
-                        "[meta]   {tag} (antecedent failure -> unreachable trigger): '{plbl}'"
+                        "[meta]   {tag} (antecedent failure -> unreachable trigger): '{plbl}'{src_suf}"
                     ));
                     prop_failures += 1;
                 } else {
                     let tag = if strict { "FAIL" } else { "WARN" };
-                    logs.push(format!("[meta]   {tag} (antecedent -> {ant_raw}): '{plbl}'"));
+                    logs.push(format!("[meta]   {tag} (antecedent -> {ant_raw}): '{plbl}'{src_suf}"));
                     prop_failures += 1;
                 }
+                rec.outcome = outcome_kind_for_status(ant_st);
+                strengthening_records.push(rec);
                 strengthening_rows.push(PropertyCheckOutcome {
                     prop_id: ps.entry.id.clone(),
                     label: plbl,
@@ -2320,12 +3693,39 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 });
             }
 
-            let prop_mut_specs = generate_decl_prop_strengthening_mutants(
+            let raw_prop_mut_specs = generate_decl_prop_strengthening_mutants(
                 &schema,
                 &decl_spec,
                 &resolved_lines,
                 &prop_sources,
             );
+            let raw_prop_records: Vec<MetaTargetRecord> = raw_prop_mut_specs
+                .iter()
+                .enumerate()
+                .map(|(i, (_, pkind, lbl, mc))| {
+                    build_meta_record(
+                        &meta_policy,
+                        &spec_annotations,
+                        &spec_origin,
+                        &resolved_lines,
+                        format!("P{}", i + 1),
+                        MetaTargetCategory::PropertyStrengthening,
+                        (*pkind).to_string(),
+                        lbl.clone(),
+                        Some(mc.line_idx),
+                    )
+                })
+                .collect();
+            let prop_filtered = meta_policy.filter_targets(&raw_prop_records, include_synthetic);
+            total_excluded_synthetic += prop_filtered.excluded_synthetic_count;
+            let mut active_prop_records = prop_filtered.active;
+            let prop_mut_specs: Vec<_> = raw_prop_mut_specs
+                .into_iter()
+                .zip(raw_prop_records.iter())
+                .filter(|(_, r)| include_synthetic || r.role == MetaRole::User)
+                .map(|(spec_item, _)| spec_item)
+                .collect();
+
             let prop_cases: Vec<MutantCase> =
                 prop_mut_specs.iter().map(|(_, _, _, mc)| mc.clone()).collect();
             let prop_outcomes = eval_mutants_parallel(
@@ -2340,21 +3740,26 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 mutant_timeout_s,
                 max_states,
             )?;
-            for ((ps, pkind, lbl, _), pout) in prop_mut_specs.iter().zip(prop_outcomes.into_iter()) {
+            for (((ps, pkind, lbl, _), pout), mut rec) in prop_mut_specs
+                .iter()
+                .zip(prop_outcomes.into_iter())
+                .zip(active_prop_records.drain(..))
+            {
                 let plbl = printable(lbl);
+                let src_suf = src_log_suffix(&meta_policy, &rec.src);
                 let p_st: &'static str;
                 if pout.raw_status == "VIOLATION" {
                     p_st = "NON_TRIVIAL";
-                    logs.push(format!("[meta]   PASS (property non-trivial): '{plbl}'"));
+                    logs.push(format!("[meta]   PASS (property non-trivial): '{plbl}'{src_suf}"));
                 } else if pout.raw_status == "VERIFIED" {
                     if ps.entry.allow_stronger {
                         p_st = "STRONGER_ALLOWED";
-                        logs.push(format!("[meta]   STRONGER (allowed): '{plbl}'"));
+                        logs.push(format!("[meta]   STRONGER (allowed): '{plbl}'{src_suf}"));
                     } else {
                         p_st = "STRENGTHENED_SURVIVED";
                         let tag = if strict { "FAIL" } else { "WARN" };
                         logs.push(format!(
-                            "[meta]   {tag} (strengthened -> VERIFIED; vacuity risk): '{plbl}'"
+                            "[meta]   {tag} (strengthened -> VERIFIED; vacuity risk): '{plbl}'{src_suf}"
                         ));
                         prop_failures += 1;
                     }
@@ -2362,11 +3767,13 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     p_st = "INCONCLUSIVE";
                     let tag = if strict { "FAIL" } else { "WARN" };
                     logs.push(format!(
-                        "[meta]   {tag} (strengthened -> {}): '{plbl}'",
+                        "[meta]   {tag} (strengthened -> {}): '{plbl}'{src_suf}",
                         pout.raw_status
                     ));
                     prop_failures += 1;
                 }
+                rec.outcome = outcome_kind_for_status(p_st);
+                strengthening_records.push(rec);
                 strengthening_rows.push(PropertyCheckOutcome {
                     prop_id: ps.entry.id.clone(),
                     label: plbl,
@@ -2386,7 +3793,48 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         let mut liveness_failures = 0usize;
         if check_liveness_support {
             logs.push("[meta] Liveness support:".to_string());
-            let l_muts = generate_decl_liveness_support_mutants(&schema, &resolved_lines);
+            let raw_l_muts =
+                generate_decl_liveness_support_mutants(&schema, &decl_spec.states, &resolved_lines);
+            let raw_liv_records: Vec<MetaTargetRecord> = raw_l_muts
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    let mut rec = build_meta_record(
+                        &meta_policy,
+                        &spec_annotations,
+                        &spec_origin,
+                        &resolved_lines,
+                        format!("L{}", i + 1),
+                        MetaTargetCategory::LivenessSupport,
+                        m.kind.clone(),
+                        m.label.clone(),
+                        Some(m.line_idx),
+                    );
+                    if rec.group.is_none() {
+                        rec.group = m.meta_group.clone();
+                    }
+                    if let Some(mr) = m.meta_role {
+                        if mr == MetaRole::Synthetic || rec.role == MetaRole::User {
+                            rec.role = mr;
+                        }
+                    }
+                    rec
+                })
+                .collect();
+            has_origin_meta = has_origin_meta
+                || raw_liv_records
+                    .iter()
+                    .any(|r| r.group.is_some() || r.role == MetaRole::Synthetic);
+            let liv_filtered = meta_policy.filter_targets(&raw_liv_records, include_synthetic);
+            total_excluded_synthetic += liv_filtered.excluded_synthetic_count;
+            let mut active_liv_records = liv_filtered.active;
+            let l_muts: Vec<MutantCase> = raw_l_muts
+                .into_iter()
+                .zip(raw_liv_records.iter())
+                .filter(|(_, r)| include_synthetic || r.role == MetaRole::User)
+                .map(|(m, _)| m)
+                .collect();
+
             let l_outcomes = eval_mutants_parallel(
                 &fast_cfg,
                 &schema,
@@ -2402,11 +3850,25 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
 
             let ae_sources: Vec<&DeclPropSource> = prop_sources
                 .iter()
-                .filter(|ps| ps.entry.kind == "always_eventually")
+                .filter(|ps| {
+                    if ps.entry.kind != "always_eventually" {
+                        return false;
+                    }
+                    if include_synthetic {
+                        return true;
+                    }
+                    let role = match ps.line_idx.and_then(|i| resolved_lines.get(i)) {
+                        Some(sl) if sl.line_no > 0 => {
+                            meta_policy.effective_role(&spec_origin, sl.file.as_deref(), sl.line_no)
+                        }
+                        _ => MetaRole::User,
+                    };
+                    role == MetaRole::User
+                })
                 .collect();
             let any_verified = l_outcomes.iter().any(|o| o.raw_status == "VERIFIED");
             let base_reachable_ae: Vec<PropertyEntry> = if any_verified && !ae_sources.is_empty() {
-                let base_xry_text = emit_xry(&decl_spec);
+                let base_xry_text = emit_xry_checked(&decl_spec).map_err(DeclRunErr::from_decl)?;
                 let base_xry = parse_xry_spec(&base_xry_text).map_err(DeclRunErr::Spec)?;
                 let mut reach = Vec::new();
                 for ps_ae in &ae_sources {
@@ -2426,21 +3888,22 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 Vec::new()
             };
 
-            for lout in l_outcomes {
+            for (lout, mut rec) in l_outcomes.into_iter().zip(active_liv_records.drain(..)) {
                 let llbl = printable(&lout.case.label);
+                let src_suf = src_log_suffix(&meta_policy, &rec.src);
                 let mut vprops = lout.violated_properties;
                 let mut raw_st_out = lout.raw_status.clone();
                 let l_st: &'static str;
                 if lout.raw_status == "VIOLATION" {
                     l_st = "LIVENESS_REQUIRED";
                     logs.push(format!(
-                        "[meta]   PASS (liveness-supporting -> VIOLATION): '{llbl}'"
+                        "[meta]   PASS (liveness-supporting -> VIOLATION): '{llbl}'{src_suf}"
                     ));
                 } else if lout.raw_status == "VACUOUS" {
                     l_st = "VACUOUS";
                     let tag = if strict { "FAIL" } else { "WARN" };
                     logs.push(format!(
-                        "[meta]   {tag} (liveness-support -> VACUOUS; fair run eliminated, not counted as supporting): '{llbl}'"
+                        "[meta]   {tag} (liveness-support -> VACUOUS; fair run eliminated, not counted as supporting): '{llbl}'{src_suf}"
                     ));
                     liveness_failures += 1;
                 } else if lout.raw_status == "VERIFIED" {
@@ -2469,19 +3932,19 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                         l_st = "LIVENESS_TRIGGER_REQUIRED";
                         raw_st_out = "VERIFIED (trigger unreachable)".to_string();
                         logs.push(format!(
-                            "[meta]   PASS (liveness-supporting -> trigger unreachable): '{llbl}'"
+                            "[meta]   PASS (liveness-supporting -> trigger unreachable): '{llbl}'{src_suf}"
                         ));
                         if need_vprops {
                             vprops = broken_aes;
                         }
                     } else if lout.case.allow_redundant {
                         l_st = "REDUNDANT_ALLOWED";
-                        logs.push(format!("[meta]   REDUNDANT (allowed): '{llbl}'"));
+                        logs.push(format!("[meta]   REDUNDANT (allowed): '{llbl}'{src_suf}"));
                     } else {
                         l_st = "LIVENESS_REDUNDANT";
                         let tag = if strict { "FAIL" } else { "WARN" };
                         logs.push(format!(
-                            "[meta]   {tag} (liveness-redundant -> VERIFIED): '{llbl}'"
+                            "[meta]   {tag} (liveness-redundant -> VERIFIED): '{llbl}'{src_suf}"
                         ));
                         liveness_failures += 1;
                     }
@@ -2489,21 +3952,53 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     l_st = "INCONCLUSIVE";
                     let tag = if strict { "FAIL" } else { "WARN" };
                     logs.push(format!(
-                        "[meta]   {tag} (liveness-support -> {}): '{llbl}'",
+                        "[meta]   {tag} (liveness-support -> {}): '{llbl}'{src_suf}",
                         lout.raw_status
                     ));
                     liveness_failures += 1;
                 }
+                rec.outcome = outcome_kind_for_status(l_st);
                 liveness_rows.push(DeclRowOut {
                     label: llbl,
                     kind: lout.case.kind,
                     status: l_st,
                     raw_status: raw_st_out,
                     violated_properties: vprops,
+                    record: rec,
                 });
             }
             if liveness_rows.is_empty() {
                 logs.push("[meta]   (no mutable transitions/actions found)".to_string());
+            }
+        }
+
+        if total_excluded_synthetic > 0 {
+            logs.push(format!(
+                "[meta] Filtered out {total_excluded_synthetic} synthetic target(s) (pass --include-synthetic to audit them)"
+            ));
+        }
+
+        let all_active_records: Vec<MetaTargetRecord> = weakening_rows
+            .iter()
+            .map(|r| r.record.clone())
+            .chain(strengthening_records.iter().cloned())
+            .chain(liveness_rows.iter().map(|r| r.record.clone()))
+            .collect();
+        if all_active_records.iter().any(|r| r.group.is_some()) {
+            logs.push("[meta] Groups:".to_string());
+            for g in meta_policy.group_targets(&all_active_records) {
+                let Some(ref gid) = g.group_id else {
+                    continue;
+                };
+                let outcome = g
+                    .rollup_outcome
+                    .map(outcome_kind_str)
+                    .unwrap_or("none");
+                let src_suf = src_log_suffix(&meta_policy, &g.src);
+                logs.push(format!(
+                    "[meta]   group {gid}: outcome={outcome} members={}{src_suf}",
+                    g.members.len()
+                ));
             }
         }
 
@@ -2567,7 +4062,7 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             let weak_json: Vec<Json> = weakening_rows
                 .iter()
                 .map(|r| {
-                    Json::Object(vec![
+                    let mut pairs = vec![
                         ("label".to_string(), Json::Str(r.label.clone())),
                         ("kind".to_string(), Json::Str(r.kind.clone())),
                         ("status".to_string(), Json::Str(r.status.to_string())),
@@ -2582,28 +4077,33 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                                     .collect(),
                             ),
                         ),
-                    ])
+                    ];
+                    push_meta_origin_fields(&mut pairs, &r.record, has_origin_meta);
+                    Json::Object(pairs)
                 })
                 .collect();
 
             let prop_str_json: Vec<Json> = strengthening_rows
                 .iter()
-                .map(|c| {
-                    Json::Object(vec![
+                .zip(strengthening_records.iter())
+                .map(|(c, rec)| {
+                    let mut pairs = vec![
                         ("prop_id".to_string(), Json::Str(c.prop_id.clone())),
                         ("label".to_string(), Json::Str(c.label.clone())),
                         ("kind".to_string(), Json::Str(c.kind.clone())),
                         ("status".to_string(), Json::Str(c.status.clone())),
                         ("raw_status".to_string(), Json::Str(c.raw_status.clone())),
                         ("allow_stronger".to_string(), Json::Bool(c.allow_stronger)),
-                    ])
+                    ];
+                    push_meta_origin_fields(&mut pairs, rec, has_origin_meta);
+                    Json::Object(pairs)
                 })
                 .collect();
 
             let liv_json: Vec<Json> = liveness_rows
                 .iter()
                 .map(|r| {
-                    Json::Object(vec![
+                    let mut pairs = vec![
                         ("label".to_string(), Json::Str(r.label.clone())),
                         ("kind".to_string(), Json::Str(r.kind.clone())),
                         ("status".to_string(), Json::Str(r.status.to_string())),
@@ -2618,11 +4118,13 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                                     .collect(),
                             ),
                         ),
-                    ])
+                    ];
+                    push_meta_origin_fields(&mut pairs, &r.record, has_origin_meta);
+                    Json::Object(pairs)
                 })
                 .collect();
 
-            Json::Object(vec![
+            let mut report = Json::Object(vec![
                 ("domain".to_string(), Json::Str(schema.name.clone())),
                 ("base_status".to_string(), Json::Str(base_meta.status.clone())),
                 ("mode".to_string(), Json::Str(decl_spec.mode.clone())),
@@ -2637,7 +4139,16 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     Json::Array(prop_str_json),
                 ),
                 ("liveness_support".to_string(), Json::Array(liv_json)),
-            ])
+            ]);
+            attach_meta_summary_fields(
+                &mut report,
+                &meta_policy,
+                &frontend_origins,
+                include_synthetic,
+                total_excluded_synthetic,
+                &all_active_records,
+            );
+            report
         } else {
             Json::Null
         };
@@ -2650,10 +4161,17 @@ pub fn handle_decl_meta(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
 
         let mut exit_code = 0i32;
         if mutants.is_empty() && strengthening_rows.is_empty() && liveness_rows.is_empty() {
-            logs.push(
-                "[meta] FAIL: no checks executed (no weakening mutants, strengthenable properties, or liveness-support transitions); nothing was shown to matter."
-                    .to_string(),
-            );
+            if total_excluded_synthetic > 0 {
+                logs.push(
+                    "[meta] FAIL: no active checks executed after filtering synthetic scaffolding; nothing was shown to matter (pass --include-synthetic to audit synthetic targets)."
+                        .to_string(),
+                );
+            } else {
+                logs.push(
+                    "[meta] FAIL: no checks executed (no weakening mutants, strengthenable properties, or liveness-support transitions); nothing was shown to matter."
+                        .to_string(),
+                );
+            }
             exit_code = 1;
         } else if survived > 0
             || (strict
@@ -2703,6 +4221,7 @@ pub fn run_decl_meta_cli(args: &[String]) -> ExitCode {
     let mut json_out: Option<PathBuf> = None;
     let mut check_liveness_support = false;
     let mut check_reachability = false;
+    let mut include_synthetic = false;
     let mut spec_path_str: Option<String> = None;
 
     let mut i = 0usize;
@@ -2803,6 +4322,7 @@ pub fn run_decl_meta_cli(args: &[String]) -> ExitCode {
             }
             "--check-liveness-support" => check_liveness_support = true,
             "--check-reachability" => check_reachability = true,
+            "--include-synthetic" => include_synthetic = true,
             s if s.starts_with('-') => {
                 eprintln!("decl-meta: unknown flag {s:?}");
                 return ExitCode::from(2);
@@ -2887,6 +4407,10 @@ pub fn run_decl_meta_cli(args: &[String]) -> ExitCode {
             "check_reachability".to_string(),
             Json::Bool(check_reachability),
         ),
+        (
+            "include_synthetic".to_string(),
+            Json::Bool(include_synthetic),
+        ),
     ]);
 
     let (ok_rpc, resp) = handle_decl_meta(&cfg, &payload);
@@ -2901,6 +4425,8 @@ pub fn run_decl_meta_cli(args: &[String]) -> ExitCode {
             .unwrap_or("unknown");
         if ekind == "spec" {
             eprintln!("[xiryu] SPEC ERROR: {msg}");
+        } else if ekind == "annotation" {
+            eprintln!("[xiryu] ANNOTATION ERROR: {msg}");
         } else {
             eprintln!("[xiryu] ERROR: {msg}");
         }
@@ -2935,7 +4461,7 @@ pub fn mutants(schema: &DeclarativeSchema, text: &str, base_dir: Option<&Path>, 
     let opts = ParseOptions { base_dir: None, source_name, ..Default::default() };
     let spec = parse_declarative_spec(schema, &original, &opts).map_err(spec_err)?;
     let weakening = generate_decl_mutants(schema, &spec, &lines, source_name);
-    let liveness = generate_decl_liveness_support_mutants(schema, &lines);
+    let liveness = generate_decl_liveness_support_mutants(schema, &spec.states, &lines);
     let sources = extract_declarative_properties(schema, &spec, &lines);
     let strengthening = generate_decl_prop_strengthening_mutants(schema, &spec, &lines, &sources);
 
@@ -2965,6 +4491,7 @@ pub fn mutants(schema: &DeclarativeSchema, text: &str, base_dir: Option<&Path>, 
 mod tests {
     use super::*;
     use std::path::Path;
+    use xiryu_decl_xry::emit_xry;
 
     fn test_cfg_and_templates() -> Option<(SolverConfig, String)> {
         let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -3042,6 +4569,8 @@ mod tests {
             allow_redundant: false,
             assume_target: String::new(),
             line_idx: 0,
+            meta_group: None,
+            meta_role: None,
         }];
         let cerr = match eval_mutants_parallel(
             &cancelled_cfg,
@@ -3119,4 +4648,26 @@ eventually state == s1
         assert!(ok_rpc2, "{resp2:?}");
         assert_eq!(resp2.get("exit_code").and_then(Json::as_i64), Some(0), "{resp2:?}");
     }
+}
+
+/// Thin delegation helper for Tier 2 `VerifiedDomain` `xiryu meta` (`Issue #423`).
+/// Kept separate from `handle_decl_meta` to minimize overlap with `#424`.
+pub fn handle_verified_domain_meta(
+    cfg: &SolverConfig,
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+    domain_name: &str,
+    source: &str,
+    source_name: &str,
+    include_synthetic: bool,
+    include_json_report: bool,
+) -> (bool, Json) {
+    crate::verified_domain_registry::run_verified_domain_meta(
+        cfg,
+        registry,
+        domain_name,
+        source,
+        source_name,
+        include_synthetic,
+        include_json_report,
+    )
 }

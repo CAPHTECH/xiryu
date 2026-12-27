@@ -1,7 +1,7 @@
 //! Native counterpart of structure_audit.py. Every negative symbolic result requires
 //! kernel acceptance, and witnesses are replayed before any report is printed.
 use super::{
-    decl_expr::{display_name, to_xry_expr},
+    decl_expr::{display_name, to_xry_expr_opt},
     tools::{self, printable_str as printable, CliErr},
 };
 use crate::sql_extract::py_repr;
@@ -77,6 +77,7 @@ fn replay(ok: bool) -> Result<()> {
 struct Options {
     path: String,
     domain: Option<String>,
+    frontend_plugin: Option<String>,
     checks: Vec<String>,
     actions: Vec<String>,
     terminals: Vec<String>,
@@ -113,7 +114,7 @@ fn parse(args: &[String]) -> Result<Options> {
                 }
                 "--strict" => opt.strict = true,
                 "--max-states" => max = super::take_state_i64(args, &mut i, v, k)?,
-                "--domain" | "--checks" | "--terminal" | "--actions" | "--conserve"
+                "--domain" | "--frontend-plugin" | "--checks" | "--terminal" | "--actions" | "--conserve"
                 | "--monotone" | "--symmetry" => {
                     let val = super::take_opt_val(args, &mut i, v, k)?;
                     if v.is_none()
@@ -125,6 +126,7 @@ fn parse(args: &[String]) -> Result<Options> {
                     }
                     match k {
                         "--domain" => opt.domain = Some(val.to_owned()),
+                        "--frontend-plugin" => opt.frontend_plugin = Some(val.to_owned()),
                         "--checks" => checks = Some(val),
                         "--terminal" => opt.terminals.push(val.to_owned()),
                         // Checked after the spec loads, entry by entry (`_resolve_action_filter`).
@@ -227,7 +229,10 @@ fn canonical_ref_key(text: &str) -> String {
     out
 }
 
-pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
+pub(super) fn cmd_structure_with_registry(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     if let Some(code) = super::help_scan::gate(args, &super::help_scan::STRUCTURE) {
         return code;
     }
@@ -236,23 +241,35 @@ pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
         Err(Error::Cli(e)) => return e.print_and_exit(),
         Err(_) => unreachable!(),
     };
-    if let Some(domain) = &options.domain {
-        // A bare name means the checkout's Python DSFL first, as in native `check`, so a local `./NAME/domain.toml`
-        // cannot shadow it; a qualified path (`./NAME`, `x.toml`) still selects that schema.
-        if !tools::looks_like_schema_path(domain) && tools::is_python_domain_dir(domain) {
-            // Issue #137 P2c: the Python structure auditor is gone. Audit the .xry that `check --domain`
-            // lowers (gated and translation-validated there) instead.
-            return CliErr::msg(format!(
-                "domain {domain:?} is a Python DSFL; `xiryu structure --domain` supports declarative .toml DSFLs only. \
-                 Emit the translated .xry and audit it: `xiryu check --domain {domain} --emit-xry out.xry SPEC`, then `xiryu structure out.xry`"
-            ))
+    if options.domain.is_some() && options.frontend_plugin.is_some() {
+        return CliErr::msg("--domain and --frontend-plugin cannot be used together")
             .print_and_exit();
-        }
-        if !tools::is_declarative_domain_arg(domain) {
-            return tools::unknown_domain_err(domain).print_and_exit();
+    }
+    let is_verified = crate::verified_domain_registry::resolve_verified_domain(
+        registry,
+        options.domain.as_deref(),
+        Some(Path::new(&options.path)),
+    )
+    .is_some();
+    if let Some(domain) = &options.domain {
+        if !is_verified {
+            // A bare name means the checkout's Python DSFL first, as in native `check`, so a local `./NAME/domain.toml`
+            // cannot shadow it; a qualified path (`./NAME`, `x.toml`) still selects that schema.
+            if !tools::looks_like_schema_path(domain) && tools::is_python_domain_dir(domain) {
+                // Issue #137 P2c: the Python structure auditor is gone. Audit the .xry that `check --domain`
+                // lowers (gated and translation-validated there) instead.
+                return CliErr::msg(format!(
+                    "domain {domain:?} is a Python DSFL; `xiryu structure --domain` supports declarative .toml DSFLs only. \
+                     Emit the translated .xry and audit it: `xiryu check --domain {domain} --emit-xry out.xry SPEC`, then `xiryu structure out.xry`"
+                ))
+                .print_and_exit();
+            }
+            if !tools::is_declarative_domain_arg(domain) {
+                return tools::unknown_domain_err(domain).print_and_exit();
+            }
         }
     }
-    let res = audit(options);
+    let res = audit_with_registry(options, &validate_translation, registry);
     if crate::solver::is_interrupted() {
         return ExitCode::from(130);
     }
@@ -286,13 +303,19 @@ fn tv_gate(tv: crate::tv::TvOutput, path: &str, domain: &str) -> Result<()> {
 struct Model {
     spec: Spec,
     cfg: SolverConfig,
-    domain: Option<(DeclarativeSpec, DeclarativeSchema)>,
+    domain: Option<(DeclarativeSpec, Option<DeclarativeSchema>)>,
+    verified_domain: Option<String>,
+    tier1_origin: Option<String>,
     names: Vec<String>,
     labels: Vec<String>,
     rule_start: usize,
 }
 impl Model {
-    fn load(o: &Options, tv: &TvFn<'_>) -> Result<Self> {
+    fn load(
+        o: &Options,
+        tv: &TvFn<'_>,
+        registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+    ) -> Result<Self> {
         let path = Path::new(&o.path);
         let cfg = SolverConfig {
             cadical: tools::find_cadical()?,
@@ -303,41 +326,173 @@ impl Model {
             parent_cancel: None,
         };
         verify_kernel_protocol(&cfg.kernel)?;
-        let (spec, domain, labels, names) = if let Some(d) = &o.domain {
-            let schema = load_declarative_schema_from_source(
-                &tools::resolve_schema_source_arg(d),
-                None,
-                tools::templates_dir_if_present().as_deref(),
+        let mut verified_domain = None;
+        let mut tier1_origin = None;
+        let (spec, domain, labels, names) = if let Some(ref mp) = o.frontend_plugin {
+            let manifest = crate::frontend_plugin_stdio::load_manifest(Path::new(mp))
+                .map_err(|e| Error::Cli(CliErr::msg(e.to_string())))?;
+            let (_, file) = super::structure_source(path);
+            let src_name = file.unwrap_or_else(|| o.path.clone());
+            let plugin_source_name = super::tools::printable_str(&o.path);
+            let src_text = super::read_utf8_file(path)?;
+            match manifest {
+                crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                    let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
+                        &manifest, &src_text, &plugin_source_name,
+                    )
+                    .map_err(|e| Error::Cli(CliErr::msg(e.to_string())))?;
+                    let schema = load_declarative_schema_from_source(
+                        &compiled.schema_path.to_string_lossy(),
+                        None,
+                        None,
+                    )
+                    .map_err(|e| CliErr::spec(e.message))?;
+                    let decl = parse_declarative_spec(
+                        &schema,
+                        &compiled.result.dsl_text,
+                        &ParseOptions {
+                            base_dir: None,
+                            source_name: Some(&src_name),
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|e| CliErr::spec(e.message))?;
+                    let xry = xiryu_decl_xry::emit_xry_checked(&decl)
+                        .map_err(|e| CliErr::spec(e.message))?;
+                    let mut spec = parse_xry_spec(&xry).map_err(CliErr::spec)?;
+                    let sem = xiryu_decl_semantics::build_semantics(&decl)
+                        .map_err(|e| CliErr::spec(e.message))?;
+                    tv_gate(tv(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path, &schema.name)?;
+                    let mut labels = Vec::new();
+                    let mut actions = Vec::new();
+                    for (axry, alabel, is_st) in decl.effective_action_entries() {
+                        if is_st {
+                            continue;
+                        }
+                        actions.push(
+                            spec.actions
+                                .iter()
+                                .find(|x| x.name == axry)
+                                .ok_or("missing translated action")?
+                                .clone(),
+                        );
+                        labels.push(alabel);
+                    }
+                    spec.actions = actions;
+                    if spec.actions.is_empty() && spec.transitions.is_empty() {
+                        spec.transitions.push(Ast::Const(false))
+                    }
+                    let names = spec
+                        .decls
+                        .iter()
+                        .map(|v| {
+                            decl.find_decl_by_xry_name(&v.name)
+                                .map(|x| display_name(&x))
+                                .ok_or("missing translated variable")
+                        })
+                        .collect::<std::result::Result<Vec<_>, _>>()?;
+                    let mut origins = vec![compiled.result.origin];
+                    origins.extend(tools::extract_dsl_frontend_origins(
+                        &compiled.result.dsl_text,
+                        &schema,
+                        None,
+                        Some(&src_name),
+                    )?);
+                    origins.sort();
+                    origins.dedup();
+                    tier1_origin = Some(origins.join(", "));
+                    (spec, Some((decl, Some(schema))), labels, names)
+                }
+                crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
+                    let loaded = crate::frontend_plugin_stdio::compile_tier2_manifest(
+                        &manifest,
+                        &src_text,
+                        &plugin_source_name,
+                        crate::tv::TvScope::IncludeTransitions,
+                        &cfg,
+                    )
+                    .map_err(|e| match e {
+                        crate::frontend_plugin_spec::FrontendPluginError::KernelRejected { .. } => {
+                            Error::Rejected(e.to_string())
+                        }
+                        other => Error::Cli(CliErr::msg(other.to_string())),
+                    })?;
+                    let mut spec = loaded.spec;
+                    let decl = loaded.decl;
+                    let mut labels = Vec::new();
+                    let mut actions = Vec::new();
+                    for (axry, alabel, is_st) in decl.effective_action_entries() {
+                        if is_st {
+                            continue;
+                        }
+                        actions.push(
+                            spec.actions
+                                .iter()
+                                .find(|x| x.name == axry)
+                                .ok_or("missing translated action")?
+                                .clone(),
+                        );
+                        labels.push(alabel);
+                    }
+                    spec.actions = actions;
+                    if spec.actions.is_empty() && spec.transitions.is_empty() {
+                        spec.transitions.push(Ast::Const(false))
+                    }
+                    let names = spec
+                        .decls
+                        .iter()
+                        .map(|v| {
+                            decl.find_decl_by_xry_name(&v.name)
+                                .map(|x| display_name(&x))
+                                .ok_or("missing translated variable")
+                        })
+                        .collect::<std::result::Result<Vec<_>, _>>()?;
+                    let schema =
+                        crate::frontend_plugin_stdio::load_schema_from_toml(&loaded.schema_toml)
+                            .map_err(|e| Error::Cli(CliErr::msg(e.to_string())))?;
+                    verified_domain = Some(loaded.domain_name);
+                    (spec, Some((decl, Some(schema))), labels, names)
+                }
+            }
+        } else if let Some(vdom) =
+            crate::verified_domain_registry::resolve_verified_domain(
+                registry,
+                o.domain.as_deref(),
+                Some(path),
             )
-            .map_err(|e| CliErr::spec(e.message))?;
-            let (base, file) = super::structure_source(path);
-            let decl = parse_declarative_spec(
-                &schema,
+        {
+            let (_, file) = super::structure_source(path);
+            let src_name = file.unwrap_or_else(|| o.path.clone());
+            let loaded = crate::verified_domain_registry::load_verified_domain_model(
+                registry,
+                crate::verified_domain_spec::VerifiedDomainCommand::Structure,
+                vdom.name(),
                 &super::read_utf8_file(path)?,
-                &ParseOptions {
-                    base_dir: base.as_deref(),
-                    source_name: file.as_deref(),
-                    ..Default::default()
-                },
+                &src_name,
+                &cfg,
             )
-            .map_err(|e| CliErr::spec(e.message))?;
-            let mut spec =
-                parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl)).map_err(CliErr::spec)?;
-            let sem = xiryu_decl_semantics::build_semantics(&decl)
-                .map_err(|e| CliErr::spec(e.message))?;
-            tv_gate(tv(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path, &schema.name)?;
-            // Exclude the implicit stutter only after TV. A stutter-only domain has no user transitions.
+            .map_err(|e| match e {
+                crate::verified_domain_spec::VerifiedDomainError::KernelRejected { .. } => {
+                    Error::Rejected(e.to_string())
+                }
+                other => Error::Cli(CliErr::msg(other.to_string())),
+            })?;
+            let mut spec = loaded.spec;
+            let decl = loaded.bundle.decl;
             let mut labels = Vec::new();
             let mut actions = Vec::new();
-            for a in decl.actions.iter().filter(|a| !a.is_stutter) {
+            for (axry, alabel, is_st) in decl.effective_action_entries() {
+                if is_st {
+                    continue;
+                }
                 actions.push(
                     spec.actions
                         .iter()
-                        .find(|x| x.name == a.xry_name)
+                        .find(|x| x.name == axry)
                         .ok_or("missing translated action")?
                         .clone(),
                 );
-                labels.push(a.label.clone());
+                labels.push(alabel);
             }
             spec.actions = actions;
             if spec.actions.is_empty() && spec.transitions.is_empty() {
@@ -347,14 +502,77 @@ impl Model {
                 .decls
                 .iter()
                 .map(|v| {
-                    decl.decls
-                        .iter()
-                        .find(|x| x.xry_name == v.name)
-                        .map(display_name)
+                    decl.find_decl_by_xry_name(&v.name)
+                        .map(|x| display_name(&x))
                         .ok_or("missing translated variable")
                 })
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            (spec, Some((decl, schema)), labels, names)
+            verified_domain = Some(loaded.domain_name);
+            (spec, Some((decl, None)), labels, names)
+        } else if let Some(d) = &o.domain {
+            let schema = load_declarative_schema_from_source(
+                &tools::resolve_schema_source_arg(d),
+                None,
+                tools::templates_dir_if_present().as_deref(),
+            )
+            .map_err(|e| CliErr::spec(e.message))?;
+            let (base, file) = super::structure_source(path);
+            let text = super::read_utf8_file(path)?;
+            let decl = parse_declarative_spec(
+                &schema,
+                &text,
+                &ParseOptions {
+                    base_dir: base.as_deref(),
+                    source_name: file.as_deref(),
+                    ..Default::default()
+                },
+            )
+            .map_err(|e| CliErr::spec(e.message))?;
+            let xry =
+                xiryu_decl_xry::emit_xry_checked(&decl).map_err(|e| CliErr::spec(e.message))?;
+            let mut spec = parse_xry_spec(&xry).map_err(CliErr::spec)?;
+            let sem = xiryu_decl_semantics::build_semantics(&decl)
+                .map_err(|e| CliErr::spec(e.message))?;
+            tv_gate(tv(&cfg, &sem_object_to_tv(&sem)?.0, &spec)?, &o.path, &schema.name)?;
+            let origins = tools::extract_dsl_frontend_origins(
+                &text,
+                &schema,
+                base.as_deref(),
+                file.as_deref(),
+            )?;
+            if !origins.is_empty() {
+                tier1_origin = Some(origins.join(", "));
+            }
+            // Exclude the implicit stutter only after TV. A stutter-only domain has no user transitions.
+            let mut labels = Vec::new();
+            let mut actions = Vec::new();
+            for (axry, alabel, is_st) in decl.effective_action_entries() {
+                if is_st {
+                    continue;
+                }
+                actions.push(
+                    spec.actions
+                        .iter()
+                        .find(|x| x.name == axry)
+                        .ok_or("missing translated action")?
+                        .clone(),
+                );
+                labels.push(alabel);
+            }
+            spec.actions = actions;
+            if spec.actions.is_empty() && spec.transitions.is_empty() {
+                spec.transitions.push(Ast::Const(false))
+            }
+            let names = spec
+                .decls
+                .iter()
+                .map(|v| {
+                    decl.find_decl_by_xry_name(&v.name)
+                        .map(|x| display_name(&x))
+                        .ok_or("missing translated variable")
+                })
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            (spec, Some((decl, Some(schema))), labels, names)
         } else {
             let spec = super::parse_xry_file_as(path, super::structure_source(path))?;
             // Exit (Issue #119): actions and witness states name instances and map cells publicly.
@@ -387,6 +605,8 @@ impl Model {
             spec,
             cfg,
             domain,
+            verified_domain,
+            tier1_origin,
             labels,
             names,
             rule_start,
@@ -401,9 +621,7 @@ impl Model {
             let mut val = v.to_json();
             if let (Some((d, _)), Val::Enum(raw)) = (&self.domain, v) {
                 let var = d
-                    .decls
-                    .iter()
-                    .find(|x| x.xry_name == self.spec.decls[i].name)
+                    .find_decl_by_xry_name(&self.spec.decls[i].name)
                     .unwrap();
                 if let (VarValues::Strings(xs), VarValues::Strings(ds)) =
                     (&var.xry_values, &var.values)
@@ -502,7 +720,7 @@ impl Model {
     }
     fn expr(&self, s: &str, int: bool, k: &str) -> Result<String> {
         match &self.domain {
-            Some((d, schema)) => Ok(to_xry_expr(d, schema, crate::py_text::py_strip(s), int).map_err(CliErr::spec)?),
+            Some((d, schema)) => Ok(to_xry_expr_opt(d, schema.as_ref(), crate::py_text::py_strip(s), int).map_err(CliErr::spec)?),
             None => {
                 // `structure_audit._xry_cli_expr` (Issue #119): an internal name is refused as written.
                 if !self.spec.public_names.is_empty() {
@@ -1869,7 +2087,7 @@ impl Model {
             let tag = |i: usize| {
                 self.domain
                     .as_ref()
-                    .and_then(|(d, _)| d.decls.iter().find(|v| v.xry_name == decls[i].name))
+                    .and_then(|(d, _)| d.find_decl_by_xry_name(&decls[i].name))
                     .map(|v| match v.kind.as_str() {
                         "var" | "flag" => "bool",
                         "counter" | "int" => "int",
@@ -2035,12 +2253,21 @@ impl Model {
 /// in tests.
 type TvFn<'a> = dyn Fn(&SolverConfig, &BSemantics, &Spec) -> std::result::Result<crate::tv::TvOutput, SolveError> + 'a;
 
-fn audit(o: Options) -> Result<(u8, Vec<String>)> {
-    audit_with(o, &validate_translation)
+#[cfg(test)]
+fn audit_with(o: Options, tv: &TvFn<'_>) -> Result<(u8, Vec<String>)> {
+    audit_with_registry(
+        o,
+        tv,
+        &crate::verified_domain_registry::default_verified_domain_registry(),
+    )
 }
 
-fn audit_with(o: Options, tv: &TvFn<'_>) -> Result<(u8, Vec<String>)> {
-    let m = Model::load(&o, tv)?;
+fn audit_with_registry(
+    o: Options,
+    tv: &TvFn<'_>,
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> Result<(u8, Vec<String>)> {
+    let m = Model::load(&o, tv, registry)?;
     let actions = m.select(&o)?;
     let terminals = std::cell::LazyCell::new(|| StateExpr::new(&m.spec, "--terminal", None));
     let terminal = make_or(
@@ -2112,6 +2339,34 @@ fn audit_with(o: Options, tv: &TvFn<'_>) -> Result<(u8, Vec<String>)> {
         })
         .unwrap_or_default();
     let mut out = vec![format!("[structure] Spec: {}{domain}", printable(&o.path))];
+    if let Some(ref dname) = m.verified_domain {
+        out.push(format!(
+            "[xiryu] Assurance: {}",
+            crate::verified_domain_registry::tier2_assurance_line(
+                dname,
+                crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
+            )
+        ));
+        out.push(format!(
+            "[xiryu] Scope: Tier 2 native domain structure audit (1-step DRAT TV); unmodeled: {}",
+            crate::verified_domain_registry::tier2_unmodeled_line(
+                "anything not declared in the spec or audited property",
+                dname
+            )
+        ));
+    } else if let Some(ref origin) = m.tier1_origin {
+        out.push(format!(
+            "[xiryu] Assurance: {}",
+            crate::frontend_plugin_stdio::tier1_assurance_line(origin)
+        ));
+        out.push(format!(
+            "[xiryu] Scope: Tier 1 external frontend plugin structure audit; unmodeled: {}",
+            crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                "anything not declared in the spec or audited property",
+                origin
+            )
+        ));
+    }
     let mut failed = false;
     if !o.checks.is_empty() {
         let explicit = !o.actions.is_empty();

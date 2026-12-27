@@ -3451,6 +3451,18 @@ pub fn handle_tt_prove(payload: &Json, cancel: Option<&AtomicBool>) -> (bool, Js
             Some(Json::Str(s)) => Some(s.clone()),
             Some(_) => return Err(BridgeErr::Tool("invalid 'domain' (expected string or null)".to_string())),
         };
+        if let Some(ref dom_name) = domain {
+            let reg = crate::verified_domain_registry::default_verified_domain_registry();
+            if crate::verified_domain_registry::resolve_verified_domain(&reg, Some(dom_name), None)
+                .is_some()
+            {
+                if let Err(err) =
+                    crate::verified_domain_registry::reject_prove_for_verified_domain(&reg, dom_name)
+                {
+                    return Err(BridgeErr::Tool(err.to_string()));
+                }
+            }
+        }
         let thm_name = match payload.get("name") {
             None | Some(Json::Null) => {
                 if kind == "equiv" {

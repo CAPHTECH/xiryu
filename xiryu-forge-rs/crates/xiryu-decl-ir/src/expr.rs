@@ -10,6 +10,7 @@ use crate::ast::{
     StructDef, SymIndexAxis, SymIndexVal, SymLookup, SymWriteTarget, VarDecl, VarKind, VarValues,
     MAX_SYM_INDEX_PRODUCT,
 };
+use crate::sequence_spec::SequenceDef;
 use crate::schema::{
     alpha_rename_template, is_bound_var_ref_token, is_ident, spec_err, tokenize_expr, Tok, TokKind,
     MAX_INT_CMP_PRODUCT, RESERVED_BASE,
@@ -1085,6 +1086,7 @@ pub struct ParseExprEnv<'a> {
     pub queues_enabled: bool,
     pub bags_enabled: bool,
     pub maps_enabled: bool,
+    pub sequences: &'a [SequenceDef],
     pub expr_macro_overrides: &'a HashMap<String, bool>,
 }
 
@@ -1728,6 +1730,7 @@ enum TargetRef {
     SetEmpty(String),
     SetFull(String),
     MapWhole(String),
+    SequencePc(usize),
 }
 
 const MAX_EXPR_DEPTH: usize = 256;
@@ -2358,6 +2361,29 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     )));
                 }
             }
+        } else if let Some(seq_idx) = self.env.sequences.iter().position(|s| s.name == base) {
+            if self.peek(0).map_or(true, |t| t.kind != TokKind::Dot) {
+                return Err(self.err(format!(
+                    "sequence {base:?} requires `.pc` (`{base}.pc == at_<step>` or `{base}.pc == done`)"
+                )));
+            }
+            self.pop();
+            let Some(at) = self.peek(0).cloned() else {
+                return Err(self.err(format!("expected `pc` after `{base}.`")));
+            };
+            if at.kind != TokKind::Ident || at.text != "pc" {
+                return Err(self.err(format!(
+                    "unknown sequence attribute `{base}.{}`; only `.pc` is supported",
+                    at.text
+                )));
+            }
+            self.pop();
+            if is_next {
+                return Err(self.err(format!(
+                    "write/next reference to sequence PC `{base}.pc` is forbidden"
+                )));
+            }
+            TargetRef::SequencePc(seq_idx)
         } else {
             if self.peek(0).map_or(false, |t| t.kind == TokKind::Dot) {
                 let suffix = match self.peek(1) {
@@ -3345,6 +3371,10 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     for item in &b.items {
                         push_var(format!("{base}__cnt_{item}"), &mut self.modified_xry, &mut self.concrete_modified_cells);
                     }
+                } else if self.env.sequences.iter().any(|s| s.name == base) {
+                    return Err(self.err(format!(
+                        "sequence PC `{base}.pc` is read-only and cannot appear in `unchanged(...)`"
+                    )));
                 } else {
                     match self.env.decl_idx_by_domain.get(&base) {
                         Some(&idx) if !self.env.decls[idx].is_internal => {
@@ -4083,6 +4113,39 @@ impl<'a, 'b> ParserState<'a, 'b> {
                         BoolExpr::Not(Box::new(conj))
                     });
                 }
+                TargetRef::SequencePc(seq_idx) => {
+                    let seq = &self.env.sequences[seq_idx];
+                    let pc_name = seq.pc_domain_name();
+                    let evals = seq.pc_enum_values();
+                    let Some(op_tok) = self.peek(0).cloned() else {
+                        return Err(self.err(format!("`{pc_name}` requires `== <value>` or `!= <value>`")));
+                    };
+                    if op_tok.kind != TokKind::Op || !matches!(op_tok.text.as_str(), "==" | "!=") {
+                        return Err(self.err(format!("`{pc_name}` requires `== <value>` or `!= <value>`")));
+                    }
+                    self.pop();
+                    let pos = op_tok.text == "==";
+                    let Some(vt) = self.peek(0).cloned() else {
+                        return Err(self.err(format!("expected PC value after `{pc_name} {}`", op_tok.text)));
+                    };
+                    if vt.kind != TokKind::Ident {
+                        return Err(self.err(format!("expected PC value after `{pc_name} {}`", op_tok.text)));
+                    }
+                    if !evals.iter().any(|v| v == &vt.text) {
+                        return Err(self.err(format!(
+                            "unknown value {:?} for sequence PC `{pc_name}`{}",
+                            vt.text,
+                            did_you_mean(&vt.text, evals.iter().map(String::as_str))
+                        )));
+                    }
+                    self.pop();
+                    return Ok(BoolExpr::EnumEq {
+                        var: pc_name,
+                        value: vt.text,
+                        positive: pos,
+                        is_next: false,
+                    });
+                }
                 TargetRef::SymBool(lookup) => {
                     if let Some(nt) = self.peek(0) {
                         if nt.kind == TokKind::Op
@@ -4654,6 +4717,12 @@ impl<'a, 'b> ParserState<'a, 'b> {
                     return Err(self.err(format!(
                         "{:?} is not an integer/counter variable",
                         lookup.display
+                    )));
+                }
+                TargetRef::SequencePc(seq_idx) => {
+                    return Err(self.err(format!(
+                        "sequence PC `{}` is not an integer/counter variable",
+                        self.env.sequences[seq_idx].pc_domain_name()
                     )));
                 }
                 TargetRef::Decl(didx) => {

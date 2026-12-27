@@ -8,6 +8,11 @@ use crate::ast::{
     DeclError, DeclarativeSchema, EffectMacro, ExprMacro, FeaturesConfig, LimitsConfig,
     PropertyMacro, PropertyParam, SchemaExample,
 };
+use crate::step_macro_impl::DefaultStepMacroPlanner;
+use crate::step_macro_spec::{
+    StepMacroDef, StepMacroDefValidationInput, StepMacroLimits, StepMacroPlanner, StepMacroRole,
+    StepMacroStepBody, StepMacroStepTemplate,
+};
 use crate::templates::builtin_template;
 use crate::toml::{parse_toml, table_set, TomlVal};
 
@@ -822,6 +827,11 @@ pub fn default_limits() -> LimitsConfig {
         max_map_cells: 256,
         max_structs: 8,
         max_types: 16,
+        max_sequences: crate::sequence_spec::DEFAULT_MAX_SEQUENCES,
+        max_sequence_steps: crate::sequence_spec::DEFAULT_MAX_SEQUENCE_STEPS,
+        max_step_macros: crate::step_macro_spec::DEFAULT_MAX_STEP_MACROS,
+        max_steps_per_macro: crate::step_macro_spec::DEFAULT_MAX_STEPS_PER_MACRO,
+        max_step_macro_depth: crate::step_macro_spec::DEFAULT_MAX_STEP_MACRO_DEPTH,
     }
 }
 
@@ -850,6 +860,7 @@ pub fn default_features() -> FeaturesConfig {
         queues: false,
         bags: false,
         maps: false,
+        sequences: false,
     }
 }
 
@@ -884,6 +895,9 @@ pub fn active_directives(f: &FeaturesConfig) -> Vec<&'static str> {
         out.push("rel");
         out.push("struct");
         out.push("type");
+    }
+    if f.sequences {
+        out.push("sequence");
     }
     out
 }
@@ -938,6 +952,7 @@ struct MergedRaw {
     own_properties: Vec<String>,
     own_expr_macros: Vec<String>,
     own_effect_macros: Vec<String>,
+    own_step_macros: Vec<String>,
 }
 
 fn read_raw_toml_merged(
@@ -1005,6 +1020,7 @@ fn read_raw_toml_merged(
         "properties",
         "exprs",
         "effects",
+        "steps",
         "defaults",
         "examples",
     ];
@@ -1046,6 +1062,16 @@ fn read_raw_toml_merged(
         Some(other) => {
             return Err(DeclError::schema(format!(
                 "{label}: [effects] must be a table, got {}",
+                other.type_name()
+            )));
+        }
+    };
+    let own_step_macros: Vec<String> = match raw_doc.get("steps") {
+        None => Vec::new(),
+        Some(TomlVal::Table(t)) => t.iter().map(|(k, _)| k.clone()).collect(),
+        Some(other) => {
+            return Err(DeclError::schema(format!(
+                "{label}: [steps] must be a table, got {}",
                 other.type_name()
             )));
         }
@@ -1148,8 +1174,8 @@ fn read_raw_toml_merged(
             }
         }
 
-        // per-macro sections: properties, exprs, effects
-        for sec in ["properties", "exprs", "effects"] {
+        // per-macro sections: properties, exprs, effects, steps
+        for sec in ["properties", "exprs", "effects", "steps"] {
             if let Some(csec) = raw_doc.get(sec) {
                 let ctbl = csec.as_table().ok_or_else(|| {
                     DeclError::schema(format!("{label}: [{sec}] must be a table, got {}", csec.type_name()))
@@ -1199,6 +1225,7 @@ fn read_raw_toml_merged(
             own_properties,
             own_expr_macros,
             own_effect_macros,
+            own_step_macros,
         });
     }
 
@@ -1208,6 +1235,7 @@ fn read_raw_toml_merged(
         own_properties,
         own_expr_macros,
         own_effect_macros,
+        own_step_macros,
     })
 }
 
@@ -1813,6 +1841,11 @@ pub fn load_declarative_schema_from_source(
             "max_map_cells" => limits.max_map_cells = nu,
             "max_structs" => limits.max_structs = nu,
             "max_types" => limits.max_types = nu,
+            "max_sequences" => limits.max_sequences = nu,
+            "max_sequence_steps" => limits.max_sequence_steps = nu,
+            "max_step_macros" => limits.max_step_macros = nu,
+            "max_steps_per_macro" => limits.max_steps_per_macro = nu,
+            "max_step_macro_depth" => limits.max_step_macro_depth = nu,
             _ => return Err(DeclError::schema(format!("{ctx_path}: unknown `[limits]` key {lk:?}"))),
         }
     }
@@ -1874,6 +1907,7 @@ pub fn load_declarative_schema_from_source(
                 "queues" => features.queues = b,
                 "bags" => features.bags = b,
                 "maps" => features.maps = b,
+                "sequences" => features.sequences = b,
                 _ => return Err(DeclError::schema(format!("{ctx_path}: unknown `[features]` key {fk:?}"))),
             }
         }
@@ -1884,11 +1918,14 @@ pub fn load_declarative_schema_from_source(
         .iter()
         .map(|&k| (k.to_string(), k.to_string()))
         .collect();
+    if features.sequences {
+        keywords.insert("sequence".to_string(), "sequence".to_string());
+    }
     let kw_tbl = require_table(root, "keywords", &ctx_path)?;
     for (kk, kv) in kw_tbl {
         if !RENAMEABLE_KEYWORDS_ORDER.contains(&kk.as_str()) {
             let allowed_list = RENAMEABLE_KEYWORDS_ORDER.join(", ");
-            if CANONICAL_KEYWORDS.contains(&kk.as_str()) {
+            if CANONICAL_KEYWORDS.contains(&kk.as_str()) || (features.sequences && kk == "sequence") {
                 return Err(DeclError::schema(format!(
                     "{ctx_path}: cannot rename `{kk}`; allowed renameable keywords: {allowed_list}"
                 )));
@@ -1913,7 +1950,10 @@ pub fn load_declarative_schema_from_source(
                 "{ctx_path}: `[keywords].{kk}` must not contain '__'"
             )));
         }
-        if is_non_renameable_keyword(kvs) || (kvs != kk && RENAMEABLE_KEYWORDS_ORDER.contains(&kvs)) {
+        if is_non_renameable_keyword(kvs)
+            || (features.sequences && kvs == "sequence")
+            || (kvs != kk && RENAMEABLE_KEYWORDS_ORDER.contains(&kvs))
+        {
             return Err(DeclError::schema(format!(
                 "{ctx_path}: `[keywords].{kk}` cannot be renamed to structural or reserved keyword {kvs:?}"
             )));
@@ -2226,6 +2266,138 @@ pub fn load_declarative_schema_from_source(
         check_macro_cycles(&ctx_path, "effect macro", &eff_deps)?;
     }
 
+    // [steps.*] multi-step expansion macros (validated via StepMacroPlanner boundary).
+    let mut step_macros: HashMap<String, StepMacroDef> = HashMap::new();
+    let steps_tbl = require_table(root, "steps", &ctx_path)?;
+    if !steps_tbl.is_empty() {
+        let mut step_defs: Vec<StepMacroDef> = Vec::with_capacity(steps_tbl.len());
+        for (smname, smval) in steps_tbl {
+            let Some(smtbl) = smval.as_table() else {
+                return Err(DeclError::schema(format!(
+                    "{ctx_path}: `[steps.{smname}]` must be a table"
+                )));
+            };
+            for (sk, _) in smtbl {
+                if !matches!(sk.as_str(), "params" | "distinct_params" | "steps") {
+                    return Err(DeclError::schema(format!(
+                        "{ctx_path}: `[steps.{smname}]` unknown key(s): [{sk:?}]"
+                    )));
+                }
+            }
+            let (params, distinct_params) =
+                parse_macro_params_and_distinct(smtbl, &format!("[steps.{smname}]"), false)?;
+            let raw_steps = match tbl_get(smtbl, "steps") {
+                Some(TomlVal::Array(a)) => a,
+                _ => {
+                    return Err(DeclError::schema(format!(
+                        "{ctx_path}: `[steps.{smname}].steps` must be a non-empty list of step tables"
+                    )));
+                }
+            };
+            let mut parsed_steps: Vec<StepMacroStepTemplate> = Vec::with_capacity(raw_steps.len());
+            for (si, sv) in raw_steps.iter().enumerate() {
+                let Some(stbl) = sv.as_table() else {
+                    return Err(DeclError::schema(format!(
+                        "{ctx_path}: `[steps.{smname}].steps[{si}]` must be a table"
+                    )));
+                };
+                for (k, _) in stbl {
+                    if !matches!(k.as_str(), "suffix" | "clauses" | "call" | "role") {
+                        return Err(DeclError::schema(format!(
+                            "{ctx_path}: `[steps.{smname}].steps[{si}]` unknown key(s): [{k:?}]"
+                        )));
+                    }
+                }
+                let suffix = tbl_get(stbl, "suffix")
+                    .and_then(TomlVal::as_str)
+                    .ok_or_else(|| {
+                        DeclError::schema(format!(
+                            "{ctx_path}: `[steps.{smname}].steps[{si}].suffix` must be a string"
+                        ))
+                    })?
+                    .to_string();
+                let role = match tbl_get(stbl, "role") {
+                    None => StepMacroRole::User,
+                    Some(TomlVal::Str(r)) if r == "user" => StepMacroRole::User,
+                    Some(TomlVal::Str(r)) if r == "synthetic" => StepMacroRole::Synthetic,
+                    Some(other) => {
+                        return Err(DeclError::schema(format!(
+                            "{ctx_path}: `[steps.{smname}].steps[{si}].role` must be 'user' or 'synthetic', got {}",
+                            other.type_name()
+                        )));
+                    }
+                };
+                let clauses_opt = tbl_get(stbl, "clauses");
+                let call_opt = tbl_get(stbl, "call");
+                let body = match (clauses_opt, call_opt) {
+                    (Some(TomlVal::Str(c)), None) => StepMacroStepBody::Leaf {
+                        clauses: c.clone(),
+                    },
+                    (None, Some(TomlVal::Str(call_str))) => {
+                        let Some((target, args)) = split_balanced_call(call_str) else {
+                            return Err(DeclError::schema(format!(
+                                "{ctx_path}: `[steps.{smname}].steps[{si}].call` invalid call syntax {call_str:?}"
+                            )));
+                        };
+                        StepMacroStepBody::MacroCall { target, args }
+                    }
+                    (Some(_), Some(_)) => {
+                        return Err(DeclError::schema(format!(
+                            "{ctx_path}: `[steps.{smname}].steps[{si}]` cannot specify both `clauses` and `call`"
+                        )));
+                    }
+                    _ => {
+                        return Err(DeclError::schema(format!(
+                            "{ctx_path}: `[steps.{smname}].steps[{si}]` must specify exactly one of `clauses` or `call` string"
+                        )));
+                    }
+                };
+                parsed_steps.push(StepMacroStepTemplate {
+                    suffix,
+                    body,
+                    role,
+                });
+            }
+            step_defs.push(StepMacroDef {
+                name: smname.clone(),
+                params,
+                distinct_params,
+                steps: parsed_steps,
+            });
+        }
+
+        let mut forbidden_names = macro_forbidden.clone();
+        for k in properties.keys() {
+            forbidden_names.insert(k.clone());
+        }
+        for k in expr_macros.keys() {
+            forbidden_names.insert(k.clone());
+        }
+        for k in effect_macros.keys() {
+            forbidden_names.insert(k.clone());
+        }
+        let step_limits = StepMacroLimits {
+            max_step_macros: limits.max_step_macros,
+            max_steps_per_macro: limits.max_steps_per_macro,
+            max_step_macro_depth: limits.max_step_macro_depth,
+            max_expanded_steps_per_sequence: limits.max_sequence_steps,
+        };
+        let planner = DefaultStepMacroPlanner;
+        planner
+            .validate_definitions(&StepMacroDefValidationInput {
+                definitions: step_defs.clone(),
+                forbidden_names,
+                limits: step_limits,
+            })
+            .map_err(|e| DeclError {
+                kind: e.kind,
+                message: format!("{ctx_path}: {}", e.message),
+            })?;
+        for def in step_defs {
+            step_macros.insert(def.name.clone(), def);
+        }
+    }
+
     // [defaults]
     let def_tbl = require_table(root, "defaults", &ctx_path)?;
     for (dk, _) in def_tbl {
@@ -2362,6 +2534,8 @@ pub fn load_declarative_schema_from_source(
         own_expr_macros: merged.own_expr_macros,
         effect_macros,
         own_effect_macros: merged.own_effect_macros,
+        step_macros,
+        own_step_macros: merged.own_step_macros,
     })
 }
 

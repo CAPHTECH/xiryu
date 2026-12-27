@@ -6,8 +6,8 @@ use std::path::Path;
 use crate::ast::{
     ActionDef, BagDef, BoolExpr, BoundSource, BoundVar, DeclError, DeclarativeSchema,
     DeclarativeSpec, FairImpItem, FairItem, IntExpr, MapDef, MapKey, MapValueKind, PoolDef,
-    PoolFieldDef, PoolFieldDefault, PoolFieldKind, QueueDef, StructDef, SymWriteTarget,
-    TransitionMeta, TypeDef, VarDecl, VarKind, VarValues,
+    PoolFieldDef, PoolFieldDefault, PoolFieldKind, PropertyParam, QueueDef, StructDef,
+    SymWriteTarget, TransitionMeta, TypeDef, VarDecl, VarKind, VarValues,
 };
 use crate::expr::{
     did_you_mean, expand_alpha_template, parse_expr, rename_caller_bound_vars_in_arg,
@@ -18,6 +18,15 @@ use crate::expr::{
 use crate::sym_write_impl::DefaultSymWritePlanner;
 use crate::sym_write_spec::{
     SymWriteClauseKind, SymWriteOrigin, SymWritePlanner, SymWriteRecord, SymWriteValidationInput,
+};
+use crate::sequence_impl::DefaultSequencePlanner;
+use crate::sequence_spec::{
+    SequenceDef, SequenceFeatures, SequenceForbiddenConstruct, SequenceLimits, SequenceOriginMeta,
+    SequencePcRef, SequencePcRefSite, SequencePlanner, SequenceStepDef, SequenceValidationInput,
+};
+use crate::step_macro_impl::DefaultStepMacroPlanner;
+use crate::step_macro_spec::{
+    StepMacroCallRequest, StepMacroDef, StepMacroLimits, StepMacroPlanner, StepMacroStepBody,
 };
 use crate::schema::{
     is_enum_val_ident, is_ident, parse_transition_clauses, spec_err, split_balanced_call,
@@ -32,6 +41,10 @@ pub struct ParseOptions<'a> {
     pub disabled_macros: HashSet<String>,
     pub expr_macro_overrides: HashMap<String, bool>,
     pub disabled_effect_macros: HashSet<String>,
+    /// Step macros to drop during `domain check` observability `Drop` probes.
+    pub disabled_step_macros: HashSet<String>,
+    /// Step macros whose leaf steps are neutralized to `true => true` during `Mutate` probes.
+    pub neutralized_step_macros: HashSet<String>,
     /// The caller uses the steps of the spec even with `steps 0`.
     pub needs_steps: bool,
 }
@@ -153,8 +166,7 @@ fn b_and(items: Vec<BoolExpr>) -> BoolExpr {
     }
 }
 
-fn brace_balance(s: &str) -> Result<i32, &'static str> {
-    let mut bal = 0i32;
+fn brace_balance_step(mut bal: i32, s: &str) -> Result<i32, &'static str> {
     for ch in s.chars() {
         if ch == '{' {
             bal += 1;
@@ -169,6 +181,92 @@ fn brace_balance(s: &str) -> Result<i32, &'static str> {
         }
     }
     Ok(bal)
+}
+
+fn brace_balance(s: &str) -> Result<i32, &'static str> {
+    brace_balance_step(0, s)
+}
+
+fn is_seq_step_or_apply_entry(s: &str) -> bool {
+    matches!(s.trim().split_whitespace().next(), Some("step") | Some("apply"))
+}
+
+fn is_seq_forbidden_keyword(w: &str) -> bool {
+    matches!(w, "while" | "for" | "loop" | "repeat" | "goto")
+}
+
+/// First token at statement head of a non-arrow `step` body.
+/// Returns `None` if the body contains a top-level `=>` guard/effect arrow.
+fn first_non_arrow_step_keyword(body: &str) -> Option<&str> {
+    let mut pdepth = 0usize;
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' | b'{' => {
+                pdepth += 1;
+                i += 1;
+            }
+            b')' | b'}' => {
+                pdepth = pdepth.saturating_sub(1);
+                i += 1;
+            }
+            b'=' if pdepth == 0 && bytes.get(i + 1) == Some(&b'>') => {
+                return None;
+            }
+            _ => i += 1,
+        }
+    }
+    body.split(|c: char| {
+        c.is_whitespace() || c == '(' || c == ')' || c == '{' || c == '}' || c == ','
+    })
+    .find(|t| !t.is_empty())
+}
+
+fn is_seq_forbidden_entry(entry: &str) -> bool {
+    let entry = entry.trim();
+    if entry.is_empty() {
+        return false;
+    }
+    let (eword, erest) = match entry.split_once(char::is_whitespace) {
+        Some((w, r)) => (w, r.trim()),
+        None => (entry, ""),
+    };
+    if eword == "sequence" || entry.starts_with("sequence{") {
+        return true;
+    }
+    if is_seq_forbidden_keyword(eword)
+        || eword
+            .split(|c| c == '(' || c == '{')
+            .next()
+            .map_or(false, is_seq_forbidden_keyword)
+    {
+        return true;
+    }
+    if eword == "step" {
+        if let Some((_, body_raw)) = erest.split_once(':') {
+            let body = body_raw.trim();
+            if let Some(first_tok) = first_non_arrow_step_keyword(body) {
+                return first_tok == "sequence" || is_seq_forbidden_keyword(first_tok);
+            }
+        }
+    }
+    false
+}
+
+fn seq_step_limit_err(header_line: Option<&str>, count: usize, max: usize) -> DeclError {
+    let sname = header_line
+        .and_then(|t| t.split_once('{'))
+        .map(|(h, _)| h.trim())
+        .filter(|n| is_ident(n));
+    match sname {
+        Some(name) => DeclError::limit(format!(
+            "sequence `{name}` has {count} steps, exceeding limit ({max})"
+        )),
+        None => DeclError::limit(format!(
+            "sequence exceeds `max_sequence_steps` limit ({max})"
+        )),
+    }
 }
 
 /// Split `<header> { <body> }` where `<header>` itself may contain a `{a, b}` key set before the
@@ -800,6 +898,24 @@ fn expand_grouped_actions(act: &RawKv, max_transitions: usize) -> Result<Vec<Raw
         .collect())
 }
 
+fn collect_ascii_idents(text: &str, out: &mut HashSet<String>) {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            out.insert(text[start..i].to_string());
+        } else {
+            i += 1;
+        }
+    }
+}
+
 pub fn parse_declarative_spec(
     schema: &DeclarativeSchema,
     text: &str,
@@ -863,8 +979,309 @@ pub fn parse_declarative_spec(
     let mut macro_calls: Vec<RawMacroCall> = Vec::new();
     let mut fair_raw: Vec<(String, usize, Option<String>, String)> = Vec::new();
 
-    // Multi-line `{ ... }` block accumulator (pool / struct / map / type)
-    let mut block_acc: Option<(&'static str, usize, Option<String>, String)> = None;
+    enum RawSeqEntry {
+        Step {
+            ln: usize,
+            fn_opt: Option<String>,
+            label: String,
+            body: String,
+        },
+        MacroCall {
+            ln: usize,
+            fn_opt: Option<String>,
+            call_label: String,
+            macro_name: String,
+            args: Vec<String>,
+        },
+    }
+    #[derive(Clone)]
+    struct RawSeqStep {
+        ln: usize,
+        fn_opt: Option<String>,
+        label: String,
+        body: String,
+        origin: Option<SequenceOriginMeta>,
+    }
+    struct RawSequence {
+        ln: usize,
+        fn_opt: Option<String>,
+        name: String,
+        entries: Vec<RawSeqEntry>,
+        explicit_labels: HashSet<String>,
+        steps: Vec<RawSeqStep>,
+    }
+    let mut raw_sequences: Vec<RawSequence> = Vec::new();
+    let mut seq_forbidden: Vec<SequenceForbiddenConstruct> = Vec::new();
+    let mut first_seq_forbidden_loc: Option<(usize, Option<String>)> = None;
+    let mut seq_buf_lines: Vec<(usize, Option<String>, String)> = Vec::new();
+    let mut seq_explicit_entries: usize = 0;
+    let mut seq_saw_forbidden: Option<(usize, Option<String>)> = None;
+    let mut used_step_macros: Vec<String> = Vec::new();
+    let mut fresh_bv_counter = 0usize;
+    let mut step_macro_defs: Vec<StepMacroDef> = schema.step_macros.values().cloned().collect();
+    step_macro_defs.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut step_macro_used_idents: HashSet<String> = HashSet::new();
+    if !step_macro_defs.is_empty() {
+        for sl in &resolved_lines {
+            collect_ascii_idents(&sl.text, &mut step_macro_used_idents);
+        }
+        for k in schema.expr_macros.keys() {
+            step_macro_used_idents.insert(k.clone());
+        }
+        for kw in schema.keywords.values() {
+            step_macro_used_idents.insert(kw.clone());
+        }
+        for def in &step_macro_defs {
+            for st in &def.steps {
+                if let StepMacroStepBody::Leaf { ref clauses } = st.body {
+                    collect_ascii_idents(clauses, &mut step_macro_used_idents);
+                }
+            }
+        }
+    }
+    let step_macro_limits = StepMacroLimits {
+        max_step_macros: schema.limits.max_step_macros,
+        max_steps_per_macro: schema.limits.max_steps_per_macro,
+        max_step_macro_depth: schema.limits.max_step_macro_depth,
+        max_expanded_steps_per_sequence: schema.limits.max_sequence_steps,
+    };
+
+    // Multi-line `{ ... }` block accumulator (pool / struct / map / type / sequence)
+    let mut block_acc: Option<(&'static str, usize, Option<String>, String, i32)> = None;
+
+    let parse_sequence_block = |lines: &[(usize, Option<String>, String)],
+                                b_ln: usize,
+                                b_fn: Option<&str>,
+                                raw_sequences: &mut Vec<RawSequence>,
+                                seq_forbidden: &mut Vec<SequenceForbiddenConstruct>,
+                                first_seq_forbidden_loc: &mut Option<(usize, Option<String>)>|
+     -> Result<(), DeclError> {
+        let joined: String = lines
+            .iter()
+            .map(|(_, _, t)| t.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let Some(lb) = joined.find('{') else {
+            return Err(spec_err("`sequence` requires `{ step <label>: ... }`", Some(b_ln), b_fn));
+        };
+        let Some(rb) = joined.rfind('}') else {
+            return Err(spec_err("unclosed '{' in `sequence`", Some(b_ln), b_fn));
+        };
+        if rb < lb {
+            return Err(spec_err("unmatched '}' in `sequence`", Some(b_ln), b_fn));
+        }
+        let trail = joined[rb + 1..].trim();
+        if !trail.is_empty() {
+            return Err(spec_err(
+                &format!("unexpected trailing text {trail:?} after `sequence` '}}'"),
+                Some(b_ln),
+                b_fn,
+            ));
+        }
+        let sname = joined[..lb].trim();
+        if !is_ident(sname) {
+            return Err(spec_err(
+                &format!("invalid `sequence` name {sname:?}"),
+                Some(b_ln),
+                b_fn,
+            ));
+        }
+        if sname.contains("__") {
+            return Err(spec_err(
+                &format!("`sequence` name {sname:?} must not contain '__'"),
+                Some(b_ln),
+                b_fn,
+            ));
+        }
+        if RESERVED_BASE.contains(&sname) {
+            return Err(spec_err(
+                &format!("`sequence` name {sname:?} is reserved"),
+                Some(b_ln),
+                b_fn,
+            ));
+        }
+        // Extract inner body lines while tracking source line numbers.
+        let mut inner_entries: Vec<(usize, Option<String>, String)> = Vec::new();
+        let mut inner_depth: i32 = 0;
+        let mut started = false;
+        let mut finished = false;
+        for (sln, sfn, stext) in lines {
+            if finished {
+                break;
+            }
+            let mut slice = stext.as_str();
+            if !started {
+                if let Some(pos) = slice.find('{') {
+                    started = true;
+                    slice = &slice[pos + 1..];
+                } else {
+                    continue;
+                }
+            }
+            // Check if this is the final closing line containing the matching '}'
+            if let Some(rpos) = slice.rfind('}') {
+                let before_close = slice[..rpos].trim();
+                let depth_after = inner_depth + brace_balance(before_close).unwrap_or(0);
+                if depth_after == 0 {
+                    if !before_close.is_empty() {
+                        inner_depth += brace_balance(before_close).unwrap_or(0);
+                        inner_entries.push((*sln, sfn.clone(), before_close.to_string()));
+                    }
+                    finished = true;
+                    continue;
+                }
+            }
+            let tr = slice.trim();
+            if !tr.is_empty() {
+                inner_depth += brace_balance(tr).unwrap_or(0);
+                inner_entries.push((*sln, sfn.clone(), tr.to_string()));
+            }
+        }
+
+        let mut entries: Vec<RawSeqEntry> = Vec::new();
+        let mut explicit_labels: HashSet<String> = HashSet::new();
+        for (sln, sfn, entry) in inner_entries {
+            let (eword, erest) = match entry.split_once(char::is_whitespace) {
+                Some((w, r)) => (w, r.trim()),
+                None => (entry.as_str(), ""),
+            };
+            if eword == "sequence" || entry.starts_with("sequence{") {
+                first_seq_forbidden_loc.get_or_insert((sln, sfn.clone()));
+                seq_forbidden.push(SequenceForbiddenConstruct::NestedSequence {
+                    parent: sname.to_string(),
+                    detail: format!("line {sln}: nested `sequence` inside `{sname}`"),
+                });
+                continue;
+            }
+            if is_seq_forbidden_keyword(eword)
+                || eword
+                    .split(|c| c == '(' || c == '{')
+                    .next()
+                    .map_or(false, is_seq_forbidden_keyword)
+            {
+                let kw = eword
+                    .split(|c| c == '(' || c == '{')
+                    .next()
+                    .unwrap_or(eword);
+                first_seq_forbidden_loc.get_or_insert((sln, sfn.clone()));
+                seq_forbidden.push(SequenceForbiddenConstruct::DynamicLoop {
+                    sequence: sname.to_string(),
+                    step: None,
+                    keyword: kw.to_string(),
+                });
+                continue;
+            }
+            if eword == "{" || eword == "}" || entry.contains('{') || entry.contains('}') {
+                return Err(spec_err(
+                    &format!("nested '{{'/'}}' is not allowed inside `sequence {sname}`"),
+                    Some(sln),
+                    sfn.as_deref(),
+                ));
+            }
+            if eword == "apply" {
+                let Some((lbl_raw, call_raw)) = erest.split_once(':') else {
+                    return Err(spec_err(
+                        &format!("`apply` inside `sequence {sname}` requires `apply <label>: <macro>(<args>)`"),
+                        Some(sln),
+                        sfn.as_deref(),
+                    ));
+                };
+                let call_label = lbl_raw.trim();
+                let call_expr = call_raw.trim();
+                let Some((macro_name, args)) = split_balanced_call(call_expr) else {
+                    return Err(spec_err(
+                        &format!("invalid step macro call {call_expr:?} in `sequence {sname}`"),
+                        Some(sln),
+                        sfn.as_deref(),
+                    ));
+                };
+                entries.push(RawSeqEntry::MacroCall {
+                    ln: sln,
+                    fn_opt: sfn,
+                    call_label: call_label.to_string(),
+                    macro_name,
+                    args,
+                });
+                continue;
+            }
+            if eword != "step" {
+                return Err(spec_err(
+                    &format!("expected `step <label>: <body>` or `apply <label>: <macro>(<args>)` inside `sequence {sname}`, got {eword:?}"),
+                    Some(sln),
+                    sfn.as_deref(),
+                ));
+            }
+            let Some((lbl_raw, body_raw)) = erest.split_once(':') else {
+                return Err(spec_err(
+                    &format!("`step` inside `sequence {sname}` requires `step <label>: <body>`"),
+                    Some(sln),
+                    sfn.as_deref(),
+                ));
+            };
+            let lbl = lbl_raw.trim();
+            let body = body_raw.trim();
+            if !is_ident(lbl) {
+                return Err(spec_err(
+                    &format!("invalid step label {lbl:?} in `sequence {sname}`"),
+                    Some(sln),
+                    sfn.as_deref(),
+                ));
+            }
+            if lbl.contains("__") {
+                return Err(spec_err(
+                    &format!("step label {lbl:?} in `sequence {sname}` must not contain '__'"),
+                    Some(sln),
+                    sfn.as_deref(),
+                ));
+            }
+            if body.is_empty() {
+                return Err(spec_err(
+                    &format!("`step {lbl}` in `sequence {sname}` cannot be empty"),
+                    Some(sln),
+                    sfn.as_deref(),
+                ));
+            }
+            // Detect forbidden control-flow keywords at statement head of non-arrow step bodies
+            // while allowing declared identifiers with those names inside `<guard> => <effect>`
+            // expressions or clause arguments.
+            if let Some(first_tok) = first_non_arrow_step_keyword(body) {
+                if first_tok == "sequence" {
+                    first_seq_forbidden_loc.get_or_insert((sln, sfn.clone()));
+                    seq_forbidden.push(SequenceForbiddenConstruct::NestedSequence {
+                        parent: sname.to_string(),
+                        detail: format!("line {sln}: nested `sequence` inside step `{lbl}`"),
+                    });
+                    continue;
+                } else if is_seq_forbidden_keyword(first_tok) {
+                    first_seq_forbidden_loc.get_or_insert((sln, sfn.clone()));
+                    seq_forbidden.push(SequenceForbiddenConstruct::DynamicLoop {
+                        sequence: sname.to_string(),
+                        step: Some(lbl.to_string()),
+                        keyword: first_tok.to_string(),
+                    });
+                    continue;
+                }
+            }
+            explicit_labels.insert(lbl.to_string());
+            entries.push(RawSeqEntry::Step {
+                ln: sln,
+                fn_opt: sfn,
+                label: lbl.to_string(),
+                body: body.to_string(),
+            });
+        }
+
+        // Defer step macro argument validation & expansion until after `parse_env` is built.
+        raw_sequences.push(RawSequence {
+            ln: b_ln,
+            fn_opt: b_fn.map(str::to_string),
+            name: sname.to_string(),
+            entries,
+            explicit_labels,
+            steps: Vec::new(),
+        });
+        Ok(())
+    };
 
     let parse_pool_block = |block_text: &str,
                             ln: usize,
@@ -1422,15 +1839,58 @@ pub fn parse_declarative_spec(
         let fn_opt = sl.file.as_deref();
         let stripped = strip_line_comment(&sl.text).trim();
 
-        if let Some((bkind, b_ln, ref b_fn, ref mut b_buf)) = block_acc {
+        if let Some((bkind, b_ln, ref b_fn, ref mut b_buf, ref mut b_bal)) = block_acc {
             if !stripped.is_empty() {
-                b_buf.push('\n');
-                b_buf.push_str(stripped);
+                *b_bal = brace_balance_step(*b_bal, stripped).map_err(|msg| {
+                    spec_err(&format!("{msg} inside `{bkind}` body"), Some(ln), fn_opt)
+                })?;
+                if bkind == "sequence" {
+                    if schema.features.sequences {
+                        let entry_slice = if *b_bal == 0 {
+                            match stripped.rfind('}') {
+                                Some(rpos) => stripped[..rpos].trim(),
+                                None => stripped,
+                            }
+                        } else {
+                            stripped
+                        };
+                        if !entry_slice.is_empty() {
+                            let is_forbidden = is_seq_forbidden_entry(entry_slice);
+                            if is_forbidden {
+                                seq_saw_forbidden.get_or_insert((ln, sl.file.clone()));
+                            }
+                            if is_forbidden || is_seq_step_or_apply_entry(entry_slice) {
+                                seq_explicit_entries += 1;
+                                if seq_explicit_entries > schema.limits.max_sequence_steps {
+                                    if seq_saw_forbidden.is_some() || !seq_forbidden.is_empty() {
+                                        let (err_ln, err_fn) = first_seq_forbidden_loc
+                                            .as_ref()
+                                            .or(seq_saw_forbidden.as_ref())
+                                            .map(|(l, f)| (*l, f.as_deref()))
+                                            .unwrap_or((ln, fn_opt));
+                                        return Err(spec_err(
+                                            "forbidden dynamic loop or nested `sequence` inside `sequence`",
+                                            Some(err_ln),
+                                            err_fn,
+                                        ));
+                                    }
+                                    let header = seq_buf_lines.first().map(|(_, _, t)| t.as_str());
+                                    return Err(seq_step_limit_err(
+                                        header,
+                                        seq_explicit_entries,
+                                        schema.limits.max_sequence_steps,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    seq_buf_lines.push((ln, sl.file.clone(), stripped.to_string()));
+                } else {
+                    b_buf.push('\n');
+                    b_buf.push_str(stripped);
+                }
             }
-            let bal = brace_balance(b_buf).map_err(|msg| {
-                spec_err(&format!("{msg} inside `{bkind}` body"), Some(ln), fn_opt)
-            })?;
-            if bal == 0 {
+            if *b_bal == 0 {
                 let taken = std::mem::take(b_buf);
                 let saved_fn = b_fn.clone();
                 block_acc = None;
@@ -1439,6 +1899,19 @@ pub fn parse_declarative_spec(
                     "type" => parse_type_decl(&taken, b_ln, saved_fn.as_deref(), &mut types)?,
                     "struct" => parse_struct_decl(&taken, b_ln, saved_fn.as_deref(), &types, &mut structs, &mut struct_map)?,
                     "map" => parse_map_decl(&taken, b_ln, saved_fn.as_deref(), &types, &mut maps, &mut map_map)?,
+                    "sequence" => {
+                        seq_explicit_entries = 0;
+                        seq_saw_forbidden = None;
+                        let taken_lines = std::mem::take(&mut seq_buf_lines);
+                        parse_sequence_block(
+                            &taken_lines,
+                            b_ln,
+                            saved_fn.as_deref(),
+                            &mut raw_sequences,
+                            &mut seq_forbidden,
+                            &mut first_seq_forbidden_loc,
+                        )?;
+                    }
                     "action_first_match" => expand_first_match_block(
                         &taken,
                         b_ln,
@@ -1488,8 +1961,9 @@ pub fn parse_declarative_spec(
                     fn_opt,
                 ));
             }
-            if let Some((canon_key, _)) = schema.keywords.iter().find(|(_, surf)| surf.as_str() == head) {
-                let _ = canon_key;
+            if head == "sequence"
+                || schema.keywords.iter().any(|(_, surf)| surf.as_str() == head)
+            {
                 return Err(spec_err(
                     &format!("`{head}` is not enabled in domain `{}`", schema.name),
                     Some(ln),
@@ -1783,7 +2257,7 @@ pub fn parse_declarative_spec(
                 if rest.contains('{') && bal == 0 {
                     parse_pool_block(rest, ln, fn_opt, &types, &mut pools, &mut pool_map)?;
                 } else if bal > 0 {
-                    block_acc = Some(("pool", ln, sl.file.clone(), rest.to_string()));
+                    block_acc = Some(("pool", ln, sl.file.clone(), rest.to_string(), bal));
                 } else {
                     return Err(spec_err("`pool` requires `{ <fields> }`", Some(ln), fn_opt));
                 }
@@ -1793,7 +2267,7 @@ pub fn parse_declarative_spec(
                     spec_err(&format!("{msg} inside `type` body"), Some(ln), fn_opt)
                 })?;
                 if bal > 0 {
-                    block_acc = Some(("type", ln, sl.file.clone(), rest.to_string()));
+                    block_acc = Some(("type", ln, sl.file.clone(), rest.to_string(), bal));
                 } else {
                     parse_type_decl(rest, ln, fn_opt, &mut types)?;
                 }
@@ -1803,7 +2277,7 @@ pub fn parse_declarative_spec(
                     spec_err(&format!("{msg} inside `struct` body"), Some(ln), fn_opt)
                 })?;
                 if bal > 0 {
-                    block_acc = Some(("struct", ln, sl.file.clone(), rest.to_string()));
+                    block_acc = Some(("struct", ln, sl.file.clone(), rest.to_string(), bal));
                 } else {
                     parse_struct_decl(rest, ln, fn_opt, &types, &mut structs, &mut struct_map)?;
                 }
@@ -1813,7 +2287,7 @@ pub fn parse_declarative_spec(
                     spec_err(&format!("{msg} inside `map` body"), Some(ln), fn_opt)
                 })?;
                 if bal > 0 {
-                    block_acc = Some(("map", ln, sl.file.clone(), rest.to_string()));
+                    block_acc = Some(("map", ln, sl.file.clone(), rest.to_string(), bal));
                 } else {
                     parse_map_decl(rest, ln, fn_opt, &types, &mut maps, &mut map_map)?;
                 }
@@ -1823,6 +2297,73 @@ pub fn parse_declarative_spec(
             }
             "set" => {
                 parse_set_decl(rest, ln, fn_opt, &types, &mut maps, &mut map_map)?;
+            }
+            "sequence" => {
+                if schema.features.sequences
+                    && seq_forbidden.is_empty()
+                    && raw_sequences.len() >= schema.limits.max_sequences
+                {
+                    return Err(DeclError::limit(format!(
+                        "sequence count ({}) exceeds limit ({})",
+                        raw_sequences.len() + 1,
+                        schema.limits.max_sequences
+                    )));
+                }
+                let bal = brace_balance(rest).map_err(|msg| {
+                    spec_err(&format!("{msg} inside `sequence` body"), Some(ln), fn_opt)
+                })?;
+                if rest.contains('{') && bal == 0 {
+                    let single = vec![(ln, sl.file.clone(), rest.to_string())];
+                    parse_sequence_block(
+                        &single,
+                        ln,
+                        fn_opt,
+                        &mut raw_sequences,
+                        &mut seq_forbidden,
+                        &mut first_seq_forbidden_loc,
+                    )?;
+                } else if bal > 0 {
+                    seq_buf_lines.clear();
+                    seq_explicit_entries = 0;
+                    seq_saw_forbidden = None;
+                    if schema.features.sequences {
+                        if let Some(pos) = rest.find('{') {
+                            let after_open = rest[pos + 1..].trim();
+                            if !after_open.is_empty() {
+                                let is_forbidden = is_seq_forbidden_entry(after_open);
+                                if is_forbidden {
+                                    seq_saw_forbidden.get_or_insert((ln, sl.file.clone()));
+                                }
+                                if is_forbidden || is_seq_step_or_apply_entry(after_open) {
+                                    seq_explicit_entries += 1;
+                                    if seq_explicit_entries > schema.limits.max_sequence_steps {
+                                        if seq_saw_forbidden.is_some() || !seq_forbidden.is_empty() {
+                                            let (err_ln, err_fn) = first_seq_forbidden_loc
+                                                .as_ref()
+                                                .or(seq_saw_forbidden.as_ref())
+                                                .map(|(l, f)| (*l, f.as_deref()))
+                                                .unwrap_or((ln, fn_opt));
+                                            return Err(spec_err(
+                                                "forbidden dynamic loop or nested `sequence` inside `sequence`",
+                                                Some(err_ln),
+                                                err_fn,
+                                            ));
+                                        }
+                                        return Err(seq_step_limit_err(
+                                            Some(rest),
+                                            seq_explicit_entries,
+                                            schema.limits.max_sequence_steps,
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    seq_buf_lines.push((ln, sl.file.clone(), rest.to_string()));
+                    block_acc = Some(("sequence", ln, sl.file.clone(), String::new(), bal));
+                } else {
+                    return Err(spec_err("`sequence` requires `{ step <label>: ... }`", Some(ln), fn_opt));
+                }
             }
             "queue" => {
                 let parts: Vec<&str> = rest.split_whitespace().collect();
@@ -2026,7 +2567,7 @@ pub fn parse_declarative_spec(
                             &mut act_raw,
                         )?;
                     } else if bal > 0 {
-                        block_acc = Some(("action_first_match", ln, sl.file.clone(), rest.to_string()));
+                        block_acc = Some(("action_first_match", ln, sl.file.clone(), rest.to_string(), bal));
                     } else {
                         return Err(spec_err(
                             "`action first_match` requires `{ <branches> }`",
@@ -2077,7 +2618,7 @@ pub fn parse_declarative_spec(
         }
     }
 
-    if let Some((bkind, b_ln, b_fn, _)) = block_acc {
+    if let Some((bkind, b_ln, b_fn, _, _)) = block_acc {
         return Err(spec_err(&format!("unclosed '{{' in `{bkind}`"), Some(b_ln), b_fn.as_deref()));
     }
 
@@ -2732,7 +3273,7 @@ pub fn parse_declarative_spec(
         }
     }
 
-    if decls.is_empty() {
+    if decls.is_empty() && raw_sequences.is_empty() {
         return Err(spec_err("spec declares no state variables", None, opts.source_name));
     }
 
@@ -2781,8 +3322,112 @@ pub fn parse_declarative_spec(
     for b in &bags { existing_syms_bt.insert(b.name.clone()); }
     for m in &maps { existing_syms_bt.insert(m.name.clone()); }
     for st in &structs { existing_syms_bt.insert(st.name.clone()); }
+    for rs in &raw_sequences { existing_syms_bt.insert(rs.name.clone()); }
     for em in schema.expr_macros.keys() { existing_syms_bt.insert(em.clone()); }
     let existing_syms_hs: HashSet<String> = existing_syms_bt.iter().cloned().collect();
+
+    // Check sequence names don't collide with existing decl/container/type names.
+    for rs in &raw_sequences {
+        if reserved_vars.contains(&rs.name) {
+            return Err(spec_err(&format!("sequence name {:?} is reserved", rs.name), Some(rs.ln), rs.fn_opt.as_deref()));
+        }
+        if schema.expr_macros.contains_key(&rs.name) {
+            return Err(spec_err(
+                &format!("sequence name {:?} collides with expression macro `{}`", rs.name, rs.name),
+                Some(rs.ln),
+                rs.fn_opt.as_deref(),
+            ));
+        }
+        if all_names.contains(&rs.name) {
+            return Err(spec_err(
+                &format!("sequence name {:?} collides with declared variable/container name", rs.name),
+                Some(rs.ln),
+                rs.fn_opt.as_deref(),
+            ));
+        }
+    }
+
+    // Build stub SequenceDefs so `<name>.pc` resolves during expression parsing (incl. forward/cross refs).
+    let sm_planner = DefaultStepMacroPlanner;
+    let mut seq_stubs: Vec<SequenceDef> = Vec::with_capacity(raw_sequences.len());
+    for rs in &raw_sequences {
+        let mut stub_existing_labels = rs.explicit_labels.clone();
+        let mut stub_steps: Vec<SequenceStepDef> = Vec::with_capacity(rs.entries.len());
+        for entry in &rs.entries {
+            match entry {
+                RawSeqEntry::Step { ln, fn_opt, label, .. } => {
+                    stub_steps.push(SequenceStepDef {
+                        label: label.clone(),
+                        guard: BoolExpr::Const(true),
+                        effect: BoolExpr::Const(true),
+                        modified: Vec::new(),
+                        sym_writes: Vec::new(),
+                        origin: SequenceOriginMeta {
+                            source_file: fn_opt.clone(),
+                            source_line: Some(*ln),
+                            group_id: Some(format!("sequence:{}", rs.name)),
+                            synthetic_role: None,
+                            frontend_origin: None,
+                        },
+                    });
+                }
+                RawSeqEntry::MacroCall { ln, fn_opt, call_label, macro_name, args } => {
+                    let req = StepMacroCallRequest {
+                        sequence_name: rs.name.clone(),
+                        call_label: call_label.clone(),
+                        macro_name: macro_name.clone(),
+                        args: args.clone(),
+                        sequence_enabled: schema.features.sequences,
+                        existing_step_labels: stub_existing_labels.clone(),
+                        source_file: fn_opt.clone(),
+                        source_line: Some(*ln),
+                        frontend_origin: None,
+                    };
+                    let planned = sm_planner
+                        .plan_call_labels(&step_macro_defs, &req, &step_macro_limits)
+                        .map_err(|e| DeclError {
+                            kind: e.kind,
+                            message: spec_err(&e.message, Some(*ln), fn_opt.as_deref()).message,
+                        })?;
+                    for (label, source_macros) in planned {
+                        if !opts.disabled_step_macros.is_empty()
+                            && source_macros
+                                .iter()
+                                .any(|m| opts.disabled_step_macros.contains(m))
+                        {
+                            continue;
+                        }
+                        stub_existing_labels.insert(label.clone());
+                        stub_steps.push(SequenceStepDef {
+                            label,
+                            guard: BoolExpr::Const(true),
+                            effect: BoolExpr::Const(true),
+                            modified: Vec::new(),
+                            sym_writes: Vec::new(),
+                            origin: SequenceOriginMeta {
+                                source_file: fn_opt.clone(),
+                                source_line: Some(*ln),
+                                group_id: Some(format!("step_macro:{}:{call_label}", rs.name)),
+                                synthetic_role: None,
+                                frontend_origin: None,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        seq_stubs.push(SequenceDef {
+            name: rs.name.clone(),
+            steps: stub_steps,
+            origin: SequenceOriginMeta {
+                source_file: rs.fn_opt.clone(),
+                source_line: Some(rs.ln),
+                group_id: Some(format!("sequence:{}", rs.name)),
+                synthetic_role: None,
+                frontend_origin: None,
+            },
+        });
+    }
 
     let parse_env = ParseExprEnv {
         decls: &decls,
@@ -2801,13 +3446,147 @@ pub fn parse_declarative_spec(
         queues_enabled: schema.features.queues,
         bags_enabled: schema.features.bags,
         maps_enabled: schema.features.maps,
+        sequences: &seq_stubs,
         expr_macro_overrides: &opts.expr_macro_overrides,
     };
 
-    let mut fresh_bv_counter = 0usize;
+    let empty_bvs = HashMap::new();
     let mut used_expr_macros: Vec<String> = Vec::new();
     let mut used_effect_macros: Vec<String> = Vec::new();
     let mut used_macros: Vec<String> = Vec::new();
+
+    // Expand deferred step macro calls now that `parse_env` (incl. forward vars & `seq_stubs`) is complete.
+    let mut sm_bv_counter = 0usize;
+    for rs in &mut raw_sequences {
+        let mut existing_labels = rs.explicit_labels.clone();
+        let entries = std::mem::take(&mut rs.entries);
+        let mut steps: Vec<RawSeqStep> = Vec::with_capacity(entries.len());
+        for entry in entries {
+            match entry {
+                RawSeqEntry::Step { ln, fn_opt, label, body } => {
+                    steps.push(RawSeqStep {
+                        ln,
+                        fn_opt,
+                        label,
+                        body,
+                        origin: None,
+                    });
+                }
+                RawSeqEntry::MacroCall { ln, fn_opt, call_label, macro_name, args } => {
+                    let req = StepMacroCallRequest {
+                        sequence_name: rs.name.clone(),
+                        call_label,
+                        macro_name,
+                        args,
+                        sequence_enabled: schema.features.sequences,
+                        existing_step_labels: existing_labels.clone(),
+                        source_file: fn_opt.clone(),
+                        source_line: Some(ln),
+                        frontend_origin: None,
+                    };
+                    let mut alloc_fresh = || loop {
+                        let name = format!("_smbv{sm_bv_counter}");
+                        sm_bv_counter += 1;
+                        if step_macro_used_idents.insert(name.clone()) {
+                            return name;
+                        }
+                    };
+                    let mut single_validate =
+                        |mname: &str, param: &PropertyParam, raw_arg: &str| -> Result<String, DeclError> {
+                            let mut parse_expr_cb = |e_s: &str, w_s: &str| {
+                                let res = parse_expr(
+                                    e_s,
+                                    Some(ln),
+                                    fn_opt.as_deref(),
+                                    w_s,
+                                    &parse_env,
+                                    true,
+                                    false,
+                                    &empty_bvs,
+                                    &mut fresh_bv_counter,
+                                    &existing_syms_hs,
+                                )?;
+                                for em in res.used_expr_macros {
+                                    if !used_expr_macros.contains(&em) {
+                                        used_expr_macros.push(em);
+                                    }
+                                }
+                                Ok(())
+                            };
+                            let mut subs = validate_macro_args(
+                                mname,
+                                std::slice::from_ref(param),
+                                &[],
+                                &[raw_arg.to_string()],
+                                &parse_env,
+                                &empty_bvs,
+                                true,
+                                &mut parse_expr_cb,
+                                Some(ln),
+                                fn_opt.as_deref(),
+                            )
+                            .map_err(|e| e.decl)?;
+                            subs.remove(&param.name).ok_or_else(|| {
+                                spec_err(
+                                    &format!(
+                                        "step macro `{mname}` parameter `{}` produced no validated value",
+                                        param.name
+                                    ),
+                                    Some(ln),
+                                    fn_opt.as_deref(),
+                                )
+                            })
+                        };
+                    let expanded = sm_planner
+                        .expand_call_validated(
+                            &step_macro_defs,
+                            &req,
+                            &step_macro_limits,
+                            &mut alloc_fresh,
+                            &mut single_validate,
+                        )
+                        .map_err(|e| DeclError {
+                            kind: e.kind,
+                            message: spec_err(&e.message, Some(ln), fn_opt.as_deref()).message,
+                        })?;
+                    for mname in expanded.used_macros {
+                        if !used_step_macros.contains(&mname) {
+                            used_step_macros.push(mname);
+                        }
+                    }
+                    for es in expanded.steps {
+                        if !opts.disabled_step_macros.is_empty()
+                            && es
+                                .source_macros
+                                .iter()
+                                .any(|m| opts.disabled_step_macros.contains(m))
+                        {
+                            continue;
+                        }
+                        let body = if !opts.neutralized_step_macros.is_empty()
+                            && es
+                                .source_macros
+                                .iter()
+                                .any(|m| opts.neutralized_step_macros.contains(m))
+                        {
+                            "true => true".to_string()
+                        } else {
+                            es.clauses
+                        };
+                        existing_labels.insert(es.label.clone());
+                        steps.push(RawSeqStep {
+                            ln,
+                            fn_opt: fn_opt.clone(),
+                            label: es.label,
+                            body,
+                            origin: Some(es.origin),
+                        });
+                    }
+                }
+            }
+        }
+        rs.steps = steps;
+    }
 
     #[allow(clippy::too_many_arguments)]
     fn run_parse_expr_res_fn(
@@ -2874,7 +3653,6 @@ pub fn parse_declarative_spec(
     }
 
     // Initializations
-    let empty_bvs = HashMap::new();
     let mut inits: Vec<BoolExpr> = Vec::new();
     if let Some(ref init_st) = initial_state {
         inits.push(BoolExpr::StateEq {
@@ -4898,6 +5676,142 @@ pub fn parse_declarative_spec(
         });
     }
 
+    // Named `sequence` blocks (kept explicit in DeclarativeSpec for independent Path A/B lowering).
+    let mut sequences: Vec<SequenceDef> = Vec::with_capacity(raw_sequences.len());
+    let mut seq_pc_refs: Vec<(SequencePcRefSite, SequencePcRef)> = Vec::new();
+    let seq_planner = DefaultSequencePlanner;
+    let check_pc_refs = |site: SequencePcRefSite,
+                         expr: &BoolExpr,
+                         out: &mut Vec<(SequencePcRefSite, SequencePcRef)>|
+     -> Result<(), DeclError> {
+        if seq_stubs.is_empty() {
+            return Ok(());
+        }
+        let refs = seq_planner.collect_and_validate_pc_refs(&seq_stubs, site, expr)?;
+        for r in refs {
+            out.push((site, r));
+        }
+        Ok(())
+    };
+    for rs in &raw_sequences {
+        let mut compiled_steps: Vec<SequenceStepDef> = Vec::with_capacity(rs.steps.len());
+        for st in &rs.steps {
+            let step_ctx = format!("sequence `{}` step `{}`", rs.name, st.label);
+            let (guard, effect, mod_vec, sym_writes) = if let Some((g_str, e_str)) = st.body.split_once("=>") {
+                let g_trim = g_str.trim();
+                let e_trim = e_str.trim();
+                if g_trim.is_empty() || e_trim.is_empty() {
+                    return Err(spec_err(
+                        &format!("{step_ctx} needs `<guard> => <effect>`"),
+                        Some(st.ln),
+                        st.fn_opt.as_deref(),
+                    ));
+                }
+                let (g_ast, _, _) = run_parse_expr_fn(
+                    g_trim,
+                    Some(st.ln),
+                    st.fn_opt.as_deref(),
+                    &format!("{step_ctx} guard"),
+                    false,
+                    false,
+                    &empty_bvs,
+                    &mut fresh_bv_counter,
+                    &parse_env,
+                    &existing_syms_hs,
+                    &mut used_expr_macros,
+                )?;
+                let e_res = run_parse_expr_res_fn(
+                    e_trim,
+                    Some(st.ln),
+                    st.fn_opt.as_deref(),
+                    &format!("{step_ctx} effect"),
+                    true,
+                    false,
+                    &empty_bvs,
+                    &mut fresh_bv_counter,
+                    &parse_env,
+                    &existing_syms_hs,
+                    &mut used_expr_macros,
+                )?;
+                let mut e_mods = e_res.modified_xry;
+                let sym_writes = if e_res.sym_writes.is_empty() {
+                    Vec::new()
+                } else {
+                    let sw_planner = DefaultSymWritePlanner;
+                    let writes = e_res
+                        .sym_writes
+                        .into_iter()
+                        .map(|target| SymWriteRecord {
+                            target,
+                            origin: SymWriteOrigin::DoOrArrowExpr,
+                        })
+                        .collect();
+                    let plan = sw_planner.validate_and_plan(&SymWriteValidationInput {
+                        action_label: step_ctx.clone(),
+                        concrete_modified_cells: e_res.concrete_modified_cells,
+                        writes,
+                        domain_to_xry: domain_to_xry_map(parse_env.decls),
+                    })?;
+                    e_mods.extend(plan.extra_modified_xry);
+                    plan.sym_writes
+                };
+                let mut mod_vec: Vec<String> = e_mods.into_iter().collect();
+                mod_vec.sort();
+                (g_ast, e_res.expr, mod_vec, sym_writes)
+            } else {
+                let cc = compile_clauses_fn(
+                    &step_ctx,
+                    &st.body,
+                    &empty_bvs,
+                    false,
+                    false,
+                    &[],
+                    st.ln,
+                    st.fn_opt.as_deref(),
+                    schema,
+                    &parse_env,
+                    &existing_syms_bt,
+                    &existing_syms_hs,
+                    &active_container_kws,
+                    &opts.disabled_effect_macros,
+                    &mut used_effect_macros,
+                    &mut used_expr_macros,
+                    &mut fresh_bv_counter,
+                )?;
+                let mut mod_vec: Vec<String> = cc.mod_xry.into_iter().collect();
+                mod_vec.sort();
+                (b_and(cc.guard_parts), b_and(cc.eff_parts), mod_vec, cc.sym_writes)
+            };
+            check_pc_refs(SequencePcRefSite::StepGuard, &guard, &mut seq_pc_refs)?;
+            check_pc_refs(SequencePcRefSite::StepEffect, &effect, &mut seq_pc_refs)?;
+            compiled_steps.push(SequenceStepDef {
+                label: st.label.clone(),
+                guard,
+                effect,
+                modified: mod_vec,
+                sym_writes,
+                origin: st.origin.clone().unwrap_or_else(|| SequenceOriginMeta {
+                    source_file: st.fn_opt.clone(),
+                    source_line: Some(st.ln),
+                    group_id: Some(format!("sequence:{}", rs.name)),
+                    synthetic_role: None,
+                    frontend_origin: None,
+                }),
+            });
+        }
+        sequences.push(SequenceDef {
+            name: rs.name.clone(),
+            steps: compiled_steps,
+            origin: SequenceOriginMeta {
+                source_file: rs.fn_opt.clone(),
+                source_line: Some(rs.ln),
+                group_id: Some(format!("sequence:{}", rs.name)),
+                synthetic_role: None,
+                frontend_origin: None,
+            },
+        });
+    }
+
     // raw_trans
     let mut raw_trans = Vec::new();
     for rt in &raw_trans_raw {
@@ -5212,7 +6126,22 @@ pub fn parse_declarative_spec(
     let mut strong_fairs: Vec<FairImpItem> = Vec::new();
 
     if matches!(final_mode.as_str(), "ltl" | "ltl_complete") {
+        let mut seq_fair_by_label: HashMap<String, String> = HashMap::new();
+        let mut seq_fair_by_xry: HashSet<String> = HashSet::new();
+        for seq in &sequences {
+            for st in &seq.steps {
+                let x = seq.step_action_xry_name(&st.label);
+                seq_fair_by_label.insert(seq.step_action_label(&st.label), x.clone());
+                seq_fair_by_xry.insert(x);
+            }
+        }
         let resolve_fair_actions = |arg: &str, fkw: &str, ln: Option<usize>, fn_opt: Option<&str>| -> Result<Option<Vec<String>>, DeclError> {
+            if let Some(sx) = seq_fair_by_label.get(arg) {
+                return Ok(Some(vec![sx.clone()]));
+            }
+            if seq_fair_by_xry.contains(arg) {
+                return Ok(Some(vec![arg.to_string()]));
+            }
             if let Some((tn, un)) = arg.split_once('@') {
                 let tn_valid = is_ident(tn)
                     || (tn.ends_with(')')
@@ -5388,12 +6317,88 @@ pub fn parse_declarative_spec(
                     target.push(FairImpItem::Action(a.xry_name.clone()));
                 }
             }
+            for seq in &sequences {
+                for st in &seq.steps {
+                    target.push(FairImpItem::Action(seq.step_action_xry_name(&st.label)));
+                }
+            }
         }
+    }
+
+    if !sequences.is_empty() || !seq_forbidden.is_empty() {
+        for e in &inits {
+            check_pc_refs(SequencePcRefSite::Init, e, &mut seq_pc_refs)?;
+        }
+        for e in &assumes {
+            check_pc_refs(SequencePcRefSite::Assume, e, &mut seq_pc_refs)?;
+        }
+        for e in &raw_trans {
+            check_pc_refs(SequencePcRefSite::RawTrans, e, &mut seq_pc_refs)?;
+        }
+        for a in &actions {
+            check_pc_refs(SequencePcRefSite::ActionGuard, &a.guard, &mut seq_pc_refs)?;
+            check_pc_refs(SequencePcRefSite::ActionEffect, &a.effect, &mut seq_pc_refs)?;
+        }
+        for e in &forbids {
+            check_pc_refs(SequencePcRefSite::Property, e, &mut seq_pc_refs)?;
+        }
+        for e in &eventuallies {
+            check_pc_refs(SequencePcRefSite::Property, e, &mut seq_pc_refs)?;
+        }
+        for (tr, gl) in &always_eventuallies {
+            check_pc_refs(SequencePcRefSite::Property, tr, &mut seq_pc_refs)?;
+            check_pc_refs(SequencePcRefSite::Property, gl, &mut seq_pc_refs)?;
+        }
+        for f in &fairs {
+            if let FairItem::Expr(e) = f {
+                check_pc_refs(SequencePcRefSite::Property, e, &mut seq_pc_refs)?;
+            }
+        }
+        for wf in &weak_fairs {
+            if let FairImpItem::Imp(en, tk) = wf {
+                check_pc_refs(SequencePcRefSite::Property, en, &mut seq_pc_refs)?;
+                check_pc_refs(SequencePcRefSite::Property, tk, &mut seq_pc_refs)?;
+            }
+        }
+        for sf in &strong_fairs {
+            if let FairImpItem::Imp(en, tk) = sf {
+                check_pc_refs(SequencePcRefSite::Property, en, &mut seq_pc_refs)?;
+                check_pc_refs(SequencePcRefSite::Property, tk, &mut seq_pc_refs)?;
+            }
+        }
+        let existing_decl_domains: HashSet<String> = decls.iter().map(|d| d.domain_name.clone()).collect();
+        let existing_decl_xry_names: HashSet<String> = decls.iter().map(|d| d.xry_name.clone()).collect();
+        let existing_action_xry_names: HashSet<String> = actions.iter().map(|a| a.xry_name.clone()).collect();
+        let known_var_xry_names = existing_decl_xry_names.clone();
+        seq_planner.validate_and_plan(&SequenceValidationInput {
+            features: SequenceFeatures {
+                sequences: schema.features.sequences,
+            },
+            limits: SequenceLimits {
+                max_sequences: schema.limits.max_sequences,
+                max_sequence_steps: schema.limits.max_sequence_steps,
+                max_enum_values: schema.limits.max_enum_values,
+                max_total_transitions: Some(schema.limits.max_transitions),
+            },
+            existing_decl_domains,
+            existing_decl_xry_names,
+            existing_action_xry_names,
+            existing_action_count: actions.iter().filter(|a| !a.is_stutter).count(),
+            known_var_xry_names,
+            sequences: sequences.clone(),
+            forbidden_constructs: seq_forbidden,
+            pc_refs: seq_pc_refs,
+            modified_pc_refs: Vec::new(),
+        })?;
     }
 
     let takes_steps = opts.needs_steps || final_mode != "bmc" || final_steps > 0;
     if let Some(first) = raw_trans_raw.first() {
-        if takes_steps && actions.iter().all(|a| a.is_stutter) && !raw_trans.contains(&BoolExpr::Const(false)) {
+        if takes_steps
+            && sequences.is_empty()
+            && actions.iter().all(|a| a.is_stutter)
+            && !raw_trans.contains(&BoolExpr::Const(false))
+        {
             return Err(trans_without_action(
                 first.ln,
                 &decls,
@@ -5424,6 +6429,7 @@ pub fn parse_declarative_spec(
         assumes,
         raw_trans,
         actions,
+        sequences,
         forbids,
         eventuallies,
         always_eventuallies,
@@ -5433,6 +6439,7 @@ pub fn parse_declarative_spec(
         used_macros,
         used_expr_macros,
         used_effect_macros,
+        used_step_macros,
     })
 }
 

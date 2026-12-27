@@ -23,6 +23,24 @@ spec_paths = [
   "xiryu-forge-rs/tests/k8s_rbac_conformance.rs",
   "xiryu-forge-rs/tests/aws_iam_conformance.rs",
   "xiryu-forge-rs/tests/rbac_iam_guard_e2e.rs",
+  "xiryu-forge-rs/src/meta_origin_spec.rs",
+  "xiryu-forge-rs/tests/meta_origin_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/sequence_spec.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/sequence_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/tests/sequence_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-xry/src/sequence_spec.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-xry/tests/sequence_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-semantics/src/sequence_spec.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-semantics/tests/sequence_conformance.rs",
+  "xiryu-forge-rs/tests/sequence_tv.rs",
+  "xiryu-forge-rs/src/verified_domain_spec.rs",
+  "xiryu-forge-rs/tests/verified_domain_conformance.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/step_macro_spec.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/tests/step_macro_conformance.rs",
+  "xiryu-forge-rs/src/sql_migration_domain_spec.rs",
+  "xiryu-forge-rs/tests/sql_migration_domain_conformance.rs",
+  "xiryu-forge-rs/src/frontend_plugin_spec.rs",
+  "xiryu-forge-rs/tests/frontend_plugin_conformance.rs",
 ]
 
 [volatile]
@@ -34,6 +52,14 @@ impl_paths = [
   "xiryu-forge-rs/src/config_extract/openapi_impl.rs",
   "xiryu-forge-rs/src/config_extract/k8s_rbac_impl.rs",
   "xiryu-forge-rs/src/config_extract/aws_iam_impl.rs",
+  "xiryu-forge-rs/src/meta_origin_impl.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/sequence_impl.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-xry/src/sequence_impl.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-semantics/src/sequence_impl.rs",
+  "xiryu-forge-rs/src/verified_domain_impl.rs",
+  "xiryu-forge-rs/crates/xiryu-decl-ir/src/step_macro_impl.rs",
+  "xiryu-forge-rs/src/sql_migration_domain_impl.rs",
+  "xiryu-forge-rs/src/frontend_plugin_impl.rs",
 ]
 
 [commands]

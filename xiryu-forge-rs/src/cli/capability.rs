@@ -45,7 +45,7 @@ fn load_validated_for_capability(
     cfg: &SolverConfig,
     path: &Path,
     schema: &DeclarativeSchema,
-) -> Result<(Spec, DeclarativeSpec, BSemantics), LoadErr> {
+) -> Result<(Spec, DeclarativeSpec, BSemantics, Vec<String>), LoadErr> {
     use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
     let (base, _) = include_base_for_path(path);
     let (_, source) = refine_source(path);
@@ -55,10 +55,11 @@ fn load_validated_for_capability(
         needs_steps: true,
         ..Default::default()
     };
-    let decl = parse_declarative_spec(schema, &read_utf8_file(path)?, &opts)
+    let text = read_utf8_file(path)?;
+    let decl = parse_declarative_spec(schema, &text, &opts)
         .map_err(|e| CliErr::spec(e.message))?;
-    let spec = crate::xry_parser::parse_xry_spec(&xiryu_decl_xry::emit_xry(&decl))
-        .map_err(CliErr::spec)?;
+    let xry = xiryu_decl_xry::emit_xry_checked(&decl).map_err(|e| CliErr::spec(e.message))?;
+    let spec = crate::xry_parser::parse_xry_spec(&xry).map_err(CliErr::spec)?;
     let sem = xiryu_decl_semantics::build_semantics(&decl).map_err(|e| CliErr::spec(e.message))?;
     let (sem, _) = crate::decl::sem_object_to_tv(&sem).map_err(CliErr::msg)?;
     let tv = crate::tv::validate_translation_for(
@@ -84,7 +85,13 @@ fn load_validated_for_capability(
             tv.reason
         ))));
     }
-    Ok((spec, decl, sem))
+    let frontend_origins = tools::extract_dsl_frontend_origins(
+        &text,
+        schema,
+        base.as_deref(),
+        source.as_deref(),
+    )?;
+    Ok((spec, decl, sem, frontend_origins))
 }
 
 impl Model {
@@ -92,9 +99,12 @@ impl Model {
         cfg: &SolverConfig,
         path: &Path,
         schema: &DeclarativeSchema,
-    ) -> Result<Self, LoadErr> {
-        let (spec, decl, sem) = load_validated_for_capability(cfg, path, schema)?;
-        Ok(Self::from_validated(spec, decl, sem, "capability")?)
+    ) -> Result<(Self, Vec<String>), LoadErr> {
+        let (spec, decl, sem, frontend_origins) = load_validated_for_capability(cfg, path, schema)?;
+        Ok((
+            Self::from_validated(spec, decl, sem, "capability")?,
+            frontend_origins,
+        ))
     }
 
     pub(super) fn from_validated(
@@ -184,18 +194,24 @@ impl Model {
     pub(super) fn state_json(&self, s: &[usize]) -> Json {
         Json::Object(
             self.decl
-                .decls
+                .effective_decls()
                 .iter()
                 .enumerate()
                 .map(|(i, d)| {
                     let value = match &self.sem.vars[i].values[s[i]] {
                         Val::Bool(b) => Json::Bool(*b),
                         Val::Int(n) => Json::Int(*n),
-                        Val::Enum(_) => {
-                            let VarValues::Strings(labels) = &d.values else {
-                                unreachable!()
+                        Val::Enum(encoded) => {
+                            let label = match (&d.values, &d.xry_values) {
+                                (VarValues::Strings(labels), VarValues::Strings(xvals)) => xvals
+                                    .iter()
+                                    .position(|xv| xv == encoded)
+                                    .and_then(|pos| labels.get(pos))
+                                    .cloned()
+                                    .unwrap_or_else(|| encoded.clone()),
+                                _ => encoded.clone(),
                             };
-                            Json::Str(labels[s[i]].clone())
+                            Json::Str(label)
                         }
                     };
                     (decl_expr::display_name(d), value)
@@ -1265,8 +1281,21 @@ macro_rules! outln {
 
 /// The exit code, with what to print in `out`.
 pub(super) fn run(args: &[String], out: &mut String) -> Result<u8, CliErr> {
+    run_with_registry(
+        args,
+        out,
+        &crate::verified_domain_registry::default_verified_domain_registry(),
+    )
+}
+
+pub(super) fn run_with_registry(
+    args: &[String],
+    out: &mut String,
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> Result<u8, CliErr> {
     let mut files: Vec<&String> = Vec::new();
     let mut domain: Option<&str> = None;
+    let mut frontend_plugin: Option<&str> = None;
     let mut cli_reqs: Vec<CliReqArg<'_>> = Vec::new();
     let mut depth: Option<usize> = None;
     let mut cap = crate::decl::DEFAULT_EXPLICIT_MAX_STATES;
@@ -1277,6 +1306,7 @@ pub(super) fn run(args: &[String], out: &mut String) -> Result<u8, CliErr> {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
             "--domain" => domain = Some(take_opt_val(args, &mut i, inline, flag)?),
+            "--frontend-plugin" => frontend_plugin = Some(take_opt_val(args, &mut i, inline, flag)?),
             "--req" => cli_reqs.push(CliReqArg::File(take_opt_val(args, &mut i, inline, flag)?)),
             "--capability" => {
                 cli_reqs.push(CliReqArg::Cap(take_opt_val(args, &mut i, inline, flag)?))
@@ -1316,8 +1346,14 @@ pub(super) fn run(args: &[String], out: &mut String) -> Result<u8, CliErr> {
     if cap == 0 {
         return Err(CliErr::msg("--max-states must be positive"));
     }
-    let domain_name =
-        domain.ok_or_else(|| CliErr::msg("capability requires --domain DOMAIN_OR_TOML"))?;
+    if domain.is_some() && frontend_plugin.is_some() {
+        return Err(CliErr::msg("--domain and --frontend-plugin cannot be used together"));
+    }
+    if domain.is_none() && frontend_plugin.is_none() {
+        return Err(CliErr::msg(
+            "capability requires --domain DOMAIN_OR_TOML or --frontend-plugin MANIFEST",
+        ));
+    }
 
     let mut raw_reqs = Vec::new();
     let mut cap_counter = 0usize;
@@ -1376,43 +1412,204 @@ pub(super) fn run(args: &[String], out: &mut String) -> Result<u8, CliErr> {
         }
     }
 
-    let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
-        &resolve_schema_source_arg(domain_name),
-        domains_dir_if_present().as_deref(),
-        templates_dir_if_present().as_deref(),
-    )
-    .map_err(|e| CliErr::msg(format!("capability requires a declarative domain: {}", e.message)))?;
-    let cfg = check_solver()?;
-    let model = match Model::load(&cfg, Path::new(spec_path), &schema) {
-        Ok(m) => m,
-        Err(LoadErr::Cli(e)) => return Err(e),
-        Err(LoadErr::Rejected(msg)) => {
-            let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
-            if json {
-                outln!(
-                    out,
-                    "{}",
-                    Json::Object(vec![
-                        ("schema".into(), Json::Str("xiryu-capability/v1".into())),
-                        ("status".into(), Json::Str("REJECTED".into())),
-                        ("detail".into(), Json::Str(msg)),
-                        ("scope".into(), Json::Str(SCOPE.into())),
-                        ("evidence".into(), Json::Str(evidence.into())),
-                        ("explored_states".into(), Json::Null),
-                        ("complete".into(), Json::Null),
-                        ("checks".into(), Json::Array(vec![])),
-                    ])
-                    .to_json_string()
-                );
-            } else {
-                outln!(out, "[xiryu] Result: REJECTED");
-                outln!(out, "[xiryu] Detail: {msg}");
-                outln!(out, "[xiryu] Scope: {SCOPE}");
-                outln!(out, "[xiryu] Evidence: {evidence}");
-            }
-            return Ok(4);
-        }
+    let vdom = if frontend_plugin.is_none() {
+        crate::verified_domain_registry::resolve_verified_domain(
+            registry,
+            domain,
+            Some(Path::new(spec_path)),
+        )
+    } else {
+        None
     };
+    let (schema, cfg, model, tier2_domain, tier1_origins) = if let Some(mp) = frontend_plugin {
+        let manifest = crate::frontend_plugin_stdio::load_manifest(Path::new(mp))
+            .map_err(|e| CliErr::msg(e.to_string()))?;
+        let cfg = check_solver()?;
+        let text = read_utf8_file(Path::new(spec_path))?;
+        match manifest {
+            crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
+                    &manifest, &text, spec_path,
+                )
+                .map_err(|e| CliErr::msg(e.to_string()))?;
+                let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+                    &compiled.schema_path.to_string_lossy(),
+                    None,
+                    None,
+                )
+                .map_err(|e| CliErr::msg(format!("capability requires a declarative domain: {}", e.message)))?;
+                let (model, mut origins) = match Model::load(&cfg, &compiled.dsl_path, &schema) {
+                    Ok(m) => m,
+                    Err(LoadErr::Cli(e)) => return Err(e),
+                    Err(LoadErr::Rejected(msg)) => {
+                        let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
+                        if json {
+                            outln!(
+                                out,
+                                "{}",
+                                Json::Object(vec![
+                                    ("schema".into(), Json::Str("xiryu-capability/v1".into())),
+                                    ("status".into(), Json::Str("REJECTED".into())),
+                                    ("detail".into(), Json::Str(msg)),
+                                    ("scope".into(), Json::Str(SCOPE.into())),
+                                    ("evidence".into(), Json::Str(evidence.into())),
+                                    ("explored_states".into(), Json::Null),
+                                    ("complete".into(), Json::Null),
+                                    ("checks".into(), Json::Array(vec![])),
+                                ])
+                                .to_json_string()
+                            );
+                        } else {
+                            outln!(out, "[xiryu] Result: REJECTED");
+                            outln!(out, "[xiryu] Detail: {msg}");
+                            outln!(out, "[xiryu] Scope: {SCOPE}");
+                            outln!(out, "[xiryu] Evidence: {evidence}");
+                        }
+                        return Ok(4);
+                    }
+                };
+                origins.push(compiled.result.origin);
+                origins.sort();
+                origins.dedup();
+                (Some(schema), cfg, model, None, origins)
+            }
+            crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
+                let loaded = match crate::frontend_plugin_stdio::compile_tier2_manifest(
+                    &manifest,
+                    &text,
+                    spec_path,
+                    crate::tv::TvScope::IncludeTransitions,
+                    &cfg,
+                ) {
+                    Ok(m) => m,
+                    Err(crate::frontend_plugin_spec::FrontendPluginError::KernelRejected { .. }) => {
+                        let msg = format!(
+                            "REJECTED: kernel rejected DRAT proof during TV on {spec_path}"
+                        );
+                        let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
+                        if json {
+                            outln!(
+                                out,
+                                "{}",
+                                Json::Object(vec![
+                                    ("schema".into(), Json::Str("xiryu-capability/v1".into())),
+                                    ("status".into(), Json::Str("REJECTED".into())),
+                                    ("detail".into(), Json::Str(msg)),
+                                    ("scope".into(), Json::Str(SCOPE.into())),
+                                    ("evidence".into(), Json::Str(evidence.into())),
+                                    ("explored_states".into(), Json::Null),
+                                    ("complete".into(), Json::Null),
+                                    ("checks".into(), Json::Array(vec![])),
+                                ])
+                                .to_json_string()
+                            );
+                        } else {
+                            outln!(out, "[xiryu] Result: REJECTED");
+                            outln!(out, "[xiryu] Detail: {msg}");
+                            outln!(out, "[xiryu] Scope: {SCOPE}");
+                            outln!(out, "[xiryu] Evidence: {evidence}");
+                        }
+                        return Ok(4);
+                    }
+                    Err(e) => return Err(CliErr::msg(e.to_string())),
+                };
+                let schema =
+                    crate::frontend_plugin_stdio::load_schema_from_toml(&loaded.schema_toml)
+                        .map_err(|e| CliErr::msg(e.to_string()))?;
+                let dname = loaded.domain_name.clone();
+                let model = Model::from_validated(loaded.spec, loaded.decl, loaded.sem, "capability")?;
+                (Some(schema), cfg, model, Some(dname), Vec::new())
+            }
+        }
+    } else if let Some(dom) = vdom {
+        let cfg = check_solver()?;
+        let text = read_utf8_file(Path::new(spec_path))?;
+        let loaded = match crate::verified_domain_registry::load_verified_domain_model(
+            registry,
+            crate::verified_domain_spec::VerifiedDomainCommand::Capability,
+            dom.name(),
+            &text,
+            spec_path,
+            &cfg,
+        ) {
+            Ok(m) => m,
+            Err(crate::verified_domain_spec::VerifiedDomainError::KernelRejected { .. }) => {
+                let msg = format!(
+                    "REJECTED: kernel rejected DRAT proof during TV on {spec_path} (native domain {:?})",
+                    dom.name()
+                );
+                let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
+                if json {
+                    outln!(
+                        out,
+                        "{}",
+                        Json::Object(vec![
+                            ("schema".into(), Json::Str("xiryu-capability/v1".into())),
+                            ("status".into(), Json::Str("REJECTED".into())),
+                            ("detail".into(), Json::Str(msg)),
+                            ("scope".into(), Json::Str(SCOPE.into())),
+                            ("evidence".into(), Json::Str(evidence.into())),
+                            ("explored_states".into(), Json::Null),
+                            ("complete".into(), Json::Null),
+                            ("checks".into(), Json::Array(vec![])),
+                        ])
+                        .to_json_string()
+                    );
+                } else {
+                    outln!(out, "[xiryu] Result: REJECTED");
+                    outln!(out, "[xiryu] Detail: {msg}");
+                    outln!(out, "[xiryu] Scope: {SCOPE}");
+                    outln!(out, "[xiryu] Evidence: {evidence}");
+                }
+                return Ok(4);
+            }
+            Err(e) => return Err(CliErr::msg(e.to_string())),
+        };
+        let dname = loaded.domain_name.clone();
+        let model = Model::from_validated(loaded.spec, loaded.bundle.decl, loaded.sem, "capability")?;
+        (None, cfg, model, Some(dname), Vec::new())
+    } else {
+        let domain_name = domain.expect("domain checked above");
+        let schema = xiryu_decl_ir::schema::load_declarative_schema_from_source(
+            &resolve_schema_source_arg(domain_name),
+            domains_dir_if_present().as_deref(),
+            templates_dir_if_present().as_deref(),
+        )
+        .map_err(|e| CliErr::msg(format!("capability requires a declarative domain: {}", e.message)))?;
+        let cfg = check_solver()?;
+        let (model, origins) = match Model::load(&cfg, Path::new(spec_path), &schema) {
+            Ok(m) => m,
+            Err(LoadErr::Cli(e)) => return Err(e),
+            Err(LoadErr::Rejected(msg)) => {
+                let evidence = "1-step DRAT translation validation rejected by xiryu-kernel";
+                if json {
+                    outln!(
+                        out,
+                        "{}",
+                        Json::Object(vec![
+                            ("schema".into(), Json::Str("xiryu-capability/v1".into())),
+                            ("status".into(), Json::Str("REJECTED".into())),
+                            ("detail".into(), Json::Str(msg)),
+                            ("scope".into(), Json::Str(SCOPE.into())),
+                            ("evidence".into(), Json::Str(evidence.into())),
+                            ("explored_states".into(), Json::Null),
+                            ("complete".into(), Json::Null),
+                            ("checks".into(), Json::Array(vec![])),
+                        ])
+                        .to_json_string()
+                    );
+                } else {
+                    outln!(out, "[xiryu] Result: REJECTED");
+                    outln!(out, "[xiryu] Detail: {msg}");
+                    outln!(out, "[xiryu] Scope: {SCOPE}");
+                    outln!(out, "[xiryu] Evidence: {evidence}");
+                }
+                return Ok(4);
+            }
+        };
+        (Some(schema), cfg, model, None, origins)
+    };
+    let tier1_origin = (!tier1_origins.is_empty()).then(|| tier1_origins.join(", "));
 
     // Compile all requirements against the validated model.
     let mut compiled_caps = Vec::new();
@@ -1473,13 +1670,15 @@ pub(super) fn run(args: &[String], out: &mut String) -> Result<u8, CliErr> {
                     ))
                 })?;
                 let action_spec = model.spec_by_sem[action_sem];
-                let bool_expr = decl_expr::parse_state_bool_expr(&model.decl, &schema, &cond)
-                    .map_err(|e| CliErr::spec(format!("{loc}: {e}")))?;
-                let xry_expr = xiryu_decl_xry::expr_to_xry(&bool_expr, &model.decl);
+                let bool_expr =
+                    decl_expr::parse_state_bool_expr_opt(&model.decl, schema.as_ref(), &cond)
+                        .map_err(|e| CliErr::spec(format!("{loc}: {e}")))?;
+                let lowered_decl = decl_expr::with_sequence_pc_decls(&model.decl);
+                let xry_expr = xiryu_decl_xry::expr_to_xry(&bool_expr, &lowered_decl);
                 let cond_ast = StateExpr::new(&model.spec, "must_enable", Some(&loc))
                     .boolean(&xry_expr, 1)
                     .map_err(CliErr::spec)?;
-                let sem_expr = xiryu_decl_semantics::expr_to_b(&bool_expr, &model.decl)
+                let sem_expr = xiryu_decl_semantics::expr_to_b(&bool_expr, &lowered_decl)
                     .map_err(|e| CliErr::spec(format!("{loc}: {}", e.message)))?;
                 let cond_b = crate::decl::sem_expr_to_bexpr(
                     &sem_expr,
@@ -1592,11 +1791,24 @@ pub(super) fn run(args: &[String], out: &mut String) -> Result<u8, CliErr> {
     };
 
     if json {
+        let scope_val = if let Some(ref dname) = tier2_domain {
+            format!(
+                "{SCOPE}; unmodeled: {}",
+                crate::verified_domain_registry::tier2_unmodeled_line("", dname)
+            )
+        } else if let Some(ref origin) = tier1_origin {
+            format!(
+                "{SCOPE}; unmodeled: {}",
+                crate::frontend_plugin_stdio::tier1_unmodeled_line("", origin)
+            )
+        } else {
+            SCOPE.into()
+        };
         let mut fields = vec![
             ("schema".into(), Json::Str("xiryu-capability/v1".into())),
             ("status".into(), Json::Str(status.into())),
             ("detail".into(), Json::Str(detail)),
-            ("scope".into(), Json::Str(SCOPE.into())),
+            ("scope".into(), Json::Str(scope_val)),
             ("evidence".into(), Json::Str(evidence.into())),
             ("explored_states".into(), explored_states),
             ("complete".into(), complete),
@@ -1605,14 +1817,55 @@ pub(super) fn run(args: &[String], out: &mut String) -> Result<u8, CliErr> {
                 Json::Array(ordered_reports.iter().map(CheckReport::to_json).collect()),
             ),
         ];
+        if let Some(ref dname) = tier2_domain {
+            fields.push((
+                "assurance".into(),
+                Json::Str(
+                    crate::verified_domain_spec::NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY.into(),
+                ),
+            ));
+            fields.push(("domain".into(), Json::Str(dname.clone())));
+        } else if !tier1_origins.is_empty() {
+            fields.push((
+                "frontend_origins".into(),
+                Json::Array(tier1_origins.iter().cloned().map(Json::Str).collect()),
+            ));
+        }
         if let Some(paths) = test_paths {
             fields.push(("test_paths".into(), Json::Array(paths)));
         }
         outln!(out, "{}", Json::Object(fields).to_json_string());
     } else {
         outln!(out, "[xiryu] Result: {status}");
+        if let Some(ref dname) = tier2_domain {
+            outln!(
+                out,
+                "[xiryu] Assurance: {}",
+                crate::verified_domain_registry::tier2_assurance_line(
+                    dname,
+                    crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
+                )
+            );
+            outln!(
+                out,
+                "[xiryu] Scope: {SCOPE}; unmodeled: {}",
+                crate::verified_domain_registry::tier2_unmodeled_line("", dname)
+            );
+        } else if let Some(ref origin) = tier1_origin {
+            outln!(
+                out,
+                "[xiryu] Assurance: {}",
+                crate::frontend_plugin_stdio::tier1_assurance_line(origin)
+            );
+            outln!(
+                out,
+                "[xiryu] Scope: {SCOPE}; unmodeled: {}",
+                crate::frontend_plugin_stdio::tier1_unmodeled_line("", origin)
+            );
+        } else {
+            outln!(out, "[xiryu] Scope: {SCOPE}");
+        }
         outln!(out, "[xiryu] Detail: {detail}");
-        outln!(out, "[xiryu] Scope: {SCOPE}");
         outln!(out, "[xiryu] Evidence: {evidence}");
         for r in &ordered_reports {
             outln!(
@@ -1644,12 +1897,15 @@ pub(super) fn run(args: &[String], out: &mut String) -> Result<u8, CliErr> {
     Ok(exit_code)
 }
 
-pub(super) fn cmd_capability(args: &[String]) -> ExitCode {
+pub(super) fn cmd_capability_with_registry(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::CAPABILITY) {
         return code;
     }
     let mut out = String::new();
-    match run(args, &mut out) {
+    match run_with_registry(args, &mut out, registry) {
         Ok(code) => super::trace_cmd::write_stdout(&out).map_or_else(|e| e, |()| ExitCode::from(code)),
         Err(e) => e.print_and_exit(),
     }

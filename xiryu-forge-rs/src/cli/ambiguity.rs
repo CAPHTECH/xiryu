@@ -38,7 +38,7 @@ impl ActionKind {
 
 struct Model {
     spec: Spec,
-    domain: Option<(DeclarativeSpec, DeclarativeSchema)>,
+    domain: Option<(DeclarativeSpec, Option<DeclarativeSchema>)>,
     sem: BSemantics,
     var_names: Vec<String>,
     /// Internal-transition indices filtered from `sem.transitions`.
@@ -222,8 +222,88 @@ impl Model {
         path: &Path,
         domain_arg: Option<&str>,
         compare_when_raw: &[String],
-    ) -> Result<Self, CliErr> {
-        let (spec, domain, mut sem, var_names, slots) = if let Some(d) = domain_arg {
+        registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+    ) -> Result<(Self, Option<String>, Vec<String>), CliErr> {
+        let mut verified_domain = None;
+        let mut frontend_origins = Vec::new();
+        let (spec, domain, mut sem, var_names, slots) = if let Some(vdom) =
+            crate::verified_domain_registry::resolve_verified_domain(
+                registry,
+                domain_arg,
+                Some(path),
+            )
+        {
+            let cfg = check_solver()?;
+            let text = read_utf8_file(path)?;
+            let src_name = path.display().to_string();
+            let loaded = crate::verified_domain_registry::load_verified_domain_model(
+                registry,
+                crate::verified_domain_spec::VerifiedDomainCommand::Ambiguity,
+                vdom.name(),
+                &text,
+                &src_name,
+                &cfg,
+            )
+            .map_err(|e| CliErr::msg(e.to_string()))?;
+            let spec = loaded.spec;
+            let decl = loaded.bundle.decl;
+            let mut sem = loaded.sem;
+            let stutter_names: HashSet<&str> = decl
+                .actions
+                .iter()
+                .filter(|a| a.is_stutter)
+                .map(|a| a.xry_name.as_str())
+                .collect();
+            sem.transitions
+                .retain(|t| !stutter_names.contains(t.name.as_str()));
+            if spec
+                .decls
+                .iter()
+                .map(|v| &v.name)
+                .ne(sem.vars.iter().map(|v| &v.name))
+            {
+                return Err(CliErr::msg("ambiguous state correspondence"));
+            }
+            check_aliases(
+                "action",
+                sem.transitions
+                    .iter()
+                    .map(|t| [t.label.clone(), t.name.clone()]),
+            )?;
+            let eff_decls = decl.effective_decls();
+            check_aliases(
+                "variable",
+                eff_decls.iter().map(|v| {
+                    [
+                        decl_expr::display_name(v),
+                        v.domain_name.clone(),
+                        v.xry_name.clone(),
+                    ]
+                }),
+            )?;
+            for v in &eff_decls {
+                if let (VarValues::Strings(labels), VarValues::Strings(names)) =
+                    (&v.values, &v.xry_values)
+                {
+                    check_aliases(
+                        "enum value",
+                        labels
+                            .iter()
+                            .zip(names)
+                            .map(|(l, n)| [l.clone(), n.clone()]),
+                    )?;
+                }
+            }
+            let var_names: Vec<String> = eff_decls.iter().map(decl_expr::display_name).collect();
+            let mut slots = vec![(0, 0); spec.num_atoms];
+            for (i, d) in spec.decls.iter().enumerate() {
+                for (j, &k) in d.atom_slots.iter().enumerate() {
+                    slots[k] = (i, j);
+                }
+            }
+            verified_domain = Some(loaded.domain_name);
+            (spec, Some((decl, None)), sem, var_names, slots)
+        } else if let Some(d) = domain_arg {
             if !tools::looks_like_schema_path(d) && tools::is_python_domain_dir(d) {
                 return Err(CliErr::msg(format!(
                     "domain {d:?} is a Python DSFL; `xiryu ambiguity --domain` supports declarative .toml DSFLs only. \
@@ -242,6 +322,15 @@ impl Model {
             let cfg = check_solver()?;
             let (spec, decl, mut sem) =
                 refine_cmd::validated(&cfg, path, &schema, crate::tv::TvScope::IncludeTransitions)?;
+            let text = read_utf8_file(path)?;
+            let (base, _) = include_base_for_path(path);
+            let (_, source) = refine_source(path);
+            frontend_origins = tools::extract_dsl_frontend_origins(
+                &text,
+                &schema,
+                base.as_deref(),
+                source.as_deref(),
+            )?;
             // Exclude implicit stutter transitions after 1-step DRAT TV.
             let stutter_names: HashSet<&str> = decl
                 .actions
@@ -265,9 +354,10 @@ impl Model {
                     .iter()
                     .map(|t| [t.label.clone(), t.name.clone()]),
             )?;
+            let eff_decls = decl.effective_decls();
             check_aliases(
                 "variable",
-                decl.decls.iter().map(|v| {
+                eff_decls.iter().map(|v| {
                     [
                         decl_expr::display_name(v),
                         v.domain_name.clone(),
@@ -275,7 +365,7 @@ impl Model {
                     ]
                 }),
             )?;
-            for v in &decl.decls {
+            for v in &eff_decls {
                 if let (VarValues::Strings(labels), VarValues::Strings(names)) =
                     (&v.values, &v.xry_values)
                 {
@@ -288,14 +378,14 @@ impl Model {
                     )?;
                 }
             }
-            let var_names: Vec<String> = decl.decls.iter().map(decl_expr::display_name).collect();
+            let var_names: Vec<String> = eff_decls.iter().map(decl_expr::display_name).collect();
             let mut slots = vec![(0, 0); spec.num_atoms];
             for (i, d) in spec.decls.iter().enumerate() {
                 for (j, &k) in d.atom_slots.iter().enumerate() {
                     slots[k] = (i, j);
                 }
             }
-            (spec, Some((decl, schema)), sem, var_names, slots)
+            (spec, Some((decl, Some(schema))), sem, var_names, slots)
         } else {
             let spec = parse_xry_file_as(path, structure_source(path))?;
             let (sem, slots) = spec_to_bsemantics(&spec)?;
@@ -339,7 +429,8 @@ impl Model {
                 }
                 let xry_expr = match &domain {
                     Some((decl, schema)) => {
-                        decl_expr::to_xry_expr(decl, schema, s, false).map_err(CliErr::spec)?
+                        decl_expr::to_xry_expr_opt(decl, schema.as_ref(), s, false)
+                            .map_err(CliErr::spec)?
                     }
                     None => {
                         if !spec.public_names.is_empty() {
@@ -371,28 +462,41 @@ impl Model {
         // Ensure deterministic transition ordering isn't disturbed while keeping sem aligned.
         sem.horizon = spec.steps;
 
-        Ok(Self {
-            spec,
-            domain,
-            sem,
-            var_names,
-            action_labels,
-            action_xry_names,
-            compare_when,
-        })
+        Ok((
+            Self {
+                spec,
+                domain,
+                sem,
+                var_names,
+                action_labels,
+                action_xry_names,
+                compare_when,
+            },
+            verified_domain,
+            frontend_origins,
+        ))
     }
 
     fn val_json(&self, var_idx: usize, val_idx: usize) -> Json {
         match &self.sem.vars[var_idx].values[val_idx] {
             Val::Bool(b) => Json::Bool(*b),
             Val::Int(n) => Json::Int(*n),
-            Val::Enum(raw) => {
+            Val::Enum(encoded) => {
                 if let Some((decl, _)) = &self.domain {
-                    if let VarValues::Strings(labels) = &decl.decls[var_idx].values {
-                        return Json::Str(labels[val_idx].clone());
+                    let eff = decl.effective_decls();
+                    if let (VarValues::Strings(labels), VarValues::Strings(xvals)) =
+                        (&eff[var_idx].values, &eff[var_idx].xry_values)
+                    {
+                        if let Some(label) = xvals
+                            .iter()
+                            .position(|xv| xv == encoded)
+                            .and_then(|pos| labels.get(pos))
+                        {
+                            return Json::Str(label.clone());
+                        }
                     }
                 }
-                Json::Str(raw.clone())
+                Json::Str(encoded.clone())
             }
         }
     }
@@ -718,7 +822,7 @@ fn resolve_observe(model: &Model, entries: &[String]) -> Result<Vec<usize>, CliE
                 }
             }
             let found = if let Some((decl, _)) = &model.domain {
-                decl.decls
+                decl.effective_decls()
                     .iter()
                     .position(|d| decl_expr::display_name(d) == name || d.domain_name == name)
             } else {
@@ -1529,8 +1633,12 @@ fn inputs_json(model: &Model, part: &ActionPartition, seq: &[usize]) -> Json {
     )
 }
 
-fn run(args: &[String]) -> Result<u8, CliErr> {
+fn run(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> Result<u8, CliErr> {
     let mut domain: Option<String> = None;
+    let mut frontend_plugin: Option<String> = None;
     let mut input_actions: Vec<String> = Vec::new();
     let mut env_actions: Vec<String> = Vec::new();
     let mut internal_actions: Vec<String> = Vec::new();
@@ -1549,6 +1657,9 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         let (flag, inline) = split_flag(&args[i]);
         match flag {
             "--domain" => domain = Some(take_opt_val(args, &mut i, inline, flag)?.to_owned()),
+            "--frontend-plugin" => {
+                frontend_plugin = Some(take_opt_val(args, &mut i, inline, flag)?.to_owned())
+            }
             "--input-actions" => {
                 input_actions.push(take_opt_val(args, &mut i, inline, flag)?.to_owned())
             }
@@ -1611,7 +1722,124 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         ));
     }
 
-    let model = Model::load(Path::new(spec_path), domain.as_deref(), &compare_when)?;
+    if domain.is_some() && frontend_plugin.is_some() {
+        return Err(CliErr::msg("--domain and --frontend-plugin cannot be used together"));
+    }
+    let (model, tier2_domain, tier1_origins) = if let Some(ref mp) = frontend_plugin {
+        let manifest = crate::frontend_plugin_stdio::load_manifest(Path::new(mp))
+            .map_err(|e| CliErr::msg(e.to_string()))?;
+        let text = read_utf8_file(Path::new(spec_path))?;
+        match manifest {
+            crate::frontend_plugin_stdio::PluginManifest::Tier1 { .. } => {
+                let compiled = crate::frontend_plugin_stdio::compile_tier1_manifest(
+                    &manifest, &text, spec_path,
+                )
+                .map_err(|e| CliErr::msg(e.to_string()))?;
+                let origin = compiled.result.origin.clone();
+                let (m, _, mut origins) = Model::load(
+                    &compiled.dsl_path,
+                    Some(&compiled.schema_path.to_string_lossy()),
+                    &compare_when,
+                    registry,
+                )?;
+                origins.push(origin);
+                origins.sort();
+                origins.dedup();
+                (m, None, origins)
+            }
+            crate::frontend_plugin_stdio::PluginManifest::Tier2 { .. } => {
+                let cfg = check_solver()?;
+                let loaded = crate::frontend_plugin_stdio::compile_tier2_manifest(
+                    &manifest,
+                    &text,
+                    spec_path,
+                    crate::tv::TvScope::IncludeTransitions,
+                    &cfg,
+                )
+                .map_err(|e| CliErr::msg(e.to_string()))?;
+                let dname = loaded.domain_name.clone();
+                let spec = loaded.spec;
+                let decl = loaded.decl;
+                let mut sem = loaded.sem;
+                let stutter_names: HashSet<&str> = decl
+                    .actions
+                    .iter()
+                    .filter(|a| a.is_stutter)
+                    .map(|a| a.xry_name.as_str())
+                    .collect();
+                sem.transitions
+                    .retain(|t| !stutter_names.contains(t.name.as_str()));
+                if spec
+                    .decls
+                    .iter()
+                    .map(|v| &v.name)
+                    .ne(sem.vars.iter().map(|v| &v.name))
+                {
+                    return Err(CliErr::msg("ambiguous state correspondence"));
+                }
+                check_aliases(
+                    "action",
+                    sem.transitions
+                        .iter()
+                        .map(|t| [t.label.clone(), t.name.clone()]),
+                )?;
+                let eff_decls = decl.effective_decls();
+                check_aliases(
+                    "variable",
+                    eff_decls.iter().map(|v| {
+                        [
+                            decl_expr::display_name(v),
+                            v.domain_name.clone(),
+                            v.xry_name.clone(),
+                        ]
+                    }),
+                )?;
+                for v in &eff_decls {
+                    if let (VarValues::Strings(labels), VarValues::Strings(names)) =
+                        (&v.values, &v.xry_values)
+                    {
+                        check_aliases(
+                            "enum value",
+                            labels
+                                .iter()
+                                .zip(names)
+                                .map(|(l, n)| [l.clone(), n.clone()]),
+                        )?;
+                    }
+                }
+                let var_names: Vec<String> = eff_decls.iter().map(decl_expr::display_name).collect();
+                if !compare_when.is_empty() {
+                    return Err(CliErr::msg(
+                        "--compare-when is not yet supported with Tier 2 external frontend plugins",
+                    ));
+                }
+                let action_labels: Vec<String> =
+                    sem.transitions.iter().map(|t| t.label.clone()).collect();
+                let action_xry_names: Vec<String> =
+                    sem.transitions.iter().map(|t| t.name.clone()).collect();
+                let schema =
+                    crate::frontend_plugin_stdio::load_schema_from_toml(&loaded.schema_toml)
+                        .map_err(|e| CliErr::msg(e.to_string()))?;
+                let m = Model {
+                    spec,
+                    domain: Some((decl, Some(schema))),
+                    sem,
+                    var_names,
+                    action_labels,
+                    action_xry_names,
+                    compare_when: None,
+                };
+                (m, Some(dname), Vec::new())
+            }
+        }
+    } else {
+        let (m, t2, mut origins) =
+            Model::load(Path::new(spec_path), domain.as_deref(), &compare_when, registry)?;
+        origins.sort();
+        origins.dedup();
+        (m, t2, origins)
+    };
+    let tier1_origin = (!tier1_origins.is_empty()).then(|| tier1_origins.join(", "));
     let part = build_partition(&model, &input_actions, &env_actions, &internal_actions)?;
     let obs_vars = resolve_observe(&model, &observe)?;
 
@@ -1663,6 +1891,19 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         _ => format!(
             "{tv_prefix}incomplete explicit powerset search stopped at budget/cutoff (no verdict)"
         ),
+    };
+
+    let evidence = if tier2_domain.is_none() {
+        if let Some(ref origin) = tier1_origin {
+            format!(
+                "{evidence}; trusted boundary: {}",
+                crate::frontend_plugin_stdio::tier1_assurance_line(origin)
+            )
+        } else {
+            evidence
+        }
+    } else {
+        evidence
     };
 
     if json {
@@ -1768,6 +2009,20 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
             ("trace_a".into(), tr_a_j),
             ("trace_b".into(), tr_b_j),
         ];
+        if tier2_domain.is_none() && !tier1_origins.is_empty() {
+            let joined = tier1_origins.join(", ");
+            top.push((
+                "frontend_origins".into(),
+                Json::Array(tier1_origins.iter().cloned().map(Json::Str).collect()),
+            ));
+            top.push((
+                "unmodeled".into(),
+                Json::Str(crate::frontend_plugin_stdio::tier1_unmodeled_line(
+                    "behaviors outside the ambiguity horizon or unmodeled domain semantics",
+                    &joined,
+                )),
+            ));
+        }
         if max_findings > 1 {
             let obs_names: Vec<String> = obs_vars.iter().map(|&vi| model.var_names[vi].clone()).collect();
             let findings_json = Json::Array(
@@ -1879,6 +2134,28 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 }
             }
         }
+        if let Some(ref dname) = tier2_domain {
+            println!(
+                "[xiryu] Assurance: {}",
+                crate::verified_domain_registry::tier2_assurance_line(
+                    dname,
+                    crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
+                )
+            );
+            println!(
+                "[xiryu] Scope: {scope}; unmodeled: {}",
+                crate::verified_domain_registry::tier2_unmodeled_line("", dname)
+            );
+        } else if let Some(ref origin) = tier1_origin {
+            println!(
+                "[xiryu] Assurance: {}",
+                crate::frontend_plugin_stdio::tier1_assurance_line(origin)
+            );
+            println!(
+                "[xiryu] Scope: {scope}; unmodeled: {}",
+                crate::frontend_plugin_stdio::tier1_unmodeled_line("", origin)
+            );
+        }
     }
 
     Ok(match outcome.status {
@@ -1889,11 +2166,14 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     })
 }
 
-pub(super) fn cmd_ambiguity(args: &[String]) -> ExitCode {
+pub(super) fn cmd_ambiguity_with_registry(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::AMBIGUITY) {
         return code;
     }
-    match run(args) {
+    match run(args, registry) {
         Ok(code) => ExitCode::from(code),
         Err(e) => e.print_and_exit(),
     }
@@ -1912,7 +2192,14 @@ mod tests {
         let p = dir.join(format!("{name}.xry"));
         std::fs::write(&p, text).unwrap();
         let cw: Vec<String> = compare_when.iter().map(|s| (*s).to_owned()).collect();
-        let res = Model::load(&p, None, &cw).unwrap();
+        let res = Model::load(
+            &p,
+            None,
+            &cw,
+            &crate::verified_domain_registry::default_verified_domain_registry(),
+        )
+        .unwrap()
+        .0;
         let _ = std::fs::remove_file(&p);
         res
     }
@@ -1988,7 +2275,14 @@ mod tests {
              forbid false\n",
         )
         .unwrap();
-        let m = Model::load(&p, None, &[]).unwrap();
+        let m = Model::load(
+            &p,
+            None,
+            &[],
+            &crate::verified_domain_registry::default_verified_domain_registry(),
+        )
+        .unwrap()
+        .0;
         let _ = std::fs::remove_file(&p);
         let part = build_partition(
             &m,

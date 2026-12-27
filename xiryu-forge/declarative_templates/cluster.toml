@@ -28,6 +28,7 @@ max_bag_items = 16
 pools = true
 queues = true
 bags = true
+sequences = true
 
 [properties.single_leader]
 kind = "forbid"
@@ -64,6 +65,18 @@ kind = "always_eventually"
 params = [{ name = "q", type = "queue" }]
 trigger = "not {q}.empty"
 goal = "{q}.empty"
+
+[steps.drain_and_upgrade]
+params = [
+  { name = "node_ok", type = "flag" },
+  { name = "upgraded", type = "flag" },
+]
+distinct_params = [["node_ok", "upgraded"]]
+steps = [
+  { suffix = "drain", clauses = "when {node_ok} and not {upgraded} clear {node_ok}" },
+  { suffix = "upgrade", clauses = "when not {node_ok} and not {upgraded} set {upgraded}" },
+  { suffix = "rejoin", clauses = "when not {node_ok} and {upgraded} set {node_ok}" },
+]
 
 [[examples]]
 name = "cluster_quorum_rolling_verified"
@@ -221,4 +234,34 @@ action produce: when jobs.empty enqueue jobs task
 action consume: dequeue jobs task
 action stall: true => true
 queue_drains jobs
+"""
+
+[[examples]]
+name = "drain_and_upgrade_verified"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 4
+var node_ok
+var upgraded
+init node_ok and not upgraded
+sequence maint {
+  apply upd: drain_and_upgrade(node_ok, upgraded)
+}
+forbid not node_ok and not upgraded and maint.pc == at_upd_rejoin
+"""
+
+[[examples]]
+name = "drain_and_upgrade_reaches_upgraded_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 4
+var node_ok
+var upgraded
+init node_ok and not upgraded
+sequence maint {
+  apply upd: drain_and_upgrade(node_ok, upgraded)
+}
+forbid upgraded and node_ok
 """

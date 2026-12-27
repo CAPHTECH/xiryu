@@ -142,10 +142,11 @@ pub(crate) const DOMAIN: Cmd = Cmd {
 };
 
 pub(crate) const CHECK: Cmd = cmd(
-    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--evidence] [--proof-bundle DIR] [--recheck-bundle] [--manifest-sha256 HEX] [--kernel PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]",
+    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--frontend-plugin MANIFEST] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--evidence] [--proof-bundle DIR] [--recheck-bundle] [--manifest-sha256 HEX] [--kernel PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]",
     &[
         opt(&["--auto-steps"], Nargs::AutoSteps, Ty::Int),
         val(&["--domain"]),
+        val(&["--frontend-plugin"]),
         val(&["--emit-xry"]),
         flag(&["-v", "--verbose"]),
         flag(&["--no-cache"]),
@@ -164,9 +165,10 @@ pub(crate) const CHECK: Cmd = cmd(
 );
 
 pub(crate) const META: Cmd = cmd(
-    "usage: xiryu meta [-h] [--domain NAME] [--depth N] [--auto-steps [MAX]] [--jobs N] [--strict] [--verify-mutants-tv] [--no-reachability] [--check-properties] [--traceability] [--obs PATH] [--obs-depth N] [--obs-max-states N] [--json-out PATH] [--check-liveness-support] [--check-reachability] spec",
+    "usage: xiryu meta [-h] [--domain NAME] [--frontend-plugin MANIFEST] [--depth N] [--auto-steps [MAX]] [--jobs N] [--strict] [--verify-mutants-tv] [--no-reachability] [--check-properties] [--traceability] [--obs PATH] [--obs-depth N] [--obs-max-states N] [--json-out PATH] [--check-liveness-support] [--check-reachability] [--include-synthetic] spec",
     &[
         val(&["--domain"]),
+        val(&["--frontend-plugin"]),
         int(&["--depth"]),
         opt(&["--auto-steps"], Nargs::AutoSteps, Ty::Int),
         int(&["--jobs"]),
@@ -180,6 +182,7 @@ pub(crate) const META: Cmd = cmd(
         val(&["--json-out", "--traceability-json"]),
         flag(&["--check-liveness-support"]),
         flag(&["--check-reachability"]),
+        flag(&["--include-synthetic"]),
     ],
 );
 
@@ -189,11 +192,12 @@ pub(crate) const FORGE: Cmd = cmd(
 );
 
 pub(crate) const PROVE: Cmd = cmd(
-    "usage: xiryu prove [-h] [--equiv LHS_EXPR RHS_EXPR | --implies LHS_EXPR RHS_EXPR] [--domain DOMAIN_OR_TOML] [--name THEOREM_NAME] [--nat-var NAME=LO..HI] [-o OUT.xrytt] [proof]",
+    "usage: xiryu prove [-h] [--equiv LHS_EXPR RHS_EXPR | --implies LHS_EXPR RHS_EXPR] [--domain DOMAIN_OR_TOML] [--frontend-plugin MANIFEST] [--name THEOREM_NAME] [--nat-var NAME=LO..HI] [-o OUT.xrytt] [proof]",
     &[
         Opt { names: &["--equiv"], nargs: Nargs::Two, ty: Ty::Str, group: 1 },
         Opt { names: &["--implies"], nargs: Nargs::Two, ty: Ty::Str, group: 1 },
         val(&["--domain"]),
+        val(&["--frontend-plugin"]),
         val(&["--name"]),
         val(&["--nat-var"]),
         val(&["-o", "--out"]),
@@ -216,11 +220,12 @@ Exit 0 SAFE or MATCH, 1 VIOLATION, BLOCKED or CHANGED, 2 invalid or incomparable
 );
 
 pub(crate) const DIFF: Cmd = cmd(
-    r#"usage: xiryu diff [-h] (--domain DOMAIN_OR_TOML | --old-domain OLD_D --new-domain NEW_D) [--allow FILE] [--depth N] [--max-states N] [--json] (OLD NEW | SPEC)
+    r#"usage: xiryu diff [-h] (--domain DOMAIN_OR_TOML | --frontend-plugin MANIFEST | --old-domain OLD_D --new-domain NEW_D) [--allow FILE] [--depth N] [--max-states N] [--json] (OLD NEW | SPEC)
 
 Find a shortest added, removed or changed finite execution in deterministic declarative models,
 or compare how old and new declarative DSFL definitions interpret the same SPEC.
   --domain DOMAIN_OR_TOML      Common declarative schema (compares OLD NEW)
+  --frontend-plugin MANIFEST   xiryu-frontend/v1 plugin manifest (compares OLD NEW)
   --old-domain DOMAIN_OR_TOML  Old declarative schema (with --new-domain, compares SPEC)
   --new-domain DOMAIN_OR_TOML  New declarative schema (with --old-domain, compares SPEC)
   --allow FILE                 TOML file declaring allowed first-divergence changes (repeatable)
@@ -231,6 +236,7 @@ or compare how old and new declarative DSFL definitions interpret the same SPEC.
 Exit 0 complete match or allowed, 1 disallowed difference or acceptance change, 2 error, unsupported, both rejected, TV failure or incomparable, 3 incomplete, 4 proof rejected."#,
     &[
         val(&["--domain"]),
+        val(&["--frontend-plugin"]),
         val(&["--old-domain"]),
         val(&["--new-domain"]),
         val(&["--allow"]),
@@ -242,21 +248,23 @@ Exit 0 complete match or allowed, 1 disallowed difference or acceptance change, 
 );
 
 pub(crate) const CAPABILITY: Cmd = cmd(
-    r#"usage: xiryu capability [-h] --domain DOMAIN_OR_TOML [--req FILE] [--capability SPEC] [--must-enable SPEC] [--depth N] [--max-states N] [--test-paths] [--json] SPEC
+    r#"usage: xiryu capability [-h] (--domain DOMAIN_OR_TOML | --frontend-plugin MANIFEST) [--req FILE] [--capability SPEC] [--must-enable SPEC] [--depth N] [--max-states N] [--test-paths] [--json] SPEC
 
 Check declarative action-sequence capabilities and conditional action enabledness.
-  --domain DOMAIN_OR_TOML  Declarative schema (built-in template or .toml file)
-  --req FILE               Requirement file with capability / must_enable rules (repeatable)
-  --capability SPEC        Action sequence "[name:] a1 -> a2 -> ..." (repeatable)
-  --must-enable SPEC       Enabledness rule "[name:] action when expr" (repeatable)
-  --depth N                Maximum BFS depth for must_enable (default: explore to closure)
-  --max-states N           State and per-enumeration budget for must_enable (default: 50000)
-  --test-paths             Include paths to matching must_enable states (requires --json)
-  --json                   Emit xiryu-capability/v1 JSON
-  -h, --help               Show this help
+  --domain DOMAIN_OR_TOML      Declarative schema (built-in template or .toml file)
+  --frontend-plugin MANIFEST   xiryu-frontend/v1 plugin manifest (Tier 1 or Tier 2)
+  --req FILE                   Requirement file with capability / must_enable rules (repeatable)
+  --capability SPEC            Action sequence "[name:] a1 -> a2 -> ..." (repeatable)
+  --must-enable SPEC           Enabledness rule "[name:] action when expr" (repeatable)
+  --depth N                    Maximum BFS depth for must_enable (default: explore to closure)
+  --max-states N               State and per-enumeration budget for must_enable (default: 50000)
+  --test-paths                 Include paths to matching must_enable states (requires --json)
+  --json                       Emit xiryu-capability/v1 JSON
+  -h, --help                   Show this help
 Exit 0 all satisfied, 1 unsatisfied, 2 error or unsupported, 3 unreachable or incomplete, 4 proof rejected."#,
     &[
         val(&["--domain"]),
+        val(&["--frontend-plugin"]),
         val(&["--req"]),
         val(&["--capability"]),
         val(&["--must-enable"]),
@@ -549,10 +557,11 @@ Exit 0 distinguished or listed, 1 the implementation fits neither model, 2 error
 );
 
 pub(crate) const AMBIGUITY: Cmd = cmd(
-    r#"usage: xiryu ambiguity [-h] [--domain DOMAIN_OR_TOML] [--input-actions ACT1,ACT2,...] [--env-actions ACT1,ACT2,...] [--internal-actions ACT1,ACT2,...] --observe VAR1,VAR2,... [--compare-when EXPR] [--inputs ACT1,ACT2,... | --depth N] [--max-internal-steps N] [--max-states N] [--max-findings N] [--json] SPEC
+    r#"usage: xiryu ambiguity [-h] [--domain DOMAIN_OR_TOML | --frontend-plugin MANIFEST] [--input-actions ACT1,ACT2,...] [--env-actions ACT1,ACT2,...] [--internal-actions ACT1,...] --observe VAR1,VAR2,... [--compare-when EXPR] [--inputs ACT1,ACT2,... | --depth N] [--max-internal-steps N] [--max-states N] [--max-findings N] [--json] SPEC
 
 Search a single finite-state safety model for two requirement-satisfying executions with the same initial state and external inputs that diverge in observable outcomes (decision material, not automatically a defect).
   --domain DOMAIN_OR_TOML         Declarative .toml DSFL (omit for core .xry)
+  --frontend-plugin MANIFEST      xiryu-frontend/v1 plugin manifest (Tier 1 or Tier 2)
   --input-actions ACT1,ACT2,...   External input actions (repeatable, comma-separated)
   --env-actions ACT1,ACT2,...     External environment actions (repeatable, comma-separated)
   --internal-actions ACT1,...     Internal system choice actions (repeatable, comma-separated)
@@ -568,6 +577,7 @@ Search a single finite-state safety model for two requirement-satisfying executi
 Exit 0 no divergence within horizon, 1 observational divergence (decision material), 2 error or unsupported, 3 unexecutable or incomplete."#,
     &[
         val(&["--domain"]),
+        val(&["--frontend-plugin"]),
         val(&["--input-actions"]),
         val(&["--env-actions"]),
         val(&["--internal-actions"]),
@@ -647,6 +657,7 @@ Exit 0 satisfied/recorded/presented, 1 collision/contradictory/tampered, 2 error
 
 pub(crate) const REFINE: Cmd = cmd(
     r#"usage: xiryu refine [-h] [--domain DOMAIN_OR_TOML]
+                    [--frontend-plugin MANIFEST]
                     [--design-domain DOMAIN_OR_TOML]
                     [--req-domain DOMAIN_OR_TOML] [--check-deadlock-free]
                     [--terminal EXPR] [--max-states N] [--check-liveness]
@@ -663,6 +674,9 @@ options:
   --domain DOMAIN_OR_TOML
                         Declarative .toml DSFL for both <design> and
                         <requirement>
+  --frontend-plugin MANIFEST
+                        xiryu-frontend/v1 plugin manifest for both <design>
+                        and <requirement>
   --design-domain DOMAIN_OR_TOML
                         Declarative .toml DSFL for <design> (overrides
                         --domain)
@@ -682,6 +696,7 @@ options:
                         LTL check"#,
     &[
         val(&["--domain"]),
+        val(&["--frontend-plugin"]),
         val(&["--design-domain"]),
         val(&["--req-domain"]),
         flag(&["--check-deadlock-free", "--check-enabledness"]),
@@ -693,7 +708,7 @@ options:
 );
 
 pub(crate) const STRUCTURE: Cmd = cmd(
-    r#"usage: xiryu structure [-h] [--domain DOMAIN_OR_TOML] [--checks CHECKS]
+    r#"usage: xiryu structure [-h] [--domain DOMAIN_OR_TOML] [--frontend-plugin MANIFEST] [--checks CHECKS]
                        [--terminal EXPR] [--conserve INT_EXPR]
                        [--monotone EXPR] [--symmetry V1:W1,...]
                        [--actions ACT1,ACT2,...] [--max-states N] [--strict]
@@ -707,6 +722,8 @@ options:
   --domain DOMAIN_OR_TOML
                         Declarative .toml DSFL for <spec> (for a Python DSFL,
                         audit the .xry of `check --domain NAME --emit-xry`)
+  --frontend-plugin MANIFEST
+                        xiryu-frontend/v1 plugin manifest (Tier 1 or Tier 2)
   --checks CHECKS       Comma-separated structural checks (default:
                         coverage,determinism,idempotence,commutativity,scc; or
                         `none`)
@@ -729,6 +746,7 @@ options:
                         truncation)"#,
     &[
         val(&["--domain"]),
+        val(&["--frontend-plugin"]),
         val(&["--checks"]),
         val(&["--terminal"]),
         val(&["--conserve"]),
