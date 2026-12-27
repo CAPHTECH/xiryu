@@ -53,6 +53,7 @@ pub(super) fn schema(s: &DeclarativeSchema) -> Json {
                 ("queues".into(), Json::Bool(s.features.queues)),
                 ("bags".into(), Json::Bool(s.features.bags)),
                 ("maps".into(), Json::Bool(s.features.maps)),
+                ("sequences".into(), Json::Bool(s.features.sequences)),
             ]),
         ),
         ("keywords".into(), map(s.keywords.iter())),
@@ -66,8 +67,10 @@ pub(super) fn schema(s: &DeclarativeSchema) -> Json {
         ),
         ("expr_macros".into(), names(s.expr_macros.keys())),
         ("effect_macros".into(), names(s.effect_macros.keys())),
+        ("step_macros".into(), names(s.step_macros.keys())),
         ("own_expr_macros".into(), strings(&s.own_expr_macros)),
         ("own_effect_macros".into(), strings(&s.own_effect_macros)),
+        ("own_step_macros".into(), strings(&s.own_step_macros)),
         ("defaults_forbids".into(), strings(&s.defaults_forbids)),
         ("examples".into(), Json::Array(examples)),
     ])

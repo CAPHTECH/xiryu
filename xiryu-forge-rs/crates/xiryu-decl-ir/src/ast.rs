@@ -6,6 +6,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::sequence_spec::SequenceDef;
+use crate::step_macro_spec::StepMacroDef;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclErrorKind {
@@ -164,6 +165,9 @@ pub struct LimitsConfig {
     pub max_types: usize,
     pub max_sequences: usize,
     pub max_sequence_steps: usize,
+    pub max_step_macros: usize,
+    pub max_steps_per_macro: usize,
+    pub max_step_macro_depth: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -190,6 +194,8 @@ pub struct DeclarativeSchema {
     pub own_expr_macros: Vec<String>,
     pub effect_macros: HashMap<String, EffectMacro>,
     pub own_effect_macros: Vec<String>,
+    pub step_macros: HashMap<String, StepMacroDef>,
+    pub own_step_macros: Vec<String>,
 }
 
 // ------------------------------------------------------------------ AST (Domain Spec)
@@ -657,6 +663,7 @@ pub struct DeclarativeSpec {
     pub used_macros: Vec<String>,
     pub used_expr_macros: Vec<String>,
     pub used_effect_macros: Vec<String>,
+    pub used_step_macros: Vec<String>,
 }
 
 impl DeclarativeSpec {

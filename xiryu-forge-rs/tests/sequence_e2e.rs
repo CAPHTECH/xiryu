@@ -115,7 +115,7 @@ fn e2e_fail_closed_spec_and_limit_errors() {
         r#"
 [domain]
 name = "seq_off"
-extends = "cluster"
+extends = "protocol"
 default_mode = "bmc"
 allowed_modes = ["bmc"]
 default_steps = 2

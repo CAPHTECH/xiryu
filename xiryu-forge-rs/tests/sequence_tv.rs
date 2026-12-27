@@ -119,6 +119,7 @@ fn make_spec(mode: &str, steps: usize, decls: Vec<VarDecl>) -> DeclarativeSpec {
         used_macros: Vec::new(),
         used_expr_macros: Vec::new(),
         used_effect_macros: Vec::new(),
+        used_step_macros: Vec::new(),
     }
 }
 

@@ -1268,6 +1268,8 @@ pub fn read_dsl_annotations(
         disabled_macros: HashSet::new(),
         expr_macro_overrides: HashMap::new(),
         disabled_effect_macros: HashSet::new(),
+        disabled_step_macros: HashSet::new(),
+        neutralized_step_macros: HashSet::new(),
         needs_steps: false,
     };
     let dspec = parse_declarative_spec(schema, text, &opts).map_err(DslAnnotationError::Spec)?;
@@ -1565,7 +1567,7 @@ fn dsl_line(
             }
             return Ok(None);
         }
-        if matches!(canon, Some("pool" | "struct" | "map" | "type")) {
+        if matches!(canon, Some("pool" | "struct" | "map" | "type" | "sequence")) {
             let opens = code.matches('{').count() as isize;
             let closes = code.matches('}').count() as isize;
             if opens > closes {

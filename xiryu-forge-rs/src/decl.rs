@@ -11,6 +11,11 @@ use std::time::{Duration, Instant};
 
 use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
 use xiryu_decl_ir::schema::load_declarative_schema_from_source;
+use xiryu_decl_ir::step_macro_impl::DefaultStepMacroPlanner;
+use xiryu_decl_ir::step_macro_spec::{
+    StepMacroExampleSummary, StepMacroObservabilityInput, StepMacroPlanner, StepMacroProbeKind,
+    StepMacroProbeResult,
+};
 use xiryu_decl_ir::{DeclError, DeclErrorKind, DeclarativeSchema, DeclarativeSpec};
 use xiryu_decl_semantics::{build_semantics, SemExpr, SemObject, SemVal};
 use xiryu_decl_xry::{emit_xry, emit_xry_checked};
@@ -890,6 +895,8 @@ pub(crate) struct CheckParams<'a> {
     pub(crate) disabled_macros: HashSet<String>,
     pub(crate) expr_macro_overrides: HashMap<String, bool>,
     pub(crate) disabled_effect_macros: HashSet<String>,
+    pub(crate) disabled_step_macros: HashSet<String>,
+    pub(crate) neutralized_step_macros: HashSet<String>,
     pub(crate) include_xry: bool,
     pub(crate) include_evidence: bool,
 }
@@ -906,6 +913,8 @@ impl Default for CheckParams<'_> {
             disabled_macros: HashSet::new(),
             expr_macro_overrides: HashMap::new(),
             disabled_effect_macros: HashSet::new(),
+            disabled_step_macros: HashSet::new(),
+            neutralized_step_macros: HashSet::new(),
             include_xry: false,
             include_evidence: false,
         }
@@ -933,6 +942,8 @@ pub(crate) fn verify_one_decl_with_evidence(
         disabled_macros: params.disabled_macros.clone(),
         expr_macro_overrides: params.expr_macro_overrides.clone(),
         disabled_effect_macros: params.disabled_effect_macros.clone(),
+        disabled_step_macros: params.disabled_step_macros.clone(),
+        neutralized_step_macros: params.neutralized_step_macros.clone(),
         needs_steps: false,
     };
     let mut decl_spec = match parse_declarative_spec(schema, spec_text, &popts) {
@@ -1273,6 +1284,17 @@ pub(crate) fn verify_one_decl_with_evidence(
                 Json::Array(
                     decl_spec
                         .used_effect_macros
+                        .iter()
+                        .cloned()
+                        .map(Json::Str)
+                        .collect(),
+                ),
+            ),
+            (
+                "used_step_macros".to_string(),
+                Json::Array(
+                    decl_spec
+                        .used_step_macros
                         .iter()
                         .cloned()
                         .map(Json::Str)
@@ -1707,6 +1729,8 @@ pub fn handle_decl_compile(payload: &Json) -> (bool, Json) {
             disabled_macros,
             expr_macro_overrides,
             disabled_effect_macros,
+            disabled_step_macros: HashSet::new(),
+            neutralized_step_macros: HashSet::new(),
             needs_steps: false,
         };
         let decl_spec = parse_declarative_spec(&schema, spec_text, &opts).map_err(DeclRunErr::from_decl)?;
@@ -1741,6 +1765,16 @@ pub fn handle_decl_compile(payload: &Json) -> (bool, Json) {
                 Json::Array(
                     decl_spec
                         .used_effect_macros
+                        .into_iter()
+                        .map(Json::Str)
+                        .collect(),
+                ),
+            ),
+            (
+                "used_step_macros".to_string(),
+                Json::Array(
+                    decl_spec
+                        .used_step_macros
                         .into_iter()
                         .map(Json::Str)
                         .collect(),
@@ -1856,6 +1890,8 @@ pub fn handle_decl_check(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
             disabled_macros: parse_string_set(payload.get("disabled_macros"))?,
             expr_macro_overrides: parse_bool_map(payload.get("expr_macro_overrides"))?,
             disabled_effect_macros: parse_string_set(payload.get("disabled_effect_macros"))?,
+            disabled_step_macros: HashSet::new(),
+            neutralized_step_macros: HashSet::new(),
             include_xry,
             include_evidence,
         };
@@ -2058,6 +2094,8 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
         let mut used_effect_in_examples: HashSet<String> = HashSet::new();
         let mut examples_by_expr_macro: HashMap<String, Vec<usize>> = HashMap::new();
         let mut examples_by_effect_macro: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut step_macro_example_summaries: Vec<StepMacroExampleSummary> = Vec::new();
+        let mut examples_by_step_macro: HashMap<String, Vec<usize>> = HashMap::new();
         let mut violation_examples_by_macro: HashMap<String, Vec<usize>> = HashMap::new();
         let mut verified_examples_by_macro: HashMap<String, Vec<usize>> = HashMap::new();
         let mut verified_meta_by_example: HashMap<String, (DeclarativeSpec, BSemantics)> = HashMap::new();
@@ -2180,6 +2218,18 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     .or_default()
                     .push(ex_idx);
             }
+            for sm in &meta.decl_spec.used_step_macros {
+                examples_by_step_macro
+                    .entry(sm.clone())
+                    .or_default()
+                    .push(ex_idx);
+            }
+            step_macro_example_summaries.push(StepMacroExampleSummary {
+                name: ex.name.clone(),
+                expect: ex.expect.clone(),
+                passed: true,
+                used_step_macros: meta.decl_spec.used_step_macros.clone(),
+            });
             if ex.expect == "VERIFIED" {
                 verified_meta_by_example.insert(ex.name.clone(), (meta.decl_spec, meta.sem_final));
             }
@@ -2456,6 +2506,116 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                 let msg = format!("effect macro '{efname}' has no observable effect on [[examples]]");
                 log_line(format!("[domain]   FAIL: {msg}"));
                 failures.push(msg);
+            }
+        }
+
+        if !schema.own_step_macros.is_empty() {
+            let mut step_macro_probes: Vec<StepMacroProbeResult> = Vec::new();
+            let mut seen_sm: HashSet<&str> = HashSet::new();
+            for smname in &schema.own_step_macros {
+                if !seen_sm.insert(smname.as_str()) {
+                    continue;
+                }
+                if cfg.is_cancelled() {
+                    return Err(DeclRunErr::Tool("verification cancelled".to_string()));
+                }
+                let exs_sm = examples_by_step_macro
+                    .get(smname)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let mut flipped_sm = false;
+                for &ex_idx in exs_sm {
+                    if cfg.is_cancelled() {
+                        return Err(DeclRunErr::Tool("verification cancelled".to_string()));
+                    }
+                    let ex_item = &schema.examples[ex_idx];
+                    // Probe 1: Drop macro expansion
+                    {
+                        let sname = format!(
+                            "{schema_file_label}#step_macro_drop:{smname}:{}",
+                            ex_item.name
+                        );
+                        let mut disabled_sm = HashSet::new();
+                        disabled_sm.insert(smname.clone());
+                        let params = CheckParams {
+                            base_dir: schema_dir.as_deref(),
+                            source_name: Some(&sname),
+                            auto_steps: ex_item.auto_steps,
+                            require_reference: false,
+                            max_states: DEFAULT_EXPLICIT_MAX_STATES,
+                            disabled_step_macros: disabled_sm,
+                            ..Default::default()
+                        };
+                        let mutated_status = match verify_one_decl(cfg, &schema, &ex_item.spec, &params) {
+                            Ok(m) => m.status,
+                            Err(e) if cfg.is_cancelled() => return Err(e),
+                            Err(DeclRunErr::Spec(_)) => "SPEC ERROR".to_string(),
+                            Err(e) => return Err(e),
+                        };
+                        let did_flip = (ex_item.expect == "VERIFIED" && mutated_status == "VIOLATION")
+                            || (ex_item.expect == "VIOLATION" && mutated_status == "VERIFIED");
+                        step_macro_probes.push(StepMacroProbeResult {
+                            example_name: ex_item.name.clone(),
+                            macro_name: smname.clone(),
+                            probe_kind: StepMacroProbeKind::Drop,
+                            original_expect: ex_item.expect.clone(),
+                            mutated_status,
+                        });
+                        if did_flip {
+                            flipped_sm = true;
+                            break;
+                        }
+                    }
+                    // Probe 2: Mutate (neutralize leaf steps to `true => true`, preserving PC labels)
+                    {
+                        let sname = format!(
+                            "{schema_file_label}#step_macro_mutate:{smname}:{}",
+                            ex_item.name
+                        );
+                        let mut neutralized_sm = HashSet::new();
+                        neutralized_sm.insert(smname.clone());
+                        let params = CheckParams {
+                            base_dir: schema_dir.as_deref(),
+                            source_name: Some(&sname),
+                            auto_steps: ex_item.auto_steps,
+                            require_reference: false,
+                            max_states: DEFAULT_EXPLICIT_MAX_STATES,
+                            neutralized_step_macros: neutralized_sm,
+                            ..Default::default()
+                        };
+                        let mutated_status = match verify_one_decl(cfg, &schema, &ex_item.spec, &params) {
+                            Ok(m) => m.status,
+                            Err(e) if cfg.is_cancelled() => return Err(e),
+                            Err(DeclRunErr::Spec(_)) => "SPEC ERROR".to_string(),
+                            Err(e) => return Err(e),
+                        };
+                        let did_flip = (ex_item.expect == "VERIFIED" && mutated_status == "VIOLATION")
+                            || (ex_item.expect == "VIOLATION" && mutated_status == "VERIFIED");
+                        step_macro_probes.push(StepMacroProbeResult {
+                            example_name: ex_item.name.clone(),
+                            macro_name: smname.clone(),
+                            probe_kind: StepMacroProbeKind::Mutate,
+                            original_expect: ex_item.expect.clone(),
+                            mutated_status,
+                        });
+                        if did_flip {
+                            flipped_sm = true;
+                            break;
+                        }
+                    }
+                }
+                let _ = flipped_sm;
+            }
+
+            let sm_planner = DefaultStepMacroPlanner;
+            let sm_report = sm_planner.evaluate_observability(&StepMacroObservabilityInput {
+                own_step_macros: schema.own_step_macros.clone(),
+                examples: step_macro_example_summaries,
+                probes: step_macro_probes,
+            });
+            for failure in sm_report.failures {
+                log_line(format!("[domain]   FAIL: {}", failure.detail));
+                failures.push(failure.detail);
             }
         }
 

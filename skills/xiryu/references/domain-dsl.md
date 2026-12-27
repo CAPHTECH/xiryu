@@ -126,3 +126,18 @@ Runnable example (combining grouped actions, `first_match`, and a crash-between 
 ```sh
 xiryu check --domain protocol examples/api/crash_between_decision.dsl   # VERIFIED, exit 0
 ```
+
+## Multi-step sequence macros (`[steps.*]`)
+
+- **When to use:** define reusable multi-phase workflows (such as expand/backfill/switch or drain/upgrade/rejoin) inside a declarative `.toml` schema under `[steps.<macro>]` and invoke them inside `sequence <name> { ... }` blocks (requires `[features] sequences = true`) with `apply <call_label>: <macro>(<args>)`.
+- **What each template entry contains:** `steps = [{ suffix = "...", clauses = "..." | call = "target(args...)", role = "user" | "synthetic" }]`, plus `params` and optional `distinct_params`. Default limits: `max_step_macros = 32`, `max_steps_per_macro = 16`, `max_step_macro_depth = 4`, and `max_sequence_steps = 32` for total expanded steps per sequence.
+- **Expansion & metadata:** capture-avoiding alpha-renaming runs before single-pass `{placeholder}` substitution; emitted leaf labels are `<call_label>_<suffix>` (nested `<call_label>_<outer>_<inner>`). Expanded steps carry `#421`-compatible linkage metadata (`group_id = "step_macro:<seq>:<top_call_label>"`, `role = "user" | "synthetic"`). In `xiryu meta`, sequence steps count toward `DEAD ACTION` reachability (`effective_action_entries()`), `synthetic` macro steps are filtered out unless `--include-synthetic` is passed, and expanded steps roll up under `step_macro:<seq>:<top_call_label>`.
+- **Gate & fail-closed checks:** `xiryu domain check` requires every own `[steps.*]` macro to be exercised by a passing non-`SPEC ERROR` `[[examples]]` entry AND to flip at least one example `VERIFIED <-> VIOLATION` under `Drop` or `Mutate` probing. Cycles, undeclared/unused placeholders, duplicate expanded labels, `distinct_params` violations, disabled `features.sequences`, and limit overflows fail closed (exit `2`).
+- **What it establishes & what remains unchecked:** each expanded spec lowers independently through Path A and Path B and is verified per run by 1-step DRAT TV (`Assurance: declarative+tv+explore`). `[steps.*]` macro expansion and `SequenceDef` remain outside the minimal Bool Lean proof fragment (`xiryu-proof/DECL_MODEL_GAP.md`).
+
+Verified built-in templates (both pass `xiryu domain check` with exit `0`):
+
+```sh
+xiryu domain check db_migration   # Declarative gate PASSED (8/8 examples, exit 0)
+xiryu domain check cluster        # Declarative gate PASSED (12/12 examples, exit 0)
+```
