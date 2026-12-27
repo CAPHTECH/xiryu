@@ -130,6 +130,13 @@ fn tier2_evidence_is_distinct_from_tier1_and_idempotent() {
 }
 
 #[test]
+fn tier2_evidence_updates_independent_frontend_stages() {
+    conformance::contract_tier2_evidence_updates_independent_frontend_stages(
+        &DefaultVerifiedDomainEngine,
+    );
+}
+
+#[test]
 fn tier2_rejects_tier1_frontend_origin_conflict() {
     let cfg = solver_cfg();
     conformance::contract_tier2_rejects_tier1_frontend_origin_conflict(

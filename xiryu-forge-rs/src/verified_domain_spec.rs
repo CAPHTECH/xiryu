@@ -80,10 +80,33 @@
 //!     `"native_domain"` with `{"present": true, "domain": <domain_name>, "assurance":
 //!     <level.tag()>, "direct_tv": true, "translation_validated": true, "tv_obligations":
 //!     <tv_obligations>, "shared_frontend": false, "correlated_misreading_disclosed": true,
-//!     "assumption": "native_domain_correlated_misreading_risk"}`, idempotently appends
-//!     [`NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION`] to `"assumptions"`, MUST NOT insert
-//!     `"external_frontend"` or `"external_frontend_lowering_unproved"`, and leaves
-//!     `"kernel_certified"` untouched.
+//!     "assumption": "native_domain_correlated_misreading_risk"}`, and when `"stages"` is
+//!     present as a JSON object updates frontend stage provenance so native Tier 2 domains and
+//!     external Tier 2 plugins do not contradict `shared_frontend.present == false`:
+//!     - `stages.parsing` (if an object): sets `"shared_frontend"` to `false`, replaces
+//!       `"subject"` `"declarative_schema_and_dsl_spec"` with
+//!       `"independent_domain_source_path_a_and_path_b"`, replaces `"component"`
+//!       `"xiryu-decl-ir"` with `<domain_name>`, and in `"assumptions"` (if an array) removes
+//!       `"shared_declarative_frontend_unproved"` and
+//!       `"shared_declarative_frontend_not_covered_by_tv"`, preserves other entries, and
+//!       idempotently appends [`NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION`].
+//!     - `stages.dsfl_translation` (if an object): replaces `"subject"`
+//!       `"post_ir_lowering_path_a_vs_path_b"` with `"independent_source_path_a_vs_path_b"`,
+//!       preserves `"status"`, `"evidence_kind"`, `"tv_status"`, and `"obligations_checked"`
+//!       untouched, and in `"assumptions"` (if an array) removes
+//!       `"shared_declarative_frontend_not_covered_by_tv"` and
+//!       `"shared_declarative_frontend_unproved"`, preserves other entries, and idempotently
+//!       appends [`NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION`].
+//!     - Any other stage object under `"stages"` (e.g., `stages.solver`,
+//!       `stages.explicit_search`) whose `"assumptions"` is an array: removes
+//!       `"shared_declarative_frontend_unproved"` and
+//!       `"shared_declarative_frontend_not_covered_by_tv"` if present, preserving other
+//!       entries and fields.
+//!     On top-level `"assumptions"`, it removes `"shared_declarative_frontend_unproved"` and
+//!     `"shared_declarative_frontend_not_covered_by_tv"` if present and idempotently appends
+//!     [`NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION`] (creating the array if missing; leaving
+//!     non-array values untouched). It MUST NOT insert `"external_frontend"` or
+//!     `"external_frontend_lowering_unproved"`, and leaves `"kernel_certified"` untouched.
 //! - **`[Q9]` Unified loader command matrix & `prove --domain` rejection**:
 //!   - Supported Tier 2 commands: `Check` (`TvScope::DeclaredHorizon`), `Meta`, `Refine`,
 //!     `Diff`, `Structure`, `Capability`, `Ambiguity`, and `Conformance` (all 7 use
@@ -608,8 +631,11 @@ pub trait VerifiedDomainEngine {
     /// Append residual correlated-misreading disclosure between Path A and Path B (`[Q7]`).
     fn apply_tier2_to_unmodeled(&self, base_unmodeled: &str, domain_name: &str) -> String;
 
-    /// Idempotently attach Tier 2 `native_domain` metadata to `xiryu-evidence/v1` JSON without
-    /// emitting Tier 1 `external_frontend` or flipping `kernel_certified` (`[Q8]`).
+    /// Idempotently attach Tier 2 `native_domain` metadata to `xiryu-evidence/v1` JSON,
+    /// rewrite `stages.parsing`, `stages.dsfl_translation`, and stale shared-frontend
+    /// assumptions to reflect independent Path A / Path B source parsing (without altering
+    /// `dsfl_translation` status/metrics), avoid emitting Tier 1 `external_frontend`, and
+    /// leave `kernel_certified` untouched (`[Q8]`).
     fn attach_tier2_evidence(
         &self,
         ev: &mut Json,
@@ -1332,6 +1358,318 @@ pub mod conformance {
         let mut null_ev = Json::Null;
         engine.attach_tier2_evidence(&mut null_ev, "sql_migration", Tier2Assurance::NativeDomainTv, 1);
         assert!(matches!(null_ev, Json::Null));
+    }
+
+    /// Oracle: `[Q8]` (Codex R2 #5) after `attach_tier2_evidence`, `xiryu-evidence/v1` reports
+    /// independent Path A / Path B frontend provenance consistently across `shared_frontend`,
+    /// `stages.parsing`, `stages.dsfl_translation`, other stage assumption lists, and top-level
+    /// `assumptions`, while preserving `dsfl_translation` check status/metrics and
+    /// `kernel_certified` and still disclosing residual correlated-misreading risk.
+    pub fn contract_tier2_evidence_updates_independent_frontend_stages<E: VerifiedDomainEngine>(
+        engine: &E,
+    ) {
+        let shared_unproved = "shared_declarative_frontend_unproved";
+        let shared_not_covered = "shared_declarative_frontend_not_covered_by_tv";
+
+        for domain_name in ["sql_migration", "sample_kv_sm"] {
+            let mut ev = Json::Object(vec![
+                ("schema".to_string(), Json::Str("xiryu-evidence/v1".to_string())),
+                ("surface".to_string(), Json::Str("declarative_dsfl".to_string())),
+                ("kernel_certified".to_string(), Json::Bool(true)),
+                (
+                    "shared_frontend".to_string(),
+                    Json::Object(vec![
+                        ("present".to_string(), Json::Bool(true)),
+                        ("component".to_string(), Json::Str("xiryu-decl-ir".to_string())),
+                        (
+                            "shared_by".to_string(),
+                            Json::Array(vec![
+                                Json::Str("path_a_xry".to_string()),
+                                Json::Str("path_b_semantics".to_string()),
+                            ]),
+                        ),
+                        ("checked_by_tv".to_string(), Json::Bool(false)),
+                        ("assumption".to_string(), Json::Str(shared_unproved.to_string())),
+                    ]),
+                ),
+                (
+                    "stages".to_string(),
+                    Json::Object(vec![
+                        (
+                            "parsing".to_string(),
+                            Json::Object(vec![
+                                (
+                                    "subject".to_string(),
+                                    Json::Str("declarative_schema_and_dsl_spec".to_string()),
+                                ),
+                                ("component".to_string(), Json::Str("xiryu-decl-ir".to_string())),
+                                ("shared_frontend".to_string(), Json::Bool(true)),
+                                ("status".to_string(), Json::Str("executed".to_string())),
+                                (
+                                    "evidence_kind".to_string(),
+                                    Json::Str("runtime_parse_check".to_string()),
+                                ),
+                                (
+                                    "assumptions".to_string(),
+                                    Json::Array(vec![
+                                        Json::Str(shared_unproved.to_string()),
+                                        Json::Str("spec_models_real_system".to_string()),
+                                    ]),
+                                ),
+                            ]),
+                        ),
+                        (
+                            "dsfl_translation".to_string(),
+                            Json::Object(vec![
+                                (
+                                    "subject".to_string(),
+                                    Json::Str("post_ir_lowering_path_a_vs_path_b".to_string()),
+                                ),
+                                ("status".to_string(), Json::Str("checked".to_string())),
+                                (
+                                    "evidence_kind".to_string(),
+                                    Json::Str("drat_1step_tv".to_string()),
+                                ),
+                                ("tv_status".to_string(), Json::Str("PASS".to_string())),
+                                ("obligations_checked".to_string(), Json::Int(21)),
+                                (
+                                    "assumptions".to_string(),
+                                    Json::Array(vec![
+                                        Json::Str(shared_not_covered.to_string()),
+                                        Json::Str("tv_is_per_instance_1step_only".to_string()),
+                                        Json::Str("xiryu_kernel_tcb".to_string()),
+                                    ]),
+                                ),
+                            ]),
+                        ),
+                        (
+                            "solver".to_string(),
+                            Json::Object(vec![
+                                ("status".to_string(), Json::Str("checked".to_string())),
+                                (
+                                    "evidence_kind".to_string(),
+                                    Json::Str("unsat_drat_kernel_checked".to_string()),
+                                ),
+                                ("drat_checked_obligations".to_string(), Json::Int(14)),
+                                ("rejected_obligations".to_string(), Json::Int(0)),
+                                (
+                                    "assumptions".to_string(),
+                                    Json::Array(vec![
+                                        Json::Str(shared_unproved.to_string()),
+                                        Json::Str("xiryu_kernel_tcb".to_string()),
+                                        Json::Str("cnf_reflects_spec".to_string()),
+                                    ]),
+                                ),
+                            ]),
+                        ),
+                        (
+                            "explicit_search".to_string(),
+                            Json::Object(vec![
+                                ("status".to_string(), Json::Str("checked".to_string())),
+                                (
+                                    "assumptions".to_string(),
+                                    Json::Array(vec![
+                                        Json::Str(shared_unproved.to_string()),
+                                        Json::Str("explicit_search_engine_unproved".to_string()),
+                                        Json::Str("bounded_depth_only".to_string()),
+                                    ]),
+                                ),
+                            ]),
+                        ),
+                    ]),
+                ),
+                (
+                    "assumptions".to_string(),
+                    Json::Array(vec![
+                        Json::Str(shared_unproved.to_string()),
+                        Json::Str("spec_models_real_system".to_string()),
+                        Json::Str(shared_not_covered.to_string()),
+                        Json::Str("tv_is_per_instance_1step_only".to_string()),
+                        Json::Str("xiryu_kernel_tcb".to_string()),
+                    ]),
+                ),
+            ]);
+
+            engine.attach_tier2_evidence(
+                &mut ev,
+                domain_name,
+                Tier2Assurance::NativeDomainTvExplore,
+                21,
+            );
+            // Second call verifies idempotency on stages and assumptions.
+            engine.attach_tier2_evidence(
+                &mut ev,
+                domain_name,
+                Tier2Assurance::NativeDomainTvExplore,
+                21,
+            );
+
+            assert_eq!(
+                ev.get("surface").and_then(Json::as_str),
+                Some(NATIVE_DOMAIN_SURFACE)
+            );
+            assert_eq!(ev.get("kernel_certified").and_then(Json::as_bool), Some(true));
+            assert!(ev.get("external_frontend").is_none());
+
+            let sf = ev.get("shared_frontend").expect("shared_frontend present");
+            assert_eq!(sf.get("present").and_then(Json::as_bool), Some(false));
+            assert!(matches!(sf.get("component"), Some(Json::Null)));
+            assert_eq!(
+                sf.get("shared_by").and_then(Json::as_array).map(|a| a.len()),
+                Some(0)
+            );
+            assert_eq!(sf.get("checked_by_tv").and_then(Json::as_bool), Some(false));
+            assert!(matches!(sf.get("assumption"), Some(Json::Null)));
+
+            let stages = ev.get("stages").expect("stages object");
+
+            let parsing = stages.get("parsing").expect("stages.parsing object");
+            assert_eq!(
+                parsing.get("shared_frontend").and_then(Json::as_bool),
+                Some(false),
+                "{domain_name}: stages.parsing.shared_frontend must be false"
+            );
+            assert_eq!(
+                parsing.get("subject").and_then(Json::as_str),
+                Some("independent_domain_source_path_a_and_path_b"),
+                "{domain_name}: stages.parsing.subject must reflect independent Path A/B"
+            );
+            assert_eq!(
+                parsing.get("component").and_then(Json::as_str),
+                Some(domain_name),
+                "{domain_name}: stages.parsing.component must not remain xiryu-decl-ir"
+            );
+            assert_eq!(
+                parsing.get("status").and_then(Json::as_str),
+                Some("executed")
+            );
+            assert_eq!(
+                parsing.get("evidence_kind").and_then(Json::as_str),
+                Some("runtime_parse_check")
+            );
+            let p_assump = parsing
+                .get("assumptions")
+                .and_then(Json::as_array)
+                .expect("stages.parsing.assumptions array");
+            assert!(
+                !p_assump
+                    .iter()
+                    .any(|a| matches!(a.as_str(), Some(s) if s == shared_unproved || s == shared_not_covered)),
+                "{domain_name}: stages.parsing must not claim shared declarative frontend: {p_assump:?}"
+            );
+            assert!(p_assump
+                .iter()
+                .any(|a| a.as_str() == Some("spec_models_real_system")));
+            assert_eq!(
+                p_assump
+                    .iter()
+                    .filter(|a| a.as_str() == Some(NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION))
+                    .count(),
+                1,
+                "{domain_name}: stages.parsing must disclose correlated risk idempotently"
+            );
+
+            let tv = stages
+                .get("dsfl_translation")
+                .expect("stages.dsfl_translation object");
+            assert_eq!(
+                tv.get("subject").and_then(Json::as_str),
+                Some("independent_source_path_a_vs_path_b"),
+                "{domain_name}: stages.dsfl_translation.subject must reflect independent source paths"
+            );
+            assert_eq!(tv.get("status").and_then(Json::as_str), Some("checked"));
+            assert_eq!(
+                tv.get("evidence_kind").and_then(Json::as_str),
+                Some("drat_1step_tv")
+            );
+            assert_eq!(tv.get("tv_status").and_then(Json::as_str), Some("PASS"));
+            assert_eq!(tv.get("obligations_checked").and_then(Json::as_i64), Some(21));
+            let tv_assump = tv
+                .get("assumptions")
+                .and_then(Json::as_array)
+                .expect("stages.dsfl_translation.assumptions array");
+            assert!(
+                !tv_assump
+                    .iter()
+                    .any(|a| matches!(a.as_str(), Some(s) if s == shared_unproved || s == shared_not_covered)),
+                "{domain_name}: stages.dsfl_translation must not claim shared declarative frontend outside TV: {tv_assump:?}"
+            );
+            assert!(tv_assump
+                .iter()
+                .any(|a| a.as_str() == Some("tv_is_per_instance_1step_only")));
+            assert!(tv_assump
+                .iter()
+                .any(|a| a.as_str() == Some("xiryu_kernel_tcb")));
+            assert_eq!(
+                tv_assump
+                    .iter()
+                    .filter(|a| a.as_str() == Some(NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION))
+                    .count(),
+                1,
+                "{domain_name}: stages.dsfl_translation must disclose correlated risk idempotently"
+            );
+
+            let sol_assump = stages
+                .get("solver")
+                .and_then(|s| s.get("assumptions"))
+                .and_then(Json::as_array)
+                .expect("stages.solver.assumptions array");
+            assert!(
+                !sol_assump
+                    .iter()
+                    .any(|a| matches!(a.as_str(), Some(s) if s == shared_unproved || s == shared_not_covered)),
+                "{domain_name}: stages.solver must not retain shared declarative frontend assumption: {sol_assump:?}"
+            );
+            assert!(sol_assump
+                .iter()
+                .any(|a| a.as_str() == Some("xiryu_kernel_tcb")));
+            assert!(sol_assump
+                .iter()
+                .any(|a| a.as_str() == Some("cnf_reflects_spec")));
+
+            let exp_assump = stages
+                .get("explicit_search")
+                .and_then(|s| s.get("assumptions"))
+                .and_then(Json::as_array)
+                .expect("stages.explicit_search.assumptions array");
+            assert!(
+                !exp_assump
+                    .iter()
+                    .any(|a| matches!(a.as_str(), Some(s) if s == shared_unproved || s == shared_not_covered)),
+                "{domain_name}: stages.explicit_search must not retain shared declarative frontend assumption: {exp_assump:?}"
+            );
+            assert!(exp_assump
+                .iter()
+                .any(|a| a.as_str() == Some("explicit_search_engine_unproved")));
+            assert!(exp_assump
+                .iter()
+                .any(|a| a.as_str() == Some("bounded_depth_only")));
+
+            let top_assump = ev
+                .get("assumptions")
+                .and_then(Json::as_array)
+                .expect("top-level assumptions array");
+            assert!(
+                !top_assump
+                    .iter()
+                    .any(|a| matches!(a.as_str(), Some(s) if s == shared_unproved || s == shared_not_covered || s == EXTERNAL_FRONTEND_ASSUMPTION)),
+                "{domain_name}: top-level assumptions must not retain shared/external frontend assumptions: {top_assump:?}"
+            );
+            assert!(top_assump
+                .iter()
+                .any(|a| a.as_str() == Some("spec_models_real_system")));
+            assert!(top_assump
+                .iter()
+                .any(|a| a.as_str() == Some("xiryu_kernel_tcb")));
+            assert_eq!(
+                top_assump
+                    .iter()
+                    .filter(|a| a.as_str() == Some(NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION))
+                    .count(),
+                1,
+                "{domain_name}: top-level correlated risk assumption must be idempotent"
+            );
+        }
     }
 
     /// Oracle: `[Q8]` Tier 2 bundle claiming Tier 1 `x.frontend.origin` (in either
