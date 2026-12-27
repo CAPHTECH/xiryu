@@ -657,8 +657,8 @@ fn diff_reports_changed_sequence_step_and_modified_var() {
         "expected tx.commit in affected_actions:\n{so_guard}"
     );
     assert!(
-        so_guard.contains("\"affected_vars\":[\"committed\"]"),
-        "expected committed in affected_vars:\n{so_guard}"
+        so_guard.contains("\"affected_vars\":[\"committed\",\"tx.pc\"]"),
+        "expected committed and tx.pc in affected_vars:\n{so_guard}"
     );
 
     // Effect-only change on `tx.commit` (same step labels): both old and new modified vars are reported.
@@ -689,8 +689,8 @@ fn diff_reports_changed_sequence_step_and_modified_var() {
         "expected tx.commit in affected_actions:\n{so_eff}"
     );
     assert!(
-        so_eff.contains("\"affected_vars\":[\"committed\",\"untouched\"]"),
-        "expected committed and untouched in affected_vars:\n{so_eff}"
+        so_eff.contains("\"affected_vars\":[\"committed\",\"tx.pc\",\"untouched\"]"),
+        "expected committed, tx.pc, and untouched in affected_vars:\n{so_eff}"
     );
 }
 
@@ -1626,4 +1626,73 @@ fn e2e_sequence_lowering_error_returns_spec_error_without_panic() {
     }
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_sequence_diff_json_affected_vars_includes_sequence_pc() {
+    let schema = "examples/declarative/sequence_flow.toml";
+    let old_rel = "examples/declarative/sequence_safe.dsl";
+    let old_src = std::fs::read_to_string(repo_root().join(old_rel)).expect("read sequence_safe.dsl");
+    assert!(
+        old_src.contains("when prepared"),
+        "sequence_safe.dsl no longer contains `when prepared`:\n{old_src}"
+    );
+    let new_src = old_src.replacen("when prepared", "when heartbeat", 1);
+    let dir = temp_dir("diff_seq_aff_pc");
+    let new_spec = dir.join("new.dsl");
+    std::fs::write(&new_spec, new_src).expect("write new.dsl");
+
+    let out = run_xiryu(&[
+        "diff",
+        "--domain",
+        schema,
+        "--json",
+        old_rel,
+        new_spec.to_str().unwrap(),
+    ]);
+    let so = stdout_str(&out);
+    let se = stderr_str(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "diff expected REMOVED (exit 1), got {:?}\nstdout={so}\nstderr={se}",
+        out.status.code()
+    );
+    let doc = xiryu_forge_rs::json::parse_json(&so)
+        .unwrap_or_else(|e| panic!("invalid diff JSON: {e}\nstdout={so}\nstderr={se}"));
+    assert_eq!(
+        doc.get("status").and_then(|v| v.as_str()),
+        Some("REMOVED"),
+        "expected REMOVED status:\n{so}"
+    );
+
+    let affected_actions: Vec<&str> = doc
+        .get("affected_actions")
+        .and_then(|v| v.as_array())
+        .unwrap_or_else(|| panic!("missing affected_actions array:\n{so}"))
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        affected_actions.contains(&"tx.commit"),
+        "expected tx.commit in affected_actions, got {affected_actions:?}:\n{so}"
+    );
+
+    let affected_vars: Vec<&str> = doc
+        .get("affected_vars")
+        .and_then(|v| v.as_array())
+        .unwrap_or_else(|| panic!("missing affected_vars array:\n{so}"))
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        affected_vars.contains(&"committed"),
+        "expected committed in affected_vars, got {affected_vars:?}:\n{so}"
+    );
+    assert!(
+        affected_vars.contains(&"tx.pc"),
+        "expected tx.pc in affected_vars, got {affected_vars:?}:\n{so}"
+    );
 }

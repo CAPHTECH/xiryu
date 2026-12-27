@@ -1318,6 +1318,7 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
         effect: &'a xiryu_decl_ir::BoolExpr,
         modified: &'a [String],
         sym_writes: &'a [xiryu_decl_ir::SymWriteTarget],
+        implicit_pc: Option<(String, Option<String>)>,
     }
     fn collect_act_snaps(decl: &DeclarativeSpec) -> BTreeMap<String, ActSnap<'_>> {
         let mut map = BTreeMap::new();
@@ -1329,11 +1330,12 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
                     effect: &a.effect,
                     modified: &a.modified,
                     sym_writes: &a.sym_writes,
+                    implicit_pc: None,
                 },
             );
         }
         for seq in &decl.sequences {
-            for step in &seq.steps {
+            for (idx, step) in seq.steps.iter().enumerate() {
                 map.insert(
                     seq.step_action_label(&step.label),
                     ActSnap {
@@ -1341,6 +1343,7 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
                         effect: &step.effect,
                         modified: &step.modified,
                         sym_writes: &step.sym_writes,
+                        implicit_pc: Some((seq.pc_xry_name(), seq.step_post_pc_value(idx))),
                     },
                 );
             }
@@ -1374,10 +1377,10 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
         }
         map
     }
-    let old_eff = old.decl.effective_decls();
-    let new_eff = new.decl.effective_decls();
-    let old_disp = display_by_var_key(&old_eff);
-    let new_disp = display_by_var_key(&new_eff);
+    let old_eff = &old.eff_decls;
+    let new_eff = &new.eff_decls;
+    let old_disp = display_by_var_key(old_eff);
+    let new_disp = display_by_var_key(new_eff);
 
     let old_decls: BTreeMap<String, &xiryu_decl_ir::VarDecl> = old_eff
         .iter()
@@ -1402,6 +1405,14 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
                         .unwrap_or_else(|| mod_v.clone()),
                 );
             }
+            if let Some((pc_xry, _)) = &act.implicit_pc {
+                vars.insert(
+                    old_disp
+                        .get(pc_xry.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| pc_xry.clone()),
+                );
+            }
         }
         if let Some(act) = new_acts.get(aname.as_str()) {
             for mod_v in act.modified {
@@ -1410,6 +1421,14 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
                         .get(mod_v.as_str())
                         .cloned()
                         .unwrap_or_else(|| mod_v.clone()),
+                );
+            }
+            if let Some((pc_xry, _)) = &act.implicit_pc {
+                vars.insert(
+                    new_disp
+                        .get(pc_xry.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| pc_xry.clone()),
                 );
             }
         }
