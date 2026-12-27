@@ -31,6 +31,147 @@ fn is_valid_step_macro_ident(name: &str) -> bool {
     is_ident(name) && !name.contains("__")
 }
 
+/// Returns `true` iff `s` is enclosed by a single balanced outer `(...)` pair spanning the
+/// entire string (so `"(a or b)"` is `true`, while `"(a) or (b)"` and `"a or b"` are `false`).
+fn is_fully_parenthesized(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() < 2 || bytes[0] != b'(' || bytes[bytes.len() - 1] != b')' {
+        return false;
+    }
+    let mut depth = 0usize;
+    for (idx, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+                if depth == 0 && idx + 1 < bytes.len() {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
+fn wrap_expr_if_needed(val: &str) -> String {
+    if is_fully_parenthesized(val) {
+        val.to_string()
+    } else {
+        format!("({val})")
+    }
+}
+
+/// Validates a slot/field reference of shape `ident(.ident)*` with optional balanced `[...]`
+/// subscripts on each segment. Rejects empty segments, leading/trailing dots, unbalanced
+/// brackets, empty bracket bodies, ASCII control chars, whitespace outside `[...]`, and `"__"`
+/// outside `[...]`.
+fn is_valid_slot_ref(s: &str) -> bool {
+    if s.is_empty() || s.bytes().any(|b| b.is_ascii_control()) {
+        return false;
+    }
+
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+
+    loop {
+        let seg_start = i;
+        while i < len && bytes[i] != b'.' && bytes[i] != b'[' {
+            let b = bytes[i];
+            if b.is_ascii_whitespace() || b == b']' {
+                return false;
+            }
+            i += 1;
+        }
+        let seg = &s[seg_start..i];
+        if !is_valid_step_macro_ident(seg) {
+            return false;
+        }
+
+        while i < len && bytes[i] == b'[' {
+            let inner_start = i + 1;
+            let mut depth = 1usize;
+            i += 1;
+            while i < len && depth > 0 {
+                match bytes[i] {
+                    b'[' => depth += 1,
+                    b']' => depth -= 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+            if depth != 0 {
+                return false;
+            }
+            if s[inner_start..i - 1].trim().is_empty() {
+                return false;
+            }
+        }
+
+        if i == len {
+            return true;
+        }
+        if bytes[i] != b'.' {
+            return false;
+        }
+        i += 1;
+        if i == len {
+            return false;
+        }
+    }
+}
+
+/// Applies built-in fail-closed syntactic hygiene by `param.kind` (`[Q5b]`) to a trimmed arg.
+fn validate_arg_syntax(
+    macro_name: &str,
+    param: &PropertyParam,
+    trimmed: &str,
+) -> Result<(), DeclError> {
+    if trimmed.is_empty() {
+        return Err(DeclError::spec(format!(
+            "step macro `{macro_name}` parameter `{}` argument must not be empty",
+            param.name
+        )));
+    }
+
+    let ok = match param.kind.as_str() {
+        "state" | "record" | "role" | "user" | "map" | "set" | "struct" | "queue" | "bag" => {
+            is_ident(trimmed)
+        }
+        "flag" | "int" | "enum" | "pool" => is_valid_slot_ref(trimmed),
+        "state_or_flag" => {
+            if let Some(rest) = trimmed
+                .strip_prefix("state:")
+                .or_else(|| trimmed.strip_prefix("flag:"))
+            {
+                is_ident(rest)
+            } else {
+                is_valid_slot_ref(trimmed)
+            }
+        }
+        "expr" => !trimmed.bytes().any(|b| b.is_ascii_control()),
+        _ => {
+            return Err(DeclError::spec(format!(
+                "step macro `{macro_name}` parameter `{}` has unsupported type `{}`",
+                param.name, param.kind
+            )));
+        }
+    };
+
+    if !ok {
+        return Err(DeclError::spec(format!(
+            "step macro `{macro_name}` parameter `{}` ({}) rejects invalid argument {trimmed:?}",
+            param.name, param.kind
+        )));
+    }
+
+    Ok(())
+}
+
 /// Validates `{placeholder}` syntax and balanced `()` / `[]` delimiters in a template string,
 /// returning all referenced placeholder names.
 fn scan_template_placeholders(
@@ -294,6 +435,7 @@ fn expand_into<'a>(
     seen_labels: &mut HashSet<String>,
     out_steps: &mut Vec<ExpandedStepEntry>,
     alloc_fresh: &mut dyn FnMut() -> String,
+    validate_arg: &mut dyn FnMut(&str, &PropertyParam, &str) -> Result<String, DeclError>,
 ) -> Result<(), DeclError> {
     if active_set.contains(def.name.as_str()) {
         return Err(DeclError::schema(format!(
@@ -316,8 +458,21 @@ fn expand_into<'a>(
         )));
     }
 
+    let mut resolved_args: Vec<String> = Vec::with_capacity(def.params.len());
+    for (param, raw_arg) in def.params.iter().zip(args.iter()) {
+        let trimmed = raw_arg.trim();
+        validate_arg_syntax(&def.name, param, trimmed)?;
+        let validated = validate_arg(&def.name, param, trimmed)?;
+        let final_val = if param.kind == "expr" {
+            wrap_expr_if_needed(&validated)
+        } else {
+            validated
+        };
+        resolved_args.push(final_val);
+    }
+
     let mut subs: HashMap<&str, &str> = HashMap::with_capacity(def.params.len());
-    for (param, arg) in def.params.iter().zip(args.iter()) {
+    for (param, arg) in def.params.iter().zip(resolved_args.iter()) {
         subs.insert(param.name.as_str(), arg.as_str());
     }
 
@@ -452,6 +607,7 @@ fn expand_into<'a>(
                         seen_labels,
                         out_steps,
                         alloc_fresh,
+                        validate_arg,
                     )?;
                 }
             }
@@ -462,6 +618,163 @@ fn expand_into<'a>(
     macro_chain.pop();
     active_set.remove(def.name.as_str());
     result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_labels_into<'a>(
+    ctx: &ExpandCtx<'a>,
+    def: &'a StepMacroDef,
+    args_len: usize,
+    label_prefix: &str,
+    depth: usize,
+    active_set: &mut HashSet<&'a str>,
+    macro_chain: &mut Vec<String>,
+    seen_labels: &mut HashSet<String>,
+    out_labels: &mut Vec<(String, Vec<String>)>,
+) -> Result<(), DeclError> {
+    if active_set.contains(def.name.as_str()) {
+        return Err(DeclError::schema(format!(
+            "cyclic step macro reference involving `{}`",
+            def.name
+        )));
+    }
+    if depth > ctx.limits.max_step_macro_depth {
+        return Err(DeclError::limit(format!(
+            "step macro `{}` exceeds max_step_macro_depth ({})",
+            def.name, ctx.limits.max_step_macro_depth
+        )));
+    }
+    if args_len != def.params.len() {
+        return Err(DeclError::spec(format!(
+            "step macro `{}` requires {} argument(s), got {}",
+            def.name,
+            def.params.len(),
+            args_len
+        )));
+    }
+
+    active_set.insert(def.name.as_str());
+    macro_chain.push(def.name.clone());
+
+    let result = (|| -> Result<(), DeclError> {
+        for step in &def.steps {
+            let step_label = format!("{label_prefix}_{}", step.suffix);
+            let step_ctx = format!("step macro `{}` step `{}`", def.name, step.suffix);
+
+            match &step.body {
+                StepMacroStepBody::Leaf { .. } => {
+                    if ctx.request.existing_step_labels.contains(&step_label)
+                        || !seen_labels.insert(step_label.clone())
+                    {
+                        return Err(DeclError::spec(format!(
+                            "{step_ctx}: expanded step label `{step_label}` collides with an existing step"
+                        )));
+                    }
+
+                    let next_expanded = out_labels.len().checked_add(1).ok_or_else(|| {
+                        DeclError::limit("expanded step count overflow")
+                    })?;
+                    let total_steps = ctx
+                        .request
+                        .existing_step_labels
+                        .len()
+                        .checked_add(next_expanded)
+                        .ok_or_else(|| DeclError::limit("expanded step count overflow"))?;
+                    if total_steps > ctx.limits.max_expanded_steps_per_sequence {
+                        return Err(DeclError::limit(format!(
+                            "sequence `{}` expanded step count ({total_steps}) exceeds max_expanded_steps_per_sequence ({})",
+                            ctx.request.sequence_name, ctx.limits.max_expanded_steps_per_sequence
+                        )));
+                    }
+
+                    out_labels.push((step_label, macro_chain.clone()));
+                }
+                StepMacroStepBody::MacroCall {
+                    target,
+                    args: call_args,
+                } => {
+                    let Some(target_def) = ctx.def_map.get(target.as_str()).copied() else {
+                        return Err(DeclError::schema(format!(
+                            "{step_ctx}: unknown nested step macro target `{target}`"
+                        )));
+                    };
+                    if active_set.contains(target_def.name.as_str()) {
+                        return Err(DeclError::schema(format!(
+                            "cyclic step macro reference involving `{}` -> `{}`",
+                            def.name, target_def.name
+                        )));
+                    }
+                    let next_depth = depth.checked_add(1).ok_or_else(|| {
+                        DeclError::limit("step macro nesting depth overflow")
+                    })?;
+                    plan_labels_into(
+                        ctx,
+                        target_def,
+                        call_args.len(),
+                        &step_label,
+                        next_depth,
+                        active_set,
+                        macro_chain,
+                        seen_labels,
+                        out_labels,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    })();
+
+    macro_chain.pop();
+    active_set.remove(def.name.as_str());
+    result
+}
+
+fn prepare_expand_ctx<'a>(
+    definitions: &'a [StepMacroDef],
+    request: &'a StepMacroCallRequest,
+    limits: &'a StepMacroLimits,
+) -> Result<(ExpandCtx<'a>, &'a StepMacroDef), DeclError> {
+    if !request.sequence_enabled {
+        return Err(DeclError::spec(
+            "step macro expansion requires `features.sequences = true`",
+        ));
+    }
+    if !is_valid_step_macro_ident(&request.call_label) {
+        return Err(DeclError::spec(format!(
+            "invalid step macro call label `{}` (must be an identifier without `__`)",
+            request.call_label
+        )));
+    }
+
+    let mut def_map: HashMap<&'a str, &'a StepMacroDef> =
+        HashMap::with_capacity(definitions.len());
+    for def in definitions {
+        if def_map.insert(def.name.as_str(), def).is_some() {
+            return Err(DeclError::schema(format!(
+                "duplicate step macro definition `{}`",
+                def.name
+            )));
+        }
+    }
+
+    let Some(root_def) = def_map.get(request.macro_name.as_str()).copied() else {
+        return Err(DeclError::spec(format!(
+            "unknown step macro `{}`",
+            request.macro_name
+        )));
+    };
+
+    let ctx = ExpandCtx {
+        def_map,
+        request,
+        limits,
+        group_id: format!(
+            "{STEP_MACRO_GROUP_PREFIX}:{}:{}",
+            request.sequence_name, request.call_label
+        ),
+    };
+
+    Ok((ctx, root_def))
 }
 
 fn is_verified_violation_flip(original_expect: &str, mutated_status: &str) -> bool {
@@ -637,60 +950,13 @@ impl StepMacroPlanner for DefaultStepMacroPlanner {
 
     fn expand_call_validated(
         &self,
-        _definitions: &[StepMacroDef],
-        _request: &StepMacroCallRequest,
-        _limits: &StepMacroLimits,
-        _alloc_fresh: &mut dyn FnMut() -> String,
-        _validate_arg: &mut dyn FnMut(&str, &PropertyParam, &str) -> Result<String, DeclError>,
-    ) -> Result<StepMacroExpansion, DeclError> {
-        todo!("ASSUMPTION_NEEDED: [Q5b] Phase B implementation of expand_call_validated")
-    }
-
-    fn expand_call(
-        &self,
         definitions: &[StepMacroDef],
         request: &StepMacroCallRequest,
         limits: &StepMacroLimits,
         alloc_fresh: &mut dyn FnMut() -> String,
+        validate_arg: &mut dyn FnMut(&str, &PropertyParam, &str) -> Result<String, DeclError>,
     ) -> Result<StepMacroExpansion, DeclError> {
-        if !request.sequence_enabled {
-            return Err(DeclError::spec(
-                "step macro expansion requires `features.sequences = true`",
-            ));
-        }
-        if !is_valid_step_macro_ident(&request.call_label) {
-            return Err(DeclError::spec(format!(
-                "invalid step macro call label `{}` (must be an identifier without `__`)",
-                request.call_label
-            )));
-        }
-
-        let mut def_map: HashMap<&str, &StepMacroDef> = HashMap::with_capacity(definitions.len());
-        for def in definitions {
-            if def_map.insert(def.name.as_str(), def).is_some() {
-                return Err(DeclError::schema(format!(
-                    "duplicate step macro definition `{}`",
-                    def.name
-                )));
-            }
-        }
-
-        let Some(root_def) = def_map.get(request.macro_name.as_str()).copied() else {
-            return Err(DeclError::spec(format!(
-                "unknown step macro `{}`",
-                request.macro_name
-            )));
-        };
-
-        let ctx = ExpandCtx {
-            def_map,
-            request,
-            limits,
-            group_id: format!(
-                "{STEP_MACRO_GROUP_PREFIX}:{}:{}",
-                request.sequence_name, request.call_label
-            ),
-        };
+        let (ctx, root_def) = prepare_expand_ctx(definitions, request, limits)?;
 
         let mut active_set: HashSet<&str> = HashSet::new();
         let mut macro_chain: Vec<String> = Vec::new();
@@ -713,18 +979,49 @@ impl StepMacroPlanner for DefaultStepMacroPlanner {
             &mut seen_labels,
             &mut steps,
             alloc_fresh,
+            validate_arg,
         )?;
 
         Ok(StepMacroExpansion { steps, used_macros })
     }
 
+    fn expand_call(
+        &self,
+        definitions: &[StepMacroDef],
+        request: &StepMacroCallRequest,
+        limits: &StepMacroLimits,
+        alloc_fresh: &mut dyn FnMut() -> String,
+    ) -> Result<StepMacroExpansion, DeclError> {
+        let mut pass_through = |_macro: &str, _param: &PropertyParam, raw: &str| Ok(raw.to_string());
+        self.expand_call_validated(definitions, request, limits, alloc_fresh, &mut pass_through)
+    }
+
     fn plan_call_labels(
         &self,
-        _definitions: &[StepMacroDef],
-        _request: &StepMacroCallRequest,
-        _limits: &StepMacroLimits,
+        definitions: &[StepMacroDef],
+        request: &StepMacroCallRequest,
+        limits: &StepMacroLimits,
     ) -> Result<Vec<(String, Vec<String>)>, DeclError> {
-        todo!("ASSUMPTION_NEEDED: [Q5c] Phase B implementation of plan_call_labels")
+        let (ctx, root_def) = prepare_expand_ctx(definitions, request, limits)?;
+
+        let mut active_set: HashSet<&str> = HashSet::new();
+        let mut macro_chain: Vec<String> = Vec::new();
+        let mut seen_labels: HashSet<String> = HashSet::new();
+        let mut out_labels: Vec<(String, Vec<String>)> = Vec::new();
+
+        plan_labels_into(
+            &ctx,
+            root_def,
+            request.args.len(),
+            &request.call_label,
+            0,
+            &mut active_set,
+            &mut macro_chain,
+            &mut seen_labels,
+            &mut out_labels,
+        )?;
+
+        Ok(out_labels)
     }
 
     fn evaluate_observability(
