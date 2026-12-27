@@ -20,7 +20,7 @@
 <p>Static scanners inspect one file or pattern at a time. xiryu checks sequences of steps and combinations of policies: OAuth 2.0 callback mix-up, fail-open fallbacks, zombie PII after deletion, multi-hop AWS IAM and Kubernetes RBAC escalation, API Gateway auth overrides, and tampered judgment baselines. It does not replace SAST, DAST, IaC scanners, or independent review.</p>
 <div class="go"><a href="#oauth">See the OAuth Mix-up demo</a><a href="#eval">Read the 18-case evaluation</a><a href="../#install">Install xiryu</a></div>
 </div></section>
-<div class="floor"><p>Outputs on this page were recorded with xiryu 0.13.0. Nothing runs verification in your browser.</p></div>
+<div class="floor"><p>Outputs on this page were recorded with xiryu 0.13.1. Nothing runs verification in your browser.</p></div>
 <section class="band" id="layers"><div class="flow">
 <h2>Where xiryu fits across security layers</h2>
 <p>Security bugs happen at different layers, and no single tool covers all of them. Use xiryu where state, operation order, policy composition, or cross-change auditability matter, and keep dedicated tools where they are stronger.</p>
@@ -91,7 +91,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 </pre></div>
 </div></section>
 <section class="band next"><div class="two">
-<div class="flow"><h3>How to read the result</h3><p class="verdict stop">VIOLATION, exit code 1</p><div class="file"><header><span>Recorded with xiryu 0.13.0</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup.dsl
+<div class="flow"><h3>How to read the result</h3><p class="verdict stop">VIOLATION, exit code 1</p><div class="file"><header><span>Recorded with xiryu 0.13.1</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup.dsl
 [xiryu] Result: VIOLATION
   Step 0: expected_idp=none callback_iss=none true={}
   Step 1: --start_login_good--&gt; expected_idp=good_idp
@@ -122,7 +122,7 @@ action complete_callback: expected_idp != none and <mark>callback_iss == expecte
 
 # Never issue a session when the callback issuer does not match the expected IdP.
 forbid_boundary_bypass session_issued and callback_iss != expected_idp
-</pre></div><p class="verdict">VERIFIED, exit code 0</p><div class="file"><header><span>Recorded with xiryu 0.13.0</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup-fixed.dsl
+</pre></div><p class="verdict">VERIFIED, exit code 0</p><div class="file"><header><span>Recorded with xiryu 0.13.1</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup-fixed.dsl
 [xiryu] Result: VERIFIED</pre><details><summary>Full output</summary><pre data-output="oauth-mixup-fixed.dsl">[xiryu] Result: VERIFIED
 [xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
 [xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (5 states); 1-step TV passed (7 obligations kernel-checked in 0.00s)
@@ -132,7 +132,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 <div class="replay" id="replay-oauth" data-replay="oauth-mixup.dsl" tabindex="0" role="region" aria-label="Step-by-step replay of oauth-mixup.dsl counterexample">
 <div class="replay-head">
 <h3>Replay the OAuth Mix-up counterexample step by step</h3>
-<p class="replay-note"><strong>Recorded output replay:</strong> The &ldquo;Before&rdquo; column replays the sequence recorded from <code>xiryu 0.13.0</code>. The &ldquo;After&rdquo; column is an illustrative summary of how the fixed model behaves on the same step (recorded output for the fixed model is in &ldquo;Full output&rdquo; above). Verification does not run in your browser.</p>
+<p class="replay-note"><strong>Recorded output replay:</strong> The &ldquo;Before&rdquo; column replays the sequence recorded from <code>xiryu 0.13.1</code>. The &ldquo;After&rdquo; column is an illustrative summary of how the fixed model behaves on the same step (recorded output for the fixed model is in &ldquo;Full output&rdquo; above). Verification does not run in your browser.</p>
 </div>
 <div class="replay-controls" hidden>
 <button type="button" data-replay-act="first" aria-label="First step">First</button>
@@ -218,7 +218,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 </div>
 </section>
 <section class="band sep" id="iam"><div class="two">
-<div class="flow"><h2>Demo 2: Multi-hop AWS IAM escalation</h2><p>Read in isolation, <code>dev</code> only has <code>sts:AssumeRole</code> to <code>hop</code>, and <code>hop</code> only assumes <code>admin</code>. Together, <code>dev &rarr; hop &rarr; admin</code> reaches wildcard admin permissions. <code>xiryu guard aws_iam</code> evaluates reachability across principals alongside wildcard admin, unbounded <code>iam:PassRole</code>, and public trust checks.</p><p class="verdict stop">FAIL, exit code 1</p><div class="file"><header><span>Recorded with xiryu 0.13.0</span></header><pre>$ xiryu guard aws_iam iam-escalation.json
+<div class="flow"><h2>Demo 2: Multi-hop AWS IAM escalation</h2><p>Read in isolation, <code>dev</code> only has <code>sts:AssumeRole</code> to <code>hop</code>, and <code>hop</code> only assumes <code>admin</code>. Together, <code>dev &rarr; hop &rarr; admin</code> reaches wildcard admin permissions. <code>xiryu guard aws_iam</code> evaluates reachability across principals alongside wildcard admin, unbounded <code>iam:PassRole</code>, and public trust checks.</p><p class="verdict stop">FAIL, exit code 1</p><div class="file"><header><span>Recorded with xiryu 0.13.1</span></header><pre>$ xiryu guard aws_iam iam-escalation.json
 [guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_dev_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
 [guard] Result: FAIL</pre><details><summary>Full output</summary><pre data-output="iam-escalation.json">[guard] Pack: aws_iam (builtin:aws_iam; extractor config_policy, format aws_iam, unit file; 4 check(s): aws-iam.no-escalation-to-admin, aws-iam.no-wildcard-admin, aws-iam.no-unbounded-passrole, aws-iam.no-public-trust)
 [guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_admin_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
@@ -235,7 +235,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 [guard]   hint: restrict the trust policy Principal to explicit account/role/user ARNs
 [guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 6 VIOLATION
 [xiryu] Scope: guard pack aws_iam (4 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); unmodeled: properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs
-[guard] Result: FAIL</pre></details></div><p><strong>Fail-closed by design:</strong> unsupported IAM policy constructs such as <code>Condition</code> clauses are refused with exit code <code>2</code> (<code>ERROR</code>) rather than silently skipped or guessed as safe. Add SCP or permission-boundary deny guardrails and least-privilege trust policies to reach <code>PASS</code> (see <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.0/examples/guard/aws_iam_safe"><code>examples/guard/aws_iam_safe/</code></a>).</p></div>
+[guard] Result: FAIL</pre></details></div><p><strong>Fail-closed by design:</strong> unsupported IAM policy constructs such as <code>Condition</code> clauses are refused with exit code <code>2</code> (<code>ERROR</code>) rather than silently skipped or guessed as safe. Add SCP or permission-boundary deny guardrails and least-privilege trust policies to reach <code>PASS</code> (see <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.1/examples/guard/aws_iam_safe"><code>examples/guard/aws_iam_safe/</code></a>).</p></div>
 <div class="file"><header><span>iam-escalation.json</span><a href="iam-escalation.json" download>Download</a><button type="button" hidden data-copy="iam-escalation" data-done="Copied" data-select="Selected, copy it now">Copy</button></header><pre id="iam-escalation">{
   "schema": "xiryu-aws-iam/v1",
   "principals": [
@@ -320,7 +320,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 </pre></div>
 </div></section>
 <section class="band sep" id="openapi"><div class="two">
-<div class="flow"><h2>Demo 3: OpenAPI 3.x &amp; API Gateway auth overrides</h2><p>In OpenAPI specs, authentication silently disappears through an omitted <code>security</code> block (<code>/admin/users</code>), an empty <code>{}</code> alternative (<code>/items</code>), or an API Gateway vendor extension overriding auth to <code>NONE</code> (<code>/public-hook</code>). <code>xiryu guard openapi</code> catches those alongside plain <code>http://</code> servers and query-string API keys.</p><p class="verdict stop">FAIL, exit code 1</p><div class="file"><header><span>Recorded with xiryu 0.13.0</span></header><pre>$ xiryu guard openapi openapi-unsafe.yaml
+<div class="flow"><h2>Demo 3: OpenAPI 3.x &amp; API Gateway auth overrides</h2><p>In OpenAPI specs, authentication silently disappears through an omitted <code>security</code> block (<code>/admin/users</code>), an empty <code>{}</code> alternative (<code>/items</code>), or an API Gateway vendor extension overriding auth to <code>NONE</code> (<code>/public-hook</code>). <code>xiryu guard openapi</code> catches those alongside plain <code>http://</code> servers and query-string API keys.</p><p class="verdict stop">FAIL, exit code 1</p><div class="file"><header><span>Recorded with xiryu 0.13.1</span></header><pre>$ xiryu guard openapi openapi-unsafe.yaml
 [guard] FAIL openapi-unsafe.yaml: openapi.require-auth [ep_post_public_hook_auth]: An endpoint allows unauthenticated access
 [guard] FAIL openapi-unsafe.yaml: openapi.no-unauth-admin: An admin/internal endpoint allows unauthenticated access
 [guard] Result: FAIL</pre><details><summary>Full output</summary><pre data-output="openapi-unsafe.yaml">[guard] Pack: openapi (builtin:openapi; extractor config_policy, format openapi, unit file; 4 check(s): openapi.require-auth, openapi.no-unauth-admin, openapi.no-http-server, openapi.no-query-apikey)
@@ -338,7 +338,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 [guard]   hint: move the apiKey from 'in: query' to 'in: header' or use Authorization bearer / OAuth2
 [guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 6 VIOLATION
 [xiryu] Scope: guard pack openapi (4 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); unmodeled: properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs
-[guard] Result: FAIL</pre></details></div><p>Intentional public routes such as <code>/health</code> can be explicitly waived in <code>waivers.toml</code> (see <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.0/examples/api/openapi_security"><code>examples/api/openapi_security/</code></a>). External <code>$ref</code> pointers fail closed with exit code <code>2</code>.</p></div>
+[guard] Result: FAIL</pre></details></div><p>Intentional public routes such as <code>/health</code> can be explicitly waived in <code>waivers.toml</code> (see <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.1/examples/api/openapi_security"><code>examples/api/openapi_security/</code></a>). External <code>$ref</code> pointers fail closed with exit code <code>2</code>.</p></div>
 <div class="file"><header><span>openapi-unsafe.yaml</span><a href="openapi-unsafe.yaml" download>Download</a><button type="button" hidden data-copy="openapi-unsafe" data-done="Copied" data-select="Selected, copy it now">Copy</button></header><pre id="openapi-unsafe">openapi: "3.0.3"
 info:
   title: Orders API (Unsafe)
@@ -399,7 +399,7 @@ paths:
 </div></section>
 <section class="band sep" id="eval"><div class="flow">
 <h2>Empirical evaluation: 18-case security benchmark</h2>
-<p>We ran a reproducible 18-case evaluation across the M1&ndash;M3 security packs (<a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.0/research/security-eval/README.md">README</a>, <a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.0/research/security-eval/RESULTS.md">full results table</a>, <a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.0/docs/dsfl-adoption.ja.md">adoption guidance</a>). Total wall-clock runtime was <strong>0.82 seconds</strong>.</p>
+<p>We ran a reproducible 18-case evaluation across the M1&ndash;M3 security packs (<a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.1/research/security-eval/README.md">README</a>, <a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.1/research/security-eval/RESULTS.md">full results table</a>, <a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.1/docs/dsfl-adoption.ja.md">adoption guidance</a>). Total wall-clock runtime was <strong>0.82 seconds</strong>.</p>
 <table class="cmp eval-table">
 <thead><tr><th scope="col">Category</th><th scope="col">Measured result</th><th scope="col">What it shows</th></tr></thead>
 <tbody>
@@ -429,17 +429,17 @@ paths:
 </div></section>
 <section class="band next" id="more"><div class="flow">
 <h2>More security examples on GitHub</h2>
-<p>Links open the repository at <code>v0.13.0</code>. See the <a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.0/skills/xiryu/references/security-modeling.md">security modeling guide</a> for threat checklists and modeling patterns.</p>
+<p>Links open the repository at <code>v0.13.1</code>. See the <a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.1/skills/xiryu/references/security-modeling.md">security modeling guide</a> for threat checklists and modeling patterns.</p>
 <ul class="uses">
-<li><b>Code-level BOLA &amp; parallel TOCTOU</b>Serial authorization, concurrent coupon double-redemption, and <code>trace attest</code> for mock-trap unexecuted guards. <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.0/examples/security/code_logic">examples/security/code_logic/</a></li>
-<li><b>Multi-vendor API (5 scenarios)</b>Webhook ordering &amp; TTL replay, OAuth Mix-up, IdP &times; Pay &times; App Fail-Open, zombie PII, and API drift with key rotation. <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.0/examples/security/multi_vendor">examples/security/multi_vendor/</a></li>
-<li><b>Kubernetes RBAC escalation</b>Multi-hop RoleBinding / ClusterRoleBinding privilege escalation checks with <code>guard k8s_rbac</code>. <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.0/examples/guard/k8s_rbac_unsafe">examples/guard/k8s_rbac_unsafe/</a></li>
-<li><b>Governance &amp; proof bundles</b>Break-glass SoD, CI/CD release control, <code>CODEOWNERS.example</code>, and solver-free <code>--recheck-bundle</code> audit. <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.0/examples/security/governance">examples/security/governance/</a></li>
-<li><b>AI agent operations</b>Tool permissions, human approval, retry bounds, and tool-call audit logs (does not stop prompt injection). <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.0/examples/agent_ops">examples/agent_ops/</a></li>
-<li><b>Reproducible evaluation</b>Protocol, runner script, JSON ground truth, and case-by-case timings for all 18 cases. <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.0/research/security-eval">research/security-eval/</a></li>
+<li><b>Code-level BOLA &amp; parallel TOCTOU</b>Serial authorization, concurrent coupon double-redemption, and <code>trace attest</code> for mock-trap unexecuted guards. <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.1/examples/security/code_logic">examples/security/code_logic/</a></li>
+<li><b>Multi-vendor API (5 scenarios)</b>Webhook ordering &amp; TTL replay, OAuth Mix-up, IdP &times; Pay &times; App Fail-Open, zombie PII, and API drift with key rotation. <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.1/examples/security/multi_vendor">examples/security/multi_vendor/</a></li>
+<li><b>Kubernetes RBAC escalation</b>Multi-hop RoleBinding / ClusterRoleBinding privilege escalation checks with <code>guard k8s_rbac</code>. <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.1/examples/guard/k8s_rbac_unsafe">examples/guard/k8s_rbac_unsafe/</a></li>
+<li><b>Governance &amp; proof bundles</b>Break-glass SoD, CI/CD release control, <code>CODEOWNERS.example</code>, and solver-free <code>--recheck-bundle</code> audit. <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.1/examples/security/governance">examples/security/governance/</a></li>
+<li><b>AI agent operations</b>Tool permissions, human approval, retry bounds, and tool-call audit logs (does not stop prompt injection). <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.1/examples/agent_ops">examples/agent_ops/</a></li>
+<li><b>Reproducible evaluation</b>Protocol, runner script, JSON ground truth, and case-by-case timings for all 18 cases. <a href="https://github.com/CAPHTECH/xiryu/tree/v0.13.1/research/security-eval">research/security-eval/</a></li>
 </ul>
 </div></section>
 </main>
-<footer class="band sign foot"><p><a href="../">Back to xiryu home</a><a href="https://github.com/CAPHTECH/xiryu">GitHub</a><a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.0/README.md">README</a><a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.0/LICENSE">Apache-2.0</a></p></footer>
+<footer class="band sign foot"><p><a href="../">Back to xiryu home</a><a href="https://github.com/CAPHTECH/xiryu">GitHub</a><a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.1/README.md">README</a><a href="https://github.com/CAPHTECH/xiryu/blob/v0.13.1/LICENSE">Apache-2.0</a></p></footer>
 </body>
 </html>
