@@ -1,0 +1,13 @@
+# Compact verdict matrix for xiryu v0.14.0 self-verification via xiryu-frontend/v1.
+steps 1
+states ready, verified, violation, rejected, inconclusive, mismatch
+initial ready
+flag emitted
+case ok: ready -> verified set emitted
+case fail: ready -> violation set emitted
+case bad_proof: ready -> rejected
+case truncated: ready -> inconclusive
+case mismatch: ready -> mismatch
+invariant state != rejected or not emitted
+invariant state != inconclusive or not emitted
+invariant state != mismatch or not emitted

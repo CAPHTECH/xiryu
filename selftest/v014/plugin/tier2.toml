@@ -1,0 +1,14 @@
+[plugin]
+protocol = "xiryu-frontend/v1"
+mode = "tier2"
+domain = "vspec_verdict_matrix"
+translator = ["python3", "-B", "translator.py"]
+reference = ["python3", "-B", "reference.py"]
+
+[limits]
+timeout_ms = 10000
+max_stdout_bytes = 1048576
+max_stderr_bytes = 65536
+max_json_depth = 64
+max_json_nodes = 65536
+max_diagnostic_chars = 512
