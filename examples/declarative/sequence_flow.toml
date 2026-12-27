@@ -1,0 +1,14 @@
+[domain]
+name = "sequence_flow"
+extends = "cluster"
+description = "Minimal declarative DSFL schema with named sequence blocks (Issue #422)"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction", "ltl", "ltl_complete"]
+default_steps = 4
+
+[features]
+sequences = true
+
+[limits]
+max_sequences = 8
+max_sequence_steps = 32

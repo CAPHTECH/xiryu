@@ -76,6 +76,23 @@ action begin_upgrade(n in nodes): n.healthy and n.version == v1 => not next(n.he
 action finish_upgrade(n in nodes): not n.healthy => next(n.healthy) and unchanged(n.version)
 ```
 
+### 名前付き `sequence` ブロック（`features.sequences = true`）
+
+手順が決まっている処理は、整数インデックスではなく **ステップ名の列挙型 PC**（`<name>.pc = at_<label1> | ... | done`）を持つ `sequence` で書けます。途中に新しいステップを挿入しても、他のステップの PC 値（`at_<label>`）や操作名（`<name>.<label>`）は変わりません。
+
+```dsl
+sequence tx {
+  step prepare: set prepared
+  step commit: when prepared set committed
+}
+```
+
+- 通常の `action` や他の `sequence` とは非決定的にインタリーブします（通常の `action` は `tx.pc` を変えません）。
+- 事前状態の読み取り専用参照（`tx.pc == at_prepare`、`tx.pc != done` など）と `fair` / `weak_fair` / `strong_fair tx.prepare` が使えます。
+- `next.tx.pc` への書き込み、ネストした `sequence`、動的ループ（`while` / `for` / `loop` / `repeat` / `goto`）、空の `sequence`、重複名、上限超過（`max_sequences` / `max_sequence_steps`）は fail-closed で拒否します。
+- `SequenceDef` は `xiryu-decl-ir` に明示的に残し、Path A（`.xry`）と Path B（`BSemantics`）が独立に展開して 1-step DRAT TV（`Assurance: declarative+tv+explore`）で同値性を確認します（Lean の最小 Bool 証明断片の対象外）。
+- 実行例は [`examples/declarative/sequence_flow.toml`](../examples/declarative/sequence_flow.toml)、`sequence_safe.dsl`、`sequence_before.dsl`、`sequence_after.dsl`、`sequence_liveness.dsl`（いずれも `VERIFIED`、終了コード `0`）を参照してください。
+
 ### ルール（`forbid` / `assume` / `rule`）
 
 ```dsl

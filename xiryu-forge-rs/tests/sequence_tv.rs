@@ -109,6 +109,7 @@ fn make_spec(mode: &str, steps: usize, decls: Vec<VarDecl>) -> DeclarativeSpec {
         assumes: Vec::new(),
         raw_trans: Vec::new(),
         actions: Vec::new(),
+        sequences: Vec::new(),
         forbids: Vec::new(),
         eventuallies: Vec::new(),
         always_eventuallies: Vec::new(),

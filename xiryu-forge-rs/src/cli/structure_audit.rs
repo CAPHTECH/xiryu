@@ -329,15 +329,18 @@ impl Model {
             // Exclude the implicit stutter only after TV. A stutter-only domain has no user transitions.
             let mut labels = Vec::new();
             let mut actions = Vec::new();
-            for a in decl.actions.iter().filter(|a| !a.is_stutter) {
+            for (axry, alabel, is_st) in decl.effective_action_entries() {
+                if is_st {
+                    continue;
+                }
                 actions.push(
                     spec.actions
                         .iter()
-                        .find(|x| x.name == a.xry_name)
+                        .find(|x| x.name == axry)
                         .ok_or("missing translated action")?
                         .clone(),
                 );
-                labels.push(a.label.clone());
+                labels.push(alabel);
             }
             spec.actions = actions;
             if spec.actions.is_empty() && spec.transitions.is_empty() {
@@ -347,10 +350,8 @@ impl Model {
                 .decls
                 .iter()
                 .map(|v| {
-                    decl.decls
-                        .iter()
-                        .find(|x| x.xry_name == v.name)
-                        .map(display_name)
+                    decl.find_decl_by_xry_name(&v.name)
+                        .map(|x| display_name(&x))
                         .ok_or("missing translated variable")
                 })
                 .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -401,9 +402,7 @@ impl Model {
             let mut val = v.to_json();
             if let (Some((d, _)), Val::Enum(raw)) = (&self.domain, v) {
                 let var = d
-                    .decls
-                    .iter()
-                    .find(|x| x.xry_name == self.spec.decls[i].name)
+                    .find_decl_by_xry_name(&self.spec.decls[i].name)
                     .unwrap();
                 if let (VarValues::Strings(xs), VarValues::Strings(ds)) =
                     (&var.xry_values, &var.values)
@@ -1869,7 +1868,7 @@ impl Model {
             let tag = |i: usize| {
                 self.domain
                     .as_ref()
-                    .and_then(|(d, _)| d.decls.iter().find(|v| v.xry_name == decls[i].name))
+                    .and_then(|(d, _)| d.find_decl_by_xry_name(&decls[i].name))
                     .map(|v| match v.kind.as_str() {
                         "var" | "flag" => "bool",
                         "counter" | "int" => "int",

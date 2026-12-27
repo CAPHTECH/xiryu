@@ -46,15 +46,16 @@ fn mapping(
             .filter(|(_, r)| !crate::py_text::py_strip(r).is_empty())
             .ok_or_else(|| err("Expected `<requirement variable> := <expression>`"))?;
         let (name, rhs) = (crate::py_text::py_strip(name), crate::py_text::py_strip(rhs));
-        let name = rd
+        let mapped_name = rd
             .as_ref()
             .and_then(|dom| {
                 dom.decl
-                    .decls
-                    .iter()
+                    .effective_decls()
+                    .into_iter()
                     .find(|v| display_name(v) == name || v.domain_name == name)
             })
-            .map_or(name, |v| v.xry_name.as_str());
+            .map(|v| v.xry_name);
+        let name = mapped_name.as_deref().unwrap_or(name);
         let decl = req.decls.iter().find(|d| d.name == name);
         // `rank` is the ranking function unless the requirement declares something named `rank`:
         // a variable (mapped as usual) or a map / set (a bare map name, a spec error below).
@@ -812,8 +813,8 @@ fn expr(dom: Option<&Domain>, raw: &str, int: bool) -> Result<String, String> {
 /// The name of a variable of `spec` as shown: its display name in a declarative spec, else its
 /// public name (`m[key]` for a map cell).
 fn label(spec: &Spec, dom: Option<&Domain>, name: &str) -> String {
-    dom.and_then(|d| d.decl.decls.iter().find(|v| v.xry_name == name))
-        .map(display_name)
+    dom.and_then(|d| d.decl.find_decl_by_xry_name(name))
+        .map(|v| display_name(&v))
         .unwrap_or_else(|| spec.public_name(name).into())
 }
 /// An internal map-cell / action-instance name (`@0.1`) written in a refine input is a spec error
@@ -831,7 +832,7 @@ fn reject_internal_names(
     }
 }
 fn enum_name(dom: Option<&Domain>, name: &str, value: &str, to_xry: bool) -> String {
-    if let Some(v) = dom.and_then(|d| d.decl.decls.iter().find(|v| v.xry_name == name)) {
+    if let Some(v) = dom.and_then(|d| d.decl.find_decl_by_xry_name(name)) {
         if let (VarValues::Strings(d), VarValues::Strings(x)) = (&v.values, &v.xry_values) {
             let (src, dst) = if to_xry { (d, x) } else { (x, d) };
             if let Some(i) = src.iter().position(|s| s == value) {

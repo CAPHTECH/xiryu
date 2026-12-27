@@ -265,9 +265,10 @@ impl Model {
                     .iter()
                     .map(|t| [t.label.clone(), t.name.clone()]),
             )?;
+            let eff_decls = decl.effective_decls();
             check_aliases(
                 "variable",
-                decl.decls.iter().map(|v| {
+                eff_decls.iter().map(|v| {
                     [
                         decl_expr::display_name(v),
                         v.domain_name.clone(),
@@ -275,7 +276,7 @@ impl Model {
                     ]
                 }),
             )?;
-            for v in &decl.decls {
+            for v in &eff_decls {
                 if let (VarValues::Strings(labels), VarValues::Strings(names)) =
                     (&v.values, &v.xry_values)
                 {
@@ -288,7 +289,7 @@ impl Model {
                     )?;
                 }
             }
-            let var_names: Vec<String> = decl.decls.iter().map(decl_expr::display_name).collect();
+            let var_names: Vec<String> = eff_decls.iter().map(decl_expr::display_name).collect();
             let mut slots = vec![(0, 0); spec.num_atoms];
             for (i, d) in spec.decls.iter().enumerate() {
                 for (j, &k) in d.atom_slots.iter().enumerate() {
@@ -388,7 +389,8 @@ impl Model {
             Val::Int(n) => Json::Int(*n),
             Val::Enum(raw) => {
                 if let Some((decl, _)) = &self.domain {
-                    if let VarValues::Strings(labels) = &decl.decls[var_idx].values {
+                    let eff = decl.effective_decls();
+                    if let VarValues::Strings(labels) = &eff[var_idx].values {
                         return Json::Str(labels[val_idx].clone());
                     }
                 }
@@ -718,7 +720,7 @@ fn resolve_observe(model: &Model, entries: &[String]) -> Result<Vec<usize>, CliE
                 }
             }
             let found = if let Some((decl, _)) = &model.domain {
-                decl.decls
+                decl.effective_decls()
                     .iter()
                     .position(|d| decl_expr::display_name(d) == name || d.domain_name == name)
             } else {

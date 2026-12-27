@@ -9,6 +9,8 @@ pub mod sym_write_spec;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
+use crate::sequence_impl::DefaultPathBSequenceLowerer;
+use crate::sequence_spec::PathBSequenceLowerer;
 use crate::sym_write_impl::DefaultPathBSymWriteLowerer;
 use crate::sym_write_spec::PathBSymWriteLowerer;
 
@@ -676,6 +678,9 @@ pub fn expr_to_b(e: &BoolExpr, spec: &DeclarativeSpec) -> Result<SemExpr, DeclEr
 
 /// Independently lower a `DeclarativeSpec` into Path B `SemObject`.
 pub fn build_semantics(spec: &DeclarativeSpec) -> Result<SemObject, DeclError> {
+    if !spec.sequences.is_empty() {
+        return DefaultPathBSequenceLowerer.build_semantics_with_sequences(spec, &spec.sequences);
+    }
     let mut vars: Vec<SemVar> = Vec::with_capacity(spec.decls.len());
     for d in &spec.decls {
         match d.kind {

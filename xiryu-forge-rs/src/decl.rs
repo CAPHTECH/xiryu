@@ -13,7 +13,7 @@ use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
 use xiryu_decl_ir::schema::load_declarative_schema_from_source;
 use xiryu_decl_ir::{DeclError, DeclErrorKind, DeclarativeSchema, DeclarativeSpec};
 use xiryu_decl_semantics::{build_semantics, SemExpr, SemObject, SemVal};
-use xiryu_decl_xry::emit_xry;
+use xiryu_decl_xry::{emit_xry, emit_xry_checked};
 
 use crate::cnf::{DeclKind, Mode, Spec, Val};
 use crate::evidence::{decl_evidence, DeclTvEvidence, ExplicitOutcome};
@@ -1003,7 +1003,6 @@ pub(crate) fn verify_one_decl_with_evidence(
         }
     }
 
-    let mut xry_text = emit_xry(&decl_spec);
     let lowering_fail = |err: DeclRunErr, decl: &DeclarativeSpec| -> DeclFail {
         let ev = params.include_evidence.then(|| {
             decl_evidence(
@@ -1020,6 +1019,8 @@ pub(crate) fn verify_one_decl_with_evidence(
         });
         DeclFail::with_evidence(err, ev)
     };
+    let mut xry_text = emit_xry_checked(&decl_spec)
+        .map_err(|e| lowering_fail(DeclRunErr::from_decl(e), &decl_spec))?;
     let parsed_xry = parse_xry_spec(&xry_text)
         .map_err(|m| lowering_fail(DeclRunErr::Spec(m), &decl_spec))?;
     let sem_obj = build_semantics(&decl_spec)
@@ -2257,11 +2258,11 @@ pub fn handle_decl_gate(cfg: &SolverConfig, payload: &Json) -> (bool, Json) {
                     let mut_res = verify_one_decl(cfg, &schema, &vex.spec, &params)?;
                     if mut_res.status != "VERIFIED" {
                         if let Some((vex_decl, vex_sem)) = verified_meta_by_example.get(&vex.name) {
-                            let non_stutter: Vec<&str> = vex_decl
-                                .actions
+                            let all_acts = vex_decl.effective_action_entries();
+                            let non_stutter: Vec<&str> = all_acts
                                 .iter()
-                                .filter(|a| !a.is_stutter)
-                                .map(|a| a.xry_name.as_str())
+                                .filter(|(_, _, is_st)| !is_st)
+                                .map(|(xry, _, _)| xry.as_str())
                                 .collect();
                             if !non_stutter.is_empty() {
                                 let md = if vex_sem.mode == Mode::Bmc {

@@ -297,9 +297,10 @@ impl Model {
             .enumerate()
             .map(|(i, t)| (t.label.clone(), i))
             .collect();
+        let eff_decls = decl.effective_decls();
         check_aliases(
             "variable",
-            decl.decls.iter().map(|d| {
+            eff_decls.iter().map(|d| {
                 [
                     decl_expr::display_name(d),
                     d.domain_name.clone(),
@@ -310,7 +311,7 @@ impl Model {
         .map_err(|e| match e {
             CliErr::Spec(m) | CliErr::Msg(m) => m,
         })?;
-        for d in &decl.decls {
+        for d in &eff_decls {
             if let (VarValues::Strings(labels), VarValues::Strings(names)) =
                 (&d.values, &d.xry_values)
             {
@@ -778,8 +779,9 @@ fn search(
 }
 
 fn decl_display_map(decl: &DeclarativeSpec) -> HashMap<String, String> {
-    let mut map = HashMap::with_capacity(decl.decls.len() * 2);
-    for d in &decl.decls {
+    let eff = decl.effective_decls();
+    let mut map = HashMap::with_capacity(eff.len() * 2);
+    for d in &eff {
         let disp = decl_expr::display_name(d);
         map.insert(d.domain_name.clone(), disp.clone());
         map.insert(d.xry_name.clone(), disp);
@@ -1137,8 +1139,10 @@ fn describe_var_mismatch(
 }
 
 fn check_model_correspondence(old: &Model, new: &Model) -> Result<(), String> {
-    if old.decl.decls != new.decl.decls {
-        let diff = describe_var_mismatch(&old.decl.decls, &new.decl.decls);
+    let old_eff = old.decl.effective_decls();
+    let new_eff = new.decl.effective_decls();
+    if old_eff != new_eff {
+        let diff = describe_var_mismatch(&old_eff, &new_eff);
         return Err(format!(
             "unsupported state declaration or domain mismatch between old and new domain interpretations ({diff})"
         ));
@@ -1230,27 +1234,25 @@ fn extract_affected_elements(old: &Model, new: &Model, outcome: &Outcome) -> Aff
     }
 
     let mut vars = BTreeSet::new();
-    fn display_by_var_key(m: &Model) -> BTreeMap<&str, String> {
+    fn display_by_var_key(eff: &[xiryu_decl_ir::VarDecl]) -> BTreeMap<&str, String> {
         let mut map = BTreeMap::new();
-        for d in &m.decl.decls {
+        for d in eff {
             let disp = decl_expr::display_name(d);
             map.insert(d.xry_name.as_str(), disp.clone());
             map.insert(d.domain_name.as_str(), disp);
         }
         map
     }
-    let old_disp = display_by_var_key(old);
-    let new_disp = display_by_var_key(new);
+    let old_eff = old.decl.effective_decls();
+    let new_eff = new.decl.effective_decls();
+    let old_disp = display_by_var_key(&old_eff);
+    let new_disp = display_by_var_key(&new_eff);
 
-    let old_decls: BTreeMap<String, &xiryu_decl_ir::VarDecl> = old
-        .decl
-        .decls
+    let old_decls: BTreeMap<String, &xiryu_decl_ir::VarDecl> = old_eff
         .iter()
         .map(|d| (decl_expr::display_name(d), d))
         .collect();
-    let new_decls: BTreeMap<String, &xiryu_decl_ir::VarDecl> = new
-        .decl
-        .decls
+    let new_decls: BTreeMap<String, &xiryu_decl_ir::VarDecl> = new_eff
         .iter()
         .map(|d| (decl_expr::display_name(d), d))
         .collect();
@@ -1885,7 +1887,9 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
                 Err(LoadErr::Cli(e)) => return Err(e),
             };
-            if old.decl.decls != new.decl.decls || old.actions.keys().ne(new.actions.keys()) {
+            if old.decl.effective_decls() != new.decl.effective_decls()
+                || old.actions.keys().ne(new.actions.keys())
+            {
                 return Err(CliErr::msg(
                     "unsupported state or operation schema mismatch",
                 ));

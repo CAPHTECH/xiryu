@@ -8,12 +8,14 @@ pub mod sym_write_spec;
 
 use std::collections::HashSet;
 
+use crate::sequence_impl::DefaultPathASequenceLowerer;
+use crate::sequence_spec::PathASequenceLowerer;
 use crate::sym_write_impl::DefaultPathASymWriteLowerer;
 use crate::sym_write_spec::PathASymWriteLowerer;
 
 use xiryu_decl_ir::{
-    BoolExpr, DeclarativeSpec, EnumOperand, FairImpItem, FairItem, IntExpr, SymIndexAxis,
-    SymIndexVal, SymLookup, VarDecl, VarKind, VarValues,
+    BoolExpr, DeclError, DeclarativeSpec, EnumOperand, FairImpItem, FairItem, IntExpr,
+    SymIndexAxis, SymIndexVal, SymLookup, VarDecl, VarKind, VarValues,
 };
 
 fn is_ident_byte(b: u8) -> bool {
@@ -285,7 +287,14 @@ pub fn expr_to_xry(e: &BoolExpr, spec: &DeclarativeSpec) -> String {
         } => {
             let pfx = if *is_next { "next." } else { "" };
             let op = if *positive { "==" } else { "!=" };
-            format!("{pfx}{}{op}ev_{value}", spec.decl(var).xry_name)
+            let xname = if let Some(&idx) = spec.decl_idx_by_domain.get(var) {
+                spec.decls[idx].xry_name.clone()
+            } else if let Some(seq) = spec.sequences.iter().find(|s| s.pc_domain_name() == *var) {
+                seq.pc_xry_name()
+            } else {
+                spec.decl(var).xry_name.clone()
+            };
+            format!("{pfx}{xname}{op}ev_{value}")
         }
         BoolExpr::SymEnumEq {
             lookup,
@@ -461,8 +470,26 @@ fn decl_xry_line(d: &VarDecl) -> String {
     }
 }
 
+/// Lower a `DeclarativeSpec` independently to `.xry` IR (Path A), returning any
+/// fail-closed sequence lowering error.
+pub fn emit_xry_checked(spec: &DeclarativeSpec) -> Result<String, DeclError> {
+    if !spec.sequences.is_empty() {
+        return DefaultPathASequenceLowerer.emit_xry_with_sequences(spec, &spec.sequences);
+    }
+    Ok(emit_xry_base(spec))
+}
+
 /// Lower a `DeclarativeSpec` independently to `.xry` IR (Path A).
 pub fn emit_xry(spec: &DeclarativeSpec) -> String {
+    if !spec.sequences.is_empty() {
+        return DefaultPathASequenceLowerer
+            .emit_xry_with_sequences(spec, &spec.sequences)
+            .expect("validated DeclarativeSpec sequence lowering failed");
+    }
+    emit_xry_base(spec)
+}
+
+fn emit_xry_base(spec: &DeclarativeSpec) -> String {
     let mut lines: Vec<String> = vec![
         format!("mode {}", spec.mode),
         format!("steps {}", spec.steps),

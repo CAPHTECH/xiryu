@@ -1689,9 +1689,10 @@ impl ModelEnv {
                         CliErr::spec(format!("ANNOTATION ERROR: {ae}"))
                     }
                 })?;
-            let var_names: Vec<String> = decl.decls.iter().map(decl_expr::display_name).collect();
+            let eff_decls = decl.effective_decls();
+            let var_names: Vec<String> = eff_decls.iter().map(decl_expr::display_name).collect();
             let mut var_by_name = HashMap::new();
-            for (i, d) in decl.decls.iter().enumerate() {
+            for (i, d) in eff_decls.iter().enumerate() {
                 var_by_name.insert(decl_expr::display_name(d), i);
                 var_by_name.insert(d.domain_name.clone(), i);
                 var_by_name.insert(d.xry_name.clone(), i);
@@ -1821,7 +1822,8 @@ impl ModelEnv {
                         Val::Int(n) => Json::Int(*n),
                         Val::Enum(ev) => {
                             if let Some((decl, _)) = &self.domain {
-                                let VarValues::Strings(labels) = &decl.decls[i].values else {
+                                let eff = decl.effective_decls();
+                                let VarValues::Strings(labels) = &eff[i].values else {
                                     unreachable!()
                                 };
                                 Json::Str(labels[s[i]].clone())
@@ -1917,12 +1919,13 @@ impl ModelEnv {
                 }),
             (DeclKind::Enum, Json::Str(s)) => {
                 if let Some((decl, _)) = &self.domain {
-                    if let VarValues::Strings(labels) = &decl.decls[var_idx].values {
+                    let eff = decl.effective_decls();
+                    if let VarValues::Strings(labels) = &eff[var_idx].values {
                         if let Some(pos) = labels.iter().position(|l| l == s) {
                             return Ok(pos);
                         }
                     }
-                    if let VarValues::Strings(xnames) = &decl.decls[var_idx].xry_values {
+                    if let VarValues::Strings(xnames) = &eff[var_idx].xry_values {
                         if let Some(pos) = xnames.iter().position(|n| n == s) {
                             return Ok(pos);
                         }

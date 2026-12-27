@@ -184,7 +184,7 @@ impl Model {
     pub(super) fn state_json(&self, s: &[usize]) -> Json {
         Json::Object(
             self.decl
-                .decls
+                .effective_decls()
                 .iter()
                 .enumerate()
                 .map(|(i, d)| {

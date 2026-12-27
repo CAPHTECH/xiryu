@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::sequence_spec::SequenceDef;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclErrorKind {
     Schema,
@@ -132,6 +134,7 @@ pub struct FeaturesConfig {
     pub queues: bool,
     pub bags: bool,
     pub maps: bool,
+    pub sequences: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -159,6 +162,8 @@ pub struct LimitsConfig {
     pub max_map_cells: usize,
     pub max_structs: usize,
     pub max_types: usize,
+    pub max_sequences: usize,
+    pub max_sequence_steps: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -642,6 +647,7 @@ pub struct DeclarativeSpec {
     pub assumes: Vec<BoolExpr>,
     pub raw_trans: Vec<BoolExpr>,
     pub actions: Vec<ActionDef>,
+    pub sequences: Vec<SequenceDef>,
     pub forbids: Vec<BoolExpr>,
     pub eventuallies: Vec<BoolExpr>,
     pub always_eventuallies: Vec<(BoolExpr, BoolExpr)>,
@@ -656,5 +662,48 @@ pub struct DeclarativeSpec {
 impl DeclarativeSpec {
     pub fn decl(&self, domain_name: &str) -> &VarDecl {
         &self.decls[self.decl_idx_by_domain[domain_name]]
+    }
+
+    /// All variable declarations in canonical lowered order: base `decls` followed by
+    /// each sequence's materialized step-name enum PC (`[Q4]`).
+    pub fn effective_decls(&self) -> Vec<VarDecl> {
+        let mut out = Vec::with_capacity(self.decls.len() + self.sequences.len());
+        out.extend(self.decls.iter().cloned());
+        for seq in &self.sequences {
+            out.push(seq.pc_var_decl());
+        }
+        out
+    }
+
+    /// Look up a base or sequence-PC `VarDecl` by `.xry` name (`[Q4]`).
+    pub fn find_decl_by_xry_name(&self, xry_name: &str) -> Option<VarDecl> {
+        if let Some(d) = self.decls.iter().find(|d| d.xry_name == xry_name) {
+            return Some(d.clone());
+        }
+        for seq in &self.sequences {
+            if seq.pc_xry_name() == xry_name {
+                return Some(seq.pc_var_decl());
+            }
+        }
+        None
+    }
+
+    /// All actions in canonical lowered order: `(xry_name, label, is_stutter)`.
+    pub fn effective_action_entries(&self) -> Vec<(String, String, bool)> {
+        let extra: usize = self.sequences.iter().map(|s| s.steps.len()).sum();
+        let mut out = Vec::with_capacity(self.actions.len() + extra);
+        for a in &self.actions {
+            out.push((a.xry_name.clone(), a.label.clone(), a.is_stutter));
+        }
+        for seq in &self.sequences {
+            for step in &seq.steps {
+                out.push((
+                    seq.step_action_xry_name(&step.label),
+                    seq.step_action_label(&step.label),
+                    false,
+                ));
+            }
+        }
+        out
     }
 }

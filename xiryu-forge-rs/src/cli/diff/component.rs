@@ -52,12 +52,12 @@ pub(in crate::cli) fn load(owner: &str, path: &Path, domain: &str) -> Result<Loc
         .validate_component_shape(owner, &shape)
         .map_err(|e| e.to_string())?;
     let mut columns = BTreeMap::new();
-    for d in &m.decl.decls {
+    for d in m.decl.effective_decls() {
         let mut values = d.values.clone();
         if let VarValues::Strings(names) = &mut values {
             names.sort();
         }
-        columns.insert(decl_expr::display_name(d), values);
+        columns.insert(decl_expr::display_name(&d), values);
     }
     // Include unreachable forbidden valuations too. A later version might
     // reach them after removing the old property and changing a guard.

@@ -45,6 +45,7 @@ pub const CANONICAL_KEYWORDS: &[&str] = &[
     "rel",
     "struct",
     "type",
+    "sequence",
     "init",
     "assume",
     "rule",
@@ -822,6 +823,8 @@ pub fn default_limits() -> LimitsConfig {
         max_map_cells: 256,
         max_structs: 8,
         max_types: 16,
+        max_sequences: crate::sequence_spec::DEFAULT_MAX_SEQUENCES,
+        max_sequence_steps: crate::sequence_spec::DEFAULT_MAX_SEQUENCE_STEPS,
     }
 }
 
@@ -850,6 +853,7 @@ pub fn default_features() -> FeaturesConfig {
         queues: false,
         bags: false,
         maps: false,
+        sequences: false,
     }
 }
 
@@ -884,6 +888,9 @@ pub fn active_directives(f: &FeaturesConfig) -> Vec<&'static str> {
         out.push("rel");
         out.push("struct");
         out.push("type");
+    }
+    if f.sequences {
+        out.push("sequence");
     }
     out
 }
@@ -1813,6 +1820,8 @@ pub fn load_declarative_schema_from_source(
             "max_map_cells" => limits.max_map_cells = nu,
             "max_structs" => limits.max_structs = nu,
             "max_types" => limits.max_types = nu,
+            "max_sequences" => limits.max_sequences = nu,
+            "max_sequence_steps" => limits.max_sequence_steps = nu,
             _ => return Err(DeclError::schema(format!("{ctx_path}: unknown `[limits]` key {lk:?}"))),
         }
     }
@@ -1874,6 +1883,7 @@ pub fn load_declarative_schema_from_source(
                 "queues" => features.queues = b,
                 "bags" => features.bags = b,
                 "maps" => features.maps = b,
+                "sequences" => features.sequences = b,
                 _ => return Err(DeclError::schema(format!("{ctx_path}: unknown `[features]` key {fk:?}"))),
             }
         }

@@ -79,6 +79,7 @@ pub(super) fn parse_state_bool_expr(
         queues_enabled: schema.features.queues,
         bags_enabled: schema.features.bags,
         maps_enabled: schema.features.maps,
+        sequences: &decl.sequences,
         expr_macro_overrides: &HashMap::new(),
     };
     let syms = decl
@@ -89,6 +90,7 @@ pub(super) fn parse_state_bool_expr(
         .chain(decl.bags.keys())
         .chain(decl.maps.keys())
         .chain(decl.structs.keys())
+        .chain(decl.sequences.iter().map(|s| &s.name))
         .cloned()
         .collect();
     let expr = parse_expr(
@@ -138,6 +140,7 @@ pub(super) fn to_xry_expr(
         queues_enabled: schema.features.queues,
         bags_enabled: schema.features.bags,
         maps_enabled: schema.features.maps,
+        sequences: &decl.sequences,
         expr_macro_overrides: &HashMap::new(),
     };
     let value = parse_state_integer(raw, &env).map_err(|e| e.decl.message)?;
