@@ -9,6 +9,8 @@ pub mod schema;
 pub mod sequence_conformance;
 pub mod sequence_impl;
 pub mod sequence_spec;
+pub mod step_macro_impl;
+pub mod step_macro_spec;
 pub mod sym_write_conformance;
 pub mod sym_write_impl;
 pub mod sym_write_spec;
