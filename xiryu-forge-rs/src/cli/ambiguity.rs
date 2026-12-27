@@ -38,7 +38,7 @@ impl ActionKind {
 
 struct Model {
     spec: Spec,
-    domain: Option<(DeclarativeSpec, DeclarativeSchema)>,
+    domain: Option<(DeclarativeSpec, Option<DeclarativeSchema>)>,
     sem: BSemantics,
     var_names: Vec<String>,
     /// Internal-transition indices filtered from `sem.transitions`.
@@ -222,8 +222,87 @@ impl Model {
         path: &Path,
         domain_arg: Option<&str>,
         compare_when_raw: &[String],
-    ) -> Result<Self, CliErr> {
-        let (spec, domain, mut sem, var_names, slots) = if let Some(d) = domain_arg {
+        registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+    ) -> Result<(Self, Option<String>), CliErr> {
+        let mut verified_domain = None;
+        let (spec, domain, mut sem, var_names, slots) = if let Some(vdom) =
+            crate::verified_domain_registry::resolve_verified_domain(
+                registry,
+                domain_arg,
+                Some(path),
+            )
+        {
+            let cfg = check_solver()?;
+            let text = read_utf8_file(path)?;
+            let src_name = path.display().to_string();
+            let loaded = crate::verified_domain_registry::load_verified_domain_model(
+                registry,
+                crate::verified_domain_spec::VerifiedDomainCommand::Ambiguity,
+                vdom.name(),
+                &text,
+                &src_name,
+                &cfg,
+            )
+            .map_err(|e| CliErr::msg(e.to_string()))?;
+            let spec = loaded.spec;
+            let decl = loaded.bundle.decl;
+            let mut sem = loaded.sem;
+            let stutter_names: HashSet<&str> = decl
+                .actions
+                .iter()
+                .filter(|a| a.is_stutter)
+                .map(|a| a.xry_name.as_str())
+                .collect();
+            sem.transitions
+                .retain(|t| !stutter_names.contains(t.name.as_str()));
+            if spec
+                .decls
+                .iter()
+                .map(|v| &v.name)
+                .ne(sem.vars.iter().map(|v| &v.name))
+            {
+                return Err(CliErr::msg("ambiguous state correspondence"));
+            }
+            check_aliases(
+                "action",
+                sem.transitions
+                    .iter()
+                    .map(|t| [t.label.clone(), t.name.clone()]),
+            )?;
+            let eff_decls = decl.effective_decls();
+            check_aliases(
+                "variable",
+                eff_decls.iter().map(|v| {
+                    [
+                        decl_expr::display_name(v),
+                        v.domain_name.clone(),
+                        v.xry_name.clone(),
+                    ]
+                }),
+            )?;
+            for v in &eff_decls {
+                if let (VarValues::Strings(labels), VarValues::Strings(names)) =
+                    (&v.values, &v.xry_values)
+                {
+                    check_aliases(
+                        "enum value",
+                        labels
+                            .iter()
+                            .zip(names)
+                            .map(|(l, n)| [l.clone(), n.clone()]),
+                    )?;
+                }
+            }
+            let var_names: Vec<String> = eff_decls.iter().map(decl_expr::display_name).collect();
+            let mut slots = vec![(0, 0); spec.num_atoms];
+            for (i, d) in spec.decls.iter().enumerate() {
+                for (j, &k) in d.atom_slots.iter().enumerate() {
+                    slots[k] = (i, j);
+                }
+            }
+            verified_domain = Some(loaded.domain_name);
+            (spec, Some((decl, None)), sem, var_names, slots)
+        } else if let Some(d) = domain_arg {
             if !tools::looks_like_schema_path(d) && tools::is_python_domain_dir(d) {
                 return Err(CliErr::msg(format!(
                     "domain {d:?} is a Python DSFL; `xiryu ambiguity --domain` supports declarative .toml DSFLs only. \
@@ -296,7 +375,7 @@ impl Model {
                     slots[k] = (i, j);
                 }
             }
-            (spec, Some((decl, schema)), sem, var_names, slots)
+            (spec, Some((decl, Some(schema))), sem, var_names, slots)
         } else {
             let spec = parse_xry_file_as(path, structure_source(path))?;
             let (sem, slots) = spec_to_bsemantics(&spec)?;
@@ -340,7 +419,8 @@ impl Model {
                 }
                 let xry_expr = match &domain {
                     Some((decl, schema)) => {
-                        decl_expr::to_xry_expr(decl, schema, s, false).map_err(CliErr::spec)?
+                        decl_expr::to_xry_expr_opt(decl, schema.as_ref(), s, false)
+                            .map_err(CliErr::spec)?
                     }
                     None => {
                         if !spec.public_names.is_empty() {
@@ -372,15 +452,18 @@ impl Model {
         // Ensure deterministic transition ordering isn't disturbed while keeping sem aligned.
         sem.horizon = spec.steps;
 
-        Ok(Self {
-            spec,
-            domain,
-            sem,
-            var_names,
-            action_labels,
-            action_xry_names,
-            compare_when,
-        })
+        Ok((
+            Self {
+                spec,
+                domain,
+                sem,
+                var_names,
+                action_labels,
+                action_xry_names,
+                compare_when,
+            },
+            verified_domain,
+        ))
     }
 
     fn val_json(&self, var_idx: usize, val_idx: usize) -> Json {
@@ -1531,7 +1614,10 @@ fn inputs_json(model: &Model, part: &ActionPartition, seq: &[usize]) -> Json {
     )
 }
 
-fn run(args: &[String]) -> Result<u8, CliErr> {
+fn run(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> Result<u8, CliErr> {
     let mut domain: Option<String> = None;
     let mut input_actions: Vec<String> = Vec::new();
     let mut env_actions: Vec<String> = Vec::new();
@@ -1613,7 +1699,7 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         ));
     }
 
-    let model = Model::load(Path::new(spec_path), domain.as_deref(), &compare_when)?;
+    let (model, tier2_domain) = Model::load(Path::new(spec_path), domain.as_deref(), &compare_when, registry)?;
     let part = build_partition(&model, &input_actions, &env_actions, &internal_actions)?;
     let obs_vars = resolve_observe(&model, &observe)?;
 
@@ -1881,6 +1967,19 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                 }
             }
         }
+        if let Some(ref dname) = tier2_domain {
+            println!(
+                "[xiryu] Assurance: {}",
+                crate::verified_domain_registry::tier2_assurance_line(
+                    dname,
+                    crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
+                )
+            );
+            println!(
+                "[xiryu] Scope: {scope}; unmodeled: {}",
+                crate::verified_domain_registry::tier2_unmodeled_line("", dname)
+            );
+        }
     }
 
     Ok(match outcome.status {
@@ -1891,11 +1990,14 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     })
 }
 
-pub(super) fn cmd_ambiguity(args: &[String]) -> ExitCode {
+pub(super) fn cmd_ambiguity_with_registry(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::AMBIGUITY) {
         return code;
     }
-    match run(args) {
+    match run(args, registry) {
         Ok(code) => ExitCode::from(code),
         Err(e) => e.print_and_exit(),
     }
@@ -1914,7 +2016,14 @@ mod tests {
         let p = dir.join(format!("{name}.xry"));
         std::fs::write(&p, text).unwrap();
         let cw: Vec<String> = compare_when.iter().map(|s| (*s).to_owned()).collect();
-        let res = Model::load(&p, None, &cw).unwrap();
+        let res = Model::load(
+            &p,
+            None,
+            &cw,
+            &crate::verified_domain_registry::default_verified_domain_registry(),
+        )
+        .unwrap()
+        .0;
         let _ = std::fs::remove_file(&p);
         res
     }
@@ -1990,7 +2099,14 @@ mod tests {
              forbid false\n",
         )
         .unwrap();
-        let m = Model::load(&p, None, &[]).unwrap();
+        let m = Model::load(
+            &p,
+            None,
+            &[],
+            &crate::verified_domain_registry::default_verified_domain_registry(),
+        )
+        .unwrap()
+        .0;
         let _ = std::fs::remove_file(&p);
         let part = build_partition(
             &m,

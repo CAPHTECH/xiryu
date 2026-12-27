@@ -229,7 +229,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `check --json` / `check --json-out` | ネイティブ | `.xry` の `xiryu-check/v1` と宣言的 DSFL の `xiryu-domain-check/v1` を出力（任意の `--evidence` で `xiryu-evidence/v1` を付与）。Python 製 DSFL は引き続き委譲（[JSON レポート](docs/agent-output.en.md)） |
 | `meta` | ネイティブ | `--domain` は宣言的 DSFL のみ。Python DSFL は終了コード 2 で拒否。既定で `#: x.meta.role: synthetic` を除外（`--include-synthetic` で監査対象に含める）し、`#: x.meta.group` での集約、`#: src:` 表示、`#: x.frontend.origin` の Tier 1 信頼境界開示に対応。[`--obs obs.toml --json-out report.json`](skills/xiryu/references/distinguish.md#classify-meta-survivors) で生存変異を分類する。全探索で差がない場合だけ、指定した観測の範囲で等価と判定する。分類によって監査のスコアと終了コードは変わらない。観測定義とレポートには別々のファイルを指定する。 |
 | `forge` | ネイティブ | |
-| `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ |
+| `prove` | ネイティブ | `--domain` は宣言的 DSFL のみ。Tier 2 ネイティブ `VerifiedDomain` プラグインは終了コード 2 で拒否（`xiryu-tt` はドメイン向けに拡張しない） |
 | `compose` | ネイティブ | 宣言的 DSFL・Boolean .xry を TOML / JSON で合成。退行の分岐点を確認し、SAFE の場合は `test plan generate --compose MODEL [--depth N] [--max-tuples N] --out DIR` でテストを生成。[決済と在庫の例](skills/xiryu/references/composition.md) |
 | `diff` | ネイティブ | 宣言的 DSFL の新旧仕様比較（`--domain`）、または同一仕様の新旧 `--old-domain` / `--new-domain` 定義間の到達可能振る舞い比較（`--allow` と DRAT 証明検査に対応） |
 | `capability` | ネイティブ | 宣言的 DSFL 単体での操作列到達可能性（`capability`）と条件付き実行可能性（`must_enable`）検査 |

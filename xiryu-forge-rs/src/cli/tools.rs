@@ -486,7 +486,7 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
         eprintln!("[xiryu] ERROR: internal error: declarative check result has no `steps` bound");
         return 2;
     };
-    let suffix = if assurance == "declarative_tv" {
+    let suffix = if assurance == "declarative_tv" || assurance == "native_domain_tv" {
         super::agent::TV_ONLY
     } else if assurance == "tv" {
         " (2-implementation agreement; explicit reference skipped)"
@@ -517,11 +517,34 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
             "declarative_tv" => {
                 "declarative+tv (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed; explicit-state explore() skipped or over budget)"
             }
+            "native_domain_tv_explore" => {
+                use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+                use crate::verified_domain_spec::{Tier2Assurance, VerifiedDomainEngine};
+                DefaultVerifiedDomainEngine.assurance_line(Tier2Assurance::NativeDomainTvExplore)
+            }
+            "native_domain_tv" => {
+                use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+                use crate::verified_domain_spec::{Tier2Assurance, VerifiedDomainEngine};
+                DefaultVerifiedDomainEngine.assurance_line(Tier2Assurance::NativeDomainTv)
+            }
             "none" => "none (not a verdict)",
             other => other,
         };
-        let assurance_line =
-            DefaultMetaOriginPolicy.apply_origin_to_assurance(assurance_line, &frontend_origins);
+        let tier2_domain = resp.get("domain_name").and_then(Json::as_str);
+        let assurance_line = if let Some(dname) = tier2_domain
+            .filter(|_| matches!(assurance, "native_domain_tv_explore" | "native_domain_tv"))
+        {
+            use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+            use crate::verified_domain_spec::{Tier2Assurance, VerifiedDomainEngine};
+            let lvl = if assurance == "native_domain_tv_explore" {
+                Tier2Assurance::NativeDomainTvExplore
+            } else {
+                Tier2Assurance::NativeDomainTv
+            };
+            DefaultVerifiedDomainEngine.apply_tier2_to_assurance("", dname, lvl)
+        } else {
+            DefaultMetaOriginPolicy.apply_origin_to_assurance(assurance_line, &frontend_origins)
+        };
         text.push_str(&format!("[xiryu] Assurance: {assurance_line}\n"));
     }
     for b in &blocks {
@@ -534,7 +557,15 @@ pub fn print_domain_check_response(resp: &Json, verbose: bool, full_trace: bool)
     let trace_len = ttrace.map(<[Json]>::len).or(witness.map(<[Json]>::len));
     let (scope, unmodeled) =
         super::agent::domain_scope_contract(status, mode, steps, phase, assurance, trace_len);
-    let unmodeled = {
+    let unmodeled = if let Some(dname) = resp
+        .get("domain_name")
+        .and_then(Json::as_str)
+        .filter(|_| matches!(assurance, "native_domain_tv_explore" | "native_domain_tv"))
+    {
+        use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+        use crate::verified_domain_spec::VerifiedDomainEngine;
+        DefaultVerifiedDomainEngine.apply_tier2_to_unmodeled(&unmodeled, dname)
+    } else {
         use crate::meta_origin_impl::DefaultMetaOriginPolicy;
         use crate::meta_origin_spec::MetaOriginPolicy;
         DefaultMetaOriginPolicy.apply_origin_to_unmodeled(&unmodeled, &frontend_origins)

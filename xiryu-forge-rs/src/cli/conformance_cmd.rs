@@ -191,6 +191,16 @@ fn export(a: &Args, target: &str) -> Result<String, ConfErr> {
 }
 
 pub(super) fn run(a: &Args) -> Result<(u8, String), ConfErr> {
+    run_with_registry(
+        a,
+        &crate::verified_domain_registry::default_verified_domain_registry(),
+    )
+}
+
+pub(super) fn run_with_registry(
+    a: &Args,
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> Result<(u8, String), ConfErr> {
     check(a)?;
     if let Some(target) = &a.export {
         return Ok((0, export(a, target)?));
@@ -213,13 +223,58 @@ pub(super) fn run(a: &Args) -> Result<(u8, String), ConfErr> {
     if let Some(dir) = &a.pbt {
         pbt::prepare(Path::new(dir), a.json_out.as_deref())?;
     }
-    let schema = a.domain.as_deref().map(|d| schema("conformance", d)).transpose()?;
+    let vdom = crate::verified_domain_registry::resolve_verified_domain(
+        registry,
+        a.domain.as_deref(),
+        Some(spec_path),
+    );
     let (base, name) = include_base_for_path(spec_path);
     let source = Source { text: &spec_text, base: base.as_deref(), name: name.as_deref() };
-    let Loaded { mut model, obs, translated } = load("conformance", source, schema.as_ref(), (&obs_text, obs_arg))?;
-    let domain = match (&a.domain, &schema, translated) {
-        (Some(name), Some(schema), Some(t)) => Some(describe(name, schema, &spec_text, &obs_text, t)?),
-        _ => None,
+    let (schema, mut model, obs, domain, tier2_domain) = if let Some(dom) = vdom {
+        let cfg = crate::solver::SolverConfig {
+            cadical: super::tools::find_cadical()?,
+            kernel: super::tools::find_kernel("XIRYU_KERNEL", "xiryu-kernel")?,
+            threads: std::thread::available_parallelism().map_or(1, |v| v.get().min(16)),
+            skip_protocol_check: false,
+            cancel: None,
+            parent_cancel: None,
+        };
+        let loaded = crate::verified_domain_registry::load_verified_domain_model(
+            registry,
+            crate::verified_domain_spec::VerifiedDomainCommand::Conformance,
+            dom.name(),
+            &spec_text,
+            spec_arg,
+            &cfg,
+        )
+        .map_err(|e| ConfErr::Msg(e.to_string()))?;
+        let parsed = parse_spec(Source { text: &loaded.xry_text, base: None, name: Some(spec_arg) })?;
+        let names = crate::conformance::Names::domain(&loaded.bundle.decl, &parsed.spec)?;
+        let roles = vec!["input".to_owned(); names.actions.len()];
+        let mapping = names
+            .actions
+            .iter()
+            .cloned()
+            .zip(parsed.spec.actions.iter().map(|act| act.name.clone()))
+            .collect();
+        let obs = crate::conformance::Obs::load(&obs_text, obs_arg, &names)?;
+        let model = Model::new(&parsed.spec, names, roles, &parsed.frames(), obs.order(), obs.hidden.clone())?;
+        let ident = identity(&loaded.domain_name, &spec_text, &obs_text, &loaded.xry_text);
+        let d = crate::conformance::Domain {
+            name: loaded.domain_name.clone(),
+            identity: ident,
+            obligations: loaded.tv_obligations,
+            mapping,
+        };
+        (None, model, obs, Some(d), Some(loaded.domain_name))
+    } else {
+        let schema = a.domain.as_deref().map(|d| schema("conformance", d)).transpose()?;
+        let Loaded { model, obs, translated } = load("conformance", source, schema.as_ref(), (&obs_text, obs_arg))?;
+        let domain = match (&a.domain, &schema, translated) {
+            (Some(name), Some(schema), Some(t)) => Some(describe(name, schema, &spec_text, &obs_text, t)?),
+            _ => None,
+        };
+        (schema, model, obs, domain, None)
     };
     if let (Some(hints), Some(d)) = (&a.unit, &domain) {
         let same = matches!(&hints.inputs, Json::Object(given) if given.len() == d.identity.len())
@@ -285,16 +340,37 @@ pub(super) fn run(a: &Args) -> Result<(u8, String), ConfErr> {
         }
         _ => (report.json(&model, &cx), vec![]),
     };
-    let out = emit(&json, report.text(&model, &cx, &lines), a.json_out.as_deref(), a.json)?;
+    let _ = schema;
+    let mut text = report.text(&model, &cx, &lines);
+    if let Some(ref dname) = tier2_domain {
+        text.push_str(&format!(
+            "[xiryu] Assurance: {}\n",
+            crate::verified_domain_registry::tier2_assurance_line(
+                dname,
+                crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
+            )
+        ));
+        text.push_str(&format!(
+            "[xiryu] Scope: Tier 2 native domain conformance run (1-step DRAT TV); unmodeled: {}\n",
+            crate::verified_domain_registry::tier2_unmodeled_line(
+                "unexplored executions and unmapped implementation behavior",
+                dname
+            )
+        ));
+    }
+    let out = emit(&json, text, a.json_out.as_deref(), a.json)?;
     Ok((report.code(), out))
 }
 
 /// `argv`: the words after `conformance`.
-pub(super) fn cmd_conformance(argv: &[String]) -> ExitCode {
+pub(super) fn cmd_conformance_with_registry(
+    argv: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     if let Some(code) = help_scan::gate(argv, &help_scan::CONFORMANCE) {
         return code;
     }
-    finish(parse(argv).and_then(|a| run(&a)))
+    finish(parse(argv).and_then(|a| run_with_registry(&a, registry)))
 }
 
 #[cfg(test)]

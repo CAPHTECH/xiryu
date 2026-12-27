@@ -3560,3 +3560,25 @@ eventually state == s1
         assert_eq!(resp2.get("exit_code").and_then(Json::as_i64), Some(0), "{resp2:?}");
     }
 }
+
+/// Thin delegation helper for Tier 2 `VerifiedDomain` `xiryu meta` (`Issue #423`).
+/// Kept separate from `handle_decl_meta` to minimize overlap with `#424`.
+pub fn handle_verified_domain_meta(
+    cfg: &SolverConfig,
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+    domain_name: &str,
+    source: &str,
+    source_name: &str,
+    include_synthetic: bool,
+    include_json_report: bool,
+) -> (bool, Json) {
+    crate::verified_domain_registry::run_verified_domain_meta(
+        cfg,
+        registry,
+        domain_name,
+        source,
+        source_name,
+        include_synthetic,
+        include_json_report,
+    )
+}

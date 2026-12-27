@@ -1766,7 +1766,10 @@ fn check_interrupted() -> Result<(), CliErr> {
     }
 }
 
-fn run(args: &[String]) -> Result<u8, CliErr> {
+fn run(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> Result<u8, CliErr> {
     let (mut files, mut domain, mut old_domain, mut new_domain, mut depth, mut json) =
         (vec![], None, None, None, None, false);
     let mut allow_files: Vec<&str> = vec![];
@@ -1869,33 +1872,77 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
 
     let raw_allowances = parse_allowance_files(&allow_files)?;
     let cfg = check_solver()?;
+    let mut tier2_domain: Option<String> = None;
     let (old_schema, new_schema, old, new, domain_comp) = match target {
         DiffTarget::Single {
             schema_arg,
             left,
             right,
         } => {
-            let schema = load_schema_by_arg(schema_arg)?;
-            let old = match Model::load(&cfg, Path::new(left), &schema) {
-                Ok(m) => m,
-                Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
-                Err(LoadErr::Cli(e)) => return Err(e),
-            };
-            check_interrupted()?;
-            let new = match Model::load(&cfg, Path::new(right), &schema) {
-                Ok(m) => m,
-                Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
-                Err(LoadErr::Cli(e)) => return Err(e),
-            };
-            if old.decl.effective_decls() != new.decl.effective_decls()
-                || old.actions.keys().ne(new.actions.keys())
-            {
-                return Err(CliErr::msg(
-                    "unsupported state or operation schema mismatch",
-                ));
+            if let Some(vdom) = crate::verified_domain_registry::resolve_verified_domain(
+                registry,
+                Some(schema_arg),
+                None,
+            ) {
+                let load_side = |p: &str| -> Result<Model, CliErr> {
+                    let path = Path::new(p);
+                    let text = read_utf8_file(path)?;
+                    let sha = crate::sha256::sha256_hex(text.as_bytes());
+                    let loaded = crate::verified_domain_registry::load_verified_domain_model(
+                        registry,
+                        crate::verified_domain_spec::VerifiedDomainCommand::Diff,
+                        vdom.name(),
+                        &text,
+                        p,
+                        &cfg,
+                    )
+                    .map_err(|e| CliErr::msg(e.to_string()))?;
+                    let side = ValidatedSide {
+                        spec: loaded.spec,
+                        decl: loaded.bundle.decl,
+                        sem: loaded.sem,
+                        spec_sha256: sha,
+                        code_refs: Vec::new(),
+                        prop_ids: BTreeMap::new(),
+                    };
+                    Model::from_validated(side).map_err(CliErr::msg)
+                };
+                let old = load_side(left)?;
+                check_interrupted()?;
+                let new = load_side(right)?;
+                if old.decl.effective_decls() != new.decl.effective_decls()
+                    || old.actions.keys().ne(new.actions.keys())
+                {
+                    return Err(CliErr::msg(
+                        "unsupported state or operation schema mismatch",
+                    ));
+                }
+                check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
+                tier2_domain = Some(vdom.name().to_string());
+                (None, None, old, new, None)
+            } else {
+                let schema = load_schema_by_arg(schema_arg)?;
+                let old = match Model::load(&cfg, Path::new(left), &schema) {
+                    Ok(m) => m,
+                    Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                    Err(LoadErr::Cli(e)) => return Err(e),
+                };
+                check_interrupted()?;
+                let new = match Model::load(&cfg, Path::new(right), &schema) {
+                    Ok(m) => m,
+                    Err(LoadErr::Rejected(detail)) => return emit_tv_rejected(json, &detail),
+                    Err(LoadErr::Cli(e)) => return Err(e),
+                };
+                if old.decl.effective_decls() != new.decl.effective_decls()
+                    || old.actions.keys().ne(new.actions.keys())
+                {
+                    return Err(CliErr::msg(
+                        "unsupported state or operation schema mismatch",
+                    ));
+                }
+                check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
+                (Some(schema.clone()), Some(schema), old, new, None)
             }
-            check_spec_atom_alignment(&old.spec, &new.spec).map_err(CliErr::msg)?;
-            (schema.clone(), schema, old, new, None)
         }
         DiffTarget::Dual {
             old_arg,
@@ -1956,13 +2003,21 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
                     );
                 }
                 DualClassification::Compare { old, new, info } => {
-                    (old_schema, new_schema, *old, *new, Some(info))
+                    (Some(old_schema), Some(new_schema), *old, *new, Some(info))
                 }
             }
         }
     };
 
-    let allowances = bind_allowances(raw_allowances, &old_schema, &new_schema, &old, &new)?;
+    let allowances = match (old_schema.as_ref(), new_schema.as_ref()) {
+        (Some(os), Some(ns)) => bind_allowances(raw_allowances, os, ns, &old, &new)?,
+        _ if raw_allowances.is_empty() => Vec::new(),
+        _ => {
+            return Err(CliErr::msg(
+                "--allow is not yet supported with native Tier 2 VerifiedDomain diff",
+            ))
+        }
+    };
     let has_allow = !allowances.is_empty();
     let decl_changes = changes(&old.decl, &new.decl);
     let old_assumes = format_decl_assumptions(&old.decl);
@@ -2226,11 +2281,45 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
         if let Some(ref info) = domain_comp {
             doc_fields.push(("domain_comparison".into(), info.to_json()));
         }
+        if let Some(ref dname) = tier2_domain {
+            doc_fields.push((
+                "assurance".into(),
+                Json::Str(
+                    crate::verified_domain_spec::NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY.into(),
+                ),
+            ));
+            doc_fields.push(("domain".into(), Json::Str(dname.clone())));
+            doc_fields.push((
+                "unmodeled".into(),
+                Json::Str(crate::verified_domain_registry::tier2_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    dname,
+                )),
+            ));
+        }
         println!("{}", Json::Object(doc_fields).to_json_string());
     } else {
         println!("[xiryu] Result: {}", report.outcome.status);
         println!("[xiryu] Detail: {}", tools::one_line(&report.outcome.reason));
-        println!("[xiryu] Scope: {scope}\n[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");
+        if let Some(ref dname) = tier2_domain {
+            println!(
+                "[xiryu] Assurance: {}",
+                crate::verified_domain_registry::tier2_assurance_line(
+                    dname,
+                    crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
+                )
+            );
+            println!(
+                "[xiryu] Scope: {scope}; unmodeled: {}",
+                crate::verified_domain_registry::tier2_unmodeled_line(
+                    "Property and fairness equivalence unchecked",
+                    dname
+                )
+            );
+            println!("[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");
+        } else {
+            println!("[xiryu] Scope: {scope}\n[xiryu] Evidence: {evidence}\n[xiryu] Changed declarations: {decl_changes:?}");
+        }
         if let Some(ref info) = domain_comp {
             println!(
                 "[xiryu] Domains: old={} (schema '{}'), new={} (schema '{}'), spec={}",
@@ -2337,11 +2426,14 @@ fn run(args: &[String]) -> Result<u8, CliErr> {
     })
 }
 
-pub(super) fn cmd_diff(args: &[String]) -> ExitCode {
+pub(super) fn cmd_diff_with_registry(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::DIFF) {
         return code;
     }
-    match run(args) {
+    match run(args, registry) {
         Ok(code) => ExitCode::from(code),
         Err(e) => e.print_and_exit(),
     }

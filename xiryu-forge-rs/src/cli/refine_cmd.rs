@@ -743,12 +743,13 @@ fn liveness(
     Err("refine: liveness budget exhausted".into())
 }
 
-use super::decl_expr::{display_name, to_xry_expr};
+use super::decl_expr::{display_name, to_xry_expr_opt};
 use xiryu_decl_ir::{DeclarativeSchema, DeclarativeSpec, VarValues};
 
 struct Domain {
-    schema: DeclarativeSchema,
+    schema: Option<DeclarativeSchema>,
     decl: DeclarativeSpec,
+    verified_domain: Option<String>,
 }
 fn schema(name: &str) -> Result<DeclarativeSchema, CliErr> {
     xiryu_decl_ir::schema::load_declarative_schema_from_source(
@@ -767,13 +768,47 @@ fn input(
     cfg: &SolverConfig,
     path: &Path,
     name: Option<&str>,
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
 ) -> Result<(Spec, Option<Domain>), CliErr> {
+    if let Some(dom) = crate::verified_domain_registry::resolve_verified_domain(
+        registry,
+        name,
+        Some(path),
+    ) {
+        let text = read_utf8_file(path)?;
+        let (_, src) = refine_source(path);
+        let src_name = src.unwrap_or_else(|| path.display().to_string());
+        let model = crate::verified_domain_registry::load_verified_domain_model(
+            registry,
+            crate::verified_domain_spec::VerifiedDomainCommand::Refine,
+            dom.name(),
+            &text,
+            &src_name,
+            cfg,
+        )
+        .map_err(|e| CliErr::msg(e.to_string()))?;
+        return Ok((
+            model.spec,
+            Some(Domain {
+                schema: None,
+                decl: model.bundle.decl,
+                verified_domain: Some(model.domain_name),
+            }),
+        ));
+    }
     let Some(name) = name else {
         return Ok((parse_xry_file_as(path, refine_source(path))?, None));
     };
     let schema = schema(name)?;
     let (spec, decl, _) = validated(cfg, path, &schema, crate::tv::TvScope::DeclaredHorizon)?;
-    Ok((spec, Some(Domain { schema, decl })))
+    Ok((
+        spec,
+        Some(Domain {
+            schema: Some(schema),
+            decl,
+            verified_domain: None,
+        }),
+    ))
 }
 
 pub(super) fn validated(
@@ -806,7 +841,7 @@ pub(super) fn validated(
 }
 fn expr(dom: Option<&Domain>, raw: &str, int: bool) -> Result<String, String> {
     match dom {
-        Some(d) => to_xry_expr(&d.decl, &d.schema, raw, int),
+        Some(d) => to_xry_expr_opt(&d.decl, d.schema.as_ref(), raw, int),
         None => Ok(raw.to_owned()),
     }
 }
@@ -842,11 +877,14 @@ fn enum_name(dom: Option<&Domain>, name: &str, value: &str, to_xry: bool) -> Str
     }
     value.to_owned()
 }
-pub(super) fn cmd_refine(args: &[String]) -> ExitCode {
+pub(super) fn cmd_refine_with_registry(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     if let Some(code) = super::help_scan::gate(args, &super::help_scan::REFINE) {
         return code;
     }
-    match run(args) {
+    match run(args, registry) {
         Ok(Some(msg)) => {
             println!("{msg}");
             ExitCode::from(1)
@@ -855,7 +893,10 @@ pub(super) fn cmd_refine(args: &[String]) -> ExitCode {
         Err(e) => e.print_and_exit(),
     }
 }
-fn run(args: &[String]) -> Result<Option<String>, CliErr> {
+fn run(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> Result<Option<String>, CliErr> {
     let mut files: Vec<&String> = vec![];
     let (mut domain, mut design_domain, mut req_domain) = (None, None, None);
     let (mut enabled, mut live) = (false, false);
@@ -930,7 +971,11 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
         return Err(CliErr::msg("--liveness-steps must be >= 1"));
     }
     if let Some(name) = domain {
-        schema(name)?;
+        if crate::verified_domain_registry::resolve_verified_domain(registry, Some(name), None)
+            .is_none()
+        {
+            schema(name)?;
+        }
     }
     let cfg = SolverConfig {
         cadical: find_cadical()?,
@@ -940,8 +985,12 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
         cancel: None,
         parent_cancel: None,
     };
-    let (design, dd) = input(&cfg, Path::new(files[0]), design_domain.or(domain))?;
-    let (req, rd) = input(&cfg, Path::new(files[1]), req_domain.or(domain))?;
+    let (design, dd) = input(&cfg, Path::new(files[0]), design_domain.or(domain), registry)?;
+    let (req, rd) = input(&cfg, Path::new(files[1]), req_domain.or(domain), registry)?;
+    let tier2_domain = dd
+        .as_ref()
+        .and_then(|d| d.verified_domain.clone())
+        .or_else(|| rd.as_ref().and_then(|d| d.verified_domain.clone()));
     let terminal_parser = StateExpr::new(&design, "--terminal", None);
     let terminal = make_or(
         terminals
@@ -1025,15 +1074,39 @@ fn run(args: &[String]) -> Result<Option<String>, CliErr> {
     }
     if enabled {
         if let Some(msg) = deadlock(&cfg, &r, &m, &terminal, limit as usize).map_err(public)? {
+            if let Some(ref dname) = tier2_domain {
+                crate::verified_domain_registry::print_tier2_disclosure(
+                    dname,
+                    crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
+                    "Tier 2 native domain refinement check (1-step DRAT TV)",
+                    "anything not declared in the spec or mapping",
+                );
+            }
             return Ok(Some(msg));
         }
     }
     if live {
         if let Some(msg) = liveness(&cfg, &r, &m, steps.map(|n| n as usize)).map_err(public)? {
+            if let Some(ref dname) = tier2_domain {
+                crate::verified_domain_registry::print_tier2_disclosure(
+                    dname,
+                    crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
+                    "Tier 2 native domain refinement check (1-step DRAT TV)",
+                    "anything not declared in the spec or mapping",
+                );
+            }
             return Ok(Some(msg));
         }
     }
     println!("REFINES");
+    if let Some(ref dname) = tier2_domain {
+        crate::verified_domain_registry::print_tier2_disclosure(
+            dname,
+            crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
+            "Tier 2 native domain refinement check (1-step DRAT TV)",
+            "anything not declared in the spec or mapping",
+        );
+    }
     Ok(None)
 }
 

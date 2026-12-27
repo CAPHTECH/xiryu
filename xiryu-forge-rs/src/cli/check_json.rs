@@ -297,6 +297,8 @@ pub(super) fn domain_record(
     let level = match assurance {
         "declarative_tv_explore" => "declarative+tv+explore",
         "declarative_tv" => "declarative+tv",
+        "native_domain_tv_explore" => crate::verified_domain_spec::NATIVE_DOMAIN_ASSURANCE_TAG_EXPLORE,
+        "native_domain_tv" => crate::verified_domain_spec::NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY,
         other => other,
     };
     let w = array("reference_witness");
@@ -307,14 +309,24 @@ pub(super) fn domain_record(
             "everything".to_owned(),
         )
     } else {
-        agent::domain_scope_contract(
+        let (sc, unm) = agent::domain_scope_contract(
             status,
             mode,
             steps.unwrap_or_default() as usize,
             phase,
             assurance,
             t.or(w).map(<[Json]>::len),
-        )
+        );
+        let unm = if let Some(dname) = resp
+            .get("domain_name")
+            .and_then(Json::as_str)
+            .filter(|_| matches!(assurance, "native_domain_tv_explore" | "native_domain_tv"))
+        {
+            crate::verified_domain_registry::tier2_unmodeled_line(&unm, dname)
+        } else {
+            unm
+        };
+        (sc, unm)
     };
     let optional = |s: &str| {
         if s.is_empty() {

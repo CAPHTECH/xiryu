@@ -216,6 +216,14 @@ fn domain_evidence(assurance: &str) -> Option<(&'static str, &'static str)> {
             "the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) only; explicit-state explore() skipped or over budget",
             "a mistake in the shared declarative frontend (both sides come from one parse)",
         )),
+        "native_domain_tv_explore" => Some((
+            "the native domain frontend lowered directly to DeclarativeSpec/.xry and independent source-syntax BSemantics; 1-step DRAT TV passed and explicit-state explore() agrees",
+            "residual correlated-misreading risk between native domain Path A and Path B",
+        )),
+        "native_domain_tv" => Some((
+            "the native domain frontend lowered directly to DeclarativeSpec/.xry and independent source-syntax BSemantics; 1-step DRAT TV passed; explicit-state explore() skipped or over budget",
+            "residual correlated-misreading risk between native domain Path A and Path B",
+        )),
         _ => None,
     }
 }

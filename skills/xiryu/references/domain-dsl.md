@@ -57,6 +57,18 @@ xiryu diff --domain examples/declarative/order_flow.toml examples/declarative/ge
 ```
 Expect `check` exit `0` (`VERIFIED` with Tier 1 `external frontend origin: openapi-gen/3.1`), default `meta` exit `0` (1 synthetic target filtered, `route/orders:pay` passed), `meta --include-synthetic` exit `1` (`gen/scaffolding:settle` survived), and self-`diff` exit `0` (`MATCH`). What remains unchecked: lowering from the external frontend to `.dsl` is a trusted boundary, not proved by xiryu's 1-step DRAT TV.
 
+## Tier 2 native `VerifiedDomain` plugins vs. Tier 1 `external_frontend`
+
+Rust native high-assurance domains implementing `VerifiedDomain` (`xiryu-forge-rs/src/verified_domain_spec.rs`, registered in `verified_domain_registry.rs`, Issue #423) provide Tier 2 assurance:
+
+- Path A (`lower_to_decl`) emits a `DeclarativeSpec` lowered through `xiryu_decl_xry::emit_xry_checked` / `emit_xry` to `.xry`.
+- Path B (`build_reference_semantics`) parses the original domain source independently into `BSemantics` (no shared parser, AST, IR, or helpers).
+- Host wiring runs direct 1-step DRAT TV (`Path A == Path B`) across `check`, `meta`, `refine`, `diff`, `structure`, `capability`, `ambiguity`, and `conformance`; any mismatch fails closed with `DOMAIN MISMATCH` (exit 2) or `KernelRejected` (exit 4) with no single-path fallback.
+- `prove --domain <native>` is rejected cleanly with exit 2 without invoking `xiryu-tt`.
+- Tier 2 outputs `native_domain+tv+explore` or `native_domain+tv`, `evidence.surface: "native_verified_domain"`, `evidence.native_domain` (`direct_tv: true`, `shared_frontend: false`, `correlated_misreading_disclosed: true`), and appends `native_domain_correlated_misreading_risk` to `evidence.assumptions` and `unmodeled`. It does NOT emit Tier 1 `external_frontend`, and mixing Tier 1 `x.frontend.origin` with a Tier 2 domain fails closed with `TIER CONFLICT` (exit 2).
+- `sql_migration` is not yet migrated in Issue #423 (`default_verified_domain_registry()` starts empty until Issue #425).
+- What remains unchecked: residual correlated-misreading risk between Path A and Path B on the shared domain source specification (DRAT TV checks agreement between the two paths, not equivalence to external runtime/specification intent).
+
 ## SQL backfills
 
 Before checking a migration, use `domain sql-extract` to inspect which steps will enter the model.

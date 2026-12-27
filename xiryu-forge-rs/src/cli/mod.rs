@@ -374,6 +374,120 @@ fn check_solver() -> Result<SolverConfig, CliErr> {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn check_verified_domain_specs(
+    domain_name: &str,
+    specs: &[PathBuf],
+    auto_steps: Option<i64>,
+    emit_xry: Option<&Path>,
+    verbose: bool,
+    reference_timeout: Option<f64>,
+    require_reference: bool,
+    full_trace: bool,
+    evidence: bool,
+    mut output: check_json::Output,
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
+    if let Err(e) = output.probe() {
+        return e.print_and_exit();
+    }
+    let timeout_s = reference_timeout.unwrap_or(DEFAULT_REFERENCE_TIMEOUT_S);
+    if timeout_s.is_nan() || timeout_s < 0.0 {
+        return CliErr::msg("--reference-timeout must be a non-negative number (not NaN)")
+            .print_and_exit();
+    }
+    let cfg = match check_solver() {
+        Ok(c) => c,
+        Err(e) => return e.print_and_exit(),
+    };
+    let multi = specs.len() > 1;
+    let mut worst = 0i32;
+    for sp in specs {
+        let safe_path = tools::printable_str(&sp.to_string_lossy());
+        if multi && !output.stdout {
+            println!("=== {safe_path} ===");
+        }
+        let spec_text = match read_utf8_file(sp) {
+            Ok(t) => t,
+            Err(e) => {
+                let msg = tools::one_line(&match e {
+                    CliErr::Msg(m) | CliErr::Spec(m) => m,
+                });
+                report_domain_error(&mut output, multi, &safe_path, "ERROR", &msg, None);
+                worst = worst.max(2);
+                continue;
+            }
+        };
+        let (ok, resp, code) = crate::verified_domain_registry::check_verified_domain_spec(
+            &cfg,
+            registry,
+            domain_name,
+            &spec_text,
+            &safe_path,
+            auto_steps,
+            crate::verified_domain_registry::default_max_states(),
+            timeout_s.is_finite().then_some(timeout_s),
+            require_reference,
+            emit_xry.is_some(),
+            evidence,
+        );
+        if !ok {
+            let ekind = resp
+                .get("error_kind")
+                .and_then(Json::as_str)
+                .unwrap_or("tool");
+            let msg = resp
+                .get("message")
+                .and_then(Json::as_str)
+                .unwrap_or("native domain check failed");
+            let status_label = match ekind {
+                "spec" => "SPEC ERROR",
+                "annotation" => "ANNOTATION ERROR",
+                "domain_mismatch" => "DOMAIN MISMATCH",
+                "tier_conflict" => "TIER CONFLICT",
+                "kernel_rejected" => "REJECTED",
+                _ => "ERROR",
+            };
+            report_domain_error(&mut output, multi, &safe_path, status_label, &tools::one_line(msg), None);
+            worst = worst.max(code as i32);
+            continue;
+        }
+        let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
+        if let (Some(ep), Some(xry)) = (emit_xry, resp.get("xry").and_then(Json::as_str)) {
+            if let Err(e) = ep
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| fs::write(ep, xry.as_bytes()))
+            {
+                return CliErr::msg(format!("cannot write {}: {e}", ep.display())).print_and_exit();
+            }
+        }
+        if output.enabled() {
+            let mut rec = check_json::domain_record(
+                &safe_path,
+                status,
+                &resp,
+                None,
+                full_trace,
+                verbose,
+            );
+            if evidence {
+                if let Some(ev) = resp.get("evidence").cloned() {
+                    check_json::push_evidence(&mut rec, ev);
+                }
+            }
+            output.records.push(rec);
+        }
+        let printed_code = if output.stdout {
+            code as i32
+        } else {
+            print_domain_check_response(&resp, verbose, full_trace)
+        };
+        worst = worst.max(printed_code);
+    }
+    output.finish(Some(domain_name), worst)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn check_decl_specs(
     domain: &str,
     specs: &[PathBuf],
@@ -720,7 +834,11 @@ fn report_domain_error(
     }
 }
 
-fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
+fn cmd_check_with_registry(
+    args: &[String],
+    raw_args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     let refused = |e| check_json::refused(args, e);
     match help_scan::scan(args, &help_scan::CHECK) {
         help_scan::Scan::Help => {
@@ -892,8 +1010,16 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         )
         .print_and_exit();
     }
+    let has_auto_vdom = domain.is_none()
+        && specs.len() == 1
+        && crate::verified_domain_registry::resolve_verified_domain(
+            registry,
+            None,
+            specs.first().map(PathBuf::as_path),
+        )
+        .is_some();
     if emit_xry.is_some() {
-        if domain.is_none() {
+        if domain.is_none() && !has_auto_vdom {
             return CliErr::msg("--emit-xry requires --domain").print_and_exit();
         }
         if specs.len() > 1 {
@@ -901,6 +1027,7 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         }
     }
     if domain.is_none()
+        && !has_auto_vdom
         && (reference_timeout.is_some()
             || reference_memory.is_some()
             || require_reference
@@ -972,6 +1099,30 @@ fn cmd_check(args: &[String], raw_args: &[String]) -> ExitCode {
         }
     }
 
+    let resolved_vdom = crate::verified_domain_registry::resolve_verified_domain(
+        registry,
+        domain.as_deref(),
+        specs.first().map(PathBuf::as_path),
+    );
+    if let Some(vdom) = resolved_vdom {
+        if recheck_bundle || proof_bundle.is_some() {
+            return CliErr::msg("proof bundles are not supported with native VerifiedDomain specs")
+                .print_and_exit();
+        }
+        return check_verified_domain_specs(
+            vdom.name(),
+            &specs,
+            auto_steps,
+            emit_xry.as_deref(),
+            verbose,
+            reference_timeout,
+            require_reference,
+            full_trace,
+            evidence,
+            output,
+            registry,
+        );
+    }
     if let Some(ref dom) = domain {
         return check_decl_specs(
             dom,
@@ -1573,7 +1724,10 @@ fn cmd_recheck_bundle(
     exit
 }
 
-fn cmd_meta(args: &[String]) -> ExitCode {
+fn cmd_meta_with_registry(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::META) {
         return code;
     }
@@ -1750,6 +1904,59 @@ fn cmd_meta(args: &[String]) -> ExitCode {
         Err(e) => return e.print_and_exit(),
     };
     let (base_dir, source_name) = include_base_for_path(&spec_path);
+
+    if let Some(vdom) = crate::verified_domain_registry::resolve_verified_domain(
+        registry,
+        domain.as_deref(),
+        Some(&spec_path),
+    ) {
+        let cfg = SolverConfig {
+            cadical: match find_cadical() {
+                Ok(p) => p,
+                Err(e) => return e.print_and_exit(),
+            },
+            kernel: match find_kernel("XIRYU_KERNEL", "xiryu-kernel") {
+                Ok(p) => p,
+                Err(e) => return e.print_and_exit(),
+            },
+            threads: jobs.unwrap_or(4).clamp(1, 32) as usize,
+            skip_protocol_check: false,
+            cancel: None,
+            parent_cancel: None,
+        };
+        let src_name = source_name.unwrap_or_else(|| spec_path.display().to_string());
+        let (ok, resp) = crate::decl_meta::handle_verified_domain_meta(
+            &cfg,
+            registry,
+            vdom.name(),
+            &spec_text,
+            &src_name,
+            include_synthetic,
+            json_out.is_some(),
+        );
+        if !ok {
+            let msg = resp
+                .get("message")
+                .and_then(Json::as_str)
+                .unwrap_or("native domain meta failed");
+            let code = resp
+                .get("exit_code")
+                .and_then(Json::as_i64)
+                .unwrap_or(2)
+                .clamp(0, 255) as u8;
+            eprintln!("[xiryu] ERROR: {msg}");
+            return ExitCode::from(code);
+        }
+        if let Err(m) = write_report_then_logs(&resp, json_out.as_deref()) {
+            return CliErr::msg(m).print_and_exit();
+        }
+        let code = resp
+            .get("exit_code")
+            .and_then(Json::as_i64)
+            .unwrap_or(2)
+            .clamp(0, 255) as u8;
+        return ExitCode::from(code);
+    }
 
     if let Some(ref dom) = domain {
         if is_python_domain_dir(dom) {
@@ -1994,7 +2201,10 @@ fn cmd_forge(args: &[String]) -> ExitCode {
     }
 }
 
-fn cmd_prove(args: &[String]) -> ExitCode {
+fn cmd_prove_with_registry(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     if let Some(code) = help_scan::gate(args, &help_scan::PROVE) {
         return code;
     }
@@ -2064,6 +2274,23 @@ fn cmd_prove(args: &[String]) -> ExitCode {
             }
         }
         i += 1;
+    }
+
+    if let Some(ref dom_name) = domain {
+        if crate::verified_domain_registry::resolve_verified_domain(
+            registry,
+            Some(dom_name),
+            None,
+        )
+        .is_some()
+        {
+            if let Err(err) = crate::verified_domain_registry::reject_prove_for_verified_domain(
+                registry,
+                dom_name,
+            ) {
+                return crate::verified_domain_registry::print_verified_domain_error(&err);
+            }
+        }
     }
 
     if let Some(kind) = bridge_kind {
@@ -2896,6 +3123,19 @@ pub fn run_xiryu_cli() -> ExitCode {
 }
 
 pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
+    run_xiryu_args_with_registry(
+        raw_args,
+        &crate::verified_domain_registry::default_verified_domain_registry(),
+    )
+}
+
+/// Entrypoint accepting a custom [`DefaultVerifiedDomainRegistry`] so host crates and
+/// integration tests can exercise Tier 2 `VerifiedDomain` plugins across all 8 supported
+/// commands and confirm `prove --domain` rejection (Issue #423).
+pub fn run_xiryu_args_with_registry(
+    raw_args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     let Some(first) = raw_args.first().map(String::as_str) else {
         print_top_help_err();
         return ExitCode::from(2);
@@ -2918,17 +3158,17 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
             println!("xiryu {VERSION}");
             ExitCode::SUCCESS
         }
-        "check" => cmd_check(&raw_args[1..], raw_args),
-        "meta" => cmd_meta(&raw_args[1..]),
+        "check" => cmd_check_with_registry(&raw_args[1..], raw_args, registry),
+        "meta" => cmd_meta_with_registry(&raw_args[1..], registry),
         "forge" => cmd_forge(&raw_args[1..]),
-        "prove" => cmd_prove(&raw_args[1..]),
+        "prove" => cmd_prove_with_registry(&raw_args[1..], registry),
         "compose" => composition::run(&raw_args[1..]),
-        "diff" => diff::cmd_diff(&raw_args[1..]),
-        "capability" => capability::cmd_capability(&raw_args[1..]),
-        "ambiguity" => ambiguity::cmd_ambiguity(&raw_args[1..]),
+        "diff" => diff::cmd_diff_with_registry(&raw_args[1..], registry),
+        "capability" => capability::cmd_capability_with_registry(&raw_args[1..], registry),
+        "ambiguity" => ambiguity::cmd_ambiguity_with_registry(&raw_args[1..], registry),
         "judgment" => judgment::cmd_judgment(&raw_args[1..]),
-        "refine" => refine_cmd::cmd_refine(&raw_args[1..]),
-        "structure" => structure_audit::cmd_structure(&raw_args[1..]),
+        "refine" => refine_cmd::cmd_refine_with_registry(&raw_args[1..], registry),
+        "structure" => structure_audit::cmd_structure_with_registry(&raw_args[1..], registry),
         // `trace check` is native (Issue #137 P4b), also as `trace -- check` (argparse drops that `--` before
         // the subcommand). `trace refine` / `attest` and every other `trace` line (help,
         // a missing or unknown subcommand, options before it: argparse rejects or prints help for those before any
@@ -2943,7 +3183,7 @@ pub fn run_xiryu_args(raw_args: &[String]) -> ExitCode {
         }
         "guard" => guard::run(raw_args),
         "contract" => contract::run(&raw_args[1..]),
-        "conformance" => conformance_cmd::cmd_conformance(&raw_args[1..]),
+        "conformance" => conformance_cmd::cmd_conformance_with_registry(&raw_args[1..], registry),
         "distinguish" => distinguish_cmd::cmd_distinguish(&raw_args[1..]),
         "test" => match raw_args.get(1).map(String::as_str) {
             Some("plan") => test_plan::cmd_plan(&raw_args[2..]),

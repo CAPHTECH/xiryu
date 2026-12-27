@@ -133,12 +133,22 @@ pub fn is_kernel_certified(ev: &Json, status: &str) -> bool {
     if !solver_ok {
         return false;
     }
-    if ev.get("surface").and_then(Json::as_str) == Some("declarative_dsfl") {
-        let tv_status = stages
-            .get("dsfl_translation")
-            .and_then(|s| s.get("status"))
-            .and_then(Json::as_str);
-        return matches!(tv_status, Some("checked" | "not_applicable"));
+    match ev.get("surface").and_then(Json::as_str) {
+        Some("declarative_dsfl") => {
+            let tv_status = stages
+                .get("dsfl_translation")
+                .and_then(|s| s.get("status"))
+                .and_then(Json::as_str);
+            return matches!(tv_status, Some("checked" | "not_applicable"));
+        }
+        Some(crate::verified_domain_spec::NATIVE_DOMAIN_SURFACE) => {
+            let tv_status = stages
+                .get("dsfl_translation")
+                .and_then(|s| s.get("status"))
+                .and_then(Json::as_str);
+            return tv_status == Some("checked");
+        }
+        _ => {}
     }
     true
 }
@@ -197,6 +207,53 @@ pub fn apply_frontend_origins(ev: &mut Json, origins: &[String]) {
     use crate::meta_origin_impl::DefaultMetaOriginPolicy;
     use crate::meta_origin_spec::MetaOriginPolicy;
     DefaultMetaOriginPolicy.attach_origin_evidence(ev, origins);
+}
+
+/// Fail closed with `TierConflict` (exit 2) if an evidence record already carries Tier 1
+/// `external_frontend` disclosure (`Issue #423`).
+pub fn check_tier2_evidence_no_tier1_conflict(
+    ev: &Json,
+    domain_name: &str,
+    source_name: &str,
+) -> Result<(), crate::verified_domain_spec::VerifiedDomainError> {
+    use crate::meta_origin_spec::EXTERNAL_FRONTEND_ASSUMPTION;
+    use crate::verified_domain_spec::VerifiedDomainError;
+    let has_ext_obj = ev
+        .get("external_frontend")
+        .and_then(|v| v.get("present"))
+        .and_then(Json::as_bool)
+        == Some(true);
+    let has_ext_assumption = ev
+        .get("assumptions")
+        .and_then(Json::as_array)
+        .is_some_and(|arr| {
+            arr.iter()
+                .any(|item| item.as_str() == Some(EXTERNAL_FRONTEND_ASSUMPTION))
+        });
+    if has_ext_obj || has_ext_assumption {
+        return Err(VerifiedDomainError::TierConflict {
+            domain: domain_name.to_string(),
+            source_name: source_name.to_string(),
+            detail: "cannot combine Tier 1 external_frontend evidence with Tier 2 native_verified_domain".to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Idempotently attach Tier 2 `native_domain` disclosure for a verified native domain run
+/// without inserting Tier 1 `external_frontend` or flipping `kernel_certified` (`Issue #423`).
+pub fn apply_tier2_domain_evidence(
+    ev: &mut Json,
+    domain_name: &str,
+    source_name: &str,
+    level: crate::verified_domain_spec::Tier2Assurance,
+    tv_obligations: usize,
+) -> Result<(), crate::verified_domain_spec::VerifiedDomainError> {
+    use crate::verified_domain_impl::DefaultVerifiedDomainEngine;
+    use crate::verified_domain_spec::VerifiedDomainEngine;
+    check_tier2_evidence_no_tier1_conflict(ev, domain_name, source_name)?;
+    DefaultVerifiedDomainEngine.attach_tier2_evidence(ev, domain_name, level, tv_obligations);
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1638,5 +1695,77 @@ forbid a
         );
         attach_bridge_metadata(&mut decl_tv_fail, "VERIFIED", Some("bmc"), Some(1), None, &[]);
         assert_eq!(decl_tv_fail.get("kernel_certified").and_then(Json::as_bool), Some(false));
+
+        // Tier 2 native_verified_domain: checked TV + solver ok -> certified; not_applicable -> false.
+        let mut t2_ok = decl_evidence(
+            "executed",
+            &DeclTvEvidence::Pass { obligations_checked: 2 },
+            true,
+            Some(&spec),
+            None,
+            Some(&out),
+            false,
+            false,
+            &ExplicitOutcome::NotRun,
+        );
+        apply_tier2_domain_evidence(
+            &mut t2_ok,
+            "fixture_sm",
+            "a.fsmx",
+            crate::verified_domain_spec::Tier2Assurance::NativeDomainTvExplore,
+            2,
+        )
+        .unwrap();
+        attach_bridge_metadata(&mut t2_ok, "VERIFIED", Some("bmc"), Some(1), None, &[]);
+        assert_eq!(
+            t2_ok.get("surface").and_then(Json::as_str),
+            Some(crate::verified_domain_spec::NATIVE_DOMAIN_SURFACE)
+        );
+        assert_eq!(t2_ok.get("kernel_certified").and_then(Json::as_bool), Some(true));
+        assert!(t2_ok.get("external_frontend").is_none());
+        assert_eq!(
+            t2_ok.get("native_domain").and_then(|v| v.get("assurance")).and_then(Json::as_str),
+            Some(crate::verified_domain_spec::NATIVE_DOMAIN_ASSURANCE_TAG_EXPLORE)
+        );
+        assert_eq!(
+            t2_ok.get("shared_frontend").and_then(|v| v.get("present")).and_then(Json::as_bool),
+            Some(false)
+        );
+
+        let mut t2_na = decl_evidence(
+            "executed",
+            &DeclTvEvidence::NotApplicable,
+            true,
+            Some(&spec),
+            None,
+            Some(&out),
+            false,
+            false,
+            &ExplicitOutcome::NotRun,
+        );
+        apply_tier2_domain_evidence(
+            &mut t2_na,
+            "fixture_sm",
+            "a.fsmx",
+            crate::verified_domain_spec::Tier2Assurance::None,
+            0,
+        )
+        .unwrap();
+        attach_bridge_metadata(&mut t2_na, "VERIFIED", Some("bmc"), Some(1), None, &[]);
+        assert_eq!(t2_na.get("kernel_certified").and_then(Json::as_bool), Some(false));
+
+        // Reject mixing Tier 1 external_frontend with Tier 2 native_verified_domain.
+        let mut t1_conflict = t2_ok.clone();
+        apply_frontend_origins(&mut t1_conflict, &["gen/1.0".to_string()]);
+        let err = apply_tier2_domain_evidence(
+            &mut t1_conflict,
+            "fixture_sm",
+            "a.fsmx",
+            crate::verified_domain_spec::Tier2Assurance::NativeDomainTv,
+            2,
+        )
+        .expect_err("Tier 1 + Tier 2 must fail closed");
+        assert_eq!(err.exit_code(), 2);
+        assert!(err.to_string().contains("TIER CONFLICT"), "{err}");
     }
 }

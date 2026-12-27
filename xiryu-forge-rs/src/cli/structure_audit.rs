@@ -1,7 +1,7 @@
 //! Native counterpart of structure_audit.py. Every negative symbolic result requires
 //! kernel acceptance, and witnesses are replayed before any report is printed.
 use super::{
-    decl_expr::{display_name, to_xry_expr},
+    decl_expr::{display_name, to_xry_expr_opt},
     tools::{self, printable_str as printable, CliErr},
 };
 use crate::sql_extract::py_repr;
@@ -227,7 +227,10 @@ fn canonical_ref_key(text: &str) -> String {
     out
 }
 
-pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
+pub(super) fn cmd_structure_with_registry(
+    args: &[String],
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> ExitCode {
     if let Some(code) = super::help_scan::gate(args, &super::help_scan::STRUCTURE) {
         return code;
     }
@@ -236,23 +239,31 @@ pub(super) fn cmd_structure(args: &[String]) -> ExitCode {
         Err(Error::Cli(e)) => return e.print_and_exit(),
         Err(_) => unreachable!(),
     };
+    let is_verified = crate::verified_domain_registry::resolve_verified_domain(
+        registry,
+        options.domain.as_deref(),
+        Some(Path::new(&options.path)),
+    )
+    .is_some();
     if let Some(domain) = &options.domain {
-        // A bare name means the checkout's Python DSFL first, as in native `check`, so a local `./NAME/domain.toml`
-        // cannot shadow it; a qualified path (`./NAME`, `x.toml`) still selects that schema.
-        if !tools::looks_like_schema_path(domain) && tools::is_python_domain_dir(domain) {
-            // Issue #137 P2c: the Python structure auditor is gone. Audit the .xry that `check --domain`
-            // lowers (gated and translation-validated there) instead.
-            return CliErr::msg(format!(
-                "domain {domain:?} is a Python DSFL; `xiryu structure --domain` supports declarative .toml DSFLs only. \
-                 Emit the translated .xry and audit it: `xiryu check --domain {domain} --emit-xry out.xry SPEC`, then `xiryu structure out.xry`"
-            ))
-            .print_and_exit();
-        }
-        if !tools::is_declarative_domain_arg(domain) {
-            return tools::unknown_domain_err(domain).print_and_exit();
+        if !is_verified {
+            // A bare name means the checkout's Python DSFL first, as in native `check`, so a local `./NAME/domain.toml`
+            // cannot shadow it; a qualified path (`./NAME`, `x.toml`) still selects that schema.
+            if !tools::looks_like_schema_path(domain) && tools::is_python_domain_dir(domain) {
+                // Issue #137 P2c: the Python structure auditor is gone. Audit the .xry that `check --domain`
+                // lowers (gated and translation-validated there) instead.
+                return CliErr::msg(format!(
+                    "domain {domain:?} is a Python DSFL; `xiryu structure --domain` supports declarative .toml DSFLs only. \
+                     Emit the translated .xry and audit it: `xiryu check --domain {domain} --emit-xry out.xry SPEC`, then `xiryu structure out.xry`"
+                ))
+                .print_and_exit();
+            }
+            if !tools::is_declarative_domain_arg(domain) {
+                return tools::unknown_domain_err(domain).print_and_exit();
+            }
         }
     }
-    let res = audit(options);
+    let res = audit_with_registry(options, &validate_translation, registry);
     if crate::solver::is_interrupted() {
         return ExitCode::from(130);
     }
@@ -286,13 +297,18 @@ fn tv_gate(tv: crate::tv::TvOutput, path: &str, domain: &str) -> Result<()> {
 struct Model {
     spec: Spec,
     cfg: SolverConfig,
-    domain: Option<(DeclarativeSpec, DeclarativeSchema)>,
+    domain: Option<(DeclarativeSpec, Option<DeclarativeSchema>)>,
+    verified_domain: Option<String>,
     names: Vec<String>,
     labels: Vec<String>,
     rule_start: usize,
 }
 impl Model {
-    fn load(o: &Options, tv: &TvFn<'_>) -> Result<Self> {
+    fn load(
+        o: &Options,
+        tv: &TvFn<'_>,
+        registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+    ) -> Result<Self> {
         let path = Path::new(&o.path);
         let cfg = SolverConfig {
             cadical: tools::find_cadical()?,
@@ -303,7 +319,63 @@ impl Model {
             parent_cancel: None,
         };
         verify_kernel_protocol(&cfg.kernel)?;
-        let (spec, domain, labels, names) = if let Some(d) = &o.domain {
+        let mut verified_domain = None;
+        let (spec, domain, labels, names) = if let Some(vdom) =
+            crate::verified_domain_registry::resolve_verified_domain(
+                registry,
+                o.domain.as_deref(),
+                Some(path),
+            )
+        {
+            let (_, file) = super::structure_source(path);
+            let src_name = file.unwrap_or_else(|| o.path.clone());
+            let loaded = crate::verified_domain_registry::load_verified_domain_model(
+                registry,
+                crate::verified_domain_spec::VerifiedDomainCommand::Structure,
+                vdom.name(),
+                &super::read_utf8_file(path)?,
+                &src_name,
+                &cfg,
+            )
+            .map_err(|e| match e {
+                crate::verified_domain_spec::VerifiedDomainError::KernelRejected { .. } => {
+                    Error::Rejected(e.to_string())
+                }
+                other => Error::Cli(CliErr::msg(other.to_string())),
+            })?;
+            let mut spec = loaded.spec;
+            let decl = loaded.bundle.decl;
+            let mut labels = Vec::new();
+            let mut actions = Vec::new();
+            for (axry, alabel, is_st) in decl.effective_action_entries() {
+                if is_st {
+                    continue;
+                }
+                actions.push(
+                    spec.actions
+                        .iter()
+                        .find(|x| x.name == axry)
+                        .ok_or("missing translated action")?
+                        .clone(),
+                );
+                labels.push(alabel);
+            }
+            spec.actions = actions;
+            if spec.actions.is_empty() && spec.transitions.is_empty() {
+                spec.transitions.push(Ast::Const(false))
+            }
+            let names = spec
+                .decls
+                .iter()
+                .map(|v| {
+                    decl.find_decl_by_xry_name(&v.name)
+                        .map(|x| display_name(&x))
+                        .ok_or("missing translated variable")
+                })
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            verified_domain = Some(loaded.domain_name);
+            (spec, Some((decl, None)), labels, names)
+        } else if let Some(d) = &o.domain {
             let schema = load_declarative_schema_from_source(
                 &tools::resolve_schema_source_arg(d),
                 None,
@@ -355,7 +427,7 @@ impl Model {
                         .ok_or("missing translated variable")
                 })
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            (spec, Some((decl, schema)), labels, names)
+            (spec, Some((decl, Some(schema))), labels, names)
         } else {
             let spec = super::parse_xry_file_as(path, super::structure_source(path))?;
             // Exit (Issue #119): actions and witness states name instances and map cells publicly.
@@ -388,6 +460,7 @@ impl Model {
             spec,
             cfg,
             domain,
+            verified_domain,
             labels,
             names,
             rule_start,
@@ -501,7 +574,7 @@ impl Model {
     }
     fn expr(&self, s: &str, int: bool, k: &str) -> Result<String> {
         match &self.domain {
-            Some((d, schema)) => Ok(to_xry_expr(d, schema, crate::py_text::py_strip(s), int).map_err(CliErr::spec)?),
+            Some((d, schema)) => Ok(to_xry_expr_opt(d, schema.as_ref(), crate::py_text::py_strip(s), int).map_err(CliErr::spec)?),
             None => {
                 // `structure_audit._xry_cli_expr` (Issue #119): an internal name is refused as written.
                 if !self.spec.public_names.is_empty() {
@@ -2034,12 +2107,21 @@ impl Model {
 /// in tests.
 type TvFn<'a> = dyn Fn(&SolverConfig, &BSemantics, &Spec) -> std::result::Result<crate::tv::TvOutput, SolveError> + 'a;
 
-fn audit(o: Options) -> Result<(u8, Vec<String>)> {
-    audit_with(o, &validate_translation)
+#[cfg(test)]
+fn audit_with(o: Options, tv: &TvFn<'_>) -> Result<(u8, Vec<String>)> {
+    audit_with_registry(
+        o,
+        tv,
+        &crate::verified_domain_registry::default_verified_domain_registry(),
+    )
 }
 
-fn audit_with(o: Options, tv: &TvFn<'_>) -> Result<(u8, Vec<String>)> {
-    let m = Model::load(&o, tv)?;
+fn audit_with_registry(
+    o: Options,
+    tv: &TvFn<'_>,
+    registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
+) -> Result<(u8, Vec<String>)> {
+    let m = Model::load(&o, tv, registry)?;
     let actions = m.select(&o)?;
     let terminals = std::cell::LazyCell::new(|| StateExpr::new(&m.spec, "--terminal", None));
     let terminal = make_or(
@@ -2111,6 +2193,22 @@ fn audit_with(o: Options, tv: &TvFn<'_>) -> Result<(u8, Vec<String>)> {
         })
         .unwrap_or_default();
     let mut out = vec![format!("[structure] Spec: {}{domain}", printable(&o.path))];
+    if let Some(ref dname) = m.verified_domain {
+        out.push(format!(
+            "[xiryu] Assurance: {}",
+            crate::verified_domain_registry::tier2_assurance_line(
+                dname,
+                crate::verified_domain_spec::Tier2Assurance::NativeDomainTv
+            )
+        ));
+        out.push(format!(
+            "[xiryu] Scope: Tier 2 native domain structure audit (1-step DRAT TV); unmodeled: {}",
+            crate::verified_domain_registry::tier2_unmodeled_line(
+                "anything not declared in the spec or audited property",
+                dname
+            )
+        ));
+    }
     let mut failed = false;
     if !o.checks.is_empty() {
         let explicit = !o.actions.is_empty();

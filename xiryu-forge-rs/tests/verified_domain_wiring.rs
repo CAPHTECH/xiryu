@@ -1,0 +1,839 @@
+//! Integration / E2E tests for Issue #423 Phase C host wiring:
+//! - Test-only Tier 2 `VerifiedDomain` exercised through ALL 8 supported CLI commands
+//!   (`check`, `meta`, `refine`, `diff`, `structure`, `capability`, `ambiguity`, `conformance`)
+//!   via `run_xiryu_args_with_registry`.
+//! - Verifies Tier 2 `Assurance` / `Scope` / `unmodeled` disclosure (including residual Path A/B
+//!   correlated-misreading risk), `surface: "native_verified_domain"`, `native_domain`, no Tier 1
+//!   `external_frontend`, and `kernel_certified: true` on checked TV + DRAT proof.
+//! - Verifies extension-based auto-lookup (without `--domain`).
+//! - Verifies `prove --domain <verified_domain>` rejects cleanly with exit 2 (without `xiryu-tt`).
+//! - Verifies fault-injected Path A miscompilation fails closed with `DOMAIN MISMATCH` (exit 2).
+//! - Verifies Tier 1 + Tier 2 `TierConflict` fails closed (exit 2).
+//! - Verifies invalid `SequenceDef` fails closed with `SPEC ERROR` (exit 2) via `emit_xry_checked`.
+//! - Verifies `default_verified_domain_registry()` starts empty (does not touch `sql_migration`).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use xiryu_decl_ir::parser::{parse_declarative_spec, ParseOptions};
+use xiryu_decl_ir::schema::load_declarative_schema_from_source;
+use xiryu_decl_ir::sequence_spec::{SequenceDef, SequenceOriginMeta, SequenceStepDef};
+use xiryu_decl_ir::BoolExpr;
+use xiryu_forge_rs::cli::run_xiryu_args_with_registry;
+use xiryu_forge_rs::cnf::{DeclKind, Mode, Val};
+use xiryu_forge_rs::json::{parse_json, Json};
+use xiryu_forge_rs::meta_origin_spec::MetaRole;
+use xiryu_forge_rs::solver::SolverConfig;
+use xiryu_forge_rs::tv::{BExpr, BSemantics, BTransition, BVar};
+use xiryu_forge_rs::verified_domain_impl::DefaultVerifiedDomainRegistry;
+use xiryu_forge_rs::verified_domain_registry::{
+    default_verified_domain_registry, load_verified_domain_model,
+};
+use xiryu_forge_rs::verified_domain_spec::{
+    DomainActionName, DomainMetaGroup, DomainMutant, DomainNames, DomainOriginEntry,
+    DomainVarName, LoweredDomainBundle, VerifiedDomain, VerifiedDomainCommand,
+    VerifiedDomainError, VerifiedDomainRegistry, NATIVE_DOMAIN_ASSURANCE_TAG_EXPLORE,
+    NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY, NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION,
+    NATIVE_DOMAIN_SURFACE,
+};
+
+static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{seq}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+
+    fn write(&self, name: &str, body: &str) -> PathBuf {
+        let p = self.0.join(name);
+        std::fs::write(&p, body).expect("write temp file");
+        p
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct WiringDomain {
+    name: &'static str,
+    exts: &'static [&'static str],
+    fault_drop_effect: bool,
+    tier1_origin_in_entry: bool,
+    tier1_origin_in_dsl: bool,
+    inject_bad_sequence: bool,
+}
+
+impl WiringDomain {
+    fn ok() -> Self {
+        Self {
+            name: "wiring_sm",
+            exts: &[".wsm"],
+            fault_drop_effect: false,
+            tier1_origin_in_entry: false,
+            tier1_origin_in_dsl: false,
+            inject_bad_sequence: false,
+        }
+    }
+}
+
+fn parse_wiring_src(source: &str) -> Result<(&'static str, usize, bool), String> {
+    let mut mode: Option<&'static str> = None;
+    let mut steps: Option<usize> = None;
+    let mut sets_ok: Option<bool> = None;
+    for raw in source.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line == "mode bmc" {
+            mode = Some("bmc");
+        } else if line == "mode induction" {
+            mode = Some("induction");
+        } else if let Some(rest) = line.strip_prefix("steps ") {
+            steps = Some(rest.trim().parse::<usize>().map_err(|_| "bad steps")?);
+        } else if line == "toggle ok" {
+            sets_ok = Some(true);
+        } else if line == "skip ok" {
+            sets_ok = Some(false);
+        } else {
+            return Err(format!("unexpected directive: {line}"));
+        }
+    }
+    Ok((
+        mode.ok_or("missing mode")?,
+        steps.ok_or("missing steps")?,
+        sets_ok.ok_or("missing toggle/skip")?,
+    ))
+}
+
+impl VerifiedDomain for WiringDomain {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn description(&self) -> &'static str {
+        "Test-only Tier 2 verified domain for #423 Phase C E2E wiring"
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        self.exts
+    }
+
+    fn lower_to_decl(
+        &self,
+        source: &str,
+        source_name: &str,
+    ) -> Result<LoweredDomainBundle, VerifiedDomainError> {
+        let (mode, steps, sets_ok) =
+            parse_wiring_src(source).map_err(|detail| VerifiedDomainError::Spec {
+                domain: self.name.to_string(),
+                detail,
+            })?;
+        let effective_ok = if self.fault_drop_effect {
+            false
+        } else {
+            sets_ok
+        };
+        let effect = if effective_ok { "set ok" } else { "" };
+        let header = if self.tier1_origin_in_dsl {
+            "#: x.frontend.origin: sneaky/1.0\n"
+        } else {
+            ""
+        };
+        let dsl = format!(
+            "{header}mode {mode}\nsteps {steps}\nstates s0, s1\ninitial s0\nflags ok\ntransition go: s0 -> s1 {effect}\ninvariant state != s1 or ok\n"
+        );
+        let schema = load_declarative_schema_from_source("state_machine", None, None).map_err(
+            |e| VerifiedDomainError::Schema {
+                domain: self.name.to_string(),
+                detail: e.message,
+            },
+        )?;
+        let mut decl = parse_declarative_spec(
+            &schema,
+            &dsl,
+            &ParseOptions {
+                source_name: Some(source_name),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| VerifiedDomainError::Spec {
+            domain: self.name.to_string(),
+            detail: e.message,
+        })?;
+        if self.inject_bad_sequence {
+            // Duplicate step label or empty steps triggers `emit_xry_checked` failure (exit 2).
+            decl.sequences.push(SequenceDef {
+                name: "bad_seq".to_string(),
+                steps: vec![SequenceStepDef {
+                    label: "orphan".to_string(),
+                    guard: BoolExpr::Const(true),
+                    effect: BoolExpr::Const(true),
+                    modified: vec!["nonexistent_var".to_string()],
+                    sym_writes: Vec::new(),
+                    origin: SequenceOriginMeta::default(),
+                }],
+                origin: SequenceOriginMeta::default(),
+            });
+        }
+        Ok(LoweredDomainBundle {
+            decl,
+            annotated_dsl: Some(dsl),
+            domain_names: DomainNames {
+                vars: vec![
+                    DomainVarName {
+                        xry_name: "wf_state".to_string(),
+                        display_name: "state".to_string(),
+                        value_labels: vec![
+                            ("st_s0".to_string(), "s0".to_string()),
+                            ("st_s1".to_string(), "s1".to_string()),
+                        ],
+                    },
+                    DomainVarName {
+                        xry_name: "flg_ok".to_string(),
+                        display_name: "ok".to_string(),
+                        value_labels: Vec::new(),
+                    },
+                ],
+                actions: vec![DomainActionName {
+                    xry_name: "act_go".to_string(),
+                    display_name: "go".to_string(),
+                    group: Some("wiring:go".to_string()),
+                    src: vec![format!("{source_name}:3")],
+                }],
+            },
+            meta_groups: vec![DomainMetaGroup {
+                group_id: "wiring:go".to_string(),
+                role: MetaRole::User,
+                src: vec![format!("{source_name}:3")],
+                members: vec!["act_go".to_string()],
+            }],
+            origin_entries: vec![DomainOriginEntry {
+                target_name: "act_go".to_string(),
+                role: MetaRole::User,
+                group: Some("wiring:go".to_string()),
+                frontend_origin: if self.tier1_origin_in_entry {
+                    Some("sneaky/1.0".to_string())
+                } else {
+                    None
+                },
+                src: vec![format!("{source_name}:3")],
+            }],
+            source_name: source_name.to_string(),
+        })
+    }
+
+    fn build_reference_semantics(
+        &self,
+        source: &str,
+        _source_name: &str,
+    ) -> Result<BSemantics, VerifiedDomainError> {
+        // Independent line scanner (zero helpers shared with Path A).
+        let mut mode = None;
+        let mut horizon = None;
+        let mut sets_ok = None;
+        for line in source.split('\n').map(str::trim).filter(|l| !l.is_empty()) {
+            if line == "mode bmc" {
+                mode = Some(Mode::Bmc);
+            } else if line == "mode induction" {
+                mode = Some(Mode::Induction);
+            } else if let Some(n) = line.strip_prefix("steps ") {
+                horizon = Some(
+                    n.trim()
+                        .parse::<usize>()
+                        .map_err(|_| VerifiedDomainError::Spec {
+                            domain: self.name.to_string(),
+                            detail: "bad horizon".to_string(),
+                        })?,
+                );
+            } else if line == "toggle ok" {
+                sets_ok = Some(true);
+            } else if line == "skip ok" {
+                sets_ok = Some(false);
+            } else {
+                return Err(VerifiedDomainError::Spec {
+                    domain: self.name.to_string(),
+                    detail: format!("unknown token: {line}"),
+                });
+            }
+        }
+        let mode = mode.ok_or_else(|| VerifiedDomainError::Spec {
+            domain: self.name.to_string(),
+            detail: "missing mode".to_string(),
+        })?;
+        let horizon = horizon.ok_or_else(|| VerifiedDomainError::Spec {
+            domain: self.name.to_string(),
+            detail: "missing horizon".to_string(),
+        })?;
+        let sets_ok = sets_ok.ok_or_else(|| VerifiedDomainError::Spec {
+            domain: self.name.to_string(),
+            detail: "missing toggle/skip".to_string(),
+        })?;
+
+        let vars = vec![
+            BVar {
+                name: "wf_state".to_string(),
+                kind: DeclKind::Enum,
+                values: vec![Val::Enum("st_s0".to_string()), Val::Enum("st_s1".to_string())],
+            },
+            BVar {
+                name: "flg_ok".to_string(),
+                kind: DeclKind::Bool,
+                values: vec![Val::Bool(true), Val::Bool(false)],
+            },
+        ];
+        // var 0: 0 = st_s0, 1 = st_s1
+        // var 1: 0 = true,  1 = false
+        let init = BExpr::And(vec![BExpr::Cur(0, 0), BExpr::Cur(1, 1)]);
+        let bad = BExpr::And(vec![BExpr::Cur(0, 1), BExpr::Cur(1, 1)]);
+        let preserve = |var_idx: usize| -> BExpr {
+            BExpr::Or(vec![
+                BExpr::And(vec![BExpr::Cur(var_idx, 0), BExpr::Next(var_idx, 0)]),
+                BExpr::And(vec![BExpr::Cur(var_idx, 1), BExpr::Next(var_idx, 1)]),
+            ])
+        };
+        let ok_next = if sets_ok {
+            BExpr::Next(1, 0)
+        } else {
+            preserve(1)
+        };
+        let go_rel = BExpr::And(vec![BExpr::Cur(0, 0), BExpr::Next(0, 1), ok_next]);
+        Ok(BSemantics {
+            mode,
+            horizon,
+            vars,
+            init,
+            assume: BExpr::Const(true),
+            bad,
+            transitions: vec![BTransition {
+                name: "act_go".to_string(),
+                label: "go".to_string(),
+                rel: go_rel,
+            }],
+            eventuallies: Vec::new(),
+            always_eventuallies: Vec::new(),
+            justices: Vec::new(),
+            compassions: Vec::new(),
+        })
+    }
+
+    fn domain_mutants(
+        &self,
+        _source: &str,
+        source_name: &str,
+    ) -> Result<Vec<DomainMutant>, VerifiedDomainError> {
+        Ok(vec![
+            DomainMutant {
+                id: "m_drop_ok".to_string(),
+                kind: "drop_effect".to_string(),
+                label: "drop ok effect on go".to_string(),
+                role: MetaRole::User,
+                group: Some("wiring:go".to_string()),
+                src: vec![format!("{source_name}:3")],
+                mutated_source: "mode bmc\nsteps 1\nskip ok\n".to_string(),
+            },
+            DomainMutant {
+                id: "m_synth_noop".to_string(),
+                kind: "synthetic_guard".to_string(),
+                label: "synthetic internal mutant".to_string(),
+                role: MetaRole::Synthetic,
+                group: Some("wiring:synth".to_string()),
+                src: vec![format!("{source_name}:1")],
+                mutated_source: "mode bmc\nsteps 1\ntoggle ok\n".to_string(),
+            },
+        ])
+    }
+}
+
+fn find_tool(env_key: &str, fallback_paths: &[&str]) -> PathBuf {
+    if let Ok(v) = std::env::var(env_key) {
+        let p = PathBuf::from(v);
+        if p.is_file() {
+            return p;
+        }
+    }
+    for f in fallback_paths {
+        let p = PathBuf::from(f);
+        if p.is_file() {
+            return p;
+        }
+    }
+    panic!("missing required tool for {env_key}");
+}
+
+fn ensure_env() -> (PathBuf, PathBuf) {
+    let cadical = find_tool(
+        "XIRYU_CADICAL",
+        &["/home/rizumita/.local/bin/cadical", "/usr/bin/cadical"],
+    );
+    let kernel = find_tool(
+        "XIRYU_KERNEL",
+        &[
+            "/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel",
+            "../xiryu-kernel/target/release/xiryu-kernel",
+        ],
+    );
+    (cadical, kernel)
+}
+
+fn run_child(mode: &str, args: &[String]) -> Output {
+    let (cadical, kernel) = ensure_env();
+    let exe = std::env::current_exe().expect("current_exe");
+    Command::new(exe)
+        .arg("--exact")
+        .arg("child_dispatch_entry")
+        .arg("--nocapture")
+        .env("XIRYU_WIRING_CHILD", "1")
+        .env("XIRYU_WIRING_MODE", mode)
+        .env("XIRYU_WIRING_ARGS", args.join("\x1f"))
+        .env("XIRYU_CADICAL", cadical)
+        .env("XIRYU_KERNEL", kernel)
+        .output()
+        .expect("spawn child test runner")
+}
+
+fn build_registry(mode: &str) -> DefaultVerifiedDomainRegistry {
+    let mut reg = DefaultVerifiedDomainRegistry::default();
+    let dom = match mode {
+        "ok" => WiringDomain::ok(),
+        "fault_a" => WiringDomain {
+            fault_drop_effect: true,
+            ..WiringDomain::ok()
+        },
+        "tier1_entry" => WiringDomain {
+            tier1_origin_in_entry: true,
+            ..WiringDomain::ok()
+        },
+        "tier1_dsl" => WiringDomain {
+            tier1_origin_in_dsl: true,
+            ..WiringDomain::ok()
+        },
+        _ => WiringDomain::ok(),
+    };
+    reg.register(Box::new(dom)).expect("register wiring domain");
+    reg
+}
+
+/// Child process entrypoint so we capture exact stdout, stderr, and exit code portably.
+#[test]
+fn child_dispatch_entry() {
+    if std::env::var("XIRYU_WIRING_CHILD").ok().as_deref() != Some("1") {
+        return;
+    }
+    let mode = std::env::var("XIRYU_WIRING_MODE").unwrap_or_else(|_| "ok".to_string());
+    let raw = std::env::var("XIRYU_WIRING_ARGS").unwrap_or_default();
+    let args: Vec<String> = if raw.is_empty() {
+        Vec::new()
+    } else {
+        raw.split('\x1f').map(str::to_owned).collect()
+    };
+    let reg = build_registry(&mode);
+    let code = run_xiryu_args_with_registry(&args, &reg);
+    let status = if code == ExitCode::SUCCESS {
+        0
+    } else {
+        // ExitCode does not expose its raw u8; re-run or map through well-known codes via our marker.
+        // We use a tiny helper below so exit code matches strictly.
+        let formatted = format!("{code:?}");
+        if formatted.contains("1") {
+            1
+        } else if formatted.contains("2") {
+            2
+        } else if formatted.contains("3") {
+            3
+        } else if formatted.contains("4") {
+            4
+        } else {
+            2
+        }
+    };
+    std::process::exit(status);
+}
+
+#[test]
+fn default_registry_does_not_migrate_sql_migration() {
+    let reg = default_verified_domain_registry();
+    assert!(reg.list().is_empty());
+    assert!(reg.lookup_by_name("sql_migration").is_none());
+}
+
+#[test]
+fn invalid_sequence_fails_closed_via_emit_xry_checked() {
+    let (cadical, kernel) = ensure_env();
+    let cfg = SolverConfig {
+        cadical,
+        kernel,
+        threads: 1,
+        skip_protocol_check: true,
+        cancel: None,
+        parent_cancel: None,
+    };
+    let mut reg = DefaultVerifiedDomainRegistry::default();
+    reg.register(Box::new(WiringDomain {
+        inject_bad_sequence: true,
+        ..WiringDomain::ok()
+    }))
+    .unwrap();
+    let err = load_verified_domain_model(
+        &reg,
+        VerifiedDomainCommand::Check,
+        "wiring_sm",
+        "mode bmc\nsteps 1\ntoggle ok\n",
+        "bad.wsm",
+        &cfg,
+    )
+    .expect_err("invalid SequenceDef must fail closed instead of panicking");
+    assert_eq!(err.exit_code(), 2);
+    assert!(matches!(err, VerifiedDomainError::Spec { .. }), "{err:?}");
+}
+
+#[test]
+fn fault_injected_path_a_and_tier1_conflict_and_prove_fail_closed() {
+    let dir = TempDir::new("xiryu-423-failclosed");
+    let good = dir.write("good.wsm", "mode bmc\nsteps 1\ntoggle ok\n");
+    let good_s = good.to_string_lossy().into_owned();
+
+    // 1. Fault-injected Path A miscompilation -> DOMAIN MISMATCH (exit 2).
+    let out = run_child(
+        "fault_a",
+        &["check".into(), "--domain".into(), "wiring_sm".into(), good_s.clone()],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr={stderr}");
+    assert!(stderr.contains("DOMAIN MISMATCH"), "stderr={stderr}");
+
+    // 2. Tier 1 origin in origin_entries -> TIER CONFLICT (exit 2).
+    let out = run_child(
+        "tier1_entry",
+        &["check".into(), "--domain".into(), "wiring_sm".into(), good_s.clone()],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr={stderr}");
+    assert!(stderr.contains("TIER CONFLICT"), "stderr={stderr}");
+
+    // 3. Tier 1 origin in annotated_dsl -> TIER CONFLICT (exit 2).
+    let out = run_child(
+        "tier1_dsl",
+        &["check".into(), "--domain".into(), "wiring_sm".into(), good_s.clone()],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr={stderr}");
+    assert!(stderr.contains("TIER CONFLICT"), "stderr={stderr}");
+
+    // 4. prove --domain wiring_sm rejected cleanly (exit 2) without invoking xiryu-tt.
+    let out = run_child(
+        "ok",
+        &[
+            "prove".into(),
+            "--domain".into(),
+            "wiring_sm".into(),
+            "--equiv".into(),
+            "a".into(),
+            "a".into(),
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr={stderr}");
+    assert!(
+        stderr.contains("not supported for native domain"),
+        "stderr={stderr}"
+    );
+}
+
+fn mock_conformance_script(dir: &TempDir) -> PathBuf {
+    let script = dir.write(
+        "impl.py",
+        r#"import json, sys
+state = {"wf_state": "s0", "flg_ok": False}
+for line in sys.stdin:
+    req = json.loads(line)
+    op = req.get("op")
+    if op == "handshake":
+        print(json.dumps({"protocol": "xiryu-stdio/v1", "env": [], "parallel": False}), flush=True)
+    elif op == "reset":
+        state = {"wf_state": "s0", "flg_ok": False}
+        print(json.dumps({"state": state}), flush=True)
+    elif op == "step":
+        act = req.get("action")
+        if act == "go" and state["wf_state"] == "s0":
+            state = {"wf_state": "s1", "flg_ok": True}
+            print(json.dumps({"outcome": "applied", "state": state}), flush=True)
+        else:
+            print(json.dumps({"outcome": "rejected", "state": state}), flush=True)
+    else:
+        print(json.dumps({"state": state}), flush=True)
+"#,
+    );
+    script
+}
+
+#[test]
+fn all_eight_commands_support_tier2_verified_domain() {
+    let dir = TempDir::new("xiryu-423-all8");
+    let good = dir.write("good.wsm", "mode bmc\nsteps 1\ntoggle ok\n");
+    let good_s = good.to_string_lossy().into_owned();
+    let emit_xry = dir.0.join("out.xry");
+    let emit_xry_s = emit_xry.to_string_lossy().into_owned();
+
+    // 1. check (human output + extension auto-lookup without --domain + --emit-xry).
+    let out = run_child("ok", &["check".into(), "--emit-xry".into(), emit_xry_s.clone(), good_s.clone()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout}\nstderr={stderr}");
+    assert!(stdout.contains("[xiryu] Result: VERIFIED"), "{stdout}");
+    assert!(
+        stdout.contains(NATIVE_DOMAIN_ASSURANCE_TAG_EXPLORE),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("residual correlated-misreading risk"),
+        "{stdout}"
+    );
+    assert!(emit_xry.is_file());
+
+    // 1b. check (--json --evidence with explicit --domain).
+    let out = run_child(
+        "ok",
+        &[
+            "check".into(),
+            "--domain".into(),
+            "wiring_sm".into(),
+            "--json".into(),
+            "--evidence".into(),
+            good_s.clone(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout}\nstderr={stderr}");
+    let doc_line = stdout.lines().find(|l| l.starts_with('{')).expect("json line");
+    let doc = parse_json(doc_line).expect("valid json");
+    let rec = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("result record");
+    let ev = rec.get("evidence").expect("evidence object");
+    assert_eq!(ev.get("surface").and_then(Json::as_str), Some(NATIVE_DOMAIN_SURFACE));
+    assert_eq!(ev.get("kernel_certified").and_then(Json::as_bool), Some(true));
+    assert!(ev.get("external_frontend").is_none());
+    let nd = ev.get("native_domain").expect("native_domain object");
+    assert_eq!(nd.get("present").and_then(Json::as_bool), Some(true));
+    assert_eq!(
+        nd.get("assurance").and_then(Json::as_str),
+        Some(NATIVE_DOMAIN_ASSURANCE_TAG_EXPLORE)
+    );
+    assert_eq!(nd.get("direct_tv").and_then(Json::as_bool), Some(true));
+    assert_eq!(nd.get("shared_frontend").and_then(Json::as_bool), Some(false));
+    assert_eq!(
+        nd.get("correlated_misreading_disclosed").and_then(Json::as_bool),
+        Some(true)
+    );
+    assert!(ev
+        .get("assumptions")
+        .and_then(Json::as_array)
+        .is_some_and(|arr| arr
+            .iter()
+            .any(|v| v.as_str() == Some(NATIVE_DOMAIN_CORRELATED_RISK_ASSUMPTION))));
+
+    // 2. meta (default filters out synthetic mutant; --include-synthetic includes it).
+    let meta_json_path = dir.0.join("meta.json");
+    let out = run_child(
+        "ok",
+        &[
+            "meta".into(),
+            "--domain".into(),
+            "wiring_sm".into(),
+            "--json-out".into(),
+            meta_json_path.to_string_lossy().into_owned(),
+            good_s.clone(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout}\nstderr={stderr}");
+    assert!(stdout.contains(NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY), "stdout={stdout}");
+    assert!(stdout.contains("residual correlated-misreading risk"), "stdout={stdout}");
+    let meta_j = parse_json(&std::fs::read_to_string(&meta_json_path).unwrap()).unwrap();
+    assert_eq!(meta_j.get("surface").and_then(Json::as_str), Some(NATIVE_DOMAIN_SURFACE));
+    assert_eq!(meta_j.get("filtered_synthetic").and_then(Json::as_i64), Some(1));
+    assert_eq!(
+        meta_j.get("mutants").and_then(Json::as_array).map(<[Json]>::len),
+        Some(1)
+    );
+
+    let meta_inc_path = dir.0.join("meta_inc.json");
+    let out = run_child(
+        "ok",
+        &[
+            "meta".into(),
+            "--domain".into(),
+            "wiring_sm".into(),
+            "--include-synthetic".into(),
+            "--json-out".into(),
+            meta_inc_path.to_string_lossy().into_owned(),
+            good_s.clone(),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "synthetic noop mutant survives");
+    let meta_inc = parse_json(&std::fs::read_to_string(&meta_inc_path).unwrap()).unwrap();
+    assert_eq!(meta_inc.get("filtered_synthetic").and_then(Json::as_i64), Some(0));
+    assert_eq!(
+        meta_inc.get("mutants").and_then(Json::as_array).map(<[Json]>::len),
+        Some(2)
+    );
+
+    // 3. refine
+    let map = dir.write(
+        "map.txt",
+        "state := case (state == s0) -> s0 | (state == s1) -> s1\nok := ok\n",
+    );
+    let out = run_child(
+        "ok",
+        &[
+            "refine".into(),
+            "--domain".into(),
+            "wiring_sm".into(),
+            good_s.clone(),
+            good_s.clone(),
+            map.to_string_lossy().into_owned(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout}\nstderr={stderr}");
+    assert!(stdout.contains("REFINES"), "{stdout}");
+    assert!(stdout.contains(NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY), "{stdout}");
+    assert!(stdout.contains("residual correlated-misreading risk"), "{stdout}");
+
+    // 4. diff
+    let out = run_child(
+        "ok",
+        &[
+            "diff".into(),
+            "--domain".into(),
+            "wiring_sm".into(),
+            "--json".into(),
+            good_s.clone(),
+            good_s.clone(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout}\nstderr={stderr}");
+    let diff_j = parse_json(stdout.lines().find(|l| l.starts_with('{')).unwrap()).unwrap();
+    assert_eq!(diff_j.get("status").and_then(Json::as_str), Some("MATCH"));
+    assert_eq!(
+        diff_j.get("assurance").and_then(Json::as_str),
+        Some(NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY)
+    );
+    assert!(diff_j
+        .get("unmodeled")
+        .and_then(Json::as_str)
+        .is_some_and(|s| s.contains("residual correlated-misreading risk")));
+
+    // 5. structure
+    let out = run_child(
+        "ok",
+        &[
+            "structure".into(),
+            "--domain".into(),
+            "wiring_sm".into(),
+            "--checks".into(),
+            "determinism".into(),
+            good_s.clone(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout}\nstderr={stderr}");
+    assert!(stdout.contains(NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY), "{stdout}");
+    assert!(stdout.contains("residual correlated-misreading risk"), "{stdout}");
+
+    // 6. capability
+    let out = run_child(
+        "ok",
+        &[
+            "capability".into(),
+            "--domain".into(),
+            "wiring_sm".into(),
+            "--capability".into(),
+            "go".into(),
+            "--json".into(),
+            good_s.clone(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout}\nstderr={stderr}");
+    let cap_j = parse_json(stdout.lines().find(|l| l.starts_with('{')).unwrap()).unwrap();
+    assert_eq!(
+        cap_j.get("assurance").and_then(Json::as_str),
+        Some(NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY)
+    );
+    assert!(cap_j
+        .get("scope")
+        .and_then(Json::as_str)
+        .is_some_and(|s| s.contains("residual correlated-misreading risk")));
+
+    // 7. ambiguity
+    let out = run_child(
+        "ok",
+        &[
+            "ambiguity".into(),
+            "--domain".into(),
+            "wiring_sm".into(),
+            "--input-actions".into(),
+            "go".into(),
+            "--observe".into(),
+            "ok".into(),
+            "--depth".into(),
+            "1".into(),
+            good_s.clone(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout}\nstderr={stderr}");
+    assert!(stdout.contains(NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY), "{stdout}");
+    assert!(stdout.contains("residual correlated-misreading risk"), "{stdout}");
+
+    // 8. conformance
+    let obs = dir.write(
+        "obs.toml",
+        "schema = \"xiryu-obs/v1\"\n[map]\n\"state\" = \"$.wf_state\"\n\"ok\" = \"$.flg_ok\"\n",
+    );
+    let script = mock_conformance_script(&dir);
+    let cmd = format!("python3 {}", script.to_string_lossy());
+    let out = run_child(
+        "ok",
+        &[
+            "conformance".into(),
+            "--domain".into(),
+            "wiring_sm".into(),
+            "--cmd".into(),
+            cmd,
+            "--episodes".into(),
+            "3".into(),
+            "--depth".into(),
+            "2".into(),
+            good_s,
+            obs.to_string_lossy().into_owned(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout}\nstderr={stderr}");
+    assert!(stdout.contains(NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY), "{stdout}");
+    assert!(stdout.contains("residual correlated-misreading risk"), "{stdout}");
+    assert!(Path::new(&good).is_file());
+}

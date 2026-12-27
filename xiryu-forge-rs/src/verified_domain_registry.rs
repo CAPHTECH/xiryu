@@ -1,0 +1,808 @@
+//! Host registry and command-loading helpers for Rust native Tier 2 `VerifiedDomain` plugins
+//! (Issue #423).
+//!
+//! Zero external dependencies. Bridges the frozen Phase A/B boundary (`verified_domain_spec` /
+//! `verified_domain_impl`) into the unified CLI commands (`check`, `meta`, `refine`, `diff`,
+//! `structure`, `capability`, `ambiguity`, `conformance`) and fails closed on `prove --domain`,
+//! `DOMAIN MISMATCH`, `TIER CONFLICT`, and `KernelRejected`.
+//!
+//! Note: `sql_migration` is NOT migrated in #423 (that is Issue #425), so
+//! [`default_verified_domain_registry`] starts empty.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::ExitCode;
+
+use crate::cnf::{Mode, Val};
+use crate::decl::{self, ExplicitCheck, DEFAULT_EXPLICIT_MAX_STATES};
+use crate::evidence::{self, DeclTvEvidence, ExplicitOutcome};
+use crate::json::Json;
+use crate::meta_origin_impl::DefaultMetaOriginPolicy;
+use crate::meta_origin_spec::{
+    MetaOriginPolicy, MetaOutcomeKind, MetaRole, MetaTargetCategory, MetaTargetRecord,
+};
+use crate::solver::SolverConfig;
+use crate::verified_domain_impl::{DefaultVerifiedDomainEngine, DefaultVerifiedDomainRegistry};
+use crate::verified_domain_spec::{
+    LoweredDomainBundle, Tier2Assurance, ValidatedDomainModel, VerifiedDomain,
+    VerifiedDomainCommand, VerifiedDomainEngine, VerifiedDomainError, VerifiedDomainRegistry,
+};
+use crate::verify::{verify_spec, VerifyOutput};
+
+/// Build the default host registry of native Tier 2 verified domains.
+///
+/// Initially empty; Issue #425 will register `sql_migration` here.
+pub fn default_verified_domain_registry() -> DefaultVerifiedDomainRegistry {
+    DefaultVerifiedDomainRegistry::default()
+}
+
+/// Resolve a Tier 2 native verified domain either by explicit `--domain <name>` or, when
+/// `--domain` is omitted, by case-insensitive longest-suffix match on `spec_path`.
+pub fn resolve_verified_domain<'a>(
+    registry: &'a DefaultVerifiedDomainRegistry,
+    domain_arg: Option<&str>,
+    spec_path: Option<&Path>,
+) -> Option<&'a dyn VerifiedDomain> {
+    if let Some(name) = domain_arg {
+        return registry.lookup_by_name(name);
+    }
+    spec_path.and_then(|p| registry.lookup_by_extension(&p.to_string_lossy()))
+}
+
+/// Wrapper caching a pre-validated Path A bundle so `compile_and_validate_domain` does not
+/// lower Path A twice while still delegating Path B and direct DRAT TV verbatim to the frozen
+/// `DefaultVerifiedDomainEngine`.
+struct PreLoweredDomain<'a> {
+    inner: &'a dyn VerifiedDomain,
+    bundle: Option<LoweredDomainBundle>,
+}
+
+impl VerifiedDomain for PreLoweredDomain<'_> {
+    fn name(&self) -> &'static str {
+        self.inner.name()
+    }
+
+    fn description(&self) -> &'static str {
+        self.inner.description()
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        self.inner.extensions()
+    }
+
+    fn supports_command(&self, cmd: VerifiedDomainCommand) -> bool {
+        self.inner.supports_command(cmd)
+    }
+
+    fn lower_to_decl(
+        &self,
+        source: &str,
+        source_name: &str,
+    ) -> Result<LoweredDomainBundle, VerifiedDomainError> {
+        match &self.bundle {
+            Some(b) => Ok(b.clone()),
+            None => self.inner.lower_to_decl(source, source_name),
+        }
+    }
+
+    fn build_reference_semantics(
+        &self,
+        source: &str,
+        source_name: &str,
+    ) -> Result<crate::tv::BSemantics, VerifiedDomainError> {
+        self.inner.build_reference_semantics(source, source_name)
+    }
+}
+
+/// Load and direct-TV-validate a Tier 2 domain source for `cmd`.
+///
+/// Validates `bundle.decl` sequences with `xiryu_decl_xry::emit_xry_checked` before delegating
+/// to the frozen `DefaultVerifiedDomainEngine` (which calls `emit_xry`), so invalid `SequenceDef`
+/// entries fail closed with `VerifiedDomainError::Spec` (exit 2) rather than panicking.
+pub fn load_verified_domain_model(
+    registry: &DefaultVerifiedDomainRegistry,
+    cmd: VerifiedDomainCommand,
+    domain_name: &str,
+    source: &str,
+    source_name: &str,
+    cfg: &SolverConfig,
+) -> Result<ValidatedDomainModel, VerifiedDomainError> {
+    let engine = DefaultVerifiedDomainEngine;
+    if !cmd.is_supported_by_tier2() {
+        return engine.load_for_command(registry, cmd, domain_name, source, source_name, cfg);
+    }
+    let Some(domain) = registry.lookup_by_name(domain_name) else {
+        return Err(VerifiedDomainError::UnknownDomain {
+            name: domain_name.to_string(),
+        });
+    };
+    if !domain.supports_command(cmd) {
+        return Err(VerifiedDomainError::UnsupportedCommand {
+            domain: domain.name().to_string(),
+            command: cmd,
+            reason: format!(
+                "domain {:?} does not support `{}`",
+                domain.name(),
+                cmd.as_str()
+            ),
+        });
+    }
+    let Some(scope) = cmd.default_tv_scope() else {
+        return Err(VerifiedDomainError::UnsupportedCommand {
+            domain: domain.name().to_string(),
+            command: cmd,
+            reason: "command has no default TV scope".to_string(),
+        });
+    };
+
+    let bundle = domain.lower_to_decl(source, source_name)?;
+    engine.validate_bundle_tier(domain.name(), &bundle)?;
+    // Pre-validate sequences without touching frozen `verified_domain_impl.rs`.
+    xiryu_decl_xry::emit_xry_checked(&bundle.decl).map_err(|e| VerifiedDomainError::Spec {
+        domain: domain.name().to_string(),
+        detail: e.message,
+    })?;
+    let pre = PreLoweredDomain {
+        inner: domain,
+        bundle: Some(bundle),
+    };
+    engine.compile_and_validate_domain(&pre, source, source_name, scope, cfg)
+}
+
+/// Reject `xiryu prove --domain <native>` cleanly with exit 2 without invoking `xiryu-tt`.
+pub fn reject_prove_for_verified_domain(
+    registry: &DefaultVerifiedDomainRegistry,
+    domain_name: &str,
+) -> Result<(), VerifiedDomainError> {
+    let dummy_cfg = SolverConfig {
+        cadical: std::path::PathBuf::new(),
+        kernel: std::path::PathBuf::new(),
+        threads: 1,
+        skip_protocol_check: true,
+        cancel: None,
+        parent_cancel: None,
+    };
+    DefaultVerifiedDomainEngine
+        .load_for_command(
+            registry,
+            VerifiedDomainCommand::Prove,
+            domain_name,
+            "",
+            "<prove>",
+            &dummy_cfg,
+        )
+        .map(|_| ())
+}
+
+/// Print a `VerifiedDomainError` using the repository output contract and return its exit code
+/// (`4` for `KernelRejected`, `2` for all other variants).
+pub fn print_verified_domain_error(err: &VerifiedDomainError) -> ExitCode {
+    let msg = err.to_string();
+    match err {
+        VerifiedDomainError::KernelRejected { .. } => eprintln!("[xiryu] {msg}"),
+        VerifiedDomainError::DomainMismatch { .. }
+        | VerifiedDomainError::TvNotApplicable { .. }
+        | VerifiedDomainError::TierConflict { .. } => eprintln!("[xiryu] ERROR: {msg}"),
+        _ => eprintln!("[xiryu] ERROR: {msg}"),
+    }
+    ExitCode::from(err.exit_code())
+}
+
+pub fn tier2_assurance_line(domain_name: &str, level: Tier2Assurance) -> String {
+    DefaultVerifiedDomainEngine.apply_tier2_to_assurance("", domain_name, level)
+}
+
+pub fn tier2_unmodeled_line(base_unmodeled: &str, domain_name: &str) -> String {
+    DefaultVerifiedDomainEngine.apply_tier2_to_unmodeled(base_unmodeled, domain_name)
+}
+
+/// Print Tier 2 `[xiryu] Assurance:` and `[xiryu] Scope: ...; unmodeled:` disclosure lines.
+pub fn print_tier2_disclosure(
+    domain_name: &str,
+    level: Tier2Assurance,
+    base_scope: &str,
+    base_unmodeled: &str,
+) {
+    println!(
+        "[xiryu] Assurance: {}",
+        tier2_assurance_line(domain_name, level)
+    );
+    println!(
+        "[xiryu] Scope: {base_scope}; unmodeled: {}",
+        tier2_unmodeled_line(base_unmodeled, domain_name)
+    );
+}
+
+fn error_kind_for(err: &VerifiedDomainError) -> &'static str {
+    match err {
+        VerifiedDomainError::Schema { .. } => "schema",
+        VerifiedDomainError::Spec { .. } => "spec",
+        VerifiedDomainError::Annotation { .. } => "annotation",
+        VerifiedDomainError::DomainMismatch { .. }
+        | VerifiedDomainError::TvNotApplicable { .. } => "domain_mismatch",
+        VerifiedDomainError::TierConflict { .. } => "tier_conflict",
+        VerifiedDomainError::KernelRejected { .. } => "kernel_rejected",
+        _ => "tool",
+    }
+}
+
+fn format_domain_witness(model: &ValidatedDomainModel, out: &VerifyOutput) -> Json {
+    let Some(trace) = out.trace.as_ref() else {
+        return Json::Array(Vec::new());
+    };
+    let mut var_labels: BTreeMap<&str, (&str, BTreeMap<&str, &str>)> = BTreeMap::new();
+    for v in &model.bundle.domain_names.vars {
+        let vals: BTreeMap<&str, &str> = v
+            .value_labels
+            .iter()
+            .map(|(k, d)| (k.as_str(), d.as_str()))
+            .collect();
+        var_labels.insert(v.xry_name.as_str(), (v.display_name.as_str(), vals));
+    }
+    let rows = trace
+        .iter()
+        .enumerate()
+        .map(|(step, row)| {
+            let mut fields = vec![("step".to_string(), Json::Int(step as i64))];
+            for (d, val) in model.spec.decls.iter().zip(row.iter()) {
+                let (label, vmap) = var_labels
+                    .get(d.name.as_str())
+                    .map(|(l, m)| (*l, Some(m)))
+                    .unwrap_or((d.name.as_str(), None));
+                let jval = match val {
+                    Val::Bool(b) => Json::Bool(*b),
+                    Val::Int(n) => Json::Int(*n),
+                    Val::Enum(s) => {
+                        let shown = vmap
+                            .and_then(|m| m.get(s.as_str()).copied())
+                            .unwrap_or(s.as_str());
+                        Json::Str(shown.to_string())
+                    }
+                };
+                fields.push((label.to_string(), jval));
+            }
+            Json::Object(fields)
+        })
+        .collect();
+    Json::Array(rows)
+}
+
+fn verify_with_optional_auto_steps(
+    cfg: &SolverConfig,
+    model: &ValidatedDomainModel,
+    auto_steps: Option<i64>,
+) -> Result<(VerifyOutput, usize, Vec<String>), String> {
+    let mut logs = Vec::new();
+    let Some(target) = auto_steps else {
+        let out = verify_spec(cfg, &model.spec).map_err(|e| e.message().to_string())?;
+        return Ok((out, model.spec.steps, logs));
+    };
+    if target < 0 {
+        return Err("--auto-steps must be a non-negative integer".to_string());
+    }
+    if !matches!(model.spec.mode, Mode::Induction | Mode::LtlComplete) {
+        return Err(
+            "--auto-steps is only supported for `mode induction` and `mode ltl_complete`"
+                .to_string(),
+        );
+    }
+    let start = if matches!(model.spec.mode, Mode::LtlComplete) {
+        model.spec.steps.max(1)
+    } else {
+        model.spec.steps
+    };
+    let end = target as usize;
+    if end < start {
+        return Err(format!(
+            "--auto-steps ({target}) must be >= starting steps ({start})"
+        ));
+    }
+    for cur in start..=end {
+        let mut spec = model.spec.clone();
+        spec.steps = cur;
+        let mut out = verify_spec(cfg, &spec).map_err(|e| e.message().to_string())?;
+        if out.status == "VERIFIED" && matches!(spec.mode, Mode::Induction) {
+            out.detail = format!("{} at steps={cur} (--auto-steps)", out.detail);
+        }
+        let retry = (out.status == "INCONCLUSIVE"
+            || (out.status == "VACUOUS" && out.phase == "fair_run"))
+            && cur < end;
+        if retry {
+            logs.push(format!(
+                "[xiryu] steps={cur}: {} ({}), trying steps={}...",
+                out.status,
+                out.phase,
+                cur + 1
+            ));
+            continue;
+        }
+        return Ok((out, cur, logs));
+    }
+    Err("internal error: empty auto-steps range".to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn check_verified_domain_spec(
+    cfg: &SolverConfig,
+    registry: &DefaultVerifiedDomainRegistry,
+    domain_name: &str,
+    source: &str,
+    source_name: &str,
+    auto_steps: Option<i64>,
+    max_states: usize,
+    timeout_s: Option<f64>,
+    require_reference: bool,
+    include_xry: bool,
+    include_evidence: bool,
+) -> (bool, Json, u8) {
+    let model = match load_verified_domain_model(
+        registry,
+        VerifiedDomainCommand::Check,
+        domain_name,
+        source,
+        source_name,
+        cfg,
+    ) {
+        Ok(m) => m,
+        Err(err) => {
+            let code = err.exit_code();
+            let resp = Json::Object(vec![
+                ("ok".into(), Json::Bool(false)),
+                ("error_kind".into(), Json::Str(error_kind_for(&err).into())),
+                ("exit_code".into(), Json::Int(code as i64)),
+                ("domain_name".into(), Json::Str(domain_name.into())),
+                ("message".into(), Json::Str(err.to_string())),
+            ]);
+            return (false, resp, code);
+        }
+    };
+
+    let (pipe_res, final_steps, auto_steps_log) =
+        match verify_with_optional_auto_steps(cfg, &model, auto_steps) {
+            Ok(v) => v,
+            Err(msg) => {
+                let resp = Json::Object(vec![
+                    ("ok".into(), Json::Bool(false)),
+                    ("error_kind".into(), Json::Str("tool".into())),
+                    ("exit_code".into(), Json::Int(2)),
+                    ("domain_name".into(), Json::Str(model.domain_name.clone())),
+                    ("message".into(), Json::Str(msg)),
+                ]);
+                return (false, resp, 2);
+            }
+        };
+
+    let mut status = pipe_res.status;
+    let mut phase = pipe_res.phase.clone();
+    let mut detail = pipe_res.detail.clone();
+    let explicit_outcome: ExplicitOutcome;
+    let assurance: Tier2Assurance;
+
+    if matches!(pipe_res.status, "VERIFIED" | "VIOLATION" | "VACUOUS") {
+        let mut sem_at_steps = model.sem.clone();
+        sem_at_steps.horizon = final_steps;
+        match decl::cross_check_explicit(&pipe_res, &sem_at_steps, final_steps, max_states, timeout_s)
+        {
+            Ok(ExplicitCheck::Completed {
+                states,
+                status: exp_status,
+                ..
+            }) => {
+                explicit_outcome = ExplicitOutcome::Completed {
+                    states,
+                    verdict: exp_status,
+                    beyond_bound: false,
+                };
+                assurance = Tier2Assurance::NativeDomainTvExplore;
+            }
+            Ok(ExplicitCheck::Truncated(reason)) => {
+                if require_reference {
+                    status = "ERROR";
+                    phase = "explicit_budget".to_string();
+                    detail = format!(
+                        "explicit-state search truncated ({reason}) under --require-reference"
+                    );
+                    assurance = Tier2Assurance::None;
+                    explicit_outcome = ExplicitOutcome::Truncated {
+                        reason,
+                        forced_no_verdict: true,
+                    };
+                } else {
+                    assurance = Tier2Assurance::NativeDomainTv;
+                    explicit_outcome = ExplicitOutcome::Truncated {
+                        reason,
+                        forced_no_verdict: false,
+                    };
+                }
+            }
+            Err(e) => {
+                let msg = format!("{e:?}");
+                let resp = Json::Object(vec![
+                    ("ok".into(), Json::Bool(false)),
+                    ("error_kind".into(), Json::Str("domain_mismatch".into())),
+                    ("exit_code".into(), Json::Int(2)),
+                    ("domain_name".into(), Json::Str(model.domain_name.clone())),
+                    ("message".into(), Json::Str(msg)),
+                ]);
+                return (false, resp, 2);
+            }
+        }
+    } else if pipe_res.status == "REJECTED" {
+        assurance = Tier2Assurance::None;
+        explicit_outcome = ExplicitOutcome::NotRun;
+    } else {
+        assurance = Tier2Assurance::NativeDomainTv;
+        explicit_outcome = ExplicitOutcome::NotRun;
+    }
+
+    let witness = format_domain_witness(&model, &pipe_res);
+    let mode_str = match model.spec.mode {
+        Mode::Bmc => "bmc",
+        Mode::Induction => "induction",
+        Mode::Ltl => "ltl",
+        Mode::LtlComplete => "ltl_complete",
+    };
+
+    let mut pairs = vec![
+        ("ok".into(), Json::Bool(true)),
+        ("status".into(), Json::Str(status.into())),
+        ("mode".into(), Json::Str(mode_str.into())),
+        ("steps".into(), Json::Int(final_steps as i64)),
+        ("phase".into(), Json::Str(phase.into())),
+        ("detail".into(), Json::Str(detail)),
+        ("assurance".into(), Json::Str(assurance.key().into())),
+        ("domain_name".into(), Json::Str(model.domain_name.clone())),
+        (
+            "tv_obligations".into(),
+            Json::Int(model.tv_obligations as i64),
+        ),
+        ("tv_status".into(), Json::Str(model.tv_status.into())),
+        ("reference_witness".into(), witness),
+        (
+            "auto_steps_log".into(),
+            Json::Array(auto_steps_log.into_iter().map(Json::Str).collect()),
+        ),
+    ];
+    if let Some(ls) = pipe_res.loop_start {
+        pairs.push(("loop_start".into(), Json::Int(ls as i64)));
+    }
+    if include_xry {
+        pairs.push(("xry".into(), Json::Str(model.xry_text.clone())));
+    }
+    if include_evidence {
+        let mut ev = evidence::decl_evidence(
+            "executed",
+            &DeclTvEvidence::Pass {
+                obligations_checked: model.tv_obligations,
+            },
+            true,
+            Some(&model.spec),
+            Some(&model.bundle.decl),
+            Some(&pipe_res),
+            status == "ERROR",
+            false,
+            &explicit_outcome,
+        );
+        if let Err(err) = evidence::apply_tier2_domain_evidence(
+            &mut ev,
+            &model.domain_name,
+            &model.source_name,
+            assurance,
+            model.tv_obligations,
+        ) {
+            let code = err.exit_code();
+            let resp = Json::Object(vec![
+                ("ok".into(), Json::Bool(false)),
+                ("error_kind".into(), Json::Str(error_kind_for(&err).into())),
+                ("exit_code".into(), Json::Int(code as i64)),
+                ("domain_name".into(), Json::Str(model.domain_name)),
+                ("message".into(), Json::Str(err.to_string())),
+            ]);
+            return (false, resp, code);
+        }
+        let spec_sha = crate::sha256::sha256_hex(source.as_bytes());
+        evidence::attach_bridge_metadata(
+            &mut ev,
+            status,
+            Some(mode_str),
+            Some(final_steps),
+            Some(&spec_sha),
+            &[],
+        );
+        pairs.push(("evidence".into(), ev));
+    }
+
+    let exit_code = match status {
+        "VERIFIED" => 0,
+        "VIOLATION" => 1,
+        "INCONCLUSIVE" | "VACUOUS" => 3,
+        "REJECTED" => 4,
+        _ => 2,
+    };
+    (true, Json::Object(pairs), exit_code)
+}
+
+/// Convenience wrapper for `check` using `DEFAULT_EXPLICIT_MAX_STATES`.
+pub fn default_max_states() -> usize {
+    DEFAULT_EXPLICIT_MAX_STATES
+}
+
+fn outcome_kind_for_mutant_status(status: &str) -> MetaOutcomeKind {
+    match status {
+        "VIOLATION" => MetaOutcomeKind::Passed,
+        "VERIFIED" => MetaOutcomeKind::Failed,
+        "INCONCLUSIVE" => MetaOutcomeKind::Inconclusive,
+        "VACUOUS" => MetaOutcomeKind::Vacuous,
+        "REJECTED" | "SPEC ERROR" | _ => MetaOutcomeKind::ReviewRequired,
+    }
+}
+
+fn outcome_label(k: MetaOutcomeKind) -> &'static str {
+    match k {
+        MetaOutcomeKind::Passed => "KILLED",
+        MetaOutcomeKind::Failed => "SURVIVED",
+        MetaOutcomeKind::Inconclusive => "INCONCLUSIVE",
+        MetaOutcomeKind::Vacuous => "VACUOUS",
+        MetaOutcomeKind::ReviewRequired => "REVIEW_REQUIRED",
+        MetaOutcomeKind::Waived => "WAIVED",
+    }
+}
+
+fn role_label(r: MetaRole) -> &'static str {
+    match r {
+        MetaRole::User => "user",
+        MetaRole::Synthetic => "synthetic",
+    }
+}
+
+/// Execute `xiryu meta` against a Tier 2 native verified domain (`[Q10]`).
+pub fn run_verified_domain_meta(
+    cfg: &SolverConfig,
+    registry: &DefaultVerifiedDomainRegistry,
+    domain_name: &str,
+    source: &str,
+    source_name: &str,
+    include_synthetic: bool,
+    include_json_report: bool,
+) -> (bool, Json) {
+    let Some(domain) = registry.lookup_by_name(domain_name) else {
+        let err = VerifiedDomainError::UnknownDomain {
+            name: domain_name.to_string(),
+        };
+        return (
+            false,
+            Json::Object(vec![
+                ("error_kind".into(), Json::Str("tool".into())),
+                ("exit_code".into(), Json::Int(err.exit_code() as i64)),
+                ("message".into(), Json::Str(err.to_string())),
+            ]),
+        );
+    };
+
+    let base_model = match load_verified_domain_model(
+        registry,
+        VerifiedDomainCommand::Meta,
+        domain_name,
+        source,
+        source_name,
+        cfg,
+    ) {
+        Ok(m) => m,
+        Err(err) => {
+            return (
+                false,
+                Json::Object(vec![
+                    ("error_kind".into(), Json::Str(error_kind_for(&err).into())),
+                    ("exit_code".into(), Json::Int(err.exit_code() as i64)),
+                    ("message".into(), Json::Str(err.to_string())),
+                ]),
+            );
+        }
+    };
+
+    let base_out = match verify_spec(cfg, &base_model.spec) {
+        Ok(o) => o,
+        Err(e) => {
+            return (
+                false,
+                Json::Object(vec![
+                    ("error_kind".into(), Json::Str("tool".into())),
+                    ("exit_code".into(), Json::Int(2)),
+                    ("message".into(), Json::Str(e.message().to_string())),
+                ]),
+            );
+        }
+    };
+
+    let raw_mutants = match domain.domain_mutants(source, source_name) {
+        Ok(m) => m,
+        Err(err) => {
+            return (
+                false,
+                Json::Object(vec![
+                    ("error_kind".into(), Json::Str(error_kind_for(&err).into())),
+                    ("exit_code".into(), Json::Int(err.exit_code() as i64)),
+                    ("message".into(), Json::Str(err.to_string())),
+                ]),
+            );
+        }
+    };
+
+    let policy = DefaultMetaOriginPolicy;
+    let target_records: Vec<MetaTargetRecord> = raw_mutants
+        .iter()
+        .enumerate()
+        .map(|(idx, m)| MetaTargetRecord {
+            id: m.id.clone(),
+            category: MetaTargetCategory::Weakening,
+            kind: m.kind.clone(),
+            label: m.label.clone(),
+            file: Some(source_name.to_string()),
+            line: idx + 1,
+            role: m.role,
+            group: m.group.clone(),
+            src: m.src.clone(),
+            outcome: None,
+        })
+        .collect();
+    let filtered = policy.filter_targets(&target_records, include_synthetic);
+    let filtered_out = filtered.excluded_synthetic_count;
+    let mut mutant_by_id: BTreeMap<&str, &crate::verified_domain_spec::DomainMutant> =
+        BTreeMap::new();
+    for m in &raw_mutants {
+        mutant_by_id.insert(m.id.as_str(), m);
+    }
+
+    let mut evaluated_targets = Vec::new();
+    let mut records = Vec::new();
+    let mut logs = Vec::new();
+    let mut survivors = 0usize;
+    let mut errors = 0usize;
+    let mut rejected = 0usize;
+
+    for mut rec in filtered.active {
+        let Some(m) = mutant_by_id.get(rec.id.as_str()).copied() else {
+            continue;
+        };
+        let (outcome, raw_label) = match load_verified_domain_model(
+            registry,
+            VerifiedDomainCommand::Meta,
+            domain_name,
+            &m.mutated_source,
+            &format!("{source_name}#mutant:{}", m.id),
+            cfg,
+        ) {
+            Ok(mut_model) => match verify_spec(cfg, &mut_model.spec) {
+                Ok(out) => {
+                    let okind = outcome_kind_for_mutant_status(out.status);
+                    if out.status == "REJECTED" {
+                        rejected += 1;
+                    }
+                    let lbl = match out.status {
+                        "REJECTED" => "REJECTED",
+                        _ => outcome_label(okind),
+                    };
+                    (okind, lbl)
+                }
+                Err(_) => {
+                    errors += 1;
+                    (MetaOutcomeKind::ReviewRequired, "ERROR")
+                }
+            },
+            Err(VerifiedDomainError::KernelRejected { .. }) => {
+                rejected += 1;
+                (MetaOutcomeKind::ReviewRequired, "REJECTED")
+            }
+            Err(VerifiedDomainError::Spec { .. }) => {
+                errors += 1;
+                (MetaOutcomeKind::ReviewRequired, "SPEC_ERROR")
+            }
+            Err(_) => {
+                errors += 1;
+                (MetaOutcomeKind::ReviewRequired, "ERROR")
+            }
+        };
+        if outcome == MetaOutcomeKind::Failed {
+            survivors += 1;
+        }
+        logs.push(format!(
+            "[meta] {raw_label}: {} ({}) role={}",
+            m.id,
+            m.label,
+            role_label(m.role)
+        ));
+        rec.outcome = Some(outcome);
+        evaluated_targets.push(rec);
+        records.push(Json::Object(vec![
+            ("id".into(), Json::Str(m.id.clone())),
+            ("kind".into(), Json::Str(m.kind.clone())),
+            ("label".into(), Json::Str(m.label.clone())),
+            ("outcome".into(), Json::Str(raw_label.into())),
+            ("role".into(), Json::Str(role_label(m.role).into())),
+            (
+                "group".into(),
+                m.group.clone().map(Json::Str).unwrap_or(Json::Null),
+            ),
+            (
+                "src".into(),
+                Json::Array(m.src.iter().cloned().map(Json::Str).collect()),
+            ),
+        ]));
+    }
+
+    let group_summaries: Vec<Json> = policy
+        .group_targets(&evaluated_targets)
+        .into_iter()
+        .filter_map(|g| {
+            let gid = g.group_id?;
+            let worst = g.rollup_outcome.unwrap_or(MetaOutcomeKind::Passed);
+            let member_ids: Vec<Json> = g
+                .members
+                .into_iter()
+                .map(|m| Json::Str(m.id))
+                .collect();
+            Some(Json::Object(vec![
+                ("group".into(), Json::Str(gid)),
+                ("outcome".into(), Json::Str(outcome_label(worst).into())),
+                ("src".into(), Json::Array(g.src.into_iter().map(Json::Str).collect())),
+                ("members".into(), Json::Array(member_ids)),
+            ]))
+        })
+        .collect();
+
+    let assurance_level = Tier2Assurance::NativeDomainTv;
+    let assurance_line = tier2_assurance_line(&base_model.domain_name, assurance_level);
+    let unmodeled_line = tier2_unmodeled_line(
+        "anything not declared in the spec or mutated by domain_mutants",
+        &base_model.domain_name,
+    );
+    logs.push(format!("[xiryu] Assurance: {assurance_line}"));
+    logs.push(format!(
+        "[xiryu] Scope: Tier 2 native domain mutation analysis (1-step DRAT TV per mutant); unmodeled: {unmodeled_line}"
+    ));
+
+    let exit_code = if rejected > 0 || base_out.status == "REJECTED" {
+        4
+    } else if errors > 0 {
+        2
+    } else if base_out.status != "VERIFIED" || survivors > 0 {
+        1
+    } else {
+        0
+    };
+
+    let mut resp = vec![
+        ("domain".into(), Json::Str(base_model.domain_name.clone())),
+        ("base_status".into(), Json::Str(base_out.status.into())),
+        ("assurance".into(), Json::Str(assurance_level.key().into())),
+        (
+            "assurance_line".into(),
+            Json::Str(assurance_line.clone()),
+        ),
+        ("unmodeled".into(), Json::Str(unmodeled_line.clone())),
+        ("filtered_synthetic".into(), Json::Int(filtered_out as i64)),
+        ("survivors".into(), Json::Int(survivors as i64)),
+        ("exit_code".into(), Json::Int(exit_code as i64)),
+        (
+            "logs".into(),
+            Json::Array(logs.into_iter().map(Json::Str).collect()),
+        ),
+    ];
+    if include_json_report {
+        resp.push((
+            "json_report".into(),
+            Json::Object(vec![
+                ("schema".into(), Json::Str("xiryu-meta/v1".into())),
+                ("surface".into(), Json::Str("native_verified_domain".into())),
+                ("domain".into(), Json::Str(base_model.domain_name)),
+                ("base_status".into(), Json::Str(base_out.status.into())),
+                ("assurance".into(), Json::Str(assurance_level.tag().into())),
+                ("unmodeled".into(), Json::Str(unmodeled_line)),
+                ("filtered_synthetic".into(), Json::Int(filtered_out as i64)),
+                ("mutants".into(), Json::Array(records)),
+                ("groups".into(), Json::Array(group_summaries)),
+            ]),
+        ));
+    }
+    (true, Json::Object(resp))
+}
