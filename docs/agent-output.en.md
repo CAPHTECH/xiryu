@@ -92,6 +92,15 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
     is `status: "INCONCLUSIVE"`, `phase: "bounded_ltl_beyond_bound"`, `exit_code: 3`, `assurance: "none"`
     (with `--evidence`, `evidence.assumptions` includes `bounded_ltl_counterexample_beyond_bound`).
   - `status` of an error record: `SPEC ERROR`, `ERROR` or `DOMAIN MISMATCH` (`exit_code` 2, `error` set).
+  - `--emit-xry` write failures on native domains and frontend plugins: with `--json` or `--json-out`, `xiryu`
+    emits a structured `ERROR` JSON record (`exit_code: 2`, `error` set to `"cannot write --emit-xry <path>: ..."`)
+    and overwrites any stale `--json-out` file rather than exiting silently. With `--evidence`, completed stages
+    are preserved, `kernel_certified` is forced to `false`, `scope_kind` is forced to `"no_verdict"`, and
+    `"emit_xry_export_failed"` and `"no_verdict"` are added to `assumptions`.
+  - Pre-TV and `--auto-steps` failure evidence (native Tier 2 domains and Tier 2 `--frontend-plugin`): load
+    errors before Path B translation validation report `dsfl_translation.status: "not_run"`, `evidence_kind: "none"`,
+    `tv_status: null`, and `native_domain.translation_validated: false` (never fabricated `tv_counterexample`);
+    invalid `--auto-steps` arguments report `status: "not_run"` for `cnf_encoding` and `solver`.
 - `--json` prints one compact line and nothing else on stdout; gate and progress lines go to stderr. A single
   spec that fails keeps its one-line stderr error. `--json-out PATH` writes the same line to PATH and keeps the
   human output. Within `/v1` keys are only added.

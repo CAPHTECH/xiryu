@@ -1029,8 +1029,16 @@ pub fn parse_declarative_spec(
                 });
                 continue;
             }
-            if is_loop_kw(eword) || eword.split('(').next().map_or(false, is_loop_kw) {
-                let kw = eword.split('(').next().unwrap_or(eword);
+            if is_loop_kw(eword)
+                || eword
+                    .split(|c| c == '(' || c == '{')
+                    .next()
+                    .map_or(false, is_loop_kw)
+            {
+                let kw = eword
+                    .split(|c| c == '(' || c == '{')
+                    .next()
+                    .unwrap_or(eword);
                 seq_forbidden.push(SequenceForbiddenConstruct::DynamicLoop {
                     sequence: sname.to_string(),
                     step: None,
@@ -1108,22 +1116,56 @@ pub fn parse_declarative_spec(
                     sfn.as_deref(),
                 ));
             }
-            // Scan first token of step body (and standalone keyword tokens outside parens) for dynamic loops / nested sequence.
+            // Detect forbidden control-flow keywords at statement head of non-arrow step bodies
+            // while allowing declared identifiers with those names inside `<guard> => <effect>`
+            // expressions or clause arguments.
             let mut pdepth = 0usize;
-            for tok in body.split(|c: char| c.is_whitespace() || c == '(' || c == ')' || c == ',') {
-                if tok == "sequence" && pdepth == 0 {
+            let mut has_top_level_arrow = false;
+            let bytes = body.as_bytes();
+            let mut i = 0usize;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'(' | b'{' => {
+                        pdepth += 1;
+                        i += 1;
+                    }
+                    b')' | b'}' => {
+                        pdepth = pdepth.saturating_sub(1);
+                        i += 1;
+                    }
+                    b'=' if pdepth == 0 && bytes.get(i + 1) == Some(&b'>') => {
+                        has_top_level_arrow = true;
+                        break;
+                    }
+                    _ => i += 1,
+                }
+            }
+            if !has_top_level_arrow {
+                let first_tok = body
+                    .split(|c: char| {
+                        c.is_whitespace()
+                            || c == '('
+                            || c == ')'
+                            || c == '{'
+                            || c == '}'
+                            || c == ','
+                    })
+                    .find(|t| !t.is_empty())
+                    .unwrap_or("");
+                if first_tok == "sequence" {
                     seq_forbidden.push(SequenceForbiddenConstruct::NestedSequence {
                         parent: sname.to_string(),
                         detail: format!("line {sln}: nested `sequence` inside step `{lbl}`"),
                     });
-                } else if is_loop_kw(tok) && pdepth == 0 {
+                    continue;
+                } else if is_loop_kw(first_tok) {
                     seq_forbidden.push(SequenceForbiddenConstruct::DynamicLoop {
                         sequence: sname.to_string(),
                         step: Some(lbl.to_string()),
-                        keyword: tok.to_string(),
+                        keyword: first_tok.to_string(),
                     });
+                    continue;
                 }
-                let _ = &mut pdepth;
             }
             existing_labels.insert(lbl.to_string());
             entries.push(RawSeqEntry::Step {

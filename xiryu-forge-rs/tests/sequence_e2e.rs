@@ -434,3 +434,137 @@ forbid s1.pc == done and s2.pc == done and not done_by[a] and not done_by[b]
     assert!(so.contains("\"status\":\"VERIFIED\""), "{so}");
     assert!(so.contains("\"assurance\":\"declarative+tv+explore\""), "{so}");
 }
+
+#[test]
+fn e2e_meta_single_line_sequence_matches_multiline() {
+    let dir = temp_dir("meta_single_line");
+    let multi = dir.join("multi.dsl");
+    let single = dir.join("single.dsl");
+    std::fs::write(
+        &multi,
+        "mode bmc\nsteps 2\nvar ok\ninit not ok\nsequence maint {\n  step s: when ok set ok\n}\nforbid ok\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &single,
+        "mode bmc\nsteps 2\nvar ok\ninit not ok\nsequence maint { step s: when ok set ok }\nforbid ok\n",
+    )
+    .unwrap();
+
+    let out_m = run_xiryu(&["meta", "--domain", "cluster", multi.to_str().unwrap()]);
+    let out_s = run_xiryu(&["meta", "--domain", "cluster", single.to_str().unwrap()]);
+    let so_m = stdout_str(&out_m);
+    let se_m = stderr_str(&out_m);
+    let so_s = stdout_str(&out_s);
+    let se_s = stderr_str(&out_s);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(out_m.status.code(), Some(0), "multi stdout={so_m}\nstderr={se_m}");
+    assert_eq!(out_s.status.code(), Some(0), "single stdout={so_s}\nstderr={se_s}");
+    assert!(
+        so_m.contains("step s: when ok set ok  [drop when]"),
+        "multi missing guard mutant:\n{so_m}"
+    );
+    assert!(
+        so_s.contains("step s: when ok set ok  [drop when]"),
+        "single missing guard mutant:\n{so_s}"
+    );
+    assert!(
+        so_s.contains("Summary: total=1 caught=1"),
+        "single summary mismatch:\n{so_s}"
+    );
+    assert!(
+        so_s.contains("group sequence:maint: outcome=passed members=1"),
+        "single group mismatch:\n{so_s}"
+    );
+}
+
+#[test]
+fn e2e_loop_identifier_in_sequence_guard_vs_forbidden_statements() {
+    let dir = temp_dir("loop_ident");
+    let schema = "examples/declarative/sequence_flow.toml";
+
+    // Declared variable named `loop` must behave identically regardless of spacing around `=>`
+    // and inside clause guards / parens.
+    for (tag, step_line) in [
+        ("arrow_spaced", "step s: loop => true"),
+        ("arrow_tight", "step s: loop=> true"),
+        ("arrow_not_paren", "step s: not (loop) => true"),
+        ("clause_when", "step s: when loop set ok"),
+        ("clause_when_not_paren", "step s: when not (loop) set loop"),
+    ] {
+        let p = dir.join(format!("ok_{tag}.dsl"));
+        std::fs::write(
+            &p,
+            format!(
+                "mode bmc\nsteps 2\nvar loop\nvar ok\ninit not loop and not ok\nsequence maint {{\n  {step_line}\n}}\nforbid false\n"
+            ),
+        )
+        .unwrap();
+        let out = run_xiryu(&["check", "--domain", schema, "--json", p.to_str().unwrap()]);
+        let so = stdout_str(&out);
+        let se = stderr_str(&out);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{tag}: expected VERIFIED (exit 0), got {:?}\nstdout={so}\nstderr={se}",
+            out.status.code()
+        );
+        assert!(so.contains("\"status\":\"VERIFIED\""), "{tag}: {so}");
+    }
+
+    // Real forbidden control-flow statements inside a sequence must still fail closed with
+    // `SPEC ERROR: dynamic loop` (exit 2), while braced forms fail closed at block collection
+    // with `SPEC ERROR: ... nested '{' is not allowed` (exit 2).
+    for (tag, seq_body, expected_substr) in [
+        ("stmt_loop", "loop step a: set p", "SPEC ERROR: dynamic loop `loop`"),
+        ("stmt_while", "while p set p", "SPEC ERROR: dynamic loop `while`"),
+        ("stmt_for", "for i in 0..2", "SPEC ERROR: dynamic loop `for`"),
+        ("stmt_repeat", "repeat 3 set p", "SPEC ERROR: dynamic loop `repeat`"),
+        ("stmt_goto", "goto a", "SPEC ERROR: dynamic loop `goto`"),
+        ("step_while", "step a: while p set p", "SPEC ERROR: dynamic loop `while`"),
+        ("step_goto", "step a: goto a", "SPEC ERROR: dynamic loop `goto`"),
+        (
+            "braced_loop",
+            "loop {\n    step a: set p\n  }",
+            "nested '{' is not allowed",
+        ),
+        (
+            "braced_while",
+            "while p {\n    step a: set p\n  }",
+            "nested '{' is not allowed",
+        ),
+        (
+            "braced_for",
+            "for i in 0..2 {\n    step a: set p\n  }",
+            "nested '{' is not allowed",
+        ),
+        (
+            "braced_repeat",
+            "repeat 3 {\n    step a: set p\n  }",
+            "nested '{' is not allowed",
+        ),
+    ] {
+        let p = dir.join(format!("bad_{tag}.dsl"));
+        std::fs::write(
+            &p,
+            format!("mode bmc\nsteps 2\nvar p\nsequence tx {{\n  {seq_body}\n}}\nforbid false\n"),
+        )
+        .unwrap();
+        let out = run_xiryu(&["check", "--domain", schema, p.to_str().unwrap()]);
+        let so = stdout_str(&out);
+        let se = stderr_str(&out);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{tag}: expected exit 2, got {:?}\nstdout={so}\nstderr={se}",
+            out.status.code()
+        );
+        assert!(
+            se.contains(expected_substr),
+            "{tag}: expected `{expected_substr}` in stderr, got stdout={so}\nstderr={se}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

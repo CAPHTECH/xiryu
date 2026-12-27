@@ -555,6 +555,277 @@ fn mutate_clauses_when(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn mutate_sequence_entry(
+    schema: &DeclarativeSchema,
+    original_lines: &[&str],
+    allowed_kws: &HashSet<&str>,
+    apply_kw: &str,
+    step_macro_defs: &[StepMacroDef],
+    step_macro_limits: &StepMacroLimits,
+    meta_bv_counter: &mut usize,
+    mutants: &mut Vec<MutantCase>,
+    seen_texts: &mut HashSet<String>,
+    idx: usize,
+    file: &Option<String>,
+    line_no: usize,
+    loc: &str,
+    seq_name: &str,
+    inner_line: &str,
+    inline_prefix: &str,
+    inline_suffix: &str,
+    line_allow_mode: Option<AllowMode>,
+) {
+    if inner_line.is_empty() {
+        return;
+    }
+    let has_wrapper = !inline_prefix.is_empty() || !inline_suffix.is_empty();
+    let wrap_mutated = |replacement_block: &str| -> String {
+        if !has_wrapper {
+            decl_replace_line(original_lines, idx, replacement_block)
+        } else if replacement_block.contains('\n') {
+            let wrapped = format!("{inline_prefix}\n{replacement_block}\n{inline_suffix}");
+            decl_replace_line(original_lines, idx, &wrapped)
+        } else {
+            let wrapped = format!("{inline_prefix}{replacement_block}{inline_suffix}");
+            decl_replace_line(original_lines, idx, &wrapped)
+        }
+    };
+
+    let (eword, erest) = split_head_rest(inner_line);
+    if eword == "step" {
+        if let Some((lbl_raw, body_raw)) = erest.split_once(':') {
+            let lbl = lbl_raw.trim();
+            let body = body_raw.trim();
+            let local_lines = [inner_line];
+            let (target_lines, target_idx): (&[&str], usize) = if has_wrapper {
+                (&local_lines, 0)
+            } else {
+                (original_lines, idx)
+            };
+            let mut local_muts: Vec<MutantCase> = Vec::new();
+            let mut local_seen: HashSet<String> = HashSet::new();
+            let (out_muts, out_seen): (&mut Vec<MutantCase>, &mut HashSet<String>) =
+                if has_wrapper {
+                    (&mut local_muts, &mut local_seen)
+                } else {
+                    (&mut *mutants, &mut *seen_texts)
+                };
+            let before_len = out_muts.len();
+            if let Some(arrow_pos) = split_top_level_arrow_imp(body) {
+                let guard_s = body[..arrow_pos].trim();
+                let eff_s = body[arrow_pos + 2..].trim();
+                if !guard_s.is_empty() && guard_s != "true" {
+                    add_decl_mutant(
+                        out_muts,
+                        out_seen,
+                        format!("{loc}{inner_line}  [guard -> true]"),
+                        decl_replace_line(
+                            target_lines,
+                            target_idx,
+                            &format!("step {lbl}: true => {eff_s}"),
+                        ),
+                        line_allow_mode,
+                        "weaken_guard_drop",
+                        String::new(),
+                        idx,
+                    );
+                    let conjuncts = split_top_level_and(guard_s);
+                    if conjuncts.len() >= 2 {
+                        for (ci, conj) in conjuncts.iter().enumerate() {
+                            let kept: Vec<&str> = conjuncts
+                                .iter()
+                                .enumerate()
+                                .filter(|&(j, _)| j != ci)
+                                .map(|(_, s)| s.as_str())
+                                .collect();
+                            add_decl_mutant(
+                                out_muts,
+                                out_seen,
+                                format!("{loc}{inner_line}  [drop guard conjunct: {conj}]"),
+                                decl_replace_line(
+                                    target_lines,
+                                    target_idx,
+                                    &format!("step {lbl}: {} => {eff_s}", kept.join(" and ")),
+                                ),
+                                line_allow_mode,
+                                "weaken_guard_conjunct",
+                                String::new(),
+                                idx,
+                            );
+                        }
+                    }
+                }
+            } else if !body.is_empty() {
+                let pfx = format!("step {lbl}:");
+                mutate_clauses_when(
+                    schema,
+                    target_lines,
+                    allowed_kws,
+                    apply_kw,
+                    out_muts,
+                    out_seen,
+                    target_idx,
+                    loc,
+                    inner_line,
+                    &pfx,
+                    body,
+                    line_allow_mode,
+                    true,
+                );
+            }
+            if has_wrapper {
+                for mut lm in local_muts {
+                    let replacement_block = lm.mutated_text.trim_end_matches('\n');
+                    let full_text = wrap_mutated(replacement_block);
+                    if !seen_texts.insert(full_text.clone()) {
+                        continue;
+                    }
+                    lm.mutated_text = full_text;
+                    lm.line_idx = idx;
+                    lm.meta_group = Some(format!("sequence:{seq_name}"));
+                    mutants.push(lm);
+                }
+            } else {
+                for m in &mut mutants[before_len..] {
+                    m.meta_group = Some(format!("sequence:{seq_name}"));
+                }
+            }
+        }
+    } else if eword == "apply" {
+        if let Some((lbl_raw, call_raw)) = erest.split_once(':') {
+            let call_label = lbl_raw.trim();
+            if let Some((macro_name, args)) = split_balanced_call(call_raw.trim()) {
+                let req = StepMacroCallRequest {
+                    sequence_name: seq_name.to_string(),
+                    call_label: call_label.to_string(),
+                    macro_name,
+                    args,
+                    sequence_enabled: schema.features.sequences,
+                    existing_step_labels: HashSet::new(),
+                    source_file: file.clone(),
+                    source_line: Some(line_no),
+                    frontend_origin: None,
+                };
+                let mut alloc_fresh = || {
+                    let name = format!("__smmeta_{}", *meta_bv_counter);
+                    *meta_bv_counter += 1;
+                    name
+                };
+                let sm_planner = DefaultStepMacroPlanner;
+                if let Ok(expanded) = sm_planner.expand_call(
+                    step_macro_defs,
+                    &req,
+                    step_macro_limits,
+                    &mut alloc_fresh,
+                ) {
+                    let rendered_steps: Vec<String> = expanded
+                        .steps
+                        .iter()
+                        .map(|x| format!("  step {}: {}", x.label, x.clauses))
+                        .collect();
+                    let rendered_refs: Vec<&str> =
+                        rendered_steps.iter().map(String::as_str).collect();
+                    for (si, es) in expanded.steps.iter().enumerate() {
+                        let mut local_muts: Vec<MutantCase> = Vec::new();
+                        let mut local_seen: HashSet<String> = HashSet::new();
+                        let step_strip = rendered_steps[si].trim();
+                        if let Some(arrow_pos) = split_top_level_arrow_imp(&es.clauses) {
+                            let guard_s = es.clauses[..arrow_pos].trim();
+                            let eff_s = es.clauses[arrow_pos + 2..].trim();
+                            if !guard_s.is_empty() && guard_s != "true" {
+                                add_decl_mutant(
+                                    &mut local_muts,
+                                    &mut local_seen,
+                                    format!("{loc}{step_strip}  [guard -> true]"),
+                                    decl_replace_line(
+                                        &rendered_refs,
+                                        si,
+                                        &format!("  step {}: true => {eff_s}", es.label),
+                                    ),
+                                    line_allow_mode,
+                                    "weaken_guard_drop",
+                                    String::new(),
+                                    idx,
+                                );
+                                let conjuncts = split_top_level_and(guard_s);
+                                if conjuncts.len() >= 2 {
+                                    for (ci, conj) in conjuncts.iter().enumerate() {
+                                        let kept: Vec<&str> = conjuncts
+                                            .iter()
+                                            .enumerate()
+                                            .filter(|&(j, _)| j != ci)
+                                            .map(|(_, s)| s.as_str())
+                                            .collect();
+                                        add_decl_mutant(
+                                            &mut local_muts,
+                                            &mut local_seen,
+                                            format!(
+                                                "{loc}{step_strip}  [drop guard conjunct: {conj}]"
+                                            ),
+                                            decl_replace_line(
+                                                &rendered_refs,
+                                                si,
+                                                &format!(
+                                                    "  step {}: {} => {eff_s}",
+                                                    es.label,
+                                                    kept.join(" and ")
+                                                ),
+                                            ),
+                                            line_allow_mode,
+                                            "weaken_guard_conjunct",
+                                            String::new(),
+                                            idx,
+                                        );
+                                    }
+                                }
+                            }
+                        } else if !es.clauses.trim().is_empty() {
+                            let pfx = format!("  step {}:", es.label);
+                            mutate_clauses_when(
+                                schema,
+                                &rendered_refs,
+                                allowed_kws,
+                                apply_kw,
+                                &mut local_muts,
+                                &mut local_seen,
+                                si,
+                                loc,
+                                step_strip,
+                                &pfx,
+                                &es.clauses,
+                                line_allow_mode,
+                                true,
+                            );
+                        }
+                        let m_role = match es.role {
+                            StepMacroRole::Synthetic => MetaRole::Synthetic,
+                            StepMacroRole::User => MetaRole::User,
+                        };
+                        for lm in local_muts {
+                            let replacement_block = lm.mutated_text.trim_end_matches('\n');
+                            let full_text = wrap_mutated(replacement_block);
+                            if !seen_texts.insert(full_text.clone()) {
+                                continue;
+                            }
+                            mutants.push(MutantCase {
+                                label: lm.label,
+                                mutated_text: full_text,
+                                allow_redundant: lm.allow_redundant,
+                                kind: lm.kind,
+                                assume_target: lm.assume_target,
+                                line_idx: idx,
+                                meta_group: Some(es.group_id.clone()),
+                                meta_role: Some(m_role),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn generate_decl_mutants(
     schema: &DeclarativeSchema,
     decl_spec: &DeclarativeSpec,
@@ -624,230 +895,49 @@ fn generate_decl_mutants(
             let closes = stripped.matches('}').count() as isize;
             let next_depth = (block_depth + opens - closes).max(0);
             if let Some(seq_name) = in_sequence.clone() {
-                let inner_line = if next_depth == 0 {
-                    stripped.split('}').next().unwrap_or("").trim()
+                let (inner_line, inline_prefix, inline_suffix) = if next_depth == 0 {
+                    if let Some(rb) = code_part.find('}') {
+                        let inner_raw = &code_part[..rb];
+                        let trimmed = inner_raw.trim();
+                        if trimmed.is_empty() {
+                            ("", "", "")
+                        } else {
+                            let lead = inner_raw.len() - inner_raw.trim_start().len();
+                            let start = lead;
+                            let end = start + trimmed.len();
+                            (trimmed, &code_part[..start], &code_part[end..])
+                        }
+                    } else {
+                        (stripped.split('}').next().unwrap_or("").trim(), "", "")
+                    }
                 } else {
-                    stripped
+                    (stripped, "", "")
                 };
                 if !inner_line.is_empty() {
                     let loc = match sl.file {
                         Some(ref f) => format!("{f}:{}: ", sl.line_no),
                         None => String::new(),
                     };
-                    let (eword, erest) = split_head_rest(inner_line);
-                    if eword == "step" {
-                        if let Some((lbl_raw, body_raw)) = erest.split_once(':') {
-                            let lbl = lbl_raw.trim();
-                            let body = body_raw.trim();
-                            let before_len = mutants.len();
-                            if let Some(arrow_pos) = split_top_level_arrow_imp(body) {
-                                let guard_s = body[..arrow_pos].trim();
-                                let eff_s = body[arrow_pos + 2..].trim();
-                                if !guard_s.is_empty() && guard_s != "true" {
-                                    add_decl_mutant(
-                                        &mut mutants,
-                                        &mut seen_texts,
-                                        format!("{loc}{inner_line}  [guard -> true]"),
-                                        decl_replace_line(
-                                            &original_lines,
-                                            idx,
-                                            &format!("step {lbl}: true => {eff_s}"),
-                                        ),
-                                        line_allow_mode,
-                                        "weaken_guard_drop",
-                                        String::new(),
-                                        idx,
-                                    );
-                                    let conjuncts = split_top_level_and(guard_s);
-                                    if conjuncts.len() >= 2 {
-                                        for (ci, conj) in conjuncts.iter().enumerate() {
-                                            let kept: Vec<&str> = conjuncts
-                                                .iter()
-                                                .enumerate()
-                                                .filter(|&(j, _)| j != ci)
-                                                .map(|(_, s)| s.as_str())
-                                                .collect();
-                                            add_decl_mutant(
-                                                &mut mutants,
-                                                &mut seen_texts,
-                                                format!(
-                                                    "{loc}{inner_line}  [drop guard conjunct: {conj}]"
-                                                ),
-                                                decl_replace_line(
-                                                    &original_lines,
-                                                    idx,
-                                                    &format!(
-                                                        "step {lbl}: {} => {eff_s}",
-                                                        kept.join(" and ")
-                                                    ),
-                                                ),
-                                                line_allow_mode,
-                                                "weaken_guard_conjunct",
-                                                String::new(),
-                                                idx,
-                                            );
-                                        }
-                                    }
-                                }
-                            } else if !body.is_empty() {
-                                let pfx = format!("step {lbl}:");
-                                mutate_clauses_when(
-                                    schema,
-                                    &original_lines,
-                                    &allowed_kws,
-                                    apply_kw,
-                                    &mut mutants,
-                                    &mut seen_texts,
-                                    idx,
-                                    &loc,
-                                    inner_line,
-                                    &pfx,
-                                    body,
-                                    line_allow_mode,
-                                    true,
-                                );
-                            }
-                            for m in &mut mutants[before_len..] {
-                                m.meta_group = Some(format!("sequence:{seq_name}"));
-                            }
-                        }
-                    } else if eword == "apply" {
-                        if let Some((lbl_raw, call_raw)) = erest.split_once(':') {
-                            let call_label = lbl_raw.trim();
-                            if let Some((macro_name, args)) = split_balanced_call(call_raw.trim()) {
-                                let req = StepMacroCallRequest {
-                                    sequence_name: seq_name.clone(),
-                                    call_label: call_label.to_string(),
-                                    macro_name,
-                                    args,
-                                    sequence_enabled: schema.features.sequences,
-                                    existing_step_labels: HashSet::new(),
-                                    source_file: sl.file.clone(),
-                                    source_line: Some(sl.line_no),
-                                    frontend_origin: None,
-                                };
-                                let mut alloc_fresh = || {
-                                    let name = format!("__smmeta_{meta_bv_counter}");
-                                    meta_bv_counter += 1;
-                                    name
-                                };
-                                let sm_planner = DefaultStepMacroPlanner;
-                                if let Ok(expanded) = sm_planner.expand_call(
-                                    &step_macro_defs,
-                                    &req,
-                                    &step_macro_limits,
-                                    &mut alloc_fresh,
-                                ) {
-                                    let rendered_steps: Vec<String> = expanded
-                                        .steps
-                                        .iter()
-                                        .map(|x| format!("  step {}: {}", x.label, x.clauses))
-                                        .collect();
-                                    let rendered_refs: Vec<&str> =
-                                        rendered_steps.iter().map(String::as_str).collect();
-                                    for (si, es) in expanded.steps.iter().enumerate() {
-                                        let mut local_muts: Vec<MutantCase> = Vec::new();
-                                        let mut local_seen: HashSet<String> = HashSet::new();
-                                        let step_strip = rendered_steps[si].trim();
-                                        if let Some(arrow_pos) = split_top_level_arrow_imp(&es.clauses) {
-                                            let guard_s = es.clauses[..arrow_pos].trim();
-                                            let eff_s = es.clauses[arrow_pos + 2..].trim();
-                                            if !guard_s.is_empty() && guard_s != "true" {
-                                                add_decl_mutant(
-                                                    &mut local_muts,
-                                                    &mut local_seen,
-                                                    format!("{loc}{step_strip}  [guard -> true]"),
-                                                    decl_replace_line(
-                                                        &rendered_refs,
-                                                        si,
-                                                        &format!("  step {}: true => {eff_s}", es.label),
-                                                    ),
-                                                    line_allow_mode,
-                                                    "weaken_guard_drop",
-                                                    String::new(),
-                                                    idx,
-                                                );
-                                                let conjuncts = split_top_level_and(guard_s);
-                                                if conjuncts.len() >= 2 {
-                                                    for (ci, conj) in conjuncts.iter().enumerate() {
-                                                        let kept: Vec<&str> = conjuncts
-                                                            .iter()
-                                                            .enumerate()
-                                                            .filter(|&(j, _)| j != ci)
-                                                            .map(|(_, s)| s.as_str())
-                                                            .collect();
-                                                        add_decl_mutant(
-                                                            &mut local_muts,
-                                                            &mut local_seen,
-                                                            format!(
-                                                                "{loc}{step_strip}  [drop guard conjunct: {conj}]"
-                                                            ),
-                                                            decl_replace_line(
-                                                                &rendered_refs,
-                                                                si,
-                                                                &format!(
-                                                                    "  step {}: {} => {eff_s}",
-                                                                    es.label,
-                                                                    kept.join(" and ")
-                                                                ),
-                                                            ),
-                                                            line_allow_mode,
-                                                            "weaken_guard_conjunct",
-                                                            String::new(),
-                                                            idx,
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                        } else if !es.clauses.trim().is_empty() {
-                                            let pfx = format!("  step {}:", es.label);
-                                            mutate_clauses_when(
-                                                schema,
-                                                &rendered_refs,
-                                                &allowed_kws,
-                                                apply_kw,
-                                                &mut local_muts,
-                                                &mut local_seen,
-                                                si,
-                                                &loc,
-                                                step_strip,
-                                                &pfx,
-                                                &es.clauses,
-                                                line_allow_mode,
-                                                true,
-                                            );
-                                        }
-                                        let m_role = match es.role {
-                                            StepMacroRole::Synthetic => MetaRole::Synthetic,
-                                            StepMacroRole::User => MetaRole::User,
-                                        };
-                                        for lm in local_muts {
-                                            let replacement_block =
-                                                lm.mutated_text.trim_end_matches('\n');
-                                            let full_text = decl_replace_line(
-                                                &original_lines,
-                                                idx,
-                                                replacement_block,
-                                            );
-                                            if !seen_texts.insert(full_text.clone()) {
-                                                continue;
-                                            }
-                                            mutants.push(MutantCase {
-                                                label: lm.label,
-                                                mutated_text: full_text,
-                                                allow_redundant: lm.allow_redundant,
-                                                kind: lm.kind,
-                                                assume_target: lm.assume_target,
-                                                line_idx: idx,
-                                                meta_group: Some(es.group_id.clone()),
-                                                meta_role: Some(m_role),
-                                            });
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    mutate_sequence_entry(
+                        schema,
+                        &original_lines,
+                        &allowed_kws,
+                        apply_kw,
+                        &step_macro_defs,
+                        &step_macro_limits,
+                        &mut meta_bv_counter,
+                        &mut mutants,
+                        &mut seen_texts,
+                        idx,
+                        &sl.file,
+                        sl.line_no,
+                        &loc,
+                        &seq_name,
+                        inner_line,
+                        inline_prefix,
+                        inline_suffix,
+                        line_allow_mode,
+                    );
                 }
             }
             block_depth = next_depth;
@@ -881,6 +971,78 @@ fn generate_decl_mutants(
                     let sname = rest.split('{').next().unwrap_or("").trim();
                     if !sname.is_empty() {
                         in_sequence = Some(sname.to_string());
+                        if let Some(lb) = code_part.find('{') {
+                            let inner_raw = &code_part[lb + 1..];
+                            let inner_line = inner_raw.trim();
+                            if !inner_line.is_empty() {
+                                let inner_lead = inner_raw.len() - inner_raw.trim_start().len();
+                                let inner_start = lb + 1 + inner_lead;
+                                let inner_end = inner_start + inner_line.len();
+                                let loc = match sl.file {
+                                    Some(ref f) => format!("{f}:{}: ", sl.line_no),
+                                    None => String::new(),
+                                };
+                                mutate_sequence_entry(
+                                    schema,
+                                    &original_lines,
+                                    &allowed_kws,
+                                    apply_kw,
+                                    &step_macro_defs,
+                                    &step_macro_limits,
+                                    &mut meta_bv_counter,
+                                    &mut mutants,
+                                    &mut seen_texts,
+                                    idx,
+                                    &sl.file,
+                                    sl.line_no,
+                                    &loc,
+                                    sname,
+                                    inner_line,
+                                    &code_part[..inner_start],
+                                    &code_part[inner_end..],
+                                    line_allow_mode,
+                                );
+                            }
+                        }
+                    }
+                }
+            } else if canon == Some("sequence") && opens > 0 && opens == closes {
+                let sname = rest.split('{').next().unwrap_or("").trim();
+                if let (false, Some(lb), Some(rb)) =
+                    (sname.is_empty(), code_part.find('{'), code_part.rfind('}'))
+                {
+                    if rb > lb {
+                        let inner_raw = &code_part[lb + 1..rb];
+                        let inner_line = inner_raw.trim();
+                        if !inner_line.is_empty() {
+                            let inner_lead = inner_raw.len() - inner_raw.trim_start().len();
+                            let inner_start = lb + 1 + inner_lead;
+                            let inner_end = inner_start + inner_line.len();
+                            let loc = match sl.file {
+                                Some(ref f) => format!("{f}:{}: ", sl.line_no),
+                                None => String::new(),
+                            };
+                            mutate_sequence_entry(
+                                schema,
+                                &original_lines,
+                                &allowed_kws,
+                                apply_kw,
+                                &step_macro_defs,
+                                &step_macro_limits,
+                                &mut meta_bv_counter,
+                                &mut mutants,
+                                &mut seen_texts,
+                                idx,
+                                &sl.file,
+                                sl.line_no,
+                                &loc,
+                                sname,
+                                inner_line,
+                                &code_part[..inner_start],
+                                &code_part[inner_end..],
+                                line_allow_mode,
+                            );
+                        }
                     }
                 }
             }
