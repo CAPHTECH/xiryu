@@ -1849,12 +1849,14 @@ pub fn parse_declarative_spec(
                             stripped
                         };
                         if !entry_slice.is_empty() {
-                            if is_seq_forbidden_entry(entry_slice) {
+                            let is_forbidden = is_seq_forbidden_entry(entry_slice);
+                            if is_forbidden {
                                 seq_saw_forbidden = true;
-                            } else if is_seq_step_or_apply_entry(entry_slice) {
+                            }
+                            if is_forbidden || is_seq_step_or_apply_entry(entry_slice) {
                                 seq_explicit_entries += 1;
                                 if seq_explicit_entries > schema.limits.max_sequence_steps {
-                                    if seq_saw_forbidden {
+                                    if seq_saw_forbidden || !seq_forbidden.is_empty() {
                                         return Err(spec_err(
                                             "forbidden dynamic loop or nested `sequence` inside `sequence`",
                                             Some(ln),
@@ -2314,12 +2316,14 @@ pub fn parse_declarative_spec(
                         if let Some(pos) = rest.find('{') {
                             let after_open = rest[pos + 1..].trim();
                             if !after_open.is_empty() {
-                                if is_seq_forbidden_entry(after_open) {
+                                let is_forbidden = is_seq_forbidden_entry(after_open);
+                                if is_forbidden {
                                     seq_saw_forbidden = true;
-                                } else if is_seq_step_or_apply_entry(after_open) {
+                                }
+                                if is_forbidden || is_seq_step_or_apply_entry(after_open) {
                                     seq_explicit_entries += 1;
                                     if seq_explicit_entries > schema.limits.max_sequence_steps {
-                                        if seq_saw_forbidden {
+                                        if seq_saw_forbidden || !seq_forbidden.is_empty() {
                                             return Err(spec_err(
                                                 "forbidden dynamic loop or nested `sequence` inside `sequence`",
                                                 Some(ln),

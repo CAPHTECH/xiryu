@@ -5003,3 +5003,43 @@ fn tier2_capability_must_enable_resolves_schema_expr_macro() {
         "examples/plugins/__pycache__ must not exist"
     );
 }
+
+#[test]
+fn domain_and_frontend_plugin_conflict_clears_stale_json_out() {
+    let tmp = TempDir::new("r46-domain-plugin-conflict");
+    let json_out = tmp.path.join("report.json");
+    fs::write(
+        &json_out,
+        r#"{"schema":"xiryu-domain-check/v1","exit_code":0,"domain":"sample_kv_sm","results":[{"status":"VERIFIED"}]}"#,
+    )
+    .expect("seed stale json-out");
+
+    let out = make_cmd(&[
+        "check",
+        "--domain",
+        "workflow",
+        "--frontend-plugin",
+        "examples/plugins/tier1.toml",
+        "--json-out",
+        json_out.to_str().unwrap(),
+        "examples/plugins/sample.kv",
+    ])
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .expect("run conflicting --domain and --frontend-plugin");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(
+        stderr.contains("--domain and --frontend-plugin cannot be used together"),
+        "stderr:\n{stderr}"
+    );
+    assert!(
+        !json_out.exists(),
+        "stale --json-out report must be removed on --domain + --frontend-plugin conflict"
+    );
+    assert!(
+        !repo_root().join("examples/plugins/__pycache__").exists(),
+        "examples/plugins/__pycache__ must not exist"
+    );
+}

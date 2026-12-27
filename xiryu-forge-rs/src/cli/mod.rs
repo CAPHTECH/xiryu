@@ -1808,8 +1808,7 @@ fn cmd_check_with_registry(
         .print_and_exit();
     }
     if domain.is_some() && frontend_plugin.is_some() {
-        return CliErr::msg("--domain and --frontend-plugin cannot be used together")
-            .print_and_exit();
+        return refused(CliErr::msg("--domain and --frontend-plugin cannot be used together"));
     }
     let has_auto_vdom = domain.is_none()
         && frontend_plugin.is_none()

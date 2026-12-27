@@ -115,6 +115,12 @@ Pass `--frontend-plugin <manifest.toml>` (cannot be combined with `--domain`):
   (`distinct_commands: true` records only that `translator.argv != reference.argv`;
   shared interpreters such as `python3` are allowed, and this field does not
   prove distinct underlying binaries or independent authors.)
+  Action labels are canonicalized from validated Path A DSL declarations
+  (matching by TV-validated `tr.name`, so duplicate or mismatched Path B display
+  `label`s cannot spoof actions or reject valid models), and the parsed
+  translator `DeclarativeSchema` is retained so `--must-enable` (`capability`),
+  `--allow` (`diff`), `refine` maps, and `structure` expressions can reference
+  schema `[exprs.*]` macros.
   Under `--json` / `--json-out`, Tier 2 `xiryu-domain-check/v1` result records
   also emit the same `frontend_plugin` object at result level (`{protocol, mode,
   domain, sandboxed, distinct_commands}`) even without `--evidence`, including on

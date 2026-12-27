@@ -262,3 +262,50 @@ forbid false
             .expect_err("forbidden step before step limit overflow must fail with Spec");
     assert_eq!(err3.kind, DeclErrorKind::Spec, "unexpected error: {err3:?}");
 }
+
+#[test]
+fn forbidden_sequence_preserves_spec_error_across_blocks_and_fails_fast() {
+    let tmp = TempDir::new("xiryu-r46-seq-spec-precedence");
+
+    // 1. Cross-block precedence: sequence 1 has a forbidden step, sequence 2 overflows max_sequence_steps.
+    let tight_schema = load_schema_with_limits(&tmp, "cross_block.toml", true, Some(2), Some(1));
+    let cross_block_spec = "\
+mode bmc
+steps 4
+var ok
+init not ok
+sequence s1 {
+  step a: while true
+}
+sequence s2 {
+  step x: set ok
+  step y: set ok
+}
+forbid false
+";
+    let cross_err =
+        parse_declarative_spec(&tight_schema, cross_block_spec, &ParseOptions::default())
+            .expect_err("forbidden step in earlier sequence block must take precedence over later step limit");
+    assert_eq!(cross_err.kind, DeclErrorKind::Spec, "unexpected error: {cross_err:?}");
+
+    // 2. Repeated forbidden steps fail fast (5,000 lines with default max_sequence_steps = 32).
+    let default_schema = load_schema_with_limits(&tmp, "default_r46.toml", true, None, None);
+    let mut repeated_forbidden =
+        String::from("mode bmc\nsteps 4\nvar ok\ninit not ok\nsequence huge_forbidden {\n");
+    for i in 0..5_000 {
+        repeated_forbidden.push_str(&format!("  step s{i}: while true\n"));
+    }
+    repeated_forbidden.push_str("}\nforbid false\n");
+
+    let started = Instant::now();
+    let rep_err =
+        parse_declarative_spec(&default_schema, &repeated_forbidden, &ParseOptions::default())
+            .expect_err("5,000 repeated forbidden steps must fail with Spec");
+    let elapsed = started.elapsed();
+    eprintln!("repeated_forbidden_steps (5000 lines) elapsed: {elapsed:?}");
+    assert_eq!(rep_err.kind, DeclErrorKind::Spec, "unexpected error: {rep_err:?}");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "5,000 repeated forbidden steps took too long ({elapsed:?}); expected fail-fast rejection"
+    );
+}
