@@ -168,6 +168,287 @@ fn decode_jtext(s: &str) -> String {
     out
 }
 
+#[derive(Clone, Copy)]
+enum ContainerKind {
+    Object,
+    Array,
+}
+
+enum ScanExpect {
+    Value,
+    ObjectKeyOrEnd,
+    ObjectKey,
+    ObjectColon,
+    ArrayValueOrEnd,
+    AfterValue,
+}
+
+fn skip_json_ws(bytes: &[u8], i: &mut usize) {
+    while let Some(&b) = bytes.get(*i) {
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            *i += 1;
+        } else {
+            break;
+        }
+    }
+}
+
+fn skip_json_string(bytes: &[u8], i: &mut usize) -> bool {
+    if bytes.get(*i) != Some(&b'"') {
+        return false;
+    }
+    *i += 1;
+    while let Some(&b) = bytes.get(*i) {
+        *i += 1;
+        match b {
+            b'"' => return true,
+            b'\\' => {
+                let Some(&esc) = bytes.get(*i) else {
+                    return false;
+                };
+                *i += 1;
+                match esc {
+                    b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {}
+                    b'u' => {
+                        for _ in 0..4 {
+                            let Some(&h) = bytes.get(*i) else {
+                                return false;
+                            };
+                            if !h.is_ascii_hexdigit() {
+                                return false;
+                            }
+                            *i += 1;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+            0x00..=0x1F => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn skip_json_number(bytes: &[u8], i: &mut usize) -> bool {
+    if bytes.get(*i) == Some(&b'-') {
+        *i += 1;
+    }
+    match bytes.get(*i) {
+        Some(b'0') => *i += 1,
+        Some(b'1'..=b'9') => {
+            *i += 1;
+            while bytes.get(*i).is_some_and(u8::is_ascii_digit) {
+                *i += 1;
+            }
+        }
+        _ => return false,
+    }
+    if bytes.get(*i) == Some(&b'.') {
+        *i += 1;
+        if !bytes.get(*i).is_some_and(u8::is_ascii_digit) {
+            return false;
+        }
+        while bytes.get(*i).is_some_and(u8::is_ascii_digit) {
+            *i += 1;
+        }
+    }
+    if matches!(bytes.get(*i), Some(b'e' | b'E')) {
+        *i += 1;
+        if matches!(bytes.get(*i), Some(b'+' | b'-')) {
+            *i += 1;
+        }
+        if !bytes.get(*i).is_some_and(u8::is_ascii_digit) {
+            return false;
+        }
+        while bytes.get(*i).is_some_and(u8::is_ascii_digit) {
+            *i += 1;
+        }
+    }
+    true
+}
+
+fn skip_json_literal(bytes: &[u8], i: &mut usize, lit: &[u8]) -> bool {
+    if bytes.get(*i..).is_some_and(|rest| rest.starts_with(lit)) {
+        *i += lit.len();
+        true
+    } else {
+        false
+    }
+}
+
+/// Streaming JSON budget pre-scan executed BEFORE `strict_json` materializes `PyVal`.
+///
+/// Tracks only a `Vec<ContainerKind>` stack bounded by `limits.max_json_depth`.
+/// Counts every JSON value (object, array, string, number, bool, null) and NOT object keys,
+/// matching `convert_pyval_checked`. On malformed syntax before exceeding limits, stops and
+/// returns `Ok(())` so `strict_json` produces the exact existing `InvalidJson` diagnostic.
+fn prescan_json_budget(
+    role: PluginRole,
+    text: &str,
+    limits: &PluginLimits,
+) -> Result<(), FrontendPluginError> {
+    let bytes = text.as_bytes();
+    let mut i: usize = 0;
+    let mut stack: Vec<ContainerKind> = Vec::new();
+    let mut expect = ScanExpect::Value;
+    let mut node_count: usize = 0;
+
+    let bump_node = |count: &mut usize| -> Result<(), FrontendPluginError> {
+        *count = count.saturating_add(1);
+        if *count > limits.max_json_nodes {
+            return Err(FrontendPluginError::OutputLimitExceeded {
+                role,
+                stream: "json_nodes",
+                limit_bytes: limits.max_json_nodes,
+            });
+        }
+        Ok(())
+    };
+
+    loop {
+        skip_json_ws(bytes, &mut i);
+        match expect {
+            ScanExpect::ObjectKeyOrEnd => match bytes.get(i) {
+                Some(b'}') => {
+                    i += 1;
+                    if !matches!(stack.pop(), Some(ContainerKind::Object)) {
+                        return Ok(());
+                    }
+                    expect = ScanExpect::AfterValue;
+                }
+                Some(b'"') => {
+                    if !skip_json_string(bytes, &mut i) {
+                        return Ok(());
+                    }
+                    expect = ScanExpect::ObjectColon;
+                }
+                _ => return Ok(()),
+            },
+            ScanExpect::ObjectKey => {
+                if !skip_json_string(bytes, &mut i) {
+                    return Ok(());
+                }
+                expect = ScanExpect::ObjectColon;
+            }
+            ScanExpect::ObjectColon => {
+                if bytes.get(i) != Some(&b':') {
+                    return Ok(());
+                }
+                i += 1;
+                expect = ScanExpect::Value;
+            }
+            ScanExpect::ArrayValueOrEnd => {
+                if bytes.get(i) == Some(&b']') {
+                    i += 1;
+                    if !matches!(stack.pop(), Some(ContainerKind::Array)) {
+                        return Ok(());
+                    }
+                    expect = ScanExpect::AfterValue;
+                } else {
+                    expect = ScanExpect::Value;
+                }
+            }
+            ScanExpect::Value => {
+                let Some(&b) = bytes.get(i) else {
+                    return Ok(());
+                };
+                match b {
+                    b'{' => {
+                        bump_node(&mut node_count)?;
+                        if stack.len().saturating_add(1) > limits.max_json_depth {
+                            return Err(FrontendPluginError::OutputLimitExceeded {
+                                role,
+                                stream: "json_depth",
+                                limit_bytes: limits.max_json_depth,
+                            });
+                        }
+                        i += 1;
+                        stack.push(ContainerKind::Object);
+                        expect = ScanExpect::ObjectKeyOrEnd;
+                    }
+                    b'[' => {
+                        bump_node(&mut node_count)?;
+                        if stack.len().saturating_add(1) > limits.max_json_depth {
+                            return Err(FrontendPluginError::OutputLimitExceeded {
+                                role,
+                                stream: "json_depth",
+                                limit_bytes: limits.max_json_depth,
+                            });
+                        }
+                        i += 1;
+                        stack.push(ContainerKind::Array);
+                        expect = ScanExpect::ArrayValueOrEnd;
+                    }
+                    b'"' => {
+                        if !skip_json_string(bytes, &mut i) {
+                            return Ok(());
+                        }
+                        bump_node(&mut node_count)?;
+                        expect = ScanExpect::AfterValue;
+                    }
+                    b'-' | b'0'..=b'9' => {
+                        if !skip_json_number(bytes, &mut i) {
+                            return Ok(());
+                        }
+                        bump_node(&mut node_count)?;
+                        expect = ScanExpect::AfterValue;
+                    }
+                    b't' => {
+                        if !skip_json_literal(bytes, &mut i, b"true") {
+                            return Ok(());
+                        }
+                        bump_node(&mut node_count)?;
+                        expect = ScanExpect::AfterValue;
+                    }
+                    b'f' => {
+                        if !skip_json_literal(bytes, &mut i, b"false") {
+                            return Ok(());
+                        }
+                        bump_node(&mut node_count)?;
+                        expect = ScanExpect::AfterValue;
+                    }
+                    b'n' => {
+                        if !skip_json_literal(bytes, &mut i, b"null") {
+                            return Ok(());
+                        }
+                        bump_node(&mut node_count)?;
+                        expect = ScanExpect::AfterValue;
+                    }
+                    _ => return Ok(()),
+                }
+            }
+            ScanExpect::AfterValue => match stack.last().copied() {
+                None => return Ok(()),
+                Some(ContainerKind::Object) => match bytes.get(i) {
+                    Some(b',') => {
+                        i += 1;
+                        expect = ScanExpect::ObjectKey;
+                    }
+                    Some(b'}') => {
+                        i += 1;
+                        stack.pop();
+                        expect = ScanExpect::AfterValue;
+                    }
+                    _ => return Ok(()),
+                },
+                Some(ContainerKind::Array) => match bytes.get(i) {
+                    Some(b',') => {
+                        i += 1;
+                        expect = ScanExpect::Value;
+                    }
+                    Some(b']') => {
+                        i += 1;
+                        stack.pop();
+                        expect = ScanExpect::AfterValue;
+                    }
+                    _ => return Ok(()),
+                },
+            },
+        }
+    }
+}
+
 enum ConvertFrame<'a> {
     Enter(&'a PyVal, usize),
     BuildArray(usize),
@@ -241,6 +522,13 @@ fn convert_pyval_checked(
                             });
                         }
                         let len = items.len();
+                        if node_count.saturating_add(len) > limits.max_json_nodes {
+                            return Err(FrontendPluginError::OutputLimitExceeded {
+                                role,
+                                stream: "json_nodes",
+                                limit_bytes: limits.max_json_nodes,
+                            });
+                        }
                         let child_depth = depth.saturating_add(1);
                         work.push(ConvertFrame::BuildArray(len));
                         for item in items.iter().rev() {
@@ -253,6 +541,13 @@ fn convert_pyval_checked(
                                 role,
                                 stream: "json_depth",
                                 limit_bytes: limits.max_json_depth,
+                            });
+                        }
+                        if node_count.saturating_add(entries.len()) > limits.max_json_nodes {
+                            return Err(FrontendPluginError::OutputLimitExceeded {
+                                role,
+                                stream: "json_nodes",
+                                limit_bytes: limits.max_json_nodes,
                             });
                         }
                         let child_depth = depth.saturating_add(1);
@@ -553,6 +848,7 @@ impl FrontendPluginEngine for DefaultFrontendPluginEngine {
             role,
             detail: sanitize_diag(&format!("invalid UTF-8: {e}"), limits.max_diagnostic_chars),
         })?;
+        prescan_json_budget(role, text, limits)?;
         let py = strict_json(text, "plugin response").map_err(|e| {
             FrontendPluginError::InvalidJson {
                 role,
