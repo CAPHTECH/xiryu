@@ -2755,6 +2755,7 @@ fn tier2_capability_resolves_reordered_enum_labels_by_value() {
 import json
 import sys
 
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("tier2_reference", {ref_py:?})
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
@@ -2776,7 +2777,7 @@ sys.stdout.flush()
     fs::write(
         &manifest,
         format!(
-            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"sample_kv_sm\"\ntranslator = [{py:?}, {tr:?}]\nreference = [{py:?}, {rf:?}]\n",
+            "[plugin]\nprotocol = \"xiryu-frontend/v1\"\nmode = \"tier2\"\ndomain = \"sample_kv_sm\"\ntranslator = [{py:?}, {tr:?}]\nreference = [{py:?}, \"-B\", {rf:?}]\n",
             py = python3(),
             tr = tr_py.to_string_lossy(),
             rf = wrapper_py.to_string_lossy(),
@@ -2849,6 +2850,7 @@ fn tier2_rejects_non_leading_frontend_origin_annotation_key() {
 import json
 import sys
 
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("tier2_translator", {tr_py:?})
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
