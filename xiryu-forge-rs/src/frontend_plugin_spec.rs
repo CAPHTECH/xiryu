@@ -448,6 +448,9 @@ pub enum FrontendPluginError {
     Spec {
         detail: String,
     },
+    Limit {
+        detail: String,
+    },
     DomainMismatch {
         domain: String,
         source_name: String,
@@ -564,6 +567,9 @@ impl fmt::Display for FrontendPluginError {
             }
             FrontendPluginError::Spec { detail } => {
                 write!(f, "SPEC ERROR (plugin): {detail}")
+            }
+            FrontendPluginError::Limit { detail } => {
+                write!(f, "LIMIT ERROR (plugin): {detail}")
             }
             FrontendPluginError::DomainMismatch {
                 domain,
@@ -2233,5 +2239,152 @@ invariant state != s1 or ok
             .exit_code(),
             4
         );
+    }
+
+    /// Oracle: `[Q9]` (Codex R40 P2) `DeclErrorKind::Limit` and `DeclErrorKind::Schema`
+    /// MUST be preserved as `FrontendPluginError::Limit` and `FrontendPluginError::Schema`
+    /// (exit code `2`), never flattened into `FrontendPluginError::Spec`.
+    /// Syntax errors in `dsl_text` continue to return `FrontendPluginError::Spec`.
+    pub fn contract_decl_error_kind_limit_and_schema_preserved<E: FrontendPluginEngine>(
+        engine: &E,
+        solver_cfg: &SolverConfig,
+    ) {
+        let limit_err = FrontendPluginError::Limit {
+            detail: "steps 17 exceeds max_steps 16".to_string(),
+        };
+        assert_eq!(limit_err.exit_code(), 2);
+        assert!(
+            limit_err.to_string().contains("LIMIT ERROR (plugin):"),
+            "unexpected Display for Limit: {limit_err}"
+        );
+
+        let dsl_over_limit = FIXTURE_DSL_GOOD.replace("steps 1", "steps 17");
+        assert_ne!(dsl_over_limit, FIXTURE_DSL_GOOD);
+
+        // 1. Tier 1 compile with steps 17 (> max_steps = 16) returns Limit, not Spec.
+        let tier1_over_limit_json = Json::Object(vec![
+            (
+                "protocol".to_string(),
+                Json::Str(FRONTEND_PLUGIN_PROTOCOL.to_string()),
+            ),
+            ("ok".to_string(), Json::Bool(true)),
+            (
+                "schema_toml".to_string(),
+                Json::Str(FIXTURE_SCHEMA_TOML.to_string()),
+            ),
+            ("dsl_text".to_string(), Json::Str(dsl_over_limit.clone())),
+            ("origin".to_string(), Json::Str("limit-test/1.0".to_string())),
+        ])
+        .to_json_string();
+        let mut t1_runner = FakePluginRunner::with_outputs(vec![ok_output(&tier1_over_limit_json)]);
+        let err_t1 = engine
+            .compile_tier1(&mut t1_runner, &tier1_cfg(), "raw src", "over_limit.custom")
+            .expect_err("steps 17 exceeding max_steps = 16 must fail closed");
+        assert!(
+            matches!(err_t1, FrontendPluginError::Limit { .. }),
+            "expected FrontendPluginError::Limit for Tier 1 steps 17, got {err_t1:?}"
+        );
+        assert_eq!(err_t1.exit_code(), 2);
+        if let FrontendPluginError::Limit { detail } = &err_t1 {
+            assert!(
+                detail.contains("max_steps") || detail.contains("16"),
+                "expected Limit detail to mention max_steps or 16, got {detail:?}"
+            );
+        }
+
+        // 2. Tier 2 Path A lowering with steps 17 returns Limit without invoking Path B.
+        let mut t2_runner = FakePluginRunner::with_outputs(vec![ok_output(&tier2_lower_ok_json(
+            &dsl_over_limit,
+            None,
+        ))]);
+        let err_t2 = engine
+            .compile_and_validate_tier2(
+                &mut t2_runner,
+                &tier2_cfg(),
+                "fixture source",
+                "over_limit.fxp",
+                TvScope::DeclaredHorizon,
+                solver_cfg,
+            )
+            .expect_err("Tier 2 Path A steps 17 exceeding max_steps = 16 must fail closed");
+        assert!(
+            matches!(err_t2, FrontendPluginError::Limit { .. }),
+            "expected FrontendPluginError::Limit for Tier 2 Path A steps 17, got {err_t2:?}"
+        );
+        assert_eq!(err_t2.exit_code(), 2);
+        assert_eq!(
+            t2_runner.calls.len(),
+            1,
+            "Path B must not be invoked when Path A fails with Limit"
+        );
+
+        // 3. Malformed [steps.bad] macro schema template (undeclared placeholder) returns Schema,
+        //    not Spec.
+        let bad_macro_schema = r#"[domain]
+name = "badph"
+[features]
+state_machine = false
+sequences = true
+[steps.bad]
+params = [{ name = "x", type = "flag" }]
+steps = [{ suffix = "go", clauses = "when {missing} set {x}" }]
+"#;
+        let tier1_bad_schema_json = Json::Object(vec![
+            (
+                "protocol".to_string(),
+                Json::Str(FRONTEND_PLUGIN_PROTOCOL.to_string()),
+            ),
+            ("ok".to_string(), Json::Bool(true)),
+            (
+                "schema_toml".to_string(),
+                Json::Str(bad_macro_schema.to_string()),
+            ),
+            ("dsl_text".to_string(), Json::Str(FIXTURE_DSL_GOOD.to_string())),
+            ("origin".to_string(), Json::Str("schema-test/1.0".to_string())),
+        ])
+        .to_json_string();
+        let mut schema_runner =
+            FakePluginRunner::with_outputs(vec![ok_output(&tier1_bad_schema_json)]);
+        let err_schema = engine
+            .compile_tier1(
+                &mut schema_runner,
+                &tier1_cfg(),
+                "raw src",
+                "bad_schema.custom",
+            )
+            .expect_err("malformed [steps.bad] placeholder must fail closed");
+        assert!(
+            matches!(err_schema, FrontendPluginError::Schema { .. }),
+            "expected FrontendPluginError::Schema for malformed [steps.bad], got {err_schema:?}"
+        );
+        assert_eq!(err_schema.exit_code(), 2);
+
+        // 4. A syntax error in dsl_text still returns Spec (not Limit or Schema).
+        let tier1_bad_dsl_json = Json::Object(vec![
+            (
+                "protocol".to_string(),
+                Json::Str(FRONTEND_PLUGIN_PROTOCOL.to_string()),
+            ),
+            ("ok".to_string(), Json::Bool(true)),
+            (
+                "schema_toml".to_string(),
+                Json::Str(FIXTURE_SCHEMA_TOML.to_string()),
+            ),
+            (
+                "dsl_text".to_string(),
+                Json::Str("mode bmc\nsteps 1\nnot_a_real_keyword foo\n".to_string()),
+            ),
+            ("origin".to_string(), Json::Str("spec-test/1.0".to_string())),
+        ])
+        .to_json_string();
+        let mut spec_runner = FakePluginRunner::with_outputs(vec![ok_output(&tier1_bad_dsl_json)]);
+        let err_spec = engine
+            .compile_tier1(&mut spec_runner, &tier1_cfg(), "raw src", "bad_dsl.custom")
+            .expect_err("DSL syntax error must fail closed");
+        assert!(
+            matches!(err_spec, FrontendPluginError::Spec { .. }),
+            "expected FrontendPluginError::Spec for DSL syntax error, got {err_spec:?}"
+        );
+        assert_eq!(err_spec.exit_code(), 2);
     }
 }

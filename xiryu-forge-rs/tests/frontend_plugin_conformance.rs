@@ -184,3 +184,12 @@ fn attach_tier1_evidence_idempotent_from_empty() {
 fn zero_limits_and_exit_codes() {
     conformance::contract_zero_limits_and_exit_codes(&DefaultFrontendPluginEngine);
 }
+
+#[test]
+fn decl_error_kind_limit_and_schema_preserved() {
+    let cfg = solver_cfg();
+    conformance::contract_decl_error_kind_limit_and_schema_preserved(
+        &DefaultFrontendPluginEngine,
+        &cfg,
+    );
+}
