@@ -62,7 +62,7 @@
 //!     `1 + max(depth(target))` otherwise. Exceeding `limits.max_step_macro_depth` returns
 //!     `DeclErrorKind::Limit`.
 //!
-//! - **`[Q5]` Capture-avoiding expansion & step naming**:
+//! - **`[Q5]` Capture-avoiding expansion, `expr` precedence preservation & step naming**:
 //!   - `request.call_label` must satisfy `is_ident` and must NOT contain `"__"`; else
 //!     `DeclErrorKind::Spec`.
 //!   - Unknown `request.macro_name` or arity mismatch (`args.len() != params.len()`) returns
@@ -76,9 +76,54 @@
 //!     `schema::alpha_rename_template(&clauses, alloc_fresh)` so `forall`/`exists`/`count`
 //!     bound variables cannot capture caller identifiers, and **then** `{placeholder}` tokens
 //!     are replaced in a single left-to-right pass (never re-scanning substituted values).
+//!   - **`expr` precedence preservation**: when expanding any macro (top-level OR nested
+//!     `MacroCall`), every `param.kind == "expr"` substituted value MUST be parenthesized as
+//!     `({val})` unless it is already enclosed by a single balanced outer `(...)` pair spanning
+//!     the full string (determined by a paren-depth scan: e.g. `"a or b"` -> `"(a or b)"`,
+//!     `"(a) or (b)"` -> `"((a) or (b))"`, `"(a or b)"` -> `"(a or b)"`,
+//!     `"p.active"` -> `"(p.active)"`). Applies to both leaf `clauses` and nested `MacroCall`
+//!     `args`.
 //!   - Nested `MacroCall.args` are substituted in a single left-to-right pass before recursing
-//!     into the target macro (whose own `distinct_params` and `max_step_macro_depth` are also
-//!     enforced).
+//!     into the target macro (whose own typed argument validation, `distinct_params`, and
+//!     `max_step_macro_depth` are also enforced).
+//!
+//! - **`[Q5b]` Typed argument validation & built-in syntactic hygiene**:
+//!   - [`StepMacroPlanner::expand_call_validated`] validates every argument at every level
+//!     (top-level AND nested `MacroCall` after outer arg substitution) before substitution
+//!     or emission:
+//!     1. Trim each arg; reject empty args (`DeclErrorKind::Spec`).
+//!     2. Apply built-in fail-closed syntactic hygiene by `param.kind` **before** calling
+//!        `validate_arg`:
+//!        - `"state" | "record" | "role" | "user" | "map" | "set" | "struct" | "queue" | "bag"`:
+//!          must satisfy `schema::is_ident(trimmed)` (rejects whitespace, operators, and clause
+//!          injection such as `"a set bad"` with `DeclErrorKind::Spec`).
+//!        - `"flag" | "int" | "enum" | "pool"`: must be a valid ident or balanced bracket/dot
+//!          slot ref (`ident`, `a.b`, `p[k]`, `p[k].f`) with no whitespace outside `[...]` and
+//!          no `"__"` outside `[...]` (rejects `"a set bad"` and unbalanced brackets with
+//!          `DeclErrorKind::Spec`).
+//!        - `"state_or_flag"`: must be `state:<ident>`, `flag:<ident>`, `<ident>`, or a valid
+//!          balanced slot ref with no whitespace outside `[...]` (`DeclErrorKind::Spec`).
+//!        - `"expr"`: must be non-empty and contain no ASCII control chars (`\n`, `\r`, `\0`,
+//!          etc.; `DeclErrorKind::Spec`).
+//!     3. Call `validate_arg(&def.name, param, trimmed)?` and propagate any `Err` immediately
+//!        before substitution/emission.
+//!     4. For `param.kind == "expr"`, apply outer-paren wrapping (`[Q5]`).
+//!     5. Run `distinct_params` (`[Q6]`) on the validated substitution strings (so e.g.
+//!        `state:idle` and `idle` both resolving to `(state == idle)` are caught as identical,
+//!        and `(a or b)` matches `a or b`).
+//!   - [`StepMacroPlanner::expand_call`] delegates to `expand_call_validated` with a
+//!     pass-through `validate_arg` (`|_, _, raw| Ok(raw.to_string())`), so standalone callers
+//!     still receive built-in syntactic hygiene and `expr` parenthesization. Host parsers with
+//!     a declaration environment MUST call `expand_call_validated` backed by
+//!     `expr::validate_macro_args`.
+//!
+//! - **`[Q5c]` Argument-independent label pre-planning (`seq_stubs`)**:
+//!   - [`StepMacroPlanner::plan_call_labels`] returns `(expanded_label, source_macros)` per
+//!     leaf step in exact expansion order, matching `expand_call` / `expand_call_validated`.
+//!   - Validates `sequence_enabled`, `call_label`, unknown macro, arity, cycle (`Schema`),
+//!     depth (`Limit`), label collisions (`Spec`), and `max_expanded_steps_per_sequence`
+//!     (`Limit`) **without** validating, checking `distinct_params`, or substituting argument
+//!     values (allowing `parser.rs` to build `seq_stubs` before `parse_env` exists).
 //!
 //! - **`[Q6]` Whitespace-canonicalized `distinct_params` check**:
 //!   - Mirrors `expr.rs::validate_macro_args`: for each `(p1, p2)` in `distinct_params`, both
@@ -400,14 +445,22 @@ pub trait StepMacroPlanner {
     ) -> Result<(), DeclError>;
 
     /// Expand one `[steps.*]` call inside `sequence <name> { ... }` into named leaf steps
-    /// (`[Q1]`, `[Q5]`–`[Q9]`).
+    /// with caller-supplied typed argument validation (`[Q1]`, `[Q5]`, `[Q5b]`, `[Q6]`–`[Q9]`).
+    ///
+    /// Host parsers with a declaration environment MUST call this method backed by
+    /// `expr::validate_macro_args`.
     ///
     /// Postconditions:
     /// - `!request.sequence_enabled` returns `Err(DeclErrorKind::Spec)`.
     /// - Invalid `request.call_label` (`!is_ident` or containing `"__"`), unknown
     ///   `request.macro_name`, or arity mismatch returns `Err(DeclErrorKind::Spec)`.
-    /// - Equal whitespace/outer-paren/int-canonicalized args for any pair in `distinct_params`
-    ///   (at top level or any nested call) returns `Err(DeclErrorKind::Spec)`.
+    /// - At every level (top-level and nested `MacroCall` after outer arg substitution):
+    ///   trims each arg and rejects empty args, applies built-in fail-closed syntactic hygiene
+    ///   by `param.kind` (returning `Err(DeclErrorKind::Spec)` on violation), invokes
+    ///   `validate_arg(&def.name, param, trimmed)?` and propagates any `Err` immediately before
+    ///   substitution/emission, wraps `param.kind == "expr"` values in `(...)` unless already
+    ///   enclosed by a single balanced outer `(...)` pair spanning the full string, and runs
+    ///   `distinct_params` (`[Q6]`) on the validated substitution strings.
     /// - Expanded step label colliding with `request.existing_step_labels` or another expanded
     ///   label in the same call returns `Err(DeclErrorKind::Spec)`.
     /// - Unvalidated cycle in `definitions` returns `Err(DeclErrorKind::Schema)`.
@@ -418,6 +471,23 @@ pub trait StepMacroPlanner {
     ///   single-pass `{placeholder}` substitution so bound vars cannot capture caller names.
     /// - Every emitted [`ExpandedStepEntry`] sets `group_id` to
     ///   `"step_macro:<sequence_name>:<top_call_label>"` and populates `origin` (`[Q7]`).
+    fn expand_call_validated(
+        &self,
+        definitions: &[StepMacroDef],
+        request: &StepMacroCallRequest,
+        limits: &StepMacroLimits,
+        alloc_fresh: &mut dyn FnMut() -> String,
+        validate_arg: &mut dyn FnMut(&str, &PropertyParam, &str) -> Result<String, DeclError>,
+    ) -> Result<StepMacroExpansion, DeclError>;
+
+    /// Expand one `[steps.*]` call inside `sequence <name> { ... }` into named leaf steps
+    /// (`[Q1]`, `[Q5]`, `[Q5b]`, `[Q6]`–`[Q9]`).
+    ///
+    /// Delegates to [`StepMacroPlanner::expand_call_validated`] with a pass-through
+    /// `validate_arg` (`|_, _, raw| Ok(raw.to_string())`), so standalone callers still receive
+    /// built-in syntactic hygiene (`[Q5b]`) and `expr` outer-paren wrapping (`[Q5]`). Host
+    /// parsers with a declaration environment MUST call `expand_call_validated` backed by
+    /// `expr::validate_macro_args`.
     fn expand_call(
         &self,
         definitions: &[StepMacroDef],
@@ -425,6 +495,19 @@ pub trait StepMacroPlanner {
         limits: &StepMacroLimits,
         alloc_fresh: &mut dyn FnMut() -> String,
     ) -> Result<StepMacroExpansion, DeclError>;
+
+    /// Pre-plan `(expanded_label, source_macros)` per leaf step in exact expansion order
+    /// without validating, checking `distinct_params`, or substituting argument values (`[Q5c]`).
+    ///
+    /// Allows `parser.rs` to build `seq_stubs` before `parse_env` exists while still enforcing
+    /// `sequence_enabled`, `call_label`, unknown macro, arity (`Spec`), cycle (`Schema`), depth
+    /// (`Limit`), label collisions (`Spec`), and `max_expanded_steps_per_sequence` (`Limit`).
+    fn plan_call_labels(
+        &self,
+        definitions: &[StepMacroDef],
+        request: &StepMacroCallRequest,
+        limits: &StepMacroLimits,
+    ) -> Result<Vec<(String, Vec<String>)>, DeclError>;
 
     /// Evaluate the `domain check` observability gate over `own_step_macros` (`[Q10]`).
     ///

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::DeclError;
+use crate::ast::{DeclError, PropertyParam};
 use crate::schema::{alpha_rename_template, is_ident, tokenize_expr, Tok, TokKind};
 use crate::sequence_spec::SequenceOriginMeta;
 use crate::step_macro_spec::{
@@ -635,6 +635,17 @@ impl StepMacroPlanner for DefaultStepMacroPlanner {
         Ok(())
     }
 
+    fn expand_call_validated(
+        &self,
+        _definitions: &[StepMacroDef],
+        _request: &StepMacroCallRequest,
+        _limits: &StepMacroLimits,
+        _alloc_fresh: &mut dyn FnMut() -> String,
+        _validate_arg: &mut dyn FnMut(&str, &PropertyParam, &str) -> Result<String, DeclError>,
+    ) -> Result<StepMacroExpansion, DeclError> {
+        todo!("ASSUMPTION_NEEDED: [Q5b] Phase B implementation of expand_call_validated")
+    }
+
     fn expand_call(
         &self,
         definitions: &[StepMacroDef],
@@ -705,6 +716,15 @@ impl StepMacroPlanner for DefaultStepMacroPlanner {
         )?;
 
         Ok(StepMacroExpansion { steps, used_macros })
+    }
+
+    fn plan_call_labels(
+        &self,
+        _definitions: &[StepMacroDef],
+        _request: &StepMacroCallRequest,
+        _limits: &StepMacroLimits,
+    ) -> Result<Vec<(String, Vec<String>)>, DeclError> {
+        todo!("ASSUMPTION_NEEDED: [Q5c] Phase B implementation of plan_call_labels")
     }
 
     fn evaluate_observability(

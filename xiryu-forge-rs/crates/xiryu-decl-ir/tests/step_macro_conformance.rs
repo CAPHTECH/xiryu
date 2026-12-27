@@ -487,11 +487,11 @@ fn expand_alpha_renames_bound_vars_without_capturing_caller_arg() {
 
     assert_eq!(
         exp.steps[0].clauses,
-        "when forall(__bv_0 in p: __bv_0.healthy and p.active) set ok"
+        "when forall(__bv_0 in p: __bv_0.healthy and (p.active)) set ok"
     );
     assert_eq!(
         exp.steps[1].clauses,
-        "when exists(__bv_1 in p: __bv_1.ready and p.active) set done"
+        "when exists(__bv_1 in p: __bv_1.ready and (p.active)) set done"
     );
 
     // Single-pass substitution: a caller argument containing `{target}` must NOT be re-scanned.
@@ -510,7 +510,541 @@ fn expand_alpha_renames_bound_vars_without_capturing_caller_arg() {
             &mut alloc2,
         )
         .expect("single-pass substitution must not re-scan arg");
-    assert_eq!(exp2.steps[0].clauses, "when ({b}) and (ready) set ok");
+    assert_eq!(exp2.steps[0].clauses, "when (({b})) and ((ready)) set ok");
+}
+
+/// Oracle: `[Q5]` every `param.kind == "expr"` value substituted at top-level or nested
+/// `MacroCall` is wrapped in `(...)` unless already enclosed by a single balanced outer `(...)`
+/// pair spanning the full string.
+#[test]
+fn expand_preserves_expr_precedence_top_level_and_nested() {
+    let planner = DefaultStepMacroPlanner;
+    let leaf_defs = vec![def(
+        "guard_not",
+        vec![param("cond", "expr")],
+        vec![],
+        vec![leaf("s", "when not {cond} set bad")],
+    )];
+
+    for (arg, expected) in [
+        ("a or b", "when not (a or b) set bad"),
+        ("(a) or (b)", "when not ((a) or (b)) set bad"),
+        ("(a or b)", "when not (a or b) set bad"),
+    ] {
+        let exp = planner
+            .expand_call(
+                &leaf_defs,
+                &call_req("seq", "c", "guard_not", &[arg]),
+                &StepMacroLimits::default(),
+                &mut fresh_alloc(),
+            )
+            .expect("expr expansion must succeed");
+        assert_eq!(exp.steps[0].clauses, expected, "arg={arg:?}");
+    }
+
+    // Nested: outer(a or b) -> inner(not {cond}) -> "when not (not (a or b)) set bad"
+    let nested_not = vec![
+        leaf_defs[0].clone(),
+        def(
+            "outer_not",
+            vec![param("cond", "expr")],
+            vec![],
+            vec![call_step("in", "guard_not", &["not {cond}"])],
+        ),
+    ];
+    let exp_nested_not = planner
+        .expand_call(
+            &nested_not,
+            &call_req("seq", "c", "outer_not", &["a or b"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+        )
+        .expect("nested not expr expansion must succeed");
+    assert_eq!(
+        exp_nested_not.steps[0].clauses,
+        "when not (not (a or b)) set bad"
+    );
+
+    // Nested: outer(a or b) -> inner({cond} and c) -> "when not ((a or b) and c) set bad"
+    let nested_and = vec![
+        leaf_defs[0].clone(),
+        def(
+            "outer_and",
+            vec![param("cond", "expr")],
+            vec![],
+            vec![call_step("in", "guard_not", &["{cond} and c"])],
+        ),
+    ];
+    let exp_nested_and = planner
+        .expand_call(
+            &nested_and,
+            &call_req("seq", "c", "outer_and", &["a or b"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+        )
+        .expect("nested and expr expansion must succeed");
+    assert_eq!(
+        exp_nested_and.steps[0].clauses,
+        "when not ((a or b) and c) set bad"
+    );
+}
+
+/// Oracle: `[Q5b]` built-in fail-closed syntactic hygiene rejects empty args, control chars in
+/// `expr`, clause injection (`"a set bad"`), and invalid shapes per `param.kind` with
+/// `DeclErrorKind::Spec` (while allowing valid slot refs like `nodes[n1].healthy` and
+/// `state:idle`); `expand_call_validated` invokes `validate_arg` at top-level and nested levels,
+/// fails closed on validator `Err(Spec)`, and runs `distinct_params` on validator-resolved
+/// values.
+#[test]
+fn expand_validates_typed_args_and_rejects_clause_injection() {
+    let planner = DefaultStepMacroPlanner;
+
+    // Ident-only param kinds reject empty args, whitespace/operators, and clause injection.
+    for kind in [
+        "state", "record", "role", "user", "map", "set", "struct", "queue", "bag",
+    ] {
+        let defs = vec![def(
+            "m",
+            vec![param("x", kind)],
+            vec![],
+            vec![leaf("s", "when {x} set ok")],
+        )];
+        for bad in ["", "   ", "a set bad", "a.b", "p[k]", "a+b", "1bad"] {
+            let err = planner
+                .expand_call(
+                    &defs,
+                    &call_req("seq", "c", "m", &[bad]),
+                    &StepMacroLimits::default(),
+                    &mut fresh_alloc(),
+                )
+                .expect_err("invalid ident arg must fail");
+            assert_eq!(err.kind, DeclErrorKind::Spec, "kind={kind} bad={bad:?}");
+        }
+        assert!(planner
+            .expand_call(
+                &defs,
+                &call_req("seq", "c", "m", &["valid_id"]),
+                &StepMacroLimits::default(),
+                &mut fresh_alloc(),
+            )
+            .is_ok());
+    }
+
+    // Slot-ref-capable kinds reject empty args, clause injection, unbalanced brackets, whitespace
+    // or `__` outside `[...]`, while allowing valid idents and balanced slot refs.
+    for kind in ["flag", "int", "enum", "pool"] {
+        let defs = vec![def(
+            "m",
+            vec![param("x", kind)],
+            vec![],
+            vec![leaf("s", "when {x} set ok")],
+        )];
+        for bad in ["", "   ", "a set bad", "p[k", "p]k[", "a . b", "a__b", "1bad"] {
+            let err = planner
+                .expand_call(
+                    &defs,
+                    &call_req("seq", "c", "m", &[bad]),
+                    &StepMacroLimits::default(),
+                    &mut fresh_alloc(),
+                )
+                .expect_err("invalid slot/ident arg must fail");
+            assert_eq!(err.kind, DeclErrorKind::Spec, "kind={kind} bad={bad:?}");
+        }
+        for good in ["ready", "a.b", "p[k]", "nodes[n1].healthy"] {
+            assert!(
+                planner
+                    .expand_call(
+                        &defs,
+                        &call_req("seq", "c", "m", &[good]),
+                        &StepMacroLimits::default(),
+                        &mut fresh_alloc(),
+                    )
+                    .is_ok(),
+                "kind={kind} good={good:?}"
+            );
+        }
+    }
+
+    // state_or_flag accepts state:<ident>, flag:<ident>, <ident>, and balanced slot refs, and
+    // rejects empty args, clause injection, and malformed prefixes/brackets.
+    let sof_defs = vec![def(
+        "m",
+        vec![param("x", "state_or_flag")],
+        vec![],
+        vec![leaf("s", "when {x} set ok")],
+    )];
+    for bad in [
+        "",
+        "   ",
+        "a set bad",
+        "state:",
+        "flag:",
+        "state:a b",
+        "flag:1bad",
+        "nodes[n1",
+    ] {
+        let err = planner
+            .expand_call(
+                &sof_defs,
+                &call_req("seq", "c", "m", &[bad]),
+                &StepMacroLimits::default(),
+                &mut fresh_alloc(),
+            )
+            .expect_err("invalid state_or_flag arg must fail");
+        assert_eq!(err.kind, DeclErrorKind::Spec, "bad={bad:?}");
+    }
+    for good in ["state:idle", "flag:ready", "idle", "nodes[n1].healthy"] {
+        assert!(
+            planner
+                .expand_call(
+                    &sof_defs,
+                    &call_req("seq", "c", "m", &[good]),
+                    &StepMacroLimits::default(),
+                    &mut fresh_alloc(),
+                )
+                .is_ok(),
+            "good={good:?}"
+        );
+    }
+
+    // expr rejects empty args and ASCII control characters.
+    let expr_defs = vec![def(
+        "m",
+        vec![param("e", "expr")],
+        vec![],
+        vec![leaf("s", "when {e} set ok")],
+    )];
+    for bad in ["", "   ", "a\nset bad", "a\rset bad", "a\0b"] {
+        let err = planner
+            .expand_call(
+                &expr_defs,
+                &call_req("seq", "c", "m", &[bad]),
+                &StepMacroLimits::default(),
+                &mut fresh_alloc(),
+            )
+            .expect_err("invalid expr arg must fail");
+        assert_eq!(err.kind, DeclErrorKind::Spec, "bad={bad:?}");
+    }
+
+    // expand_call_validated invokes validate_arg at both top-level and nested levels (with
+    // trimmed raw args) and propagates validator Err(Spec) immediately before emission.
+    let nested_defs = vec![
+        def(
+            "inner",
+            vec![param("target", "expr")],
+            vec![],
+            vec![leaf("s", "when {target} set ok")],
+        ),
+        def(
+            "outer",
+            vec![param("t", "state_or_flag")],
+            vec![],
+            vec![call_step("in", "inner", &["{t}"])],
+        ),
+    ];
+    let mut calls: Vec<(String, String, String, String)> = Vec::new();
+    let exp = planner
+        .expand_call_validated(
+            &nested_defs,
+            &call_req("seq", "c", "outer", &["  state:idle  "]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+            &mut |macro_name, p, raw| {
+                calls.push((
+                    macro_name.to_string(),
+                    p.name.clone(),
+                    p.kind.clone(),
+                    raw.to_string(),
+                ));
+                if raw == "state:idle" {
+                    Ok("(state == idle)".to_string())
+                } else {
+                    Ok(raw.to_string())
+                }
+            },
+        )
+        .expect("validated nested expansion must succeed");
+    assert_eq!(
+        calls,
+        vec![
+            (
+                "outer".to_string(),
+                "t".to_string(),
+                "state_or_flag".to_string(),
+                "state:idle".to_string(),
+            ),
+            (
+                "inner".to_string(),
+                "target".to_string(),
+                "expr".to_string(),
+                "(state == idle)".to_string(),
+            ),
+        ]
+    );
+    assert_eq!(exp.steps[0].clauses, "when (state == idle) set ok");
+
+    // Validator Err(Spec) stops before alpha-renaming / emission.
+    let quant_defs = vec![def(
+        "quant_outer",
+        vec![param("target", "expr")],
+        vec![],
+        vec![leaf("s", "when forall(p in nodes: p.healthy and {target}) set ok")],
+    )];
+    let mut alloc_called = false;
+    let err = planner
+        .expand_call_validated(
+            &quant_defs,
+            &call_req("seq", "c", "quant_outer", &["p.bad"]),
+            &StepMacroLimits::default(),
+            &mut || {
+                alloc_called = true;
+                "__bv_0".to_string()
+            },
+            &mut |_macro_name, _p, raw| {
+                Err(xiryu_decl_ir::ast::DeclError::spec(format!(
+                    "unknown arg {raw}"
+                )))
+            },
+        )
+        .expect_err("validator error must propagate");
+    assert_eq!(err.kind, DeclErrorKind::Spec);
+    assert!(!alloc_called);
+
+    // distinct_params runs on validator-resolved values (e.g. state:idle and idle both
+    // resolving to `(state == idle)` are caught as identical).
+    let dist_sof = vec![def(
+        "same_target",
+        vec![
+            param("a", "state_or_flag"),
+            param("b", "state_or_flag"),
+        ],
+        vec![("a", "b")],
+        vec![leaf("s", "when {a} and {b} set ok")],
+    )];
+    let err = planner
+        .expand_call_validated(
+            &dist_sof,
+            &call_req("seq", "c", "same_target", &["state:idle", "idle"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+            &mut |_macro_name, _p, raw| match raw {
+                "state:idle" | "idle" => Ok("(state == idle)".to_string()),
+                other => Ok(other.to_string()),
+            },
+        )
+        .expect_err("resolved distinct_params collision must fail");
+    assert_eq!(err.kind, DeclErrorKind::Spec);
+
+    // distinct_params also catches `(a or b)` vs `a or b` after expr wrapping.
+    let dist_expr = vec![def(
+        "same_expr",
+        vec![param("a", "expr"), param("b", "expr")],
+        vec![("a", "b")],
+        vec![leaf("s", "when {a} and {b} set ok")],
+    )];
+    let err = planner
+        .expand_call_validated(
+            &dist_expr,
+            &call_req("seq", "c", "same_expr", &["(a or b)", "a or b"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+            &mut |_macro_name, _p, raw| Ok(raw.to_string()),
+        )
+        .expect_err("wrapped distinct expr collision must fail");
+    assert_eq!(err.kind, DeclErrorKind::Spec);
+}
+
+/// Oracle: `[Q5c]` `plan_call_labels` matches `expand_call` `(label, source_macros)` in exact
+/// order and enforces gate, `call_label`, unknown macro, arity, collision, cycle, depth, and
+/// step count limits WITHOUT validating, checking `distinct_params`, or substituting arg values.
+#[test]
+fn plan_call_labels_matches_expand_call_labels_and_limits() {
+    let planner = DefaultStepMacroPlanner;
+    let defs = vec![
+        def(
+            "mark_and_notify",
+            vec![param("flag_v", "flag")],
+            vec![],
+            vec![
+                leaf("mark", "when not {flag_v} set {flag_v}"),
+                leaf_with_role("ack", "when {flag_v} set acked", StepMacroRole::Synthetic),
+            ],
+        ),
+        def(
+            "phase",
+            vec![param("f", "flag")],
+            vec![],
+            vec![
+                leaf("begin", "when not started set started"),
+                call_step("inner", "mark_and_notify", &["{f}"]),
+            ],
+        ),
+    ];
+
+    let exp = planner
+        .expand_call(
+            &defs,
+            &call_req("migrate", "cutover", "phase", &["reads_new"]),
+            &StepMacroLimits::default(),
+            &mut fresh_alloc(),
+        )
+        .expect("expand_call must succeed");
+    let expected_labels: Vec<(String, Vec<String>)> = exp
+        .steps
+        .iter()
+        .map(|s| (s.label.clone(), s.source_macros.clone()))
+        .collect();
+
+    // Must match even with raw unvalidated / injection-like / empty arg strings.
+    let planned = planner
+        .plan_call_labels(
+            &defs,
+            &call_req("migrate", "cutover", "phase", &["a set bad"]),
+            &StepMacroLimits::default(),
+        )
+        .expect("plan_call_labels must ignore arg contents");
+    assert_eq!(planned, expected_labels);
+
+    // distinct_params is NOT evaluated during label pre-planning.
+    let dist_defs = vec![def(
+        "pair",
+        vec![param("a", "state"), param("b", "state")],
+        vec![("a", "b")],
+        vec![leaf("s", "when {a} and {b} set ok")],
+    )];
+    let planned_dist = planner
+        .plan_call_labels(
+            &dist_defs,
+            &call_req("migrate", "p", "pair", &["", ""]),
+            &StepMacroLimits::default(),
+        )
+        .expect("plan_call_labels must skip arg validation and distinct_params");
+    assert_eq!(planned_dist, vec![("p_s".to_string(), vec!["pair".to_string()])]);
+
+    // Feature gate disabled
+    let mut req = call_req("s", "c", "phase", &["x"]);
+    req.sequence_enabled = false;
+    assert_eq!(
+        planner
+            .plan_call_labels(&defs, &req, &StepMacroLimits::default())
+            .expect_err("sequence disabled")
+            .kind,
+        DeclErrorKind::Spec
+    );
+
+    // Invalid call_label
+    for bad_label in ["", "1bad", "a-b", "a__b"] {
+        let req = call_req("s", bad_label, "phase", &["x"]);
+        assert_eq!(
+            planner
+                .plan_call_labels(&defs, &req, &StepMacroLimits::default())
+                .expect_err("bad call_label")
+                .kind,
+            DeclErrorKind::Spec
+        );
+    }
+
+    // Unknown macro
+    assert_eq!(
+        planner
+            .plan_call_labels(
+                &defs,
+                &call_req("s", "c", "nope", &["x"]),
+                &StepMacroLimits::default(),
+            )
+            .expect_err("unknown macro")
+            .kind,
+        DeclErrorKind::Spec
+    );
+
+    // Arity mismatch
+    assert_eq!(
+        planner
+            .plan_call_labels(
+                &defs,
+                &call_req("s", "c", "phase", &["x", "y"]),
+                &StepMacroLimits::default(),
+            )
+            .expect_err("arity mismatch")
+            .kind,
+        DeclErrorKind::Spec
+    );
+
+    // Label collision with existing step
+    let mut req = call_req("s", "c", "phase", &["x"]);
+    req.existing_step_labels.insert("c_begin".to_string());
+    assert_eq!(
+        planner
+            .plan_call_labels(&defs, &req, &StepMacroLimits::default())
+            .expect_err("label collision")
+            .kind,
+        DeclErrorKind::Spec
+    );
+
+    // Internal sibling collision
+    let collide_defs = vec![
+        def("inner", vec![], vec![], vec![leaf("b", "set x")]),
+        def(
+            "outer",
+            vec![],
+            vec![],
+            vec![leaf("a_b", "set y"), call_step("a", "inner", &[])],
+        ),
+    ];
+    assert_eq!(
+        planner
+            .plan_call_labels(
+                &collide_defs,
+                &call_req("s", "c", "outer", &[]),
+                &StepMacroLimits::default(),
+            )
+            .expect_err("internal label collision")
+            .kind,
+        DeclErrorKind::Spec
+    );
+
+    // Defensive cycle check
+    let cyc_defs = vec![def("cyc", vec![], vec![], vec![call_step("r", "cyc", &[])])];
+    assert_eq!(
+        planner
+            .plan_call_labels(
+                &cyc_defs,
+                &call_req("s", "c", "cyc", &[]),
+                &StepMacroLimits::default(),
+            )
+            .expect_err("cycle")
+            .kind,
+        DeclErrorKind::Schema
+    );
+
+    // Depth limit
+    let depth_defs = vec![
+        def("d0", vec![], vec![], vec![leaf("s", "set a")]),
+        def("d1", vec![], vec![], vec![call_step("c", "d0", &[])]),
+        def("d2", vec![], vec![], vec![call_step("c", "d1", &[])]),
+    ];
+    let mut lim = StepMacroLimits::default();
+    lim.max_step_macro_depth = 1;
+    assert_eq!(
+        planner
+            .plan_call_labels(&depth_defs, &call_req("s", "c", "d2", &[]), &lim)
+            .expect_err("depth limit")
+            .kind,
+        DeclErrorKind::Limit
+    );
+
+    // Expanded step limit
+    let mut req = call_req("s", "c", "phase", &["x"]);
+    req.existing_step_labels.insert("prev".to_string());
+    let mut lim = StepMacroLimits::default();
+    lim.max_expanded_steps_per_sequence = 3; // 1 existing + 3 expanded = 4 > 3
+    assert_eq!(
+        planner
+            .plan_call_labels(&defs, &req, &lim)
+            .expect_err("expanded step limit")
+            .kind,
+        DeclErrorKind::Limit
+    );
 }
 
 /// Oracle: `[Q6]` `distinct_params` canonicalizes whitespace, balanced outer parentheses, and
