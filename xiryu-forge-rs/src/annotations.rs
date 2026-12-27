@@ -304,6 +304,71 @@ fn split_kv_line(text: &str, file: Option<&str>, line: usize) -> AResult<Vec<(St
     Ok(out)
 }
 
+/// Return the 1-based line number of the first `#:` annotation line in `dsl` containing `target_key`
+/// outside double quotes, including malformed lines where `split_kv_line` fails (e.g. empty value).
+pub(crate) fn find_annotation_key_in_dsl(dsl: &str, target_key: &str) -> Option<usize> {
+    for (idx, line) in dsl.lines().enumerate() {
+        let Some(after_marker) = line.trim_start_matches(py_isspace).strip_prefix("#:") else {
+            continue;
+        };
+        let body = py_strip(after_marker);
+        if let Ok(pairs) = split_kv_line(body, None, idx + 1) {
+            if pairs.iter().any(|(k, _)| k == target_key) {
+                return Some(idx + 1);
+            }
+            continue;
+        }
+        let chars: Vec<(usize, char)> = body.char_indices().collect();
+        let pos_of = |byte: usize| chars.partition_point(|&(b, _)| b < byte);
+        let byte_at = |i: usize| chars.get(i).map_or(body.len(), |&(b, _)| b);
+        let mut k = 0usize;
+        if let Some((end0, key0)) = match_key(body) {
+            if key0 == target_key {
+                return Some(idx + 1);
+            }
+            k = pos_of(end0);
+        }
+        let mut in_quotes = false;
+        while k < chars.len() {
+            let ch = chars[k].1;
+            if in_quotes {
+                if ch == '\\' {
+                    k += if k + 1 < chars.len() { 2 } else { 1 };
+                    continue;
+                }
+                if ch == '"' {
+                    in_quotes = false;
+                }
+                k += 1;
+                continue;
+            }
+            if ch == '"' {
+                in_quotes = true;
+                k += 1;
+                continue;
+            }
+            if py_isspace(ch) {
+                let mut j = k;
+                while j < chars.len() && py_isspace(chars[j].1) {
+                    j += 1;
+                }
+                let jb = byte_at(j);
+                if let Some((len, key)) = match_key(&body[jb..]) {
+                    if key == target_key {
+                        return Some(idx + 1);
+                    }
+                    k = pos_of(jb + len);
+                    continue;
+                }
+                k = j;
+                continue;
+            }
+            k += 1;
+        }
+    }
+    None
+}
+
 fn single_value(raw: &str, allow_quotes: bool, key: &str, file: Option<&str>, line: usize) -> AResult<String> {
     let v = py_strip(raw);
     if v.is_empty() {
@@ -2312,5 +2377,34 @@ forbids = ["false", "false"]
             read_dsl_annotations(bad, &schema, Some(&t.0), Some("bad.dsl")),
             Err(DslAnnotationError::Annotation(_))
         ));
+    }
+
+    #[test]
+    fn find_annotation_key_in_dsl_cases() {
+        let key = "x.frontend.origin";
+        assert_eq!(find_annotation_key_in_dsl("#: x.frontend.origin: gen\n", key), Some(1));
+        assert_eq!(find_annotation_key_in_dsl("#: id: P1 x.frontend.origin: gen\n", key), Some(1));
+        assert_eq!(
+            find_annotation_key_in_dsl("#: id: P1 src: \"foo x.frontend.origin: bar\"\n", key),
+            None
+        );
+        assert_eq!(find_annotation_key_in_dsl("#: id: P1 x.frontend.origin:\n", key), Some(1));
+        assert_eq!(
+            find_annotation_key_in_dsl("mode bmc\n#: id: P1 x.frontend.origin: gen\n", key),
+            Some(2)
+        );
+        assert_eq!(find_annotation_key_in_dsl("  #: id: P1 x.frontend.origin:\n", key), Some(1));
+        assert_eq!(
+            find_annotation_key_in_dsl("#: label: \"bad\\q\" x.frontend.origin: gen\n", key),
+            Some(1)
+        );
+        assert_eq!(
+            find_annotation_key_in_dsl("#: label: \"a \\\" x.frontend.origin: b\" id:\n", key),
+            None
+        );
+        assert_eq!(
+            find_annotation_key_in_dsl("#: label: \"a\\\\\" x.frontend.origin:\n", key),
+            Some(1)
+        );
     }
 }
