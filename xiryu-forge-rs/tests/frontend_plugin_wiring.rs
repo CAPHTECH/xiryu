@@ -1547,3 +1547,142 @@ fn tier1_evidence_spec_sha256_binds_to_original_input_file() {
         "Tier 1 evidence.spec_sha256 must match SHA-256 of original input sample.kv"
     );
 }
+
+#[test]
+fn frontend_plugin_manifest_protected_from_output_overwrites() {
+    let tmp = TempDir::new("plugin-manifest-overwrite");
+    let manifest_copy = tmp.path.join("tier1.toml");
+    let orig_bytes = fs::read(repo_root().join("examples/plugins/tier1.toml")).unwrap();
+    fs::write(&manifest_copy, &orig_bytes).unwrap();
+    let manifest_s = manifest_copy.to_str().unwrap();
+
+    // check --emit-xry <manifest> must fail closed with exit 2 and leave manifest untouched.
+    let out_emit = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        manifest_s,
+        "--emit-xry",
+        manifest_s,
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run check --emit-xry manifest");
+    assert_eq!(
+        out_emit.status.code(),
+        Some(2),
+        "stderr={}",
+        String::from_utf8_lossy(&out_emit.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_emit.stderr).contains("would overwrite the input"),
+        "stderr={}",
+        String::from_utf8_lossy(&out_emit.stderr)
+    );
+    assert_eq!(fs::read(&manifest_copy).unwrap(), orig_bytes);
+
+    // check --json-out <manifest> must fail closed with exit 2 and leave manifest untouched.
+    let out_json = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        manifest_s,
+        "--json-out",
+        manifest_s,
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run check --json-out manifest");
+    assert_eq!(
+        out_json.status.code(),
+        Some(2),
+        "stderr={}",
+        String::from_utf8_lossy(&out_json.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_json.stderr).contains("would overwrite the input"),
+        "stderr={}",
+        String::from_utf8_lossy(&out_json.stderr)
+    );
+    assert_eq!(fs::read(&manifest_copy).unwrap(), orig_bytes);
+
+    // meta --json-out <manifest> must fail closed with exit 2 and leave manifest untouched.
+    let out_meta = make_cmd(&[
+        "meta",
+        "--frontend-plugin",
+        manifest_s,
+        "--json-out",
+        manifest_s,
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run meta --json-out manifest");
+    assert_eq!(
+        out_meta.status.code(),
+        Some(2),
+        "stderr={}",
+        String::from_utf8_lossy(&out_meta.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_meta.stderr).contains("would overwrite the input"),
+        "stderr={}",
+        String::from_utf8_lossy(&out_meta.stderr)
+    );
+    assert_eq!(fs::read(&manifest_copy).unwrap(), orig_bytes);
+}
+
+#[test]
+fn tier2_emit_xry_suppressed_on_require_reference_truncation() {
+    let tmp = TempDir::new("tier2-emit-trunc");
+    let emit_path = tmp.path.join("out.xry");
+    let out = make_cmd(&[
+        "check",
+        "--frontend-plugin",
+        "examples/plugins/tier2.toml",
+        "--reference-timeout",
+        "0",
+        "--require-reference",
+        "--emit-xry",
+        emit_path.to_str().unwrap(),
+        "examples/plugins/sample.kv",
+    ])
+    .output()
+    .expect("run tier2 truncated with --emit-xry");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(
+        !emit_path.exists(),
+        "out.xry must not be created when explicit exploration truncates under --require-reference"
+    );
+
+    // Direct API check_tier2_plugin_spec must omit `xry` on non-verdict ERROR status.
+    let manifest = xiryu_forge_rs::frontend_plugin_stdio::load_manifest(
+        &repo_root().join("examples/plugins/tier2.toml"),
+    )
+    .expect("load tier2 manifest");
+    let src = fs::read_to_string(repo_root().join("examples/plugins/sample.kv")).unwrap();
+    let cfg = xiryu_forge_rs::solver::SolverConfig {
+        cadical: PathBuf::from(cadical_env().expect("cadical required")),
+        kernel: PathBuf::from(kernel_env().expect("kernel required")),
+        threads: 1,
+        skip_protocol_check: false,
+        cancel: None,
+        parent_cancel: None,
+    };
+    let (ok, resp, code) = xiryu_forge_rs::frontend_plugin_stdio::check_tier2_plugin_spec(
+        &cfg,
+        &manifest,
+        &src,
+        "sample.kv",
+        None,
+        Some(0.0),
+        true,
+        true,
+        false,
+    );
+    assert!(ok && code == 2, "resp={resp:?}");
+    assert_eq!(resp.get("status").and_then(Json::as_str), Some("ERROR"));
+    assert!(
+        resp.get("xry").is_none(),
+        "xry must be omitted on non-verdict ERROR status: {resp:?}"
+    );
+}

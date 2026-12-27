@@ -463,13 +463,15 @@ fn check_verified_domain_specs(
             continue;
         }
         let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
-        if let (Some(ep), Some(xry)) = (emit_xry, resp.get("xry").and_then(Json::as_str)) {
-            if let Err(e) = ep
-                .parent()
-                .map_or(Ok(()), fs::create_dir_all)
-                .and_then(|()| fs::write(ep, xry.as_bytes()))
-            {
-                return CliErr::msg(format!("cannot write {}: {e}", ep.display())).print_and_exit();
+        if matches!(status, "VERIFIED" | "VIOLATION") {
+            if let (Some(ep), Some(xry)) = (emit_xry, resp.get("xry").and_then(Json::as_str)) {
+                if let Err(e) = ep
+                    .parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| fs::write(ep, xry.as_bytes()))
+                {
+                    return CliErr::msg(format!("cannot write {}: {e}", ep.display())).print_and_exit();
+                }
             }
         }
         if output.enabled() {
@@ -851,13 +853,15 @@ fn check_frontend_plugin_specs(
             continue;
         }
         let status = resp.get("status").and_then(Json::as_str).unwrap_or("ERROR");
-        if let (Some(ep), Some(xry)) = (emit_xry, resp.get("xry").and_then(Json::as_str)) {
-            if let Err(e) = ep
-                .parent()
-                .map_or(Ok(()), fs::create_dir_all)
-                .and_then(|()| fs::write(ep, xry.as_bytes()))
-            {
-                return CliErr::msg(format!("cannot write {}: {e}", ep.display())).print_and_exit();
+        if matches!(status, "VERIFIED" | "VIOLATION") {
+            if let (Some(ep), Some(xry)) = (emit_xry, resp.get("xry").and_then(Json::as_str)) {
+                if let Err(e) = ep
+                    .parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| fs::write(ep, xry.as_bytes()))
+                {
+                    return CliErr::msg(format!("cannot write {}: {e}", ep.display())).print_and_exit();
+                }
             }
         }
         if output.enabled() {
@@ -1503,6 +1507,8 @@ fn cmd_check_with_registry(
     let mut inputs: Vec<&str> = given.iter().map(|s| &**s).collect();
     let schema = domain.as_deref().map(options::domain_file);
     inputs.extend(schema.as_deref());
+    let plugin = frontend_plugin.as_ref().map(|p| p.to_string_lossy());
+    inputs.extend(plugin.as_deref());
     let emitted = emit_xry.as_ref().map(|p| p.to_string_lossy());
     if let Err(m) = options::keep_inputs(&[("--json-out", output.file), ("--emit-xry", emitted.as_deref())], &inputs) {
         return CliErr::msg(m).print_and_exit();
@@ -2346,7 +2352,11 @@ fn cmd_meta_with_registry(
     let report = json_out.as_ref().map(|p| p.to_string_lossy());
     let model = spec_path.to_string_lossy();
     let schema = domain.as_deref().map(options::domain_file);
-    let inputs: Vec<&str> = [Some(&*model), schema.as_deref()].into_iter().flatten().collect();
+    let plugin = frontend_plugin.as_ref().map(|p| p.to_string_lossy());
+    let inputs: Vec<&str> = [Some(&*model), schema.as_deref(), plugin.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
     if let Err(m) = options::keep_inputs(&[("--json-out", report.as_deref())], &inputs) {
         return CliErr::msg(m).print_and_exit();
     }

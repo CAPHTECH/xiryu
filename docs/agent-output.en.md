@@ -84,10 +84,10 @@ A new versioned schema rather than an extension of `xiryu-check/v1`: a domain re
     stands in the state field `variables`: `{"step":1,"transition":"up","variables":{"step":0},"true":[]}`. If one of
     them changes, `set` has the whole `variables` object. The text prints them as `step=0`, like any other variable.
   - `translator_trace`: null unless `-v` for `--domain` declarative/Python runs (as in the human output),
-    or emitted without `-v` when no `witness` is present (e.g., Tier 2 `--frontend-plugin` runs, which never
-    populate `witness` from translator-side pipeline traces); otherwise the core `trace` form
-    (`{kind, format, loop_start, initial, changes}` or `states`, with no synthetic `step` counter so stuttering
-    steps produce empty diffs).
+    or emitted without `-v` when no `witness` is present (e.g., native Tier 2 `VerifiedDomain` and Tier 2
+    `--frontend-plugin` runs, which never populate `witness` from translator-side pipeline traces); otherwise
+    the core `trace` form (`{kind, format, loop_start, initial, changes}` or `states`, with no synthetic `step`
+    counter so stuttering steps produce empty diffs).
   - Bounded `mode ltl`: when explicit search finds an infinite fair counterexample beyond `steps`, the result
     is `status: "INCONCLUSIVE"`, `phase: "bounded_ltl_beyond_bound"`, `exit_code: 3`, `assurance: "none"`
     (with `--evidence`, `evidence.assumptions` includes `bounded_ltl_counterexample_beyond_bound`).

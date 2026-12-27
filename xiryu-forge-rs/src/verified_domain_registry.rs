@@ -229,10 +229,40 @@ fn error_kind_for(err: &VerifiedDomainError) -> &'static str {
     }
 }
 
-fn format_domain_witness(model: &ValidatedDomainModel, out: &VerifyOutput) -> Json {
+pub(crate) fn format_translator_trace_rows<'a>(
+    decls: &'a [crate::cnf::Decl],
+    out: &VerifyOutput,
+    mut map_field: impl FnMut(&'a crate::cnf::Decl, &Val) -> (String, Json),
+) -> Json {
     let Some(trace) = out.trace.as_ref() else {
         return Json::Array(Vec::new());
     };
+    let rows = trace
+        .iter()
+        .map(|row| {
+            let mut fields = Vec::new();
+            let mut nested = Vec::new();
+            for (d, val) in decls.iter().zip(row.iter()) {
+                let (label, jval) = map_field(d, val);
+                if crate::cli::agent::names_a_step_field(&label) {
+                    nested.push((label, jval));
+                } else {
+                    fields.push((label, jval));
+                }
+            }
+            if !nested.is_empty() {
+                fields.push((
+                    crate::cli::agent::WITNESS_VARIABLES.to_string(),
+                    Json::Object(nested),
+                ));
+            }
+            Json::Object(fields)
+        })
+        .collect();
+    Json::Array(rows)
+}
+
+fn format_domain_translator_trace(model: &ValidatedDomainModel, out: &VerifyOutput) -> Json {
     let mut var_labels: BTreeMap<&str, (&str, BTreeMap<&str, &str>)> = BTreeMap::new();
     for v in &model.bundle.domain_names.vars {
         let vals: BTreeMap<&str, &str> = v
@@ -242,32 +272,23 @@ fn format_domain_witness(model: &ValidatedDomainModel, out: &VerifyOutput) -> Js
             .collect();
         var_labels.insert(v.xry_name.as_str(), (v.display_name.as_str(), vals));
     }
-    let rows = trace
-        .iter()
-        .enumerate()
-        .map(|(step, row)| {
-            let mut fields = vec![("step".to_string(), Json::Int(step as i64))];
-            for (d, val) in model.spec.decls.iter().zip(row.iter()) {
-                let (label, vmap) = var_labels
-                    .get(d.name.as_str())
-                    .map(|(l, m)| (*l, Some(m)))
-                    .unwrap_or((d.name.as_str(), None));
-                let jval = match val {
-                    Val::Bool(b) => Json::Bool(*b),
-                    Val::Int(n) => Json::Int(*n),
-                    Val::Enum(s) => {
-                        let shown = vmap
-                            .and_then(|m| m.get(s.as_str()).copied())
-                            .unwrap_or(s.as_str());
-                        Json::Str(shown.to_string())
-                    }
-                };
-                fields.push((label.to_string(), jval));
+    format_translator_trace_rows(&model.spec.decls, out, |d, val| {
+        let (label, vmap) = var_labels
+            .get(d.name.as_str())
+            .map(|(l, m)| (*l, Some(m)))
+            .unwrap_or((d.name.as_str(), None));
+        let jval = match val {
+            Val::Bool(b) => Json::Bool(*b),
+            Val::Int(n) => Json::Int(*n),
+            Val::Enum(s) => {
+                let shown = vmap
+                    .and_then(|m| m.get(s.as_str()).copied())
+                    .unwrap_or(s.as_str());
+                Json::Str(shown.to_string())
             }
-            Json::Object(fields)
-        })
-        .collect();
-    Json::Array(rows)
+        };
+        (label.to_string(), jval)
+    })
 }
 
 fn verify_with_optional_auto_steps(
@@ -438,7 +459,7 @@ pub fn check_verified_domain_spec(
         explicit_outcome = ExplicitOutcome::NotRun;
     }
 
-    let witness = format_domain_witness(&model, &pipe_res);
+    let translator_trace = format_domain_translator_trace(&model, &pipe_res);
     let mode_str = match model.spec.mode {
         Mode::Bmc => "bmc",
         Mode::Induction => "induction",
@@ -460,7 +481,9 @@ pub fn check_verified_domain_spec(
             Json::Int(model.tv_obligations as i64),
         ),
         ("tv_status".into(), Json::Str(model.tv_status.into())),
-        ("reference_witness".into(), witness),
+        // Translator-side `pipe_res` traces are never labeled as independent Path B witnesses.
+        ("reference_witness".into(), Json::Array(Vec::new())),
+        ("translator_trace".into(), translator_trace),
         (
             "auto_steps_log".into(),
             Json::Array(auto_steps_log.into_iter().map(Json::Str).collect()),
@@ -468,8 +491,9 @@ pub fn check_verified_domain_spec(
     ];
     if let Some(ls) = pipe_res.loop_start {
         pairs.push(("loop_start".into(), Json::Int(ls as i64)));
+        pairs.push(("translator_loop_start".into(), Json::Int(ls as i64)));
     }
-    if include_xry {
+    if include_xry && matches!(status, "VERIFIED" | "VIOLATION") {
         pairs.push(("xry".into(), Json::Str(model.xry_text.clone())));
     }
     if include_evidence {

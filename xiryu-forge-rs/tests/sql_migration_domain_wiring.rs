@@ -869,3 +869,184 @@ fn meta_native_verified_domain_rejects_unsupported_flags() {
         "unexpected stderr={stderr}"
     );
 }
+
+#[test]
+fn sql_migration_violation_emits_translator_trace_not_reference_witness() {
+    // Human output must not attribute translator pipeline trace to an independent reference.
+    let text = run_xiryu(&[
+        "check",
+        "--domain",
+        "sql_migration",
+        "examples/db/postgres_lock_unsafe.sqlm",
+    ]);
+    let t_out = String::from_utf8_lossy(&text.stdout);
+    let t_err = String::from_utf8_lossy(&text.stderr);
+    assert_eq!(text.status.code(), Some(1), "stdout={t_out}\nstderr={t_err}");
+    assert!(
+        !t_out.contains("Counterexample from the independent reference"),
+        "stdout:\n{t_out}"
+    );
+    assert!(
+        t_out.contains("Translator-level .xry trace (NOT independently confirmed):"),
+        "stdout:\n{t_out}"
+    );
+
+    // JSON output puts the trace under `translator_trace` with no synthetic `step` counter.
+    let json = run_xiryu(&[
+        "check",
+        "--domain",
+        "sql_migration",
+        "--json",
+        "examples/db/postgres_lock_unsafe.sqlm",
+    ]);
+    let j_out = String::from_utf8_lossy(&json.stdout);
+    let j_err = String::from_utf8_lossy(&json.stderr);
+    assert_eq!(json.status.code(), Some(1), "stdout={j_out}\nstderr={j_err}");
+    assert!(
+        !j_out.contains("Counterexample from the independent reference"),
+        "stdout:\n{j_out}"
+    );
+    let doc = parse_json(j_out.trim()).expect("valid json");
+    let rec = doc
+        .get("results")
+        .and_then(Json::as_array)
+        .and_then(|a| a.first())
+        .expect("one result");
+    assert_eq!(rec.get("status").and_then(Json::as_str), Some("VIOLATION"));
+    assert!(rec.get("witness").is_some_and(|w| matches!(w, Json::Null)));
+    let tt = rec.get("translator_trace").expect("translator_trace field");
+    assert!(matches!(tt, Json::Object(_)), "translator_trace: {tt:?}");
+    let init = tt.get("initial").expect("translator_trace.initial");
+    assert!(
+        init.get("step").is_none(),
+        "synthetic step counter must not appear in translator_trace.initial: {init:?}"
+    );
+    if let Some(changes) = tt.get("changes").and_then(Json::as_array) {
+        for ch in changes {
+            assert!(
+                ch.get("step").is_none(),
+                "synthetic step counter must not appear in translator_trace.changes: {ch:?}"
+            );
+        }
+    }
+
+    // Direct API check_verified_domain_spec also keeps reference_witness empty.
+    let cadical = find_tool(
+        "XIRYU_CADICAL",
+        &["/home/rizumita/.local/bin/cadical", "/usr/bin/cadical"],
+    );
+    let kernel = find_tool(
+        "XIRYU_KERNEL",
+        &[
+            "/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel",
+            "../xiryu-kernel/target/release/xiryu-kernel",
+        ],
+    );
+    let cfg = xiryu_forge_rs::solver::SolverConfig {
+        cadical,
+        kernel,
+        threads: 1,
+        skip_protocol_check: false,
+        cancel: None,
+        parent_cancel: None,
+    };
+    let reg = xiryu_forge_rs::verified_domain_registry::default_verified_domain_registry();
+    let src = std::fs::read_to_string(repo_root().join("examples/db/postgres_lock_unsafe.sqlm"))
+        .expect("read sqlm");
+    let (ok, resp, code) = xiryu_forge_rs::verified_domain_registry::check_verified_domain_spec(
+        &cfg,
+        &reg,
+        "sql_migration",
+        &src,
+        "postgres_lock_unsafe.sqlm",
+        None,
+        xiryu_forge_rs::verified_domain_registry::default_max_states(),
+        None,
+        false,
+        false,
+        false,
+    );
+    assert!(ok && code == 1, "resp={resp:?}");
+    let rw = resp
+        .get("reference_witness")
+        .and_then(Json::as_array)
+        .expect("reference_witness array");
+    assert!(rw.is_empty(), "reference_witness must be empty: {rw:?}");
+    let rows = resp
+        .get("translator_trace")
+        .and_then(Json::as_array)
+        .expect("translator_trace array");
+    assert!(!rows.is_empty(), "translator_trace must be populated");
+    assert!(
+        rows[0].get("step").is_none(),
+        "synthetic step counter must not appear: {:?}",
+        rows[0]
+    );
+}
+
+#[test]
+fn sql_migration_emit_xry_suppressed_on_require_reference_truncation() {
+    let dir = TempDir::new("xiryu-sqlm-emit-trunc");
+    let emit_path = dir.0.join("out.xry");
+    let out = run_xiryu(&[
+        "check",
+        "--domain",
+        "sql_migration",
+        "--reference-timeout",
+        "0",
+        "--require-reference",
+        "--emit-xry",
+        emit_path.to_str().unwrap(),
+        "examples/db/expand_contract_safe.sqlm",
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stdout={stdout}\nstderr={stderr}");
+    assert!(
+        !emit_path.exists(),
+        "out.xry must not be created when explicit exploration truncates under --require-reference"
+    );
+
+    // Direct API check with max_states=0 must omit `xry` from response.
+    let cadical = find_tool(
+        "XIRYU_CADICAL",
+        &["/home/rizumita/.local/bin/cadical", "/usr/bin/cadical"],
+    );
+    let kernel = find_tool(
+        "XIRYU_KERNEL",
+        &[
+            "/home/rizumita/workspace/xiryu/xiryu-kernel/target/release/xiryu-kernel",
+            "../xiryu-kernel/target/release/xiryu-kernel",
+        ],
+    );
+    let cfg = xiryu_forge_rs::solver::SolverConfig {
+        cadical,
+        kernel,
+        threads: 1,
+        skip_protocol_check: false,
+        cancel: None,
+        parent_cancel: None,
+    };
+    let reg = xiryu_forge_rs::verified_domain_registry::default_verified_domain_registry();
+    let src = std::fs::read_to_string(repo_root().join("examples/db/expand_contract_safe.sqlm"))
+        .expect("read sqlm");
+    let (ok, resp, code) = xiryu_forge_rs::verified_domain_registry::check_verified_domain_spec(
+        &cfg,
+        &reg,
+        "sql_migration",
+        &src,
+        "expand_contract_safe.sqlm",
+        None,
+        0,
+        None,
+        true,
+        true,
+        false,
+    );
+    assert!(ok && code == 2, "resp={resp:?}");
+    assert_eq!(resp.get("status").and_then(Json::as_str), Some("ERROR"));
+    assert!(
+        resp.get("xry").is_none(),
+        "xry must be omitted on non-verdict ERROR status: {resp:?}"
+    );
+}

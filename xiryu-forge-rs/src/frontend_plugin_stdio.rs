@@ -878,41 +878,23 @@ fn schema_steps_keyword(schema_toml: &str) -> String {
 }
 
 fn format_tier2_translator_trace(result: &Tier2PluginResult, out: &VerifyOutput) -> Json {
-    let Some(trace) = out.trace.as_ref() else {
-        return Json::Array(Vec::new());
-    };
-    let rows = trace
-        .iter()
-        .map(|row| {
-            let mut fields = Vec::new();
-            let mut nested = Vec::new();
-            for (d, val) in result.spec.decls.iter().zip(row.iter()) {
-                let label = result
-                    .decl
-                    .find_decl_by_xry_name(&d.name)
-                    .map(|v| crate::cli::display_name(&v))
-                    .unwrap_or_else(|| d.name.clone());
-                let jval = match val {
-                    Val::Bool(b) => Json::Bool(*b),
-                    Val::Int(n) => Json::Int(*n),
-                    Val::Enum(s) => Json::Str(s.clone()),
-                };
-                if crate::cli::agent::names_a_step_field(&label) {
-                    nested.push((label, jval));
-                } else {
-                    fields.push((label, jval));
-                }
-            }
-            if !nested.is_empty() {
-                fields.push((
-                    crate::cli::agent::WITNESS_VARIABLES.to_string(),
-                    Json::Object(nested),
-                ));
-            }
-            Json::Object(fields)
-        })
-        .collect();
-    Json::Array(rows)
+    crate::verified_domain_registry::format_translator_trace_rows(
+        &result.spec.decls,
+        out,
+        |d, val| {
+            let label = result
+                .decl
+                .find_decl_by_xry_name(&d.name)
+                .map(|v| crate::cli::display_name(&v))
+                .unwrap_or_else(|| d.name.clone());
+            let jval = match val {
+                Val::Bool(b) => Json::Bool(*b),
+                Val::Int(n) => Json::Int(*n),
+                Val::Enum(s) => Json::Str(s.clone()),
+            };
+            (label, jval)
+        },
+    )
 }
 
 fn verify_with_optional_auto_steps(
@@ -1133,7 +1115,7 @@ pub fn check_tier2_plugin_spec(
         pairs.push(("loop_start".into(), Json::Int(ls as i64)));
         pairs.push(("translator_loop_start".into(), Json::Int(ls as i64)));
     }
-    if include_xry {
+    if include_xry && matches!(status, "VERIFIED" | "VIOLATION") {
         pairs.push(("xry".into(), Json::Str(result.xry_text.clone())));
     }
     if include_evidence {
