@@ -9,8 +9,8 @@ use std::fmt::Write as _;
 
 use crate::audit_spec::{
     AUDIT_SCHEMA_VERSION, AuditEngine, AuditError, AuditNextAction, AuditReport, AuditRequest,
-    AuditStageName, AuditStageResult, AuditStageRunner, SKIPPED_STATUS, TOP_HELP_TAGLINE,
-    TOP_HELP_USAGE, TOP_SUBCOMMANDS, TopHelpGroup,
+    AuditStageName, AuditStageResult, AuditStageRunner, NOT_REQUESTED_STATUS, SKIPPED_STATUS,
+    TOP_HELP_TAGLINE, TOP_HELP_USAGE, TOP_SUBCOMMANDS, TopHelpGroup,
 };
 
 /// Default stateless engine implementing [`AuditEngine`].
@@ -34,6 +34,20 @@ fn skipped_stage(stage: AuditStageName, check_reason: &str) -> AuditStageResult 
     }
 }
 
+fn not_requested_stage(stage: AuditStageName) -> AuditStageResult {
+    AuditStageResult {
+        stage,
+        executed: false,
+        status: NOT_REQUESTED_STATUS.to_owned(),
+        exit_code: None,
+        assurance: None,
+        scope: format!("{} was not executed (not requested)", stage.as_str()),
+        unmodeled: format!("{} remains unchecked (not requested)", stage.as_str()),
+        detail: format!("not requested; {} was not executed", stage.as_str()),
+        report: None,
+    }
+}
+
 fn check_passed(res: &AuditStageResult) -> bool {
     res.executed && res.exit_code == Some(0)
 }
@@ -42,10 +56,12 @@ fn aggregate_disclosures(
     stages: &[AuditStageResult],
     pick: impl Fn(&AuditStageResult) -> &str,
     skipped_prefix: &str,
+    not_requested_prefix: &str,
     empty_fallback: &str,
 ) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut skipped: Vec<&str> = Vec::new();
+    let mut not_requested: Vec<&str> = Vec::new();
 
     for res in stages {
         if res.executed {
@@ -53,6 +69,8 @@ fn aggregate_disclosures(
             if !text.is_empty() {
                 parts.push(format!("{}: {text}", res.stage.as_str()));
             }
+        } else if res.status == NOT_REQUESTED_STATUS {
+            not_requested.push(res.stage.as_str());
         } else {
             skipped.push(res.stage.as_str());
         }
@@ -60,6 +78,12 @@ fn aggregate_disclosures(
 
     if !skipped.is_empty() {
         parts.push(format!("{skipped_prefix}: {}", skipped.join(", ")));
+    }
+    if !not_requested.is_empty() {
+        parts.push(format!(
+            "{not_requested_prefix}: {}",
+            not_requested.join(", ")
+        ));
     }
 
     if parts.is_empty() {
@@ -204,9 +228,13 @@ impl AuditEngine for DefaultAuditEngine {
 
         stages.push(check_result);
         for stage in &AuditStageName::ALL[1..] {
-            let mut result = runner.run_stage(*stage, &model, req);
-            result.stage = *stage;
-            stages.push(result);
+            if req.is_stage_enabled(*stage) {
+                let mut result = runner.run_stage(*stage, &model, req);
+                result.stage = *stage;
+                stages.push(result);
+            } else {
+                stages.push(not_requested_stage(*stage));
+            }
         }
 
         Ok(self.aggregate_stages(req, &stages))
@@ -225,8 +253,10 @@ impl AuditEngine for DefaultAuditEngine {
                     Some(code) => executed_eff.push((res.stage, code, res.status.as_str())),
                     None => executed_eff.push((res.stage, 2, "ERROR")),
                 }
-            } else if res.stage == AuditStageName::Check || check_ok {
-                // Unexpected non-execution for a stage that was required to run fails closed.
+            } else if res.stage == AuditStageName::Check
+                || (check_ok && req.is_stage_enabled(res.stage))
+            {
+                // Unexpected non-execution for check or an enabled stage when check passed fails closed.
                 executed_eff.push((res.stage, 2, "ERROR"));
             }
         }
@@ -299,12 +329,14 @@ impl AuditEngine for DefaultAuditEngine {
             stages,
             |s| s.scope.as_str(),
             "not executed (skipped)",
+            "not executed (not requested)",
             "no stages executed",
         );
         let unmodeled = aggregate_disclosures(
             stages,
             |s| s.unmodeled.as_str(),
             "skipped (unchecked)",
+            "not requested (unchecked)",
             "no stages executed; all stages remain unchecked",
         );
 
