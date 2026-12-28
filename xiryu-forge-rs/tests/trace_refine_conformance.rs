@@ -59,19 +59,112 @@ impl SpecLoader for XryLoader {
     }
 }
 
+/// Tiny test-only DPLL solver with unit propagation for faithful `KernelCertifier::check_sat`
+/// simulation over 1-indexed DIMACS clauses (`assignment[v - 1]` is variable `v`).
+fn solve_dpll(cnf: &CompiledCnf) -> KernelSatResult {
+    fn propagate(clauses: &[Vec<i32>], assign: &mut [Option<bool>]) -> Result<bool, ()> {
+        loop {
+            let mut changed = false;
+            let mut all_sat = true;
+            for clause in clauses {
+                let mut sat = false;
+                let mut unassigned_lit: Option<i32> = None;
+                let mut unassigned_count = 0usize;
+                for &lit in clause {
+                    let var = lit.unsigned_abs() as usize;
+                    if var == 0 || var > assign.len() {
+                        continue;
+                    }
+                    match assign[var - 1] {
+                        Some(val) => {
+                            if val == (lit > 0) {
+                                sat = true;
+                                break;
+                            }
+                        }
+                        None => {
+                            unassigned_lit = Some(lit);
+                            unassigned_count += 1;
+                        }
+                    }
+                }
+                if sat {
+                    continue;
+                }
+                all_sat = false;
+                if unassigned_count == 0 {
+                    return Err(());
+                }
+                if unassigned_count == 1 {
+                    if let Some(lit) = unassigned_lit {
+                        let var = lit.unsigned_abs() as usize;
+                        assign[var - 1] = Some(lit > 0);
+                        changed = true;
+                    }
+                }
+            }
+            if all_sat {
+                return Ok(true);
+            }
+            if !changed {
+                return Ok(false);
+            }
+        }
+    }
+
+    fn dpll(clauses: &[Vec<i32>], assign: &mut [Option<bool>]) -> bool {
+        match propagate(clauses, assign) {
+            Err(()) => return false,
+            Ok(true) => return true,
+            Ok(false) => {}
+        }
+        let Some(next) = assign.iter().position(Option::is_none) else {
+            return true;
+        };
+        for val in [true, false] {
+            let mut branch = assign.to_vec();
+            branch[next] = Some(val);
+            if dpll(clauses, &mut branch) {
+                assign.copy_from_slice(&branch);
+                return true;
+            }
+        }
+        false
+    }
+
+    let mut assign = vec![None; cnf.num_vars];
+    if dpll(&cnf.clauses, &mut assign) {
+        let model: Vec<bool> = assign.into_iter().map(|v| v.unwrap_or(false)).collect();
+        KernelSatResult::Sat(model)
+    } else {
+        KernelSatResult::Unsat
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SatMode {
+    Solve,
+    ForceUnsat,
+    ForceInvalidSat,
+}
+
 struct FakeCertifier {
     sat_calls: RefCell<Vec<usize>>,
     unsat_calls: RefCell<Vec<usize>>,
-    sat_result: KernelSatResult,
+    sat_mode: SatMode,
     unsat_result: KernelCertResult,
 }
 
 impl FakeCertifier {
-    fn accept(sat_assignment_len: usize) -> Self {
+    fn accept(_sat_assignment_len: usize) -> Self {
+        Self::with_sat_mode(SatMode::Solve)
+    }
+
+    fn with_sat_mode(sat_mode: SatMode) -> Self {
         Self {
             sat_calls: RefCell::new(Vec::new()),
             unsat_calls: RefCell::new(Vec::new()),
-            sat_result: KernelSatResult::Sat(vec![false; sat_assignment_len]),
+            sat_mode,
             unsat_result: KernelCertResult::Accepted {
                 cnf_bytes: b"p cnf 1 1\n1 0\n-1 0\n".to_vec(),
                 drat_bytes: b"0\n".to_vec(),
@@ -83,7 +176,7 @@ impl FakeCertifier {
         Self {
             sat_calls: RefCell::new(Vec::new()),
             unsat_calls: RefCell::new(Vec::new()),
-            sat_result: KernelSatResult::Sat(vec![]),
+            sat_mode: SatMode::Solve,
             unsat_result: KernelCertResult::Rejected {
                 detail: "DRAT proof rejected by xiryu-kernel".to_owned(),
             },
@@ -94,11 +187,15 @@ impl FakeCertifier {
 impl KernelCertifier for FakeCertifier {
     fn check_sat(&self, cnf: &CompiledCnf) -> Result<KernelSatResult, TraceRefineError> {
         self.sat_calls.borrow_mut().push(cnf.steps);
-        match &self.sat_result {
-            KernelSatResult::Sat(v) if v.is_empty() && cnf.num_vars > 0 => {
-                Ok(KernelSatResult::Sat(vec![false; cnf.num_vars]))
-            }
-            other => Ok(other.clone()),
+        match self.sat_mode {
+            SatMode::Solve => Ok(solve_dpll(cnf)),
+            SatMode::ForceUnsat => Ok(KernelSatResult::Unsat),
+            SatMode::ForceInvalidSat => Ok(match solve_dpll(cnf) {
+                KernelSatResult::Sat(model) => {
+                    KernelSatResult::Sat(model.into_iter().map(|b| !b).collect())
+                }
+                KernelSatResult::Unsat => KernelSatResult::Sat(vec![false; cnf.num_vars]),
+            }),
         }
     }
 
@@ -341,6 +438,37 @@ fn kernel_rejected_drat_proof_exit_4_writes_no_certificate() {
     assert!(sink.certs_written.borrow().is_empty());
     let cert = report.traces[0].certificate.as_ref().expect("certificate info required");
     assert_eq!(cert.status, CertificateStatus::KernelRejected);
+}
+
+/// Oracle: [Q6] — when `KernelCertifier::check_sat` returns `Unsat` or a non-satisfying `Sat`
+/// assignment for `prefix_length - 1`, `run()` MUST fail closed with exit 2 (`ERROR`) and write
+/// zero certificate files (encoder/checker disagreement).
+#[test]
+fn prefix_crosscheck_unsat_or_invalid_sat_fails_closed_exit_2() {
+    let engine = DefaultTraceRefineEngine;
+    let trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"finish","state":{"state":"idle"}}]}"#;
+    let mut req = base_req(SIMPLE_SPEC, SIMPLE_OBS, trace);
+    req.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+
+    let unsat_cert = FakeCertifier::with_sat_mode(SatMode::ForceUnsat);
+    let unsat_sink = FakeSink::default();
+    let err = engine
+        .run(&req, &XryLoader::ok(), &unsat_cert, &unsat_sink)
+        .expect_err("UNSAT on explainable prefix length - 1 must fail closed with exit 2");
+    assert_eq!(err.exit_code(), 2);
+    assert_eq!(unsat_cert.sat_calls.borrow().len(), 1);
+    assert!(unsat_cert.unsat_calls.borrow().is_empty());
+    assert!(unsat_sink.certs_written.borrow().is_empty());
+
+    let bad_sat_cert = FakeCertifier::with_sat_mode(SatMode::ForceInvalidSat);
+    let bad_sat_sink = FakeSink::default();
+    let err = engine
+        .run(&req, &XryLoader::ok(), &bad_sat_cert, &bad_sat_sink)
+        .expect_err("invalid SAT assignment on prefix length - 1 must fail closed with exit 2");
+    assert_eq!(err.exit_code(), 2);
+    assert_eq!(bad_sat_cert.sat_calls.borrow().len(), 1);
+    assert!(bad_sat_cert.unsat_calls.borrow().is_empty());
+    assert!(bad_sat_sink.certs_written.borrow().is_empty());
 }
 
 /// Oracle: [Q8], `trace_refine.py:_check_one_trace` — under `--check-properties`, a trace whose
