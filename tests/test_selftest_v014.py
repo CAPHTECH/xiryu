@@ -240,6 +240,15 @@ class SelftestV014(unittest.TestCase):
         for n in ("selftest_v014_sql_migration_safe", "selftest_v014_vspec_plugin_tier2"):
             self.assertEqual(by_name[n]["evidence"]["surface"], "native_verified_domain")
             self.assertTrue(by_name[n]["evidence"]["kernel_certified"])
+        for n in ("api_audit_evidence", "selftest_v014_sql_migration_safe"):
+            self.assertTrue(by_name[n]["grounding"]["model_mutation_audited"], n)
+        for n in (
+            "api_audit_arguments",
+            "selftest_v014_pipeline_sequence",
+            "selftest_v014_tier2_plugin_contract",
+            "selftest_v014_vspec_plugin_tier2",
+        ):
+            self.assertFalse(by_name[n]["grounding"]["model_mutation_audited"], n)
         self.assertIn("tier2.toml", by_name["selftest_v014_vspec_plugin_tier2"]["frontend_plugin"])
         self.assertFalse((PLUGIN_DIR / "__pycache__").exists())
 

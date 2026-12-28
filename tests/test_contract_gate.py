@@ -113,8 +113,29 @@ class ContractGateTest(unittest.TestCase):
 
             ev = json.loads(ev_out.read_text(encoding="utf-8"))
             self.assertEqual(ev["schema"], "xiryu-contract-evidence/v1")
+            self.assertIsNone(ev["base_ref"])
             self.assertEqual(len(ev["records"]), 1)
-            self.assertEqual(ev["records"][0]["evidence"]["schema"], "xiryu-evidence/v1")
+            ev_rec = ev["records"][0]
+            self.assertEqual(
+                ev_rec["grounding"],
+                {
+                    "model_mutation_audited": False,
+                    "runtime_grounding": "trace_check",
+                    "extraction_verified": None,
+                },
+            )
+            self.assertIsNone(ev_rec["meta_status"])
+            self.assertIsNone(ev_rec["conformance_status"])
+            self.assertIsNone(ev_rec["extracted_source_status"])
+            self.assertEqual(ev_rec["trace_check_status"], "CONFORMS")
+            nested_ev = ev_rec["evidence"]
+            self.assertEqual(nested_ev["schema"], "xiryu-evidence/v1")
+            for key in ("spec_sha256", "scope_kind", "bound_steps", "kernel_certified", "code_refs"):
+                self.assertIn(key, nested_ev)
+            self.assertIsInstance(nested_ev["spec_sha256"], str)
+            self.assertEqual(len(nested_ev["spec_sha256"]), 64)
+            self.assertIsInstance(nested_ev["kernel_certified"], bool)
+            self.assertIsInstance(nested_ev["code_refs"], list)
 
             sarif = json.loads(sarif_out.read_text(encoding="utf-8"))
             self.assertEqual(sarif["version"], "2.1.0")

@@ -261,6 +261,11 @@ codegraphen diff-impact --git-diff
   author-declared hints, not proof that the code matches the model.
 - Ingested `xiryu` evidence remains unreviewed (`ReviewStatus::Unreviewed`);
   check `scope_kind`, `scope`, and `unmodeled` verbatim before relying on it.
+- See [docs/evidence-bridge.en.md](../../../docs/evidence-bridge.en.md) for the
+  lossless `xiryu-evidence/v1` / `xiryu-contract-evidence/v1` / `xiryu-diff/v1`
+  bridge contract, fail-closed rules, and `codegraphen 0.17.0` caveats (`sync`
+  before `ingest`; `grounding` is accepted exit `0` but silently dropped by
+  `codegraphen 0.17.0`, tracked in `CAPHTECH/codegraphen#1`).
 - When `codegraphen` is unavailable or the target language is unsupported
   (for example Elixir), fall back to a manual boundary inventory or the
   existing `project-adapter` workflow.

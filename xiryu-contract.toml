@@ -11,6 +11,8 @@ code_refs = ["scripts/api_audit/evidence.py#decide", "scripts/api_audit/evidence
 [contract.structure]
 checks = ["coverage", "determinism"]
 
+[contract.meta]
+
 [[contract]]
 name = "api_audit_arguments"
 description = "API audit argument omission/value classification contract for scripts/api_audit/evidence.py"
@@ -54,6 +56,8 @@ code_refs = ["xiryu-forge-rs/src/sql_migration_domain.rs", "xiryu-forge-rs/src/v
 
 [contract.structure]
 checks = ["coverage", "determinism"]
+
+[contract.meta]
 
 [[contract]]
 name = "selftest_v014_vspec_plugin_tier2"
