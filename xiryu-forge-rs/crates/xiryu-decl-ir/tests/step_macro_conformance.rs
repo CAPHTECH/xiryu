@@ -2042,3 +2042,66 @@ fn expand_and_plan_reject_composed_label_with_double_underscore() {
         .expect("control roll_go plan_call_labels must succeed");
     assert_eq!(planned, vec![("roll_go".to_string(), vec!["m".to_string()])]);
 }
+
+#[test]
+fn enum_value_param_validates_ident_no_double_underscore_and_distinct() {
+    let planner = DefaultStepMacroPlanner;
+    let defs = vec![def(
+        "set_pair",
+        vec![param("from_val", "enum_value"), param("to_val", "enum_value")],
+        vec![("from_val", "to_val")],
+        vec![leaf(
+            "move",
+            "when report == {from_val} => next.report == {to_val}",
+        )],
+    )];
+    let limits = StepMacroLimits::default();
+    assert!(planner
+        .validate_definitions(&StepMacroDefValidationInput {
+            definitions: defs.clone(),
+            forbidden_names: HashSet::new(),
+            limits: limits.clone(),
+        })
+        .is_ok());
+
+    let ok = planner
+        .expand_call(
+            &defs,
+            &call_req("seq", "tamper", "set_pair", &["genuine", "wrong_status"]),
+            &limits,
+            &mut fresh_alloc(),
+        )
+        .expect("valid enum_value args must expand");
+    assert_eq!(
+        ok.steps[0].clauses,
+        "when report == genuine => next.report == wrong_status"
+    );
+
+    for bad in ["done set bad", "a__b", ""] {
+        assert_eq!(
+            planner
+                .expand_call(
+                    &defs,
+                    &call_req("seq", "tamper", "set_pair", &["genuine", bad]),
+                    &limits,
+                    &mut fresh_alloc(),
+                )
+                .expect_err("invalid enum_value arg must fail closed")
+                .kind,
+            DeclErrorKind::Spec
+        );
+    }
+
+    assert_eq!(
+        planner
+            .expand_call(
+                &defs,
+                &call_req("seq", "tamper", "set_pair", &["genuine", "genuine"]),
+                &limits,
+                &mut fresh_alloc(),
+            )
+            .expect_err("distinct_params must reject identical enum_value args")
+            .kind,
+        DeclErrorKind::Spec
+    );
+}

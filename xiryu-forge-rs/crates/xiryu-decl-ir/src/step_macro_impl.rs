@@ -143,6 +143,7 @@ fn validate_arg_syntax(
         "state" | "record" | "role" | "user" | "map" | "set" | "struct" | "queue" | "bag" => {
             is_ident(trimmed)
         }
+        "enum_value" => is_valid_step_macro_ident(trimmed),
         "flag" | "int" | "enum" | "pool" => is_valid_slot_ref(trimmed),
         "state_or_flag" => {
             if let Some(rest) = trimmed

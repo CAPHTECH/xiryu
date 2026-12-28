@@ -1671,3 +1671,148 @@ fn builtin_db_migration_and_cluster_gates_pass() {
         );
     }
 }
+
+#[test]
+fn enum_value_step_macro_end_to_end_and_fail_closed() {
+    let dir = TempDir::new("xiryu-enum-value-macro");
+    let schema = dir.write(
+        "enum_val.toml",
+        r#"
+[domain]
+name = "enum_val_test"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction"]
+default_steps = 2
+
+[features]
+state_machine = false
+sequences = true
+vars = true
+enums = true
+init = true
+actions = true
+raw_forbid = true
+stutter = true
+
+[steps.tamper_report]
+params = [{ name = "kind", type = "enum_value" }]
+steps = [
+  { suffix = "edit", clauses = "report == genuine and answer == none => next.report == {kind}" },
+]
+
+[[examples]]
+name = "tamper_safe"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 2
+enum report = genuine | wrong_status | truncated
+enum answer = none | accepted
+init report == genuine and answer == none
+sequence flow {
+  apply t: tamper_report(wrong_status)
+}
+forbid answer == accepted and report == wrong_status
+"""
+
+[[examples]]
+name = "tamper_reachable"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+enum report = genuine | wrong_status | truncated
+enum answer = none | accepted
+init report == genuine and answer == none
+sequence flow {
+  apply t: tamper_report(wrong_status)
+}
+forbid report == wrong_status
+"""
+"#,
+    );
+
+    // 1. domain check gate passes (observability flip satisfied).
+    let gate = run_xiryu(&["domain", "check", schema.to_str().unwrap()]);
+    assert_eq!(
+        code(&gate),
+        0,
+        "domain check failed: stdout={}\nstderr={}",
+        stdout_str(&gate),
+        stderr_str(&gate)
+    );
+
+    // 2. check passes on valid enum_value argument.
+    let ok_spec = dir.write(
+        "ok.dsl",
+        r#"
+mode bmc
+steps 2
+enum report = genuine | wrong_status | truncated
+enum answer = none | accepted
+init report == genuine and answer == none
+sequence flow {
+  apply t: tamper_report(truncated)
+}
+forbid answer == accepted and report == truncated
+"#,
+    );
+    let ok = run_xiryu(&[
+        "check",
+        "--domain",
+        schema.to_str().unwrap(),
+        ok_spec.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&ok), 0, "stdout={}\nstderr={}", stdout_str(&ok), stderr_str(&ok));
+
+    // 3. Unknown enum value fails closed (exit 2) with suggestion.
+    let bad_val = dir.write(
+        "bad_val.dsl",
+        r#"
+mode bmc
+steps 2
+enum report = genuine | wrong_status | truncated
+enum answer = none | accepted
+init report == genuine and answer == none
+sequence flow {
+  apply t: tamper_report(wrong_statu)
+}
+forbid answer == accepted
+"#,
+    );
+    let bv = run_xiryu(&[
+        "check",
+        "--domain",
+        schema.to_str().unwrap(),
+        bad_val.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&bv), 2, "stdout={}\nstderr={}", stdout_str(&bv), stderr_str(&bv));
+    assert!(
+        stderr_str(&bv).contains("unknown enum value") && stderr_str(&bv).contains("wrong_status"),
+        "expected unknown enum value diagnostic with suggestion:\n{}",
+        stderr_str(&bv)
+    );
+
+    // 4. Value belonging to a DIFFERENT enum fails closed (exit 2) during expression parsing.
+    let wrong_enum = dir.write(
+        "wrong_enum.dsl",
+        r#"
+mode bmc
+steps 2
+enum report = genuine | wrong_status
+enum answer = none | accepted
+init report == genuine and answer == none
+sequence flow {
+  apply t: tamper_report(accepted)
+}
+forbid answer == accepted
+"#,
+    );
+    let we = run_xiryu(&[
+        "check",
+        "--domain",
+        schema.to_str().unwrap(),
+        wrong_enum.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&we), 2, "stdout={}\nstderr={}", stdout_str(&we), stderr_str(&we));
+}

@@ -1,0 +1,106 @@
+[domain]
+name = "reports_macros"
+description = "Self-verification schema compressing selftest/artifacts/reports.dsl tampering transitions using enum_value step macros (Issue #437)"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction"]
+default_steps = 2
+
+[features]
+state_machine = false
+sequences = true
+vars = true
+enums = true
+init = true
+actions = true
+raw_forbid = true
+stutter = true
+
+[limits]
+max_steps = 8
+max_states = 8
+max_enums = 4
+max_enum_values = 16
+max_transitions = 32
+max_sequences = 16
+max_sequence_steps = 16
+max_step_macros = 8
+max_steps_per_macro = 8
+max_step_macro_depth = 4
+
+[exprs.is_hard_tamper]
+params = [{ name = "r", type = "enum" }]
+expr = "({r} == wrong_status or {r} == wrong_exit or {r} == other_schema or {r} == repeated_key or {r} == truncated)"
+
+[steps.tamper_report]
+params = [{ name = "target", type = "enum_value" }]
+steps = [
+  { suffix = "edit", clauses = "report == genuine and answer == none => next.report == {target}" },
+]
+
+[steps.decide_extract]
+params = [{ name = "r", type = "enum" }]
+steps = [
+  { suffix = "judge", clauses = "answer == none => (is_hard_tamper({r}) and next.answer == refused) or (not is_hard_tamper({r}) and next.answer == accepted)" },
+]
+
+[[examples]]
+name = "tamper_refused_safe"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 2
+enum report = genuine | wrong_status | wrong_exit | other_schema | repeated_key | truncated | extra_field
+enum answer = none | accepted | refused
+init report == genuine and answer == none
+sequence s {
+  apply t: tamper_report(wrong_status)
+  apply j: decide_extract(report)
+}
+forbid answer == accepted and report == wrong_status
+"""
+
+[[examples]]
+name = "tamper_reachable_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+enum report = genuine | wrong_status | wrong_exit | other_schema | repeated_key | truncated | extra_field
+enum answer = none | accepted | refused
+init report == genuine and answer == none
+sequence s {
+  apply t: tamper_report(wrong_status)
+  apply j: decide_extract(report)
+}
+forbid answer == refused and report == wrong_status
+"""
+
+[[examples]]
+name = "hard_tamper_expr_observable"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+enum report = genuine | wrong_status | wrong_exit | other_schema | repeated_key | truncated | extra_field
+enum answer = none | accepted | refused
+init report == genuine and answer == none
+sequence s {
+  apply t: tamper_report(wrong_status)
+}
+forbid is_hard_tamper(report)
+"""
+
+[[examples]]
+name = "soft_tamper_expr_safe"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 2
+enum report = genuine | wrong_status | wrong_exit | other_schema | repeated_key | truncated | extra_field
+enum answer = none | accepted | refused
+init report == genuine and answer == none
+sequence s {
+  apply t: tamper_report(extra_field)
+}
+forbid is_hard_tamper(report)
+"""
