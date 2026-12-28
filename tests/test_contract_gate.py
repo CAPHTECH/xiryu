@@ -473,6 +473,25 @@ class ContractGateTest(unittest.TestCase):
             self.assertIn("could not be read or parsed", miss_diff["unmodeled"])
             self.assertNotIn("did not exist", miss_diff["unmodeled"])
 
+            # P3: manifest filename starting with pathspec magic (':') must be treated literally.
+            if os.name != "nt":
+                lit_repo = Path(td) / "lit_repo"
+                lit_repo.mkdir()
+                shutil.copy2(safe_sqlm, lit_repo / "s.sqlm")
+                lit_manifest = lit_repo / ":manifest.toml"
+                lit_manifest.write_text(
+                    'schema = "xiryu-contract/v1"\n[[contract]]\nname = "sql"\nspec = "s.sqlm"\ndomain = "sql_migration"\n',
+                    encoding="utf-8",
+                )
+                _git(lit_repo, "init", "-b", "main")
+                _git(lit_repo, "--literal-pathspecs", "add", "--", "s.sqlm", ":manifest.toml")
+                _git(lit_repo, "commit", "-m", "literal pathspec manifest")
+                lit_res = run_xiryu("contract", "check", "--base-ref", "main", "--json", str(lit_manifest))
+                self.assertEqual(lit_res.returncode, 0, msg=lit_res.stdout + lit_res.stderr)
+                lit_diff = {c["check"]: c for c in json.loads(lit_res.stdout)["contracts"][0]["checks"]}["diff"]
+                self.assertNotIn("did not exist", lit_diff["unmodeled"])
+                self.assertNotIn("could not be read or parsed", lit_diff["unmodeled"])
+
     def test_contract_action_script_outputs_and_summary(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
