@@ -995,6 +995,10 @@ fn invalid_trace_exit_5_and_precedence_over_rejected() {
     assert_eq!(r_unm.status, ConcurrentStatus::InvalidTrace);
     assert_eq!(r_unm.exit_code, 5);
     assert_eq!(r_unm.traces[0].reason_code, Some(ConcurrentReasonCode::UnmappedField));
+    assert_eq!(
+        r_unm.traces[0].diagnostic.as_ref().unwrap().item.as_deref(),
+        Some("$.response.extra")
+    );
 
     let out_of_domain = r#"{"history": [
         {"seq": 0, "state": {"counter": 0, "closed": false}},
@@ -1006,6 +1010,35 @@ fn invalid_trace_exit_5_and_precedence_over_rejected() {
     assert_eq!(r_dom.status, ConcurrentStatus::InvalidTrace);
     assert_eq!(r_dom.exit_code, 5);
     assert_eq!(r_dom.traces[0].reason_code, Some(ConcurrentReasonCode::MapNotTotal));
+    assert_eq!(
+        r_dom.traces[0].diagnostic.as_ref().unwrap().item.as_deref(),
+        Some("operation 'a' [op.inc] post.ctr")
+    );
+
+    // Snapshot MAP_NOT_TOTAL and UNMAPPED_FIELD carry exact `diagnostic.item` ([Q5]).
+    let snap_bad_dom = r#"{"history": [{"seq": 0, "state": {"counter": 9, "closed": false}}]}"#;
+    let r_snap_dom = engine
+        .run(&req_with(COUNTER_SPEC, COUNTER_OBS, vec![("sd", snap_bad_dom)], false), &loader, &FakeCertifier::accept(), &FakeSink::default())
+        .unwrap();
+    assert_eq!(r_snap_dom.status, ConcurrentStatus::InvalidTrace);
+    assert_eq!(r_snap_dom.exit_code, 5);
+    assert_eq!(r_snap_dom.traces[0].reason_code, Some(ConcurrentReasonCode::MapNotTotal));
+    assert_eq!(
+        r_snap_dom.traces[0].diagnostic.as_ref().unwrap().item.as_deref(),
+        Some("map ctr")
+    );
+
+    let snap_unm = r#"{"history": [{"seq": 0, "state": {"counter": 0, "closed": false, "extra": 1}}]}"#;
+    let r_snap_unm = engine
+        .run(&req_with(COUNTER_SPEC, COUNTER_OBS, vec![("su", snap_unm)], false), &loader, &FakeCertifier::accept(), &FakeSink::default())
+        .unwrap();
+    assert_eq!(r_snap_unm.status, ConcurrentStatus::InvalidTrace);
+    assert_eq!(r_snap_unm.exit_code, 5);
+    assert_eq!(r_snap_unm.traces[0].reason_code, Some(ConcurrentReasonCode::UnmappedField));
+    assert_eq!(
+        r_snap_unm.traces[0].diagnostic.as_ref().unwrap().item.as_deref(),
+        Some("$.extra")
+    );
 
     // Precedence: INVALID_TRACE (5) beats REJECTED (4), and 0 certs are written.
     let sink = FakeSink::default();

@@ -111,8 +111,14 @@
 //!       against `pre + post + ignore`, then evaluate `pre` and `post`.
 //!     - `outcome == "rejected"`: check unmapped fields (if `reject_unmapped && op has args/response`)
 //!       against `rejected + ignore`, then evaluate `rejected`.
-//!     - Unmapped field -> `INVALID_TRACE` / `UNMAPPED_FIELD` (exit 5, `item = Some(first_unmapped_path)`).
-//!     - Out-of-domain value conversion -> `INVALID_TRACE` / `MAP_NOT_TOTAL` (exit 5).
+//!     - Unmapped field -> `INVALID_TRACE` / `UNMAPPED_FIELD` (exit 5, `item = Some(first_unmapped_path)`,
+//!       e.g. `"$.extra"` for snapshots or `"$.response.extra"` for operations).
+//!     - Out-of-domain value conversion -> `INVALID_TRACE` / `MAP_NOT_TOTAL` (exit 5,
+//!       matching `trace_concurrent.py:336-337, 562-563, 602-603`):
+//!       - snapshot `MAP_NOT_TOTAL`: `item = Some("map <name>")` (prefix before the first `':'` in
+//!         `conformance::obs::Miss::Step`, e.g. `"map ctr"`).
+//!       - operation `MAP_NOT_TOTAL`: `item = Some("operation '<id>' [op.<label>] <part>.<var>")`
+//!         (using Python `repr(id)` formatting, e.g. `"operation 'i1' [op.inc] post.ctr"`).
 //!     - Missing JSON path (`undefined`) or expression evaluation error -> [`ConcurrentError::Error`]
 //!       (exit 2, matching `test_missing_response_is_an_error`).
 //!
