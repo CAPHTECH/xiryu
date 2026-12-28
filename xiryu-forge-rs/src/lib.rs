@@ -36,6 +36,8 @@ pub mod sql_migration_domain_impl;
 pub mod sql_migration_domain_spec;
 pub mod structure;
 pub mod trace_check;
+pub mod trace_concurrent_impl;
+pub mod trace_concurrent_spec;
 pub mod trace_domain;
 pub mod trace_input;
 pub mod trace_json;

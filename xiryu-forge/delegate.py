@@ -6,14 +6,13 @@ intentionally hosts ONLY the following bounded delegation scope:
 - Reachable CLI delegation scope:
   - Custom Python DSFL escape hatch (`check --domain <Python DSFL>`, `domain check/verify <Python DSFL>`,
     and the acceptance gate of `domain new` for Python DSFLs).
-  - Deferred trace tools pending phased native migration (see `DELEGATION_DEBT_INVENTORY` in
-    `xiryu-forge-rs/src/audit_spec.rs` and issue #457): `trace refine --concurrent` (`trace_concurrent.py`;
-    serial `trace refine` runs natively since Step 1 and `trace attest` runs natively since Step 2).
   - Exploratory source-review tools: `test source`, `test mutate`, and the source-review step used
     by `test rank`.
-- Retained (not reachable from the native CLI):
+- Retained (not reachable from the native CLI; see `DELEGATION_DEBT_INVENTORY` in
+  `xiryu-forge-rs/src/audit_spec.rs` — all Issue #457 `trace` migrations completed):
   - Reference-only `guard` implementation kept for Python parity tests (`tests/test_guard.py`).
-  - Reference-only `trace_refine.py` (serial) and `source_attest.py` parity references for Step 1 / Step 2.
+  - Reference-only `trace_refine.py` (serial), `trace_concurrent.py` (`--concurrent`), and
+    `source_attest.py` parity references for Issue #457 Steps 1–3.
 
 `trace check` runs natively in `xiryu`; only its usage text remains here for `trace --help`.
 Do not delete reachable `xiryu-forge/*.py` modules (`tests/test_import_closure.py`).

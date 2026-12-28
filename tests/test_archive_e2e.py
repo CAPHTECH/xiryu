@@ -189,8 +189,10 @@ class ArchiveE2ETest(unittest.TestCase):
         self.assertEqual(heads, [
             "phase A fail-closed `frobnicate` (generic) `xiryu frobnicate`",  # native: unknown subcommand
             "phase A fail-closed `frobnicate` (generic) `xiryu frobnicate`",
+            "phase A fail-closed `trace frob` (generic) `xiryu trace frob`",  # native since #457 Step 3: invalid choice
+            "phase A fail-closed `trace frob` (generic) `xiryu trace frob`",
             "phase C `frobnicate` `xiryu frobnicate --help` (generic)",
-            "phase C `trace frob` `xiryu trace frob --help` (generic)",  # delegated, but xiryu-forge/delegate.py has no such command
+            "phase C `trace frob` `xiryu trace frob --help` (generic)",  # native & delegate.py both reject unknown trace subcommand
         ], probs)
 
     def test_fault_readme_drift_is_caught(self):
@@ -256,7 +258,7 @@ class DelegationHandsArchiveKernelsTest(unittest.TestCase):
             env.update({"XIRYU_HOME": str(home), "XIRYU_PYTHON": sys.executable})
 
             def ran(exe=bindir / "xiryu", **extra):
-                p = subprocess.run([str(exe), "trace", "refine", "--concurrent", "b", "c", "d"], env={**env, **extra}, cwd=root,
+                p = subprocess.run([str(exe), "test", "source", "b", "c", "d"], env={**env, **extra}, cwd=root,
                                    capture_output=True, text=True, timeout=60)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 return p.stdout.splitlines()

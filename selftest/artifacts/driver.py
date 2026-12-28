@@ -376,7 +376,7 @@ class Programs:
     def start(self, command):
         model, names = [EX / "booking.xry", EX / "obs.toml"], ",".join(f"a_n{i}" for i in range(7))
         args = dict(implementation=["conformance", *model, "--cmd", cmd(self.stays), "--timeout", "60"],
-                    python=["trace", "refine", "--concurrent", *model, model[0]], solver=["check", model[0]],
+                    python=["test", "source", *model, model[0]], solver=["check", model[0]],
                     llm=["forge", TMP / "r.md", "-o", self.folder / "o.xry", "--llm-cmd", cmd(self.stays)],
                     search=["ambiguity", "--domain", "protocol", "--input-actions", names, "--observe", "n0", "--depth", "60",
                             "--max-states", "9000000", TMP / "large.dsl"])[command]

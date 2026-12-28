@@ -254,7 +254,7 @@ like an `enum` / `int` variable (`st[a] == busy`, `st[a] == st[b]`, `n[a] + 1 <=
   (an internal `@a0.0`, an unknown key, a bare template name) is a protocol error (exit 2). `--export-contracts`
   writes one contract per instance (`lock(alice)`, the template's line and pre/post text, `template`, `binding`)
   and one `init` per default cell (the `map` / `set` line, `default_of`).
-  `trace refine` (serial; `--concurrent` still stops with exit 2) and `trace attest` take public names: a trace
+  `trace refine` (serial; `--concurrent` rejects `.xry` map specs with exit 2) and `trace attest` take public names: a trace
   step's `action` is `lock(alice)`, and `obs.toml` `[map]` keys and `hidden` entries are cells (`"m[alice]"`, a
   quoted TOML key) or — for 1-arg maps/sets — whole-map JSON object projections
   `m = 'object($.path, value_expr[, default = expr])'` (Phase 3; see `references/trace-refine.md`). An internal
