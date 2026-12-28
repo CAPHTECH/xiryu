@@ -1078,12 +1078,14 @@ fn file_id(_path: &Path) -> Option<(u64, u64)> {
     None
 }
 
-fn norm_out_path(raw: &str) -> String {
-    if raw == "-" || raw.is_empty() {
-        raw.to_owned()
-    } else {
-        py_path_str(Path::new(raw))
+fn norm_json_out_for_check(raw: &str) -> Option<String> {
+    if raw == "-" {
+        return None;
     }
+    let n = py_path_str(Path::new(raw));
+    // `options::keep_files` treats literal "-" as stdout for `--json-out`; keep the raw form
+    // when normalization collapses a path like `./-` or `././-` to "-".
+    Some(if n == "-" { raw.to_owned() } else { n })
 }
 
 struct HostReportSink {
@@ -1131,99 +1133,15 @@ impl HostReportSink {
         }
         Ok(())
     }
-}
 
-impl ReportSink for HostReportSink {
-    fn check_output_path(
-        &self,
-        json_out: Option<&str>,
-        certificate_dir: Option<&Path>,
-        inputs: &[&str],
-    ) -> Result<(), TraceRefineError> {
-        let norm_json = json_out.map(norm_out_path);
-        let norm_json_ref = norm_json.as_deref();
-        // Union with previously registered inputs so a narrower follow-up call from the engine
-        // never drops resolved named/directory domain inputs registered by the CLI host.
-        let mut raw = self.raw_inputs.borrow().clone();
-        for s in inputs {
-            if !s.is_empty() && !is_stdin_target(s) && !raw.iter().any(|e| e == s) {
-                raw.push((*s).to_owned());
-            }
-        }
-        let raw_refs: Vec<&str> = raw.iter().map(String::as_str).collect();
-        super::options::keep_inputs(&[("--json-out", norm_json_ref)], &raw_refs)
-            .map_err(TraceRefineError::Error)?;
-        let mut protected = self.protected.borrow().clone();
-        let mut protected_ids = self.protected_ids.borrow().clone();
-        for s in &raw {
-            let p = Path::new(s);
-            let rp = resolve_path_for_compare(p);
-            if !protected.contains(&rp) {
-                protected.push(rp);
-            }
-            if let Some(id) = file_id(p) {
-                protected_ids.insert(id);
-            }
-        }
-        if let Some(out) = norm_json_ref.filter(|p| *p != "-") {
-            let out_path = Path::new(out);
-            let target = resolve_path_for_compare(out_path);
-            if let Some(cert_dir) = certificate_dir {
-                let cert_resolved = resolve_path_for_compare(cert_dir);
-                let name = target.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if target.parent() == Some(cert_resolved.as_path()) && is_trace_cert_name(name) {
-                    return Err(TraceRefineError::Error(format!(
-                        "--json-out {out} would overwrite a certificate file in --emit-certificate {}",
-                        cert_dir.display()
-                    )));
-                }
-            }
-            if !protected.contains(&target) {
-                protected.push(target);
-            }
-            if let Some(id) = file_id(out_path) {
-                protected_ids.insert(id);
-            }
-        }
-        if let Some(cert_dir) = certificate_dir {
-            let cert_resolved = resolve_path_for_compare(cert_dir);
-            if protected.iter().any(|p| p == &cert_resolved)
-                || file_id(cert_dir).is_some_and(|id| protected_ids.contains(&id))
-            {
-                return Err(TraceRefineError::Error(format!(
-                    "--emit-certificate {} collides with a protected input or --json-out path",
-                    cert_dir.display()
-                )));
-            }
-        }
-        *self.raw_inputs.borrow_mut() = raw;
-        *self.protected.borrow_mut() = protected;
-        *self.protected_ids.borrow_mut() = protected_ids;
-        Ok(())
-    }
-
-    fn write_certificate(
-        &self,
-        out_dir: &Path,
-        stem: &str,
-        cnf_bytes: &[u8],
-        drat_bytes: &[u8],
-    ) -> Result<(PathBuf, PathBuf), TraceRefineError> {
-        let mut published = self.write_certificates(&[PendingCertificate {
-            out_dir: out_dir.to_path_buf(),
-            stem: stem.to_owned(),
-            cnf_bytes: cnf_bytes.to_vec(),
-            drat_bytes: drat_bytes.to_vec(),
-        }])?;
-        published
-            .pop()
-            .ok_or_else(|| TraceRefineError::Error("internal error: empty certificate batch".to_owned()))
-    }
-
-    fn write_certificates(
+    fn write_certificates_with<F>(
         &self,
         certs: &[PendingCertificate],
-    ) -> Result<Vec<(PathBuf, PathBuf)>, TraceRefineError> {
+        mut rename_fn: F,
+    ) -> Result<Vec<(PathBuf, PathBuf)>, TraceRefineError>
+    where
+        F: FnMut(&Path, &Path) -> std::io::Result<()>,
+    {
         if certs.is_empty() {
             return Ok(Vec::new());
         }
@@ -1308,7 +1226,7 @@ impl ReportSink for HostReportSink {
             backup: Option<PathBuf>,
         }
         let mut published_files: Vec<PublishedFile> = Vec::with_capacity(certs.len() * 2);
-        let rollback = |items: Vec<PublishedFile>, remaining_staged: &[(PathBuf, PathBuf)]| -> Vec<String> {
+        let rollback = |items: Vec<PublishedFile>, remaining_staged: &[(PathBuf, PathBuf)], rfn: &mut F| -> Vec<String> {
             let mut rec_errs = Vec::new();
             for pf in items.into_iter().rev() {
                 if let Err(e) = fs::remove_file(&pf.dest) {
@@ -1317,7 +1235,7 @@ impl ReportSink for HostReportSink {
                     }
                 }
                 if let Some(bak) = pf.backup {
-                    if let Err(e) = fs::rename(&bak, &pf.dest) {
+                    if let Err(e) = rfn(&bak, &pf.dest) {
                         rec_errs.push(format!(
                             "restore {} from {}: {}",
                             pf.dest.display(),
@@ -1355,22 +1273,22 @@ impl ReportSink for HostReportSink {
                     let bak = match pick_backup_path(out_dir, &format!("{stem}.{kind}")) {
                         Ok(p) => p,
                         Err(e) => {
-                            let rec = rollback(published_files, &staged[idx..]);
+                            let rec = rollback(published_files, &staged[idx..], &mut rename_fn);
                             return Err(format_pub_err(out_dir, e.message(), rec));
                         }
                     };
-                    if let Err(e) = fs::rename(dest, &bak) {
-                        let rec = rollback(published_files, &staged[idx..]);
+                    if let Err(e) = rename_fn(dest, &bak) {
+                        let rec = rollback(published_files, &staged[idx..], &mut rename_fn);
                         return Err(format_pub_err(out_dir, &py_strerror(&e), rec));
                     }
                     Some(bak)
                 } else {
                     None
                 };
-                if let Err(e) = fs::rename(&tmp, dest) {
+                if let Err(e) = rename_fn(&tmp, dest) {
                     let mut rec = Vec::new();
                     if let Some(bak) = &backup {
-                        if let Err(re) = fs::rename(bak, dest) {
+                        if let Err(re) = rename_fn(bak, dest) {
                             rec.push(format!(
                                 "restore {} from {}: {}",
                                 dest.display(),
@@ -1380,7 +1298,7 @@ impl ReportSink for HostReportSink {
                         }
                     }
                     let _ = fs::remove_file(&tmp);
-                    rec.extend(rollback(published_files, &staged[idx..]));
+                    rec.extend(rollback(published_files, &staged[idx..], &mut rename_fn));
                     return Err(format_pub_err(out_dir, &py_strerror(&e), rec));
                 }
                 published_files.push(PublishedFile {
@@ -1397,6 +1315,106 @@ impl ReportSink for HostReportSink {
             }
         }
         Ok(planned)
+    }
+}
+
+impl ReportSink for HostReportSink {
+    fn check_output_path(
+        &self,
+        json_out: Option<&str>,
+        certificate_dir: Option<&Path>,
+        inputs: &[&str],
+    ) -> Result<(), TraceRefineError> {
+        // Stdout is strictly the raw literal "-"; `./-` is a file path written via `py_path_str`!
+        let norm_json = json_out.and_then(norm_json_out_for_check);
+        let norm_json_ref = norm_json.as_deref();
+        // Union with previously registered inputs so a narrower follow-up call from the engine
+        // never drops resolved named/directory domain inputs registered by the CLI host.
+        // Normalize input paths via `py_path_str` to match `read_input`.
+        let mut raw = self.raw_inputs.borrow().clone();
+        for s in inputs {
+            if !s.is_empty() && !is_stdin_target(s) {
+                let ns = py_path_str(Path::new(s));
+                if !raw.iter().any(|e| e == &ns) {
+                    raw.push(ns);
+                }
+            }
+        }
+        let raw_refs: Vec<&str> = raw.iter().map(String::as_str).collect();
+        super::options::keep_inputs(&[("--json-out", norm_json_ref)], &raw_refs)
+            .map_err(TraceRefineError::Error)?;
+        let mut protected = self.protected.borrow().clone();
+        let mut protected_ids = self.protected_ids.borrow().clone();
+        for s in &raw {
+            let p = Path::new(s);
+            let rp = resolve_path_for_compare(p);
+            if !protected.contains(&rp) {
+                protected.push(rp);
+            }
+            if let Some(id) = file_id(p) {
+                protected_ids.insert(id);
+            }
+        }
+        if let Some(out) = norm_json_ref {
+            let out_path = Path::new(out);
+            let target = resolve_path_for_compare(out_path);
+            if let Some(cert_dir) = certificate_dir {
+                let cert_resolved = resolve_path_for_compare(cert_dir);
+                let name = target.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if target.parent() == Some(cert_resolved.as_path()) && is_trace_cert_name(name) {
+                    return Err(TraceRefineError::Error(format!(
+                        "--json-out {out} would overwrite a certificate file in --emit-certificate {}",
+                        cert_dir.display()
+                    )));
+                }
+            }
+            if !protected.contains(&target) {
+                protected.push(target);
+            }
+            if let Some(id) = file_id(out_path) {
+                protected_ids.insert(id);
+            }
+        }
+        if let Some(cert_dir) = certificate_dir {
+            let cert_resolved = resolve_path_for_compare(cert_dir);
+            if protected.iter().any(|p| p == &cert_resolved)
+                || file_id(cert_dir).is_some_and(|id| protected_ids.contains(&id))
+            {
+                return Err(TraceRefineError::Error(format!(
+                    "--emit-certificate {} collides with a protected input or --json-out path",
+                    cert_dir.display()
+                )));
+            }
+        }
+        *self.raw_inputs.borrow_mut() = raw;
+        *self.protected.borrow_mut() = protected;
+        *self.protected_ids.borrow_mut() = protected_ids;
+        Ok(())
+    }
+
+    fn write_certificate(
+        &self,
+        out_dir: &Path,
+        stem: &str,
+        cnf_bytes: &[u8],
+        drat_bytes: &[u8],
+    ) -> Result<(PathBuf, PathBuf), TraceRefineError> {
+        let mut published = self.write_certificates(&[PendingCertificate {
+            out_dir: out_dir.to_path_buf(),
+            stem: stem.to_owned(),
+            cnf_bytes: cnf_bytes.to_vec(),
+            drat_bytes: drat_bytes.to_vec(),
+        }])?;
+        published
+            .pop()
+            .ok_or_else(|| TraceRefineError::Error("internal error: empty certificate batch".to_owned()))
+    }
+
+    fn write_certificates(
+        &self,
+        certs: &[PendingCertificate],
+    ) -> Result<Vec<(PathBuf, PathBuf)>, TraceRefineError> {
+        self.write_certificates_with(certs, |from, to| fs::rename(from, to))
     }
 
     fn write_json_file(&self, path: &str, payload: &str) -> Result<(), TraceRefineError> {
@@ -1640,6 +1658,20 @@ mod tests {
         let trailing = format!("{}/", spec.display());
         assert!(sink.check_output_path(Some(&trailing), Some(&cert_dir), &[&spec_s]).is_err());
 
+        // Raw `./-` is a file path (NOT stdout `-`) and input `spec.xry/` normalizes to `spec.xry`.
+        assert_eq!(norm_json_out_for_check("-"), None);
+        assert_eq!(norm_json_out_for_check("./-").as_deref(), Some("./-"));
+        assert_eq!(norm_json_out_for_check("././-").as_deref(), Some("././-"));
+        assert_eq!(norm_json_out_for_check("spec.xry/").as_deref(), Some("spec.xry"));
+        let dash_file = base.join("-");
+        fs::write(&dash_file, "dash-orig").unwrap();
+        let dash_sink = HostReportSink::new();
+        let dash_s = dash_file.to_string_lossy().into_owned();
+        let spec_slash = format!("{spec_s}/");
+        dash_sink.check_output_path(None, None, &[&dash_s, &spec_slash]).unwrap();
+        assert!(dash_sink.check_output_path(Some(&dash_s), None, &[]).is_err());
+        assert!(dash_sink.check_output_path(Some(&spec_s), None, &[]).is_err());
+
         // Preflight rejects directory destination without modifying existing pair 0.
         fs::create_dir_all(&cert_dir).unwrap();
         fs::write(cert_dir.join("trace0.cnf"), "old-cnf").unwrap();
@@ -1659,6 +1691,53 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, vec!["trace0.cnf", "trace0.drat", "trace1.drat"]);
+
+        // Exercise REAL post-publication rollback: fail on publishing trace1.drat after trace0.{cnf,drat}
+        // were backed up & published and trace1.cnf was newly published.
+        let rb_dir = base.join("rb");
+        fs::create_dir_all(&rb_dir).unwrap();
+        fs::write(rb_dir.join("trace0.cnf"), "old-cnf").unwrap();
+        fs::write(rb_dir.join("trace0.drat"), "old-drat").unwrap();
+        let pair_batch = [
+            PendingCertificate { out_dir: rb_dir.clone(), stem: "trace0".into(), cnf_bytes: b"new-c0".to_vec(), drat_bytes: b"new-d0".to_vec() },
+            PendingCertificate { out_dir: rb_dir.clone(), stem: "trace1".into(), cnf_bytes: b"new-c1".to_vec(), drat_bytes: b"new-d1".to_vec() },
+        ];
+        let rb_err = sink
+            .write_certificates_with(&pair_batch, |from, to| {
+                if to == rb_dir.join("trace1.drat") && from.file_name().is_some_and(|n| n.to_string_lossy().contains(".tmp.")) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected failure"));
+                }
+                fs::rename(from, to)
+            })
+            .unwrap_err();
+        assert!(rb_err.message().contains("injected failure"));
+        assert!(!rb_err.message().contains("rollback errors:"));
+        assert_eq!(fs::read_to_string(rb_dir.join("trace0.cnf")).unwrap(), "old-cnf");
+        assert_eq!(fs::read_to_string(rb_dir.join("trace0.drat")).unwrap(), "old-drat");
+        assert!(!rb_dir.join("trace1.cnf").exists());
+        assert!(!rb_dir.join("trace1.drat").exists());
+        let mut rb_names: Vec<String> = fs::read_dir(&rb_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        rb_names.sort();
+        assert_eq!(rb_names, vec!["trace0.cnf", "trace0.drat"]);
+
+        // Exercise recovery-error surfacing when restoring a backup fails during rollback.
+        let rec_err = sink
+            .write_certificates_with(&pair_batch, |from, to| {
+                if to == rb_dir.join("trace1.drat") && from.file_name().is_some_and(|n| n.to_string_lossy().contains(".tmp.")) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected publish failure"));
+                }
+                if to == rb_dir.join("trace0.cnf") && from.file_name().is_some_and(|n| n.to_string_lossy().contains(".bak.")) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected restore failure"));
+                }
+                fs::rename(from, to)
+            })
+            .unwrap_err();
+        assert!(rec_err.message().contains("rollback errors:"));
+        assert!(rec_err.message().contains("restore"));
+        assert!(rec_err.message().contains(".bak."));
 
         #[cfg(unix)]
         {

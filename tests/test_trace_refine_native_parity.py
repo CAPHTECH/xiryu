@@ -532,6 +532,23 @@ class TraceRefineNativeParityTest(unittest.TestCase):
                 self.assertFalse((dangle_dir / "trace0.cnf").exists())
                 self.assertFalse((dangle_dir / "trace0.drat").exists())
 
+            # `--json-out ./-` is a file path (NOT stdout `-`) and must not overwrite input `./-`.
+            dash_trace = t / "-"
+            dash_bytes = tr_path.read_bytes()
+            dash_trace.write_bytes(dash_bytes)
+            p_dash = subprocess.run(
+                [str(NATIVE_BIN), "trace", "refine", "--json-out", "./-", sp, obs, "./-"],
+                cwd=str(t), capture_output=True, text=True, encoding="utf-8", env=self._env(), timeout=120,
+            )
+            self.assertEqual(p_dash.returncode, 2, p_dash.stderr)
+            self.assertEqual(dash_trace.read_bytes(), dash_bytes)
+
+            # Input `spec.xry/` normalizes in `check_output_path` and rejects `--json-out spec.xry`.
+            spec_bytes = local_spec.read_bytes()
+            p_slash = self._run_rs("--json-out", str(local_spec), f"{local_spec}/", obs, str(tr_path))
+            self.assertEqual(p_slash.returncode, 2, p_slash.stderr)
+            self.assertEqual(local_spec.read_bytes(), spec_bytes)
+
             # Partition-local step-0 errors (`outcome: "error"` or named action) MUST exit 2.
             pobs2 = t / "pobs2.toml"
             pobs2.write_text('schema = "xiryu-obs/v1"\npartition_by = "$.id"\n[map]\nx = "$.x"\n', encoding="utf-8")
