@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 use xiryu_decl_ir::toml::{parse_toml, TomlVal};
 
 use crate::cnf::{
-    checked_vid, eval_ast, make_and, to_nnf, BoolAst, CnfEmitter, CompiledCnf, Decl, DeclKind,
+    checked_vid, eval_ast, make_and, to_nnf, BoolAst, CnfEmitter, CompiledCnf, DeclKind,
     EmitterEnv, Mode, Spec, Val,
 };
 use crate::conformance::expr::{
@@ -36,8 +36,8 @@ use crate::trace_concurrent_spec::{
     ConcurrentReport, ConcurrentReportSink, ConcurrentRequest, ConcurrentSatResult,
     ConcurrentSpecLoader, ConcurrentStatus, ConcurrentTraceEngine, FailedEvent, HistoryResult,
     LeafCounts, LoadedConcurrentSpec, ObsAudit, ObsAuditFinding, OpBrief, OpOutcome,
-    PendingCertificate, MAX_CERT_CLAUSES, MAX_CONCURRENCY, MAX_REPORTED_BELIEF,
-    MAX_REPORTED_UNMAPPED, MAX_SUCCESSOR_ENUM, OBS_SCHEMA, SCHEMA_VERSION,
+    PendingCertificate, SeqNum, MAX_CONCURRENCY, MAX_REPORTED_BELIEF, MAX_REPORTED_UNMAPPED,
+    MAX_SUCCESSOR_ENUM, OBS_SCHEMA, SCHEMA_VERSION,
 };
 
 const ASSURANCE_TEXT: &str =
@@ -146,25 +146,7 @@ fn ast_has_action_ref(node: &BoolAst) -> bool {
 }
 
 fn assert_no_action_refs(spec: &Spec) -> Result<(), ConcurrentError> {
-    let any_ref = spec.inits.iter().any(ast_has_action_ref)
-        || spec.rules.iter().any(ast_has_action_ref)
-        || spec.transitions.iter().any(ast_has_action_ref)
-        || spec
-            .actions
-            .iter()
-            .any(|a| ast_has_action_ref(&a.guard) || ast_has_action_ref(&a.effect))
-        || spec.forbids.iter().any(ast_has_action_ref)
-        || spec.eventuallies.iter().any(ast_has_action_ref)
-        || spec
-            .always_eventuallies
-            .iter()
-            .any(|(a, b)| ast_has_action_ref(a) || ast_has_action_ref(b))
-        || spec.justices.iter().any(ast_has_action_ref)
-        || spec
-            .compassions
-            .iter()
-            .any(|(a, b)| ast_has_action_ref(a) || ast_has_action_ref(b));
-    if any_ref {
+    if spec.transitions.iter().any(ast_has_action_ref) {
         return Err(ConcurrentError::Error(
             "trace refine --concurrent: action reference in a step formula (no verdict)".to_owned(),
         ));
@@ -387,8 +369,6 @@ fn count_leaves(
             PyVal::Dict(ps) if !ps.is_empty() => {
                 if is_read_sub {
                     count_all_leaves(node, &mut counts.read);
-                } else if is_ign_sub {
-                    count_all_leaves(node, &mut counts.ignored);
                 } else {
                     for (k, v) in ps.iter().rev() {
                         let mut next = path.clone();
@@ -400,8 +380,6 @@ fn count_leaves(
             PyVal::List(xs) if !xs.is_empty() => {
                 if is_read_sub {
                     count_all_leaves(node, &mut counts.read);
-                } else if is_ign_sub {
-                    count_all_leaves(node, &mut counts.ignored);
                 } else {
                     for (i, v) in xs.iter().enumerate().rev() {
                         let mut next = path.clone();
@@ -427,6 +405,49 @@ fn count_leaves(
             }
         }
     }
+}
+
+fn first_snap_unmapped_path(
+    raw: &PyVal,
+    read: &PatternCoverage,
+    ignore_subtrees: &[Vec<Seg>],
+) -> Option<String> {
+    let mut stack: Vec<(Vec<Seg>, &PyVal)> = vec![(Vec::new(), raw)];
+    while let Some((path, node)) = stack.pop() {
+        let covered_sub = read
+            .subtree
+            .iter()
+            .chain(ignore_subtrees.iter())
+            .any(|p| p.len() <= path.len() && segs_fit(p, &path));
+        if covered_sub {
+            continue;
+        }
+        match node {
+            PyVal::Dict(ps) if !ps.is_empty() => {
+                for (k, v) in ps.iter().rev() {
+                    let mut next = path.clone();
+                    next.push(Seg::Key(k.clone()));
+                    stack.push((next, v));
+                }
+            }
+            PyVal::List(xs) if !xs.is_empty() => {
+                for (i, v) in xs.iter().enumerate().rev() {
+                    let mut next = path.clone();
+                    next.push(Seg::Index(i));
+                    stack.push((next, v));
+                }
+            }
+            _ => {
+                let exact =
+                    |ps: &[Vec<Seg>]| ps.iter().any(|p| p.len() == path.len() && segs_fit(p, &path));
+                let is_container = matches!(node, PyVal::Dict(_) | PyVal::List(_));
+                if !exact(&read.exact) && !(is_container && exact(&read.empty)) {
+                    return Some(path_text("$", &path));
+                }
+            }
+        }
+    }
+    None
 }
 
 fn unmapped_paths(raw: &PyVal, patterns: &[Vec<Seg>]) -> Vec<String> {
@@ -1046,8 +1067,8 @@ struct HistOp {
     id: String,
     label: String,
     act_idx: usize,
-    start: u64,
-    end: u64,
+    start: SeqNum,
+    end: SeqNum,
     outcome: OpOutcome,
     doc: PyVal,
     pre: Vec<(usize, u32)>,
@@ -1061,8 +1082,8 @@ impl HistOp {
             id: self.id.clone(),
             action: self.label.clone(),
             outcome: self.outcome,
-            start_seq: self.start,
-            end_seq: self.end,
+            start_seq: self.start.clone(),
+            end_seq: self.end.clone(),
         }
     }
 
@@ -1075,7 +1096,7 @@ impl HistOp {
 }
 
 struct HistSnap {
-    seq: u64,
+    seq: SeqNum,
     raw: PyVal,
     record: usize,
 }
@@ -1094,22 +1115,21 @@ struct History {
 }
 
 enum RawRec {
-    Snap { seq: u64, state: PyVal },
+    Snap { seq: SeqNum, state: PyVal },
     Op {
         id: String,
         action: String,
-        start: u64,
-        end: u64,
+        start: SeqNum,
+        end: SeqNum,
         outcome: OpOutcome,
         doc: PyVal,
     },
 }
 
-fn parse_seq(v: &PyVal, what: &str, ctx: &str) -> Result<u64, ConcurrentError> {
+fn parse_seq(v: &PyVal, what: &str, ctx: &str) -> Result<SeqNum, ConcurrentError> {
     if let PyVal::Int(n) = v {
         if !n.neg {
-            let s = int_str(n);
-            if let Ok(val) = s.parse::<u64>() {
+            if let Ok(val) = SeqNum::parse_decimal(&int_str(n)) {
                 return Ok(val);
             }
         }
@@ -1302,25 +1322,25 @@ fn parse_history(text: &str, name: &str, jsonl: bool) -> Result<Vec<RawRec>, Con
 }
 
 fn build_history(recs: Vec<RawRec>, name: &str, names: &Names) -> Result<History, ConcurrentError> {
-    let mut used: HashMap<u64, usize> = HashMap::new();
+    let mut used: HashMap<SeqNum, usize> = HashMap::new();
     let mut ids: HashMap<String, usize> = HashMap::new();
     let mut ops = Vec::new();
     let mut snaps = Vec::new();
 
-    let mut claim = |seq: u64, idx: usize| -> Result<(), ConcurrentError> {
-        if let Some(&prev) = used.get(&seq) {
+    let mut claim = |seq: &SeqNum, idx: usize| -> Result<(), ConcurrentError> {
+        if let Some(&prev) = used.get(seq) {
             return Err(ConcurrentError::Error(format!(
                 "{name}: sequence number {seq} is used by record {prev} and record {idx} (every invocation, response and snapshot needs its own number from one monotone counter)"
             )));
         }
-        used.insert(seq, idx);
+        used.insert(seq.clone(), idx);
         Ok(())
     };
 
     for (idx, rec) in recs.into_iter().enumerate() {
         match rec {
             RawRec::Snap { seq, state } => {
-                claim(seq, idx)?;
+                claim(&seq, idx)?;
                 snaps.push(HistSnap {
                     seq,
                     raw: state,
@@ -1335,8 +1355,8 @@ fn build_history(recs: Vec<RawRec>, name: &str, names: &Names) -> Result<History
                 outcome,
                 doc,
             } => {
-                claim(start, idx)?;
-                claim(end, idx)?;
+                claim(&start, idx)?;
+                claim(&end, idx)?;
                 if let Some(&prev) = ids.get(&id) {
                     return Err(ConcurrentError::Error(format!(
                         "{name}: operation id {} is used by record {prev} and record {idx}",
@@ -1370,8 +1390,8 @@ fn build_history(recs: Vec<RawRec>, name: &str, names: &Names) -> Result<History
             "{name}: a concurrent history needs an initial snapshot (`seq` + `state`)"
         )));
     }
-    ops.sort_by_key(|o| o.start);
-    snaps.sort_by_key(|s| s.seq);
+    ops.sort_by(|a, b| a.start.cmp(&b.start));
+    snaps.sort_by(|a, b| a.seq.cmp(&b.seq));
     if let Some(first_op) = ops.first() {
         if first_op.start < snaps[0].seq {
             return Err(ConcurrentError::Error(format!(
@@ -1396,10 +1416,10 @@ fn build_history(recs: Vec<RawRec>, name: &str, names: &Names) -> Result<History
             }
         }
     }
-    let mut points: Vec<(u64, i32)> = Vec::with_capacity(ops.len() * 2);
+    let mut points: Vec<(SeqNum, i32)> = Vec::with_capacity(ops.len() * 2);
     for o in &ops {
-        points.push((o.start, 1));
-        points.push((o.end, -1));
+        points.push((o.start.clone(), 1));
+        points.push((o.end.clone(), -1));
     }
     points.sort_unstable();
     let mut cur: i32 = 0;
@@ -1510,55 +1530,6 @@ impl PartialOrd for BitMask {
     }
 }
 
-fn collect_conjuncts<'a>(node: &'a BoolAst, out: &mut Vec<&'a BoolAst>) {
-    match node {
-        BoolAst::And(items) => {
-            for x in items {
-                collect_conjuncts(x, out);
-            }
-        }
-        other => out.push(other),
-    }
-}
-
-fn is_slot_imp(conj: &BoolAst, slot: usize, pos: bool) -> bool {
-    matches!(
-        conj,
-        BoolAst::Imp(lhs, rhs)
-            if matches!(**lhs, BoolAst::Lit { positive, is_next: false, atom_idx } if positive == pos && atom_idx == slot)
-            && matches!(**rhs, BoolAst::Lit { positive, is_next: true, atom_idx } if positive == pos && atom_idx == slot)
-    )
-}
-
-fn is_slot_iff(conj: &BoolAst, slot: usize) -> bool {
-    let is_cur = |n: &BoolAst| matches!(*n, BoolAst::Lit { positive: true, is_next: false, atom_idx } if atom_idx == slot);
-    let is_next = |n: &BoolAst| matches!(*n, BoolAst::Lit { positive: true, is_next: true, atom_idx } if atom_idx == slot);
-    matches!(
-        conj,
-        BoolAst::Iff { lhs, rhs, negated: false }
-            if (is_cur(lhs) && is_next(rhs)) || (is_next(lhs) && is_cur(rhs))
-    )
-}
-
-fn is_decl_framed(effect: &BoolAst, decl: &Decl) -> bool {
-    let mut conjs = Vec::new();
-    collect_conjuncts(effect, &mut conjs);
-    match decl.kind {
-        DeclKind::Bool => {
-            let slot = decl.atom_slots[0];
-            let has_iff = conjs.iter().any(|c| is_slot_iff(c, slot));
-            let has_pos = conjs.iter().any(|c| is_slot_imp(c, slot, true));
-            let has_neg = conjs.iter().any(|c| is_slot_imp(c, slot, false));
-            has_iff || (has_pos && has_neg)
-        }
-        DeclKind::Enum | DeclKind::Int => decl.atom_slots.iter().all(|&slot| {
-            conjs
-                .iter()
-                .any(|c| is_slot_iff(c, slot) || is_slot_imp(c, slot, true))
-        }),
-    }
-}
-
 struct Model<'a> {
     spec: &'a Spec,
     names: &'a Names,
@@ -1570,16 +1541,22 @@ struct Model<'a> {
 }
 
 impl<'a> Model<'a> {
-    fn new(spec: &'a Spec, names: &'a Names, domain_expr_count: usize, budget: usize) -> Self {
+    fn new(
+        spec: &'a Spec,
+        names: &'a Names,
+        domain_expr_count: usize,
+        action_frames: &[Vec<String>],
+        budget: usize,
+    ) -> Self {
         let rule_start = domain_expr_count.min(spec.rules.len());
-        let writes = spec
-            .actions
+        let writes = action_frames
             .iter()
-            .map(|act| {
+            .map(|frame| {
+                let framed: HashSet<&str> = frame.iter().map(String::as_str).collect();
                 spec.decls
                     .iter()
                     .enumerate()
-                    .filter(|(_, d)| !is_decl_framed(&act.effect, d))
+                    .filter(|(_, d)| !framed.contains(d.name.as_str()))
                     .map(|(vi, _)| vi)
                     .collect()
             })
@@ -1869,7 +1846,7 @@ fn search_segment(
     hist: &History,
     seg: &[usize],
     start: &[AState],
-) -> Result<(Vec<AState>, Parents, HashMap<BitMask, Vec<AState>>), ConcurrentError> {
+) -> Result<(Vec<AState>, Parents, BTreeMap<BitMask, Vec<AState>>), ConcurrentError> {
     let k = seg.len();
     let mut pred = vec![BitMask::empty(k); k];
     for a in 0..k {
@@ -1879,7 +1856,7 @@ fn search_segment(
             }
         }
     }
-    let mut layer: HashMap<BitMask, Vec<AState>> = HashMap::new();
+    let mut layer: BTreeMap<BitMask, Vec<AState>> = BTreeMap::new();
     let mut init_states = start.to_vec();
     init_states.sort_by(|a, b| model.cmp_state(a, b));
     init_states.dedup();
@@ -1887,8 +1864,8 @@ fn search_segment(
     let mut parents: Parents = HashMap::new();
 
     for _depth in 0..k {
-        let mut nxt: HashMap<BitMask, Vec<AState>> = HashMap::new();
-        let mut nxt_seen: HashMap<BitMask, HashSet<AState>> = HashMap::new();
+        let mut nxt: BTreeMap<BitMask, Vec<AState>> = BTreeMap::new();
+        let mut nxt_seen: BTreeMap<BitMask, HashSet<AState>> = BTreeMap::new();
         for (mask, states) in &layer {
             let cands: Vec<usize> = (0..k)
                 .filter(|&i| !mask.get(i) && mask.covers(&pred[i]))
@@ -2087,16 +2064,17 @@ fn make_fail_result(
 ) -> CheckedHistory {
     let failed_event = match &hist.events[ev_idx] {
         HistEvent::Snap(si) => FailedEvent::Snapshot {
-            seq: hist.snaps[*si].seq,
+            seq: hist.snaps[*si].seq.clone(),
             record: hist.snaps[*si].record,
         },
         HistEvent::Seg(seg) => {
-            let first_seq = hist.ops[seg[0]].start;
+            let first_seq = hist.ops[seg[0]].start.clone();
             let last_seq = seg
                 .iter()
-                .map(|&i| hist.ops[i].end)
+                .map(|&i| &hist.ops[i].end)
                 .max()
-                .unwrap_or(first_seq);
+                .cloned()
+                .unwrap_or_else(|| first_seq.clone());
             let operations = seg.iter().map(|&i| hist.ops[i].brief()).collect();
             FailedEvent::Segment {
                 first_seq,
@@ -2173,7 +2151,7 @@ fn check_history(
     for ev_idx in 0..ev_count {
         match hist.events[ev_idx] {
             HistEvent::Snap(si) => {
-                let seq = hist.snaps[si].seq;
+                let seq = &hist.snaps[si].seq;
                 let where_ctx = format!("{} snapshot seq {seq}", hist.name);
                 let proj = obs
                     .obs
@@ -2186,7 +2164,16 @@ fn check_history(
                         } else {
                             ConcurrentReasonCode::MapNotTotal
                         };
-                        let item = diagnostic_item_for_miss(code, &detail);
+                        let item = if code == "UNMAPPED_FIELD" {
+                            first_snap_unmapped_path(
+                                &hist.snaps[si].raw,
+                                &obs.snap_read,
+                                &obs.snap_ignore,
+                            )
+                            .unwrap_or_else(|| diagnostic_item_for_miss(code, &detail))
+                        } else {
+                            diagnostic_item_for_miss(code, &detail)
+                        };
                         let steps = model.budget_total - model.budget;
                         return Ok(make_fail(
                             hist,
@@ -2620,10 +2607,10 @@ fn make_same_ast(spec: &Spec) -> BoolAst {
     make_and(parts)
 }
 
-fn check_clause_cap(clauses: &[Vec<i32>]) -> Result<(), ConcurrentError> {
-    if clauses.len() > MAX_CERT_CLAUSES {
+fn check_clause_cap(clauses: &[Vec<i32>], limit: usize) -> Result<(), ConcurrentError> {
+    if clauses.len() > limit {
         return Err(ConcurrentError::Error(format!(
-            "trace refine --concurrent: certificate CNF exceeds {MAX_CERT_CLAUSES} clauses; no certificate"
+            "trace refine --concurrent: certificate CNF exceeds {limit} clauses; no certificate"
         )));
     }
     Ok(())
@@ -2635,6 +2622,7 @@ fn history_cnf(
     n_events: usize,
     snap_images: &HashMap<usize, Vec<(usize, u32)>>,
     check_init: bool,
+    clause_limit: usize,
 ) -> Result<(CompiledCnf, HashMap<(usize, usize), i32>), ConcurrentError> {
     let width = spec.num_atoms;
     let n_ops: usize = hist.events[..n_events]
@@ -2668,24 +2656,28 @@ fn history_cnf(
                 ids.push(env.var_id(t, a).map_err(ConcurrentError::Error)?);
             }
             emitter.clauses.push(ids.clone());
+            check_clause_cap(&emitter.clauses, clause_limit)?;
             for i in 0..ids.len() {
                 for j in (i + 1)..ids.len() {
                     emitter.clauses.push(vec![-ids[i], -ids[j]]);
                 }
+                check_clause_cap(&emitter.clauses, clause_limit)?;
             }
         }
         for r in &spec.rules {
             emitter
                 .emit_implies(&[], &to_nnf(r, false), t)
                 .map_err(ConcurrentError::Error)?;
+            check_clause_cap(&emitter.clauses, clause_limit)?;
         }
-        check_clause_cap(&emitter.clauses)?;
+        check_clause_cap(&emitter.clauses, clause_limit)?;
     }
     if check_init {
         for e in &spec.inits {
             emitter
                 .emit_implies(&[], &to_nnf(e, false), 0)
                 .map_err(ConcurrentError::Error)?;
+            check_clause_cap(&emitter.clauses, clause_limit)?;
         }
     }
 
@@ -2700,6 +2692,7 @@ fn history_cnf(
                     for &(var_idx, val_idx) in img {
                         let lit = value_lit(&env, spec, offset, var_idx, val_idx)?;
                         emitter.clauses.push(vec![lit]);
+                        check_clause_cap(&emitter.clauses, clause_limit)?;
                     }
                 }
             }
@@ -2731,10 +2724,12 @@ fn history_cnf(
                     let (lo, hi) = ranges[a];
                     let ids: Vec<i32> = (lo..=hi).map(|p| xvar[&(seg[a], p)]).collect();
                     emitter.clauses.push(ids.clone());
+                    check_clause_cap(&emitter.clauses, clause_limit)?;
                     for i in 0..ids.len() {
                         for j in (i + 1)..ids.len() {
                             emitter.clauses.push(vec![-ids[i], -ids[j]]);
                         }
+                        check_clause_cap(&emitter.clauses, clause_limit)?;
                     }
                 }
                 // Each position gets exactly one operation.
@@ -2744,10 +2739,12 @@ fn history_cnf(
                         .map(|a| xvar[&(seg[a], p)])
                         .collect();
                     emitter.clauses.push(ids.clone());
+                    check_clause_cap(&emitter.clauses, clause_limit)?;
                     for i in 0..ids.len() {
                         for j in (i + 1)..ids.len() {
                             emitter.clauses.push(vec![-ids[i], -ids[j]]);
                         }
+                        check_clause_cap(&emitter.clauses, clause_limit)?;
                     }
                 }
                 // Real-time order: b ended before a started => pos(b) < pos(a).
@@ -2766,7 +2763,7 @@ fn history_cnf(
                         }
                     }
                 }
-                check_clause_cap(&emitter.clauses)?;
+                check_clause_cap(&emitter.clauses, clause_limit)?;
 
                 for a in 0..k {
                     let op = &hist.ops[seg[a]];
@@ -2803,14 +2800,16 @@ fn history_cnf(
                                 emitter.clauses.push(vec![-x, lit]);
                             }
                         }
+                        check_clause_cap(&emitter.clauses, clause_limit)?;
                     }
-                    check_clause_cap(&emitter.clauses)?;
+                    check_clause_cap(&emitter.clauses, clause_limit)?;
                 }
                 offset += k;
             }
         }
     }
 
+    check_clause_cap(&emitter.clauses, clause_limit)?;
     let num_vars = (emitter.next_id - 1) as usize;
     let compiled = CompiledCnf {
         steps: n_ops,
@@ -2935,6 +2934,19 @@ fn run_engine(
         req.base_dir.as_deref(),
         req.source_name.as_deref(),
     )?;
+    if !loaded.spec.maps.is_empty() {
+        return Err(ConcurrentError::Error(
+            "trace refine --concurrent: specs declaring `map` / `set` are not supported (no verdict)"
+                .to_owned(),
+        ));
+    }
+    if loaded.action_frames.len() != loaded.spec.actions.len() {
+        return Err(ConcurrentError::Error(format!(
+            "trace refine --concurrent: action_frames length ({}) does not match spec.actions length ({}) (no verdict)",
+            loaded.action_frames.len(),
+            loaded.spec.actions.len()
+        )));
+    }
     assert_no_action_refs(&loaded.spec)?;
     if loaded.spec.actions.is_empty() {
         return Err(ConcurrentError::Error(
@@ -2974,6 +2986,7 @@ fn run_engine(
             &loaded.spec,
             &loaded.names,
             loaded.domain_expr_count,
+            &loaded.action_frames,
             req.work_budget,
         );
         let checked = check_history(&mut model, &obs, hist, req.check_init, &mut leaves)?;
@@ -3042,8 +3055,14 @@ fn run_engine(
             let hist = &hists[i];
             let snap_images = &snap_images_all[i];
             let cross_check = if n_events >= 2 {
-                let (shorter, xvar) =
-                    history_cnf(&loaded.spec, hist, n_events - 1, snap_images, req.check_init)?;
+                let (shorter, xvar) = history_cnf(
+                    &loaded.spec,
+                    hist,
+                    n_events - 1,
+                    snap_images,
+                    req.check_init,
+                    req.cert_clause_limit,
+                )?;
                 let assign = match certifier.check_sat(&shorter)? {
                     ConcurrentSatResult::Unsat => {
                         return Err(ConcurrentError::Error(
@@ -3086,6 +3105,7 @@ fn run_engine(
                     &loaded.spec,
                     &loaded.names,
                     loaded.domain_expr_count,
+                    &loaded.action_frames,
                     req.work_budget,
                 );
                 if let Some(problem) = replay_linearization(
@@ -3108,8 +3128,14 @@ fn run_engine(
             } else {
                 "none (the failing event is the first snapshot)".to_owned()
             };
-            let (compiled, _) =
-                history_cnf(&loaded.spec, hist, n_events, snap_images, req.check_init)?;
+            let (compiled, _) = history_cnf(
+                &loaded.spec,
+                hist,
+                n_events,
+                snap_images,
+                req.check_init,
+                req.cert_clause_limit,
+            )?;
             let num_vars = compiled.num_vars;
             let num_clauses = compiled.clauses.len();
             match certifier.certify_unsat(&compiled)? {
@@ -3648,8 +3674,8 @@ fn op_brief_to_jval(o: &OpBrief) -> JVal {
         ("id", JVal::Str(o.id.clone())),
         ("action", JVal::Str(o.action.clone())),
         ("outcome", JVal::Str(o.outcome.as_str().to_owned())),
-        ("start_seq", JVal::U64(o.start_seq)),
-        ("end_seq", JVal::U64(o.end_seq)),
+        ("start_seq", JVal::RawNum(o.start_seq.as_str().to_owned())),
+        ("end_seq", JVal::RawNum(o.end_seq.as_str().to_owned())),
     ])
 }
 
@@ -3808,7 +3834,7 @@ fn render_report_json(report: &ConcurrentReport, compact: bool) -> String {
                         None => JVal::Null,
                         Some(FailedEvent::Snapshot { seq, record }) => JVal::Obj(vec![
                             ("kind", JVal::Str("snapshot".to_owned())),
-                            ("seq", JVal::U64(*seq)),
+                            ("seq", JVal::RawNum(seq.as_str().to_owned())),
                             ("record", JVal::U64(*record as u64)),
                         ]),
                         Some(FailedEvent::Segment {
@@ -3817,8 +3843,8 @@ fn render_report_json(report: &ConcurrentReport, compact: bool) -> String {
                             operations,
                         }) => JVal::Obj(vec![
                             ("kind", JVal::Str("segment".to_owned())),
-                            ("first_seq", JVal::U64(*first_seq)),
-                            ("last_seq", JVal::U64(*last_seq)),
+                            ("first_seq", JVal::RawNum(first_seq.as_str().to_owned())),
+                            ("last_seq", JVal::RawNum(last_seq.as_str().to_owned())),
                             (
                                 "operations",
                                 JVal::Arr(operations.iter().map(op_brief_to_jval).collect()),
