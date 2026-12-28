@@ -1,6 +1,8 @@
 //! Zero-dependency library crates and modules backing both `xiryu` and `xiryu-forge`.
 
 pub mod annotations;
+pub mod audit_impl;
+pub mod audit_spec;
 pub mod cli;
 pub mod cnf;
 pub mod conformance;

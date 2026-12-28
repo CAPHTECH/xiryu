@@ -82,6 +82,9 @@ pub(crate) struct Cmd {
     pub usage: &'static str,
     /// Options other than `-h` / `--help`, in xiryu-forge/delegate.py's order (argparse lists ambiguous matches in it).
     opts: &'static [Opt],
+    /// Exact-name-only options excluded from legacy abbreviation matching so frozen golden prefixes
+    /// (e.g. `tests/golden/help_detection.json`'s `check --a --help`) remain unaffected.
+    exact_opts: &'static [Opt],
     /// (name, choices) of the leading positionals that have choices (`domain extract` format).
     positional_choices: &'static [(&'static str, &'static [&'static str])],
     /// The first positional is a subcommand: the rest of the line belongs to its parser.
@@ -92,6 +95,7 @@ const fn cmd(usage: &'static str, opts: &'static [Opt]) -> Cmd {
     Cmd {
         usage,
         opts,
+        exact_opts: &[],
         positional_choices: &[],
         subcommands: &[],
     }
@@ -106,6 +110,7 @@ const REFERENCE_BUDGET: [Opt; 3] = [
 pub(crate) const TOP: Cmd = Cmd {
     usage: "",
     opts: &[opt(&["--version"], Nargs::Version, Ty::Str)],
+    exact_opts: &[],
     positional_choices: &[],
     subcommands: &[
         ("check", &CHECK),
@@ -129,6 +134,7 @@ pub(crate) const TOP: Cmd = Cmd {
 pub(crate) const DOMAIN: Cmd = Cmd {
     usage: "usage: xiryu domain [-h] {list,check,verify,new,init,extract,sql-extract} ...",
     opts: &[],
+    exact_opts: &[],
     positional_choices: &[],
     subcommands: &[
         ("list", &DOMAIN_LIST),
@@ -141,9 +147,9 @@ pub(crate) const DOMAIN: Cmd = Cmd {
     ],
 };
 
-pub(crate) const CHECK: Cmd = cmd(
-    "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--frontend-plugin MANIFEST] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--evidence] [--proof-bundle DIR] [--recheck-bundle] [--manifest-sha256 HEX] [--kernel PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] spec [spec ...]",
-    &[
+pub(crate) const CHECK: Cmd = Cmd {
+    usage: "usage: xiryu check [-h] [--auto-steps [MAX]] [--domain NAME] [--frontend-plugin MANIFEST] [--emit-xry PATH] [-v] [--no-cache] [--full-trace] [--json] [--json-out PATH] [--evidence] [--proof-bundle DIR] [--recheck-bundle] [--manifest-sha256 HEX] [--kernel PATH] [--reference-timeout SECONDS] [--reference-memory MiB] [--require-reference] [--audit] [--audit-req FILE] [--audit-observe VAR,...] [--audit-input-actions A,...] [--audit-structure] [--audit-meta] [--audit-strict] spec [spec ...]",
+    opts: &[
         opt(&["--auto-steps"], Nargs::AutoSteps, Ty::Int),
         val(&["--domain"]),
         val(&["--frontend-plugin"]),
@@ -162,7 +168,21 @@ pub(crate) const CHECK: Cmd = cmd(
         REFERENCE_BUDGET[1],
         REFERENCE_BUDGET[2],
     ],
-);
+    // Registered exact-only so `check --a --help` keeps resolving to `--auto-steps` per
+    // `tests/golden/help_detection.json`, while `--audit-req --help` and `--audit=bad --help`
+    // fail closed with exit 2.
+    exact_opts: &[
+        flag(&["--audit"]),
+        val(&["--audit-req"]),
+        val(&["--audit-observe"]),
+        val(&["--audit-input-actions"]),
+        flag(&["--audit-structure"]),
+        flag(&["--audit-meta"]),
+        flag(&["--audit-strict"]),
+    ],
+    positional_choices: &[],
+    subcommands: &[],
+};
 
 pub(crate) const META: Cmd = cmd(
     "usage: xiryu meta [-h] [--domain NAME] [--frontend-plugin MANIFEST] [--depth N] [--auto-steps [MAX]] [--jobs N] [--strict] [--verify-mutants-tv] [--no-reachability] [--check-properties] [--traceability] [--obs PATH] [--obs-depth N] [--obs-max-states N] [--json-out PATH] [--check-liveness-support] [--check-reachability] [--include-synthetic] spec",
@@ -503,6 +523,7 @@ Exit 0 nothing left to review, 1 or 5 the original fails, 2 error, 3 review; an 
 pub(crate) const CONTRACT: Cmd = Cmd {
     usage: "usage: xiryu contract [-h] {check} ...",
     opts: &[],
+    exact_opts: &[],
     positional_choices: &[],
     subcommands: &[("check", &CONTRACT_CHECK)],
 };
@@ -822,6 +843,7 @@ pub(crate) const DOMAIN_EXTRACT: Cmd = Cmd {
         flag(&["--emit-pools"]),
         val(&["--ignore-kind"]),
     ],
+    exact_opts: &[],
     positional_choices: &[("format", &SUPPORTED_FORMATS)],
     subcommands: &[],
 };
@@ -870,7 +892,9 @@ fn all_opts(cmd: &Cmd) -> impl Iterator<Item = &'static Opt> {
 }
 
 fn find_exact(cmd: &Cmd, s: &str) -> Option<(&'static Opt, &'static str)> {
-    all_opts(cmd).find_map(|o| o.names.iter().find(|n| **n == s).map(|n| (o, *n)))
+    all_opts(cmd)
+        .chain(cmd.exact_opts.iter())
+        .find_map(|o| o.names.iter().find(|n| **n == s).map(|n| (o, *n)))
 }
 
 /// Fold only decimal digits, leaving signs, punctuation and other numeric characters unchanged.

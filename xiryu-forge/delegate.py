@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+"""Bounded Python delegation entrypoint for the native `xiryu` CLI (Issue #137, #452).
+
+The native Rust binary (`xiryu-forge-rs/target/release/xiryu`) is canonical. This module
+intentionally hosts ONLY the following bounded delegation scope:
+- Reachable CLI delegation scope:
+  - Custom Python DSFL escape hatch (`check --domain <Python DSFL>`, `domain check/verify <Python DSFL>`,
+    and the acceptance gate of `domain new` for Python DSFLs).
+  - Deferred trace tools pending phased native migration (see `DELEGATION_DEBT_INVENTORY` in
+    `xiryu-forge-rs/src/audit_spec.rs` and issue #457): `trace refine` (`trace_refine.py`, `trace_concurrent.py`)
+    and `trace attest` (`source_attest.py`).
+  - Exploratory source-review tools: `test source`, `test mutate`, and the source-review step used
+    by `test rank`.
+- Retained (not reachable from the native CLI):
+  - Reference-only `guard` implementation kept for Python parity tests (`tests/test_guard.py`).
+
+`trace check` runs natively in `xiryu`; only its usage text remains here for `trace --help`.
+Do not delete reachable `xiryu-forge/*.py` modules (`tests/test_import_closure.py`).
+"""
 import os
 import signal
 import sys

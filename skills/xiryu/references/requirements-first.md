@@ -14,10 +14,8 @@ implementation can serve as the oracle. Test the documented boundaries directly 
    - how a run can end: normally, interrupted, killed
 2. **Model only what is promised.** Keep every outcome that no document forbids. Do not copy the choice of the
    current code, because that hides the open question. Aim for about 20 lines per model.
-3. **Check the promises together.** Use `check` for contradictions with the forbidden states, and
-   [`capability`](capability.md) for sequences that must stay possible.
-4. **Find the open outcomes and measure them.** [`ambiguity`](ambiguity.md) shows one input with two allowed results.
-   Run that input against the current implementation on disposable data. An open outcome can be intended freedom.
+3. **Check promises and open outcomes together (one-shot audit).** Start with `xiryu check --audit`: it parses, lowers, and validates the spec once (1-step DRAT TV applies to declarative, Tier 2, and plugin models, not core `.xry`) and reuses that model across `check`, [`capability`](capability.md) (`--audit-req FILE`), [`ambiguity`](ambiguity.md) (`--audit-observe VAR,...` + required `--audit-input-actions A,...`; unspecified actions are inferred as `internal` by action index and disclosed), and `structure` (`--audit-structure`). Optional `--audit-meta` re-parses mutated clones of the in-memory primary source and may still resolve includes/schemas from disk. Emit `xiryu-audit/v1` JSON with `--json` / `--json-out` (both may be used together); unrequested stages are disclosed explicitly as `NOT_REQUESTED`, stages after a failing `check` as `SKIPPED`, `NO_DIVERGENCE` is bounded to the search horizon, and `next_action` distinguishes `ask_human` (only `ambiguity` `DIVERGENT`) from `fix_model` and `none`.
+4. **Measure open outcomes.** For any `DIVERGENT` witness, run the reported input against the current implementation on disposable data. An open outcome can be intended freedom.
 5. **Ask the user.** Ask only what neither the documents nor the measurements settle, in three or four questions with
    options and a recommendation. Put the decisions into the transitions of the model, not only into `forbid`, then
    repeat steps 3 and 4. [`judgment`](judgment.md) can store decisions.

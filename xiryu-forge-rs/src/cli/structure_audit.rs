@@ -2268,6 +2268,119 @@ fn audit_with_registry(
     registry: &crate::verified_domain_impl::DefaultVerifiedDomainRegistry,
 ) -> Result<(u8, Vec<String>)> {
     let m = Model::load(&o, tv, registry)?;
+    audit_model(m, &o)
+}
+
+/// Result returned to `xiryu check --audit` when reusing an already-validated model.
+pub(super) struct AuditStructureOutput {
+    pub(super) exit_code: u8,
+    pub(super) status: String,
+    pub(super) lines: Vec<String>,
+}
+
+/// Run the default 5 structural checks (`coverage`, `determinism`, `idempotence`, `commutativity`,
+/// `scc`) against an already-parsed, lowered, and 1-step-TV-validated model.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_for_audit(
+    path: String,
+    cfg: SolverConfig,
+    mut spec: Spec,
+    domain: Option<(DeclarativeSpec, Option<DeclarativeSchema>)>,
+    verified_domain: Option<String>,
+    tier1_origin: Option<String>,
+    strict: bool,
+) -> std::result::Result<AuditStructureOutput, (u8, String)> {
+    let (labels, names) = if let Some((ref decl, _)) = domain {
+        let mut labels = Vec::new();
+        let mut actions = Vec::new();
+        for (axry, alabel, is_st) in decl.effective_action_entries() {
+            if is_st {
+                continue;
+            }
+            let Some(found) = spec.actions.iter().find(|x| x.name == axry) else {
+                return Err((2, "missing translated action".to_owned()));
+            };
+            actions.push(found.clone());
+            labels.push(alabel);
+        }
+        spec.actions = actions;
+        if spec.actions.is_empty() && spec.transitions.is_empty() {
+            spec.transitions.push(Ast::Const(false));
+        }
+        let mut names = Vec::with_capacity(spec.decls.len());
+        for v in &spec.decls {
+            let Some(decl_var) = decl.find_decl_by_xry_name(&v.name) else {
+                return Err((2, "missing translated variable".to_owned()));
+            };
+            names.push(display_name(&decl_var));
+        }
+        (labels, names)
+    } else {
+        let labels = spec
+            .actions
+            .iter()
+            .map(|a| spec.public_name(&a.name).to_owned())
+            .collect();
+        let names = spec
+            .decls
+            .iter()
+            .map(|d| spec.public_name(&d.name).to_owned())
+            .collect();
+        (labels, names)
+    };
+    let rule_start = spec
+        .decls
+        .iter()
+        .filter(|d| d.kind != DeclKind::Bool)
+        .map(|d| {
+            let n = d.values.len();
+            1 + n * (n - 1) / 2
+        })
+        .sum();
+    let m = Model {
+        spec,
+        cfg,
+        domain,
+        verified_domain,
+        tier1_origin,
+        names,
+        labels,
+        rule_start,
+    };
+    let o = Options {
+        path,
+        checks: CHECKS.map(str::to_owned).into(),
+        max: 50000,
+        strict,
+        ..Default::default()
+    };
+    match audit_model(m, &o) {
+        Ok((code, lines)) => {
+            let status = lines
+                .last()
+                .and_then(|l| l.strip_prefix("[structure] Result: "))
+                .map(|s| s.split(' ').next().unwrap_or(s).to_owned())
+                .unwrap_or_else(|| match code {
+                    0 => "PASS".to_owned(),
+                    1 => "FAIL".to_owned(),
+                    3 => "VACUOUS".to_owned(),
+                    4 => "REJECTED".to_owned(),
+                    _ => "ERROR".to_owned(),
+                });
+            Ok(AuditStructureOutput {
+                exit_code: code,
+                status,
+                lines,
+            })
+        }
+        Err(Error::Rejected(msg)) => Err((4, msg)),
+        Err(Error::Cli(e)) => Err((2, match e {
+            CliErr::Msg(m) | CliErr::Spec(m) => m,
+        })),
+    }
+}
+
+fn audit_model(m: Model, o: &Options) -> Result<(u8, Vec<String>)> {
     let actions = m.select(&o)?;
     let terminals = std::cell::LazyCell::new(|| StateExpr::new(&m.spec, "--terminal", None));
     let terminal = make_or(

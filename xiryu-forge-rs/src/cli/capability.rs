@@ -1911,6 +1911,287 @@ pub(super) fn cmd_capability_with_registry(
     }
 }
 
+/// Result returned to `xiryu check --audit` when reusing an already-validated model.
+pub(super) struct AuditCapabilityOutput {
+    pub(super) exit_code: u8,
+    pub(super) status: String,
+    pub(super) assurance: Option<String>,
+    pub(super) scope: String,
+    pub(super) unmodeled: String,
+    pub(super) detail: String,
+    pub(super) report: Json,
+}
+
+/// Evaluate `--req` files against an already-parsed, lowered, and 1-step-TV-validated model
+/// (zero re-parsing, zero re-TV).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_for_audit(
+    cfg: &SolverConfig,
+    schema: Option<&DeclarativeSchema>,
+    spec: Spec,
+    decl: DeclarativeSpec,
+    sem: BSemantics,
+    req_files: &[PathBuf],
+    tier2_domain: Option<&str>,
+    tier1_origins: &[String],
+) -> Result<AuditCapabilityOutput, CliErr> {
+    let mut raw_reqs = Vec::new();
+    let mut cap_counter = 0usize;
+    let mut me_counter = 0usize;
+    for rf in req_files {
+        parse_req_file(rf, &mut cap_counter, &mut me_counter, &mut raw_reqs)?;
+    }
+    if raw_reqs.is_empty() {
+        return Err(CliErr::msg(
+            "check --audit --audit-req requires at least one capability or must_enable requirement",
+        ));
+    }
+    let mut explicit_names = BTreeSet::new();
+    for r in &raw_reqs {
+        let (name, explicit, loc) = match r {
+            RawReq::Capability {
+                name,
+                explicit_name,
+                loc,
+                ..
+            }
+            | RawReq::MustEnable {
+                name,
+                explicit_name,
+                loc,
+                ..
+            } => (name, *explicit_name, loc),
+        };
+        if explicit && !explicit_names.insert(name.clone()) {
+            return Err(CliErr::spec(format!(
+                "{loc}: duplicate requirement name {name:?}"
+            )));
+        }
+    }
+
+    let model = Model::from_validated(spec, decl, sem, "capability")?;
+    let mut compiled_caps = Vec::new();
+    let mut compiled_mes = Vec::new();
+    let mut order = Vec::with_capacity(raw_reqs.len());
+    let var_refs: HashMap<&str, usize> = model
+        .var_by_name
+        .iter()
+        .map(|(k, &v)| (k.as_str(), v))
+        .collect();
+    let trans_refs: HashMap<&str, usize> = model
+        .trans_by_name
+        .iter()
+        .map(|(k, &v)| (k.as_str(), v))
+        .collect();
+
+    for req in raw_reqs {
+        match req {
+            RawReq::Capability {
+                name,
+                loc,
+                spec_text,
+                actions,
+                ..
+            } => {
+                let mut sem_actions = Vec::with_capacity(actions.len());
+                let mut spec_actions = Vec::with_capacity(actions.len());
+                for act in &actions {
+                    let &sem_i = model.sem_by_label.get(act).ok_or_else(|| {
+                        CliErr::spec(format!(
+                            "{loc}: unknown action {act:?} (available: {})",
+                            model.available_actions()
+                        ))
+                    })?;
+                    sem_actions.push(sem_i);
+                    spec_actions.push(model.spec_by_sem[sem_i]);
+                }
+                order.push(ReqItem::Cap(compiled_caps.len()));
+                compiled_caps.push(CompiledCapability {
+                    name,
+                    spec_text,
+                    sem_actions,
+                    spec_actions,
+                });
+            }
+            RawReq::MustEnable {
+                name,
+                loc,
+                spec_text,
+                action,
+                cond,
+                ..
+            } => {
+                let &action_sem = model.sem_by_label.get(&action).ok_or_else(|| {
+                    CliErr::spec(format!(
+                        "{loc}: unknown action {action:?} (available: {})",
+                        model.available_actions()
+                    ))
+                })?;
+                let action_spec = model.spec_by_sem[action_sem];
+                let bool_expr =
+                    decl_expr::parse_state_bool_expr_opt(&model.decl, schema, &cond)
+                        .map_err(|e| CliErr::spec(format!("{loc}: {e}")))?;
+                let lowered_decl = decl_expr::with_sequence_pc_decls(&model.decl);
+                let xry_expr = xiryu_decl_xry::expr_to_xry(&bool_expr, &lowered_decl);
+                let cond_ast = StateExpr::new(&model.spec, "must_enable", Some(&loc))
+                    .boolean(&xry_expr, 1)
+                    .map_err(CliErr::spec)?;
+                let sem_expr = xiryu_decl_semantics::expr_to_b(&bool_expr, &lowered_decl)
+                    .map_err(|e| CliErr::spec(format!("{loc}: {}", e.message)))?;
+                let cond_b = crate::decl::sem_expr_to_bexpr(
+                    &sem_expr,
+                    &var_refs,
+                    &model.sem.vars,
+                    &trans_refs,
+                )
+                .map_err(CliErr::msg)?;
+                order.push(ReqItem::MustEnable(compiled_mes.len()));
+                compiled_mes.push(CompiledMustEnable {
+                    name,
+                    spec_text,
+                    action_sem,
+                    action_spec,
+                    cond_ast,
+                    cond_b,
+                });
+            }
+        }
+    }
+
+    let sanity = sanity_cnf(&model.spec).map_err(CliErr::msg)?;
+    let init_witness = match solve_and_certify(cfg, &sanity).map_err(|e| CliErr::msg(e.message()))? {
+        SolveOutcome::Sat(assignment) => {
+            let vals = sanity
+                .decode_state(&model.spec.decls, &assignment, 0)
+                .map_err(CliErr::msg)?;
+            let st = model.vals_to_state(&vals).map_err(CliErr::msg)?;
+            model.replay(&[(None, st.clone())]).map_err(CliErr::msg)?;
+            st
+        }
+        SolveOutcome::Unsat(_) => {
+            return Err(CliErr::msg(
+                "vacuous model: no legal initial state (init and assume/rule are inconsistent)",
+            ));
+        }
+        SolveOutcome::Rejected(detail) => {
+            let msg = format!(
+                "xiryu-kernel rejected UNSAT proof for initial-state sanity check: {}",
+                tools::one_line(&detail)
+            );
+            let report = Json::Object(vec![
+                ("schema".into(), Json::Str("xiryu-capability/v1".into())),
+                ("status".into(), Json::Str("REJECTED".into())),
+                ("detail".into(), Json::Str(msg.clone())),
+                ("scope".into(), Json::Str(SCOPE.into())),
+                ("evidence".into(), Json::Str(EVIDENCE_BOTH.into())),
+                ("explored_states".into(), Json::Null),
+                ("complete".into(), Json::Null),
+                ("checks".into(), Json::Array(vec![])),
+            ]);
+            return Ok(AuditCapabilityOutput {
+                exit_code: 4,
+                status: "REJECTED".to_owned(),
+                assurance: Some(EVIDENCE_BOTH.to_owned()),
+                scope: SCOPE.to_owned(),
+                unmodeled: "initial-state sanity check rejected by xiryu-kernel".to_owned(),
+                detail: msg,
+                report,
+            });
+        }
+    };
+
+    let mut cap_reports = Vec::with_capacity(compiled_caps.len());
+    for c in &compiled_caps {
+        cap_reports.push(evaluate_capability(cfg, &model, &init_witness, c)?);
+    }
+    let me_run = if compiled_mes.is_empty() {
+        None
+    } else {
+        Some(evaluate_must_enables(
+            cfg,
+            &model,
+            &compiled_mes,
+            None,
+            crate::decl::DEFAULT_EXPLICIT_MAX_STATES,
+            None,
+        )?)
+    };
+
+    let mut cap_opts: Vec<Option<CheckReport>> = cap_reports.into_iter().map(Some).collect();
+    let (mut me_opts, explored_states, complete) = match me_run {
+        Some(run) => (
+            run.reports.into_iter().map(Some).collect::<Vec<_>>(),
+            Json::Int(run.explored_states as i64),
+            Json::Bool(run.complete),
+        ),
+        None => (Vec::new(), Json::Null, Json::Null),
+    };
+
+    let mut ordered_reports = Vec::with_capacity(order.len());
+    for item in order {
+        match item {
+            ReqItem::Cap(idx) => ordered_reports.push(cap_opts[idx].take().unwrap()),
+            ReqItem::MustEnable(idx) => ordered_reports.push(me_opts[idx].take().unwrap()),
+        }
+    }
+
+    let (status, exit_code, detail) = summarize(&ordered_reports);
+    let evidence = if compiled_mes.is_empty() {
+        EVIDENCE_CAP_ONLY
+    } else {
+        EVIDENCE_BOTH
+    };
+    let tier1_origin = (!tier1_origins.is_empty()).then(|| tier1_origins.join(", "));
+    let unmodeled = if let Some(dname) = tier2_domain {
+        crate::verified_domain_registry::tier2_unmodeled_line(
+            "sequence existence does not guarantee completion regardless of environment",
+            dname,
+        )
+    } else if let Some(ref origin) = tier1_origin {
+        crate::frontend_plugin_stdio::tier1_unmodeled_line(
+            "sequence existence does not guarantee completion regardless of environment",
+            origin,
+        )
+    } else {
+        "behaviors outside declared capability/must_enable requirements and environment fairness"
+            .to_owned()
+    };
+    let mut fields = vec![
+        ("schema".into(), Json::Str("xiryu-capability/v1".into())),
+        ("status".into(), Json::Str(status.into())),
+        ("detail".into(), Json::Str(detail.clone())),
+        ("scope".into(), Json::Str(SCOPE.into())),
+        ("evidence".into(), Json::Str(evidence.into())),
+        ("explored_states".into(), explored_states),
+        ("complete".into(), complete),
+        (
+            "checks".into(),
+            Json::Array(ordered_reports.iter().map(CheckReport::to_json).collect()),
+        ),
+    ];
+    if let Some(dname) = tier2_domain {
+        fields.push((
+            "assurance".into(),
+            Json::Str(crate::verified_domain_spec::NATIVE_DOMAIN_ASSURANCE_TAG_TV_ONLY.into()),
+        ));
+        fields.push(("domain".into(), Json::Str(dname.to_owned())));
+    } else if !tier1_origins.is_empty() {
+        fields.push((
+            "frontend_origins".into(),
+            Json::Array(tier1_origins.iter().cloned().map(Json::Str).collect()),
+        ));
+    }
+    Ok(AuditCapabilityOutput {
+        exit_code,
+        status: status.to_owned(),
+        assurance: Some(evidence.to_owned()),
+        scope: SCOPE.to_owned(),
+        unmodeled,
+        detail,
+        report: Json::Object(fields),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

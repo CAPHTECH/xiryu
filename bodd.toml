@@ -43,6 +43,8 @@ spec_paths = [
   "xiryu-forge-rs/tests/frontend_plugin_conformance.rs",
   "xiryu-forge-rs/src/contract_grounding_spec.rs",
   "xiryu-forge-rs/tests/contract_grounding_conformance.rs",
+  "xiryu-forge-rs/src/audit_spec.rs",
+  "xiryu-forge-rs/tests/audit_conformance.rs",
 ]
 
 [volatile]
@@ -63,6 +65,7 @@ impl_paths = [
   "xiryu-forge-rs/src/sql_migration_domain_impl.rs",
   "xiryu-forge-rs/src/frontend_plugin_impl.rs",
   "xiryu-forge-rs/src/contract_grounding_impl.rs",
+  "xiryu-forge-rs/src/audit_impl.rs",
 ]
 
 [commands]
