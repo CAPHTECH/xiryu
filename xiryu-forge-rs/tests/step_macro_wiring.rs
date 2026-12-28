@@ -1816,3 +1816,111 @@ forbid answer == accepted
     ]);
     assert_eq!(code(&we), 2, "stdout={}\nstderr={}", stdout_str(&we), stderr_str(&we));
 }
+
+#[test]
+fn enum_parenthesization_error_includes_macro_type_hint() {
+    let dir = TempDir::new("xiryu-enum-paren-hint");
+    let schema = dir.write(
+        "hint_schema.toml",
+        r#"
+[domain]
+name = "hint_schema"
+default_mode = "bmc"
+allowed_modes = ["bmc"]
+default_steps = 2
+
+[features]
+state_machine = false
+vars = true
+enums = true
+init = true
+raw_forbid = true
+
+[exprs.eq_genuine]
+params = [{ name = "lhs", type = "expr" }]
+expr = "{lhs} == genuine"
+"#,
+    );
+
+    // 1. Direct parenthesized enum variable: `(report) == genuine`.
+    let paren_spec = dir.write(
+        "paren.dsl",
+        r#"
+mode bmc
+steps 2
+enum report = genuine | bad
+init report == genuine
+forbid (report) == bad
+"#,
+    );
+    let paren = run_xiryu(&[
+        "check",
+        "--domain",
+        schema.to_str().unwrap(),
+        paren_spec.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&paren), 2, "stdout={}\nstderr={}", stdout_str(&paren), stderr_str(&paren));
+    let paren_err = stderr_str(&paren);
+    assert!(
+        paren_err.contains("`report` requires `== <value>` or `!= <value>`"),
+        "expected original prefix:\n{paren_err}"
+    );
+    assert!(
+        paren_err.contains("type = \"enum\""),
+        "expected actionable type = \"enum\" hint:\n{paren_err}"
+    );
+
+    // 2. [exprs.*] macro with `type = "expr"` wraps arg in parens, hitting the same hint.
+    let macro_spec = dir.write(
+        "macro_expr_enum.dsl",
+        r#"
+mode bmc
+steps 2
+enum report = genuine | bad
+init report == genuine
+forbid eq_genuine(report)
+"#,
+    );
+    let mres = run_xiryu(&[
+        "check",
+        "--domain",
+        schema.to_str().unwrap(),
+        macro_spec.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&mres), 2, "stdout={}\nstderr={}", stdout_str(&mres), stderr_str(&mres));
+    let m_err = stderr_str(&mres);
+    assert!(
+        m_err.contains("`report` requires `== <value>` or `!= <value>`")
+            && m_err.contains("type = \"enum\""),
+        "expected prefix and hint for [exprs.*] type=\"expr\":\n{m_err}"
+    );
+
+    // 3. Non-parenthesized bare enum keeps the original message without the hint.
+    let bare_spec = dir.write(
+        "bare.dsl",
+        r#"
+mode bmc
+steps 2
+enum report = genuine | bad
+var ok
+init report == genuine and ok
+forbid report and ok
+"#,
+    );
+    let bare = run_xiryu(&[
+        "check",
+        "--domain",
+        schema.to_str().unwrap(),
+        bare_spec.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&bare), 2, "stdout={}\nstderr={}", stdout_str(&bare), stderr_str(&bare));
+    let bare_err = stderr_str(&bare);
+    assert!(
+        bare_err.contains("`report` requires `== <value>` or `!= <value>`"),
+        "expected original prefix:\n{bare_err}"
+    );
+    assert!(
+        !bare_err.contains("cannot be parenthesized"),
+        "did not expect parenthesization hint on bare enum:\n{bare_err}"
+    );
+}
