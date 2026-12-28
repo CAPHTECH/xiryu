@@ -142,9 +142,10 @@ def _argv_command(argv: list[str]) -> str:
 # group that argparse answers with help or rejects (`xiryu trace --help` lists `check`), and xiryu-forge/delegate.py refuses to run
 # them (exit 2; `test_usage_only_commands_do_not_run_in_xiryu_py`). Issue #137 P4b.
 PY_USAGE_ONLY = {"trace check"}
-# Subcommands that run natively in `xiryu` (`guard` config + SQL packs since #375) while
-# `xiryu-forge/delegate.py` keeps the Python reference implementation for parity / unit tests (`test_guard.py`).
-PY_REF_ONLY = {"guard"}
+# Subcommands that run natively in `xiryu` (`guard` config + SQL packs since #375; `trace attest` since #457 Step 2)
+# while `xiryu-forge/delegate.py` keeps the Python reference implementation for parity / unit tests
+# (`test_guard.py`, `test_source_attest.py`, `test_source_attest_native_parity.py`).
+PY_REF_ONLY = {"guard", "trace attest"}
 
 
 def delegation_problems(rows: dict[str, str], probe_map: dict[str, "Probe"], py_tree: set[str]) -> list[str]:
@@ -302,7 +303,11 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`trace refine`": Probe(["trace", "refine", spec, str(work / "obs.toml"), str(work / "t.json")]),
         "`trace refine --concurrent`": Probe(["trace", "refine", "--concurrent", spec, str(work / "obs.toml"), str(work / "t.json")]),
         "`trace attest`": Probe(
-            ["trace", "attest", spec, str(work / "obs.toml"), str(work / "t.json"), "--lcov", str(work / "c.lcov")]
+            ["trace", "attest", "--src-root", str(EXAMPLES / "source_attest"),
+             str(EXAMPLES / "source_attest" / "order.xry"),
+             str(EXAMPLES / "source_attest" / "obs.toml"),
+             str(EXAMPLES / "source_attest" / "trace.json"),
+             "--lcov", str(EXAMPLES / "source_attest" / "real.lcov")]
         ),
         "`test <plan, triage, diagnose>`": Probe(["test", "plan", "inspect", "--domain", "workflow",
                                           str(EXAMPLES / "api/payment_v2_design.dsl"), str(EXAMPLES / "api/payment_diff_obs.toml")]),
@@ -480,7 +485,6 @@ class CliCoverageContractTest(unittest.TestCase):
                 (["trace", "refine", "--concurrent", "a", "b", "c"], "`xiryu trace refine --concurrent`"),
                 (["trace", "--help"], "`xiryu trace`"),
                 (["trace", "--jsonl", "check", "a", "b"], "`xiryu trace`"),
-                (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
                 (["test", "source", "--help"], "`xiryu test`"),
                 (["test", "mutate", "--help"], "`xiryu test`"),
             ):
@@ -591,7 +595,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 ("INVALID_TRACE", ["--jsonl", sp, obs, str(tdir / "unknown_status.jsonl"), "--lcov", str(adir / "real.lcov")]),
                 ("ERROR", [asp, aobs, atr, "--lcov", str(t / "missing.lcov")]),
             ):
-                proc = run_cli("trace", "attest", "--src-root", str(adir), *args)
+                proc = run_xiryu("trace", "attest", "--src-root", str(adir), *args)
                 if status != "ERROR":
                     self.assertIn(f"[trace] Result: {status}", proc.stdout)
                 observed["trace attest"][status] = proc.returncode

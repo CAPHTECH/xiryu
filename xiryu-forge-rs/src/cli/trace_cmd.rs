@@ -12,19 +12,27 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use xiryu_decl_ir::expr::resolve_includes;
+use xiryu_decl_ir::toml::{parse_toml, TomlVal};
 
-use crate::annotations::posix_normpath;
-use crate::annotations::read_xry_annotations;
+use crate::annotations::{posix_normpath, read_xry_annotations, SpecAnnotations};
 use crate::cnf::{DeclKind, Mode, Spec};
-use crate::conformance::Names;
+use crate::conformance::expr::{self, Allow, Expr, JPath, Root, Seg};
+use crate::conformance::{strict_json, ConfErr, Names, Obs};
+use crate::json::write_json_str;
 use crate::meta_common::printable;
-use crate::py_text::{py_decimal, py_isspace, py_repr, py_strerror, py_utf8_reason};
+use crate::py_text::{py_decimal, py_isspace, py_repr, py_strerror, py_strip, py_utf8_reason};
 use crate::solver::{solve_and_certify_capturing, verify_kernel_protocol, SolveOutcome, SolverConfig};
+use crate::source_attest_impl::DefaultSourceAttestEngine;
+use crate::source_attest_spec::{
+    AttestError, AttestSink, CoverageReader, DispatchDecision as AttestDispatchDecision, LcovInput,
+    ParsedTraceSummary, RawStepSummary, SourceAttestEngine, SourceFs, TraceRefineCall,
+    TraceRefinePort,
+};
 use crate::trace_check::{check_trace, check_trace_mapped, format_text_report, with_trace_scope, CheckOptions, Fmt, TraceError};
-use crate::trace_json::{jprintable, Out};
+use crate::trace_json::{code_points, int_str, jprintable, Out, PyVal};
 use crate::trace_refine_impl::DefaultTraceRefineEngine;
 use crate::trace_refine_spec::{
-    DispatchDecision, KernelCertResult, KernelCertifier, KernelSatResult, LoadedSpec,
+    DispatchDecision, KernelCertResult, KernelCertifier, KernelSatResult, LoadedSpec, Outcome,
     PendingCertificate, RefineRequest, ReportSink, SpecLoader, TraceInput, TraceRefineEngine,
     TraceRefineError, MAX_REACH_WORK,
 };
@@ -126,6 +134,37 @@ options:
                         concurrent.en.md
   --json                Print the `xiryu-trace-refine/v1` report as one
                         compact single-line JSON on stdout (no text report)
+";
+
+const ATTEST_USAGE: &str = "usage: xiryu trace attest [-h] --lcov PATH [--src-root DIR]
+                          [--path-map FROM=TO] [--jsonl] [--no-check-init]
+                          [--json-out PATH] [--json]
+                          SPEC OBS TRACE [TRACE ...]
+";
+
+const ATTEST_HELP_BODY: &str = "
+positional arguments:
+  SPEC                Path to the abstract `.xry` spec with `#: src:`
+                      annotations
+  OBS                 Path to the observation projection (obs.toml)
+  TRACE               Raw JSON trace file(s); '-' reads one trace from stdin
+
+options:
+  -h, --help          show this help message and exit
+  --lcov PATH         LCOV tracefile of the run (repeatable; hits of all files
+                      are summed, e.g. test runner + server process)
+  --src-root DIR      Directory that relative LCOV `SF:` paths are relative to
+                      (required if any is relative)
+  --path-map FROM=TO  Rewrite the LCOV `SF:` path prefix FROM to TO
+                      (repeatable, first match wins; e.g. /app=. for a
+                      container)
+  --jsonl             Parse TRACE files as JSON-lines step records
+  --no-check-init     Do not require the first state to satisfy `init`
+                      (`assume` is still checked)
+  --json-out PATH     Write JSON report (`xiryu-trace-attest/v1`) to PATH, or
+                      '-' for stdout-only JSON
+  --json              Print the `xiryu-trace-attest/v1` report as one compact
+                      single-line JSON on stdout (no text report)
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -565,17 +604,22 @@ fn read_input(raw: &str) -> Result<String, String> {
     })
 }
 
-/// `_read_stdin_utf8("trace")`.
-fn read_stdin_trace() -> Result<String, String> {
+/// `_read_stdin_utf8(what)`.
+fn read_stdin_what(what: &str) -> Result<String, String> {
     let mut bytes = Vec::new();
     std::io::stdin()
         .lock()
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("cannot read trace from stdin: {}", py_strerror(&e)))?;
+        .map_err(|e| format!("cannot read {what} from stdin: {}", py_strerror(&e)))?;
     String::from_utf8(bytes).map_err(|e| {
         let reason = py_utf8_reason(e.as_bytes(), &e.utf8_error());
-        format!("cannot read trace from stdin: not UTF-8 text ({reason})")
+        format!("cannot read {what} from stdin: not UTF-8 text ({reason})")
     })
+}
+
+/// `_read_stdin_utf8("trace")`.
+fn read_stdin_trace() -> Result<String, String> {
+    read_stdin_what("trace")
 }
 
 /// `_write_json_out`: parent directories made, then the file written.
@@ -627,7 +671,7 @@ pub(super) fn write_stdout(s: &str) -> Result<(), ExitCode> {
     })
 }
 
-/// `trace refine --concurrent` and `trace attest` run in Python: refuse here a report on any file that the command line names.
+/// `trace refine --concurrent` still runs in Python: refuse here a report on any file that the command line names.
 pub(super) fn keep_inputs(args: &[String]) -> Result<(), String> {
     let (mut out, mut inputs, mut rest) = (None, vec![], args.iter());
     while let Some(arg) = rest.next() {
@@ -1568,6 +1612,591 @@ pub fn cmd_trace_refine(raw_args: &[String], argv: &[String]) -> ExitCode {
     ExitCode::from(report.exit_code)
 }
 
+// ------------------------------------------------------------------ `xiryu trace attest` (Issue #457 Step 2)
+
+fn norm_input_for_check(raw: &str) -> String {
+    let n = py_path_str(Path::new(raw));
+    if n == "-" {
+        "./-".to_owned()
+    } else {
+        n
+    }
+}
+
+/// Expand `inputs` recursively over `include` / `extends` directives (matching `options::keep_inputs`).
+fn collect_recursive_inputs(initial: &[String]) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = initial.iter().map(PathBuf::from).collect();
+    let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut next = 0;
+    while let Some(mut file) = files.get(next).cloned() {
+        if file.is_dir() {
+            file.push("domain.toml");
+            files[next] = file.clone();
+        }
+        next += 1;
+        if let Ok(c) = fs::canonicalize(&file) {
+            if c.is_file() && seen.insert(c) {
+                files.extend(super::options::named_files(&file));
+            }
+        }
+    }
+    files
+}
+
+struct HostCoverageReader;
+
+impl CoverageReader for HostCoverageReader {
+    fn read_lcov(&self, arg: &str) -> Result<LcovInput, AttestError> {
+        if arg == "-" {
+            let text = read_stdin_what("lcov").map_err(AttestError::new)?;
+            Ok(LcovInput {
+                name: "<stdin>".to_owned(),
+                text,
+            })
+        } else {
+            let text = read_input(arg).map_err(AttestError::new)?;
+            Ok(LcovInput {
+                name: arg.to_owned(),
+                text,
+            })
+        }
+    }
+}
+
+struct HostSourceFs;
+
+impl SourceFs for HostSourceFs {
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn canonicalize(&self, path: &Path) -> Result<PathBuf, AttestError> {
+        Ok(resolve_path_for_compare(path))
+    }
+
+    fn read_bytes(&self, path: &Path) -> Result<Vec<u8>, AttestError> {
+        let shown = py_path_str(path);
+        fs::read(&shown)
+            .map_err(|e| AttestError::new(format!("cannot read {shown}: {}", py_strerror(&e))))
+    }
+
+    fn read_stdin_utf8(&self, what: &str) -> Result<String, AttestError> {
+        read_stdin_what(what).map_err(AttestError::new)
+    }
+
+    fn include_base(&self, spec_path: &Path) -> (Option<PathBuf>, Option<String>) {
+        include_base_for_path(Path::new(&py_path_str(spec_path)))
+    }
+}
+
+struct HostAttestSink {
+    inner: HostReportSink,
+}
+
+impl HostAttestSink {
+    fn new() -> Self {
+        Self {
+            inner: HostReportSink::new(),
+        }
+    }
+}
+
+impl AttestSink for HostAttestSink {
+    fn check_output_path(
+        &self,
+        json_out: Option<&str>,
+        inputs: &[&str],
+    ) -> Result<(), AttestError> {
+        let norm_json = json_out.and_then(norm_json_out_for_check);
+        let norm_json_ref = norm_json.as_deref();
+        let mut raw = self.inner.raw_inputs.borrow().clone();
+        for s in inputs {
+            if !s.is_empty() && !is_stdin_target(s) {
+                let ns = norm_input_for_check(s);
+                if !raw.iter().any(|e| e == &ns) {
+                    raw.push(ns);
+                }
+            }
+        }
+        let expanded = collect_recursive_inputs(&raw);
+        let mut expanded_refs_owned: Vec<String> = Vec::with_capacity(expanded.len());
+        let mut protected = self.inner.protected.borrow().clone();
+        let mut protected_ids = self.inner.protected_ids.borrow().clone();
+        for p in &expanded {
+            let s = p.to_string_lossy().into_owned();
+            if !expanded_refs_owned.iter().any(|e| e == &s) {
+                expanded_refs_owned.push(s);
+            }
+            let rp = resolve_path_for_compare(p);
+            if !protected.contains(&rp) {
+                protected.push(rp);
+            }
+            if let Some(id) = file_id(p) {
+                protected_ids.insert(id);
+            }
+        }
+        let raw_refs: Vec<&str> = raw.iter().map(String::as_str).collect();
+        super::options::keep_inputs(&[("--json-out", norm_json_ref)], &raw_refs)
+            .map_err(AttestError::new)?;
+        if let Some(out) = norm_json_ref {
+            let out_path = Path::new(out);
+            let target = resolve_path_for_compare(out_path);
+            if protected.iter().any(|p| p == &target) {
+                return Err(AttestError::new(format!(
+                    "--json-out would overwrite the input {}",
+                    printable(out)
+                )));
+            }
+            if let Some(id) = file_id(out_path) {
+                if protected_ids.contains(&id) {
+                    return Err(AttestError::new(format!(
+                        "--json-out would overwrite the input {}",
+                        printable(out)
+                    )));
+                }
+            }
+            if !protected.contains(&target) {
+                protected.push(target);
+            }
+            if let Some(id) = file_id(out_path) {
+                protected_ids.insert(id);
+            }
+        }
+        *self.inner.raw_inputs.borrow_mut() = raw;
+        *self.inner.protected.borrow_mut() = protected;
+        *self.inner.protected_ids.borrow_mut() = protected_ids;
+        Ok(())
+    }
+
+    fn write_json_file(&self, path: &str, payload: &str) -> Result<(), AttestError> {
+        self.inner
+            .write_json_file(path, payload)
+            .map_err(|e| AttestError::new(e.message().to_owned()))
+    }
+
+    fn write_stdout(&self, text: &str) -> Result<(), AttestError> {
+        self.inner
+            .write_stdout(text)
+            .map_err(|e| AttestError::new(e.message().to_owned()))
+    }
+}
+
+fn attest_parse_outcome(val: Option<&PyVal>, step_idx: usize, ctx: &str) -> Result<Outcome, String> {
+    match val {
+        None => Ok(Outcome::Applied),
+        Some(PyVal::Null) => Err(format!(
+            "{ctx}: step {step_idx} `outcome` must be a string ('applied', 'rejected', or 'error'), not null"
+        )),
+        Some(PyVal::Str(s)) => match s.as_str() {
+            "applied" => Ok(Outcome::Applied),
+            "rejected" => Ok(Outcome::Rejected),
+            "error" => Ok(Outcome::Error),
+            other => Err(format!(
+                "{ctx}: step {step_idx} invalid `outcome` '{other}' (expected applied, rejected, or error)"
+            )),
+        },
+        Some(other) => Err(format!(
+            "{ctx}: step {step_idx} `outcome` must be a string, got {}",
+            other.type_name()
+        )),
+    }
+}
+
+fn attest_parse_step_action(
+    val: Option<&PyVal>,
+    step_idx: usize,
+    ctx: &str,
+) -> Result<Option<String>, String> {
+    match val {
+        None | Some(PyVal::Null) => Ok(None),
+        Some(PyVal::Str(s)) => {
+            if step_idx == 0 {
+                return Err(format!("{ctx}: step 0 must not specify an `action`"));
+            }
+            Ok(Some(s.clone()))
+        }
+        Some(other) => Err(format!(
+            "{ctx}: step {step_idx} `action` must be a string or null, got {}",
+            other.type_name()
+        )),
+    }
+}
+
+fn attest_validate_step(
+    items: &mut Vec<(String, PyVal)>,
+    step_idx: usize,
+    ctx: &str,
+) -> Result<(PyVal, RawStepSummary), String> {
+    let mut extra: Vec<&str> = items
+        .iter()
+        .map(|(k, _)| k.as_str())
+        .filter(|k| !matches!(*k, "state" | "action" | "outcome"))
+        .collect();
+    if !extra.is_empty() {
+        extra.sort_by_cached_key(|s| code_points(s));
+        return Err(format!(
+            "{ctx}: step {step_idx} unknown key(s) {}",
+            extra.join(", ")
+        ));
+    }
+    let action = attest_parse_step_action(
+        items.iter().find(|(k, _)| k == "action").map(|(_, v)| v),
+        step_idx,
+        ctx,
+    )?;
+    let outcome = attest_parse_outcome(
+        items.iter().find(|(k, _)| k == "outcome").map(|(_, v)| v),
+        step_idx,
+        ctx,
+    )?;
+    if step_idx == 0 && outcome != Outcome::Applied {
+        return Err(format!("{ctx}: step 0 must have outcome 'applied'"));
+    }
+    if outcome == Outcome::Rejected && action.is_none() {
+        return Err(format!(
+            "{ctx}: step {step_idx} with `outcome: \"rejected\"` must name an `action`"
+        ));
+    }
+    let Some(pos) = items.iter().position(|(k, _)| k == "state") else {
+        return Err(format!("{ctx}: step {step_idx} must include a `state` key"));
+    };
+    let (_, state) = items.swap_remove(pos);
+    Ok((state, RawStepSummary { action, outcome }))
+}
+
+fn attest_resolve_jpath<'a>(root: &'a PyVal, path: &JPath) -> Option<&'a PyVal> {
+    let mut cur = root;
+    for seg in &path.segs {
+        cur = match (seg, cur) {
+            (Seg::Key(k), PyVal::Dict(_)) => cur.get(k)?,
+            (Seg::Index(i), PyVal::List(xs)) => xs.get(*i)?,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+fn attest_partition_label(trace_name: &str, key: &PyVal) -> String {
+    let mut ks = String::new();
+    match key {
+        PyVal::Str(s) => write_json_str(s, &mut ks),
+        PyVal::Int(n) => ks.push_str(&int_str(n)),
+        _ => {}
+    }
+    format!("{trace_name}[{ks}]")
+}
+
+fn parse_attest_input_traces(
+    spec: &LoadedSpec,
+    obs_text: &str,
+    obs_name: &str,
+    traces: &[TraceInput],
+    jsonl: bool,
+) -> Result<Vec<ParsedTraceSummary>, AttestError> {
+    let _obs = Obs::load(obs_text, obs_name, &spec.names)
+        .map_err(|e| AttestError::new(cli_err_msg(match e {
+            ConfErr::Cli(c) => c,
+            ConfErr::Msg(m) | ConfErr::Limit(_, m) | ConfErr::Unsupported(m) | ConfErr::Annotation(m) => {
+                super::tools::CliErr::Msg(m)
+            }
+        })))?;
+    let doc = parse_toml(obs_text).map_err(|e| AttestError::new(format!("{obs_name}: {e}")))?;
+    let partition_by: Option<(String, JPath)> = match doc.get("partition_by").and_then(TomlVal::as_str) {
+        Some(src) => match expr::parse(src, &format!("{obs_name} partition_by"), Allow::default())
+            .map_err(AttestError::new)? {
+            Expr::Path(p) if p.root == Root::Cur && !p.segs.is_empty() => Some((src.to_owned(), p)),
+            _ => {
+                return Err(AttestError::new(format!(
+                    "{obs_name}: `partition_by` must be a `$.field...` path (not `$` itself)"
+                )));
+            }
+        },
+        None => None,
+    };
+
+    let conf_msg = |e: ConfErr| match e {
+        ConfErr::Msg(m) | ConfErr::Limit(_, m) | ConfErr::Unsupported(m) | ConfErr::Annotation(m) => m,
+        ConfErr::Cli(c) => c.line(),
+    };
+    let mut out = Vec::new();
+    for input in traces {
+        let raw_steps: Vec<(PyVal, RawStepSummary)> = if jsonl {
+            let non_empty: Vec<(usize, &str)> = input
+                .text
+                .split('\n')
+                .enumerate()
+                .map(|(i, raw)| (i + 1, raw.strip_suffix('\r').unwrap_or(raw)))
+                .filter(|(_, raw)| !py_strip(raw).is_empty())
+                .collect();
+            if non_empty.is_empty() {
+                return Err(AttestError::new("trace JSONL: empty trace"));
+            }
+            let mut steps = Vec::with_capacity(non_empty.len());
+            for (ln_no, raw) in non_empty {
+                let ctx = format!("trace JSONL line {ln_no}");
+                let mut obj = strict_json(raw, &ctx).map_err(|e| AttestError::new(conf_msg(e)))?;
+                let PyVal::Dict(items) = &mut obj else {
+                    return Err(AttestError::new(format!("{ctx}: line must be a JSON object")));
+                };
+                let step_idx = steps.len();
+                steps.push(attest_validate_step(items, step_idx, &ctx).map_err(AttestError::new)?);
+            }
+            steps
+        } else {
+            let mut doc =
+                strict_json(&input.text, "trace JSON").map_err(|e| AttestError::new(conf_msg(e)))?;
+            let PyVal::Dict(top) = &mut doc else {
+                return Err(AttestError::new(
+                    "trace JSON: top-level value must be an object",
+                ));
+            };
+            let mut extra: Vec<&str> = top
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .filter(|k| *k != "steps")
+                .collect();
+            if !extra.is_empty() {
+                extra.sort_by_cached_key(|s| code_points(s));
+                return Err(AttestError::new(format!(
+                    "trace JSON: unknown top-level key(s) {}",
+                    extra.join(", ")
+                )));
+            }
+            let Some(steps_pos) = top.iter().position(|(k, _)| k == "steps") else {
+                return Err(AttestError::new(
+                    "trace JSON: `steps` must be a non-empty list",
+                ));
+            };
+            let (_, mut steps_val) = top.swap_remove(steps_pos);
+            let PyVal::List(items_raw) = &mut steps_val else {
+                return Err(AttestError::new(
+                    "trace JSON: `steps` must be a non-empty list",
+                ));
+            };
+            let items_raw = std::mem::take(items_raw);
+            if items_raw.is_empty() {
+                return Err(AttestError::new(
+                    "trace JSON: trace must contain at least 1 step",
+                ));
+            }
+            let mut steps = Vec::with_capacity(items_raw.len());
+            for (idx, mut item) in items_raw.into_iter().enumerate() {
+                let PyVal::Dict(items) = &mut item else {
+                    return Err(AttestError::new(format!(
+                        "trace JSON: step {idx} must be an object"
+                    )));
+                };
+                steps.push(
+                    attest_validate_step(items, idx, "trace JSON").map_err(AttestError::new)?,
+                );
+            }
+            steps
+        };
+
+        let Some((expr_str, jpath)) = partition_by.as_ref() else {
+            out.push(ParsedTraceSummary {
+                name: input.name.clone(),
+                steps: raw_steps.into_iter().map(|(_, s)| s).collect(),
+            });
+            continue;
+        };
+
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum PKind {
+            Str,
+            Int,
+        }
+        #[derive(Clone, PartialEq, Eq, Hash)]
+        enum PKey {
+            Str(String),
+            Int(String),
+        }
+        let mut file_kind: Option<PKind> = None;
+        let mut group_idx: std::collections::HashMap<PKey, usize> = std::collections::HashMap::new();
+        let mut groups: Vec<(String, Vec<RawStepSummary>)> = Vec::new();
+        for (idx, (state, summary)) in raw_steps.into_iter().enumerate() {
+            let Some(val) = attest_resolve_jpath(&state, jpath) else {
+                return Err(AttestError::new(format!(
+                    "{} step {idx}: partition_by path {expr_str} is undefined",
+                    input.name
+                )));
+            };
+            let (kind, pkey) = match val {
+                PyVal::Str(s) => (PKind::Str, PKey::Str(s.clone())),
+                PyVal::Int(n) => (PKind::Int, PKey::Int(int_str(n))),
+                other => {
+                    return Err(AttestError::new(format!(
+                        "{} step {idx}: partition_by path {expr_str} must be str or int (got {})",
+                        input.name,
+                        other.type_name()
+                    )));
+                }
+            };
+            match file_kind {
+                None => file_kind = Some(kind),
+                Some(prev) if prev != kind => {
+                    return Err(AttestError::new(format!(
+                        "{} step {idx}: mixed partition_by key types for {expr_str}",
+                        input.name
+                    )));
+                }
+                _ => {}
+            }
+            if let Some(&gi) = group_idx.get(&pkey) {
+                groups[gi].1.push(summary);
+            } else {
+                let label = attest_partition_label(&input.name, val);
+                let gi = groups.len();
+                group_idx.insert(pkey, gi);
+                groups.push((label, vec![summary]));
+            }
+        }
+        for (name, steps) in groups {
+            out.push(ParsedTraceSummary { name, steps });
+        }
+    }
+    Ok(out)
+}
+
+struct HostAttestRefinePort {
+    last_tag: RefCell<&'static str>,
+}
+
+impl HostAttestRefinePort {
+    fn new() -> Self {
+        Self {
+            last_tag: RefCell::new("ERROR"),
+        }
+    }
+
+    fn record_err(&self, e: TraceRefineError) -> AttestError {
+        *self.last_tag.borrow_mut() = e.tag();
+        AttestError::new(e.message().to_owned())
+    }
+
+    fn error_tag(&self) -> &'static str {
+        *self.last_tag.borrow()
+    }
+}
+
+impl TraceRefinePort for HostAttestRefinePort {
+    fn load_spec(
+        &self,
+        spec_text: &str,
+        base_dir: Option<&Path>,
+        source_name: Option<&str>,
+    ) -> Result<LoadedSpec, AttestError> {
+        *self.last_tag.borrow_mut() = "ERROR";
+        HostSpecLoader
+            .load_spec(spec_text, base_dir, source_name, None, None)
+            .map_err(|e| self.record_err(e))
+    }
+
+    fn read_annotations(
+        &self,
+        spec: &LoadedSpec,
+        spec_text: &str,
+        base_dir: Option<&Path>,
+        source_name: Option<&str>,
+    ) -> Result<SpecAnnotations, AttestError> {
+        *self.last_tag.borrow_mut() = "ERROR";
+        read_xry_annotations(spec_text, base_dir, source_name, &spec.spec).map_err(|e| {
+            *self.last_tag.borrow_mut() = "ANNOTATION ERROR";
+            AttestError::new(e.to_string())
+        })
+    }
+
+    fn parse_input_traces(
+        &self,
+        spec: &LoadedSpec,
+        obs_text: &str,
+        obs_name: &str,
+        traces: &[TraceInput],
+        jsonl: bool,
+    ) -> Result<Vec<ParsedTraceSummary>, AttestError> {
+        *self.last_tag.borrow_mut() = "ERROR";
+        parse_attest_input_traces(spec, obs_text, obs_name, traces, jsonl)
+    }
+
+    fn refine(
+        &self,
+        call: &TraceRefineCall,
+    ) -> Result<crate::trace_refine_spec::TraceRefineReport, AttestError> {
+        *self.last_tag.borrow_mut() = "ERROR";
+        let req = RefineRequest {
+            spec_arg: call.source_name.clone().unwrap_or_default(),
+            spec_text: call.spec_text.clone(),
+            base_dir: call.base_dir.clone(),
+            source_name: call.source_name.clone(),
+            spec_path: None,
+            obs_arg: call.obs_name.clone(),
+            obs_text: call.obs_text.clone(),
+            traces: call.traces.clone(),
+            jsonl: call.jsonl,
+            json_out: None,
+            check_init: call.check_init,
+            require_action_coverage: false,
+            domain: None,
+            certificate_dir: None,
+            strict_obs: false,
+            check_properties: false,
+            json_compact: false,
+            reach_budget: MAX_REACH_WORK,
+        };
+        let loader = HostSpecLoader;
+        let certifier = HostKernelCertifier::new();
+        let sink = HostReportSink::new();
+        DefaultTraceRefineEngine
+            .run(&req, &loader, &certifier, &sink)
+            .map_err(|e| self.record_err(e))
+    }
+}
+
+/// `xiryu trace attest ARGS` (`argv`: words after `attest`).
+/// Runs natively via `DefaultSourceAttestEngine` (Issue #457 Step 2).
+pub fn cmd_trace_attest(argv: &[String]) -> ExitCode {
+    let engine = DefaultSourceAttestEngine;
+    let args = match engine.classify_dispatch(argv) {
+        AttestDispatchDecision::Run(a) => a,
+        AttestDispatchDecision::Help => {
+            return match write_stdout(&format!("{ATTEST_USAGE}{ATTEST_HELP_BODY}")) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(code) => code,
+            };
+        }
+        AttestDispatchDecision::Error(m) => {
+            diag(&format!("{ATTEST_USAGE}xiryu trace attest: error: {m}\n"));
+            return ExitCode::from(2);
+        }
+        AttestDispatchDecision::Unrecognized(m) => {
+            diag(&format!("{REFINE_TOP_USAGE}xiryu: error: unrecognized arguments: {m}\n"));
+            return ExitCode::from(2);
+        }
+    };
+
+    let stdin_count = [args.spec.as_str(), args.obs.as_str()]
+        .into_iter()
+        .chain(args.traces.iter().map(String::as_str))
+        .chain(args.lcovs.iter().map(String::as_str))
+        .filter(|a| is_stdin_target(a))
+        .count();
+    if stdin_count > 1 {
+        return fail("ERROR", "at most one of SPEC, OBS, TRACE and --lcov may read stdin");
+    }
+    if is_stdin_target(&args.spec) || is_stdin_target(&args.obs) {
+        return fail("ERROR", "SPEC and OBS must be files (only TRACE or --lcov may be '-')");
+    }
+
+    let coverage = HostCoverageReader;
+    let fs = HostSourceFs;
+    let refine_port = HostAttestRefinePort::new();
+    let sink = HostAttestSink::new();
+    match engine.run_cli(&args, &coverage, &fs, &refine_port, &sink) {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => fail(refine_port.error_tag(), &e.message),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1758,6 +2387,58 @@ mod tests {
             assert!(sink.write_certificates(&[PendingCertificate {
                 out_dir: hl_dir, stem: "trace0".into(), cnf_bytes: b"a".to_vec(), drat_bytes: b"b".to_vec(),
             }]).is_err());
+        }
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn host_attest_sink_protects_aliases_recursive_includes_and_dash() {
+        let base = std::env::temp_dir().join(format!("xiryu-attest-sink-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let spec = base.join("main.xry");
+        let inc = base.join("inc.xry");
+        let lcov = base.join("c.lcov");
+        let dash = base.join("-");
+        fs::write(&spec, "include inc.xry\n").unwrap();
+        fs::write(&inc, "mode bmc\nsteps 1\nvar x\n").unwrap();
+        fs::write(&lcov, "SF:a.py\nend_of_record\n").unwrap();
+        fs::write(&dash, "dash-orig").unwrap();
+
+        let sink = HostAttestSink::new();
+        let spec_s = spec.to_string_lossy().into_owned();
+        let inc_s = inc.to_string_lossy().into_owned();
+        let lcov_s = lcov.to_string_lossy().into_owned();
+        let dash_s = dash.to_string_lossy().into_owned();
+        let spec_slash = format!("{spec_s}/");
+        let dash_slash = format!("{dash_s}/");
+
+        // Literal "-" is stdout and allowed; trailing slash & included file are rejected.
+        assert!(sink.check_output_path(Some("-"), &[&spec_s, &lcov_s, &dash_s]).is_ok());
+        assert!(sink.check_output_path(Some(&spec_slash), &[&spec_s, &lcov_s]).is_err());
+        assert!(sink.check_output_path(Some(&inc_s), &[&spec_s, &lcov_s]).is_err());
+        assert!(sink.check_output_path(Some(&dash_slash), &[&dash_s, &lcov_s]).is_err());
+        assert!(sink.check_output_path(Some(&lcov_s), &[&spec_s, &lcov_s]).is_err());
+
+        #[cfg(unix)]
+        {
+            let sym = base.join("sym_inc.xry");
+            std::os::unix::fs::symlink(&inc, &sym).unwrap();
+            let sym_s = sym.to_string_lossy().into_owned();
+            assert!(sink.check_output_path(Some(&sym_s), &[&spec_s, &lcov_s]).is_err());
+
+            let hl = base.join("hl_lcov.lcov");
+            fs::hard_link(&lcov, &hl).unwrap();
+            let hl_s = hl.to_string_lossy().into_owned();
+            assert!(sink.check_output_path(Some(&hl_s), &[&spec_s, &lcov_s]).is_err());
+
+            let missing_in = base.join("missing_in.xry");
+            let dangling = base.join("dangling.xry");
+            std::os::unix::fs::symlink(&missing_in, &dangling).unwrap();
+            let missing_s = missing_in.to_string_lossy().into_owned();
+            let dangling_s = dangling.to_string_lossy().into_owned();
+            assert!(sink.check_output_path(Some(&dangling_s), &[&missing_s]).is_err());
         }
 
         let _ = fs::remove_dir_all(&base);

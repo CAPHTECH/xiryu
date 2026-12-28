@@ -162,7 +162,7 @@ pub(super) fn keep_inputs(outputs: &[(&str, Option<&str>)], inputs: &[&str]) -> 
 }
 
 /// The files in `include PATH` lines and in the `extends` of a domain. Read as text, so that a mistake elsewhere hides none.
-fn named_files(file: &Path) -> Vec<PathBuf> {
+pub(super) fn named_files(file: &Path) -> Vec<PathBuf> {
     let Ok(bytes) = std::fs::read(file) else { return vec![] };
     let folder = file.parent().unwrap_or(Path::new(""));
     let text = String::from_utf8_lossy(&bytes);
