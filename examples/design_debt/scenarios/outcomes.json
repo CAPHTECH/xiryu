@@ -1,0 +1,7 @@
+{
+  "existing": [],
+  "concurrent": ["member_A_U", "member_B_U"],
+  "scoped": ["member_A_U", "grant_A_U_admin", "member_B_U", "grant_B_U_reader"],
+  "offboard": ["member_B_U", "grant_B_U_reader"],
+  "promotion": ["member_B_U", "grant_B_U_admin"]
+}

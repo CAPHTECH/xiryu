@@ -533,3 +533,6 @@ Strict honesty rules:
 - When `guard` exits `0` (`PASS`) with active waivers (`waived: N violation(s)` where `N > 0`), use **`**Checked with [xiryu](https://github.com/CAPHTECH/xiryu) (PASS with waivers)**`** and list every waived violation and its reason — never use a plain `Verified` header to hide waived checks.
 - Quote weaker `Assurance` levels explicitly in `Evidence:` (e.g., `translator+semantics` or `declarative+tv` where explicit search was skipped).
 - Never drop `Scope:` or `unmodeled:`, and never reword a `bounded: runs of <= N steps` result as an unbounded proof.
+
+For a pre-implementation design debt review, see the [design-debt-review skill](../design-debt-review/SKILL.md) and [membership example](../../examples/design_debt/README.md) in the repository.
+For finite key, membership and role constraints in a checkout, see the [relational Tier 2 example](../../examples/design_debt/README.md#relational). Review the unsandboxed plugin and its reference before running them. Disclose shared interpretation risk and the scope of the SQLite comparisons.

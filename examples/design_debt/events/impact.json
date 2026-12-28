@@ -1,0 +1,12 @@
+{
+  "mode": "backward_slice",
+  "target_cell_ids": ["reason_report"],
+  "space": {
+    "nodes": ["producer", "event_payload", "reason_report", "notification"],
+    "edges": [
+      {"id":"encode", "from":"producer", "to":"event_payload"},
+      {"id":"replay", "from":"event_payload", "to":"reason_report"},
+      {"id":"notify", "from":"event_payload", "to":"notification"}
+    ]
+  }
+}

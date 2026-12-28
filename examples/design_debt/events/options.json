@@ -1,0 +1,17 @@
+{
+  "mode": "pareto",
+  "problem": {
+    "id": "audit_readiness",
+    "objectives": [
+      {"id":"now","direction":"minimize","weight":1,"priority":0},
+      {"id":"later","direction":"minimize","weight":1,"priority":1},
+      {"id":"lost","direction":"minimize","weight":1,"priority":2}
+    ],
+    "candidates": [
+      {"id":"defer","scores":{"now":0,"later":2,"lost":1}},
+      {"id":"capture","scores":{"now":1,"later":1,"lost":0}},
+      {"id":"full","scores":{"now":2,"later":0,"lost":0}},
+      {"id":"reader_only","scores":{"now":1,"later":1,"lost":1}}
+    ]
+  }
+}

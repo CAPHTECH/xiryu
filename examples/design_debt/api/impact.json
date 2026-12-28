@@ -1,0 +1,12 @@
+{
+  "mode": "backward_slice",
+  "target_cell_ids": ["charge_once"],
+  "space": {
+    "nodes": ["reply_mapping", "lookup", "retry_policy", "charge_once", "receipt"],
+    "edges": [
+      {"id":"classify", "from":"reply_mapping", "to":"retry_policy"},
+      {"id":"confirm", "from":"lookup", "to":"retry_policy"},
+      {"id":"execute", "from":"retry_policy", "to":"charge_once"}
+    ]
+  }
+}

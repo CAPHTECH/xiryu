@@ -1,0 +1,1 @@
+must_enable add_b_after_a: add_b when state == row_a

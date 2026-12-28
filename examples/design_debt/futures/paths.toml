@@ -1,0 +1,62 @@
+# Illustrative incremental units over one shared planning horizon.
+# "now" includes build and maintenance up to the decision point.
+[now]
+roles = 3
+capture = 1
+report = 4
+[later]
+roles = 9
+capture = 2
+report = 6
+
+# The current global design already supports concurrent memberships.
+# A scoped design supports independent roles. Capture/report are separate investments.
+[strategies]
+defer       = ["global"]
+roles_only  = ["scoped"]
+capture     = ["global", "capture"]
+staged      = ["scoped", "capture"]
+audit_only  = ["global", "capture", "report"]
+full        = ["scoped", "capture", "report"]
+
+# Removal effort per installed feature, excluding common costs.
+[future.unchanged]
+needs = []
+[future.roles]
+needs = ["roles"]
+[future.audit]
+needs = ["capture", "report"]
+[future.enterprise]
+needs = ["roles", "capture", "report"]
+[future.simplify]
+needs = []
+remove = ["roles"]
+per_unit = 1
+[future.external]
+needs = []
+remove = ["roles", "report"]
+per_unit = 2
+[future.retire]
+needs = []
+remove = ["roles", "capture", "report"]
+per_unit = 1
+
+# Independent alternatives, never averaged together. Loss is not a recovery price.
+[case.base]
+loss = 9
+[case.cheap_migration]
+loss = 9
+later_roles = 4
+[case.little_history_value]
+loss = 0
+[case.both_low]
+loss = 0
+later_roles = 4
+[case.mandatory_history]
+require_history = true
+
+# Which decisions can be postponed until a question is answered?
+[questions]
+need_roles = ["roles","enterprise"]
+need_audit = ["audit","enterprise"]
+exit_product = ["external","retire"]

@@ -1,0 +1,2 @@
+state := case (state == none) -> empty | (state == row_a) -> only_a | (state == row_b) -> only_b | (state == two_rows) -> both
+joined := joined
