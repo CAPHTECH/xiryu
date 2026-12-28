@@ -9,6 +9,8 @@ Zero-dependency Python 3 (stdlib-only) sample plugins demonstrating the
 > external Wasm host wrapper executable referenced in the manifest's `command` /
 > `translator` / `reference` argv).
 
+For a complete database example, see the [Tier 2 relational DSFL](../design_debt/README.md#relational). Its [manifest](../design_debt/relational/plugin.toml) runs a translator and a reference implementation on a [multi-tenant role model](../design_debt/relational/tenants.toml).
+
 ## Files
 
 - `tier1.toml` / `tier1_plugin.py` — Tier 1 single frontend (`op: "compile"`).

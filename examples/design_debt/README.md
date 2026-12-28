@@ -1,184 +1,61 @@
-# 設計負債の事前検討
+# Reviewing design debt before implementation
 
-[Design Debt Review](../../skills/design-debt-review/SKILL.md) を使い、仕様や利用環境が変わったときに現行設計のどこが問題になるかを調べる。HigherGraphen MCP で確認候補を絞り、xiryu で現行設計と修正案を比較する。
+[日本語](README.ja.md)
 
-| 設計領域 | 変更シナリオ | 検出した問題 | 検証方法 |
+Use the [Design Debt Review skill](../../skills/design-debt-review/SKILL.md) to ask which assumptions would break if requirements changed. HigherGraphen MCP identifies dependencies worth inspecting. xiryu checks the current design and alternatives against explicit requirements.
+
+**Looking for the external frontend plugin?** Start with the [relational DSFL walkthrough](#relational). The [manifest](relational/plugin.toml) registers the translator and reference implementation. The [tenant model](relational/tenants.toml) is the input.
+
+| Area | Change | Failure | Checks |
 |---|---|---|---|
-| [DB](#membership) | 複数所属を許可 | 上書きで既存の所属を失う、または追加できない | refine と capability |
-| [DB外部DSFL](#relational) | 組織別の兼務と退会 | 一意性の範囲と外部キーの不足 | check・refine・capability |
-| [決済API](#api) | 通信断後に再試行 | 決済済みでも再請求する | check と capability |
-| [イベント](#events) | 取消理由を集計 | 異なる理由が同じ記録になる | 2件の保存結果を check で比較し、capability で到達を確認 |
+| [Membership](#membership) | Allow multiple organizations | Adding a membership drops the first or is blocked | `refine`, `capability` |
+| [Relational DSFL](#relational) | Hold roles and leave organizations independently | Uniqueness is too broad or grants lack a membership reference | `check`, `refine`, `capability` |
+| [Payment API](#api) | Retry after losing a reply | A paid order is charged again | `check`, `capability` |
+| [Events](#events) | Report cancellation reasons | Two reasons produce identical records | Compare two saved results with `check` and confirm reachability with `capability` |
 
-[6案の設計比較](#scenarios) で現在の制約を調べ、[7つの未来の比較](#futures) で仕様変更が起きない場合も含めて先行投資を判断する。
+[Compare six designs](#scenarios) to isolate constraints, then [compare seven futures](#futures) to decide how much to invest today, including the possibility that nothing changes.
 
-## 3事例の再実行
+## Replay the review
 
-Python 3.11以上、Bash、jq、HigherGraphen MCP を起動できる highergraphen、CaDiCaL、ビルド済みの xiryu とカーネルを使う。リポジトリ直下で実行する。別のバイナリを使う場合は XIRYU_BIN に絶対パスを指定する。
+Run from the repository root with Python 3.11+, Bash, jq, `highergraphen mcp`, CaDiCaL and the built xiryu CLI and kernels. To use a different CLI, set `XIRYU_BIN` to its absolute path.
+The external plugin runs **without sandboxing**. Inspect the [manifest](relational/plugin.toml), [translator](relational/relational.py) and [reference implementation](relational/reference.py) before running it.
 
 ```bash
 bash examples/design_debt/replay.sh
 ```
 
-[スクリプト](replay.sh) は期待した違反も含めて結果が一致すると終了コード0を返す。
+The [script](replay.sh) exits 0 when all results match, including expected violations. It checks the plugin tests, three dependency graphs, 15 verdicts and exit codes, scenarios and optimization results. For 16 histories it also compares the state after each action in a `capability --json` witness, including first membership, normal payment and retry after rejection. A witness establishes that one path exists. Other paths may differ in a nondeterministic model.
 
-外部DSFLのテストに加え、既存の3つの依存グラフと15件の判定・終了コードに加え、下記のシナリオと最適化結果を確認する。さらに16件の操作列について、capability --json が返す実行例の各操作後の状態を照合する。初回所属、通常決済、拒否後の再試行も対象に含める。各実行例はその経路の存在を示す。非決定的なモデルの全経路で同じ結果になる保証はない。
-
-実行時に表示する Scenario reports の新規ディレクトリに、シナリオの証拠と判断待ちの項目を保存する。保存先を指定するには、未作成のディレクトリ名を DESIGN_DEBT_REPORT に設定する。既存の判断は上書きしない。
+Look for `Scenario reports` in the output. The new directory contains evidence and pending decisions. Set `DESIGN_DEBT_REPORT` to an unused path to choose the location. Existing judgments are preserved.
 
 ```bash
-# 出力先を明示して実行し、失敗した操作と未決の判断を読む
+# Inspect failing actions and pending judgments.
 out=$(mktemp -d)/review
 DESIGN_DEBT_REPORT="$out" bash examples/design_debt/replay.sh
 jq '.capabilities.checks[] | select(.status=="UNSATISFIED") | [.name,.ground.failing_action]' "$out/global.json"
 xiryu-forge-rs/target/release/xiryu judgment --domain state_machine --store "$out/pending.json" --present
 ```
 
-<a id="scenarios"></a>
-
-## 仕様変更を独立したシナリオとして検証する
-
-**組織ごとの兼務を導入するなら scoped を選ぶ。** 兼務が未確定なら、現行の global を維持する案も残る。未所属者への付与を許す unscoped は、操作列がすべて実行できても採用できない。
-
-[設計差分](scenarios/designs.toml) を [共通モデル](relational/tenants.toml) に適用し、6案すべてに同じ check と [tenant.req](scenarios/tenant.req) を実行する。表の「整合性」は不変条件の判定、他の列は指定した操作列が実行できて[期待する最終行](scenarios/outcomes.json)を得られたかを示す。○は成立、×は違反または実行不能。エラーや判定不能は×に含めず停止する。
-
-| 設計案 | 整合性 | 既存業務 | 複数所属 | 組織別権限 | 兼務後の退会 | 昇格を含む退会 |
-|---|---|---|---|---|---|---|
-| single 単一所属 | ○ | ○ | × | × | × | × |
-| global 利用者ごとに1役 | ○ | ○ | ○ | × | × | × |
-| unscoped 所属の参照なし | × | ○ | ○ | ○ | ○ | ○ |
-| sticky B所属中は退会不可 | ○ | ○ | ○ | ○ | × | × |
-| no_promotion 昇格不可 | ○ | ○ | ○ | ○ | ○ | × |
-| scoped 所属ごとに1役 | ○ | ○ | ○ | ○ | ○ | ○ |
-
-既存業務は参加、付与、取り消し、退会の4操作。兼務後の退会ではAを離れた後もBの閲覧権限が残ることを要求する。昇格を含む経路ではAで閲覧者から管理者に変更し、Bの管理者権限を残す。sticky と no_promotion は障害を切り分けるための仮想案である。各操作列はUについての具体例。全組の操作保証は後述の48条件で別に検査する。
-
-### 結果を設計判断に使う
-
-[実行処理](scenarios/review.py) は各案の変換前のTOML、判定と実行例、失敗した操作を保存する。[期待行列](scenarios/expected.json) は回帰検査にだけ使う。HigherGraphen MCP には実行から得た行列を渡す。
-
-- **hg_fca** で同じ要求を満たす設計をまとめる。6列すべてを満たすグループには scoped だけが残った。設計の集合を変えるとグループも変わる。
-- **hg_optimization の hitting_set** で6案の全15ペアについて判定の異なる列を求め、すべてのペアを区別する最小集合を選ぶ。単位費用では整合性と将来の4列の計5列が必要だった（exact=true）。既存業務は全案共通であり、退行検査として維持する。
-- **hg_optimization の pareto** では整合性と既存業務を必須とし、global から変更する宣言数と未対応の将来シナリオ数を最小化する。global は変更0・未対応3、scoped は変更1・未対応0。宣言数は仮定であり、工数の実測値ではない。同じ操作を含む複数のシナリオが失敗しても、独立した修正が複数必要とは限らない。
-
-### 変更が意図的かを確認する
-
-1. [未決の要求](scenarios/ambiguous.dsl) に join_a、add_b を入力すると、ambiguity は only_b と both の2結果を検出する（DIVERGENT、終了1）。judgment はこれを pending.json に未決として取り込む。人の承認は記録しない。v2ではこの入力に限り NO_DIVERGENCE（終了0）。
-2. diff は v1 と v2 の2手目で CHANGED（終了1）と要求宣言の変更を返す。2結果から「Aを残す」という真偽値への制約を作る。hg_sat では旧・新両方を同じ操作の必須結果にすると矛盾する。最小矛盾集合は v1 と v2。両方の業務が必要なら、切り替えと追加を別操作に分ける。
-3. SQLiteで単一キーと複合キーのそれぞれに同じ INSERT OR REPLACE を実行し、観測した所属集合を trace check に渡す。対応する版は CONFORMS（終了0）、逆の版は2手目に EFFECT_MISMATCH（終了5）。このSQLと入力履歴だけの検査である。
-
-### 操作が途切れる状態を探す
-
-structure で複数所属、[決済](scenarios/payment.req)、[取消理由](scenarios/events.req)の修正案を調べた。指定した終端を除く到達可能なデッドロックと、抜け出せない非終端の強連結成分は各0件。決済結果照会の2操作は同時に有効にならない。ただし決済の coverage は unknown かつ charges=2 で HOLE（strict 終了1）。初期状態から到達不能なため、到達可能な5状態での停止とは区別して記録する。実システムがこの状態から復旧を始めるなら、初期条件と処理の見直しが必要になる。
-
-<a id="futures"></a>
-
-## 予測が外れたときの負担を比べる
-
-**基本の仮定では、組織別権限と記録を先に整え、集計画面は延期する。** ただし、将来の権限移行を安くできるなら、今は記録だけを始める。先に確認したいのは組織別権限の必要性と、後から移行する費用である。
-
-上の6案はDB制約の比較。ここでは整合性と既存業務を満たす global と scoped を起点に、記録・集計をいつ用意するかも含めて6通りの投資方針を比べる。どちらも複数所属は可能。組織別権限の準備済み判定には、先の操作列のうち組織別権限、兼務後の退会、昇格を含む退会の3件の実測結果を使う。
-
-### 変更の順序で失われるもの
-
-[変更順序モデル](futures/order.dsl) と [2つの履歴](futures/order.req) に対して、xiryu check は VIOLATION（終了1）、capability は両経路とも SATISFIED（終了0）となる。
-
-| 順序 | 最終時点の機能 | 過去の付与記録 |
-|---|---|---|
-| 記録開始 → 権限機能 → 付与 → 記録を維持 → 集計 | 権限・記録・集計 | 残る |
-| 権限機能 → 付与 → 記録開始 → 集計 | 権限・記録・集計 | 欠落 |
-
-付与が1件あり、他に復元元がないと仮定した。両経路が同じ最終機能に到達することと、保存された事実が異なることを histories.json で確認する。履歴が必要になる前に付与があった場合のリスクを、次の比較に使う。将来に必ず欠落が生じるという予測ではない。
-
-### 未来ごとの後悔値
-
-[費用と分岐の仮定](futures/paths.toml) は説明用の相対値で、発生確率は置かない。現在の実装・維持費、後から追加する費用、撤去費、情報欠落による損失を同じ期間で合計する。各列で最も安い実行可能な案との差が後悔値。行の最大値が最小の案をすべて残す。
-
-| 今の投資 | 変更なし | 組織別権限 | 監査 | 権限＋監査 | 簡略化 | 外部移行 | 廃止 | 最大 |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 全延期 | 0 | 6 | 12 | 18 | 0 | 0 | 0 | 18 |
-| 権限のみ | 3 | 0 | 15 | 12 | 4 | 5 | 4 | 15 |
-| 記録のみ | 1 | 7 | 2 | 8 | 1 | 1 | 2 | 8 |
-| 権限＋記録 | 4 | 1 | 5 | 2 | 5 | 6 | 6 | **6** |
-| 記録＋集計 | 5 | 11 | 0 | 6 | 5 | 7 | 7 | 11 |
-| 全実装 | 8 | 5 | 3 | 0 | 9 | 12 | 11 | 12 |
-
-例えば権限＋監査の未来で全延期すると、後からの追加が9＋2＋6、欠落の損失が9、合計26。全実装の8との差は18となる。損失9は欠落を許容できる場合の仮定で、復元費用ではない。履歴が必須のケースでは、欠落する案をその未来で実行不能とし、全未来への対応を求める候補から除外する。
-
-| 仮定を変えた場合 | 最大後悔が最小の案 | 最大後悔 |
-|---|---|---:|
-| 権限移行費を9から4へ | 記録のみ | 3 |
-| 欠落の損失を9から0へ | 権限のみ、権限＋記録が同率 | 6 |
-| 上の両方 | 記録のみ | 3 |
-| 監査対象の履歴欠落を禁止 | 権限＋記録 | 6 |
-
-HigherGraphen の hg_order では、機能追加だけの4つの未来を要求の包含関係で並べた。権限と監査の最小共通上界は権限＋監査。簡略化、外部移行、廃止は追加順序に含めず、撤去費を伴う別の未来として比較した。7つの未来のうち外部移行・廃止などの業務処理をxiryuで検証したわけではない。
-
-### 何を先に確認するか
-
-[計算処理](futures/evaluate.py) は、投資前に質問の答えが確実に分かると仮定して、はい・いいえの各未来群で最小の最大後悔を再計算する。両群の悪い方を取っても、組織別権限の要否が分かれば6から2へ下がる。監査の要否または外部移行・廃止の有無では6から5。調査費用と待ち時間を含まない上限評価である。
-
-一方、hg_voi は[回答の確からしさと調査費用の仮定](futures/information.json)から、監査担当者への確認、契約の確認、ロードマップの確認の順に情報量の改善を見込む。こちらは正規化した情報量の評価で、後悔値とは単位も目的も違う。費用行列の発生確率には使わない。
-
-一括実行後、出力先の regret.json に費用内訳、後悔値、同率候補、除外理由、質問別の結果が残る。仮定を変える場合は、上記の out を使い別ディレクトリで再計算できる。
-
-```bash
-trial=$(mktemp -d)
-cp "$out/context.json" "$out/histories.json" "$trial/"
-cp examples/design_debt/futures/paths.toml "$trial/"
-# 必要に応じて trial 内の paths.toml の費用仮定を編集する
-python3 -B examples/design_debt/futures/evaluate.py "$trial" "$trial/paths.toml"
-jq '.base | {choices, worst, questions}' "$trial/regret.json"
-```
-
-<a id="membership"></a>
-
-## 組織を追加するとき、今の所属を残せるか
-
-ユーザー1人と組織A・Bに絞って検討した。
-
-**判断**　複数所属を採用するなら、今回の3案では所属を別々の行に保存する案を選ぶ。上書きはAを失い、追加拒否は業務を止める。複数所属が仮説の段階なら、今すぐ移行する根拠はまだない。ただし上書きした過去の所属を後から復元するには、別の記録が必要になる。
-
-### 何を変えたか
-
-- [現行仕様](membership/v1.dsl) では、Aに所属中にBを指定するとBだけになる。
-- [将来仕様](membership/v2.dsl) では、同じ操作でAとBの両方に所属する。初回の所属はどちらの組織でもよい。旧来の切り替え動作は意図的に置き換えた。切り替えも残す場合は操作を分けて再検討する。
-- [対応表](membership/map.txt) は保存された行を所属集合に読み替える。全案で同じ状態名を用意し、到達できる状態を更新規則で制限した。joined は初回所属を記録する補助フラグ。追加拒否案では未所属のときしか書けない制約を表す。
-
-### 変更候補と反例
-
-[入力グラフ](membership/impact.json) は保存形式 → 更新 → 読み出しAPI → Aの所属を保持するという観測の順に依存関係を仮定した。HigherGraphen MCP の hg_slicing はこの4要素を返した（truncated=false）。独立に置いた billing は含まれなかった。実装から抽出した依存関係ではないため、API変更の必要性や請求への影響の有無は別途確認する。
-
-| 設計と仕様 | refine（終了コード） | A所属時にBを追加できるか（終了コード） |
-|---|---|---|
-| [上書き](membership/overwrite.dsl) × 現行 | REFINES (0) | 現行の要求対象外 |
-| 上書き × 将来 | REFINEMENT VIOLATION (1) | SATISFIED (0) |
-| [追加拒否](membership/reject.dsl) × 将来 | REFINES (0) | UNSATISFIED (1) |
-| [所属ごとに行を追加](membership/rows.dsl) × 将来 | REFINES (0) | SATISFIED (0) |
-
-初期状態から join_a で row_a に到達する。上書き案で add_b を実行すると row_b になり、期待した two_rows と異なる。追加拒否案では同じ地点でガードが偽になるため、違反する更新自体が存在しない。そこで capability の must-enable で、Aだけに所属するすべての到達可能な状態で操作できることも確認した。行追加案の実行例は none → row_a → two_rows だった。
-
-検証範囲は宣言したモデル内の有限実行と到達可能な状態に限る。BからAの追加、同時更新、実際のDDL、APIの返却値、既存データ移行、費用は未検証。操作可能でも外部環境にかかわらず完了する保証はない。
-
 <a id="relational"></a>
 
-## DB設計を外部DSFLで比較する
+## Compare database designs with an external DSFL
 
-**判断**　兼務を認めるなら、役割の一意性も組織ごとに定める。さらに役割付与先を所属の複合キーで参照する。利用者と組織がそれぞれ存在するだけでは、両者の所属関係を保証できない。
+**Scope role uniqueness to each membership** if users can hold roles across organizations. Reference the composite membership key from each grant. An account and an organization can both exist without the account belonging to that organization.
 
-[テナントモデル](relational/tenants.toml) は4組織、2アカウント、閲覧者と管理者の2役を扱う。アカウントと組織は初期データで固定する。所属と権限は空から始める。候補行は4表で30行、展開後の操作は49個。昇格はAのUのみ定義した。
+The [tenant model](relational/tenants.toml) fixes four organizations and two accounts at initialization. Memberships and grants start empty. Users can be readers or admins. The four tables have 30 candidate rows and expand to 49 actions. Only U in A has a promotion action.
 
-| 比較する設計 | 観測結果 |
+| Design | Observation |
 |---|---|
-| 旧制約を想定した UNIQUE(user) | Aの管理者がBで閲覧者を兼ねる4操作が UNSATISFIED (1) |
-| UNIQUE(tenant,user) | 同じ4操作が SATISFIED (0)。Aの管理者権限も残る |
-| grant から org と account を別々に参照 | VIOLATION (1)。初期状態から所属のない利用者に1操作で役割を付与できる |
-| grant から member(tenant,user) を参照 | VERIFIED (0)。所属のない役割を禁止する8条件と生成したキー制約を満たす |
+| `UNIQUE(user)` | An admin in A cannot also become a reader in B in the four-action history. UNSATISFIED (1) |
+| `UNIQUE(tenant,user)` | The same history preserves admin rights in A. SATISFIED (0) |
+| Separate references from grant to org and account | One action grants a role to a nonmember from the initial state. VIOLATION (1) |
+| Reference to `member(tenant,user)` | All eight membership requirements and generated key constraints hold. VERIFIED (0) |
 
-[テスト](relational/test_relational.py) が比較用の制約変更を一時ファイルに適用する。修正案ではAに加入 → 閲覧者 → 管理者に昇格 → Bに加入 → Bの管理者 → Aの権限を取り消す → Aから退会、の各段階で全行を照合する。権限が残った状態での退会と、同じ所属への2役目の追加も拒否される。
+The [tests](relational/test_relational.py) vary constraints in temporary files. For the corrected model they compare every row after each step as U joins A, becomes a reader, is promoted, joins B, becomes an admin there, revokes the role in A and leaves A. They also check that leaving with a live grant and adding a second role to one membership are blocked.
 
-### 再現方法と検証範囲
+### Run the plugin
 
-Python 3.11 以上の標準ライブラリを使用する。外部プラグインはOSの隔離なしで起動するため、実行前に[マニフェスト](relational/plugin.toml)、[変換処理](relational/relational.py)、[参照実装](relational/reference.py)を確認する。以下はリポジトリ直下から実行する。
+The plugin uses the Python 3.11+ standard library and the [xiryu-frontend/v1 protocol](../../docs/frontend-plugin.en.md). Run from the repository root after reviewing both external commands.
 
 ```bash
 x=xiryu-forge-rs/target/release/xiryu
@@ -191,38 +68,38 @@ d=examples/design_debt/relational
 python3 -B "$d/test_relational.py" -v
 ```
 
-- check は k=3 の帰納法で到達可能な全状態について検証した。今回の実行では明示探索が予算を超え、Assurance は native_domain+tv。2経路の1ステップ検証は52件。
-- 別途 capability が65,536状態を探索し、DのVが無権限で所属する16,384状態すべてで退会可能と判定した（SATISFIED、終了コード0）。8つの組織・利用者の組はそれぞれ未所属、所属のみ、閲覧者、管理者の4状態を持ち、4の8乗と一致する。上の単独コマンドはDのVに限定している。一括テストでは全8組に対して次節の48条件を検査する。
-- refine は REFINES (0)。小規模な[上書き](relational/overwrite.toml)、[単一所属](relational/reject.toml)、[複数所属](relational/rows.toml) について、上の手書きモデルと同じ要求・独立した[観測写像](relational/map.txt)で比較する。各到達状態への代表経路に3操作を一つずつ足した計30通りで実行可否と、実行できた場合の各段階の所属集合を照合する。
+- `check` proved the invariants for all reachable states by induction at k=3. Explicit exploration exceeded its budget. The run reported `native_domain+tv` assurance and 52 one-step translation checks.
+- `capability` explored 65,536 states. V could leave D in all 16,384 states where V belonged to D without a role (SATISFIED, exit 0). Each of eight organization/account pairs can be absent, a member without a role, a reader or an admin, giving 4⁸ states. The command checks V in D. The full test checks 48 conditions across all pairs.
+- `refine` returns REFINES (0) for the small [multiple-row model](relational/rows.toml). Tests also compare [overwrite](relational/overwrite.toml) and [single membership](relational/reject.toml) against the same requirements as the handwritten models using a separate [observation map](relational/map.txt). Appending each of three actions to representative paths to reachable states gives 30 cases. Tests compare availability and, when enabled, membership after every step.
 
 <a id="regression"></a>
 
-### 操作の退行と要求の欠落を区別する
+### Distinguish lost actions from missing requirements
 
-[テスト](relational/test_relational.py) は設計ファイルの値域から独立して、4組織 × 2利用者を列挙する。各組について未所属なら加入、無権限の所属なら退会と2種類の役割付与、各役割があればその取り消しを要求する。計48条件を一度の must-enable 検査に渡し、65,536状態の探索完了を確認する。これとは別に、8組分の業務不変条件を期待する式の一覧と照合する。式の書き換えもレビュー対象になる。
+The [tests](relational/test_relational.py) enumerate four organizations and two users independently of the model's domains. Each pair must support joining when absent, leaving and either grant when a member without a role, and revoking each role when held. A single `must-enable` run checks 48 conditions and completes exploration of 65,536 states. The tests also compare all eight business invariants with expected formulas so even rewrites require review.
 
-次の2件は一時コピーに意図的な変更を加えた対照実験である。通常の一括テストでも実行する。
+The suite includes two controlled changes on temporary copies.
 
-| 変更 | diff の結果 | 独立した確認 |
+| Change | `diff` | Independent check |
 |---|---|---|
-| revoke に「CにUが所属していない」を追加 | REMOVED、終了1。3手目で権限取り消しが消える | CのUが加入し管理者になった後の revoke_C_U_admin が UNSATISFIED、終了1 |
-| 業務不変条件を8件から1件に削減 | MATCH、終了0。全探索は完了し、JSON の changes に requirements が残る | affected_properties が7件。通常版では8件の式をすべて照合する |
+| Require U to be absent from C for revocation | REMOVED (1) at step 3 | After U joins C and becomes an admin, `revoke_C_U_admin` is UNSATISFIED (1) |
+| Retain only one of eight business invariants | MATCH (0) after complete exploration, with `requirements` in JSON `changes` | Seven `affected_properties`. The baseline checks all eight formulas |
 
-MATCH でも宣言変更は確認する。差分検査は旧版と新版の操作列を比較し、要求の同値性は判定しない。この例では既存の外部キーが残るため、業務不変条件を削除しても操作列は変化しない。
+Review declaration changes even on MATCH. The comparison covers action sequences. Requirements can differ while the retained foreign keys keep the same sequences possible.
 
-### 変換と操作の効果を照合する
+### Cross-check translation and effects
 
-既定の [Tier 2](relational/plugin.toml) は、[宣言型DSLへの変換](relational/relational.py) と [TOMLから直接構成する参照意味論](relational/reference.py) を別プロセスで実行する。参照側は候補行を対で比較し、キーが競合する組と親子関係から遷移の論理式を作る。CのVに対する閲覧者と管理者の付与名を変換側だけで入れ替えると、対応する遷移の不一致が DOMAIN MISMATCH（終了2）になる。両経路が同じ意味を誤解する可能性は残る。
+The default [Tier 2 manifest](relational/plugin.toml) runs the [declarative DSL translator](relational/relational.py) and [reference semantics](relational/reference.py) in separate processes. The reference reads TOML directly, compares candidate rows in pairs and builds transition formulas from key conflicts and parent relationships. Swapping reader and admin grant names for V in C in the translator alone yields DOMAIN MISMATCH (2). Both implementations could still misunderstand the same requirement.
 
-そこで [SQLite比較](relational/test_relational.py) では、設計TOMLを変換せずにDDLとSQLを別に記述した。全16通りの組織・利用者・役割の組に別組織の既存権限を加えた経路と昇格経路の計17経路で、49種類の操作を実行し、各操作後の4表の内容を実行例と照合する。全状態に対する効果の証明ではない。別の小規模モデルで NULL を含む一意キーと複合外部キー、親キー変更、非キー更新、2表が参照する親の削除を比較する。
+The [SQLite tests](relational/test_relational.py) use separately written DDL and SQL. They compare all four tables with witnesses after each action across 17 paths covering all 49 actions. Sixteen paths exercise every organization, user and role combination alongside an existing grant elsewhere. One covers promotion. Other small models exercise NULL in unique and composite foreign keys, parent key changes, non-key updates and deletion of a parent referenced by two tables. These comparisons cover selected paths.
 
-[設計案の比較](#scenarios) には[評価軸](relational/options.json)と実測したシナリオの判定を使う。
+A migration check copies two existing rows with organization IDs to a table with the new unique key and compares their values. After adding a role in another organization, copying back violates the old unique key. Rolling back the failed copy preserves two old rows and three new rows. Decide how to handle the extra rows on rollback before enabling concurrent roles.
 
-SQLiteで組織IDを持つ既存2行を新しい一意キーの表へ移し、値の一致を確認した。別組織の役割を1件追加すると、旧表への逆コピーは UNIQUE 違反になる。失敗した逆コピーを取り消して旧表の2行と新表の3行が残ることも確認する。兼務を解禁する前に、旧版へ戻す場合の追加行の扱いを決める必要がある。
+The [design comparison](#scenarios) uses [evaluation criteria](relational/options.json) and measured scenario results.
 
-### 検出力の監査は別に実行する
+### Audit mutation detection separately
 
-Tier 2 の meta は元モデルに1ステップの変換検証を行い、変異後の生成コードには個別の変換検証を行わない。Tier 2 では --strict が終了2になるので、宣言型DSLの厳格監査には [Tier 1](relational/tier1.toml) を使う。こちらは外部変換が未検証。各コマンドの終了コードと報告を分けて残す。
+Tier 2 `meta` validates one-step translation for the original model only. Mutated generated code receives no individual translation check. Tier 2 exits 2 with `--strict`. Use [Tier 1](relational/tier1.toml) for a strict declarative DSL audit, with external translation unverified. Keep the reports and exit codes separate.
 
 ```bash
 d=examples/design_debt/relational
@@ -239,95 +116,215 @@ for mode in plugin tier1; do
 done
 ```
 
-| 監査 | 変異 | 検出 | 生存 | 判定不能 | 終了 |
+| Audit | Mutants | Detected | Survived | Inconclusive | Exit |
 |---|---:|---:|---:|---:|---:|
-| Tier 2 生成コード | 49 | 25 | 16 | 8 | 1 |
-| Tier 1 厳格監査 | 148 | 73 | 51 | 24 | 1 |
+| Tier 2 generated code | 49 | 25 | 16 | 8 | 1 |
+| Tier 1 strict | 148 | 73 | 51 | 24 | 1 |
 
-- Tier 2 の生存16件は権限取り消しのガード削除。存在しない権限を消しても保存状態は変わらない。判定不能8件は加入のガード削除。
-- Tier 1 の生存51件のうち48件は重複加入・重複付与・未所属の退会・未付与の取り消しを許す変更。残る3件は昇格条件の削除で、閲覧者でなくても昇格できる変更が1件、現行の一意性と所属制約から従う条件の削除が2件。判定不能24件は加入時のガード全体または初期データで固定した組織・アカウントの存在確認を外す変更。到達性探索も50,000状態で打ち切られた。
-- この分析を受け、通常版で上記48操作と閲覧者を経由しない昇格を拒否する49経路を追加で検査する。「実行不能」と「成功するが保存状態は同じ」を区別するためである。元の監査の生存・判定不能は未解消であり、両監査の母集団も異なる。
+- All 16 Tier 2 survivors remove revocation guards. Deleting a missing grant leaves storage unchanged. Eight join guard removals were inconclusive.
+- Of 51 Tier 1 survivors, 48 allow duplicate joins or grants, leaving when absent or revoking an absent grant. Three remove promotion conditions. One permits promotion without reader status and two remove checks implied by uniqueness and membership. The 24 inconclusive cases remove entire join guards or existence checks on fixed organizations and accounts. Reachability exploration stopped at 50,000 states.
+- The baseline now checks rejection on 49 paths covering the 48 invalid actions and promotion without reader status. A successful no-op differs from a disabled action. Survivors and inconclusive results remain in the original audits, which used different mutant populations.
 
-PR向けスモークでは改行、変換の取り違え、操作退行の3件を実行する。QA の fast スイートではSQLite比較と全状態探索を含む全件を実行する。いずれも HigherGraphen は不要。最適化とグラフの検討は一括スクリプトで行う。
+PR smoke tests cover line endings, swapped translation and action regression. The fast QA suite runs all relational tests including SQLite and full exploration. Neither requires HigherGraphen. The replay script handles graph analysis and optimization.
 
-### TOMLでの記述規則
+### Write a relational TOML model
 
-- domain に列名ごとの有限値域を列挙する。列名・表名・値は英字で始まる英数字。各候補行を列順に `表名_値_値` の真偽変数に変換する。initial に列挙しなかった行は存在しない。
-- table の columns と primary は必須。unique は列名配列のリスト。nullable は主キー以外の列に NULL を加える。NULL を含む一意キーは衝突せず、NULL を含む外部キーは参照検査を省く。references は参照先の主キーと同名の列を使う。自己参照は対象外。
-- action は1行の insert、delete、update。row で対象を固定する。insert と delete は省略すると候補行ごとに操作を展開する。update は既存の row を to に原子的に置換する。キー違反や参照中の親の削除は実行不能。when と最上位の invariants には生成変数を使った宣言型DSLの式を書く。
-- 上限は全表合計64候補行、128操作。要求側は先頭行が `mode induction` の所属例の構文（LF・CRLF）を読む。Tier 2 参照側の要求構文は states、initial、steps、flags、遷移と単一フラグの set、invariant に限定する。式は真偽値、状態の等号・不等号、括弧、not、and、or、含意を扱う。任意のDDL、同時実行、無制限の行数、SQL全体のNULL意味論は対象外。
+- `domain` lists finite values per column. Column names, table names and values are alphanumeric and start with a letter. Each candidate row becomes a Boolean `table_value_value` in column order. Rows omitted from `initial` are absent.
+- Each `table` requires `columns` and `primary`. Use a list of column lists for `unique`. A `nullable` non-primary column admits NULL. Unique keys containing NULL do not conflict and foreign keys containing NULL skip reference checks. `references` uses columns named like the target primary key. Self-references are unsupported.
+- Each `action` inserts, deletes or updates one row. Set `row` to fix the target. Omitting it for insert or delete expands the action per candidate row. An update atomically replaces an existing `row` with `to`. Key violations and deletion of referenced parents disable the action. Use declarative DSL expressions over generated variables in `when` and top-level `invariants`.
+- Limits are 64 candidate rows across all tables and 128 actions. Membership requirements start with `mode induction` (LF or CRLF). The Tier 2 reference parser supports states, initial, steps, flags, transitions with a single flag set, and invariants. Expressions support Booleans, state equality and inequality, parentheses, not, and, or and implication. Arbitrary DDL, concurrency, unbounded rows and full SQL NULL semantics are outside scope.
+
+<a id="scenarios"></a>
+
+## Test changes as independent scenarios
+
+**Choose scoped if roles must vary by organization.** Keep global as an option while that requirement is uncertain. The unscoped design allows every example sequence but also grants roles to nonmembers.
+
+Apply the [design changes](scenarios/designs.toml) to the [common model](relational/tenants.toml). Run the same `check` and [tenant requirements](scenarios/tenant.req) for every design. Integrity covers invariants. Each other column requires an executable sequence with the [expected final rows](scenarios/outcomes.json). A cross indicates a violation or blocked sequence. Errors and inconclusive results stop the run.
+
+| Design | Integrity | Existing workflow | Multiple memberships | Scoped roles | Leave with roles in two orgs | Leave after promotion |
+|---|---|---|---|---|---|---|
+| single, one membership | ✓ | ✓ | × | × | × | × |
+| global, one role per user | ✓ | ✓ | ✓ | × | × | × |
+| unscoped, no membership reference | × | ✓ | ✓ | ✓ | ✓ | ✓ |
+| sticky, cannot leave while in B | ✓ | ✓ | ✓ | ✓ | × | × |
+| no_promotion, cannot promote | ✓ | ✓ | ✓ | ✓ | ✓ | × |
+| scoped, one role per membership | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+The existing workflow joins, grants, revokes and leaves. Leaving A must preserve reader access in B. The promotion path upgrades a reader in A to admin and preserves admin access in B. The hypothetical sticky and no_promotion variants isolate failures. These histories use U. The [48 conditions](#regression) separately check availability across all pairs.
+
+### Interpret the results
+
+The [runner](scenarios/review.py) saves each variant's source TOML, verdicts, witnesses and failing actions. HigherGraphen MCP receives the measured matrix. The [expected matrix](scenarios/expected.json) serves as a regression check.
+
+- `hg_fca` groups designs by satisfied requirements. Only scoped satisfies all six columns among these candidates.
+- For all 15 design pairs, `hg_optimization` uses `hitting_set` to select a minimum set of distinguishing columns. With unit costs, integrity and all four future columns are necessary (`exact=true`). Keep the shared workflow as a regression test.
+- `pareto` requires integrity and the existing workflow, then minimizes declarations changed from global and unsupported future scenarios. Global changes zero declarations and misses three scenarios. Scoped changes one and misses none. Declaration counts approximate effort. Overlapping failures may share a single fix.
+
+### Check intent
+
+1. Given `join_a` then `add_b`, `ambiguity` finds `only_b` and `both` in the [unresolved requirement](scenarios/ambiguous.dsl) (DIVERGENT, exit 1). `judgment` imports the question into `pending.json` without recording human approval. For this input v2 returns NO_DIVERGENCE (0).
+2. `diff` reports CHANGED (1) at step two and a requirement declaration change. Encode whether A remains as a Boolean. Requiring both outcomes for the same operation gives `hg_sat` a minimal conflict consisting of v1 and v2. If both workflows matter, separate switching from adding.
+3. Run the same SQLite `INSERT OR REPLACE` with single and composite keys. Pass observed memberships to `trace check`. Each matching version returns CONFORMS (0). Cross-checking versions gives EFFECT_MISMATCH (5) at step two. This covers only that SQL and input history.
+
+### Look for stalled workflows
+
+For multiple memberships, [payment](scenarios/payment.req) and [cancellation reasons](scenarios/events.req), `structure` found zero reachable deadlocks outside declared terminals and zero closed nonterminal strongly connected components in the corrected models. The two payment lookup actions cannot both be enabled. Payment coverage has a HOLE at `unknown` with `charges=2` (strict exit 1). This state is unreachable from the initial state. None of the five reachable states stalls unexpectedly. Revisit initialization and recovery if production can resume in that state.
+
+<a id="futures"></a>
+
+## Compare the costs of being wrong
+
+**Under the baseline assumptions, implement scoped roles and capture grant history now. Defer reporting.** If a later role migration is cheap, start with capture alone. Investigate whether scoped roles will be needed and how costly migration would be.
+
+The six investment strategies start from global or scoped. Both pass integrity and the existing workflow and support multiple memberships. Readiness for scoped roles uses the measured results for scoped roles and both departure paths.
+
+### What depends on implementation order?
+
+For the [order model](futures/order.dsl) and [two histories](futures/order.req), `check` returns VIOLATION (1) and `capability` returns SATISFIED (0) for both paths.
+
+| Order | Final features | Grant history |
+|---|---|---|
+| Start capture → enable roles → grant → keep capture → report | Roles, capture, reports | Preserved |
+| Enable roles → grant → start capture → report | Roles, capture, reports | Missing |
+
+Assume one grant and no other evidence. The run checks in `histories.json` that the features converge while the saved facts differ. The comparison models the risk of a grant occurring before capture begins.
+
+### Regret across possible futures
+
+The [cost assumptions](futures/paths.toml) use illustrative relative units without probabilities. Sum current implementation and maintenance, later additions, removal and lost information over the same horizon. Regret is the excess over the cheapest feasible choice in each column. Keep every strategy with the smallest row maximum.
+
+| Invest now | No change | Scoped roles | Audit | Both | Simplify | Outsource | Retire | Worst |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Defer all | 0 | 6 | 12 | 18 | 0 | 0 | 0 | 18 |
+| Roles | 3 | 0 | 15 | 12 | 4 | 5 | 4 | 15 |
+| Capture | 1 | 7 | 2 | 8 | 1 | 1 | 2 | 8 |
+| Roles and capture | 4 | 1 | 5 | 2 | 5 | 6 | 6 | **6** |
+| Capture and reports | 5 | 11 | 0 | 6 | 5 | 7 | 7 | 11 |
+| All features | 8 | 5 | 3 | 0 | 9 | 12 | 11 | 12 |
+
+If both roles and audit arrive, deferring everything costs 9 + 2 + 6 for additions and 9 for missing history. The total of 26 exceeds 8 for all features by 18. The loss of 9 assumes gaps are tolerable and assigns no recovery cost. With mandatory history, any strategy with gaps is infeasible in that future and drops out of consideration for covering every future.
+
+| Changed assumption | Minimum worst-case regret strategy | Worst regret |
+|---|---|---:|
+| Role migration costs 4 instead of 9 | Capture | 3 |
+| Missing history costs 0 instead of 9 | Roles or roles and capture (tie) | 6 |
+| Both changes | Capture | 3 |
+| Audit history must be complete | Roles and capture | 6 |
+
+HigherGraphen `hg_order` orders the four additive futures by requirement inclusion. The least upper bound of roles and audit contains both. Simplification, outsourcing and retirement are separate futures with removal costs. The model does not verify operational workflows for all seven futures.
+
+### What should we learn first?
+
+The [evaluator](futures/evaluate.py) assumes a definite answer before investment and recomputes minimax regret separately for the yes and no groups. Even the worse group improves from 6 to 2 if we know whether scoped roles will be needed. Knowing whether audit is needed or whether outsourcing or retirement will happen reduces 6 to 5. These upper bounds omit investigation cost and delay.
+
+With [assumed answer reliability and investigation costs](futures/information.json), `hg_voi` ranks asking the auditor first, checking the contract second and checking the roadmap third. This normalized information measure uses different units and objectives from regret. It supplies no probabilities to the cost matrix.
+
+The replay saves costs, regret, ties, exclusions and question results in `regret.json`. Reuse `out` from the replay to try different assumptions in a fresh directory.
+
+```bash
+trial=$(mktemp -d)
+cp "$out/context.json" "$out/histories.json" "$trial/"
+cp examples/design_debt/futures/paths.toml "$trial/"
+# Optionally edit costs in the trial copy of paths.toml.
+python3 -B examples/design_debt/futures/evaluate.py "$trial" "$trial/paths.toml"
+jq '.base | {choices, worst, questions}' "$trial/regret.json"
+```
+
+<a id="membership"></a>
+
+## Can we add B without losing A?
+
+For one user and organizations A and B, **store separate rows if multiple memberships become a requirement**. Overwriting loses A and rejecting the addition blocks the workflow. A hypothetical change alone gives little reason to migrate today. Recovering overwritten history later requires another record.
+
+- The [current specification](membership/v1.dsl) switches from A to B.
+- The [future specification](membership/v2.dsl) retains both. Either organization can be first. Introduce a separate operation if switching must remain available.
+- The [map](membership/map.txt) interprets rows as membership sets. All designs share state names and restrict reachable states through update rules. The auxiliary `joined` flag records the first join and prevents later writes in the rejecting design.
+
+The [input graph](membership/impact.json) assumes a chain from storage through writes and the read API to observing A after adding B. HigherGraphen `hg_slicing` returned all four elements (`truncated=false`) and excluded independent billing. Verify API changes and billing impact against the implementation separately. The graph is hand-authored.
+
+| Design and specification | `refine` | Can add B while in A? |
+|---|---|---|
+| [Overwrite](membership/overwrite.dsl), current | REFINES (0) | Outside current requirements |
+| Overwrite, future | REFINEMENT VIOLATION (1) | SATISFIED (0) |
+| [Reject](membership/reject.dsl), future | REFINES (0) | UNSATISFIED (1) |
+| [Separate rows](membership/rows.dsl), future | REFINES (0) | SATISFIED (0) |
+
+After `join_a` reaches `row_a`, overwriting with `add_b` reaches `row_b` where the requirement expects `two_rows`. Rejection disables the transition and leaves no violating update. Use `capability --must-enable` to require availability in every reachable A-only state. Separate rows yield `none → row_a → two_rows`.
+
+The checks cover finite executions and reachable model states. They leave adding A after B, concurrent updates, real DDL, API responses, migration and cost unchecked. Availability alone cannot guarantee completion in every environment.
 
 <a id="api"></a>
 
-## 決済APIでタイムアウトを失敗として扱えるか
+## Does a payment timeout mean failure?
 
-**判断**　決済が成立しても応答を失う可能性があるなら、タイムアウトを結果不明として返す。照会で未成立が確定するまでは再請求しない。既存クライアントがすべての失敗を再試行する場合、サーバー側の状態追加だけでは足りない。
+**Return an unknown outcome when a successful payment can lose its reply.** Wait for a definitive negative lookup before charging again. Clients that retry every failure also need a compatible policy.
 
-[依存グラフ](api/impact.json) から HigherGraphen MCP が抽出した確認対象は、応答の分類、結果照会、再試行方針と請求回数。領収書はこのグラフでは独立と仮定した。
+HigherGraphen MCP selected response mapping, lookup, retry policy and charge count from the [dependency graph](api/impact.json). Receipts are assumed independent.
 
-| モデル | 1注文の請求は最大1回という条件に対する check |
+| Model | `check` for at most one charge per order |
 |---|---|
-| [現行](api/current.dsl) 確定応答のみ | VERIFIED (0) |
-| [通信断を追加](api/blind.dsl) タイムアウトも拒否扱い | VIOLATION (1) |
-| [結果照会](api/lookup.dsl) 不明と拒否を区別 | VERIFIED (0) |
+| [Current](api/current.dsl), definitive replies only | VERIFIED (0) |
+| [Lost reply](api/blind.dsl), timeout treated as rejection | VIOLATION (1) |
+| [Lookup](api/lookup.dsl), distinguish unknown from rejected | VERIFIED (0) |
 
-反例は lose_reply で請求が1回成立して rejected になり、retry で2回目が成立する。修正案では次の3条件を capability で確認した（SATISFIED、終了コード0）。
+In the counterexample, `lose_reply` charges once and enters `rejected`. The next `retry` charges again. For the corrected design `capability` returns SATISFIED (0) for three requirements.
 
-- 応答喪失後に照会で決済済みと分かる経路がある。
-- リクエストが届かなかった場合に照会後に再試行できる経路がある。
-- 到達可能なすべての拒否状態で再試行できる。
+- A lookup can confirm payment after a lost reply.
+- A retry can follow lookup when the request never arrived.
+- Every reachable rejected state permits retry.
 
-照会は同じ注文の確定結果を正確に返すと仮定し、モデルでは請求回数を参照する。遅延した初回要求が後から成立する環境にはこの結論を適用できない。照会の完了保証、並行要求、実際の決済事業者の仕様は未確認。
+Lookup reads the modeled charge count and assumes an accurate final result for the same order. This reasoning fails if a delayed original request can still settle. Lookup completion, concurrent requests and real provider behavior remain unchecked.
 
 <a id="events"></a>
 
-## キャンセル理由を後から集計できるか
+## Can we report cancellation reasons later?
 
-**判断**　将来、顧客都合と在庫不足を区別する必要があり、イベントが唯一の記録なら、発行時に理由を保存する。既存イベントの理由は別の証拠がない限り「不明」として扱う。新しい項目の既定値で過去の理由を補うと誤集計になる。
+**Capture the reason at publication** if the event is the only record and future reports may distinguish customer requests from stock shortages. Treat older reasons as unknown unless other evidence exists. Applying a default retrospectively can distort reports.
 
-[依存グラフ](events/impact.json) で理由別集計から逆にたどると、HigherGraphen MCP は集計、イベントの内容、発行元を返した。通知も同じイベントを読むが、集計の入力にはならない。通知側の互換性は別途確認する。
+Tracing the [graph](events/impact.json) backward with HigherGraphen MCP selects the report, payload and producer. Notifications also consume the event but do not feed the report. Check their compatibility separately.
 
-| モデル | check |
+| Model | `check` |
 |---|---|
-| [現行](events/current.dsl) キャンセルの有無だけを要求 | VERIFIED (0) |
-| [理由の復元を要求](events/lossy.dsl) 保存内容は従来どおり | VIOLATION (1) |
-| [発行時に理由を記録](events/reason.dsl) | VERIFIED (0) |
+| [Current](events/current.dsl), cancellation status only | VERIFIED (0) |
+| [Recover reasons from unchanged records](events/lossy.dsl) | VIOLATION (1) |
+| [Save the reason at publication](events/reason.dsl) | VERIFIED (0) |
 
-異なる2注文を左右に置き、左は顧客都合、右は在庫不足で取り消す。注文IDを除いた観測値を（取消済み、在庫不足）とした。理由のない形式では両方が (true, false) になる。どちらも同じ入力なので、集計側だけを変更して両方の理由を正しく復元することはできない。
+Cancel one order at customer request and another for lack of stock. Excluding order IDs, observe (cancelled, out of stock). Both old records yield (true, false). A report receiving identical inputs cannot recover both reasons correctly.
 
-修正案では右だけが (true, true) になる。customer_cancel → stock_cancel で比較地点まで進めることも capability で確認した（SATISFIED、終了コード0）。固定した2件の例であり、任意の履歴や理由の追加、旧形式との混在、実際のシリアライズは未検証。
+With capture, only the second yields (true, true). The sequence `customer_cancel → stock_cancel` reaches the comparison point (SATISFIED, exit 0 from `capability`). These two cases leave arbitrary histories, new reasons, mixed versions and serialization unchecked.
 
-## 今変更するか、先送りするか
+## Decide what to change now
 
-| 領域 | 今の負担と互換性 | 先送りした場合 |
+| Area | Cost and compatibility today | Consequences of waiting |
 |---|---|---|
-| 所属 | 関連テーブルへの移行、更新処理と単一IDを返すAPIの見直し。単一所属が続く間は制約の維持も必要 | 現在の所属は後から移せる。上書き前の履歴は別記録がないと戻せない |
-| 決済 | 結果照会とクライアントの分岐が増える。失敗時に自動再試行する旧版の扱いを決める | 応答喪失が起こり得るなら二重請求は現在の問題。照会導入まで自動再試行を止める案は復旧の手間が増える |
-| イベント | 発行時に理由を保存し、既存の読み手が新項目を受け入れるか確認する | 集計機能は後から作れる。記録を始める前の理由は復元できない |
+| Membership | Migrate to a join table, revise writes and a single-ID API, enforce single membership while required | Current values can migrate later. Overwritten history needs another source |
+| Payments | Add lookup and client branching, address older automatic retries | Lost replies already risk double charges. Suspending retries increases recovery work |
+| Events | Record reasons and check reader compatibility | Reports can wait. Earlier reasons may be lost permanently |
 
-### イベントの変更候補を絞る
+### Narrow down event changes
 
-[被覆問題](events/coverage.json) は「記録する」「読み出す」の両方を満たす候補を探す。イベントへの追記とデコードを各1、別台帳の作成と結合を各2と仮定すると、hg_optimization の hitting_set は tag と decode を選んだ（合計2、exact=true）。この最小性は入力した候補と重みの範囲に限る。記録方式と読み出し方式の互換性は被覆だけでは保証されない。ここでは両方がイベント方式であり、上の理由保存モデルで2件を区別できることを確認した。
+The [coverage problem](events/coverage.json) requires recording and reading. Assume tagging and decoding cost one each, and a separate ledger and join cost two each. The `hg_optimization` hitting set chooses `tag` and `decode` (total 2, `exact=true`). Minimality applies to these candidates and weights. Coverage alone cannot guarantee compatible formats. Here both use events and the model distinguishes the two records.
 
-[導入時期の比較](events/options.json) では、記録と集計を各1作業と仮定した。集計が必要になった場合の残作業と、導入までに発生した取消理由を失うかを別々に評価した。
+The [timing comparison](events/options.json) assigns one unit each to capture and reporting. It evaluates remaining work if reports become necessary and the loss of reasons in the meantime.
 
-| 案 | 今の作業 | 残作業 | 理由の損失 |
+| Strategy | Work now | Work later | Reasons lost |
 |---|---:|---:|---|
-| defer すべて延期 | 0 | 2 | あり |
-| capture 記録を先行 | 1 | 1 | なし |
-| full 同時導入 | 2 | 0 | なし |
-| reader_only 集計を先行 | 1 | 1 | あり |
+| defer | 0 | 2 | Yes |
+| capture | 1 | 1 | No |
+| full | 2 | 0 | No |
+| reader_only | 1 | 1 | Yes |
 
-pareto の結果では集計先行だけが候補から外れた。同じ作業数で記録先行なら情報を残せる。将来の集計が未確定で、今からの記録を残す価値があるなら記録先行を選ぶ。数値は実測工数ではなく、保存費用や仕様変更の確率も含まない。
+Only `reader_only` drops off the Pareto frontier. Capture preserves information for the same work. Choose it if future reporting is uncertain and preserving reasons now is worthwhile. These illustrative counts exclude storage costs and probabilities.
 
-## 検出力の確認
-
-Python 3 で次を実行する。通常の再実行が成功した後、一時コピーを毎回作り直し、各変更が対応する履歴の検査で失敗することを確認する。
+## Test whether the checks catch regressions
 
 ```bash
 python3 -B examples/design_debt/test_mutations.py
 ```
 
-- 初回所属 join_b を削除すると、必要な操作名を解決できなくなる。
-- lookup_paid の戻り先を unknown に変えると、照会できても done に進まない。
-- 在庫不足の記録を省き first_saved に留めると、両件保存後の不変条件が評価されない。操作列が実行できても both_saved への到達と保存内容の照合で失敗する。
+After a successful replay, the test makes a fresh temporary copy per change and checks that the corresponding history fails.
+
+- Removing the initial `join_b` leaves a required action unresolved.
+- Returning from `lookup_paid` to `unknown` prevents reaching `done`.
+- Omitting the stock reason and staying in `first_saved` bypasses the invariant for two saved records. The sequence can run, but the checks for `both_saved` and stored values fail.
