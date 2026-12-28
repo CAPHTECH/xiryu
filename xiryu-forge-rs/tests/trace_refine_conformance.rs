@@ -1137,3 +1137,336 @@ forbid false
     assert!(!j.contains("\"property_warnings\""));
     assert!(!j.contains("\"spec_domain\""));
 }
+
+/// Oracle: Codex #138 Blocker #1, `trace_refine.py:2152-2157` — actionless specs require `s != c`
+/// for `<trans>` edges and exclude self-loops from reachable transitions; unchanged state with
+/// non-decreasing rank MUST fail with `STUTTER_NOT_DECREASING` (exit 1), even when `trans next.x == x`.
+#[test]
+fn actionless_trans_requires_state_change_and_enforces_rank() {
+    let engine = DefaultTraceRefineEngine;
+    let spec = "\
+mode bmc
+steps 4
+int x 0..2
+init x == 0
+trans next.x == x
+forbid false
+";
+    let obs = format!("schema = \"{OBS_SCHEMA}\"\nrank = \"$.r\"\n[map]\nx = \"$.x\"\n");
+    let trace = r#"{"steps":[{"state":{"x":0,"r":0}},{"state":{"x":0,"r":0}}]}"#;
+    let report = engine
+        .run(&base_req(spec, &obs, trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("actionless non-decreasing stutter must return report");
+    assert_eq!(report.status, TraceRefineStatus::RefinementViolated);
+    assert_eq!(report.exit_code, 1);
+    assert_eq!(report.traces[0].reason_code, Some(ReasonCode::StutterNotDecreasing));
+    assert_eq!(report.coverage.reachable_transitions, Some(0));
+}
+
+/// Oracle: Codex #138 Blocker #2, `trace_refine.py:1691-1692` — `outcome: "rejected"` without an
+/// `action` (missing or `null`) MUST be rejected with exit 2 (never silently pass).
+#[test]
+fn rejected_outcome_requires_action_exit_2() {
+    let engine = DefaultTraceRefineEngine;
+    for trace in [
+        r#"{"steps":[{"state":{"state":"idle"}},{"outcome":"rejected","state":{"state":"idle"}}]}"#,
+        r#"{"steps":[{"state":{"state":"idle"}},{"action":null,"outcome":"rejected","state":{"state":"idle"}}]}"#,
+    ] {
+        let err = engine
+            .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+            .expect_err("rejected outcome without action must fail with exit 2");
+        assert_eq!(err.exit_code(), 2);
+    }
+}
+
+/// Oracle: Codex #138 Blocker #3, `trace_refine.py:2523-2532` — `prefix_cnf` + SAT replay apply
+/// `trans` ONLY to non-stutter alternatives:
+/// (a) stutter violating `trans` is still explainable (prefix cross-check SAT succeeds), and
+/// (b) actionless state-changing transition with decreasing rank is explainable.
+#[test]
+fn prefix_cnf_applies_trans_only_to_non_stutter_alternatives() {
+    let engine = DefaultTraceRefineEngine;
+
+    // (a) Step 0 -> 1 is a valid stutter violating `trans next.x != x`; step 1 -> 2 fails rank.
+    let spec = "\
+mode bmc
+steps 4
+int x 0..2
+init x == 0
+trans next.x != x
+forbid false
+";
+    let obs = format!("schema = \"{OBS_SCHEMA}\"\nrank = \"$.r\"\n[map]\nx = \"$.x\"\n");
+    let trace_a = r#"{"steps":[
+      {"state":{"x":0,"r":2}},
+      {"state":{"x":0,"r":1}},
+      {"state":{"x":0,"r":1}}
+    ]}"#;
+    let mut req_a = base_req(spec, &obs, trace_a);
+    req_a.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    let cert_a = FakeCertifier::accept(0);
+    let report_a = engine
+        .run(&req_a, &XryLoader::ok(), &cert_a, &FakeSink::default())
+        .expect("stutter violating trans in prefix 0..1 must pass SAT cross-check");
+    assert_eq!(report_a.status, TraceRefineStatus::RefinementViolated);
+    assert_eq!(report_a.traces[0].reason_code, Some(ReasonCode::StutterNotDecreasing));
+    assert_eq!(cert_a.sat_calls.borrow().len(), 1);
+    assert_eq!(cert_a.unsat_calls.borrow().len(), 1);
+
+    // (b) Actionless transition x: 0 -> 1 with decreasing rank (2 -> 1), then failing rank (1 -> 1).
+    let trace_b = r#"{"steps":[
+      {"state":{"x":0,"r":2}},
+      {"state":{"x":1,"r":1}},
+      {"state":{"x":1,"r":1}}
+    ]}"#;
+    let mut req_b = base_req(spec, &obs, trace_b);
+    req_b.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    let cert_b = FakeCertifier::accept(0);
+    let report_b = engine
+        .run(&req_b, &XryLoader::ok(), &cert_b, &FakeSink::default())
+        .expect("actionless transition with decreasing rank in prefix 0..1 must pass SAT cross-check");
+    assert_eq!(report_b.status, TraceRefineStatus::RefinementViolated);
+    assert_eq!(report_b.traces[0].reason_code, Some(ReasonCode::StutterNotDecreasing));
+    assert_eq!(cert_b.sat_calls.borrow().len(), 1);
+    assert_eq!(cert_b.unsat_calls.borrow().len(), 1);
+}
+
+/// Oracle: Codex #138 Major #4 — certificate stem uses flattened report trace index across
+/// partitions (not input-file index), so two failing partitions of one file emit `trace0` & `trace1`.
+#[test]
+fn partitioned_traces_use_distinct_flattened_certificate_stems() {
+    let engine = DefaultTraceRefineEngine;
+    let obs = format!("schema = \"{OBS_SCHEMA}\"\npartition_by = \"$.id\"\n[map]\nstate = \"$.state\"\n");
+    let trace = r#"{"steps":[
+      {"state":{"id":"a","state":"idle"}},
+      {"state":{"id":"b","state":"idle"}},
+      {"action":"finish","state":{"id":"a","state":"idle"}},
+      {"action":"finish","state":{"id":"b","state":"idle"}}
+    ]}"#;
+    let mut req = base_req(SIMPLE_SPEC, &obs, trace);
+    req.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    let sink = FakeSink::default();
+
+    let report = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &sink)
+        .expect("two failing partitions must return report");
+    assert_eq!(report.traces.len(), 2);
+    let stems: Vec<String> = sink.certs_written.borrow().iter().map(|(_, s)| s.clone()).collect();
+    assert_eq!(stems, vec!["trace0", "trace1"]);
+}
+
+/// Oracle: Codex #138 Major #6 — defer ALL cert writes until every cert AND dynamic `--strict-obs`
+/// audit pass: accepted-then-rejected, rejected-then-accepted, and dynamic strict-obs failure
+/// MUST all write ZERO certificate files.
+#[test]
+fn deferred_cert_writes_prevent_partial_writes_on_reject_or_strict_obs() {
+    struct SeqCertifier {
+        outcomes: RefCell<std::collections::VecDeque<KernelCertResult>>,
+    }
+    impl KernelCertifier for SeqCertifier {
+        fn check_sat(&self, cnf: &CompiledCnf) -> Result<KernelSatResult, TraceRefineError> {
+            Ok(solve_dpll(cnf))
+        }
+        fn certify_unsat(&self, _cnf: &CompiledCnf) -> Result<KernelCertResult, TraceRefineError> {
+            Ok(self.outcomes.borrow_mut().pop_front().unwrap_or(KernelCertResult::Rejected {
+                detail: "unexpected".to_owned(),
+            }))
+        }
+    }
+
+    let engine = DefaultTraceRefineEngine;
+    let ok_cert = || KernelCertResult::Accepted {
+        cnf_bytes: b"p cnf 1 1\n1 0\n-1 0\n".to_vec(),
+        drat_bytes: b"0\n".to_vec(),
+    };
+    let bad_cert = || KernelCertResult::Rejected { detail: "rejected".to_owned() };
+    let bad_trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"finish","state":{"state":"idle"}}]}"#;
+
+    // 1. Accepted then Rejected -> exit 4, 0 certs written.
+    let mut req1 = base_req(SIMPLE_SPEC, SIMPLE_OBS, bad_trace);
+    req1.traces.push(TraceInput { name: "t2.json".to_owned(), text: bad_trace.to_owned() });
+    req1.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    let sink1 = FakeSink::default();
+    let seq1 = SeqCertifier { outcomes: RefCell::new([ok_cert(), bad_cert()].into()) };
+    let r1 = engine.run(&req1, &XryLoader::ok(), &seq1, &sink1).expect("must return REJECTED report");
+    assert_eq!(r1.status, TraceRefineStatus::Rejected);
+    assert_eq!(r1.exit_code, 4);
+    assert!(sink1.certs_written.borrow().is_empty());
+
+    // 2. Rejected then Accepted -> exit 4, 0 certs written.
+    let sink2 = FakeSink::default();
+    let seq2 = SeqCertifier { outcomes: RefCell::new([bad_cert(), ok_cert()].into()) };
+    let r2 = engine.run(&req1, &XryLoader::ok(), &seq2, &sink2).expect("must return REJECTED report");
+    assert_eq!(r2.status, TraceRefineStatus::Rejected);
+    assert_eq!(r2.exit_code, 4);
+    assert!(sink2.certs_written.borrow().is_empty());
+
+    // 3. Dynamic `--strict-obs` failure (EXCESSIVE_IGNORE: ignored > read) -> exit 2, 0 certs written.
+    let ign_obs = format!(
+        "schema = \"{OBS_SCHEMA}\"\nignore = [\"$.a\", \"$.b\"]\n[map]\nstate = \"$.state\"\n"
+    );
+    let ign_trace = r#"{"steps":[{"state":{"state":"idle","a":1,"b":2}},{"action":"finish","state":{"state":"idle","a":1,"b":2}}]}"#;
+    let mut req3 = base_req(SIMPLE_SPEC, &ign_obs, ign_trace);
+    req3.strict_obs = true;
+    req3.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    let sink3 = FakeSink::default();
+    let err = engine
+        .run(&req3, &XryLoader::ok(), &FakeCertifier::accept(0), &sink3)
+        .expect_err("dynamic --strict-obs EXCESSIVE_IGNORE must fail with exit 2");
+    assert_eq!(err.exit_code(), 2);
+    assert!(sink3.certs_written.borrow().is_empty());
+}
+
+/// Oracle: Codex #138 Major #7, `trace_refine.py:1661-1703` — strict raw trace validation rejects
+/// `outcome: null`, unknown record keys, and lone surrogates with exit 2; `outcome: "error"` with
+/// `state: null` returns `REFINEMENT_VIOLATED` (`OUTCOME_ERROR`, exit 1); non-object snapshots are
+/// preserved for `obs.toml` evaluation.
+#[test]
+fn strict_raw_trace_validation_and_outcome_error_null_state() {
+    let engine = DefaultTraceRefineEngine;
+
+    for bad in [
+        r#"{"steps":[{"state":{"state":"idle"}},{"outcome":null,"state":{"state":"idle"}}]}"#,
+        r#"{"steps":[{"state":{"state":"idle"},"detail":"extra"}]}"#,
+        "{\"steps\":[{\"state\":{\"state\":\"idle\",\"x\":\"\\ud800\"}}]}",
+    ] {
+        let err = engine
+            .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, bad), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+            .expect_err("invalid raw trace record must fail with exit 2");
+        assert_eq!(err.exit_code(), 2);
+    }
+
+    // `outcome: "error"` with `state: null` -> OUTCOME_ERROR (exit 1), NOT INVALID_TRACE (exit 5).
+    let err_null = r#"{"steps":[{"state":{"state":"idle"}},{"outcome":"error","state":null}]}"#;
+    let r = engine
+        .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, err_null), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("outcome error with null state must yield REFINEMENT_VIOLATED");
+    assert_eq!(r.status, TraceRefineStatus::RefinementViolated);
+    assert_eq!(r.exit_code, 1);
+    assert_eq!(r.traces[0].reason_code, Some(ReasonCode::OutcomeError));
+
+    // Non-object snapshot (e.g. string `"idle"`) is valid input to `obs.toml` (`$`).
+    let scalar_obs = format!("schema = \"{OBS_SCHEMA}\"\n[map]\nstate = \"$\"\n");
+    let scalar_trace = r#"{"steps":[{"state":"idle"}]}"#;
+    let ok = engine
+        .run(&base_req(SIMPLE_SPEC, &scalar_obs, scalar_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("non-object snapshot must be accepted by strict validator");
+    assert_eq!(ok.status, TraceRefineStatus::Conforms);
+}
+
+/// Oracle: Codex #138 Major #8, `trace_refine.py:1732-1755` — `partition_by` rejects `bool` keys
+/// (exit 2), checks key-type homogeneity PER TRACE FILE (not across separate files), and preserves
+/// first-seen key order.
+#[test]
+fn partition_by_rejects_bool_and_checks_key_kind_per_file() {
+    let engine = DefaultTraceRefineEngine;
+    let obs = format!("schema = \"{OBS_SCHEMA}\"\npartition_by = \"$.id\"\n[map]\nstate = \"$.state\"\n");
+
+    let bool_trace = r#"{"steps":[{"state":{"id":true,"state":"idle"}}]}"#;
+    let err = engine
+        .run(&base_req(SIMPLE_SPEC, &obs, bool_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect_err("bool partition_by key must fail with exit 2");
+    assert_eq!(err.exit_code(), 2);
+
+    // File 1 uses string keys, File 2 uses integer keys -> VALID (per-file homogeneity)!
+    let mut req = base_req(
+        SIMPLE_SPEC,
+        &obs,
+        r#"{"steps":[{"state":{"id":"z","state":"idle"}},{"state":{"id":"a","state":"idle"}}]}"#,
+    );
+    req.traces.push(TraceInput {
+        name: "ints.json".to_owned(),
+        text: r#"{"steps":[{"state":{"id":1,"state":"idle"}}]}"#.to_owned(),
+    });
+    let r = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("separate files with str vs int partition keys must succeed");
+    assert_eq!(r.status, TraceRefineStatus::Conforms);
+    assert_eq!(r.traces.len(), 3);
+    assert!(r.traces[0].trace.contains("[\"z\"]"));
+    assert!(r.traces[1].trace.contains("[\"a\"]"));
+    assert!(r.traces[2].trace.contains("[1]"));
+}
+
+/// Oracle: Codex #138 Major #9, `trace_refine.py:2856-2890` — reachability is computed
+/// independently of `check_init`: `--no-check-init` still reports `reachable_transitions` and
+/// `transitions_outside_reachable` (without failing closed).
+#[test]
+fn reachability_computed_independently_of_check_init() {
+    let engine = DefaultTraceRefineEngine;
+    let spec = "\
+mode bmc
+steps 4
+enum state = a | b | c
+init state == a
+action ab: state == a => next.state == b
+action bc: state == b => next.state == c
+action ca: state == c => next.state == a
+forbid false
+";
+    let mut req = base_req(
+        spec,
+        SIMPLE_OBS,
+        r#"{"steps":[{"state":{"state":"b"}},{"action":"bc","state":{"state":"c"}}]}"#,
+    );
+    req.check_init = false;
+    let r = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("--no-check-init must compute reachability");
+    assert_eq!(r.status, TraceRefineStatus::Conforms);
+    assert_eq!(r.coverage.reachable_abstract_states, Some(3));
+    assert_eq!(r.coverage.reachable_transitions, Some(3));
+    assert_eq!(r.coverage.transitions_covered, Some(1));
+    assert_eq!(r.coverage.transitions_outside_reachable, Some(0));
+
+    // When reachability budget is exhausted -> fields remain `None`.
+    let mut budget_req = req;
+    budget_req.reach_budget = 0;
+    let r_exhausted = engine
+        .run(&budget_req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("exhausted reach_budget must return report with None fields");
+    assert_eq!(r_exhausted.coverage.reachable_transitions, None);
+    assert_eq!(r_exhausted.coverage.transition_coverage_ratio, None);
+}
+
+/// Oracle: Codex #138 Minor #10, CPython 3.13 `argparse` — once `TRACE+` is interrupted by an
+/// option flag, trailing positionals MUST be rejected as unrecognized arguments (exit 2).
+#[test]
+fn trace_plus_does_not_resume_after_option() {
+    let engine = DefaultTraceRefineEngine;
+    assert!(matches!(
+        engine.classify_dispatch(&argv(&["s.xry", "obs.toml", "t1.json", "--json", "t2.json"])),
+        DispatchDecision::Unrecognized(_)
+    ));
+}
+
+/// Oracle: Codex #138 Minor #11, `trace_refine.py:2241-2246` — multiple forbids satisfied at the
+/// same step produce ONE `PropertyWarning` for that step joining sorted texts with `" | "`.
+#[test]
+fn multi_forbid_emits_single_combined_warning_per_step() {
+    let engine = DefaultTraceRefineEngine;
+    let spec = "\
+mode bmc
+steps 2
+enum vis = a | b
+var s1
+var s2
+init vis == a and (s1 <-> s2)
+forbid s1
+forbid s2
+";
+    let obs = format!("schema = \"{OBS_SCHEMA}\"\nhidden = [\"s1\", \"s2\"]\n[map]\nvis = \"$.v\"\n");
+    let mut req = base_req(spec, &obs, r#"{"steps":[{"state":{"v":"a"}}]}"#);
+    req.check_properties = true;
+    let r = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("partial multi-forbid must stay CONFORMS");
+    assert_eq!(r.status, TraceRefineStatus::Conforms);
+    assert_eq!(r.traces[0].property_warnings.len(), 1);
+    assert_eq!(r.traces[0].property_warnings[0].step, 0);
+    assert_eq!(r.traces[0].property_warnings[0].forbid, "s1 | s2");
+    assert_eq!(
+        r.traces[0].property_warnings[0].detail,
+        "1 of 2 explanations satisfy a forbid"
+    );
+}

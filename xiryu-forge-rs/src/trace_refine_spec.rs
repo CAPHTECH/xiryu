@@ -29,7 +29,10 @@
 //!     [`DispatchDecision::Error`] (exit 2), matching `trace_refine.py:_run_trace_refine_cli`.
 //!   - After `--`, tokens are strictly positional; `trace refine -- --concurrent obs.toml t.json`
 //!     returns [`DispatchDecision::Native`] with `spec == "--concurrent"`.
-//!   - README `cli-coverage` stays `delegated` until Step 3 completes native concurrent support.
+//!   - Serial `xiryu trace refine` runs natively in Step 1 (`cli-coverage` splits
+//!     `` `trace refine` `` native and `` `trace refine --concurrent` `` delegated; `trace attest`
+//!     remains delegated until Step 2). Kernel DRAT proof rejection returns exit code `4`
+//!     (`REJECTED`).
 //!
 //! - **`[Q3]` Preservation of `xiryu-forge/trace_refine.py`**:
 //!   `trace_refine.py` is kept untouched so `delegate.py` continues serving `--concurrent`,
@@ -43,6 +46,9 @@
 //!   `--concurrent`, `--json`.
 //!   Positionals: `SPEC` (1), `OBS` (1), `TRACE` (1 or more).
 //!   Ambiguous prefixes (e.g. `--js`) return [`DispatchDecision::Error`] (exit 2).
+//!   **CPython 3.13 `TRACE+` positional termination**: once `TRACE+` has started and a subsequent
+//!   option flag terminates it, further post-option positionals MUST NOT resume `TRACE+` — they
+//!   are rejected as unrecognized arguments (exit 2), e.g. `SPEC OBS TRACE --json TRACE` -> exit 2.
 //!   `SPEC` and `OBS` MUST NOT be stdin targets (`-`, `/dev/stdin`, `/dev/fd/0`, `/proc/<pid>/fd/0`);
 //!   at most one `TRACE` may be stdin (exit 2).
 //!   Before invoking [`SpecLoader`] or [`KernelCertifier`], [`ReportSink::check_output_path`] MUST
@@ -78,13 +84,28 @@
 //!   - When `failing_prefix_length >= 2`, the engine MUST first encode prefix `length - 1` and call
 //!     [`KernelCertifier::check_sat`]. A non-SAT outcome or failed concrete replay is an
 //!     encoder/checker disagreement -> [`TraceRefineError::Error`] (exit 2), writing **no** files.
+//!   - **Exact step disjunction (`trace_refine.py:2523-2532`)**:
+//!     - `outcome == "rejected"` (requires `action` = `Some`): `not a.guard and same`.
+//!     - `action == Some(a)`: `a.guard and a.effect and *spec.transitions`.
+//!     - `action == None` with actions: `same or OR(a.guard and a.effect and *spec.transitions)`
+//!       (`spec.transitions` applies ONLY to non-stutter alternatives, never to `same`).
+//!     - `action == None` without actions: `same or (not same and *spec.transitions)`.
+//!     - When `!stutter_ok` (rank did not strictly decrease): additionally assert `not same`.
+//!   - **Certificate stem numbering & deferred atomic publication**:
+//!     - Certificate stem index uses the **flattened report trace index** (`results.len()` before
+//!       each partition), NOT the input-file index `ti`, so two failing partitions of one file
+//!       produce `trace0.{cnf,drat}` and `trace1.{cnf,drat}`.
+//!     - The engine MUST defer ALL [`ReportSink::write_certificate`] calls until every trace /
+//!       partition certificate has been checked, dynamic `--strict-obs` audit (incl.
+//!       `EXCESSIVE_IGNORE`) has passed, and reachability self-check has passed. If ANY trace
+//!       returns [`KernelCertResult::Rejected`] (exit 4) or any error (exit 2), **zero**
+//!       certificate files may be written.
 //!   - The engine then encodes prefix `length` and calls [`KernelCertifier::certify_unsat`].
-//!   - On [`KernelCertResult::Accepted`], the engine calls [`ReportSink::write_certificate`] and
-//!     records [`CertificateStatus::KernelAccepted`].
-//!   - On [`KernelCertResult::Rejected`], the engine MUST NOT call
-//!     [`ReportSink::write_certificate`], MUST record [`CertificateStatus::KernelRejected`], and
-//!     the run MUST finish with [`TraceRefineStatus::Rejected`] (exit 4) unless superseded by
-//!     `INVALID_TRACE` (5).
+//!   - On [`KernelCertResult::Accepted`], the engine stages `(stem, cnf_bytes, drat_bytes)` and
+//!     records [`CertificateStatus::KernelAccepted`]; files are written only after all checks pass.
+//!   - On [`KernelCertResult::Rejected`], the engine records [`CertificateStatus::KernelRejected`],
+//!     writes **zero** certificate files across the whole run, and finishes with
+//!     [`TraceRefineStatus::Rejected`] (exit 4) unless superseded by `INVALID_TRACE` (5).
 //!   - Non-certifiable violations (e.g. `OUTCOME_ERROR`, `RANK_NEGATIVE`, `REJECTED_RANK_INCREASED`)
 //!     record [`CertificateStatus::NotApplicable`].
 //!   - Note: Python `trace_refine.py:2619` exited `2` on kernel rejection; Step 1 native contract
@@ -100,9 +121,25 @@
 //!     it sets reachable coverage fields to `None` rather than inventing a denominator.
 //!   - Specs with `taken(...)` action references in step formulas return [`TraceRefineError::Error`]
 //!     (exit 2).
-//!   - `outcome` values: `"applied"` (default), `"rejected"` (guard false, state unchanged, rank
-//!     must not increase), `"error"` (immediate `REFINEMENT_VIOLATED` / `OUTCOME_ERROR` without
-//!     projecting the snapshot). Step 0 must not specify an `outcome` other than `"applied"`.
+//!   - `outcome` values: `"applied"` (default when key is **absent**; explicit `"outcome": null`
+//!     is rejected with exit 2), `"rejected"` (MUST name an `action`; missing/null `action` is
+//!     rejected with exit 2; guard false, state unchanged, rank must not increase), `"error"`
+//!     (immediate `REFINEMENT_VIOLATED` / `OUTCOME_ERROR` without projecting the snapshot, even
+//!     when `"state": null`). Step 0 must not specify an `outcome` other than `"applied"` (or
+//!     absent).
+//!   - Raw trace JSON/JSONL parsing MUST use strict JSON rules matching `conformance::strict_json`
+//!     (rejecting duplicate keys, `NaN`/`Infinity`, lone surrogates, and excessive decimal
+//!     exponents), reject unknown record keys (only `state`, `action`, `outcome` allowed), and
+//!     preserve arbitrary JSON values in `state` (non-object snapshots are valid input to `obs.toml`).
+//!   - **Actionless `<trans>` edges (`trace_refine.py:2152-2157`)**:
+//!     When a spec has no actions, an unlabelled step adds `<stutter>` if `s == c` (without checking
+//!     `spec.transitions`), and adds `<trans>` ONLY if `s != c` and all `spec.transitions` hold.
+//!     Reachable transitions for actionless specs likewise exclude self-loops (`c != s`).
+//!     If `s == c` and rank does not strictly decrease, the edge is blocked (`STUTTER_NOT_DECREASING`).
+//!   - **`partition_by` rules (`trace_refine.py:1732-1755`)**:
+//!     Partition keys MUST be strings or integers (`bool` is rejected with exit 2). Key-type
+//!     homogeneity (`str` vs `int`) is checked **per input TRACE file** (not across separate files),
+//!     and partitions are grouped in O(n) preserving first-seen key order.
 //!   - Backward pruning retains only states/edges on complete explanations. `abstract` is `Some`
 //!     iff `explained_belief_size == 1`; `certain_label` is `Some` iff every surviving edge at that
 //!     step has the exact same single label.
@@ -112,8 +149,10 @@
 //!   surviving paths in the pruned belief graph. If every complete explanation passes through a
 //!   forbidden state, the trace is [`TraceRefineStatus::PropertyViolated`] with
 //!   [`ReasonCode::ForbidReached`] (exit 1) and `failed_step` = first dead step. If only some
-//!   explanations hit a forbid, the trace stays `CONFORMS` and records `property_warnings` plus a
-//!   `FORBID_POSSIBLE` entry in `assurance_warnings`.
+//!   explanations hit a forbid, the trace stays `CONFORMS` and records **one** `PropertyWarning`
+//!   **per step** (not per forbid) with `forbid = sorted_unique_texts.join(" | ")` and
+//!   `detail = "{hits} of {explained} explanations satisfy a forbid"` (`trace_refine.py:2241-2246`),
+//!   plus a matching `FORBID_POSSIBLE` entry in `assurance_warnings`.
 //!
 //! - **`[Q9]` Report schema (`xiryu-trace-refine/v1`), coverage, premises & JSON parity**:
 //!   - `schema == "xiryu-trace-refine/v1"`. `assurance` always discloses dynamic conformance of
@@ -126,7 +165,10 @@
 //!     cur_abs)` edges ONLY when both endpoints are uniquely determined (`Some`) AND
 //!     `certain_label` is `Some(lab)` where `lab != STUTTER_LABEL && lab != REJECTED_LABEL`.
 //!     `transition_coverage_ratio` is rounded to 4 decimal places (`(x * 10_000.0).round() /
-//!     10_000.0`) when `reachable_transitions > 0`, and `None` otherwise.
+//!     10_000.0`) when `reachable_transitions > 0`, and `None` otherwise. Reachability MUST be
+//!     computed **independently** of `check_init` (report `transitions_outside_reachable` even
+//!     under `--no-check-init`, return `None` fields on budget exhaustion, and fail closed with
+//!     [`TraceRefineError::Error`] exit 2 when `check_init && transitions_outside_reachable > 0`).
 //!   - **Transitivity premises & warnings (`trace_refine.py:2844-2853, 2925-2934`)**:
 //!     `premises.max_abstract_depth_upper_bound` is the maximum across `CONFORMS` /
 //!     `PROPERTY_VIOLATED` traces of the count of steps (`index > 0`) whose `explanations` are NOT
