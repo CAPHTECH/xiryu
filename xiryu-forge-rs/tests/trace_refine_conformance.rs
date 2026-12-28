@@ -1,0 +1,740 @@
+//! Persistent BoDD conformance tests for `trace_refine_spec::TraceRefineEngine`
+//! (Issue #457 Step 1: native serial `xiryu trace refine`).
+//!
+//! Every assertion cites its resolved Phase A decision (`[Q1]`..`[Q9]`) or `trace_refine.py`
+//! parity oracle. In Phase A these tests compile cleanly against the empty `todo!()` Hole stubs in
+//! `trace_refine_impl.rs` and are executed in Phase B.
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+
+use xiryu_forge_rs::cnf::CompiledCnf;
+use xiryu_forge_rs::conformance::Names;
+use xiryu_forge_rs::trace_refine_impl::DefaultTraceRefineEngine;
+use xiryu_forge_rs::trace_refine_spec::{
+    CertificateStatus, DispatchDecision, KernelCertResult, KernelCertifier, KernelSatResult,
+    LoadedSpec, ReasonCode, RefineRequest, ReportSink, SpecLoader, TraceInput, TraceRefineEngine,
+    TraceRefineError, TraceRefineStatus, OBS_SCHEMA, SCHEMA_VERSION,
+};
+use xiryu_forge_rs::xry_parser::parse_xry_spec;
+
+// ------------------------------------------------------------------ Test Doubles (Ports)
+
+struct XryLoader {
+    calls: Cell<usize>,
+    override_err: Option<TraceRefineError>,
+}
+
+impl XryLoader {
+    fn ok() -> Self {
+        Self { calls: Cell::new(0), override_err: None }
+    }
+
+    fn err(e: TraceRefineError) -> Self {
+        Self { calls: Cell::new(0), override_err: Some(e) }
+    }
+}
+
+impl SpecLoader for XryLoader {
+    fn load_spec(
+        &self,
+        spec_text: &str,
+        _base_dir: Option<&Path>,
+        _source_name: Option<&str>,
+        domain: Option<&str>,
+        _spec_path: Option<&Path>,
+    ) -> Result<LoadedSpec, TraceRefineError> {
+        self.calls.set(self.calls.get() + 1);
+        if let Some(e) = &self.override_err {
+            return Err(e.clone());
+        }
+        let spec = parse_xry_spec(spec_text).map_err(TraceRefineError::Spec)?;
+        let names = Names::xry(&spec);
+        Ok(LoadedSpec {
+            spec,
+            names,
+            domain: domain.map(str::to_owned),
+            domain_expr_count: 0,
+        })
+    }
+}
+
+struct FakeCertifier {
+    sat_calls: RefCell<Vec<usize>>,
+    unsat_calls: RefCell<Vec<usize>>,
+    sat_result: KernelSatResult,
+    unsat_result: KernelCertResult,
+}
+
+impl FakeCertifier {
+    fn accept(sat_assignment_len: usize) -> Self {
+        Self {
+            sat_calls: RefCell::new(Vec::new()),
+            unsat_calls: RefCell::new(Vec::new()),
+            sat_result: KernelSatResult::Sat(vec![false; sat_assignment_len]),
+            unsat_result: KernelCertResult::Accepted {
+                cnf_bytes: b"p cnf 1 1\n1 0\n-1 0\n".to_vec(),
+                drat_bytes: b"0\n".to_vec(),
+            },
+        }
+    }
+
+    fn reject() -> Self {
+        Self {
+            sat_calls: RefCell::new(Vec::new()),
+            unsat_calls: RefCell::new(Vec::new()),
+            sat_result: KernelSatResult::Sat(vec![]),
+            unsat_result: KernelCertResult::Rejected {
+                detail: "DRAT proof rejected by xiryu-kernel".to_owned(),
+            },
+        }
+    }
+}
+
+impl KernelCertifier for FakeCertifier {
+    fn check_sat(&self, cnf: &CompiledCnf) -> Result<KernelSatResult, TraceRefineError> {
+        self.sat_calls.borrow_mut().push(cnf.steps);
+        match &self.sat_result {
+            KernelSatResult::Sat(v) if v.is_empty() && cnf.num_vars > 0 => {
+                Ok(KernelSatResult::Sat(vec![false; cnf.num_vars]))
+            }
+            other => Ok(other.clone()),
+        }
+    }
+
+    fn certify_unsat(&self, cnf: &CompiledCnf) -> Result<KernelCertResult, TraceRefineError> {
+        self.unsat_calls.borrow_mut().push(cnf.steps);
+        Ok(self.unsat_result.clone())
+    }
+}
+
+#[derive(Default)]
+struct FakeSink {
+    check_calls: Cell<usize>,
+    certs_written: RefCell<Vec<(PathBuf, String)>>,
+    json_written: RefCell<Vec<(String, String)>>,
+    stdout: RefCell<String>,
+    reject_path: Option<String>,
+}
+
+impl FakeSink {
+    fn rejecting(msg: &str) -> Self {
+        Self { reject_path: Some(msg.to_owned()), ..Self::default() }
+    }
+}
+
+impl ReportSink for FakeSink {
+    fn check_output_path(
+        &self,
+        json_out: Option<&str>,
+        certificate_dir: Option<&Path>,
+        inputs: &[&str],
+    ) -> Result<(), TraceRefineError> {
+        self.check_calls.set(self.check_calls.get() + 1);
+        if let Some(m) = &self.reject_path {
+            return Err(TraceRefineError::Error(m.clone()));
+        }
+        if let Some(out) = json_out.filter(|p| *p != "-") {
+            if inputs.contains(&out) {
+                return Err(TraceRefineError::Error(format!(
+                    "--json-out {out} would overwrite input file"
+                )));
+            }
+            if let Some(dir) = certificate_dir {
+                let p = Path::new(out);
+                if p.parent() == Some(dir) {
+                    if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                        let is_cert = name
+                            .strip_prefix("trace")
+                            .and_then(|r| {
+                                r.strip_suffix(".cnf").or_else(|| r.strip_suffix(".drat"))
+                            })
+                            .is_some_and(|digits| {
+                                !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+                            });
+                        if is_cert {
+                            return Err(TraceRefineError::Error(format!(
+                                "--json-out {out} would overwrite a certificate file"
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn write_certificate(
+        &self,
+        out_dir: &Path,
+        stem: &str,
+        _cnf_bytes: &[u8],
+        _drat_bytes: &[u8],
+    ) -> Result<(PathBuf, PathBuf), TraceRefineError> {
+        self.certs_written
+            .borrow_mut()
+            .push((out_dir.to_path_buf(), stem.to_owned()));
+        Ok((out_dir.join(format!("{stem}.cnf")), out_dir.join(format!("{stem}.drat"))))
+    }
+
+    fn write_json_file(&self, path: &str, payload: &str) -> Result<(), TraceRefineError> {
+        self.json_written.borrow_mut().push((path.to_owned(), payload.to_owned()));
+        Ok(())
+    }
+
+    fn write_stdout(&self, text: &str) -> Result<(), TraceRefineError> {
+        self.stdout.borrow_mut().push_str(text);
+        Ok(())
+    }
+}
+
+fn base_req(spec_text: &str, obs_text: &str, trace_text: &str) -> RefineRequest {
+    RefineRequest {
+        spec_arg: "spec.xry".to_owned(),
+        spec_text: spec_text.to_owned(),
+        base_dir: None,
+        source_name: Some("spec.xry".to_owned()),
+        spec_path: Some(PathBuf::from("spec.xry")),
+        obs_arg: "obs.toml".to_owned(),
+        obs_text: obs_text.to_owned(),
+        traces: vec![TraceInput { name: "trace.json".to_owned(), text: trace_text.to_owned() }],
+        jsonl: false,
+        json_out: None,
+        check_init: true,
+        require_action_coverage: false,
+        domain: None,
+        certificate_dir: None,
+        strict_obs: false,
+        check_properties: false,
+        json_compact: false,
+        reach_budget: 300_000,
+    }
+}
+
+fn argv(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+const SIMPLE_SPEC: &str = "\
+mode bmc
+steps 4
+enum state = idle | busy
+init state == idle
+action start: state == idle => next.state == busy
+action finish: state == busy => next.state == idle
+";
+
+const SIMPLE_OBS: &str = "\
+schema = \"xiryu-obs/v1\"
+[map]
+state = \"$.state\"
+";
+
+// ------------------------------------------------------------------ Conformance Tests
+
+/// Oracle: [Q5], [Q9], `trace_refine.py:check_traces` — conforming trace exits 0 with `CONFORMS`,
+/// full disclosure of dynamic conformance, and accurate action coverage.
+#[test]
+fn conforms_exit_0_basic_action_and_coverage() {
+    let engine = DefaultTraceRefineEngine;
+    let trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"start","state":{"state":"busy"}},{"action":"finish","state":{"state":"idle"}}]}"#;
+    let req = base_req(SIMPLE_SPEC, SIMPLE_OBS, trace);
+    let sink = FakeSink::default();
+
+    let report = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &sink)
+        .expect("conforming trace must succeed");
+
+    assert_eq!(report.schema, SCHEMA_VERSION);
+    assert_eq!(report.status, TraceRefineStatus::Conforms);
+    assert_eq!(report.exit_code, 0);
+    assert_eq!(report.coverage.actions_total, 2);
+    assert_eq!(report.coverage.actions_covered, vec!["start", "finish"]);
+    assert!(report.coverage.actions_uncovered.is_empty());
+    assert!(report.assurance.contains("not a proof"));
+    assert!(!report.scope.is_empty());
+    assert!(!report.unmodeled.is_empty());
+    assert_eq!(sink.check_calls.get(), 1);
+}
+
+/// Oracle: [Q7], `trace_refine.py:_check_one_trace` — hidden variable belief tracking accepts
+/// stutter steps only when `rank` decreases strictly, and narrows belief state across steps.
+#[test]
+fn stutter_and_hidden_state_belief_progression() {
+    let engine = DefaultTraceRefineEngine;
+    let spec = "\
+mode bmc
+steps 4
+enum vis = a | b
+var secret
+init vis == a
+action flip: vis == a and secret => next.vis == b
+";
+    let obs = format!(
+        "schema = \"{OBS_SCHEMA}\"\nhidden = [\"secret\"]\nrank = \"$.r\"\n[map]\nvis = \"$.v\"\n"
+    );
+    let trace = r#"{"steps":[
+      {"state":{"v":"a","r":3}},
+      {"state":{"v":"a","r":2}},
+      {"action":"flip","state":{"v":"b","r":1}}
+    ]}"#;
+    let req = base_req(spec, &obs, trace);
+
+    let report = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("hidden-state stutter trace must conform");
+
+    assert_eq!(report.status, TraceRefineStatus::Conforms);
+    assert_eq!(report.exit_code, 0);
+    assert_eq!(report.hidden, vec!["secret"]);
+    assert!(report.rank);
+    assert_eq!(report.coverage.stutter_steps, 1);
+    assert_eq!(report.traces[0].steps[0].belief_size, 2);
+    assert_eq!(report.traces[0].steps[0].explained_belief_size, 1);
+}
+
+/// Oracle: [Q6], `trace_refine.py:certify_failure` — `REFINEMENT_VIOLATED` (exit 1) with a
+/// certifiable reason checks prefix `length - 1` SAT before certifying prefix `length` UNSAT,
+/// and writes certificate files only after `KernelCertResult::Accepted`.
+#[test]
+fn refinement_violated_with_kernel_certified_unsat_proof() {
+    let engine = DefaultTraceRefineEngine;
+    let trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"finish","state":{"state":"idle"}}]}"#;
+    let mut req = base_req(SIMPLE_SPEC, SIMPLE_OBS, trace);
+    req.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    let certifier = FakeCertifier::accept(0);
+    let sink = FakeSink::default();
+
+    let report = engine
+        .run(&req, &XryLoader::ok(), &certifier, &sink)
+        .expect("violation report must be returned");
+
+    assert_eq!(report.status, TraceRefineStatus::RefinementViolated);
+    assert_eq!(report.exit_code, 1);
+    assert_eq!(report.traces[0].reason_code, Some(ReasonCode::GuardFalse));
+    assert_eq!(report.traces[0].failed_step, Some(1));
+    assert_eq!(report.traces[0].failing_prefix_length, Some(2));
+    assert_eq!(certifier.sat_calls.borrow().len(), 1);
+    assert_eq!(certifier.unsat_calls.borrow().len(), 1);
+    assert_eq!(sink.certs_written.borrow().len(), 1);
+    let cert = report.traces[0].certificate.as_ref().expect("certificate info required");
+    assert_eq!(cert.status, CertificateStatus::KernelAccepted);
+}
+
+/// Oracle: [Q6] — when `xiryu-kernel` rejects a DRAT proof, exit code MUST be 4 (`REJECTED`)
+/// and zero certificate files may be written.
+#[test]
+fn kernel_rejected_drat_proof_exit_4_writes_no_certificate() {
+    let engine = DefaultTraceRefineEngine;
+    let trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"finish","state":{"state":"idle"}}]}"#;
+    let mut req = base_req(SIMPLE_SPEC, SIMPLE_OBS, trace);
+    req.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    let certifier = FakeCertifier::reject();
+    let sink = FakeSink::default();
+
+    let report = engine
+        .run(&req, &XryLoader::ok(), &certifier, &sink)
+        .expect("kernel rejection must surface as REJECTED report (exit 4)");
+
+    assert_eq!(report.status, TraceRefineStatus::Rejected);
+    assert_eq!(report.exit_code, 4);
+    assert!(sink.certs_written.borrow().is_empty());
+    let cert = report.traces[0].certificate.as_ref().expect("certificate info required");
+    assert_eq!(cert.status, CertificateStatus::KernelRejected);
+}
+
+/// Oracle: [Q8], `trace_refine.py:_check_one_trace` — under `--check-properties`, a trace whose
+/// every explanation enters a `forbid` state is `PROPERTY_VIOLATED` (exit 1, `FORBID_REACHED`).
+#[test]
+fn property_violated_under_check_properties() {
+    let engine = DefaultTraceRefineEngine;
+    let spec = "\
+mode bmc
+steps 4
+enum state = idle | bad
+init state == idle
+action break_it: state == idle => next.state == bad
+forbid state == bad
+";
+    let trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"break_it","state":{"state":"bad"}}]}"#;
+    let mut req = base_req(spec, SIMPLE_OBS, trace);
+    req.check_properties = true;
+
+    let report = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("property check must return report");
+
+    assert_eq!(report.status, TraceRefineStatus::PropertyViolated);
+    assert_eq!(report.exit_code, 1);
+    assert_eq!(report.traces[0].reason_code, Some(ReasonCode::ForbidReached));
+    assert_eq!(report.traces[0].failed_step, Some(1));
+    assert!(report.premises.properties_checked_on_traces);
+}
+
+/// Oracle: [Q8] — when only SOME hidden-state explanations satisfy a `forbid`, the trace stays
+/// `CONFORMS` (exit 0) and emits `FORBID_POSSIBLE` warning.
+#[test]
+fn partial_forbid_emits_warning_without_violating() {
+    let engine = DefaultTraceRefineEngine;
+    let spec = "\
+mode bmc
+steps 2
+enum vis = a | b
+var secret
+init vis == a
+forbid secret
+";
+    let obs = format!("schema = \"{OBS_SCHEMA}\"\nhidden = [\"secret\"]\n[map]\nvis = \"$.v\"\n");
+    let trace = r#"{"steps":[{"state":{"v":"a"}}]}"#;
+    let mut req = base_req(spec, &obs, trace);
+    req.check_properties = true;
+
+    let report = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("partial forbid trace must succeed");
+
+    assert_eq!(report.status, TraceRefineStatus::Conforms);
+    assert_eq!(report.exit_code, 0);
+    assert!(!report.traces[0].property_warnings.is_empty());
+    assert!(report.assurance_warnings.iter().any(|w| w.contains("FORBID_POSSIBLE")));
+}
+
+/// Oracle: [Q5], `trace_refine.py:check_traces` — `--require-action-coverage` exits 3
+/// (`COVERAGE_INSUFFICIENT`) when all traces conform but an action is never uniquely covered.
+#[test]
+fn coverage_insufficient_under_require_action_coverage() {
+    let engine = DefaultTraceRefineEngine;
+    let trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"start","state":{"state":"busy"}}]}"#;
+    let mut req = base_req(SIMPLE_SPEC, SIMPLE_OBS, trace);
+    req.require_action_coverage = true;
+
+    let report = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("coverage check must return report");
+
+    assert_eq!(report.status, TraceRefineStatus::CoverageInsufficient);
+    assert_eq!(report.exit_code, 3);
+    assert_eq!(report.coverage.actions_covered, vec!["start"]);
+    assert_eq!(report.coverage.actions_uncovered, vec!["finish"]);
+}
+
+/// Oracle: [Q5], `trace_refine.py:_check_one_trace` — unmapped JSON fields and out-of-range
+/// values produce `INVALID_TRACE` (exit 5), never `REFINEMENT_VIOLATED` (exit 1).
+#[test]
+fn invalid_trace_exit_5_for_unmapped_and_out_of_range() {
+    let engine = DefaultTraceRefineEngine;
+
+    let unmapped_trace = r#"{"steps":[{"state":{"state":"idle","extra":1}}]}"#;
+    let report = engine
+        .run(
+            &base_req(SIMPLE_SPEC, SIMPLE_OBS, unmapped_trace),
+            &XryLoader::ok(),
+            &FakeCertifier::accept(0),
+            &FakeSink::default(),
+        )
+        .expect("unmapped field must yield INVALID_TRACE report");
+    assert_eq!(report.status, TraceRefineStatus::InvalidTrace);
+    assert_eq!(report.exit_code, 5);
+    assert_eq!(report.traces[0].reason_code, Some(ReasonCode::UnmappedField));
+
+    let bad_val_trace = r#"{"steps":[{"state":{"state":"unknown"}}]}"#;
+    let report = engine
+        .run(
+            &base_req(SIMPLE_SPEC, SIMPLE_OBS, bad_val_trace),
+            &XryLoader::ok(),
+            &FakeCertifier::accept(0),
+            &FakeSink::default(),
+        )
+        .expect("out-of-range value must yield INVALID_TRACE report");
+    assert_eq!(report.status, TraceRefineStatus::InvalidTrace);
+    assert_eq!(report.exit_code, 5);
+    assert_eq!(report.traces[0].reason_code, Some(ReasonCode::MapNotTotal));
+}
+
+/// Oracle: [Q5] — malformed `obs.toml`, `--strict-obs` warnings, and `SpecLoader` errors
+/// all return `TraceRefineError` with exit code 2.
+#[test]
+fn spec_error_and_malformed_obs_and_strict_obs_exit_2() {
+    let engine = DefaultTraceRefineEngine;
+    let trace = r#"{"steps":[{"state":{"state":"idle"}}]}"#;
+
+    let err = engine
+        .run(
+            &base_req(SIMPLE_SPEC, SIMPLE_OBS, trace),
+            &XryLoader::err(TraceRefineError::Spec("bad spec".to_owned())),
+            &FakeCertifier::accept(0),
+            &FakeSink::default(),
+        )
+        .expect_err("spec error must fail with exit 2");
+    assert_eq!(err.exit_code(), 2);
+    assert_eq!(err.tag(), "SPEC ERROR");
+
+    let err = engine
+        .run(
+            &base_req(SIMPLE_SPEC, "schema = \"wrong/v0\"\n[map]\nstate = \"$.state\"\n", trace),
+            &XryLoader::ok(),
+            &FakeCertifier::accept(0),
+            &FakeSink::default(),
+        )
+        .expect_err("wrong obs schema must fail with exit 2");
+    assert_eq!(err.exit_code(), 2);
+
+    let mut strict_req = base_req(
+        SIMPLE_SPEC,
+        "schema = \"xiryu-obs/v1\"\nunmapped_fields = \"allow\"\n[map]\nstate = \"$.state\"\n",
+        trace,
+    );
+    strict_req.strict_obs = true;
+    let err = engine
+        .run(&strict_req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect_err("--strict-obs must reject unmapped_fields = \"allow\"");
+    assert_eq!(err.exit_code(), 2);
+}
+
+/// Oracle: [Q4] — `keep_inputs` and certificate-collision checks run BEFORE `SpecLoader`
+/// or `KernelCertifier` are called, refusing overwrites with exit code 2.
+#[test]
+fn keep_inputs_and_certificate_collision_refusal_exit_2() {
+    let engine = DefaultTraceRefineEngine;
+    let trace = r#"{"steps":[{"state":{"state":"idle"}}]}"#;
+
+    let mut req = base_req(SIMPLE_SPEC, SIMPLE_OBS, trace);
+    req.json_out = Some("obs.toml".to_owned());
+    let loader = XryLoader::ok();
+    let certifier = FakeCertifier::accept(0);
+    let sink = FakeSink::default();
+
+    let err = engine
+        .run(&req, &loader, &certifier, &sink)
+        .expect_err("--json-out overwriting obs.toml must fail");
+    assert_eq!(err.exit_code(), 2);
+    assert_eq!(sink.check_calls.get(), 1);
+    assert_eq!(loader.calls.get(), 0);
+    assert!(certifier.unsat_calls.borrow().is_empty());
+
+    let mut cert_collision = base_req(SIMPLE_SPEC, SIMPLE_OBS, trace);
+    cert_collision.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    cert_collision.json_out = Some("/tmp/certs/trace0.cnf".to_owned());
+    let loader2 = XryLoader::ok();
+    let err = engine
+        .run(&cert_collision, &loader2, &FakeCertifier::accept(0), &FakeSink::default())
+        .expect_err("--json-out overwriting trace0.cnf must fail");
+    assert_eq!(err.exit_code(), 2);
+    assert_eq!(loader2.calls.get(), 0);
+
+    let err = engine
+        .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::rejecting("blocked"))
+        .expect_err("sink refusal must propagate as exit 2");
+    assert_eq!(err.exit_code(), 2);
+}
+
+/// Oracle: [Q1], [Q5], `trace_refine.py:split_partitions` — `partition_by` splits interleaved entities
+/// into independent traces and rejects mixed string/int partition keys with exit 2 (`ERROR`).
+#[test]
+fn partition_by_isolates_interleaved_entities() {
+    let engine = DefaultTraceRefineEngine;
+    let obs = format!(
+        "schema = \"{OBS_SCHEMA}\"\npartition_by = \"$.id\"\n[map]\nstate = \"$.state\"\n"
+    );
+    let trace = r#"{"steps":[
+      {"state":{"id":"a","state":"idle"}},
+      {"state":{"id":"b","state":"idle"}},
+      {"action":"start","state":{"id":"a","state":"busy"}},
+      {"action":"start","state":{"id":"b","state":"busy"}}
+    ]}"#;
+
+    let report = engine
+        .run(&base_req(SIMPLE_SPEC, &obs, trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("interleaved partitioned trace must conform");
+    assert_eq!(report.status, TraceRefineStatus::Conforms);
+    assert_eq!(report.exit_code, 0);
+    assert_eq!(report.partition_by.as_deref(), Some("$.id"));
+    assert_eq!(report.traces.len(), 2);
+
+    let mixed_trace = r#"{"steps":[{"state":{"id":"a","state":"idle"}},{"state":{"id":1,"state":"idle"}}]}"#;
+    let err = engine
+        .run(&base_req(SIMPLE_SPEC, &obs, mixed_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect_err("mixed partition_by key types must fail");
+    assert_eq!(err.exit_code(), 2);
+}
+
+/// Oracle: [Q1], Issue #119 Phase 3 — whole-map `object($..., ...)` projection accepts declared
+/// keys with default and reports `MAP_NOT_TOTAL` (exit 5) on unexpected keys outside the domain.
+#[test]
+fn whole_map_object_projection_and_unexpected_key() {
+    let engine = DefaultTraceRefineEngine;
+    let spec = "\
+mode bmc
+steps 2
+map held : alice | bob -> bool = false
+action take(u in held): not held[u] => next.held[u]
+";
+    let obs = format!(
+        "schema = \"{OBS_SCHEMA}\"\n[map]\nheld = 'object($.held, @, default = false)'\n"
+    );
+    let ok_trace = r#"{"steps":[{"state":{"held":{}}},{"action":"take(alice)","state":{"held":{"alice":true}}}]}"#;
+    let report = engine
+        .run(&base_req(spec, &obs, ok_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("whole-map object() trace must conform");
+    assert_eq!(report.status, TraceRefineStatus::Conforms);
+    assert_eq!(report.exit_code, 0);
+
+    let bad_key = r#"{"steps":[{"state":{"held":{"eve":true}}}]}"#;
+    let report = engine
+        .run(&base_req(spec, &obs, bad_key), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("unexpected key must yield INVALID_TRACE");
+    assert_eq!(report.status, TraceRefineStatus::InvalidTrace);
+    assert_eq!(report.exit_code, 5);
+    assert_eq!(report.traces[0].reason_code, Some(ReasonCode::MapNotTotal));
+}
+
+/// Oracle: [Q2], [Q4], CPython 3.13 argparse — `--concurrent` routes to `DelegateConcurrent`
+/// before `--`, stays `Native` after `--`, rejects `--domain`/`--check-properties`, and enforces
+/// exact abbreviation/help/error behavior.
+#[test]
+fn concurrent_dispatch_routing_respects_double_dash_and_argparse() {
+    let engine = DefaultTraceRefineEngine;
+
+    assert!(matches!(
+        engine.classify_dispatch(&argv(&["--concurrent", "s.xry", "obs.toml", "t.json"])),
+        DispatchDecision::DelegateConcurrent(a) if a.concurrent && a.spec == "s.xry"
+    ));
+    assert!(matches!(
+        engine.classify_dispatch(&argv(&["--con", "s.xry", "obs.toml", "t.json"])),
+        DispatchDecision::DelegateConcurrent(a) if a.concurrent
+    ));
+    assert!(matches!(
+        engine.classify_dispatch(&argv(&["--", "--concurrent", "obs.toml", "t.json"])),
+        DispatchDecision::Native(a) if !a.concurrent && a.spec == "--concurrent" && a.obs == "obs.toml"
+    ));
+    assert!(matches!(
+        engine.classify_dispatch(&argv(&["--concurrent", "--domain", "d", "s.dsl", "obs.toml", "t.json"])),
+        DispatchDecision::Error(_)
+    ));
+    assert!(matches!(
+        engine.classify_dispatch(&argv(&["--concurrent", "--check-properties", "s.xry", "obs.toml", "t.json"])),
+        DispatchDecision::Error(_)
+    ));
+    assert!(matches!(
+        engine.classify_dispatch(&argv(&["--js", "s.xry", "obs.toml", "t.json"])),
+        DispatchDecision::Error(m) if m.contains("ambiguous option")
+    ));
+    assert!(matches!(engine.classify_dispatch(&argv(&["--he"])), DispatchDecision::Help));
+    assert!(matches!(
+        engine.classify_dispatch(&argv(&["s.xry", "obs.toml", "t1.json", "t2.json"])),
+        DispatchDecision::Native(a) if a.traces.len() == 2
+    ));
+    assert!(matches!(
+        engine.classify_dispatch(&argv(&["-", "obs.toml", "t.json"])),
+        DispatchDecision::Native(a) if a.spec == "-"
+    ));
+}
+
+/// Oracle: [Q4], `trace_refine.py:_run_trace_refine_cli` — `SPEC` and `OBS` cannot be stdin,
+/// and at most one `TRACE` may read from stdin (all exit 2).
+#[test]
+fn stdin_target_conflicts_exit_2() {
+    let engine = DefaultTraceRefineEngine;
+    let trace = r#"{"steps":[{"state":{"state":"idle"}}]}"#;
+
+    let mut spec_stdin = base_req(SIMPLE_SPEC, SIMPLE_OBS, trace);
+    spec_stdin.spec_arg = "-".to_owned();
+    let err = engine
+        .run(&spec_stdin, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect_err("SPEC == '-' must fail");
+    assert_eq!(err.exit_code(), 2);
+
+    let mut obs_stdin = base_req(SIMPLE_SPEC, SIMPLE_OBS, trace);
+    obs_stdin.obs_arg = "-".to_owned();
+    let err = engine
+        .run(&obs_stdin, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect_err("OBS == '-' must fail");
+    assert_eq!(err.exit_code(), 2);
+
+    let mut two_traces_stdin = base_req(SIMPLE_SPEC, SIMPLE_OBS, trace);
+    two_traces_stdin.traces = vec![
+        TraceInput { name: "-".to_owned(), text: trace.to_owned() },
+        TraceInput { name: "-".to_owned(), text: trace.to_owned() },
+    ];
+    let err = engine
+        .run(&two_traces_stdin, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect_err("two stdin traces must fail");
+    assert_eq!(err.exit_code(), 2);
+}
+
+/// Oracle: [Q6], [Q7] — `outcome: "error"` is an immediate `OUTCOME_ERROR` violation with no
+/// certificate obligation; `outcome: "rejected"` fails with `REJECTION_GUARD_TRUE` (certifiable)
+/// or `REJECTED_RANK_INCREASED` (non-certifiable).
+#[test]
+fn outcome_error_and_rejected_semantics() {
+    let engine = DefaultTraceRefineEngine;
+
+    let err_trace = r#"{"steps":[{"state":{"state":"idle"}},{"outcome":"error","state":{"state":"idle"}}]}"#;
+    let mut req = base_req(SIMPLE_SPEC, SIMPLE_OBS, err_trace);
+    req.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    let report = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("outcome error must return report");
+    assert_eq!(report.status, TraceRefineStatus::RefinementViolated);
+    assert_eq!(report.exit_code, 1);
+    assert_eq!(report.traces[0].reason_code, Some(ReasonCode::OutcomeError));
+    assert_eq!(
+        report.traces[0].certificate.as_ref().map(|c| c.status),
+        Some(CertificateStatus::NotApplicable)
+    );
+
+    let rej_trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"start","outcome":"rejected","state":{"state":"idle"}}]}"#;
+    let report = engine
+        .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, rej_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("false rejection must return report");
+    assert_eq!(report.status, TraceRefineStatus::RefinementViolated);
+    assert_eq!(report.exit_code, 1);
+    assert_eq!(report.traces[0].reason_code, Some(ReasonCode::RejectionGuardTrue));
+    assert!(ReasonCode::RejectionGuardTrue.is_certifiable());
+}
+
+/// Oracle: [Q5] — multi-trace precedence:
+/// `INVALID_TRACE (5) > REJECTED (4) > REFINEMENT_VIOLATED (1) > PROPERTY_VIOLATED (1) > COVERAGE_INSUFFICIENT (3) > CONFORMS (0)`.
+#[test]
+fn multi_trace_precedence_invalid_beats_rejected_and_violated() {
+    let engine = DefaultTraceRefineEngine;
+    let mut req = base_req(
+        SIMPLE_SPEC,
+        SIMPLE_OBS,
+        r#"{"steps":[{"state":{"state":"idle"}},{"action":"finish","state":{"state":"idle"}}]}"#,
+    );
+    req.traces.push(TraceInput {
+        name: "bad.json".to_owned(),
+        text: r#"{"steps":[{"state":{"state":"nope"}}]}"#.to_owned(),
+    });
+    req.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+
+    let report = engine
+        .run(&req, &XryLoader::ok(), &FakeCertifier::reject(), &FakeSink::default())
+        .expect("precedence run must return report");
+    assert_eq!(report.status, TraceRefineStatus::InvalidTrace);
+    assert_eq!(report.exit_code, 5);
+}
+
+/// Oracle: [Q9] — text and JSON formatters expose `xiryu-trace-refine/v1`, `[trace] Result:`,
+/// compact single-line JSON (`--json`), and indented JSON (`--json-out`).
+#[test]
+fn format_text_and_render_json_contract() {
+    let engine = DefaultTraceRefineEngine;
+    let trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"start","state":{"state":"busy"}}]}"#;
+    let report = engine
+        .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("trace must succeed");
+
+    let text = engine.format_text_report(&report);
+    assert!(text.contains("[trace] Result: CONFORMS"));
+    assert!(text.contains("dynamic conformance, not a proof"));
+
+    let compact = engine.render_json(&report, true);
+    assert!(!compact.trim_end().contains('\n'));
+    assert!(compact.contains(SCHEMA_VERSION));
+
+    let indented = engine.render_json(&report, false);
+    assert!(indented.contains("\n  \"schema\""));
+    assert!(indented.contains(SCHEMA_VERSION));
+}

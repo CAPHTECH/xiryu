@@ -38,6 +38,8 @@ pub mod trace_domain;
 pub mod trace_input;
 pub mod trace_json;
 pub mod trace_map;
+pub mod trace_refine_impl;
+pub mod trace_refine_spec;
 pub mod tt_bridge;
 pub mod tv;
 pub mod verified_domain_impl;
