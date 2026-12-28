@@ -16,7 +16,7 @@ RUNNERS = {
     "jest": ("typescript", ["node_modules/.bin/jest", "--runInBand", "--verbose", "payment.jest.test.cjs"]),
     "rust": ("rust", ["cargo", "test", "--locked", "--test", "payment"]),
     "go": ("go", ["go", "test", "-count=1", "-v", "."]),
-    "swift": ("swift", ["swift", "test", "-j", "4"]),
+    "swift": ("swift", ["swift", "test", "-j", "4", "--filter", "PaymentTests"]),
     "kotlin": ("kotlin", ["gradle", "--console=plain", "--max-workers=4", "test"]),
 }
 # Record invocations only in this isolated test directory. Successful runs exec the real CLI.

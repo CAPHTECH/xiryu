@@ -1,0 +1,142 @@
+name: Swift SDK (macOS)
+
+# Path-scoped macOS arm64 check for the Swift Testing SDK (no push trigger, no scheduled runs).
+# Does not block non-Swift pull requests or require Swift for other SDK languages.
+on:
+  pull_request:
+    paths:
+      - 'sdk/swift/**'
+      - 'sdk/bridge.py'
+      - 'sdk/verify.py'
+      - 'sdk/contracts/**'
+      - 'selftest/sdk/**'
+      - '.github/workflows/sdk-swift-macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-swift-macos-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift-macos:
+    name: Swift Testing SDK (macOS arm64)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Export XIRYU_PYTHON for Swift SDK bridge
+        run: |
+          set -euo pipefail
+          py="$(command -v python3)"
+          echo "XIRYU_PYTHON=$py" >> "$GITHUB_ENV"
+          echo "XIRYU_PYTHON=$py"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            xiryu-kernel/target
+            xiryu-forge-rs/target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('xiryu-kernel/Cargo.toml', 'xiryu-kernel/Cargo.lock', 'xiryu-kernel/.cargo/config.toml', 'xiryu-kernel/src/**', 'xiryu-kernel/tests/**', 'xiryu-forge-rs/Cargo.toml', 'xiryu-forge-rs/Cargo.lock', 'xiryu-forge-rs/.cargo/config.toml', 'xiryu-forge-rs/src/**', 'xiryu-forge-rs/crates/**') }}
+
+      - name: Build the release version of CaDiCaL
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sh packaging/build_cadical.sh darwin "$RUNNER_TEMP/xiryu-tools/cadical"
+          echo "$RUNNER_TEMP/xiryu-tools" >> "$GITHUB_PATH"
+
+      - name: Build release xiryu-kernel
+        working-directory: xiryu-kernel
+        run: cargo build --release
+
+      - name: Build release xiryu-forge-rs
+        working-directory: xiryu-forge-rs
+        run: cargo build --release
+
+      - name: Print environment evidence
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          swift --version
+          xcodebuild -version || true
+          command -v cadical
+          cadical --version
+          xiryu-forge-rs/target/release/xiryu --version
+
+      - name: Build Swift package and PaymentDriver
+        run: |
+          set -euo pipefail
+          cd sdk/swift
+          swift build --product PaymentDriver -Xswiftc -warnings-as-errors
+          swift build --build-tests -Xswiftc -warnings-as-errors
+
+      - name: Run XiryuTestingTests conformance and cancellation tests
+        run: |
+          set -euo pipefail
+          cd sdk/swift
+          swift test -v --filter XiryuTestingTests
+
+      - name: Run PaymentTests (normal, limit 2)
+        run: |
+          set -euo pipefail
+          cd sdk/swift
+          out="$(mktemp)"
+          swift test -v --filter PaymentTests 2>&1 | tee "$out"
+          grep -Fq "second_retry" "$out"
+          grep -Fq "reject_third_retry" "$out"
+
+      - name: Run PaymentTests (PAYMENT_LIMIT=1)
+        run: |
+          set -euo pipefail
+          set +e
+          cd sdk/swift
+          out="$(mktemp)"
+          PAYMENT_LIMIT=1 swift test -v --filter PaymentTests 2>&1 | tee "$out"
+          status=$?
+          set -e
+          test "$status" -ne 0
+          grep -Fq "ENABLED_REJECTED" "$out"
+          grep -Fq "retry_gateway_timeout" "$out"
+          grep -Fq "auth_retries=1" "$out"
+          grep -Fq "step=4" "$out"
+          grep -Fq "NOT_RUN" "$out"
+
+      - name: Verify explicit XIRYU_DRIVER override
+        run: |
+          set -euo pipefail
+          cd sdk/swift
+          marker="$RUNNER_TEMP/xiryu-driver-override.marker"
+          wrapper="$RUNNER_TEMP/payment-driver-wrapper.sh"
+          rm -f "$marker" "$wrapper"
+          cat > "$wrapper" <<EOF
+          #!/usr/bin/env sh
+          echo "called" >> "$marker"
+          exec "$PWD/.build/debug/PaymentDriver" "\$@"
+          EOF
+          chmod +x "$wrapper"
+          XIRYU_DRIVER="$wrapper" swift test -v --filter PaymentTests
+          test -s "$marker"
+
+      - name: Verify Swift SDK parity scenarios (sdk/verify.py)
+        run: python3 sdk/verify.py swift
+
+      - name: Replay Swift SDK scenarios against requirements (selftest/sdk/matrix.py)
+        run: python3 -B selftest/sdk/matrix.py swift

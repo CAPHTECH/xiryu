@@ -97,22 +97,62 @@ def run(config, ids, driver):
     timeout = config.get("timeout", 30)
     require(type(timeout) is int and 0 < timeout <= 3600, "expected timeout in 1..3600 seconds")
     cmd.extend(["--timeout", str(timeout)])
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
-        def stop(*_):
+    child_box = [None]
+    pending_stop = [False]
+    stopping = [False]
+
+    def stop(*_):
+        pending_stop[0] = True
+        child = child_box[0]
+        if child is None or stopping[0]:
+            return
+        stopping[0] = True
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        try:
             child.terminate()
+            child.wait(3)
+        except subprocess.TimeoutExpired:
+            try:
+                child.kill()
+            except ProcessLookupError:
+                pass
             try:
                 child.wait(3)
             except subprocess.TimeoutExpired:
-                child.kill()
-            raise TimeoutError("runner timed out or was cancelled")
-        previous = signal.signal(signal.SIGTERM, stop)
-        try:
+                pass
+        except ProcessLookupError:
             try:
-                out, _ = child.communicate(timeout=timeout)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                child.wait(3)
+            except subprocess.TimeoutExpired:
+                pass
+        raise TimeoutError("runner timed out or was cancelled")
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    child = None
+    try:
+        child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        child_box[0] = child
+        if pending_stop[0]:
+            stop()
+        try:
+            out, _ = child.communicate(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            stop()
+        except BaseException:
+            try:
                 stop()
-        finally:
-            signal.signal(signal.SIGTERM, previous)
+            except TimeoutError:
+                pass
+            raise
+    finally:
+        if child is not None:
+            for stream in (child.stdout, child.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+        signal.signal(signal.SIGTERM, previous)
     require(child.returncode in CODES.values(), f"CLI error (exit {child.returncode}), check installation and driver")
     return normalize(ids, child.returncode, json.loads(out), config.get("display", []),
                      config.get("require_action_coverage", False))

@@ -29,6 +29,10 @@ On a push to `main`, `changes` does not run, so `verify-tcb` always runs there (
 composite action) runs on every pull request as well as on `main` pushes and dispatch.
 `.github/workflows/site.yml` publishes the website and runs only when started by hand on `main`
 ([`site/README.md`](../site/README.md#publishing)).
+`.github/workflows/sdk-swift-macos.yml` (`Swift SDK (macOS)`) runs on `macos-latest` (arm64) only for
+pull requests touching `sdk/swift/**`, `sdk/bridge.py`, `sdk/verify.py`, `sdk/contracts/**`,
+`selftest/sdk/**`, or the workflow itself, plus manual `workflow_dispatch`. It has no `schedule:`
+trigger and does not block non-Swift PRs or require Swift for other SDK languages.
 
 The smoke subset is the list `SMOKE_TESTS` in [`tests/run_tests.py`](../tests/run_tests.py): CLI, skill and
 output-contract tests and unit tests. Entries are test-ID prefixes (module, class or individual test).

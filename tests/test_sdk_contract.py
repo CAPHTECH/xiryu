@@ -129,3 +129,236 @@ serve(start, request, snapshot)
         output = bridge.normalize(["sample"], 1, report, ["count"])
         self.assertNotIn("secret", json.dumps(output))
         self.assertIn("step=4 retry count=1", output["cases"]["sample"]["message"])
+
+    def test_sigterm_during_startup_terminates_child(self):
+        import signal
+        from unittest.mock import MagicMock, patch
+
+        config, ids = bridge.load(CONFIG)
+        prev = signal.getsignal(signal.SIGTERM)
+        child = MagicMock()
+        child.__enter__.return_value = child
+        child.__exit__.return_value = False
+        child.returncode = -signal.SIGTERM
+
+        def fake_popen(*_args, **_kwargs):
+            handler = signal.getsignal(signal.SIGTERM)
+            self.assertIsNot(handler, prev)
+            handler(signal.SIGTERM, None)
+            return child
+
+        with patch("bridge.subprocess.Popen", side_effect=fake_popen):
+            with self.assertRaises(TimeoutError):
+                bridge.run(config, ids, [sys.executable, "-B", str(PAYMENT)])
+        child.terminate.assert_called_once()
+        child.wait.assert_called_once_with(3)
+        child.communicate.assert_not_called()
+        self.assertIs(signal.getsignal(signal.SIGTERM), prev)
+
+    def test_stop_reaps_after_kill_and_ignores_reentry(self):
+        import signal
+        from unittest.mock import MagicMock, call, patch
+
+        config, ids = bridge.load(CONFIG)
+        prev = signal.getsignal(signal.SIGTERM)
+        child = MagicMock()
+        child.__enter__.return_value = child
+        child.__exit__.return_value = False
+        child.wait.side_effect = [subprocess.TimeoutExpired("xiryu", 3), -signal.SIGKILL]
+        observed_during_terminate = []
+        captured_handler = []
+
+        def reenter_on_terminate():
+            observed_during_terminate.append(signal.getsignal(signal.SIGTERM))
+            # Simulate direct reentry into stop() as well as checking SIG_IGN is installed.
+            captured_handler[0](signal.SIGTERM, None)
+
+        child.terminate.side_effect = reenter_on_terminate
+
+        def fake_popen(*_args, **_kwargs):
+            captured_handler.append(signal.getsignal(signal.SIGTERM))
+            captured_handler[0](signal.SIGTERM, None)
+            return child
+
+        with patch("bridge.subprocess.Popen", side_effect=fake_popen):
+            with self.assertRaises(TimeoutError):
+                bridge.run(config, ids, [sys.executable, "-B", str(PAYMENT)])
+        self.assertEqual(observed_during_terminate, [signal.SIG_IGN])
+        child.terminate.assert_called_once()
+        child.kill.assert_called_once()
+        self.assertEqual(child.wait.call_args_list, [call(3), call(3)])
+        self.assertIs(signal.getsignal(signal.SIGTERM), prev)
+
+    def test_double_timeout_does_not_call_unbounded_wait(self):
+        import signal
+        import time
+        from unittest.mock import MagicMock, patch
+
+        config, ids = bridge.load(CONFIG)
+        prev = signal.getsignal(signal.SIGTERM)
+        wait_timeouts = []
+        stdout = MagicMock()
+        stderr = MagicMock()
+
+        class FakeChild:
+            __enter__ = subprocess.Popen.__enter__
+            __exit__ = subprocess.Popen.__exit__
+
+            def __init__(self):
+                self.stdin = None
+                self.stdout = stdout
+                self.stderr = stderr
+                self.returncode = None
+                self.terminated = 0
+                self.killed = 0
+
+            def communicate(self, timeout=None):
+                raise subprocess.TimeoutExpired("xiryu", timeout)
+
+            def terminate(self):
+                self.terminated += 1
+
+            def kill(self):
+                self.killed += 1
+
+            def wait(self, timeout=None):
+                wait_timeouts.append(timeout)
+                if timeout is None:
+                    raise AssertionError("unbounded wait() called")
+                raise subprocess.TimeoutExpired("xiryu", timeout)
+
+        child = FakeChild()
+        start = time.monotonic()
+        with patch("bridge.subprocess.Popen", return_value=child):
+            with self.assertRaises(TimeoutError):
+                bridge.run(config, ids, [sys.executable, "-B", str(PAYMENT)])
+        self.assertLess(time.monotonic() - start, 2.0)
+        self.assertEqual(child.terminated, 1)
+        self.assertEqual(child.killed, 1)
+        self.assertEqual(wait_timeouts, [3, 3])
+        stdout.close.assert_called_once()
+        stderr.close.assert_called_once()
+        self.assertIs(signal.getsignal(signal.SIGTERM), prev)
+
+    def test_unexpected_communicate_error_cleans_up_and_reraises(self):
+        import signal
+        from unittest.mock import MagicMock, patch
+
+        config, ids = bridge.load(CONFIG)
+        prev = signal.getsignal(signal.SIGTERM)
+        child = MagicMock()
+        child.stdout = MagicMock()
+        child.stderr = MagicMock()
+        err = OSError("boom")
+        child.communicate.side_effect = err
+
+        with patch("bridge.subprocess.Popen", return_value=child):
+            with self.assertRaises(OSError) as ctx:
+                bridge.run(config, ids, [sys.executable, "-B", str(PAYMENT)])
+        self.assertIs(ctx.exception, err)
+        child.terminate.assert_called_once()
+        child.wait.assert_called_once_with(3)
+        child.stdout.close.assert_called_once()
+        child.stderr.close.assert_called_once()
+        self.assertIs(signal.getsignal(signal.SIGTERM), prev)
+
+    @unittest.skipIf(os.name == "nt", "POSIX signals")
+    def test_sigterm_reentry_kills_and_reaps_child(self):
+        """POSIX signal/reaping test; runs on Linux/macOS CI."""
+        import signal
+        import time
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            pid_file = tmp / "child.pid"
+            sig_log = tmp / "sig.log"
+            stub_py = tmp / "stub.py"
+            stub_py.write_text(
+                "import os, pathlib, signal, sys, time\n"
+                "pid_file = pathlib.Path(sys.argv[1])\n"
+                "sig_log = pathlib.Path(sys.argv[2])\n"
+                "def on_term(*_):\n"
+                "    with sig_log.open('a') as f:\n"
+                "        f.write('TERM\\n')\n"
+                "        f.flush()\n"
+                "signal.signal(signal.SIGTERM, on_term)\n"
+                "tmp_pid = pid_file.with_suffix('.tmp')\n"
+                "tmp_pid.write_text(str(os.getpid()))\n"
+                "os.replace(tmp_pid, pid_file)\n"
+                "deadline = time.monotonic() + 30\n"
+                "while time.monotonic() < deadline:\n"
+                "    time.sleep(0.05)\n"
+            )
+            wrapper = tmp / "fake_xiryu"
+            wrapper.write_text(
+                f"#!/bin/sh\nexec \"{sys.executable}\" -B \"{stub_py}\" \"{pid_file}\" \"{sig_log}\"\n"
+            )
+            wrapper.chmod(0o755)
+            env = dict(os.environ, XIRYU_BIN=str(wrapper))
+            child_pid = None
+            proc = subprocess.Popen(
+                [sys.executable, "-B", str(SDK / "bridge.py"), "run", str(CONFIG),
+                 sys.executable, "-B", str(PAYMENT)],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            try:
+                deadline = time.monotonic() + 3.0
+                while not pid_file.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(pid_file.exists(), "stub child did not write PID file")
+                child_pid = int(pid_file.read_text().strip())
+
+                os.kill(proc.pid, signal.SIGTERM)
+                deadline = time.monotonic() + 2.0
+                while (not sig_log.exists() or not sig_log.read_text()) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(sig_log.exists() and sig_log.read_text(), "child did not receive SIGTERM")
+
+                # Reentry: send a second SIGTERM while bridge is waiting on the stubborn child.
+                os.kill(proc.pid, signal.SIGTERM)
+                _, stderr = proc.communicate(timeout=10)
+                self.assertEqual(proc.returncode, 2, stderr)
+                self.assertIn(b"runner timed out or was cancelled", stderr)
+                self.assertEqual(sig_log.read_text().splitlines(), ["TERM"])
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(child_pid, 0)
+            finally:
+                try:
+                    if proc.poll() is None:
+                        try:
+                            proc.terminate()
+                        except ProcessLookupError:
+                            pass
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            try:
+                                proc.kill()
+                            except ProcessLookupError:
+                                pass
+                            try:
+                                proc.wait(timeout=3)
+                            except subprocess.TimeoutExpired:
+                                pass
+                finally:
+                    for stream in (proc.stdout, proc.stderr):
+                        if stream is not None:
+                            try:
+                                stream.close()
+                            except OSError:
+                                pass
+                    if child_pid is None and pid_file.exists():
+                        try:
+                            child_pid = int(pid_file.read_text().strip())
+                        except (OSError, ValueError):
+                            pass
+                    if child_pid is not None:
+                        try:
+                            os.kill(child_pid, 0)
+                        except ProcessLookupError:
+                            pass
+                        else:
+                            try:
+                                os.kill(child_pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass

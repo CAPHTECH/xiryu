@@ -2,7 +2,7 @@ import Foundation
 import XiryuTesting
 
 actor Payment: Service {
-    struct State: Codable {
+    struct State: Codable, Sendable {
         var state = "received"
         var auth_retries = 0
         var risk_passed = false

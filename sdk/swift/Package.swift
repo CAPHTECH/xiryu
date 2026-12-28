@@ -11,6 +11,7 @@ let package = Package(
     targets: [
         .target(name: "XiryuTesting"),
         .executableTarget(name: "PaymentDriver", dependencies: ["XiryuTesting"]),
-        .testTarget(name: "PaymentTests", dependencies: ["XiryuTesting"])
+        .testTarget(name: "PaymentTests", dependencies: ["XiryuTesting"]),
+        .testTarget(name: "XiryuTestingTests", dependencies: ["XiryuTesting"])
     ]
 )
