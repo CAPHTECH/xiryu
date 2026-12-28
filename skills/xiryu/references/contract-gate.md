@@ -111,7 +111,7 @@ steps:
       fetch-depth: 0 # required for --base-ref diff and judgment --baseline
   - uses: CAPHTECH/xiryu/contract@<full-commit-sha> # v0.11.0+
     with:
-      version: v0.14.0
+      version: v0.14.1
       manifest: xiryu-contract.toml
 ```
 
