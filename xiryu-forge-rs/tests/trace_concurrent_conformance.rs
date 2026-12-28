@@ -694,8 +694,10 @@ fn lost_update_non_linearizable_matches_golden_text_and_certifies_unsat() {
     let cert = r.certificate.as_ref().expect("certificate info required");
     assert_eq!(cert.status, CertificateStatus::KernelAccepted);
     assert_eq!(cert.prefix_events, Some(2));
-    assert_eq!(cert.cnf.as_deref(), Some("/tmp/certs/trace0.cnf"));
-    assert_eq!(cert.drat.as_deref(), Some("/tmp/certs/trace0.drat"));
+    let expected_cnf = PathBuf::from("/tmp/certs").join("trace0.cnf").to_string_lossy().into_owned();
+    let expected_drat = PathBuf::from("/tmp/certs").join("trace0.drat").to_string_lossy().into_owned();
+    assert_eq!(cert.cnf.as_deref(), Some(expected_cnf.as_str()));
+    assert_eq!(cert.drat.as_deref(), Some(expected_drat.as_str()));
     assert!(cert
         .cross_check
         .as_deref()
@@ -809,7 +811,8 @@ fn deferred_batch_withholds_paths_when_later_history_rejected() {
 
     let text = engine.format_text_report(&rep);
     assert!(text.contains("[trace]   certificate: KERNEL_ACCEPTED ("));
-    assert!(!text.contains("/tmp/certs/trace0.cnf"));
+    let expected_cnf = PathBuf::from("/tmp/certs").join("trace0.cnf").display().to_string();
+    assert!(!text.contains(&expected_cnf));
 }
 
 #[test]
