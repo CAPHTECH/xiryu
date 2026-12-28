@@ -143,7 +143,7 @@ Inputs are passed to `action/contract-action.sh` strictly through environment va
 
 `xiryu contract check` has zero dependency on `higher-graphen` or `codegraphen`. Integration is strictly via:
 - `code_refs` declared in `xiryu-contract.toml` and merged with non-URL `#: src:` annotations from `check --evidence` and `diff --json`.
-- `xiryu-contract-evidence/v1` (`--evidence-out`), which embeds each contract's verbatim `xiryu-evidence/v1` record. `codegraphen` (since `CAPHTECH/codegraphen#9`, `417d7ea`) ingests this envelope directly with `evidence --action ingest --format xiryu`, keeping all records `ReviewStatus::Unreviewed`.
+- `xiryu-contract-evidence/v1` (`--evidence-out`), which embeds each contract's verbatim `xiryu-evidence/v1` record. See [docs/evidence-bridge.en.md](../../../docs/evidence-bridge.en.md) for the lossless field mapping, fail-closed rules, and live `codegraphen 0.17.0` ingest verification (`sync` first, then `evidence --action ingest --format xiryu`, keeping all persisted `hg_evidence` rows at `review_status: "unreviewed"`; note that `codegraphen 0.17.0` exits `0` without error, retains `diff_status`/`judgment_status`/`trace_check_status` only when non-null strings and normalizes `status` via `merge_worst_contract_status`, and silently drops `grounding`, `exit_code`, `meta_status`, `conformance_status`, `extracted_source_status`, plugin metadata, `shared_frontend`, `stages`, and `assumptions[]` from `hg_evidence.witness_json` — keep the original envelope if you need them, tracked in `CAPHTECH/codegraphen#1`).
 
 ## What remains unchecked
 

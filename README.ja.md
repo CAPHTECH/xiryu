@@ -39,7 +39,7 @@
 
 1. **AI エージェントとの要件固め（DSFL）:** 状態・操作順・権限・再試行・中断が関わる変更では、AI が 20 行程度の宣言的 DSFL を生成・更新して `check`・`ambiguity`・`capability`・`judgment`・`diff` を回し、人間は未決の業務判断（`ambiguity` / `judgment` の境界）だけを決めます（[手順](skills/xiryu/references/requirements-first.md)）。
 2. **CI のゼロモデルガード:** モデルを書かずに `xiryu guard compose|k8s|k8s_rbac|aws_iam|openapi|terraform|postgres|mysql` を CI で実行し、設定ファイルやゼロダウンタイム SQL マイグレーションを検査します（[guard](docs/guard.en.md)）。
-3. **PR 境界の一括契約ゲート:** `xiryu contract check --base-ref origin/main` で仕様健全性（`check --evidence` と任意の `capability` / `structure`）・変更ドリフト（`--base-ref` 指定時の `diff` と、マニフェスト設定済みの `judgment --baseline`）・マニフェスト設定済みの実行ログ照合（`trace check`、マップ設定時は `--map`）をまとめて検査します（[契約ゲート](skills/xiryu/references/contract-gate.md)）。
+3. **PR 境界の一括契約ゲート:** `xiryu contract check --base-ref origin/main` で仕様健全性（`check --evidence` と任意の `capability` / `structure`）・変更ドリフト（`--base-ref` 指定時の `diff` と、マニフェスト設定済みの `judgment --baseline`）・マニフェスト設定済みの実行ログ照合（`trace check`、マップ設定時は `--map`）をまとめて検査します（[契約ゲート](skills/xiryu/references/contract-gate.md)、[証跡ブリッジ契約](docs/evidence-bridge.en.md)）。
 
 - **実装の確認:** 実行ログを `trace check --domain` で照合し、再現確認した不具合は固定の `conformance --plan` 回帰テスト（[テストランナー用 SDK](sdk/README.md) で pytest / Vitest / Jest / cargo test / Swift Testing / JUnit 5 / Go から実行可）として残します。別実装や標準ライブラリがある場合は差分照合を使います。
 - **モデルを書かないケース:** 単純な計算・変換、状態を持たない処理、正解にできる既存実装がすでにある処理では DSFL を生成せず（モデルを書かず）、境界値の通常テストや差分照合を優先します。

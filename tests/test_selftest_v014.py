@@ -240,6 +240,33 @@ class SelftestV014(unittest.TestCase):
         for n in ("selftest_v014_sql_migration_safe", "selftest_v014_vspec_plugin_tier2"):
             self.assertEqual(by_name[n]["evidence"]["surface"], "native_verified_domain")
             self.assertTrue(by_name[n]["evidence"]["kernel_certified"])
+        import tomllib
+
+        manifest_data = tomllib.loads((REPO / "xiryu-contract.toml").read_text(encoding="utf-8"))
+        meta_tables = {
+            c["name"]: c["meta"]
+            for c in manifest_data["contract"]
+            if "meta" in c
+        }
+        self.assertEqual(
+            meta_tables,
+            {
+                "api_audit_evidence": {},
+                "selftest_v014_sql_migration_safe": {},
+            },
+        )
+        for n in ("api_audit_evidence", "selftest_v014_sql_migration_safe"):
+            self.assertTrue(by_name[n]["grounding"]["model_mutation_audited"], n)
+            checks_by_kind = {ck["check"]: ck for ck in by_name[n]["checks"]}
+            self.assertEqual(checks_by_kind["meta"]["status"], "PASS", n)
+            self.assertEqual(checks_by_kind["meta"]["exit_code"], 0, n)
+        for n in (
+            "api_audit_arguments",
+            "selftest_v014_pipeline_sequence",
+            "selftest_v014_tier2_plugin_contract",
+            "selftest_v014_vspec_plugin_tier2",
+        ):
+            self.assertFalse(by_name[n]["grounding"]["model_mutation_audited"], n)
         self.assertIn("tier2.toml", by_name["selftest_v014_vspec_plugin_tier2"]["frontend_plugin"])
         self.assertFalse((PLUGIN_DIR / "__pycache__").exists())
 

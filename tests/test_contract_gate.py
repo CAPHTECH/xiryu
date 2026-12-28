@@ -111,10 +111,51 @@ class ContractGateTest(unittest.TestCase):
             self.assertIn("fail", trace_cov["unobserved_actions"])
             self.assertIn("retry", checks_by_kind["trace_check"]["detail"])
 
+            import hashlib
+
             ev = json.loads(ev_out.read_text(encoding="utf-8"))
             self.assertEqual(ev["schema"], "xiryu-contract-evidence/v1")
+            self.assertIsNone(ev["base_ref"])
             self.assertEqual(len(ev["records"]), 1)
-            self.assertEqual(ev["records"][0]["evidence"]["schema"], "xiryu-evidence/v1")
+            ev_rec = ev["records"][0]
+            self.assertEqual(ev_rec["status"], "PASS")
+            self.assertEqual(ev_rec["exit_code"], 0)
+            self.assertIsNone(ev_rec["diff_status"])
+            self.assertEqual(ev_rec["judgment_status"], "SATISFIED")
+            self.assertEqual(ev_rec["trace_check_status"], "CONFORMS")
+            self.assertIsNone(ev_rec["meta_status"])
+            self.assertIsNone(ev_rec["conformance_status"])
+            self.assertIsNone(ev_rec["extracted_source_status"])
+            self.assertEqual(
+                ev_rec["grounding"],
+                {
+                    "model_mutation_audited": False,
+                    "runtime_grounding": "trace_check",
+                    "extraction_verified": None,
+                },
+            )
+            nested_ev = ev_rec["evidence"]
+            self.assertEqual(nested_ev, contract["evidence"])
+            self.assertEqual(nested_ev["schema"], "xiryu-evidence/v1")
+            self.assertEqual(
+                nested_ev["spec_sha256"],
+                hashlib.sha256((CONTRACT_EXAMPLE / "payment.dsl").read_bytes()).hexdigest(),
+            )
+            self.assertEqual(nested_ev["scope_kind"], "unbounded_proof")
+            self.assertEqual(nested_ev["bound_steps"], 6)
+            self.assertIs(nested_ev["kernel_certified"], True)
+            self.assertEqual(
+                nested_ev["code_refs"],
+                [
+                    {"path": "src/payments.rs", "symbol": "approve", "line": None, "role": "action", "decl": "approve", "id": None},
+                    {"path": "src/payments.rs", "symbol": "charge", "line": None, "role": "action", "decl": "charge", "id": None},
+                    {"path": "src/payments.rs", "symbol": "charge", "line": None, "role": "invariant", "decl": None, "id": "no_charge_without_approval"},
+                    {"path": "src/payments.rs", "symbol": "fail", "line": None, "role": "action", "decl": "fail", "id": None},
+                    {"path": "src/payments.rs", "symbol": "retry", "line": None, "role": "action", "decl": "retry", "id": None},
+                    {"path": "src/payments.rs", "symbol": "retry", "line": None, "role": "invariant", "decl": None, "id": "retry_budget"},
+                    {"path": "src/payments.rs", "symbol": "start_auth", "line": None, "role": "action", "decl": "start_auth", "id": None},
+                ],
+            )
 
             sarif = json.loads(sarif_out.read_text(encoding="utf-8"))
             self.assertEqual(sarif["version"], "2.1.0")
