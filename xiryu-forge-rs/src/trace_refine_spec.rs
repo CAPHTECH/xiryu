@@ -164,6 +164,8 @@
 //!         `index`, `action`, `outcome`, `observed`, `ghost`, `rank`, `belief_size`, and
 //!         `internal: {"action": ...}` (omit `abstract`, `explained_belief_size`, `explanations`,
 //!         `certain_label`, and `internal.explanations`/`internal.certain_label`).
+//!     - `diagnostic.detail` MUST match `trace_refine.py` with NO `{trace_name}` / `{trace_name} step N:` prefix (e.g. `"step 4 -> 5 does not match \`approve\` effect, auto-frame, or \`trans\`"` and `"map st: no case branch holds and there is no \`else\` branch (not exhaustive)"`).
+//!     - State/belief/diff dict keys (`observed`, `abstract`, `prev_belief_sample`, `explanation_sample`, `diff`, `near_miss.from`, `near_miss.to`) MUST be serialized in `report.var_order` (`obs.order()`: `[map]` order followed by `hidden` order, display-renamed when applicable), NOT `BTreeMap` alphabetical order. `var_order` itself is internal to Rust and MUST NOT be emitted as a JSON key.
 //!     - `near_miss.failing_effect` (and `failing_guard`/`failing_trans`) MUST render the failing
 //!       boolean AST conjunct(s) (e.g. `"next.sod_ok"`), NOT the action name; `_effect_core` strips
 //!       the automatic frame conjunct when `frame_vars` is non-empty.
@@ -659,6 +661,10 @@ pub struct TraceRefineReport {
     pub traces: Vec<TraceResult>,
     pub scope: String,
     pub unmodeled: String,
+    /// Display-ordered variable names (`obs.order()`: `[map]` order then `hidden` order) used by
+    /// `render_json` to preserve Python dict insertion order in state/belief/diff objects without
+    /// emitting `"var_order"` as a JSON key.
+    pub var_order: Vec<String>,
 }
 
 // ------------------------------------------------------------------ Ports

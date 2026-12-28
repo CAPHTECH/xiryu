@@ -1115,8 +1115,14 @@ forbid false
         .expect("near_miss required on applied EFFECT_MISMATCH");
     assert_eq!(nm.action, "approve");
     assert_eq!(nm.failing_effect, vec!["next.sod_ok"]);
+    assert_eq!(viol.var_order, vec!["st", "sod_ok"]);
 
     let j = engine.render_json(&viol, true);
+    // `st` precedes `sod_ok` in `obs.order()` (reverse of alphabetical `BTreeMap` order).
+    assert!(j.contains("\"observed\":{\"st\":\"approved\",\"sod_ok\":false}"));
+    assert!(j.contains("\"prev_belief_sample\":[{\"st\":\"submitted\",\"sod_ok\":false}]"));
+    assert!(j.contains("\"detail\":\"step 0 -> 1 does not match `approve` effect, auto-frame, or `trans`\""));
+    assert!(!j.contains("\"var_order\""));
     assert!(j.contains("\"transition_coverage_ratio\":0.0"));
     assert!(j.contains("\"assurance\":\"dynamic conformance of the observed traces only; not a proof\""));
     assert!(j.contains("\"scope\":\"1 observed trace(s) (1 explained steps) through the obs.toml projection, not a proof about other runs\""));
