@@ -300,6 +300,7 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`structure`": Probe(["structure", spec]),
         "`trace check`": Probe(["trace", "check", spec, str(work / "t.json")]),
         "`trace refine`": Probe(["trace", "refine", spec, str(work / "obs.toml"), str(work / "t.json")]),
+        "`trace refine --concurrent`": Probe(["trace", "refine", "--concurrent", spec, str(work / "obs.toml"), str(work / "t.json")]),
         "`trace attest`": Probe(
             ["trace", "attest", spec, str(work / "obs.toml"), str(work / "t.json"), "--lcov", str(work / "c.lcov")]
         ),
@@ -420,6 +421,7 @@ class CliCoverageContractTest(unittest.TestCase):
             work = t / "work"
             work.mkdir()
             (work / "s.xry").write_text(_SPEC, encoding="utf-8")
+            (work / "obs.toml").write_text('schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n', encoding="utf-8")
             (work / "t.json").write_text(_TRACE_OK, encoding="utf-8")
             (work / "map.txt").write_text("x := x\n", encoding="utf-8")
             (work / "w.dsl").write_text(_DSL, encoding="utf-8")
@@ -475,7 +477,7 @@ class CliCoverageContractTest(unittest.TestCase):
             shutil.copy2(self.native, solo)
             env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_HOME", "XIRYU_PYTHON")}
             for argv, what in (
-                (["trace", "refine", "a", "b", "c"], "`xiryu trace`"),
+                (["trace", "refine", "--concurrent", "a", "b", "c"], "`xiryu trace refine --concurrent`"),
                 (["trace", "--help"], "`xiryu trace`"),
                 (["trace", "--jsonl", "check", "a", "b"], "`xiryu trace`"),
                 (["trace", "attest", "a", "b", "c", "--lcov", "d"], "`xiryu trace`"),
@@ -505,19 +507,24 @@ class CliCoverageContractTest(unittest.TestCase):
             (home / "xiryu-forge").mkdir()
             (home / "xiryu-forge/delegate.py").write_text(_STUB, encoding="utf-8")
             no_py = {**env, "XIRYU_HOME": str(home), "PATH": str(t / "empty")}
-            p = self._run_native(["trace", "refine", "a", "b", "c"], env=no_py, cwd=t, exe=solo)
+            p = self._run_native(["trace", "refine", "--concurrent", "a", "b", "c"], env=no_py, cwd=t, exe=solo)
             self.assertEqual(p.returncode, 2, p.stderr)
-            self.assertIn("`xiryu trace` is not implemented in the native binary", p.stderr)
+            self.assertIn("`xiryu trace refine --concurrent` is not implemented in the native binary", p.stderr)
             self.assertIn("needs Python 3.11+", p.stderr)
             self.assertNotIn(STUB_MARK, p.stdout)
-            # `trace check` is native (Issue #137 P4b): it runs with neither a checkout nor Python, and the checkout's
-            # xiryu-forge/delegate.py is not started when there is one.
+            # `trace check` (Issue #137 P4b) and serial `trace refine` (Issue #457 Step 1) are native: they run with
+            # neither a checkout nor Python, and the checkout's xiryu-forge/delegate.py is not started when there is one.
             (t / "s.xry").write_text(_SPEC, encoding="utf-8")
+            (t / "o.toml").write_text('schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n', encoding="utf-8")
             (t / "ok.json").write_text('{"steps": [{"state": {"x": false}}, {"state": {"x": false}}]}', encoding="utf-8")
             (t / "bad.json").write_text('{"steps": [{"state": {"x": true}}]}', encoding="utf-8")
             for run_env in (env, no_py):
-                for argv, code, status in ((["trace", "check", "s.xry", "ok.json"], 0, "CONFORMS"),
-                                           (["trace", "--", "check", "--json", "s.xry", "bad.json"], 5, "INVALID_TRACE")):
+                for argv, code, status in (
+                    (["trace", "check", "s.xry", "ok.json"], 0, "CONFORMS"),
+                    (["trace", "--", "check", "--json", "s.xry", "bad.json"], 5, "INVALID_TRACE"),
+                    (["trace", "refine", "s.xry", "o.toml", "ok.json"], 0, "CONFORMS"),
+                    (["trace", "--", "refine", "--json", "s.xry", "o.toml", "bad.json"], 1, "REFINEMENT_VIOLATED"),
+                ):
                     with self.subTest(argv=argv, home="XIRYU_HOME" in run_env):
                         p = self._run_native(argv, env=run_env, cwd=t, exe=solo)
                         self.assertEqual((p.returncode, p.stderr), (code, ""), p.stdout)
@@ -1110,7 +1117,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
 
             def start(preexec=default_dispositions):
                 pidfile.unlink(missing_ok=True)
-                proc = subprocess.Popen([str(self.native), "trace", "refine", "m.xry", "o.toml", "-"], cwd=t, env=env,
+                proc = subprocess.Popen([str(self.native), "trace", "refine", "--concurrent", "m.xry", "o.toml", "-"], cwd=t, env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         preexec_fn=preexec)
                 deadline = time.monotonic() + 30
@@ -1170,7 +1177,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
             pidfile.unlink(missing_ok=True)
             sh = subprocess.Popen(
                 # `<&3`: an async command's stdin would otherwise be /dev/null and the stub would not block.
-                ["sh", "-c", f'exec 3<&0; "{self.native}" trace refine m.xry o.toml - <&3 >/dev/null 2>&1 & n=$!; '
+                ["sh", "-c", f'exec 3<&0; "{self.native}" trace refine --concurrent m.xry o.toml - <&3 >/dev/null 2>&1 & n=$!; '
                  f'while [ ! -s "{pidfile}" ]; do sleep 0.05; done; kill -TERM $n; wait $n; echo "status=$?"'],
                 cwd=t, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 preexec_fn=default_dispositions,
@@ -1232,7 +1239,8 @@ class CliCoverageValidatorTest(unittest.TestCase):
 
     def test_flipped_mode_is_caught_by_probe_check(self):
         rows = coverage(self.en)
-        self.assertEqual(rows["`trace refine`"], "delegated")
+        self.assertEqual(rows["`trace refine`"], "native")
+        self.assertEqual(rows["`trace refine --concurrent`"], "delegated")
         probe_map = probes(Path("/w"), ["llm"])
         native_obs = (0, "ok\n", "")
         observed = {c: native_obs for c, m in rows.items() if m == "native"}
@@ -1242,10 +1250,10 @@ class CliCoverageValidatorTest(unittest.TestCase):
         )
         self.assertEqual(probe_problems(rows, observed, probe_map), [])
         # Extra or dropped output on a delegated command is caught.
-        code, out, err = observed["`trace refine`"]
-        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace refine`": (code, out + "noise\n", err)}), probe_map)), 1)
-        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace refine`": (code, out, "")}), probe_map)), 1)
-        flipped = dict(rows, **{"`trace refine`": "native", "`domain init`": "delegated"})
+        code, out, err = observed["`trace refine --concurrent`"]
+        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace refine --concurrent`": (code, out + "noise\n", err)}), probe_map)), 1)
+        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace refine --concurrent`": (code, out, "")}), probe_map)), 1)
+        flipped = dict(rows, **{"`trace refine --concurrent`": "native", "`domain init`": "delegated"})
         self.assertEqual(len(probe_problems(flipped, observed, probe_map)), 2)
 
     def test_usage_only_commands_do_not_run_in_xiryu_py(self):
@@ -1272,7 +1280,7 @@ class CliCoverageValidatorTest(unittest.TestCase):
 
     def test_missing_row_and_ja_drift_are_caught(self):
         tree = {base_command(c) for c in coverage(self.en)}
-        dropped = self.en.replace("| `trace refine` | delegated |", "| `trace refinex` | delegated |", 1)
+        dropped = self.en.replace("| `trace refine` | native |", "| `trace refinex` | native |", 1)
         self.assertNotEqual(dropped, self.en)
         self.assertTrue(coverage_problems(dropped, tree))
         self.assertTrue(ja_problems(dropped, self.ja))
@@ -1280,7 +1288,7 @@ class CliCoverageValidatorTest(unittest.TestCase):
     def test_wrong_exit_cell_is_caught(self):
         observed = {"trace refine": {"COVERAGE_INSUFFICIENT": 3}}
         self.assertEqual(exit_problems(self.en, observed), [])
-        moved = self.en.replace("| `COVERAGE_INSUFFICIENT` | | `INVALID_TRACE` |", "| | `COVERAGE_INSUFFICIENT` | `INVALID_TRACE` |", 1)
+        moved = self.en.replace("| `COVERAGE_INSUFFICIENT` | `REJECTED` | `INVALID_TRACE` |", "| | `COVERAGE_INSUFFICIENT` | `INVALID_TRACE` |", 1)
         self.assertNotEqual(moved, self.en)
         self.assertTrue(exit_problems(moved, observed))
 

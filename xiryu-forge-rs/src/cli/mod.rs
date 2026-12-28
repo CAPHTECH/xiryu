@@ -4716,17 +4716,25 @@ pub fn run_xiryu_args_with_registry(
         "judgment" => judgment::cmd_judgment(&raw_args[1..]),
         "refine" => refine_cmd::cmd_refine_with_registry(&raw_args[1..], registry),
         "structure" => structure_audit::cmd_structure_with_registry(&raw_args[1..], registry),
-        // `trace check` is native (Issue #137 P4b), also as `trace -- check` (argparse drops that `--` before
-        // the subcommand). `trace refine` / `attest` and every other `trace` line (help,
-        // a missing or unknown subcommand, options before it: argparse rejects or prints help for those before any
-        // command runs) go to the Python checkout with the original argv; xiryu-forge/delegate.py keeps the `trace check` usage
-        // for them but no longer runs it.
+        // `trace check` (Issue #137 P4b) and serial `trace refine` (Issue #457 Step 1) are native,
+        // also as `trace -- check` / `trace -- refine` (argparse drops that `--` before the subcommand).
+        // `trace refine --concurrent`, `trace attest`, and every other `trace` line (help, missing or
+        // unknown subcommand, options before it) go to the Python checkout with the original argv.
         "trace" if raw_args.get(1).map(String::as_str) == Some("check") => trace_cmd::cmd_trace_check(&raw_args[2..]),
         "trace"
             if raw_args.get(1).map(String::as_str) == Some("--")
                 && raw_args.get(2).map(String::as_str) == Some("check") =>
         {
             trace_cmd::cmd_trace_check(&raw_args[3..])
+        }
+        "trace" if raw_args.get(1).map(String::as_str) == Some("refine") => {
+            trace_cmd::cmd_trace_refine(raw_args, &raw_args[2..])
+        }
+        "trace"
+            if raw_args.get(1).map(String::as_str) == Some("--")
+                && raw_args.get(2).map(String::as_str) == Some("refine") =>
+        {
+            trace_cmd::cmd_trace_refine(raw_args, &raw_args[3..])
         }
         "guard" => guard::run(raw_args),
         "contract" => contract::run(&raw_args[1..]),

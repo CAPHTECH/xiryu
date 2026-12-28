@@ -101,7 +101,7 @@ class EarlyEnd(unittest.TestCase):
 
     def test_the_check_of_the_python_version_ends_too(self):
         booking = REPO / "examples/conformance/booking.xry"
-        self.end('echo $$ > "${0%/*}/ready"\nexec sleep 30', ["trace", "refine", booking, booking, booking], {"XIRYU_PYTHON": "./tool"})
+        self.end('echo $$ > "${0%/*}/ready"\nexec sleep 30', ["trace", "refine", "--concurrent", booking, booking, booking], {"XIRYU_PYTHON": "./tool"})
 
     def test_a_repeated_signal_leaves_no_folder(self):
         model = [REPO / "examples/conformance/booking.xry", REPO / "examples/conformance/obs.toml"]
