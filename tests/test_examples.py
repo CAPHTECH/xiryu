@@ -311,6 +311,8 @@ KERNEL_EXPECTED = {
 DOCS = {
     "README.md",
     "agent_ops/README.md",
+    "design_debt/README.md",
+    "design_debt/README.ja.md",
     "security/README.md",
     "security/code_logic/README.md",
     "security/multi_vendor/README.md",
@@ -420,6 +422,55 @@ CONTRACT_GATE_EXAMPLES = {
     "contract_gate/payment_ok.jsonl",
 }
 
+# Design-debt walkthrough and relational DSFL examples (PR #445 / #448); exercised in tests/test_design_debt.py.
+DESIGN_DEBT_EXAMPLES = {
+    "design_debt/api/blind.dsl",
+    "design_debt/api/current.dsl",
+    "design_debt/api/impact.json",
+    "design_debt/api/lookup.dsl",
+    "design_debt/events/coverage.json",
+    "design_debt/events/current.dsl",
+    "design_debt/events/impact.json",
+    "design_debt/events/lossy.dsl",
+    "design_debt/events/options.json",
+    "design_debt/events/reason.dsl",
+    "design_debt/futures/evaluate.py",
+    "design_debt/futures/information.json",
+    "design_debt/futures/order.dsl",
+    "design_debt/futures/order.req",
+    "design_debt/futures/paths.toml",
+    "design_debt/membership/impact.json",
+    "design_debt/membership/map.txt",
+    "design_debt/membership/overwrite.dsl",
+    "design_debt/membership/reject.dsl",
+    "design_debt/membership/rows.dsl",
+    "design_debt/membership/v1.dsl",
+    "design_debt/membership/v2.dsl",
+    "design_debt/relational/map.txt",
+    "design_debt/relational/options.json",
+    "design_debt/relational/overwrite.toml",
+    "design_debt/relational/plugin.toml",
+    "design_debt/relational/reference.py",
+    "design_debt/relational/reject.toml",
+    "design_debt/relational/relational.py",
+    "design_debt/relational/rows.toml",
+    "design_debt/relational/schema.toml",
+    "design_debt/relational/tenants.toml",
+    "design_debt/relational/test_relational.py",
+    "design_debt/relational/tier1.toml",
+    "design_debt/replay.sh",
+    "design_debt/scenarios/ambiguous.dsl",
+    "design_debt/scenarios/designs.toml",
+    "design_debt/scenarios/events.req",
+    "design_debt/scenarios/expected.json",
+    "design_debt/scenarios/membership.req",
+    "design_debt/scenarios/outcomes.json",
+    "design_debt/scenarios/payment.req",
+    "design_debt/scenarios/review.py",
+    "design_debt/scenarios/tenant.req",
+    "design_debt/test_mutations.py",
+}
+
 
 class ExampleInventoryTest(unittest.TestCase):
     def test_every_example_file_has_an_expectation(self):
@@ -439,6 +490,7 @@ class ExampleInventoryTest(unittest.TestCase):
             | GUARD_EXAMPLES
             | PLUGIN_EXAMPLES
             | CONTRACT_GATE_EXAMPLES
+            | DESIGN_DEBT_EXAMPLES
         )
         for cnf, drat in KERNEL_EXPECTED:
             known |= {cnf, drat}
