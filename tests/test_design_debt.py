@@ -40,5 +40,18 @@ class DesignDebt(unittest.TestCase):
             self.assertNotIn("defer", strict["worst"])
             self.assertEqual(strict["best"]["unchanged"], 0)
 
+            futures = script.parents[1] / "futures"
+            plan = (futures / "paths.toml").read_text()
+            for field, bad in [("roles = 3", "roles = nan"), ("loss = 9", "loss = inf"),
+                               ("per_unit = 1", "per_unit = true")]:
+                with self.subTest(bad=bad):
+                    trial = Path(tmp) / "costs.toml"
+                    trial.write_text(plan.replace(field, bad))
+                    failed = subprocess.run([sys.executable, "-B", str(futures / "evaluate.py"),
+                                             str(folder), str(trial)], capture_output=True, text=True)
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertIn("invalid cost assumptions", failed.stderr)
+                    self.assertEqual(json.loads((folder / "regret.json").read_text()), reports)
+
     def test_relational_suite(self):
         self.run_example()

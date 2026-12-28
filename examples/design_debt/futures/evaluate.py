@@ -1,5 +1,6 @@
 """Compare incremental effort under mutually exclusive futures, without probabilities."""
 import json
+import math
 from pathlib import Path
 import sys
 import tomllib
@@ -18,7 +19,10 @@ def evaluate(plan, context, case, lost):
     later = dict(plan["later"])
     if "later_roles" in case:
         later["roles"] = case["later_roles"]
-    if now.keys() != later.keys() or any(v < 0 for v in [*now.values(), *later.values(), case.get("loss", 0)]):
+    values = [*now.values(), *later.values(), case.get("loss", 0)]
+    values.extend(spec.get("per_unit", 0) for spec in plan["future"].values())
+    if now.keys() != later.keys() or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0
+                                         for v in values):
         raise ValueError("invalid cost assumptions")
     worlds = plan["future"]
     costs, excluded = {}, {}
@@ -34,7 +38,7 @@ def evaluate(plan, context, case, lost):
         row = {}
         for world, spec in worlds.items():
             needs, remove = set(spec["needs"]), set(spec.get("remove", []))
-            if needs & remove or not (needs | remove) <= now.keys() or spec.get("per_unit", 0) < 0:
+            if needs & remove or not (needs | remove) <= now.keys():
                 raise ValueError(f"invalid future {world}")
             missing = lost and "capture" in needs - installed
             if missing and case.get("require_history"):
@@ -44,10 +48,18 @@ def evaluate(plan, context, case, lost):
                          adaptation=sum(later[f] for f in needs - installed),
                          removal=len(installed & remove) * spec.get("per_unit", 0),
                          history_loss=case["loss"] if missing else 0)
-            row[world] = dict(**parts, total=sum(parts.values()))
+            total = sum(parts.values())
+            if not math.isfinite(total):
+                raise ValueError(f"non-finite total for {name} in {world}")
+            row[world] = dict(**parts, total=total)
         costs[name] = row
     # Hindsight can choose any strategy feasible in this particular world.
-    best = {w: min(row[w]["total"] for row in costs.values() if w in row) for w in worlds}
+    best = {}
+    for w in worlds:
+        totals = [row[w]["total"] for row in costs.values() if w in row]
+        if not totals:
+            raise ValueError(f"no feasible strategy in {w}")
+        best[w] = min(totals)
     regrets = {s: {w: parts["total"] - best[w] for w, parts in row.items()} for s, row in costs.items()}
     result = minimax(regrets, worlds)
     questions = {}
