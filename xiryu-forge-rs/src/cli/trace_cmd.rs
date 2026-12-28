@@ -29,10 +29,17 @@ use crate::source_attest_spec::{
     TraceRefinePort,
 };
 use crate::trace_check::{check_trace, check_trace_mapped, format_text_report, with_trace_scope, CheckOptions, Fmt, TraceError};
+use crate::trace_concurrent_impl::DefaultConcurrentTraceEngine;
+use crate::trace_concurrent_spec::{
+    ConcurrentCertResult, ConcurrentCliArgs, ConcurrentDispatch, ConcurrentError,
+    ConcurrentKernelCertifier, ConcurrentReportSink, ConcurrentRequest, ConcurrentSatResult,
+    ConcurrentSpecLoader, ConcurrentTraceEngine, HistoryInput, LoadedConcurrentSpec,
+    PendingCertificate as ConcurrentPendingCertificate, MAX_LIN_WORK,
+};
 use crate::trace_json::{code_points, int_str, jprintable, Out, PyVal};
 use crate::trace_refine_impl::DefaultTraceRefineEngine;
 use crate::trace_refine_spec::{
-    DispatchDecision, KernelCertResult, KernelCertifier, KernelSatResult, LoadedSpec, Outcome,
+    KernelCertResult, KernelCertifier, KernelSatResult, LoadedSpec, Outcome,
     PendingCertificate, RefineRequest, ReportSink, SpecLoader, TraceInput, TraceRefineEngine,
     TraceRefineError, MAX_REACH_WORK,
 };
@@ -40,7 +47,7 @@ use crate::tv::{validate_translation_for, TvScope};
 use crate::xry_parser::{parse_xry_resolved, parse_xry_spec, XryLine};
 
 use super::fired_spec::{schema as load_decl_schema, traced, translate as translate_decl, Source};
-use super::tools::{delegate_to_python, find_cadical, find_kernel};
+use super::tools::{find_cadical, find_kernel};
 use super::{include_base_for_path, py_path_str};
 
 const USAGE: &str = "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]
@@ -80,6 +87,32 @@ options:
                         0, CONFORMS -> 1); INVALID_TRACE still exits 5
   --no-check-init       Skip `init` validation at step 0 (`assume` constraints
                         are still checked)
+";
+
+const TRACE_USAGE: &str = "usage: xiryu trace [-h] {check,refine,attest} ...\n";
+
+const TRACE_HELP_BODY: &str = "
+positional arguments:
+  {check,refine,attest}
+    check               Check a runtime trace against a `.xry` spec (runs in
+                        the native xiryu binary; exits 0 CONFORMS, 1
+                        PROPERTY_VIOLATED, 2 SPEC ERROR/ANNOTATION
+                        ERROR/ERROR, 5 INVALID_TRACE)
+    refine              Check raw-JSON implementation traces refine a `.xry`
+                        spec through an obs.toml projection (runs in the
+                        native xiryu binary; dynamic conformance, not a proof;
+                        exits 0 CONFORMS, 1
+                        REFINEMENT_VIOLATED/NON_LINEARIZABLE, 2 ERROR, 3
+                        COVERAGE_INSUFFICIENT, 4 REJECTED, 5 INVALID_TRACE)
+    attest              Refine raw-JSON implementation traces like `trace
+                        refine`, then require every fired action's `#: src:`
+                        location to be executed in LCOV coverage (runs in the
+                        native xiryu binary; dynamic evidence, not a proof;
+                        exits 0 ATTESTED, 1 REFINEMENT_VIOLATED, 2 ERROR, 4
+                        UNATTESTED_SOURCE_EXECUTION, 5 INVALID_TRACE)
+
+options:
+  -h, --help            show this help message and exit
 ";
 
 /// The top-level usage pinned by `tests/golden/trace.golden.json` (`trace check`).
@@ -671,22 +704,8 @@ pub(super) fn write_stdout(s: &str) -> Result<(), ExitCode> {
     })
 }
 
-/// `trace refine --concurrent` still runs in Python: refuse here a report on any file that the command line names.
-pub(super) fn keep_inputs(args: &[String]) -> Result<(), String> {
-    let (mut out, mut inputs, mut rest) = (None, vec![], args.iter());
-    while let Some(arg) = rest.next() {
-        let (name, value) = super::split_flag(arg);
-        // argparse accepts a shorter name while it is unique.
-        if name.starts_with("--json-") && "--json-out".starts_with(name) {
-            out = value.or_else(|| rest.next().map(String::as_str));
-        } else if name.starts_with("--d") && "--domain".starts_with(name) {
-            inputs.extend(value.or_else(|| rest.next().map(String::as_str)).map(super::options::domain_file));
-        } else {
-            inputs.push(value.unwrap_or(arg).to_owned());
-        }
-    }
-    super::options::keep_inputs(&[("--json-out", out)], &inputs.iter().map(String::as_str).collect::<Vec<_>>())
-}
+/// File-level overwrite check is handled natively inside each `trace` subcommand handler;
+/// remove once no external caller references `keep_inputs`.
 
 /// `xiryu trace check ARGS` (`args`: the words after `check`).
 pub fn cmd_trace_check(argv: &[String]) -> ExitCode {
@@ -1376,12 +1395,18 @@ impl ReportSink for HostReportSink {
         // never drops resolved named/directory domain inputs registered by the CLI host.
         // Normalize input paths via `py_path_str` to match `read_input`.
         let mut raw = self.raw_inputs.borrow().clone();
+        let mut has_stdin_input = false;
         for s in inputs {
-            if !s.is_empty() && !is_stdin_target(s) {
-                let ns = py_path_str(Path::new(s));
-                if !raw.iter().any(|e| e == &ns) {
-                    raw.push(ns);
-                }
+            if s.is_empty() {
+                continue;
+            }
+            if is_stdin_target(s) {
+                has_stdin_input = true;
+                continue;
+            }
+            let ns = py_path_str(Path::new(s));
+            if !raw.iter().any(|e| e == &ns) {
+                raw.push(ns);
             }
         }
         let raw_refs: Vec<&str> = raw.iter().map(String::as_str).collect();
@@ -1389,14 +1414,31 @@ impl ReportSink for HostReportSink {
             .map_err(TraceRefineError::Error)?;
         let mut protected = self.protected.borrow().clone();
         let mut protected_ids = self.protected_ids.borrow().clone();
-        for s in &raw {
-            let p = Path::new(s);
-            let rp = resolve_path_for_compare(p);
-            if !protected.contains(&rp) {
-                protected.push(rp);
+        if norm_json_ref.is_some() || certificate_dir.is_some() {
+            if has_stdin_input {
+                if let Some(id) = stdin_file_id().map_err(|e| TraceRefineError::Error(e.message))? {
+                    protected_ids.insert(id);
+                }
             }
-            if let Some(id) = file_id(p) {
-                protected_ids.insert(id);
+            for p in &collect_recursive_inputs(&raw) {
+                let rp = resolve_path_for_compare(p);
+                if !protected.contains(&rp) {
+                    protected.push(rp);
+                }
+                if let Some(id) = file_id(p) {
+                    protected_ids.insert(id);
+                }
+            }
+        } else {
+            for s in &raw {
+                let p = Path::new(s);
+                let rp = resolve_path_for_compare(p);
+                if !protected.contains(&rp) {
+                    protected.push(rp);
+                }
+                if let Some(id) = file_id(p) {
+                    protected_ids.insert(id);
+                }
             }
         }
         if let Some(out) = norm_json_ref {
@@ -1477,33 +1519,411 @@ impl ReportSink for HostReportSink {
     }
 }
 
-/// `xiryu trace refine ARGS` (`raw_args`: full argv starting with `trace`; `argv`: words after `refine`).
-/// Serial runs execute natively via `DefaultTraceRefineEngine`; `--concurrent` delegates to `xiryu-forge/delegate.py`.
-pub fn cmd_trace_refine(raw_args: &[String], argv: &[String]) -> ExitCode {
-    let engine = DefaultTraceRefineEngine;
-    let args = match engine.classify_dispatch(argv) {
-        DispatchDecision::Native(a) => a,
-        DispatchDecision::DelegateConcurrent(_) => {
-            if let Err(m) = keep_inputs(&raw_args[1..]) {
-                return fail("ERROR", &m);
-            }
-            return delegate_to_python(raw_args, "`xiryu trace refine --concurrent`");
+fn trace_refine_err_to_concurrent(e: TraceRefineError) -> ConcurrentError {
+    match e {
+        TraceRefineError::Spec(m) => ConcurrentError::Spec(m),
+        TraceRefineError::Annotation(m) => ConcurrentError::Annotation(m),
+        TraceRefineError::Obs(m) => ConcurrentError::Obs(m),
+        TraceRefineError::Usage(m) => ConcurrentError::Usage(m),
+        TraceRefineError::Error(m) => ConcurrentError::Error(m),
+    }
+}
+
+struct HostConcurrentSpecLoader;
+
+impl ConcurrentSpecLoader for HostConcurrentSpecLoader {
+    fn load_spec(
+        &self,
+        spec_text: &str,
+        base_dir: Option<&Path>,
+        source_name: Option<&str>,
+    ) -> Result<LoadedConcurrentSpec, ConcurrentError> {
+        let resolved = resolve_includes(spec_text, "include", true, base_dir, source_name)
+            .map_err(|e| ConcurrentError::Spec(e.message))?;
+        let xry_lines: Vec<XryLine<'_>> = resolved
+            .iter()
+            .map(|sl| XryLine {
+                text: sl.text.as_str(),
+                file: sl.file.as_deref(),
+                line_no: sl.line_no,
+            })
+            .collect();
+        let spec = parse_xry_resolved(&xry_lines).map_err(ConcurrentError::Spec)?;
+        read_xry_annotations(spec_text, base_dir, source_name, &spec)
+            .map_err(|e| ConcurrentError::Annotation(e.to_string()))?;
+        let names = Names::xry(&spec);
+        // Raw `.xry` has 0 leading domain-emitted rules (`trace_concurrent_spec::LoadedConcurrentSpec`).
+        Ok(LoadedConcurrentSpec {
+            spec,
+            names,
+            domain_expr_count: 0,
+        })
+    }
+}
+
+struct HostConcurrentKernelCertifier {
+    inner: HostKernelCertifier,
+}
+
+impl HostConcurrentKernelCertifier {
+    fn new() -> Self {
+        Self { inner: HostKernelCertifier::new() }
+    }
+}
+
+impl ConcurrentKernelCertifier for HostConcurrentKernelCertifier {
+    fn check_sat(&self, cnf: &crate::cnf::CompiledCnf) -> Result<ConcurrentSatResult, ConcurrentError> {
+        match self.inner.check_sat(cnf).map_err(trace_refine_err_to_concurrent)? {
+            KernelSatResult::Sat(vals) => Ok(ConcurrentSatResult::Sat(vals)),
+            KernelSatResult::Unsat => Ok(ConcurrentSatResult::Unsat),
         }
-        DispatchDecision::Help => {
+    }
+
+    fn certify_unsat(&self, cnf: &crate::cnf::CompiledCnf) -> Result<ConcurrentCertResult, ConcurrentError> {
+        let cfg = self.inner.config().map_err(trace_refine_err_to_concurrent)?;
+        let (outcome, artifact) = solve_and_certify_capturing(&cfg, cnf)
+            .map_err(|e| ConcurrentError::Error(e.message().to_owned()))?;
+        match outcome {
+            SolveOutcome::Sat(_) => Err(ConcurrentError::Error(
+                "trace refine: the certificate CNF is satisfiable although the history is non-linearizable \
+                 (encoder/checker disagreement; no certificate, no verdict)"
+                    .to_owned(),
+            )),
+            SolveOutcome::Unsat(_) => {
+                let Some(art) = artifact else {
+                    return Err(ConcurrentError::Error(
+                        "trace refine: internal error: missing DRAT artifact after kernel acceptance".to_owned(),
+                    ));
+                };
+                Ok(ConcurrentCertResult::Accepted {
+                    cnf_bytes: art.cnf_bytes,
+                    drat_bytes: art.drat_bytes,
+                })
+            }
+            SolveOutcome::Rejected(detail) => Ok(ConcurrentCertResult::Rejected { detail }),
+        }
+    }
+}
+
+struct HostConcurrentReportSink {
+    inner: HostReportSink,
+}
+
+impl HostConcurrentReportSink {
+    fn new() -> Self {
+        Self { inner: HostReportSink::new() }
+    }
+}
+
+impl ConcurrentReportSink for HostConcurrentReportSink {
+    fn check_output_path(
+        &self,
+        json_out: Option<&str>,
+        certificate_dir: Option<&Path>,
+        inputs: &[&str],
+    ) -> Result<(), ConcurrentError> {
+        self.inner
+            .check_output_path(json_out, certificate_dir, inputs)
+            .map_err(trace_refine_err_to_concurrent)
+    }
+
+    fn write_certificate(
+        &self,
+        out_dir: &Path,
+        stem: &str,
+        cnf_bytes: &[u8],
+        drat_bytes: &[u8],
+    ) -> Result<(PathBuf, PathBuf), ConcurrentError> {
+        self.inner
+            .write_certificate(out_dir, stem, cnf_bytes, drat_bytes)
+            .map_err(trace_refine_err_to_concurrent)
+    }
+
+    fn write_certificates(
+        &self,
+        certs: &[ConcurrentPendingCertificate],
+    ) -> Result<Vec<(PathBuf, PathBuf)>, ConcurrentError> {
+        let converted: Vec<PendingCertificate> = certs
+            .iter()
+            .map(|c| PendingCertificate {
+                out_dir: c.out_dir.clone(),
+                stem: c.stem.clone(),
+                cnf_bytes: c.cnf_bytes.clone(),
+                drat_bytes: c.drat_bytes.clone(),
+            })
+            .collect();
+        self.inner
+            .write_certificates(&converted)
+            .map_err(trace_refine_err_to_concurrent)
+    }
+
+    fn write_json_file(&self, path: &str, payload: &str) -> Result<(), ConcurrentError> {
+        self.inner
+            .write_json_file(path, payload)
+            .map_err(trace_refine_err_to_concurrent)
+    }
+
+    fn write_stdout(&self, text: &str) -> Result<(), ConcurrentError> {
+        self.inner
+            .write_stdout(text)
+            .map_err(trace_refine_err_to_concurrent)
+    }
+}
+
+fn run_trace_refine_concurrent(engine: &DefaultConcurrentTraceEngine, args: ConcurrentCliArgs) -> ExitCode {
+    let stdin_count = [args.spec.as_str(), args.obs.as_str()]
+        .into_iter()
+        .chain(args.traces.iter().map(String::as_str))
+        .filter(|a| is_stdin_target(a))
+        .count();
+    if stdin_count > 1 {
+        return fail("ERROR", "at most one of SPEC, OBS and TRACE may read stdin");
+    }
+    if is_stdin_target(&args.spec) || is_stdin_target(&args.obs) {
+        return fail("ERROR", "SPEC and OBS must be files (only TRACE may be '-')");
+    }
+
+    let sink = HostConcurrentReportSink::new();
+    let mut input_refs: Vec<&str> = Vec::with_capacity(args.traces.len() + 2);
+    input_refs.push(&args.spec);
+    input_refs.push(&args.obs);
+    for t in &args.traces {
+        input_refs.push(t);
+    }
+    let cert_dir = args.certificate_dir.as_deref().map(PathBuf::from);
+    if let Err(e) = sink.check_output_path(
+        args.json_out.as_deref(),
+        cert_dir.as_deref(),
+        &input_refs,
+    ) {
+        return fail(e.tag(), e.message());
+    }
+
+    let spec_text = match read_input(&args.spec) {
+        Ok(t) => t,
+        Err(m) => return fail("ERROR", &m),
+    };
+    let obs_text = match read_input(&args.obs) {
+        Ok(t) => t,
+        Err(m) => return fail("ERROR", &m),
+    };
+    let mut histories: Vec<HistoryInput> = Vec::with_capacity(args.traces.len());
+    for ta in &args.traces {
+        if ta == "-" {
+            match read_stdin_trace() {
+                Ok(text) => histories.push(HistoryInput { name: "<stdin>".to_owned(), text }),
+                Err(m) => return fail("ERROR", &m),
+            }
+        } else {
+            match read_input(ta) {
+                Ok(text) => histories.push(HistoryInput { name: ta.clone(), text }),
+                Err(m) => return fail("ERROR", &m),
+            }
+        }
+    }
+
+    let spec_path = PathBuf::from(py_path_str(Path::new(&args.spec)));
+    let (base_dir, source_name) = include_base_for_path(&spec_path);
+    let req = ConcurrentRequest {
+        spec_arg: args.spec,
+        spec_text,
+        base_dir,
+        source_name,
+        obs_arg: args.obs,
+        obs_text,
+        histories,
+        jsonl: args.jsonl,
+        json_out: args.json_out.clone(),
+        check_init: args.check_init,
+        require_action_coverage: args.require_action_coverage,
+        certificate_dir: cert_dir,
+        strict_obs: args.strict_obs,
+        json_compact: args.json_compact,
+        work_budget: MAX_LIN_WORK,
+    };
+
+    let loader = HostConcurrentSpecLoader;
+    let certifier = HostConcurrentKernelCertifier::new();
+    let report = match engine.run(&req, &loader, &certifier, &sink) {
+        Ok(r) => r,
+        Err(ConcurrentError::Spec(m)) => return fail("SPEC ERROR", &m),
+        Err(ConcurrentError::Annotation(m)) => return fail("ANNOTATION ERROR", &m),
+        Err(e) => return fail(e.tag(), e.message()),
+    };
+
+    let payload = engine.render_json(&report, false) + "\n";
+    let stdout_text = if args.json_compact {
+        if let Some(path) = args.json_out.as_deref().filter(|p| *p != "-") {
+            if let Err(e) = sink.write_json_file(path, &payload) {
+                return fail(e.tag(), e.message());
+            }
+        }
+        engine.render_json(&report, true) + "\n"
+    } else if args.json_out.as_deref() == Some("-") {
+        payload
+    } else {
+        if let Some(path) = args.json_out.as_deref() {
+            if let Err(e) = sink.write_json_file(path, &payload) {
+                return fail(e.tag(), e.message());
+            }
+        }
+        engine.format_text_report(&report)
+    };
+    if let Err(e) = sink.write_stdout(&stdout_text) {
+        return fail(e.tag(), e.message());
+    }
+    ExitCode::from(report.exit_code)
+}
+
+fn is_trace_help_prefix(s: &str) -> bool {
+    s == "-h" || (s.starts_with("--h") && "--help".starts_with(s))
+}
+
+/// Native `xiryu trace` group help and usage errors matching CPython 3.13 argparse for `{check,refine,attest}`.
+pub fn cmd_trace_group(raw_args: &[String]) -> ExitCode {
+    let argv = raw_args.get(1..).unwrap_or(&[]);
+    let mut extras: Vec<String> = Vec::new();
+    let mut subcmd: Option<(String, usize)> = None;
+    let mut i = 0usize;
+    while i < argv.len() {
+        let a = argv[i].as_str();
+        if a == "--" {
+            if let Some(tok) = argv.get(i + 1) {
+                subcmd = Some((tok.clone(), i + 2));
+            }
+            break;
+        }
+        if a.starts_with('-') && a.len() > 1 {
+            if let Some((head, ex)) = a.split_once('=') {
+                if is_trace_help_prefix(head) {
+                    diag(&format!(
+                        "{TRACE_USAGE}xiryu trace: error: argument -h/--help: ignored explicit argument {}\n",
+                        py_repr(ex)
+                    ));
+                    return ExitCode::from(2);
+                }
+            } else if is_trace_help_prefix(a) {
+                return match write_stdout(&format!("{TRACE_USAGE}{TRACE_HELP_BODY}")) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(code) => code,
+                };
+            } else if let Some(rest) = a.strip_prefix("-h") {
+                if rest.starts_with('-') {
+                    diag(&format!(
+                        "{TRACE_USAGE}xiryu trace: error: argument -h/--help: ignored explicit argument {}\n",
+                        py_repr(rest)
+                    ));
+                    return ExitCode::from(2);
+                }
+                return match write_stdout(&format!("{TRACE_USAGE}{TRACE_HELP_BODY}")) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(code) => code,
+                };
+            }
+            if is_negative_number(a) || a.contains(' ') {
+                subcmd = Some((a.to_owned(), i + 1));
+                break;
+            }
+            extras.push(a.to_owned());
+            i += 1;
+            continue;
+        }
+        subcmd = Some((a.to_owned(), i + 1));
+        break;
+    }
+
+    let Some((cmd, rest_idx)) = subcmd else {
+        diag(&format!("{TRACE_USAGE}xiryu trace: error: the following arguments are required: trace_cmd\n"));
+        return ExitCode::from(2);
+    };
+    let rest = &argv[rest_idx..];
+    if !extras.is_empty() {
+        // Match argparse: a valid subcommand's own `-h`/`--help` runs before top-level reports unrecognized extras.
+        if cmd == "check" && matches!(parse_args(rest), Parse::Help) {
+            return match write_stdout(&format!("{USAGE}{HELP_BODY}")) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(code) => code,
+            };
+        }
+        if cmd == "refine"
+            && matches!(DefaultConcurrentTraceEngine.classify_dispatch(rest), ConcurrentDispatch::Help)
+        {
             return match write_stdout(&format!("{REFINE_USAGE}{REFINE_HELP_BODY}")) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(code) => code,
             };
         }
-        DispatchDecision::Error(m) => {
+        if cmd == "attest"
+            && matches!(DefaultSourceAttestEngine.classify_dispatch(rest), AttestDispatchDecision::Help)
+        {
+            return match write_stdout(&format!("{ATTEST_USAGE}{ATTEST_HELP_BODY}")) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(code) => code,
+            };
+        }
+        if matches!(cmd.as_str(), "check" | "refine" | "attest") {
+            diag(&format!("{REFINE_TOP_USAGE}xiryu: error: unrecognized arguments: {}\n", extras.join(" ")));
+            return ExitCode::from(2);
+        }
+    }
+    match cmd.as_str() {
+        "check" => cmd_trace_check(rest),
+        "refine" => cmd_trace_refine(raw_args, rest),
+        "attest" => cmd_trace_attest(rest),
+        other => {
+            diag(&format!(
+                "{TRACE_USAGE}xiryu trace: error: argument trace_cmd: invalid choice: {} (choose from check, refine, attest)\n",
+                py_repr(other)
+            ));
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `xiryu trace refine ARGS` (`raw_args`: full argv starting with `trace`; `argv`: words after `refine`).
+/// Both serial and `--concurrent` runs execute natively (`DefaultTraceRefineEngine` / `DefaultConcurrentTraceEngine`).
+pub fn cmd_trace_refine(_raw_args: &[String], argv: &[String]) -> ExitCode {
+    let conc_engine = DefaultConcurrentTraceEngine;
+    let args = match conc_engine.classify_dispatch(argv) {
+        ConcurrentDispatch::Concurrent(a) => return run_trace_refine_concurrent(&conc_engine, a),
+        ConcurrentDispatch::Serial(a) => crate::trace_refine_spec::CliArgs {
+            spec: a.spec,
+            obs: a.obs,
+            traces: a.traces,
+            jsonl: a.jsonl,
+            json_out: a.json_out,
+            check_init: a.check_init,
+            require_action_coverage: a.require_action_coverage,
+            domain: a.domain,
+            certificate_dir: a.certificate_dir,
+            strict_obs: a.strict_obs,
+            check_properties: a.check_properties,
+            json_compact: a.json_compact,
+            concurrent: false,
+        },
+        ConcurrentDispatch::Help => {
+            return match write_stdout(&format!("{REFINE_USAGE}{REFINE_HELP_BODY}")) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(code) => code,
+            };
+        }
+        ConcurrentDispatch::Error(m) => {
+            if matches!(
+                m.as_str(),
+                "trace refine --concurrent does not support --domain"
+                    | "trace refine --concurrent does not support --check-properties"
+            ) {
+                return fail("ERROR", &m);
+            }
             diag(&format!("{REFINE_USAGE}xiryu trace refine: error: {m}\n"));
             return ExitCode::from(2);
         }
-        DispatchDecision::Unrecognized(m) => {
+        ConcurrentDispatch::Unrecognized(m) => {
             diag(&format!("{REFINE_TOP_USAGE}xiryu: error: unrecognized arguments: {m}\n"));
             return ExitCode::from(2);
         }
     };
+    let engine = DefaultTraceRefineEngine;
 
     let stdin_count = [args.spec.as_str(), args.obs.as_str()]
         .into_iter()

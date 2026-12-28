@@ -4,9 +4,9 @@
 //!    sharing a single parse across `check`, `capability`, `ambiguity`, `structure`, and `meta`.
 //! 2. Grouped top-level `xiryu --help` contract preserving the exact `{...}` usage line
 //!    required by `tests/test_cli_coverage.py`'s `_choices()` regex and exact 18 subcommands.
-//! 3. Documented Python delegation debt boundary (`DELEGATION_DEBT_INVENTORY`) keeping
-//!    `trace refine` (4,282 lines) and `trace attest` (980 lines) out of this PR for phased
-//!    follow-up migration without changing `xiryu-forge/delegate.py` or `test_import_closure.py`.
+//! 3. Documented Python delegation debt boundary (`DELEGATION_DEBT_INVENTORY`) tracking
+//!    the `trace refine` (4,282 lines) and `trace attest` (980 lines) migrations completed
+//!    in Issue #457 (Steps 1–3; Python files retained as `PY_REF_ONLY` parity references).
 //!
 //! Zero external crate dependencies (only `std` and `crate::json::Json`).
 //! No TCB (`xiryu-kernel/`, `xiryu-proof/`) changes.
@@ -125,9 +125,10 @@
 //!
 //! - **`[Q8]` Python delegation debt boundary (`DELEGATION_DEBT_INVENTORY`)**:
 //!   `trace refine` (`trace_refine.py`: 3,228 lines + `trace_concurrent.py`: 1,054 lines = 4,282
-//!   lines) and `trace attest` (`source_attest.py`: 980 lines, imports `trace_refine`) are
-//!   explicitly NOT migrated in #452 and remain documented for phased follow-up migration:
-//!   Step 1 serial `trace refine` -> Step 2 `trace attest` -> Step 3 `trace refine --concurrent`.
+//!   lines) and `trace attest` (`source_attest.py`: 980 lines) were deferred in #452 and migrated
+//!   to native Rust in #457 (Step 1 serial `trace refine` #460, Step 2 `trace attest` #461,
+//!   Step 3 `trace refine --concurrent` + `trace --help`). All three Python files remain in
+//!   `xiryu-forge/` as `PY_REF_ONLY` parity references.
 //!   `test source`, `test mutate`, `--domain <Python DSFL>`, and reference `guard` remain in
 //!   `xiryu-forge/delegate.py` without changing `tests/test_import_closure.py`.
 //!
@@ -287,21 +288,21 @@ pub struct DelegationDebtEntry {
     pub migration_phase: &'static str,
 }
 
-/// Exact delegation boundary intentionally kept in `xiryu-forge/delegate.py` in #452 (`[Q8]`).
+/// Exact delegation boundary tracked since #452 and updated through #457 (`[Q8]`).
 pub const DELEGATION_DEBT_INVENTORY: [DelegationDebtEntry; 6] = [
     DelegationDebtEntry {
         command: "trace refine",
         python_files: "xiryu-forge/trace_refine.py, xiryu-forge/trace_concurrent.py",
         approx_lines: Some(4282),
-        disposition: "deferred (not migrated in #452)",
-        migration_phase: "Step 1: serial trace_refine.py (3228 lines); Step 3: trace_concurrent.py (1054 lines)",
+        disposition: "native (migrated in #457; Python retained as PY_REF_ONLY parity reference)",
+        migration_phase: "completed: Step 1 serial (#460), Step 3 --concurrent & trace --help",
     },
     DelegationDebtEntry {
         command: "trace attest",
         python_files: "xiryu-forge/source_attest.py",
         approx_lines: Some(980),
-        disposition: "deferred (blocked on trace_refine migration)",
-        migration_phase: "Step 2: migrate after serial trace refine is native",
+        disposition: "native (migrated in #457; Python retained as PY_REF_ONLY parity reference)",
+        migration_phase: "completed: Step 2 (#461)",
     },
     DelegationDebtEntry {
         command: "test source",
@@ -1543,7 +1544,7 @@ pub mod conformance {
     }
 
     /// Oracle `[Q8]`: documented delegation debt boundary records `trace refine` (4,282 lines)
-    /// and `trace attest` (980 lines) as explicitly deferred without claiming migration.
+    /// and `trace attest` (980 lines) as migrated native in #457 (Python kept as `PY_REF_ONLY`).
     pub fn contract_delegation_debt_inventory_matches_scope() {
         let find = |cmd: &str| {
             DELEGATION_DEBT_INVENTORY
@@ -1553,11 +1554,13 @@ pub mod conformance {
         };
         let refine = find("trace refine");
         assert_eq!(refine.approx_lines, Some(4282));
-        assert!(refine.disposition.contains("deferred"));
+        assert!(refine.disposition.contains("native"));
+        assert!(refine.disposition.contains("PY_REF_ONLY"));
 
         let attest = find("trace attest");
         assert_eq!(attest.approx_lines, Some(980));
-        assert!(attest.disposition.contains("deferred"));
+        assert!(attest.disposition.contains("native"));
+        assert!(attest.disposition.contains("PY_REF_ONLY"));
 
         assert!(find("test source").disposition.contains("delegated"));
         assert!(find("test mutate").disposition.contains("delegated"));

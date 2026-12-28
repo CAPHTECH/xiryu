@@ -118,6 +118,9 @@ def native_cases(llm) -> dict[str, list[Case]]:
             Case(["trace", "check", "--json", "s.xry", "t_bad.json"], 5,
                  ('"status":"INVALID_TRACE"', '"reason_code":"INIT_VIOLATED"')),
         ],
+        "`trace refine`": [
+            Case(["trace", "refine", "s.xry", "obs.toml", "t_ok.json"], 0, ("[trace] Result: CONFORMS",)),
+        ],
         "`conformance`": [
             Case(["conformance", "s.xry", "--export-contracts", "c.json"], 0, ("[conformance] Result: EXPORTED",),
                  creates="c.json"),
@@ -164,7 +167,6 @@ RANK = ["test", "rank", "--domain", "workflow", "--source", "a.py", "--req", "go
 # Phase A: delegated rows without Python. A str value: not runnable archive-only, and why.
 FAIL_CLOSED: dict[str, list[Case] | str] = {
     "`check --domain <Python DSFL>`": _no_python("check", "--domain", "approval_flow", "x.aflow"),
-    "`trace refine --concurrent`": _no_python("trace", "refine", "--concurrent", "s.xry", "obs.toml", "t_ok.json"),
     "`test`": _no_python("test", "source") + _no_python(*RANK),
     "`domain list` (checkout has Python DSFLs)": [Case(["domain", "list"], 0, ("workflow: READY",))],
     "`domain check <Python DSFL>`": _no_python("domain", "check", "sql_migration"),
@@ -178,12 +180,6 @@ REAL_DELEGATED: dict[str, list[Case] | str] = {
     "`check --domain <Python DSFL>`": [
         Case(["check", "--domain", "approval_flow", "unsafe_pay_without_approval.aflow"], 1,
              ("[xiryu] Result: VIOLATION",), heavy=True),
-    ],
-    "`trace refine --concurrent`": [
-        Case(["trace", "refine", "--concurrent", "--jsonl", "counter.xry", "obs_counter.toml", "counter_lost_update.jsonl"],
-             1, ("NON_LINEARIZABLE",), compare=True),
-        Case(["trace", "refine", "--concurrent", "--jsonl", "counter.xry", "obs_counter.toml", "counter_linearizable.jsonl"],
-             0, ("CONFORMS",), compare=True),
     ],
     "`domain list` (checkout has Python DSFLs)": [
         Case(["domain", "list"], 0, ("sql_migration", "approval_flow"), compare=True),
@@ -322,7 +318,8 @@ def _write_work(work: Path) -> None:
     for name, text in (("s.xry", SPEC_OK), ("map.txt", "x := x\n"), ("v.xry", SPEC_BAD), ("w.dsl", cov._DSL), ("t_ok.json", TRACE_OK),
                        ("t_bad.json", TRACE_BAD), ("req.md", "# Requirements\nA door opens and closes.\n"),
                        ("llm_xry.txt", LLM_XRY), ("a.py", "def go():\n    return 1\n"), ("go.txt", "capability c: go\n"),
-                       ("w_obs.toml", 'schema = "xiryu-obs/v1"\n[map]\nstate = "$.state"\n')):
+                       ("w_obs.toml", 'schema = "xiryu-obs/v1"\n[map]\nstate = "$.state"\n'),
+                       ("obs.toml", 'schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n')):
         (work / name).write_text(text, encoding="utf-8")
     shutil.copyfile(REPO / "xiryu-forge" / "declarative_templates" / "workflow.toml", work / "llm_toml.txt")
 

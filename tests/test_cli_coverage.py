@@ -113,12 +113,8 @@ def xiryu_py_tree() -> set[str]:
 
 
 def cli_tree(native: Path) -> set[str]:
-    """The subcommands of the `xiryu` CLI: the native `--help` / `domain --help`, and the `trace` subcommands from
-    `xiryu-forge/delegate.py trace --help` (the native binary runs `trace check` itself but delegates the `trace` group's help and
-    usage errors, so it has no usage text for the group)."""
+    """The subcommands of the `xiryu` CLI from the native `--help` / `domain --help` / `trace --help`."""
     def h(*a: str) -> str:
-        if a == ("trace",):
-            return run_cli("trace", "--help").stdout
         return subprocess.run([str(native), *a, "--help"], capture_output=True, text=True, encoding="utf-8",
                               timeout=60).stdout
     return _tree(h)
@@ -142,10 +138,11 @@ def _argv_command(argv: list[str]) -> str:
 # group that argparse answers with help or rejects (`xiryu trace --help` lists `check`), and xiryu-forge/delegate.py refuses to run
 # them (exit 2; `test_usage_only_commands_do_not_run_in_xiryu_py`). Issue #137 P4b.
 PY_USAGE_ONLY = {"trace check"}
-# Subcommands that run natively in `xiryu` (`guard` config + SQL packs since #375; `trace attest` since #457 Step 2)
-# while `xiryu-forge/delegate.py` keeps the Python reference implementation for parity / unit tests
-# (`test_guard.py`, `test_source_attest.py`, `test_source_attest_native_parity.py`).
-PY_REF_ONLY = {"guard", "trace attest"}
+# Subcommands that run natively in `xiryu` (`guard` config + SQL packs since #375; `trace refine`
+# serial + `--concurrent` and `trace attest` since #457 Steps 1–3) while `xiryu-forge/delegate.py`
+# keeps the Python reference implementations for parity / unit tests (`test_guard.py`,
+# `test_trace_refine*.py`, `test_trace_concurrent.py`, `test_source_attest*.py`).
+PY_REF_ONLY = {"guard", "trace attest", "trace refine"}
 
 
 def delegation_problems(rows: dict[str, str], probe_map: dict[str, "Probe"], py_tree: set[str]) -> list[str]:
@@ -301,7 +298,6 @@ def probes(work: Path, llm: list[str]) -> dict[str, Probe]:
         "`structure`": Probe(["structure", spec]),
         "`trace check`": Probe(["trace", "check", spec, str(work / "t.json")]),
         "`trace refine`": Probe(["trace", "refine", spec, str(work / "obs.toml"), str(work / "t.json")]),
-        "`trace refine --concurrent`": Probe(["trace", "refine", "--concurrent", spec, str(work / "obs.toml"), str(work / "t.json")]),
         "`trace attest`": Probe(
             ["trace", "attest", "--src-root", str(EXAMPLES / "source_attest"),
              str(EXAMPLES / "source_attest" / "order.xry"),
@@ -482,9 +478,6 @@ class CliCoverageContractTest(unittest.TestCase):
             shutil.copy2(self.native, solo)
             env = {k: v for k, v in os.environ.items() if k not in ("XIRYU_HOME", "XIRYU_PYTHON")}
             for argv, what in (
-                (["trace", "refine", "--concurrent", "a", "b", "c"], "`xiryu trace refine --concurrent`"),
-                (["trace", "--help"], "`xiryu trace`"),
-                (["trace", "--jsonl", "check", "a", "b"], "`xiryu trace`"),
                 (["test", "source", "--help"], "`xiryu test`"),
                 (["test", "mutate", "--help"], "`xiryu test`"),
             ):
@@ -511,29 +504,51 @@ class CliCoverageContractTest(unittest.TestCase):
             (home / "xiryu-forge").mkdir()
             (home / "xiryu-forge/delegate.py").write_text(_STUB, encoding="utf-8")
             no_py = {**env, "XIRYU_HOME": str(home), "PATH": str(t / "empty")}
-            p = self._run_native(["trace", "refine", "--concurrent", "a", "b", "c"], env=no_py, cwd=t, exe=solo)
+            p = self._run_native(["test", "source", "--help"], env=no_py, cwd=t, exe=solo)
             self.assertEqual(p.returncode, 2, p.stderr)
-            self.assertIn("`xiryu trace refine --concurrent` is not implemented in the native binary", p.stderr)
+            self.assertIn("`xiryu test` is not implemented in the native binary", p.stderr)
             self.assertIn("needs Python 3.11+", p.stderr)
             self.assertNotIn(STUB_MARK, p.stdout)
-            # `trace check` (Issue #137 P4b) and serial `trace refine` (Issue #457 Step 1) are native: they run with
-            # neither a checkout nor Python, and the checkout's xiryu-forge/delegate.py is not started when there is one.
+            # `trace check` (Issue #137 P4b), serial `trace refine` (Issue #457 Step 1), concurrent
+            # `trace refine --concurrent` and `trace --help` / group errors (Issue #457 Step 3) are native:
+            # they run with neither a checkout nor Python, and `xiryu-forge/delegate.py` is not started.
             (t / "s.xry").write_text(_SPEC, encoding="utf-8")
             (t / "o.toml").write_text('schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n', encoding="utf-8")
             (t / "ok.json").write_text('{"steps": [{"state": {"x": false}}, {"state": {"x": false}}]}', encoding="utf-8")
             (t / "bad.json").write_text('{"steps": [{"state": {"x": true}}]}', encoding="utf-8")
+            (t / "cs.xry").write_text(
+                "mode bmc\nsteps 2\nint ctr 0..2\ninit ctr == 0\n"
+                "action inc: ctr < 2 => next.ctr == ctr + 1\nforbid false\n",
+                encoding="utf-8",
+            )
+            (t / "co.toml").write_text(
+                'schema = "xiryu-obs/v1"\n[map]\nctr = "$.ctr"\n[op.inc]\npost = { ctr = "$.response.value" }\n',
+                encoding="utf-8",
+            )
+            (t / "ch.json").write_text(
+                '{"history": [{"seq": 0, "state": {"ctr": 0}}, '
+                '{"id": "a", "action": "inc", "start_seq": 1, "end_seq": 2, "response": {"value": 1}}, '
+                '{"seq": 3, "state": {"ctr": 1}}]}',
+                encoding="utf-8",
+            )
             for run_env in (env, no_py):
                 for argv, code, status in (
+                    (["trace", "--help"], 0, "{check,refine,attest}"),
                     (["trace", "check", "s.xry", "ok.json"], 0, "CONFORMS"),
                     (["trace", "--", "check", "--json", "s.xry", "bad.json"], 5, "INVALID_TRACE"),
                     (["trace", "refine", "s.xry", "o.toml", "ok.json"], 0, "CONFORMS"),
                     (["trace", "--", "refine", "--json", "s.xry", "o.toml", "bad.json"], 1, "REFINEMENT_VIOLATED"),
+                    (["trace", "refine", "--concurrent", "--json", "cs.xry", "co.toml", "ch.json"], 0, "CONFORMS"),
                 ):
                     with self.subTest(argv=argv, home="XIRYU_HOME" in run_env):
                         p = self._run_native(argv, env=run_env, cwd=t, exe=solo)
                         self.assertEqual((p.returncode, p.stderr), (code, ""), p.stdout)
                         self.assertIn(status, p.stdout)
                         self.assertNotIn(STUB_MARK, p.stdout)
+                p = self._run_native(["trace", "--jsonl", "check", "a", "b"], env=run_env, cwd=t, exe=solo)
+                self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+                self.assertIn("unrecognized arguments: --jsonl", p.stderr)
+                self.assertNotIn(STUB_MARK, p.stdout)
 
     @unittest.skipIf(os.name == "nt", "non-UTF-8 argv bytes are a POSIX case")
     def test_non_utf8_argument_is_a_usage_error_not_a_panic(self):
@@ -582,7 +597,7 @@ class CliCoverageContractTest(unittest.TestCase):
                 ("NON_LINEARIZABLE", ["--concurrent", "--jsonl", str(tdir / "counter.xry"), str(tdir / "obs_counter.toml"),
                                       str(tdir / "counter_lost_update.jsonl")]),
             ):
-                proc = run_cli("trace", "refine", *args)
+                proc = run_xiryu("trace", "refine", *args)
                 if status != "ERROR":
                     self.assertIn(status, proc.stdout)
                 observed["trace refine"][status] = proc.returncode
@@ -926,10 +941,10 @@ class CliArgumentAlignmentTest(unittest.TestCase):
                     self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                     self.assertIn("unrecognized arguments: extra", p.stderr)
                     self.assertEqual(p.stdout, "")
-            # Delegated-only commands have no native usage text: without a checkout they still fail closed (exit 2).
+            # `trace --help` is native (Issue #457 Step 3): it prints usage without a checkout.
             p = self._run(solo, ["trace", "--help"], cwd=t, env=env)
-            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-            self.assertIn("`xiryu trace` is not implemented in the native binary", p.stderr)
+            self.assertEqual((p.returncode, p.stderr), (0, ""), p.stdout)
+            self.assertIn("usage: xiryu trace [-h] {check,refine,attest}", p.stdout)
 
     def test_help_and_dashdash_follow_argparse(self):
         """A help request counts only before the first `--`, and in `domain list` it wins over
@@ -1121,7 +1136,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
 
             def start(preexec=default_dispositions):
                 pidfile.unlink(missing_ok=True)
-                proc = subprocess.Popen([str(self.native), "trace", "refine", "--concurrent", "m.xry", "o.toml", "-"], cwd=t, env=env,
+                proc = subprocess.Popen([str(self.native), "test", "source", "-"], cwd=t, env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         preexec_fn=preexec)
                 deadline = time.monotonic() + 30
@@ -1181,7 +1196,7 @@ class CliArgumentAlignmentTest(unittest.TestCase):
             pidfile.unlink(missing_ok=True)
             sh = subprocess.Popen(
                 # `<&3`: an async command's stdin would otherwise be /dev/null and the stub would not block.
-                ["sh", "-c", f'exec 3<&0; "{self.native}" trace refine --concurrent m.xry o.toml - <&3 >/dev/null 2>&1 & n=$!; '
+                ["sh", "-c", f'exec 3<&0; "{self.native}" test source - <&3 >/dev/null 2>&1 & n=$!; '
                  f'while [ ! -s "{pidfile}" ]; do sleep 0.05; done; kill -TERM $n; wait $n; echo "status=$?"'],
                 cwd=t, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 preexec_fn=default_dispositions,
@@ -1244,7 +1259,7 @@ class CliCoverageValidatorTest(unittest.TestCase):
     def test_flipped_mode_is_caught_by_probe_check(self):
         rows = coverage(self.en)
         self.assertEqual(rows["`trace refine`"], "native")
-        self.assertEqual(rows["`trace refine --concurrent`"], "delegated")
+        self.assertEqual(rows["`test`"], "delegated")
         probe_map = probes(Path("/w"), ["llm"])
         native_obs = (0, "ok\n", "")
         observed = {c: native_obs for c, m in rows.items() if m == "native"}
@@ -1254,10 +1269,10 @@ class CliCoverageValidatorTest(unittest.TestCase):
         )
         self.assertEqual(probe_problems(rows, observed, probe_map), [])
         # Extra or dropped output on a delegated command is caught.
-        code, out, err = observed["`trace refine --concurrent`"]
-        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace refine --concurrent`": (code, out + "noise\n", err)}), probe_map)), 1)
-        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`trace refine --concurrent`": (code, out, "")}), probe_map)), 1)
-        flipped = dict(rows, **{"`trace refine --concurrent`": "native", "`domain init`": "delegated"})
+        code, out, err = observed["`test`"]
+        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`test`": (code, out + "noise\n", err)}), probe_map)), 1)
+        self.assertEqual(len(probe_problems(rows, dict(observed, **{"`test`": (code, out, "")}), probe_map)), 1)
+        flipped = dict(rows, **{"`test`": "native", "`domain init`": "delegated"})
         self.assertEqual(len(probe_problems(flipped, observed, probe_map)), 2)
 
     def test_usage_only_commands_do_not_run_in_xiryu_py(self):

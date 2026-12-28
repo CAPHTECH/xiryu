@@ -1,7 +1,7 @@
 //! Native unified `xiryu` CLI entrypoint (Phase 6C).
 //! Executes core `.xry`, declarative `.toml` DSFL, `prove`, `meta`, `forge`, `domain init/list/extract/sql-extract`
-//! `refine` / `structure`, `trace check` / `trace refine` (serial) / `trace attest`, and `conformance` natively, while delegating custom Python DSFLs,
-//! `trace refine --concurrent`, and `test source` / `mutate` to `xiryu-forge/delegate.py` when present (coverage contract:
+//! `refine` / `structure`, `trace` (`check`, `refine` serial + `--concurrent`, `attest`, and `--help`), and `conformance` natively, while delegating custom Python DSFLs
+//! and `test source` / `mutate` to `xiryu-forge/delegate.py` when present (coverage contract:
 //! README.md "Native `xiryu` vs `python3 xiryu-forge/delegate.py`", enforced by tests/test_cli_coverage.py).
 
 mod ambiguity;
@@ -4716,11 +4716,10 @@ pub fn run_xiryu_args_with_registry(
         "judgment" => judgment::cmd_judgment(&raw_args[1..]),
         "refine" => refine_cmd::cmd_refine_with_registry(&raw_args[1..], registry),
         "structure" => structure_audit::cmd_structure_with_registry(&raw_args[1..], registry),
-        // `trace check` (Issue #137 P4b), serial `trace refine` (Issue #457 Step 1), and `trace attest`
-        // (Issue #457 Step 2) are native, also as `trace -- check` / `trace -- refine` / `trace -- attest`
-        // (argparse drops that `--` before the subcommand). `trace refine --concurrent` and every other
-        // `trace` line (help, missing or unknown subcommand, options before it) go to the Python checkout
-        // with the original argv.
+        // The entire `trace` group runs natively: `trace check` (Issue #137 P4b), serial
+        // `trace refine` (Issue #457 Step 1), `trace attest` (Issue #457 Step 2), and concurrent
+        // `trace refine --concurrent` + `trace` group help/usage errors (Issue #457 Step 3),
+        // also as `trace -- check` / `trace -- refine` / `trace -- attest`.
         "trace" if raw_args.get(1).map(String::as_str) == Some("check") => trace_cmd::cmd_trace_check(&raw_args[2..]),
         "trace"
             if raw_args.get(1).map(String::as_str) == Some("--")
@@ -4766,12 +4765,7 @@ pub fn run_xiryu_args_with_registry(
                 ExitCode::from(2)
             }
         },
-        "trace" => {
-            if let Err(m) = trace_cmd::keep_inputs(&raw_args[1..]) {
-                return CliErr::msg(m).print_and_exit();
-            }
-            delegate_to_python(raw_args, "`xiryu trace`")
-        }
+        "trace" => trace_cmd::cmd_trace_group(raw_args),
         "domain" => {
             let Some(sub) = raw_args.get(1).map(String::as_str) else {
                 eprintln!("{}", help_scan::DOMAIN.usage);
