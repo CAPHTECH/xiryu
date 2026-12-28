@@ -339,7 +339,7 @@ class CheckEvidenceContractTest(unittest.TestCase):
             self.assertEqual(p_rej.returncode, 4, p_rej.stderr)
             r_rej = json.loads(p_rej.stdout)["results"][0]
             self.assertEqual(r_rej["status"], "REJECTED")
-            self.assertFalse(r_rej["evidence"]["kernel_certified"])
+            self.assertIs(r_rej["evidence"]["kernel_certified"], False)
             self.assertEqual(r_rej["evidence"]["scope_kind"], "no_verdict")
             st_rej = r_rej["evidence"]["stages"]
             self.assertEqual(st_rej["cnf_encoding"]["status"], "executed")
@@ -389,7 +389,7 @@ class CheckEvidenceContractTest(unittest.TestCase):
             self.assertEqual(p_decl_solver_rej.returncode, 4, p_decl_solver_rej.stderr)
             r_dsr = json.loads(p_decl_solver_rej.stdout)["results"][0]
             self.assertEqual(r_dsr["status"], "REJECTED")
-            self.assertFalse(r_dsr["evidence"]["kernel_certified"])
+            self.assertIs(r_dsr["evidence"]["kernel_certified"], False)
             self.assertEqual(r_dsr["evidence"]["scope_kind"], "no_verdict")
             st_dsr = r_dsr["evidence"]["stages"]
             self.assertEqual(st_dsr["dsfl_translation"]["status"], "checked")
@@ -631,7 +631,7 @@ must_settle s0 -> s1
             self.assertEqual(ev_ind["spec_sha256"], hashlib.sha256(ind_ok_text.encode("utf-8")).hexdigest())
             self.assertEqual(ev_ind["scope_kind"], "unbounded_proof")
             self.assertEqual(ev_ind["bound_steps"], 0)
-            self.assertTrue(ev_ind["kernel_certified"])
+            self.assertIs(ev_ind["kernel_certified"], True)
             self.assertEqual(
                 ev_ind["code_refs"],
                 [
@@ -644,20 +644,23 @@ must_settle s0 -> s1
             self.assertEqual(ev_bmc["spec_sha256"], hashlib.sha256(MINIMAL_BOOL_1STEP_XRY.encode("utf-8")).hexdigest())
             self.assertEqual(ev_bmc["scope_kind"], "bounded_check")
             self.assertEqual(ev_bmc["bound_steps"], 1)
-            self.assertTrue(ev_bmc["kernel_certified"])
+            self.assertIs(ev_bmc["kernel_certified"], True)
             self.assertEqual(ev_bmc["code_refs"], [])
 
+            self.assertEqual(ev_viol["spec_sha256"], hashlib.sha256(VIOLATION_XRY.encode("utf-8")).hexdigest())
             self.assertEqual(ev_viol["scope_kind"], "single_trace")
             self.assertEqual(ev_viol["bound_steps"], 1)
-            self.assertFalse(ev_viol["kernel_certified"])
+            self.assertIs(ev_viol["kernel_certified"], False)
             self.assertEqual(ev_viol["code_refs"], [])
+            self.assertEqual(ev_vac["spec_sha256"], hashlib.sha256(VACUOUS_XRY.encode("utf-8")).hexdigest())
             self.assertEqual(ev_vac["scope_kind"], "no_verdict")
             self.assertEqual(ev_vac["bound_steps"], 1)
-            self.assertFalse(ev_vac["kernel_certified"])
+            self.assertIs(ev_vac["kernel_certified"], False)
             self.assertEqual(ev_vac["code_refs"], [])
+            self.assertEqual(ev_cti["spec_sha256"], hashlib.sha256(INDUCTION_CTI_XRY.encode("utf-8")).hexdigest())
             self.assertEqual(ev_cti["scope_kind"], "no_verdict")
             self.assertEqual(ev_cti["bound_steps"], 0)
-            self.assertFalse(ev_cti["kernel_certified"])
+            self.assertIs(ev_cti["kernel_certified"], False)
             self.assertEqual(ev_cti["code_refs"], [])
 
     def test_bridge_metadata_declarative_dsl_and_recheck_bundle(self) -> None:
