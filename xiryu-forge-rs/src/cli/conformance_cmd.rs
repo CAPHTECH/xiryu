@@ -26,6 +26,8 @@ pub(super) struct Args {
     pub files: Vec<String>,
     pub domain: Option<String>,
     pub cmd: Option<String>,
+    /// Pre-split argv (bypasses shell-style command splitting; used by `contract check`).
+    pub cmd_argv: Option<Vec<String>>,
     pub export: Option<String>,
     pub plan: Option<String>,
     pub pbt: Option<String>,
@@ -217,7 +219,10 @@ pub(super) fn run_with_registry(
     if trace_cmd::is_stdin_target(obs_arg) {
         return ConfErr::fail("OBS must be a file (stdin belongs to the protocol with the implementation)");
     }
-    let argv = command(a.cmd.as_deref().unwrap_or(""), "--cmd")?;
+    let argv = match &a.cmd_argv {
+        Some(v) => v.clone(),
+        None => command(a.cmd.as_deref().unwrap_or(""), "--cmd")?,
+    };
     let reference = a.reference.as_deref().map(|r| command(r, "--reference-cmd")).transpose()?;
     let obs_text = read_utf8_file(Path::new(obs_arg))?;
     if let Some(dir) = &a.pbt {

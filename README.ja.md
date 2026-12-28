@@ -245,7 +245,7 @@ Python 側では、宣言的スキーマの読み込み（`domain list` での�
 | `conformance` | ネイティブ | 逐次と並行の stdio 適合ドライバと、アクション契約の書き出し（Issue #29 Phase 4、Issue #163。`--domain` は 1-step DRAT 翻訳検証付き） |
 | `distinguish` | ネイティブ | `obs.toml` 下で 2 つの決定論的モデルや `#4` `meta` 変異を観測で区別する最短入力列を生成し、`#29` stdio で再生（Issue #163）。訪問状態数が上限に達しても、現在の深さで実行対象の操作をすべて確認してから識別入力列を返す。 |
 | `guard` | ネイティブ | 組み込み・カスタムの `config_policy` パック（Compose、Kubernetes、Terraform）および `sql_migration` パック（`postgres`、`mysql`、カスタム `extractor = "sql_migration"`）。Python 不要で JSON、SARIF、免除、1-step DRAT 翻訳検証に対応。[guard](docs/guard.en.md) を参照。 |
-| `contract` | ネイティブ | PR 契約ゲート（`contract check [PATH]`）: `xiryu-contract.toml`（`xiryu-contract/v1`）を読み、仕様健全性（`check --evidence` と任意の `capability` / `structure`）・変更ドリフト（`--base-ref` 指定時の `diff` + `judgment --baseline`）・`trace check --map` を束ねて実行し、`xiryu-contract-report/v1`・`xiryu-contract-evidence/v1`・SARIF 2.1.0・Markdown を出力。[契約ゲート](skills/xiryu/references/contract-gate.md) を参照。 |
+| `contract` | ネイティブ | PR 契約ゲート（`contract check [--allow-exec] [PATH]`）: `xiryu-contract.toml`（`xiryu-contract/v1`）を読み、仕様健全性（`check --evidence` と任意の `capability` / `structure`）・変更ドリフト（`--base-ref` 指定時の `diff` + `judgment --baseline`）・`trace check --map`・任意の Grounding 検査（`[contract.meta]`、`--allow-exec` 必須かつ非サンドボックスの `[contract.conformance]`、`[contract.extracted_source]`）を束ねて実行し、`xiryu-contract-report/v1` と `xiryu-contract-evidence/v1` の各契約に `grounding` を付与し、SARIF 2.1.0・Markdown を出力。[契約ゲート](skills/xiryu/references/contract-gate.md) を参照。 |
 | `domain list` | ネイティブ | 組み込みテンプレートと宣言的 `domains/*/domain.toml` |
 | `domain list` (checkout has Python DSFLs) | 委譲 | Python DSFL のゲート状態を表示するため。Python が見つからなければネイティブで一覧 |
 | `domain check` | ネイティブ | 宣言的 DSFL |

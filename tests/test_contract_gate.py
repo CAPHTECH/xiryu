@@ -544,5 +544,694 @@ class ContractGateTest(unittest.TestCase):
             self.assertIn("must not start with '-'", proc_dash.stderr)
 
 
+@requires_cadical
+@requires_kernel
+class ContractGroundingGateTest(unittest.TestCase):
+    def _write_obs_and_driver(self, root: Path, *, drifted: bool, dir_with_spaces: bool = False) -> tuple[Path, Path]:
+        obs = root / "obs.toml"
+        obs.write_text(
+            'schema = "xiryu-obs/v1"\n'
+            '[map]\n'
+            'paid = "$.paid"\n',
+            encoding="utf-8",
+        )
+        driver_dir = root / ("driver dir with spaces" if dir_with_spaces else "driver")
+        driver_dir.mkdir(parents=True, exist_ok=True)
+        driver = driver_dir / "impl.py"
+        # Simple xiryu-stdio/v1 driver matching/drifting from a 1-var boolean spec.
+        if drifted:
+            body = (
+                "import json, sys\n"
+                "paid = False\n"
+                "for line in sys.stdin:\n"
+                "    msg = json.loads(line)\n"
+                "    op = msg['op']\n"
+                "    if op == 'handshake':\n"
+                "        print(json.dumps({'protocol': 'xiryu-stdio/v1', 'env': [], 'parallel': False}), flush=True)\n"
+                "    elif op == 'reset':\n"
+                "        paid = False\n"
+                "        print(json.dumps({'state': {'paid': paid}}), flush=True)\n"
+                "    elif op == 'step':\n"
+                "        paid = True\n"
+                "        print(json.dumps({'outcome': 'applied', 'state': {'paid': False}}), flush=True)\n"
+            )
+        else:
+            body = (
+                "import json, sys\n"
+                "paid = False\n"
+                "for line in sys.stdin:\n"
+                "    msg = json.loads(line)\n"
+                "    op = msg['op']\n"
+                "    if op == 'handshake':\n"
+                "        print(json.dumps({'protocol': 'xiryu-stdio/v1', 'env': [], 'parallel': False}), flush=True)\n"
+                "    elif op == 'reset':\n"
+                "        paid = False\n"
+                "        print(json.dumps({'state': {'paid': paid}}), flush=True)\n"
+                "    elif op == 'step':\n"
+                "        if msg['action'] == 'pay' and not paid:\n"
+                "            paid = True\n"
+                "            print(json.dumps({'outcome': 'applied', 'state': {'paid': paid}}), flush=True)\n"
+                "        else:\n"
+                "            print(json.dumps({'outcome': 'rejected', 'state': {'paid': paid}}), flush=True)\n"
+            )
+        driver.write_text(body, encoding="utf-8")
+        return obs, driver
+
+    def test_meta_gate_fail_on_survived_and_pass_with_allow_survived(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            spec_dsl = root / "redundant.dsl"
+            spec_dsl.write_text(
+                "mode induction\n"
+                "horizon 4\n"
+                "states s0, s1\n"
+                "initial s0\n"
+                "roles worker\n"
+                "flags approved\n"
+                "transition go: s0 -> s1 by worker set approved\n"
+                "transition stay: s0 -> s0 by worker when not approved\n"
+                "forbid_state s1 when not approved\n",
+                encoding="utf-8",
+            )
+            # First run xiryu meta directly to obtain an exact surviving mutant label.
+            meta_json = root / "meta.json"
+            meta_res = run_xiryu(
+                "meta",
+                "--domain",
+                "workflow",
+                "--json-out",
+                str(meta_json),
+                str(spec_dsl),
+            )
+            self.assertEqual(meta_res.returncode, 1, msg=meta_res.stdout + meta_res.stderr)
+            meta_doc = json.loads(meta_json.read_text(encoding="utf-8"))
+            survived = [m["label"] for m in meta_doc["weakening_mutants"] if m["status"] == "SURVIVED"]
+            self.assertTrue(survived, msg=f"expected surviving mutant in {meta_doc}")
+
+            # 1) Without allow_survived -> FAIL exit 1, model_mutation_audited=False, runtime_grounding=none.
+            manifest = root / "xiryu-contract.toml"
+            md_out = root / "summary.md"
+            sarif_out = root / "out.sarif"
+            ev_out = root / "ev.json"
+            manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "redundant_model"\n'
+                'spec = "redundant.dsl"\n'
+                'domain = "workflow"\n'
+                '[contract.meta]\n'
+                'strict = false\n',
+                encoding="utf-8",
+            )
+            res = run_xiryu(
+                "contract",
+                "check",
+                "--json",
+                "--markdown-out",
+                str(md_out),
+                "--sarif-out",
+                str(sarif_out),
+                "--evidence-out",
+                str(ev_out),
+                str(manifest),
+            )
+            self.assertEqual(res.returncode, 1, msg=res.stdout + res.stderr)
+            doc = json.loads(res.stdout)
+            c = doc["contracts"][0]
+            self.assertEqual(c["grounding"]["model_mutation_audited"], False)
+            self.assertEqual(c["grounding"]["runtime_grounding"], "none")
+            self.assertIsNone(c["grounding"]["extraction_verified"])
+            checks = {ck["check"]: ck for ck in c["checks"]}
+            self.assertEqual(checks["meta"]["exit_code"], 1)
+
+            md = md_out.read_text(encoding="utf-8")
+            self.assertIn("model-only; unmodeled: whether the implementation can take this run", md)
+
+            sarif = json.loads(sarif_out.read_text(encoding="utf-8"))
+            rule_ids = {r["ruleId"] for r in sarif["runs"][0]["results"]}
+            self.assertIn("xiryu-contract/meta", rule_ids)
+
+            ev = json.loads(ev_out.read_text(encoding="utf-8"))
+            self.assertEqual(ev["records"][0]["grounding"]["model_mutation_audited"], False)
+            self.assertEqual(ev["records"][0]["grounding"]["runtime_grounding"], "none")
+
+            # 2) With exact surviving mutant labels in allow_survived -> PASS exit 0, model_mutation_audited=True.
+            allow_toml = ", ".join(json.dumps(lbl) for lbl in survived)
+            manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "redundant_model"\n'
+                'spec = "redundant.dsl"\n'
+                'domain = "workflow"\n'
+                '[contract.meta]\n'
+                f'allow_survived = [{allow_toml}]\n',
+                encoding="utf-8",
+            )
+            res_ok = run_xiryu("contract", "check", "--json", str(manifest))
+            self.assertEqual(res_ok.returncode, 0, msg=res_ok.stdout + res_ok.stderr)
+            doc_ok = json.loads(res_ok.stdout)
+            self.assertEqual(doc_ok["contracts"][0]["grounding"]["model_mutation_audited"], True)
+            self.assertEqual(doc_ok["contracts"][0]["grounding"]["runtime_grounding"], "none")
+
+            # 3) Unused allow_survived label: allowed with disclosure when strict=false, FAIL exit 1 when strict=true (M2).
+            manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "redundant_model"\n'
+                'spec = "redundant.dsl"\n'
+                'domain = "workflow"\n'
+                '[contract.meta]\n'
+                f'allow_survived = [{allow_toml}, "nonexistent_mutant"]\n',
+                encoding="utf-8",
+            )
+            res_unused_nonstrict = run_xiryu("contract", "check", "--json", str(manifest))
+            self.assertEqual(res_unused_nonstrict.returncode, 0, msg=res_unused_nonstrict.stdout + res_unused_nonstrict.stderr)
+            ns_checks = {ck["check"]: ck for ck in json.loads(res_unused_nonstrict.stdout)["contracts"][0]["checks"]}
+            self.assertIn("nonexistent_mutant", ns_checks["meta"]["detail"])
+            self.assertIn("nonexistent_mutant", ns_checks["meta"]["report"]["unused_allow_survived"])
+
+            manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "redundant_model"\n'
+                'spec = "redundant.dsl"\n'
+                'domain = "workflow"\n'
+                '[contract.meta]\n'
+                'strict = true\n'
+                f'allow_survived = [{allow_toml}, "nonexistent_mutant"]\n',
+                encoding="utf-8",
+            )
+            res_unused_strict = run_xiryu("contract", "check", "--json", str(manifest))
+            self.assertEqual(res_unused_strict.returncode, 1, msg=res_unused_strict.stdout + res_unused_strict.stderr)
+            st_doc = json.loads(res_unused_strict.stdout)
+            self.assertEqual(st_doc["contracts"][0]["grounding"]["model_mutation_audited"], False)
+
+            # 4) Unknown key `max_states` and core .xry `strict = true` fail closed exit 2.
+            spec = root / "redundant.xry"
+            spec.write_text("mode bmc\nsteps 1\nvar x\ninit not x\nforbid x\n", encoding="utf-8")
+            manifest_bad = root / "bad_meta.toml"
+            manifest_bad.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "bad"\n'
+                'spec = "redundant.dsl"\n'
+                'domain = "workflow"\n'
+                '[contract.meta]\n'
+                'max_states = 100\n',
+                encoding="utf-8",
+            )
+            bad_res = run_xiryu("contract", "check", str(manifest_bad))
+            self.assertEqual(bad_res.returncode, 2)
+            self.assertIn("max_states", bad_res.stderr)
+
+            manifest_core_strict = root / "core_strict.toml"
+            manifest_core_strict.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "bad_core"\n'
+                'spec = "redundant.xry"\n'
+                '[contract.meta]\n'
+                'strict = true\n',
+                encoding="utf-8",
+            )
+            bad_core = run_xiryu("contract", "check", str(manifest_core_strict))
+            self.assertEqual(bad_core.returncode, 2)
+
+    def test_conformance_gate_allow_exec_warning_drift_pass_and_argv_spaces(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            spec = root / "pay.xry"
+            spec.write_text(
+                "mode bmc\n"
+                "steps 2\n"
+                "var paid\n"
+                "init not paid\n"
+                "action pay: not paid => next.paid\n"
+                "invariant true\n",
+                encoding="utf-8",
+            )
+            sentinel = root / "spawned.txt"
+            spy = root / "spy.py"
+            spy.write_text(
+                f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('ran')\n",
+                encoding="utf-8",
+            )
+            obs, _ = self._write_obs_and_driver(root, drifted=False)
+            manifest = root / "xiryu-contract.toml"
+            manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "pay_conf"\n'
+                'spec = "pay.xry"\n'
+                '[contract.conformance]\n'
+                f'cmd = [{json.dumps(sys.executable)}, {json.dumps(str(spy))}]\n'
+                'obs = "obs.toml"\n'
+                'timeout_ms = 5000\n',
+                encoding="utf-8",
+            )
+            # 1) Missing --allow-exec -> ERROR exit 2 without spawning anything.
+            no_exec = run_xiryu("contract", "check", str(manifest))
+            self.assertEqual(no_exec.returncode, 2, msg=no_exec.stdout + no_exec.stderr)
+            self.assertIn("--allow-exec", no_exec.stderr)
+            self.assertFalse(sentinel.exists(), "command must NOT spawn without --allow-exec")
+
+            # 2) Drifted driver with --allow-exec -> FAIL exit 1, stderr warning, runtime_grounding=none.
+            _, drifted_driver = self._write_obs_and_driver(root, drifted=True)
+            manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "pay_conf"\n'
+                'spec = "pay.xry"\n'
+                '[contract.conformance]\n'
+                f'cmd = [{json.dumps(sys.executable)}, {json.dumps(str(drifted_driver))}]\n'
+                'obs = "obs.toml"\n'
+                'timeout_ms = 5000\n',
+                encoding="utf-8",
+            )
+            sarif_out = root / "conf.sarif"
+            md_out = root / "conf.md"
+            drift_res = run_xiryu(
+                "contract",
+                "check",
+                "--allow-exec",
+                "--json",
+                "--sarif-out",
+                str(sarif_out),
+                "--markdown-out",
+                str(md_out),
+                str(manifest),
+            )
+            self.assertEqual(drift_res.returncode, 1, msg=drift_res.stdout + drift_res.stderr)
+            self.assertIn(
+                "[xiryu] WARNING: unsandboxed conformance command execution:",
+                drift_res.stderr,
+            )
+            drift_doc = json.loads(drift_res.stdout)
+            self.assertEqual(drift_doc["contracts"][0]["grounding"]["runtime_grounding"], "none")
+            self.assertIn(
+                "model-only; unmodeled: whether the implementation can take this run",
+                md_out.read_text(encoding="utf-8"),
+            )
+            sarif_doc = json.loads(sarif_out.read_text(encoding="utf-8"))
+            self.assertIn(
+                "xiryu-contract/conformance",
+                {r["ruleId"] for r in sarif_doc["runs"][0]["results"]},
+            )
+
+            # 3) Matching driver located inside directory with spaces -> PASS exit 0, runtime_grounding=conformance.
+            _, ok_driver = self._write_obs_and_driver(root, drifted=False, dir_with_spaces=True)
+            manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "pay_conf"\n'
+                'spec = "pay.xry"\n'
+                '[contract.conformance]\n'
+                f'cmd = [{json.dumps(sys.executable)}, {json.dumps(str(ok_driver))}]\n'
+                'obs = "obs.toml"\n'
+                'timeout_ms = 5000\n',
+                encoding="utf-8",
+            )
+            ok_res = run_xiryu("contract", "check", "--allow-exec", "--json", str(manifest))
+            self.assertEqual(ok_res.returncode, 0, msg=ok_res.stdout + ok_res.stderr)
+            warning_lines = [
+                ln for ln in ok_res.stderr.splitlines()
+                if ln.startswith("[xiryu] WARNING: unsandboxed conformance command execution:")
+            ]
+            self.assertEqual(len(warning_lines), 1, msg=f"expected exactly 1 warning line, got: {ok_res.stderr!r}")
+            ok_doc = json.loads(ok_res.stdout)
+            self.assertEqual(ok_doc["contracts"][0]["grounding"]["runtime_grounding"], "conformance")
+
+            # 3b) COVERAGE_INSUFFICIENT (exit 3) when require_action_coverage=true and action never enabled/applied -> runtime_grounding=none.
+            spec_two = root / "pay2.xry"
+            spec_two.write_text(
+                "mode bmc\n"
+                "steps 2\n"
+                "var paid\n"
+                "var ready\n"
+                "init not paid and not ready\n"
+                "action pay: not paid => next.paid\n"
+                "action refund: ready => not next.paid\n"
+                "invariant true\n",
+                encoding="utf-8",
+            )
+            obs_two = root / "obs2.toml"
+            obs_two.write_text(
+                'schema = "xiryu-obs/v1"\n'
+                'hidden = ["ready"]\n'
+                '[map]\n'
+                'paid = "$.paid"\n',
+                encoding="utf-8",
+            )
+            cov_manifest = root / "cov.toml"
+            cov_manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "pay_cov"\n'
+                'spec = "pay2.xry"\n'
+                '[contract.conformance]\n'
+                f'cmd = [{json.dumps(sys.executable)}, {json.dumps(str(ok_driver))}]\n'
+                'obs = "obs2.toml"\n'
+                'require_action_coverage = true\n'
+                'timeout_ms = 5000\n',
+                encoding="utf-8",
+            )
+            cov_res = run_xiryu("contract", "check", "--allow-exec", "--json", str(cov_manifest))
+            self.assertEqual(cov_res.returncode, 3, msg=cov_res.stdout + cov_res.stderr)
+            self.assertEqual(json.loads(cov_res.stdout)["contracts"][0]["grounding"]["runtime_grounding"], "none")
+
+            # 3c) Missing conformance binary -> ERROR exit 2 with JSON artifact and runtime_grounding=none.
+            miss_bin = root / "miss_bin.toml"
+            miss_bin.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "pay_miss_bin"\n'
+                'spec = "pay.xry"\n'
+                '[contract.conformance]\n'
+                'cmd = ["/definitely/missing/xiryu-driver-binary"]\n'
+                'obs = "obs.toml"\n'
+                'timeout_ms = 2000\n',
+                encoding="utf-8",
+            )
+            miss_bin_res = run_xiryu("contract", "check", "--allow-exec", "--json", str(miss_bin))
+            self.assertEqual(miss_bin_res.returncode, 2, msg=miss_bin_res.stdout + miss_bin_res.stderr)
+            miss_bin_doc = json.loads(miss_bin_res.stdout)
+            self.assertEqual(miss_bin_doc["contracts"][0]["grounding"]["runtime_grounding"], "none")
+
+            # 3d) Both trace_check and conformance passing -> runtime_grounding == "both".
+            trace_log = root / "pay.jsonl"
+            trace_log.write_text(
+                json.dumps({"state": {"paid": False}}) + "\n"
+                + json.dumps({"action": "pay", "state": {"paid": True}}) + "\n",
+                encoding="utf-8",
+            )
+            both_manifest = root / "both.toml"
+            both_manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "pay_both"\n'
+                'spec = "pay.xry"\n'
+                '[contract.trace_check]\n'
+                'log = "pay.jsonl"\n'
+                'jsonl = true\n'
+                '[contract.conformance]\n'
+                f'cmd = [{json.dumps(sys.executable)}, {json.dumps(str(ok_driver))}]\n'
+                'obs = "obs.toml"\n'
+                'timeout_ms = 5000\n',
+                encoding="utf-8",
+            )
+            both_res = run_xiryu("contract", "check", "--allow-exec", "--json", str(both_manifest))
+            self.assertEqual(both_res.returncode, 0, msg=both_res.stdout + both_res.stderr)
+            self.assertEqual(json.loads(both_res.stdout)["contracts"][0]["grounding"]["runtime_grounding"], "both")
+
+            # 4) --*-out overwrite protection rejects overwriting obs.
+            collide = run_xiryu(
+                "contract",
+                "check",
+                "--allow-exec",
+                "--json-out",
+                str(obs),
+                str(manifest),
+            )
+            self.assertEqual(collide.returncode, 2, msg=collide.stdout + collide.stderr)
+
+            # 5) Action script rejects invalid INPUT_ALLOW_EXEC and refuses without true.
+            env = os.environ.copy()
+            env["INPUT_XIRYU_PATH"] = str(_find_native_xiryu())
+            env["INPUT_MANIFEST"] = str(manifest)
+            env["INPUT_ALLOW_EXEC"] = "maybe"
+            env["INPUT_BASE_REF"] = ""
+            env["PR_BASE_SHA"] = ""
+            env["INPUT_JSON_FILE"] = str(root / "a.json")
+            env["INPUT_EVIDENCE_FILE"] = str(root / "a.ev.json")
+            env["INPUT_SARIF_FILE"] = str(root / "a.sarif")
+            env["INPUT_MARKDOWN_FILE"] = str(root / "a.md")
+            cad = cadical_path()
+            if cad:
+                env["XIRYU_CADICAL"] = str(cad)
+            bad_action = subprocess.run(
+                ["bash", str(ACTION_SCRIPT), "run"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(bad_action.returncode, 2)
+            self.assertIn("allow-exec", bad_action.stderr)
+
+    def test_extracted_source_compose_and_sql_drift_crlf_and_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            compose_src = root / "compose.yml"
+            shutil.copy2(EXAMPLES / "guard" / "compose_safe" / "compose.yml", compose_src)
+            ext_cfg = run_xiryu("domain", "extract", "compose", str(compose_src))
+            self.assertEqual(ext_cfg.returncode, 0, msg=ext_cfg.stderr)
+            cfg_dsl = root / "extracted.dsl"
+            cfg_dsl.write_text(ext_cfg.stdout, encoding="utf-8")
+            wrapper_dsl = root / "compose_checked.dsl"
+            wrapper_dsl.write_text(
+                'mode bmc\n'
+                'include extracted.dsl\n'
+                'forbid svc_db_public\n',
+                encoding="utf-8",
+            )
+
+            # Matching compose extraction -> PASS exit 0, extraction_verified=True.
+            manifest = root / "compose-contract.toml"
+            manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "compose_cfg"\n'
+                'spec = "compose_checked.dsl"\n'
+                'domain = "config_policy"\n'
+                '[contract.extracted_source]\n'
+                'extractor = "compose"\n'
+                'inputs = ["compose.yml"]\n'
+                'target = "extracted.dsl"\n',
+                encoding="utf-8",
+            )
+            ok = run_xiryu("contract", "check", "--json", str(manifest))
+            self.assertEqual(ok.returncode, 0, msg=ok.stdout + ok.stderr)
+            ok_doc = json.loads(ok.stdout)
+            self.assertEqual(ok_doc["contracts"][0]["grounding"]["extraction_verified"], True)
+
+            # CRLF-only line endings still PASS.
+            cfg_dsl.write_bytes(ext_cfg.stdout.replace("\n", "\r\n").encode("utf-8"))
+            crlf_ok = run_xiryu("contract", "check", "--json", str(manifest))
+            self.assertEqual(crlf_ok.returncode, 0, msg=crlf_ok.stdout + crlf_ok.stderr)
+
+            # Hand-edited comment/pragma -> FAIL exit 1, extraction_verified=False, SARIF rule.
+            cfg_dsl.write_text("# hand-edited comment\n" + ext_cfg.stdout, encoding="utf-8")
+            sarif_out = root / "ext.sarif"
+            drift = run_xiryu(
+                "contract",
+                "check",
+                "--json",
+                "--sarif-out",
+                str(sarif_out),
+                str(manifest),
+            )
+            self.assertEqual(drift.returncode, 1, msg=drift.stdout + drift.stderr)
+            drift_doc = json.loads(drift.stdout)
+            self.assertEqual(drift_doc["contracts"][0]["grounding"]["extraction_verified"], False)
+            self.assertIn(
+                "xiryu-contract/extracted-source",
+                {r["ruleId"] for r in json.loads(sarif_out.read_text(encoding="utf-8"))["runs"][0]["results"]},
+            )
+
+            # Overwrite protection rejects overwriting inputs and target.
+            collide_in = run_xiryu("contract", "check", "--json-out", str(compose_src), str(manifest))
+            self.assertEqual(collide_in.returncode, 2)
+            collide_target = run_xiryu("contract", "check", "--json-out", str(cfg_dsl), str(manifest))
+            self.assertEqual(collide_target.returncode, 2)
+
+            # SQL extractor: matching -> PASS, edited pragma -> FAIL, missing input -> ERROR exit 2, "auto" -> ERROR exit 2.
+            sql_dir = root / "sql"
+            shutil.copytree(EXAMPLES / "db" / "sql_pr_safe", sql_dir)
+            ext_sql = run_xiryu("domain", "sql-extract", "--dialect", "postgres", str(sql_dir))
+            self.assertEqual(ext_sql.returncode, 0, msg=ext_sql.stderr)
+            sqlm = root / "mig.sqlm"
+            sqlm.write_text(ext_sql.stdout, encoding="utf-8")
+            sql_manifest = root / "sql-contract.toml"
+            sql_manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "sql_mig"\n'
+                'spec = "mig.sqlm"\n'
+                'domain = "sql_migration"\n'
+                '[contract.extracted_source]\n'
+                'extractor = "postgres"\n'
+                'inputs = ["sql"]\n',
+                encoding="utf-8",
+            )
+            sql_ok = run_xiryu("contract", "check", "--json", str(sql_manifest))
+            self.assertEqual(sql_ok.returncode, 0, msg=sql_ok.stdout + sql_ok.stderr)
+            self.assertEqual(json.loads(sql_ok.stdout)["contracts"][0]["grounding"]["extraction_verified"], True)
+
+            sqlm.write_text("-- xiryu: tampered pragma\n" + ext_sql.stdout, encoding="utf-8")
+            sql_drift = run_xiryu("contract", "check", "--json", str(sql_manifest))
+            self.assertEqual(sql_drift.returncode, 1, msg=sql_drift.stdout + sql_drift.stderr)
+            self.assertEqual(json.loads(sql_drift.stdout)["contracts"][0]["grounding"]["extraction_verified"], False)
+
+            missing_manifest = root / "missing.toml"
+            missing_manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "sql_missing"\n'
+                'spec = "mig.sqlm"\n'
+                'domain = "sql_migration"\n'
+                '[contract.extracted_source]\n'
+                'extractor = "postgres"\n'
+                'inputs = ["does_not_exist.sql"]\n',
+                encoding="utf-8",
+            )
+            miss_sarif = root / "miss.sarif"
+            miss_ev = root / "miss.ev.json"
+            miss_md = root / "miss.md"
+            miss_res = run_xiryu(
+                "contract",
+                "check",
+                "--json",
+                "--sarif-out",
+                str(miss_sarif),
+                "--evidence-out",
+                str(miss_ev),
+                "--markdown-out",
+                str(miss_md),
+                str(missing_manifest),
+            )
+            self.assertEqual(miss_res.returncode, 2)
+            miss_doc = json.loads(miss_res.stdout)
+            self.assertEqual(miss_doc["contracts"][0]["grounding"]["extraction_verified"], False)
+            self.assertIn(
+                "xiryu-contract/extracted-source",
+                {r["ruleId"] for r in json.loads(miss_sarif.read_text(encoding="utf-8"))["runs"][0]["results"]},
+            )
+            self.assertEqual(
+                json.loads(miss_ev.read_text(encoding="utf-8"))["records"][0]["grounding"]["extraction_verified"],
+                False,
+            )
+            self.assertIn("sql_missing", miss_md.read_text(encoding="utf-8"))
+
+            # ignore_kind = [] rejected on compose and postgres (M4).
+            for bad_name, bad_ext, bad_in in [
+                ("ik_compose.toml", "compose", "compose.yml"),
+                ("ik_sql.toml", "postgres", "sql"),
+            ]:
+                ik_m = root / bad_name
+                ik_m.write_text(
+                    'schema = "xiryu-contract/v1"\n'
+                    '[[contract]]\n'
+                    'name = "ik_bad"\n'
+                    'spec = "mig.sqlm"\n'
+                    'domain = "sql_migration"\n'
+                    '[contract.extracted_source]\n'
+                    f'extractor = "{bad_ext}"\n'
+                    f'inputs = ["{bad_in}"]\n'
+                    'ignore_kind = []\n',
+                    encoding="utf-8",
+                )
+                ik_res = run_xiryu("contract", "check", str(ik_m))
+                self.assertEqual(ik_res.returncode, 2, msg=ik_res.stdout + ik_res.stderr)
+                self.assertIn("ignore_kind", ik_res.stderr)
+
+            # Implicit .sqlm native Tier 2 meta (no domain key) matches explicit domain = "sql_migration" (H3).
+            sql_explicit = root / "sql_explicit.toml"
+            sql_explicit.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "sql_meta_explicit"\n'
+                'spec = "mig.sqlm"\n'
+                'domain = "sql_migration"\n'
+                '[contract.meta]\n'
+                'include_synthetic = true\n',
+                encoding="utf-8",
+            )
+            exp_res = run_xiryu("contract", "check", "--json", str(sql_explicit))
+            exp_doc = json.loads(exp_res.stdout)
+            sql_implicit = root / "sql_implicit.toml"
+            sql_implicit.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "sql_meta_implicit"\n'
+                'spec = "mig.sqlm"\n'
+                '[contract.meta]\n'
+                'include_synthetic = true\n',
+                encoding="utf-8",
+            )
+            imp_res = run_xiryu("contract", "check", "--json", str(sql_implicit))
+            imp_doc = json.loads(imp_res.stdout)
+            # Pin expected verdict and grounding independently (not only implicit == explicit).
+            self.assertEqual(exp_res.returncode, 0, msg=exp_res.stdout + exp_res.stderr)
+            self.assertEqual(imp_res.returncode, 0, msg=imp_res.stdout + imp_res.stderr)
+            self.assertEqual(
+                imp_doc["contracts"][0]["grounding"],
+                {"model_mutation_audited": True, "runtime_grounding": "none", "extraction_verified": None},
+            )
+            self.assertEqual(
+                exp_doc["contracts"][0]["grounding"],
+                {"model_mutation_audited": True, "runtime_grounding": "none", "extraction_verified": None},
+            )
+            imp_checks = {ck["check"]: ck for ck in imp_doc["contracts"][0]["checks"]}
+            exp_checks = {ck["check"]: ck for ck in exp_doc["contracts"][0]["checks"]}
+            self.assertEqual(imp_checks["meta"]["report"]["surface"], "native_verified_domain")
+            self.assertEqual(imp_checks["meta"]["status"], "PASS")
+            self.assertEqual(exp_checks["meta"]["status"], "PASS")
+            self.assertEqual(imp_checks["meta"]["exit_code"], 0)
+            self.assertEqual(exp_checks["meta"]["exit_code"], 0)
+
+            # Implicit .sqlm with --base-ref runs native diff (never UNSUPPORTED_CORE_DIFF) (r3 H2).
+            imp_repo = root / "imp_sqlm_repo"
+            imp_repo.mkdir()
+            shutil.copy2(sqlm, imp_repo / "mig.sqlm")
+            imp_diff_manifest = imp_repo / "xiryu-contract.toml"
+            imp_diff_manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "sql_imp_diff"\n'
+                'spec = "mig.sqlm"\n',
+                encoding="utf-8",
+            )
+            _git(imp_repo, "init", "-b", "main")
+            _git(imp_repo, "add", ".")
+            _git(imp_repo, "commit", "-m", "baseline sqlm")
+            imp_diff_res = run_xiryu("contract", "check", "--base-ref", "main", "--json", str(imp_diff_manifest))
+            self.assertEqual(imp_diff_res.returncode, 0, msg=imp_diff_res.stdout + imp_diff_res.stderr)
+            imp_diff_checks = {ck["check"]: ck for ck in json.loads(imp_diff_res.stdout)["contracts"][0]["checks"]}
+            self.assertEqual(imp_diff_checks["diff"]["status"], "MATCH")
+
+            # Implicit .sqlm rejects trace_check just like explicit domain = "sql_migration" (H3).
+            dummy_log = root / "dummy.jsonl"
+            dummy_log.write_text("{}\n", encoding="utf-8")
+            sql_imp_trace = root / "sql_imp_trace.toml"
+            sql_imp_trace.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "sql_imp_trace"\n'
+                'spec = "mig.sqlm"\n'
+                '[contract.trace_check]\n'
+                'log = "dummy.jsonl"\n',
+                encoding="utf-8",
+            )
+            tr_res = run_xiryu("contract", "check", str(sql_imp_trace))
+            self.assertEqual(tr_res.returncode, 2, msg=tr_res.stdout + tr_res.stderr)
+            self.assertIn("trace_check", tr_res.stderr)
+
+            auto_manifest = root / "auto.toml"
+            auto_manifest.write_text(
+                'schema = "xiryu-contract/v1"\n'
+                '[[contract]]\n'
+                'name = "auto_bad"\n'
+                'spec = "extracted.dsl"\n'
+                'domain = "config_policy"\n'
+                '[contract.extracted_source]\n'
+                'extractor = "auto"\n'
+                'inputs = ["compose.yml"]\n',
+                encoding="utf-8",
+            )
+            auto_res = run_xiryu("contract", "check", str(auto_manifest))
+            self.assertEqual(auto_res.returncode, 2)
+            self.assertIn("auto", auto_res.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
