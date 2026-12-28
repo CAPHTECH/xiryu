@@ -20,7 +20,7 @@
 <p>静的スキャナーは 1 つのファイルやパターンを調べるのが得意です。xiryu は操作の順番や設定の組み合わせを調べます。OAuth 2.0 コールバックの取り違え、障害時の Fail-Open、削除済み個人情報の復活、AWS IAM や Kubernetes RBAC の多段権限昇格、API Gateway の認証上書き、判断台帳の改ざんを機械的に検出します。SAST・DAST・IaC スキャナー・独立レビューの代わりではありません。</p>
 <div class="go"><a href="#oauth">OAuth Mix-up のデモを見る</a><a href="#eval">18 ケースの実測結果</a><a href="../#install">xiryu を導入する</a></div>
 </div></section>
-<div class="floor"><p>このページの出力は xiryu 0.14.0 で記録したものです。ブラウザ内で検証は実行していません。</p></div>
+<div class="floor"><p>このページの出力は xiryu 0.14.1 で記録したものです。ブラウザ内で検証は実行していません。</p></div>
 <section class="band" id="layers"><div class="flow">
 <h2>セキュリティの各層における xiryu の位置づけ</h2>
 <p>セキュリティの不具合は複数の層にまたがって起き、1 つのツールだけで全部は防げません。状態・操作順・設定の合成・変更をまたぐ監査可能性が効く層に xiryu を使い、それ以外は得意なツールと併用します。</p>
@@ -91,7 +91,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 </pre></div>
 </div></section>
 <section class="band next"><div class="two">
-<div class="flow"><h3>結果の読み方</h3><p class="verdict stop">VIOLATION（違反あり）、終了コード 1</p><div class="file"><header><span>xiryu 0.14.0 で実行した記録</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup.dsl
+<div class="flow"><h3>結果の読み方</h3><p class="verdict stop">VIOLATION（違反あり）、終了コード 1</p><div class="file"><header><span>xiryu 0.14.1 で実行した記録</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup.dsl
 [xiryu] Result: VIOLATION
   Step 0: expected_idp=none callback_iss=none true={}
   Step 1: --start_login_good--&gt; expected_idp=good_idp
@@ -122,7 +122,7 @@ action complete_callback: expected_idp != none and <mark>callback_iss == expecte
 
 # Never issue a session when the callback issuer does not match the expected IdP.
 forbid_boundary_bypass session_issued and callback_iss != expected_idp
-</pre></div><p class="verdict">VERIFIED（検証済み）、終了コード 0</p><div class="file"><header><span>xiryu 0.14.0 で実行した記録</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup-fixed.dsl
+</pre></div><p class="verdict">VERIFIED（検証済み）、終了コード 0</p><div class="file"><header><span>xiryu 0.14.1 で実行した記録</span></header><pre>$ xiryu check --domain security_protocol oauth-mixup-fixed.dsl
 [xiryu] Result: VERIFIED</pre><details><summary>出力の全文</summary><pre data-output="oauth-mixup-fixed.dsl">[xiryu] Result: VERIFIED
 [xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
 [xiryu] Detail: INFINITE-STEP VERIFIED (k-Induction); cross-checked by explicit search (5 states); 1-step TV passed (7 obligations kernel-checked in 0.00s)
@@ -132,7 +132,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 <div class="replay" id="replay-oauth" data-replay="oauth-mixup.dsl" tabindex="0" role="region" aria-label="oauth-mixup.dsl の反例ステップ再生">
 <div class="replay-head">
 <h3>OAuth Mix-up の反例を 1 ステップずつ再生する</h3>
-<p class="replay-note"><strong>記録済みの出力の再生:</strong> 「修正前」列は <code>xiryu 0.14.0</code> で記録した反例の再生です。「修正後」列は、同じステップで修正後モデルがどう振る舞うかの説明用サマリーです（修正後モデルの実出力は上の「出力の全文」にあります）。ブラウザ内で検証は実行していません。</p>
+<p class="replay-note"><strong>記録済みの出力の再生:</strong> 「修正前」列は <code>xiryu 0.14.1</code> で記録した反例の再生です。「修正後」列は、同じステップで修正後モデルがどう振る舞うかの説明用サマリーです（修正後モデルの実出力は上の「出力の全文」にあります）。ブラウザ内で検証は実行していません。</p>
 </div>
 <div class="replay-controls" hidden>
 <button type="button" data-replay-act="first" aria-label="最初のステップ">最初</button>
@@ -218,7 +218,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 </div>
 </section>
 <section class="band sep" id="iam"><div class="two">
-<div class="flow"><h2>デモ 2：AWS IAM の多段権限昇格</h2><p>単体で見ると、<code>dev</code> は <code>hop</code> を引き受けられるだけで、<code>hop</code> は <code>admin</code> を引き受けられるだけです。合わせると <code>dev &rarr; hop &rarr; admin</code> の経路でワイルドカード管理者権限に到達します。<code>xiryu guard aws_iam</code> はプリンシパル間の到達可能性に加え、ワイルドカード管理者、無制限の <code>iam:PassRole</code>、公開 trust ポリシーを検査します。</p><p class="verdict stop">FAIL（問題あり）、終了コード 1</p><div class="file"><header><span>xiryu 0.14.0 で実行した記録</span></header><pre>$ xiryu guard aws_iam iam-escalation.json
+<div class="flow"><h2>デモ 2：AWS IAM の多段権限昇格</h2><p>単体で見ると、<code>dev</code> は <code>hop</code> を引き受けられるだけで、<code>hop</code> は <code>admin</code> を引き受けられるだけです。合わせると <code>dev &rarr; hop &rarr; admin</code> の経路でワイルドカード管理者権限に到達します。<code>xiryu guard aws_iam</code> はプリンシパル間の到達可能性に加え、ワイルドカード管理者、無制限の <code>iam:PassRole</code>、公開 trust ポリシーを検査します。</p><p class="verdict stop">FAIL（問題あり）、終了コード 1</p><div class="file"><header><span>xiryu 0.14.1 で実行した記録</span></header><pre>$ xiryu guard aws_iam iam-escalation.json
 [guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_dev_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
 [guard] Result: FAIL</pre><details><summary>出力の全文</summary><pre data-output="iam-escalation.json">[guard] Pack: aws_iam (builtin:aws_iam; extractor config_policy, format aws_iam, unit file; 4 check(s): aws-iam.no-escalation-to-admin, aws-iam.no-wildcard-admin, aws-iam.no-unbounded-passrole, aws-iam.no-public-trust)
 [guard] FAIL iam-escalation.json: aws-iam.no-escalation-to-admin [iam_admin_no_admin_escalation]: An IAM principal can reach admin privileges directly or through a multi-hop escalation path
@@ -235,7 +235,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 [guard]   hint: restrict the trust policy Principal to explicit account/role/user ARNs
 [guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 6 VIOLATION
 [xiryu] Scope: guard pack aws_iam (4 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); unmodeled: properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs
-[guard] Result: FAIL</pre></details></div><p><strong>フェイルクローズ設計:</strong> <code>Condition</code> 句などの未対応 IAM 構文は、安全と推測せず終了コード <code>2</code>（<code>ERROR</code>）で拒否します。SCP・Permissions Boundary と最小権限の trust ポリシーで <code>PASS</code> になる例は <a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.0/examples/guard/aws_iam_safe"><code>examples/guard/aws_iam_safe/</code></a> にあります。</p></div>
+[guard] Result: FAIL</pre></details></div><p><strong>フェイルクローズ設計:</strong> <code>Condition</code> 句などの未対応 IAM 構文は、安全と推測せず終了コード <code>2</code>（<code>ERROR</code>）で拒否します。SCP・Permissions Boundary と最小権限の trust ポリシーで <code>PASS</code> になる例は <a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.1/examples/guard/aws_iam_safe"><code>examples/guard/aws_iam_safe/</code></a> にあります。</p></div>
 <div class="file"><header><span>iam-escalation.json</span><a href="../../security/iam-escalation.json" download>ダウンロード</a><button type="button" hidden data-copy="iam-escalation" data-done="コピーしました" data-select="選択しました。コピーしてください">コピー</button></header><pre id="iam-escalation">{
   "schema": "xiryu-aws-iam/v1",
   "principals": [
@@ -320,7 +320,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 </pre></div>
 </div></section>
 <section class="band sep" id="openapi"><div class="two">
-<div class="flow"><h2>デモ 3：OpenAPI 3.x と API Gateway の認証上書き</h2><p>OpenAPI 定義では、<code>security</code> の書き忘れ（<code>/admin/users</code>）、空オブジェクト <code>{}</code> による匿名許可（<code>/items</code>）、API Gateway 拡張による <code>NONE</code> 上書き（<code>/public-hook</code>）で認証が静かに外れます。<code>xiryu guard openapi</code> は平文 <code>http://</code> やクエリ文字列の <code>apiKey</code> と合わせてこれらを検出します。</p><p class="verdict stop">FAIL（問題あり）、終了コード 1</p><div class="file"><header><span>xiryu 0.14.0 で実行した記録</span></header><pre>$ xiryu guard openapi openapi-unsafe.yaml
+<div class="flow"><h2>デモ 3：OpenAPI 3.x と API Gateway の認証上書き</h2><p>OpenAPI 定義では、<code>security</code> の書き忘れ（<code>/admin/users</code>）、空オブジェクト <code>{}</code> による匿名許可（<code>/items</code>）、API Gateway 拡張による <code>NONE</code> 上書き（<code>/public-hook</code>）で認証が静かに外れます。<code>xiryu guard openapi</code> は平文 <code>http://</code> やクエリ文字列の <code>apiKey</code> と合わせてこれらを検出します。</p><p class="verdict stop">FAIL（問題あり）、終了コード 1</p><div class="file"><header><span>xiryu 0.14.1 で実行した記録</span></header><pre>$ xiryu guard openapi openapi-unsafe.yaml
 [guard] FAIL openapi-unsafe.yaml: openapi.require-auth [ep_post_public_hook_auth]: An endpoint allows unauthenticated access
 [guard] FAIL openapi-unsafe.yaml: openapi.no-unauth-admin: An admin/internal endpoint allows unauthenticated access
 [guard] Result: FAIL</pre><details><summary>出力の全文</summary><pre data-output="openapi-unsafe.yaml">[guard] Pack: openapi (builtin:openapi; extractor config_policy, format openapi, unit file; 4 check(s): openapi.require-auth, openapi.no-unauth-admin, openapi.no-http-server, openapi.no-query-apikey)
@@ -338,7 +338,7 @@ forbid_boundary_bypass session_issued and callback_iss != expected_idp
 [guard]   hint: move the apiKey from 'in: query' to 'in: header' or use Authorization bearer / OAuth2
 [guard] Summary: 1 unit(s) selected, 1 checked; 0 file(s) excluded, 0 skipped; results: 6 VIOLATION
 [xiryu] Scope: guard pack openapi (4 check(s)), per unit, each check bounded at steps 0 (bmc) on the facts the config_policy extractor read: 1 of 1 selected unit(s) with a verdict on every applicable check; no verdict: 0 unit(s); not applicable: 0 unit(s); skipped: 0 selected file(s) not read (ERROR); excluded: 0 file(s); waived: 0 violation(s) (those checks do not hold); unmodeled: properties not in the pack's checks, fields the extractor does not read (docs/guard.en.md), interactions between units (each unit is checked on its own), files not selected, excluded or skipped, the deployed system itself; not a proof that the files match what runs
-[guard] Result: FAIL</pre></details></div><p><code>/health</code> のように意図して公開する経路は <code>waivers.toml</code> に明示的に記録できます（<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.0/examples/api/openapi_security"><code>examples/api/openapi_security/</code></a>）。外部 <code>$ref</code> はフェイルクローズで終了コード <code>2</code> を返します。</p></div>
+[guard] Result: FAIL</pre></details></div><p><code>/health</code> のように意図して公開する経路は <code>waivers.toml</code> に明示的に記録できます（<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.1/examples/api/openapi_security"><code>examples/api/openapi_security/</code></a>）。外部 <code>$ref</code> はフェイルクローズで終了コード <code>2</code> を返します。</p></div>
 <div class="file"><header><span>openapi-unsafe.yaml</span><a href="../../security/openapi-unsafe.yaml" download>ダウンロード</a><button type="button" hidden data-copy="openapi-unsafe" data-done="コピーしました" data-select="選択しました。コピーしてください">コピー</button></header><pre id="openapi-unsafe">openapi: "3.0.3"
 info:
   title: Orders API (Unsafe)
@@ -399,7 +399,7 @@ paths:
 </div></section>
 <section class="band sep" id="eval"><div class="flow">
 <h2>実測評価：セキュリティ 18 ケース</h2>
-<p>M1〜M3 のセキュリティパックを対象に再現可能な 18 ケース評価を実施しました（<a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.0/research/security-eval/README.md">README</a>・<a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.0/research/security-eval/RESULTS.md">全ケース結果表</a>・<a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.0/docs/dsfl-adoption.ja.md">導入判断</a>）。合計実行時間は <strong>0.82 秒</strong>です。</p>
+<p>M1〜M3 のセキュリティパックを対象に再現可能な 18 ケース評価を実施しました（<a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.1/research/security-eval/README.md">README</a>・<a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.1/research/security-eval/RESULTS.md">全ケース結果表</a>・<a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.1/docs/dsfl-adoption.ja.md">導入判断</a>）。合計実行時間は <strong>0.82 秒</strong>です。</p>
 <table class="cmp eval-table">
 <thead><tr><th scope="col">区分</th><th scope="col">実測結果</th><th scope="col">示していること</th></tr></thead>
 <tbody>
@@ -429,17 +429,17 @@ paths:
 </div></section>
 <section class="band next" id="more"><div class="flow">
 <h2>GitHub 上のその他のセキュリティ例</h2>
-<p>リンク先はリポジトリの <code>v0.14.0</code> です。脅威チェックリストとモデリング指針は <a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.0/skills/xiryu/references/security-modeling.md">security-modeling.md（英語）</a> にあります。</p>
+<p>リンク先はリポジトリの <code>v0.14.1</code> です。脅威チェックリストとモデリング指針は <a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.1/skills/xiryu/references/security-modeling.md">security-modeling.md（英語）</a> にあります。</p>
 <ul class="uses">
-<li><b>コード層の BOLA・並行 TOCTOU</b>直列認可、クーポンの並行二重利用、モック等で未実行のガードに対する <code>trace attest</code>。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.0/examples/security/code_logic">examples/security/code_logic/</a></li>
-<li><b>複数社 API 連携（5 シナリオ）</b>Webhook 順序と TTL リプレイ、OAuth Mix-up、IdP &times; Pay &times; App の Fail-Open、削除済み PII 復活、鍵移行ドリフト。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.0/examples/security/multi_vendor">examples/security/multi_vendor/</a></li>
-<li><b>Kubernetes RBAC の多段権限昇格</b><code>guard k8s_rbac</code> による RoleBinding / ClusterRoleBinding の多段昇格検査。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.0/examples/guard/k8s_rbac_unsafe">examples/guard/k8s_rbac_unsafe/</a></li>
-<li><b>ガバナンスと Proof Bundle</b>Break-glass の職務分離、CI/CD リリース統制、<code>CODEOWNERS.example</code>、ソルバー不要の <code>--recheck-bundle</code> 監査。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.0/examples/security/governance">examples/security/governance/</a></li>
-<li><b>AI エージェント運用</b>ツール権限、人間の承認、リトライ上限、監査ログ（プロンプトインジェクションは対象外）。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.0/examples/agent_ops">examples/agent_ops/</a></li>
-<li><b>再現可能な評価一式</b>18 ケースの評価規約、実行スクリプト、JSON 正本、ケース別時間。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.0/research/security-eval">research/security-eval/</a></li>
+<li><b>コード層の BOLA・並行 TOCTOU</b>直列認可、クーポンの並行二重利用、モック等で未実行のガードに対する <code>trace attest</code>。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.1/examples/security/code_logic">examples/security/code_logic/</a></li>
+<li><b>複数社 API 連携（5 シナリオ）</b>Webhook 順序と TTL リプレイ、OAuth Mix-up、IdP &times; Pay &times; App の Fail-Open、削除済み PII 復活、鍵移行ドリフト。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.1/examples/security/multi_vendor">examples/security/multi_vendor/</a></li>
+<li><b>Kubernetes RBAC の多段権限昇格</b><code>guard k8s_rbac</code> による RoleBinding / ClusterRoleBinding の多段昇格検査。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.1/examples/guard/k8s_rbac_unsafe">examples/guard/k8s_rbac_unsafe/</a></li>
+<li><b>ガバナンスと Proof Bundle</b>Break-glass の職務分離、CI/CD リリース統制、<code>CODEOWNERS.example</code>、ソルバー不要の <code>--recheck-bundle</code> 監査。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.1/examples/security/governance">examples/security/governance/</a></li>
+<li><b>AI エージェント運用</b>ツール権限、人間の承認、リトライ上限、監査ログ（プロンプトインジェクションは対象外）。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.1/examples/agent_ops">examples/agent_ops/</a></li>
+<li><b>再現可能な評価一式</b>18 ケースの評価規約、実行スクリプト、JSON 正本、ケース別時間。<a href="https://github.com/CAPHTECH/xiryu/tree/v0.14.1/research/security-eval">research/security-eval/</a></li>
 </ul>
 </div></section>
 </main>
-<footer class="band sign foot"><p><a href="../">xiryu トップへ戻る</a><a href="https://github.com/CAPHTECH/xiryu">GitHub</a><a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.0/README.ja.md">README</a><a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.0/LICENSE">Apache-2.0</a></p></footer>
+<footer class="band sign foot"><p><a href="../">xiryu トップへ戻る</a><a href="https://github.com/CAPHTECH/xiryu">GitHub</a><a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.1/README.ja.md">README</a><a href="https://github.com/CAPHTECH/xiryu/blob/v0.14.1/LICENSE">Apache-2.0</a></p></footer>
 </body>
 </html>
