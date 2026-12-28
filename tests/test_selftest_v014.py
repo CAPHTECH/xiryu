@@ -236,6 +236,32 @@ class SelftestV014(unittest.TestCase):
         )
         self.assertFalse((PLUGIN_DIR / "__pycache__").exists())
 
+    def test_reports_enum_value_step_macro_dogfooding(self) -> None:
+        schema = V014 / "reports_macros.toml"
+        spec = V014 / "reports_macros.dsl"
+
+        gate = run_native(["domain", "check", schema])
+        self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+        self.assertIn("Declarative gate PASSED", gate.stdout)
+
+        chk = run_native(["check", "--domain", schema, "--json", spec])
+        self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+        self.assertEqual(_first_result(chk.stdout)["status"], "VERIFIED")
+
+        # Negative control: swapping accepted/refused in a copy must yield VIOLATION.
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "bad_reports.dsl"
+            bad.write_text(
+                spec.read_text(encoding="utf-8").replace(
+                    "forbid answer == accepted and is_hard_tamper(report)",
+                    "forbid answer == refused and is_hard_tamper(report)",
+                ),
+                encoding="utf-8",
+            )
+            vio = run_native(["check", "--domain", schema, "--json", bad])
+            self.assertEqual(vio.returncode, 1, vio.stdout + vio.stderr)
+            self.assertEqual(_first_result(vio.stdout)["status"], "VIOLATION")
+
 
 if __name__ == "__main__":
     unittest.main()

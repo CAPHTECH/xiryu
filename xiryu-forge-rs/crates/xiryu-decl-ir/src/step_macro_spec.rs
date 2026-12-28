@@ -261,6 +261,7 @@ pub const STEP_MACRO_VALID_PARAM_TYPES: &[&str] = &[
     "flag",
     "int",
     "enum",
+    "enum_value",
     "record",
     "role",
     "user",

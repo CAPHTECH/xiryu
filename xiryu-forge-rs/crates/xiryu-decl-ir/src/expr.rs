@@ -1203,6 +1203,43 @@ pub fn validate_macro_args(
             "enum" => {
                 subs.insert(p.name.clone(), resolve_typed(arg, &[VarKind::Enum], "enum")?);
             }
+            "enum_value" => {
+                if !is_ident(arg) || arg.contains("__") {
+                    return Err(ExprErr::spec(
+                        format!(
+                            "`{mname}` enum_value {arg:?} must be a valid identifier without '__'"
+                        ),
+                        ln,
+                        file,
+                    ));
+                }
+                let mut all_vals: Vec<&str> = Vec::new();
+                let mut seen: HashSet<&str> = HashSet::new();
+                for d in env
+                    .decls
+                    .iter()
+                    .filter(|v| v.kind == VarKind::Enum && !v.is_internal)
+                {
+                    if let VarValues::Strings(vs) = &d.values {
+                        for val in vs {
+                            if seen.insert(val.as_str()) {
+                                all_vals.push(val.as_str());
+                            }
+                        }
+                    }
+                }
+                if !seen.contains(arg.as_str()) {
+                    return Err(ExprErr::spec(
+                        format!(
+                            "`{mname}`: unknown enum value {arg:?}{}",
+                            did_you_mean(arg, all_vals.into_iter())
+                        ),
+                        ln,
+                        file,
+                    ));
+                }
+                subs.insert(p.name.clone(), arg.clone());
+            }
             "record" => {
                 if !env.records.contains(arg) {
                     return Err(ExprErr::spec(
