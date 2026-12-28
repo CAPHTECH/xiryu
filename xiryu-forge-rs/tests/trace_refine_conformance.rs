@@ -1011,3 +1011,123 @@ fn failing_trace_prefix_and_json_key_omission_parity() {
     assert!(!ok_json.contains("\"spec_domain\""));
     assert!(ok_json.contains("\"property_warnings\":[]"));
 }
+
+/// Oracle: [Q10], `trace_refine.py:1829, 1844-1927`, `tests/test_trace_refine_maps.py:818` —
+/// `UNMAPPED_FIELD` populates `diagnostic.item` with the first unmapped JSON path; `MAP_NOT_TOTAL`
+/// populates `diagnostic.item` with `"map <name>"` (never `None`).
+#[test]
+fn diagnostic_item_parity_for_unmapped_and_map_not_total() {
+    let engine = DefaultTraceRefineEngine;
+
+    // 1. UNMAPPED_FIELD -> first unmapped JSON path.
+    let unm_trace = r#"{"steps":[{"state":{"state":"idle","extra":1,"other":2}}]}"#;
+    let unm = engine
+        .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, unm_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("unmapped field must yield INVALID_TRACE");
+    assert_eq!(unm.traces[0].reason_code, Some(ReasonCode::UnmappedField));
+    assert_eq!(
+        unm.traces[0].diagnostic.as_ref().and_then(|d| d.item.as_deref()),
+        Some("$.extra")
+    );
+
+    // 2. Scalar MAP_NOT_TOTAL -> "map <label>".
+    let bad_val = r#"{"steps":[{"state":{"state":"unknown"}}]}"#;
+    let mnt = engine
+        .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, bad_val), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("out-of-range value must yield INVALID_TRACE");
+    assert_eq!(mnt.traces[0].reason_code, Some(ReasonCode::MapNotTotal));
+    assert_eq!(
+        mnt.traces[0].diagnostic.as_ref().and_then(|d| d.item.as_deref()),
+        Some("map state")
+    );
+
+    // 3. Whole-map object(...) unexpected key -> "map <om.name>".
+    let map_spec = "\
+mode bmc
+steps 2
+map held : alice | bob -> bool = false
+action take(u in held): not held[u] => next.held[u]
+forbid false
+";
+    let map_obs = format!(
+        "schema = \"{OBS_SCHEMA}\"\n[map]\nheld = 'object($.held, @, default = false)'\n"
+    );
+    let extra_key = r#"{"steps":[{"state":{"held":{"eve":true}}}]}"#;
+    let om = engine
+        .run(&base_req(map_spec, &map_obs, extra_key), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("unexpected key must yield INVALID_TRACE");
+    assert_eq!(om.traces[0].reason_code, Some(ReasonCode::MapNotTotal));
+    assert_eq!(
+        om.traces[0].diagnostic.as_ref().and_then(|d| d.item.as_deref()),
+        Some("map held")
+    );
+}
+
+/// Oracle: [Q9], `tests/golden/spec_ir.golden.json` (`serial`, `violation`) — locks exact
+/// `format_text_report` lines, exact `xiryu-trace-refine/v1` JSON prose & `0.0` float formatting,
+/// omitted optional keys, early-fail `steps[]` shape, and AST conjunct rendering in
+/// `near_miss.failing_effect` (never the action name).
+#[test]
+fn golden_text_json_and_near_miss_conjunct_parity() {
+    let engine = DefaultTraceRefineEngine;
+
+    // 1. Conforming text format parity.
+    let ok_trace = r#"{"steps":[{"state":{"state":"idle"}},{"action":"start","state":{"state":"busy"}}]}"#;
+    let ok = engine
+        .run(&base_req(SIMPLE_SPEC, SIMPLE_OBS, ok_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("conforming trace must succeed");
+    let expected_text = "\
+[trace] Result: CONFORMS\n\
+[trace] Detail: trace refinement (1 trace; dynamic conformance, not a proof), check_init=true, hidden=-, ghosts=-, rank=false\n\
+[trace] Action coverage: 1/2 (uncovered: finish), stutter_steps=0, abstract_transitions=1\n\
+[trace] Transition coverage: 1/2 reachable abstract transitions (50.0%)\n\
+[trace] Premise: not checked by trace refine: the spec's forbid/invariant carry over to the implementation only if `xiryu check` on this spec returns VERIFIED (refinement transitivity) (mode bmc, steps 4; refining traces take <= 1 abstract steps)\n\
+[trace] trace.json: CONFORMS (2 steps)\n";
+    assert_eq!(engine.format_text_report(&ok), expected_text);
+
+    // 2. Violation JSON parity: `0.0` ratio, exact prose, omitted optional keys, early-fail step shape,
+    //    and `near_miss.failing_effect` naming the failing AST conjunct (not the action name).
+    let eff_spec = "\
+mode bmc
+steps 4
+enum st = submitted | approved
+var sod_ok
+init st == submitted and not sod_ok
+action approve: st == submitted => next.st == approved and next.sod_ok
+forbid false
+";
+    let eff_obs = format!(
+        "schema = \"{OBS_SCHEMA}\"\n[map]\nst = \"$.st\"\nsod_ok = \"$.sod_ok\"\n"
+    );
+    let eff_trace = r#"{"steps":[
+      {"state":{"st":"submitted","sod_ok":false}},
+      {"action":"approve","state":{"st":"approved","sod_ok":false}}
+    ]}"#;
+    let viol = engine
+        .run(&base_req(eff_spec, &eff_obs, eff_trace), &XryLoader::ok(), &FakeCertifier::accept(0), &FakeSink::default())
+        .expect("effect mismatch must return report");
+    assert_eq!(viol.status, TraceRefineStatus::RefinementViolated);
+    assert_eq!(viol.traces[0].reason_code, Some(ReasonCode::EffectMismatch));
+    let nm = viol.traces[0]
+        .diagnostic
+        .as_ref()
+        .and_then(|d| d.near_miss.as_ref())
+        .expect("near_miss required on applied EFFECT_MISMATCH");
+    assert_eq!(nm.action, "approve");
+    assert_eq!(nm.failing_effect, vec!["next.sod_ok"]);
+
+    let j = engine.render_json(&viol, true);
+    assert!(j.contains("\"transition_coverage_ratio\":0.0"));
+    assert!(j.contains("\"assurance\":\"dynamic conformance of the observed traces only; not a proof\""));
+    assert!(j.contains("\"scope\":\"1 observed trace(s) (1 explained steps) through the obs.toml projection, not a proof about other runs\""));
+    assert!(j.contains("\"unmodeled\":\"runs other than these traces, implementation state not read by obs.toml, interleavings between partitions, the spec's own properties (see premises)\""));
+    assert!(j.contains("\"internal\":{\"action\":null}"));
+    assert!(!j.contains("\"depth_note\""));
+    assert!(!j.contains("\"certificate\""));
+    assert!(!j.contains("\"explanation_sample\""));
+    assert!(!j.contains("\"explained_belief_size\""));
+    assert!(!j.contains("\"abstract\""));
+    assert!(!j.contains("\"certain_label\""));
+    assert!(!j.contains("\"property_warnings\""));
+    assert!(!j.contains("\"spec_domain\""));
+}

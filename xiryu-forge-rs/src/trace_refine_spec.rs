@@ -139,14 +139,58 @@
 //!   - **Failing-trace prefix retention (`trace_refine.py:2024, 2036, 2257`)**:
 //!     Both `REFINEMENT_VIOLATED` and `INVALID_TRACE` traces MUST retain all already-explained
 //!     prefix `steps` (`0..failed_step`) and set `failing_prefix_length = Some(failed_step + 1)`.
-//!   - **JSON key-omission parity (`trace_refine.py:2036, 2974`)**:
-//!     `render_json` MUST omit `"spec_domain"` when `report.spec_domain.is_none()`, and MUST omit
-//!     `"property_warnings"` on early-fail traces (`status == InvalidTrace || status ==
-//!     RefinementViolated`).
+//!   - **JSON key-omission & exact formatting parity (`trace_refine.py:2036, 2974`, `tests/golden/spec_ir.golden.json`)**:
+//!     `render_json` MUST emit the exact `trace_refine.py` top-level/nested field order and prose
+//!     strings:
+//!     - `assurance`: `"dynamic conformance of the observed traces only; not a proof"`
+//!     - `premises.spec_properties`:
+//!       - unchecked: `"not checked by trace refine: the spec's forbid/invariant carry over to the implementation only if `xiryu check` on this spec returns VERIFIED (refinement transitivity)"`
+//!       - checked (`--check-properties`): `"checked on the explained states of these traces only (--check-properties); for other runs the spec's forbid/invariant carry over to the implementation only if `xiryu check` on this spec returns VERIFIED (refinement transitivity)"`
+//!     - `coverage.reachable_transitions_note` (computed): `"denominator: distinct (s, s') action/`trans` steps from abstract states reachable from `init` under `assume`/`rule` (unbounded, not limited to `steps`); numerator: those that are the certain explanation of a step between uniquely determined states"`
+//!     - `coverage.counted_over`: `"traces that refine the spec (CONFORMS, or PROPERTY_VIOLATED under --check-properties); an action counts as covered only where it is the unique explanation of a step; rejected steps count only as negative coverage"`
+//!     - `scope`: `"{n_traces} observed trace(s) ({n_steps} explained steps) through the obs.toml projection, not a proof about other runs"`
+//!     - `unmodeled`: `"runs other than these traces, implementation state not read by obs.toml, interleavings between partitions, the spec's own properties (see premises)"`
+//!     - `coverage.transition_coverage_ratio`: Python float formatting (at least one decimal place,
+//!       e.g. `0.0`, `0.1714`, `0.1429`).
+//!     - Omit optional keys when absent/empty:
+//!       - `"spec_domain"` when `None`
+//!       - `"premises.depth_note"` when `None`
+//!       - `"traces[].property_warnings"` on early-fail `InvalidTrace` / `RefinementViolated`
+//!       - `"traces[].certificate"` when `None`
+//!       - `"traces[].diagnostic.explanation_sample"` when `None`
+//!       - `"traces[].diagnostic.diff"` when `failed_step == 0` or `observed` is `None` (or empty)
+//!       - `"traces[].diagnostic.near_miss"` when `None`
+//!       - On early-fail `InvalidTrace` / `RefinementViolated` prefix `steps[]`, emit only
+//!         `index`, `action`, `outcome`, `observed`, `ghost`, `rank`, `belief_size`, and
+//!         `internal: {"action": ...}` (omit `abstract`, `explained_belief_size`, `explanations`,
+//!         `certain_label`, and `internal.explanations`/`internal.certain_label`).
+//!     - `near_miss.failing_effect` (and `failing_guard`/`failing_trans`) MUST render the failing
+//!       boolean AST conjunct(s) (e.g. `"next.sod_ok"`), NOT the action name; `_effect_core` strips
+//!       the automatic frame conjunct when `frame_vars` is non-empty.
+//!   - **Exact text report parity (`trace_refine.py:3025-3094`, `tests/golden/spec_ir.golden.json`)**:
+//!     `format_text_report` MUST match `trace_refine.py::format_text_report`:
+//!     - `[trace] Result: {status}`
+//!     - `[trace] Detail: trace refinement ({n} trace{s}; dynamic conformance, not a proof), check_init={true|false}, hidden={comma|-}, ghosts={comma|-}, rank={true|false}`
+//!     - `[trace] Action coverage: {cov}/{tot}[ (uncovered: {comma})], stutter_steps={s}, abstract_transitions={d}`
+//!     - `[trace] Transition coverage: {cov}/{reach} reachable abstract transitions[ ({pct:.1f}%)][, {outside} observed outside the reachable set]`
+//!       (or `[trace] Transition coverage: {d} observed; ratio unavailable ({note})` when `None`)
+//!     - optional `[trace] Negative coverage: {r} rejected step(s); actions rejected: {comma}` when `rejected_steps > 0`
+//!     - `[trace] Premise: {spec_properties} (mode {spec_mode}, steps {spec_steps}; refining traces take <= {max_depth} abstract steps)`
+//!     - `[trace] Assurance warning: {w}` for each warning
+//!     - `[trace] {trace}: CONFORMS ({n} steps)` or
+//!       `[trace] {trace}: {status} ({reason_code}) at step {failed_step}: {diagnostic.detail}`
 //!   - `--json` prints compact single-line JSON on stdout (and still writes indented JSON to
 //!     `--json-out PATH` when `PATH != "-"`). `--json-out -` prints indented JSON on stdout only.
 //!     Otherwise `--json-out PATH` writes indented JSON and stdout receives the `[trace]` text
 //!     report.
+//!
+//! - **`[Q10]` `diagnostic.item` parity (`trace_refine.py:1829, 1844-1927`, `test_trace_refine_maps.py:818`)**:
+//!   - On `UNMAPPED_FIELD`: `diagnostic.item` MUST be `Some(first_unmapped_path)` (e.g.
+//!     `"$.users.alice.secret"`).
+//!   - On `MAP_NOT_TOTAL`: `diagnostic.item` MUST be `Some("map <name>")` for whole-map
+//!     `object(...)` failures (missing object path, non-object, unexpected key, missing key) or
+//!     `Some("<item>")` (e.g. `"map st"`, `"map slot[0]"`, `"ghost.g init"`, `"rank"`) matching the
+//!     prefix before the first `':'` in `conformance::obs::Miss::Step`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
