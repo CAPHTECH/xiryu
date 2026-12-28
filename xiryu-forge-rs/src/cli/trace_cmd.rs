@@ -1679,7 +1679,12 @@ fn collect_recursive_inputs(initial: &[String]) -> Vec<PathBuf> {
                 if !seen_d0.insert((raw_parent, canon.clone())) {
                     continue;
                 }
-                super::options::named_files(&file)
+                let mut c = super::options::named_files(&file);
+                if canon != file {
+                    // TOML `extends` resolves relative to canonical parent (`schema.rs`).
+                    c.extend(super::options::named_files(&canon));
+                }
+                c
             } else {
                 if !seen_nested.insert(canon.clone()) {
                     continue;
@@ -2537,6 +2542,23 @@ mod tests {
             let s_two = HostAttestSink::new();
             assert!(s_two.check_output_path(Some(&sib_b_s), &[&link_a_s, &link_b_s]).is_err());
             assert!(s_two.check_output_path(Some(&sib_a_s), &[&link_a_s, &link_b_s]).is_err());
+
+            // Symlinked TOML domain schema resolves `extends` against canonical parent (`schema.rs`).
+            let toml_real_dir = base.join("toml_real");
+            let toml_link_dir = base.join("toml_link");
+            fs::create_dir_all(&toml_real_dir).unwrap();
+            fs::create_dir_all(&toml_link_dir).unwrap();
+            let toml_parent = toml_real_dir.join("parent.toml");
+            let toml_child = toml_real_dir.join("child.toml");
+            let toml_sym = toml_link_dir.join("sym_child.toml");
+            fs::write(&toml_parent, "[domain]\nname = \"p\"\n").unwrap();
+            fs::write(&toml_child, "[domain]\nname = \"c\"\nextends = \"parent.toml\"\n").unwrap();
+            std::os::unix::fs::symlink(&toml_child, &toml_sym).unwrap();
+            let toml_sym_s = toml_sym.to_string_lossy().into_owned();
+            let toml_parent_s = toml_parent.to_string_lossy().into_owned();
+            assert!(super::options::keep_inputs(&[("--json-out", Some(&toml_parent_s))], &[&toml_sym_s]).is_err());
+            let s_toml = HostAttestSink::new();
+            assert!(s_toml.check_output_path(Some(&toml_parent_s), &[&toml_sym_s]).is_err());
 
             // Second-pass source-file protection (direct, symlink, hardlink).
             let src = base.join("svc.py");

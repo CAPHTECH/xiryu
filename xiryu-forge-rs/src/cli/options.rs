@@ -159,9 +159,9 @@ pub(super) fn keep_inputs(outputs: &[(&str, Option<&str>)], inputs: &[&str]) -> 
             if !canon.is_file() {
                 continue;
             }
-            // Match `xiryu_decl_ir::expr::resolve_includes`: depth 0 resolves relative to the
-            // raw top-level path's parent (dedup by `(raw_parent, canon)` so distinct symlinks
-            // both protect their own siblings); nested includes use the canonical parent.
+            // Match `resolve_includes` (raw parent at depth 0, canonical parent when nested) AND
+            // `schema.rs` (canonical parent for TOML `extends`); dedup depth 0 by `(raw_parent, canon)`
+            // so distinct symlinks to the same file both protect their own sibling includes.
             let children = if depth == 0 {
                 let raw_parent = std::path::absolute(&file)
                     .ok()
@@ -170,7 +170,11 @@ pub(super) fn keep_inputs(outputs: &[(&str, Option<&str>)], inputs: &[&str]) -> 
                 if !seen_d0.insert((raw_parent, canon.clone())) {
                     continue;
                 }
-                named_files(&file)
+                let mut c = named_files(&file);
+                if canon != file {
+                    c.extend(named_files(&canon));
+                }
+                c
             } else {
                 if !seen_nested.insert(canon.clone()) {
                     continue;

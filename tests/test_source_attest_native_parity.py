@@ -444,17 +444,31 @@ class SourceAttestNativeParityTest(unittest.TestCase):
         # Unconditional source-file overwrite protection even on REFINEMENT_VIOLATED (1) and INVALID_TRACE (5).
         bad_refine_trace = self.root / "bad_refine.json"
         bad_refine_trace.write_text(
-            json.dumps({"steps": [{"state": {"order_status": "DRAFT", "sod_ok": False}},
-                                  {"state": {"order_status": "PAID", "sod_ok": False}, "action": "submit"}]}),
+            json.dumps({"steps": [
+                {"state": {"id": "ORD-1", "status": "DRAFT", "requester": "alice", "approver": None}},
+                {"action": "submit", "state": {"id": "ORD-1", "status": "PAID", "requester": "alice", "approver": None}},
+            ]}),
             encoding="utf-8",
         )
         bad_invalid_trace = self.root / "bad_invalid.json"
         bad_invalid_trace.write_text(
-            json.dumps({"steps": [{"state": {"order_status": "UNKNOWN_STATE", "sod_ok": False}}]}),
+            json.dumps({"steps": [
+                {"state": {"id": "ORD-1", "status": "UNKNOWN_STATE", "requester": "alice", "approver": None}},
+            ]}),
             encoding="utf-8",
         )
-        for bad_tr in (bad_refine_trace, bad_invalid_trace):
+        for bad_tr, want_base_code, want_base_status in (
+            (bad_refine_trace, 1, "REFINEMENT_VIOLATED"),
+            (bad_invalid_trace, 5, "INVALID_TRACE"),
+        ):
             with self.subTest(bad_trace=bad_tr.name):
+                base = subprocess.run(
+                    [str(NATIVE_BIN), "trace", "attest", "--src-root", ".", "order.xry", "obs.toml",
+                     str(bad_tr), "--lcov", "real.lcov", "--json"],
+                    cwd=str(self.root), env=env, capture_output=True, text=True, encoding="utf-8", timeout=120,
+                )
+                self.assertEqual(base.returncode, want_base_code, f"{bad_tr.name}: stdout={base.stdout!r} stderr={base.stderr!r}")
+                self.assertEqual(json.loads(base.stdout)["status"], want_base_status)
                 res = subprocess.run(
                     [str(NATIVE_BIN), "trace", "attest", "--src-root", ".", "order.xry", "obs.toml",
                      str(bad_tr), "--lcov", "real.lcov", "--json-out", "app/orders.py"],
