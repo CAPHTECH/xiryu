@@ -553,6 +553,25 @@ enum BaselineSelections {
     Unavailable(String),
 }
 
+fn git_tree_has_path(toplevel: &Path, git_ref: &str, rel: &str) -> Result<bool, CliErr> {
+    let out = probe_output(
+        "git",
+        Command::new("git")
+            .arg("-C")
+            .arg(toplevel)
+            .args(["ls-tree", "--name-only", git_ref, "--", rel]),
+    )
+    .map_err(|e| CliErr::msg(format!("failed to run git ls-tree for {git_ref}:{rel}: {e}")))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(CliErr::msg(format!(
+            "git ls-tree {git_ref} -- {rel} failed: {}",
+            one_line(&err)
+        )));
+    }
+    Ok(!String::from_utf8_lossy(&out.stdout).trim().is_empty())
+}
+
 fn load_baseline_selections(
     toplevel: &Path,
     manifest_path: &Path,
@@ -561,8 +580,15 @@ fn load_baseline_selections(
     let Some(mrel) = repo_rel_path(toplevel, manifest_path) else {
         return BaselineSelections::Unavailable("manifest path is outside git repository".to_owned());
     };
+    match git_tree_has_path(toplevel, base_ref, &mrel) {
+        Ok(false) => return BaselineSelections::Absent,
+        Err(e) => return BaselineSelections::Unavailable(one_line(&e.line())),
+        Ok(true) => {}
+    }
     match git_show_optional(toplevel, base_ref, &mrel) {
-        Ok(None) => BaselineSelections::Absent,
+        Ok(None) => BaselineSelections::Unavailable(
+            "tracked manifest entry exists in git tree, but its object could not be read".to_owned(),
+        ),
         Err(e) => BaselineSelections::Unavailable(one_line(&e.line())),
         Ok(Some(raw)) => match manifest::parse_baseline_selections(&raw) {
             Some(map) => BaselineSelections::Loaded(map),
