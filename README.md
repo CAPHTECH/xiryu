@@ -14,7 +14,7 @@
    curl -fsSL https://raw.githubusercontent.com/CAPHTECH/xiryu/main/install.sh | sh -s -- --install-skill
    ```
 
-   *(No `git` or Python is needed for native commands. Also available: `mise use -g github:CAPHTECH/xiryu` + `gh skill install CAPHTECH/xiryu xiryu`. Native Windows: `install.ps1 -Prebuilt` + `gh skill install CAPHTECH/xiryu xiryu`.)*
+   *(Prebuilt install and ordinary native checks need no `git` or Python; Git-based comparisons such as `contract check --base-ref` still need `git`. Also available: `mise use -g github:CAPHTECH/xiryu` + `gh skill install CAPHTECH/xiryu xiryu`. Native Windows: `install.ps1 -Prebuilt` + `gh skill install CAPHTECH/xiryu xiryu`.)*
 
 2. **Ask your AI agent in plain language:**
    - *"Can this 3-node rolling deploy break quorum?"*
@@ -39,7 +39,7 @@ See the [Side-by-Side Demo](docs/demo-comparison.md) (Plain AI Review vs. AI Age
 
 1. **AI-driven requirements-first DSFL:** for changes involving state, operation order, permissions, retries, or interruption, your AI agent generates and updates a small (~20-line) declarative DSFL and runs `check`, `ambiguity`, `capability`, `judgment`, and `diff`; humans decide open `ambiguity` / `judgment` business boundaries ([guide](skills/xiryu/references/requirements-first.md)).
 2. **Zero-model CI guard:** run `xiryu guard compose|k8s|k8s_rbac|aws_iam|openapi|terraform|postgres|mysql` directly in CI for configuration and zero-downtime SQL migration checks ([guard docs](docs/guard.en.md)).
-3. **PR boundary contract gate:** run `xiryu contract check` to bundle spec health (`check --evidence` + optional `capability` / `structure`), change drift (`diff` + `judgment --baseline`), and runtime log verification (`trace check --map`) in one PR gate ([contract gate](skills/xiryu/references/contract-gate.md)).
+3. **PR boundary contract gate:** run `xiryu contract check --base-ref origin/main` to bundle spec health (`check --evidence` + optional `capability` / `structure`), change drift (`diff` and manifest-configured `judgment --baseline` against `--base-ref`), and manifest-configured runtime log verification (`trace check`, with `--map` when configured) in one PR gate ([contract gate](skills/xiryu/references/contract-gate.md)).
 
 - **Implementation checks:** replay runtime logs with `trace check --domain`, keep fixed regression `conformance --plan` cases (runnable in pytest, Vitest, Jest, cargo test, Swift Testing, JUnit 5, and Go via the [test runner SDKs](sdk/README.md)), or run differential checks against an existing reference implementation.
 - **When not to write a model:** skip DSFL modeling for plain calculations or conversions, stateless transforms, or when an existing reference implementation already serves as the oracle — test boundaries directly or run differential checks instead.
