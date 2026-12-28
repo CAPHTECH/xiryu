@@ -441,6 +441,28 @@ class ContractGateTest(unittest.TestCase):
             sw_t1_diff = {c["check"]: c for c in sw_by_name["vspec_t1"]["checks"]}["diff"]
             self.assertIn("frontend_plugin selection changed since main", sw_t1_diff["unmodeled"])
 
+            # P2: malformed baseline manifest must NOT claim the contract was absent at base_ref.
+            mal_repo = Path(td) / "mal_repo"
+            mal_repo.mkdir()
+            shutil.copy2(safe_sqlm, mal_repo / "s.sqlm")
+            mal_manifest = mal_repo / "xiryu-contract.toml"
+            mal_manifest.write_text(
+                'schema = "xiryu-contract/v1"\n[[contract]]\nname = "sql"\nspec = "s.sqlm"\ndomain = "sql_migration"\ninvalid = [\n',
+                encoding="utf-8",
+            )
+            _git(mal_repo, "init", "-b", "main")
+            _git(mal_repo, "add", ".")
+            _git(mal_repo, "commit", "-m", "malformed baseline")
+            mal_manifest.write_text(
+                'schema = "xiryu-contract/v1"\n[[contract]]\nname = "sql"\nspec = "s.sqlm"\ndomain = "sql_migration"\n',
+                encoding="utf-8",
+            )
+            mal_res = run_xiryu("contract", "check", "--base-ref", "main", "--json", str(mal_manifest))
+            self.assertEqual(mal_res.returncode, 0, msg=mal_res.stdout + mal_res.stderr)
+            mal_diff = {c["check"]: c for c in json.loads(mal_res.stdout)["contracts"][0]["checks"]}["diff"]
+            self.assertIn("could not be read or parsed", mal_diff["unmodeled"])
+            self.assertNotIn("did not define contract", mal_diff["unmodeled"])
+
     def test_contract_action_script_outputs_and_summary(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

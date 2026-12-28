@@ -547,12 +547,36 @@ fn run_structure_check(exe: &Path, c: &ContractEntry) -> Result<CheckResult, Cli
     })
 }
 
+enum BaselineSelections {
+    Loaded(BTreeMap<String, (Option<String>, Option<String>)>),
+    Absent,
+    Unavailable(String),
+}
+
+fn load_baseline_selections(
+    toplevel: &Path,
+    manifest_path: &Path,
+    base_ref: &str,
+) -> BaselineSelections {
+    let Some(mrel) = repo_rel_path(toplevel, manifest_path) else {
+        return BaselineSelections::Unavailable("manifest path is outside git repository".to_owned());
+    };
+    match git_show_optional(toplevel, base_ref, &mrel) {
+        Ok(None) => BaselineSelections::Absent,
+        Err(e) => BaselineSelections::Unavailable(one_line(&e.line())),
+        Ok(Some(raw)) => match manifest::parse_baseline_selections(&raw) {
+            Some(map) => BaselineSelections::Loaded(map),
+            None => BaselineSelections::Unavailable("invalid TOML or missing [[contract]] array".to_owned()),
+        },
+    }
+}
+
 fn run_diff_check(
     exe: &Path,
     c: &ContractEntry,
     base_ref: &str,
     toplevel: &Path,
-    baseline_selections: Option<&BTreeMap<String, (Option<String>, Option<String>)>>,
+    baseline_selections: Option<&BaselineSelections>,
     tmp: &TempDirGuard,
 ) -> Result<CheckResult, CliErr> {
     let rel = repo_rel_path(toplevel, &c.spec).ok_or_else(|| {
@@ -676,25 +700,38 @@ fn run_diff_check(
         None => base_unmodeled.to_owned(),
     };
     let mut notices = Vec::new();
-    match baseline_selections.and_then(|m| m.get(&c.name)) {
-        Some((old_dom, old_fp)) => {
-            if *old_fp != c.raw_frontend_plugin {
+    match baseline_selections {
+        Some(BaselineSelections::Loaded(m)) => match m.get(&c.name) {
+            Some((old_dom, old_fp)) => {
+                if *old_fp != c.raw_frontend_plugin {
+                    notices.push(format!(
+                        "frontend_plugin selection changed since {base_ref} (compared both specs under current frontend only)"
+                    ));
+                }
+                if *old_dom != c.raw_domain {
+                    notices.push(format!(
+                        "domain selection changed since {base_ref} (compared both specs under current domain only)"
+                    ));
+                }
+            }
+            None => {
                 notices.push(format!(
-                    "frontend_plugin selection changed since {base_ref} (compared both specs under current frontend only)"
+                    "baseline manifest at {base_ref} did not define contract {} (historical domain/frontend selection not checked)",
+                    c.name
                 ));
             }
-            if *old_dom != c.raw_domain {
-                notices.push(format!(
-                    "domain selection changed since {base_ref} (compared both specs under current domain only)"
-                ));
-            }
-        }
-        None => {
+        },
+        Some(BaselineSelections::Absent) => {
             notices.push(format!(
-                "baseline manifest at {base_ref} did not define contract {} (historical domain/frontend selection not checked)",
-                c.name
+                "baseline manifest did not exist at {base_ref} (historical domain/frontend selection not checked)"
             ));
         }
+        Some(BaselineSelections::Unavailable(reason)) => {
+            notices.push(format!(
+                "baseline manifest at {base_ref} could not be read or parsed ({reason}); historical domain/frontend selection could not be determined"
+            ));
+        }
+        None => {}
     }
     if domain_changed {
         notices.push(format!(
@@ -1233,9 +1270,7 @@ fn cmd_contract_check(args: &[String]) -> ExitCode {
     };
 
     let baseline_selections = if let (Some(bref), Some(top)) = (parsed.base_ref.as_deref(), toplevel.as_deref()) {
-        repo_rel_path(top, &manifest.path)
-            .and_then(|mrel| git_show_optional(top, bref, &mrel).ok().flatten())
-            .and_then(|raw| manifest::parse_baseline_selections(&raw))
+        Some(load_baseline_selections(top, &manifest.path, bref))
     } else {
         None
     };
