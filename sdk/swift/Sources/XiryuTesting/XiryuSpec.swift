@@ -72,6 +72,9 @@ struct PlanReport: Decodable, Sendable {
 //
 // 4. `final class ProcessBridgeRunner: BridgeRunner`
 //    - `init(killGrace: Duration = .seconds(4), pythonExecutable: String? = nil)`
+//      Clamps `killGrace` to a finite non-negative range (`0...3600` seconds)
+//      so negative durations become `0` and huge `Duration` values never map to
+//      `.seconds(Int.max)` or bypass bounded cleanup.
 //    - Compatible with `.macOS(.v13)`: guard mutable launch/terminate/exit/cancel
 //      state with `NSLock` (NOT `Synchronization.Mutex`, which requires macOS 15+).
 //    - Import C signal symbols portably:
@@ -80,35 +83,50 @@ struct PlanReport: Decodable, Sendable {
 //      `resolvePythonExecutable(environment: ProcessInfo.processInfo.environment)`.
 //    - Executes `/usr/bin/env` with `[python] + arguments`, stdout piped, stderr
 //      inherited (no stderr pipe deadlock).
-//    - Drains stdout with `readToEnd()` on `DispatchQueue.global(qos: .userInitiated)`
-//      (avoiding `readDataToEndOfFile()` Obj-C exceptions); treats `nil` as `Data()`.
-//    - Cancellation & reaping (`run`):
+//    - Drains stdout using event-driven nonblocking reads (`DispatchSourceRead`)
+//      with explicit single-owner fd lifecycle (close exactly once after source
+//      cancellation) rather than blocking `readToEnd()` on a GCD worker or
+//      `readDataToEndOfFile()` Obj-C exceptions. Preserves full stdout on normal
+//      exit and treats empty EOF as `Data()`.
+//    - Cancellation & reaping (`run` and bounded read-error cleanup in `list`):
 //      * Synchronize `launched`, `exited`, `cancelled`, `pid`, `process`, and
-//        `killWorkItem` under `NSLock`.
+//        `killWorkItem` under `NSLock`, with one authoritative exit state that
+//        distinguishes observed process exit from cleanup timeout.
+//      * Drive completion from `process.terminationHandler` and the
+//        `DispatchSourceRead` handlers (no blocking outer `waitUntilExit()` GCD
+//        worker per concurrent `run` and no blocked `readToEnd()` worker held
+//        until EOF after early cancellation).
 //      * If cancelled before `process.run()`, do NOT call `process.terminate()`
 //        (avoids macOS `NSInvalidArgumentException`) and throw `CancellationError`.
 //      * If cancelled after launch while `!exited`, send `SIGTERM` via
-//        `process.terminate()` and schedule a `DispatchWorkItem` after `killGrace`
-//        that re-acquires the lock and, if still `!exited && pid > 0`, calls
-//        `kill(pid, SIGKILL)`.
+//        `process.terminate()` and schedule a `DispatchWorkItem` after clamped
+//        `killGrace` that re-acquires the lock and, if still `!exited && pid > 0`,
+//        calls `kill(pid, SIGKILL)`.
 //      * If cancellation raced between the pre-launch check and `process.run()`
 //        completing, immediately send `SIGTERM` and schedule the `SIGKILL` timer
 //        upon recording `launched = true` and `pid`.
 //      * Process termination MUST be tracked independently of stdout pipe EOF
-//        (register `process.terminationHandler` before `process.run()`, plus
-//        `process.waitUntilExit()` before returning) so a descendant holding
-//        stdout open cannot keep `SIGKILL` escalation armed after the bridge
-//        process has already exited (prevents PID reuse).
-//      * After the process exits (in `terminationHandler` and again after
-//        `process.waitUntilExit()` completes), mark `exited = true`, clear
-//        `process`, and cancel the `killWorkItem` under lock BEFORE returning.
+//        (register `process.terminationHandler` before `process.run()`) so a
+//        descendant holding stdout open cannot keep `SIGKILL` escalation armed
+//        after the bridge process has already exited (prevents PID reuse).
+//      * Stdout completion MUST be cancellation-aware, including **post-exit
+//        cancellation** when the bridge process has already exited while a
+//        descendant still holds the inherited stdout write end open: cancelling
+//        MUST cancel the read source and resume promptly with
+//        `CancellationError()` instead of hanging on EOF or leaking blocked
+//        workers.
+//      * Mark `exited = true`, clear `process`, and cancel the `killWorkItem`
+//        under lock ONLY when actual process exit is observed (via
+//        `terminationHandler` or confirmed reaping). Never mark `exited = true`
+//        merely because cleanup timed out.
 //      * Read errors in BOTH `list` and `run` MUST apply bounded
-//        `SIGTERM` -> `killGrace` -> `SIGKILL` escalation (not bare
-//        `terminate()` + unbounded `waitUntilExit()`) while preserving the
-//        original read error.
-//      * If using a continuation, resume it strictly once and ONLY AFTER
-//        `waitUntilExit()` completes so the subprocess is reaped before
-//        `CancellationError` escapes.
+//        `SIGTERM` -> clamped `killGrace` -> `SIGKILL` escalation (not bare
+//        `terminate()` + unbounded `waitUntilExit()`), never block indefinitely
+//        in `waitUntilExit()` after cleanup timeout, and preserve the original
+//        read error (unless task cancellation takes precedence in `run`).
+//      * Resume any continuation strictly once, after cancellation/exit state
+//        is settled (and, when cancelling a live child, after bounded reaping
+//        completes or hits the bounded escalation timeout).
 //      * Check `wasCancelled || Task.isCancelled` BEFORE checking exit status so
 //        cancellation always throws `CancellationError()`.
 //    - Exit status (when not cancelled): fail closed unless

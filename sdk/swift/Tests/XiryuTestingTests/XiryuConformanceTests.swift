@@ -119,15 +119,15 @@ private final class ScriptedRunner: BridgeRunner, @unchecked Sendable {
     }
 
     var runCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return storedRunCount
+        lock.withLock { storedRunCount }
     }
 
     var runWasCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return storedRunCancelled
+        lock.withLock { storedRunCancelled }
+    }
+
+    private var isRunStarted: Bool {
+        lock.withLock { runStarted }
     }
 
     func list(arguments: [String]) throws -> Data {
@@ -138,10 +138,7 @@ private final class ScriptedRunner: BridgeRunner, @unchecked Sendable {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
-            lock.lock()
-            let started = runStarted
-            lock.unlock()
-            if started {
+            if isRunStarted {
                 return
             }
             try Task.checkCancellation()
@@ -154,10 +151,7 @@ private final class ScriptedRunner: BridgeRunner, @unchecked Sendable {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
-            lock.lock()
-            let cancelled = storedRunCancelled
-            lock.unlock()
-            if cancelled {
+            if runWasCancelled {
                 return
             }
             try Task.checkCancellation()
@@ -319,24 +313,81 @@ private func waitForActiveWaiters(
     throw TimeoutFailure()
 }
 
+private final class CounterBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func increment() {
+        lock.withLock { count += 1 }
+    }
+
+    var value: Int {
+        lock.withLock { count }
+    }
+}
+
+private final class TimeoutState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var expired = false
+    private var finished = false
+
+    func markExpired() -> Bool {
+        lock.withLock {
+            guard !finished else { return false }
+            expired = true
+            return true
+        }
+    }
+
+    func finishAndCheckExpired() -> Bool {
+        lock.withLock {
+            finished = true
+            return expired
+        }
+    }
+}
+
 private func withTimeout(
     _ limit: Duration,
     onTimeout: (@Sendable () -> Void)? = nil,
     _ operation: @escaping @Sendable () async throws -> Void
 ) async throws {
-    try await withThrowingTaskGroup(of: Void.self) { group in
+    let state = TimeoutState()
+    // Structured concurrency still waits for children on exit, so callers pass
+    // `onTimeout` to unblock/cancel hung work. Setting `expired` before calling
+    // `onTimeout` ensures success/error released by the hook cannot mask timeout.
+    try await withThrowingTaskGroup(of: Bool.self) { group in
         group.addTask {
-            try await operation()
+            do {
+                try await operation()
+            } catch {
+                if state.finishAndCheckExpired() {
+                    throw TimeoutFailure()
+                }
+                throw error
+            }
+            if state.finishAndCheckExpired() {
+                throw TimeoutFailure()
+            }
+            return true
         }
         group.addTask {
             try await Task.sleep(for: limit)
+            guard !Task.isCancelled else {
+                throw CancellationError()
+            }
+            guard state.markExpired() else {
+                return false
+            }
             onTimeout?()
             throw TimeoutFailure()
         }
         do {
-            guard try await group.next() != nil else {
-                group.cancelAll()
-                return
+            while let finishedOperation = try await group.next() {
+                if finishedOperation {
+                    group.cancelAll()
+                    return
+                }
             }
             group.cancelAll()
         } catch {
@@ -538,7 +589,9 @@ struct XiryuConformanceTests {
         #expect(soleRunner.runWasCancelled == true)
         #expect(soleRunner.runCount == 1)
 
-        // Part C: pre-registration cancellation while another waiter holds the run.
+        // Part C: a caller already cancelled before entering check() throws
+        // CancellationError via the initial cancellation check without cancelling
+        // another active waiter's shared run.
         let preRunner = ScriptedRunner(
             listResult: .success(try encodeIDs(["alpha", "beta"])),
             runResult: nil
@@ -572,7 +625,9 @@ struct XiryuConformanceTests {
         }
         #expect(preRunner.runCount == 1)
 
-        // Part D: finish()-vs-cancelWaiter() race still reports CancellationError to cancelled caller.
+        // Part D: cancellation vs completion races.
+        // D1: sole waiter cancelled and runner observes cancellation before resolving
+        // with success -> caller still throws CancellationError.
         let finishRaceRunner = ScriptedRunner(
             listResult: .success(try encodeIDs(["alpha"])),
             runResult: nil,
@@ -602,7 +657,42 @@ struct XiryuConformanceTests {
         #expect(finishRaceRunner.runWasCancelled == true)
         #expect(finishRaceRunner.runCount == 1)
 
-        for _ in 0..<20 {
+        // D2: sole waiter cancelled while execution throws a non-cancellation Failure
+        // -> cancelled caller still throws CancellationError.
+        let throwRaceRunner = ScriptedRunner(
+            listResult: .success(try encodeIDs(["alpha"])),
+            runResult: nil,
+            deferCancelFinish: true
+        )
+        let throwRacePlan = Plan(
+            bridge: "b.py",
+            config: "c.json",
+            driver: ["drv"],
+            runner: throwRaceRunner
+        )
+        let throwRaceTask = Task { try await throwRacePlan.check("alpha") }
+        try await withTimeout(.seconds(5), onTimeout: {
+            throwRaceTask.cancel()
+            throwRaceRunner.releaseRun(with: .failure(TimeoutFailure()))
+        }) {
+            try await throwRaceRunner.waitForRunStart()
+            try await waitForActiveWaiters(1, on: throwRacePlan)
+            throwRaceTask.cancel()
+            try await throwRaceRunner.waitForRunCancel()
+            throwRaceRunner.releaseRun(with: .failure(Failure("non-cancel boom")))
+            do {
+                try await throwRaceTask.value
+                Issue.record("expected CancellationError when runner throws non-cancel error after cancel")
+            } catch is CancellationError {}
+        }
+        #expect(throwRaceRunner.runWasCancelled == true)
+        #expect(throwRaceRunner.runCount == 1)
+
+        // D3: repeated unforced cancel-vs-finish stress across both success and
+        // non-cancellation Failure completions; every cancelled caller must still
+        // observe CancellationError regardless of interleaving order.
+        let cancelledObservations = CounterBox()
+        for iteration in 0..<20 {
             let raceRunner = ScriptedRunner(
                 listResult: .success(try encodeIDs(["alpha"])),
                 runResult: nil,
@@ -610,6 +700,9 @@ struct XiryuConformanceTests {
             )
             let racePlan = Plan(bridge: "b.py", config: "c.json", driver: ["drv"], runner: raceRunner)
             let raceTask = Task { try await racePlan.check("alpha") }
+            let releaseResult: Swift.Result<Data, Error> = iteration.isMultiple(of: 2)
+                ? .success(report)
+                : .failure(Failure("non-cancel race"))
             try await withTimeout(.seconds(5), onTimeout: {
                 raceTask.cancel()
                 raceRunner.releaseRun(with: .failure(TimeoutFailure()))
@@ -617,14 +710,17 @@ struct XiryuConformanceTests {
                 try await raceRunner.waitForRunStart()
                 try await waitForActiveWaiters(1, on: racePlan)
                 raceTask.cancel()
-                raceRunner.releaseRun(with: .success(report))
+                raceRunner.releaseRun(with: releaseResult)
                 do {
                     try await raceTask.value
-                    Issue.record("expected CancellationError when finish races with cancelWaiter")
-                } catch is CancellationError {}
+                    Issue.record("expected CancellationError during cancel-vs-finish race")
+                } catch is CancellationError {
+                    cancelledObservations.increment()
+                }
             }
             #expect(raceRunner.runCount == 1)
         }
+        #expect(cancelledObservations.value == 20)
 
         // Part E: callers arriving during and after sole-waiter cancellation observe
         // the cached failure without starting a second run.
@@ -806,7 +902,70 @@ struct XiryuConformanceTests {
         #expect(isProcessGone(pid))
     }
 
-    // 8. Report validation and Plan.init collection failure caching.
+    // 8. Cancellation after process exit does not hang on inherited stdout EOF.
+    @Test("ProcessBridgeRunner post-exit cancellation returns promptly with inherited stdout writer")
+    func processRunnerPostExitCancelWithInheritedStdout() async throws {
+        let tempDir = try makeTempDir(prefix: "xiryu-swift-inherited-stdout")
+        let pidBox = PIDBox()
+        defer {
+            for pid in pidBox.all() where !isProcessGone(pid) {
+                kill(pid, SIGKILL)
+            }
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let readyURL = tempDir.appendingPathComponent("pids.txt")
+        let scriptURL = tempDir.appendingPathComponent("spawn_stdout_holder.sh")
+        let script = """
+        #!/bin/sh
+        /bin/sleep 30 </dev/null &
+        bg=$!
+        printf '%s %s\\n' "$$" "$bg" > "$1.tmp"
+        mv "$1.tmp" "$1"
+        exit 0
+        """
+        try writeExecutable(script, to: scriptURL)
+
+        let runner = ProcessBridgeRunner(killGrace: .milliseconds(200), pythonExecutable: "/bin/sh")
+        let task = Task {
+            try await runner.run(arguments: [scriptURL.path, readyURL.path])
+        }
+
+        let line = try await waitForFile(readyURL, timeout: .seconds(5))
+        let parts = line.split(separator: " ").compactMap { pid_t($0) }
+        #expect(parts.count == 2)
+        guard parts.count == 2 else {
+            task.cancel()
+            return
+        }
+        let parentPID = parts[0]
+        let bgPID = parts[1]
+        pidBox.store(parts)
+
+        // Wait briefly for the parent script to exit while the background sleep
+        // keeps the inherited stdout write end open.
+        let clock = ContinuousClock()
+        let exitDeadline = clock.now.advanced(by: .milliseconds(500))
+        while clock.now < exitDeadline && !isProcessGone(parentPID) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!isProcessGone(bgPID))
+
+        task.cancel()
+        try await withTimeout(.seconds(4), onTimeout: {
+            task.cancel()
+            for pid in pidBox.all() where !isProcessGone(pid) {
+                kill(pid, SIGKILL)
+            }
+        }) {
+            do {
+                _ = try await task.value
+                Issue.record("expected CancellationError on post-exit inherited stdout cancel")
+            } catch is CancellationError {}
+        }
+    }
+
+    // 9. Report validation and Plan.init collection failure caching.
     @Test("Plan validates report status, missing cases, and caches collection failures")
     func reportValidationAndCollectionCaching() async throws {
         // Non-PASS case preserves message dynamically without embedding marker literal.
@@ -903,7 +1062,7 @@ struct XiryuConformanceTests {
         #expect(malformedListRunner.runCount == 0)
     }
 
-    // 9. resolvePythonExecutable treats missing and empty XIRYU_PYTHON as python3.
+    // 10. resolvePythonExecutable treats missing and empty XIRYU_PYTHON as python3.
     @Test("resolvePythonExecutable falls back to python3 for missing or empty env")
     func resolvePythonExecutableFallback() {
         #expect(resolvePythonExecutable(environment: [:]) == "python3")
