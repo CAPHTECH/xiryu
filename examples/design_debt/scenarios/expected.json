@@ -1,0 +1,39 @@
+{
+  "single": [
+    "integrity",
+    "existing"
+  ],
+  "global": [
+    "integrity",
+    "existing",
+    "concurrent"
+  ],
+  "unscoped": [
+    "existing",
+    "concurrent",
+    "scoped",
+    "offboard",
+    "promotion"
+  ],
+  "sticky": [
+    "integrity",
+    "existing",
+    "concurrent",
+    "scoped"
+  ],
+  "scoped": [
+    "integrity",
+    "existing",
+    "concurrent",
+    "scoped",
+    "offboard",
+    "promotion"
+  ],
+  "no_promotion": [
+    "integrity",
+    "existing",
+    "concurrent",
+    "scoped",
+    "offboard"
+  ]
+}

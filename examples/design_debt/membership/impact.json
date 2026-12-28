@@ -1,0 +1,12 @@
+{
+  "mode": "backward_slice",
+  "target_cell_ids": ["retain_a_after_add_b"],
+  "space": {
+    "nodes": ["storage", "write", "read_api", "retain_a_after_add_b", "billing"],
+    "edges": [
+      {"id":"persist", "from":"storage", "to":"write"},
+      {"id":"observe", "from":"write", "to":"read_api"},
+      {"id":"contract", "from":"read_api", "to":"retain_a_after_add_b"}
+    ]
+  }
+}

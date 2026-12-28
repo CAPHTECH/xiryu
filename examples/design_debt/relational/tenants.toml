@@ -1,0 +1,54 @@
+# Four tenants share two accounts. Each membership has at most one role.
+invariants = [
+  "(grant_A_U_reader or grant_A_U_admin) -> member_A_U",
+  "(grant_A_V_reader or grant_A_V_admin) -> member_A_V",
+  "(grant_B_U_reader or grant_B_U_admin) -> member_B_U",
+  "(grant_B_V_reader or grant_B_V_admin) -> member_B_V",
+  "(grant_D_U_reader or grant_D_U_admin) -> member_D_U",
+  "(grant_D_V_reader or grant_D_V_admin) -> member_D_V",
+  "(grant_C_U_reader or grant_C_U_admin) -> member_C_U",
+  "(grant_C_V_reader or grant_C_V_admin) -> member_C_V"
+]
+[domain]
+tenant = ["A","B","C","D"]
+user = ["U","V"]
+role = ["reader","admin"]
+
+[table.account]
+columns = ["user"]
+primary = ["user"]
+initial = [["U"],["V"]]
+
+[table.org]
+columns = ["tenant"]
+primary = ["tenant"]
+initial = [["A"],["B"],["C"],["D"]]
+
+[table.member]
+columns = ["tenant","user"]
+primary = ["tenant","user"]
+references = ["org","account"]
+
+[table.grant]
+columns = ["tenant","user","role"]
+primary = ["tenant","user","role"]
+unique = [["tenant","user"]]
+references = ["member"]
+
+[action.join]
+op = "insert"
+table = "member"
+[action.leave]
+op = "delete"
+table = "member"
+[action.assign]
+op = "insert"
+table = "grant"
+[action.revoke]
+op = "delete"
+table = "grant"
+[action.promote]
+op = "update"
+table = "grant"
+row = ["A","U","reader"]
+to = ["A","U","admin"]

@@ -1,10 +1,17 @@
 # Find a changed execution between declarative versions
 
+For a design review across hypothetical requirements, see the [membership example](../../../examples/design_debt/README.md). It pairs refinement with required action availability. The [scenario review](../../../examples/design_debt/README.md#scenarios) also replays SQLite histories against both versions, records ambiguous choices as undecided, and compares six finite designs with independent capability requirements.
+
 Use `xiryu diff --domain D [--allow FILE] [--depth N] [--max-states N] [--json] OLD NEW`
 to discover one shortest finite history that distinguishes two versions, or (with `--allow`)
 to declare intended first-divergence changes and verify that no out-of-scope difference
 exists along common prefixes.
 Use `meta --check-properties` to audit a single version for weak requirements.
+For design reviews, inspect JSON `changes` even on MATCH (exit 0). The
+[tenant regression example](../../../examples/design_debt/README.md#regression)
+removes seven requirements without changing a named execution. Check the
+independent obligation list too, since a mutation audit can only exercise
+properties present in the model.
 Use `refine` for a mapped safety simulation that can stutter or match a
 different action. Use `trace refine` to check an existing observation record.
 
@@ -257,3 +264,7 @@ codegraphen diff-impact --git-diff
 - When `codegraphen` is unavailable or the target language is unsupported
   (for example Elixir), fall back to a manual boundary inventory or the
   existing `project-adapter` workflow.
+
+For a finite database design, see the [relational frontend](../../../examples/design_debt/README.md#relational). Run `python3 -B examples/design_debt/relational/test_relational.py -v` from a built checkout after reviewing both unsandboxed Tier 2 commands. Compare action effects with an independent oracle even after one-step translation validation. Two paths can share the same misunderstanding. See the example for SQLite comparisons, rollout choices and rollback limits.
+
+When operation order affects future choices, compare [two grant histories](../../../examples/design_debt/README.md#futures) with `check` and `capability --req`. The observed loss is conditional on the modeled history. Cost and regret estimates are separate assumptions.

@@ -1,0 +1,20 @@
+{
+  "mode": "pareto",
+  "problem": {
+    "id": "tenant_role_rollout",
+    "objectives": [
+      {
+        "id": "changes_now",
+        "direction": "minimize",
+        "weight": 1,
+        "priority": 0
+      },
+      {
+        "id": "blocked_scenarios",
+        "direction": "minimize",
+        "weight": 1,
+        "priority": 1
+      }
+    ]
+  }
+}

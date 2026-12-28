@@ -1,0 +1,2 @@
+state := case (not member_U_A and not member_U_B) -> empty | (member_U_A and not member_U_B) -> only_a | (not member_U_A and member_U_B) -> only_b | (member_U_A and member_U_B) -> both
+joined := member_U_A or member_U_B

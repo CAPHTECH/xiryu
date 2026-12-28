@@ -1,0 +1,44 @@
+[domain]
+name = "relational"
+description = "Finite relational schema for xiryu-frontend/v1"
+default_mode = "bmc"
+allowed_modes = ["bmc", "induction"]
+default_steps = 1
+
+[limits]
+max_steps = 16
+max_states = 16
+max_enums = 4
+max_enum_values = 16
+max_flags = 64
+max_ints = 4
+max_int_width = 16
+max_roles = 0
+max_users = 0
+max_records = 0
+max_transitions = 128
+
+[features]
+state_machine = true
+initial_required = true
+roles = false
+users = false
+flags = true
+vars = true
+ints = true
+enums = true
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = false
+default_fairness = "none"
+
+[properties.invariant]
+kind = "forbid"
+params = [{ name = "cond", type = "expr" }]
+expr = "not ({cond})"

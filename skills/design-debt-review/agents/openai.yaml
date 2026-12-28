@@ -1,0 +1,3 @@
+interface:
+  display_name: "Design Debt Review"
+  short_description: "Compare designs against future requirements using xiryu"

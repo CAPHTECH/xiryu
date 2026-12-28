@@ -1,0 +1,8 @@
+{
+  "mode": "hitting_set",
+  "problem": {
+    "universe_sets": [["tag", "ledger"], ["decode", "join_ledger"]],
+    "element_costs": {"tag":1, "decode":1, "ledger":2, "join_ledger":2},
+    "max_nodes": 100
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {"claim_id":"need_roles","prior_confidence":0.5,"posterior_confidence":0.5,"uncertainty_measure":"binary_entropy"},
+    {"claim_id":"need_audit","prior_confidence":0.5,"posterior_confidence":0.5,"uncertainty_measure":"binary_entropy"},
+    {"claim_id":"exit_product","prior_confidence":0.5,"posterior_confidence":0.5,"uncertainty_measure":"binary_entropy"}
+  ],
+  "actions": [
+    {"id":"review_contracts","target_claim_ids":["need_roles"],"estimated_cost":0.1,"expected_posterior_confidence":0.90},
+    {"id":"ask_audit_owner","target_claim_ids":["need_audit"],"estimated_cost":0.1,"expected_posterior_confidence":0.95},
+    {"id":"review_roadmap","target_claim_ids":["exit_product"],"estimated_cost":0.1,"expected_posterior_confidence":0.70}
+  ]
+}

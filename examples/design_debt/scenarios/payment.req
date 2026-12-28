@@ -1,0 +1,3 @@
+must_enable rejected_retry: retry when state == rejected
+capability reply_lost: lose_reply -> lookup_paid
+capability request_lost: lose_request -> lookup_rejected -> retry

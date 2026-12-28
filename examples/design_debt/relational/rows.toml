@@ -1,0 +1,27 @@
+invariants = ["(member_U_A or member_U_B) -> account_U"]
+[domain]
+user = ["U"]
+tenant = ["A","B"]
+[table.account]
+columns = ["user"]
+primary = ["user"]
+initial = [["U"]]
+[table.member]
+references = ["account"]
+columns = ["user","tenant"]
+primary = ["user","tenant"]
+[action.join_a]
+op = "insert"
+table = "member"
+row = ["U","A"]
+when = "not member_U_B"
+[action.join_b]
+op = "insert"
+table = "member"
+row = ["U","B"]
+when = "not member_U_A"
+[action.add_b]
+op = "insert"
+table = "member"
+row = ["U","B"]
+when = "member_U_A"

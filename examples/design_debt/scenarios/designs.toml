@@ -1,0 +1,19 @@
+# Each alternative starts from relational/tenants.toml. The baseline is global.
+# Count added or modified key, reference or guard declarations relative to global.
+[single]
+changes = 2
+member_unique = [["user"]]
+[global]
+changes = 0
+grant_unique = [["user"]]
+[unscoped]
+changes = 2
+grant_references = ["org", "account"]
+[sticky]
+changes = 2
+leave_when = "not member_B_U"
+[scoped]
+changes = 1
+[no_promotion]
+changes = 2
+promote_when = "not member_A_U"

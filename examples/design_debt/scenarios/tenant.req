@@ -1,0 +1,6 @@
+# Existing flow, two memberships, independent roles and offboarding
+capability existing: join_A_U -> assign_A_U_reader -> revoke_A_U_reader -> leave_A_U
+capability concurrent: join_A_U -> join_B_U
+capability scoped: join_A_U -> assign_A_U_admin -> join_B_U -> assign_B_U_reader
+capability offboard: join_A_U -> assign_A_U_admin -> join_B_U -> assign_B_U_reader -> revoke_A_U_admin -> leave_A_U
+capability promotion: join_A_U -> assign_A_U_reader -> promote -> join_B_U -> assign_B_U_admin -> revoke_A_U_admin -> leave_A_U

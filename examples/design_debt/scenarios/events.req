@@ -1,0 +1,1 @@
+capability both_causes: customer_cancel -> stock_cancel

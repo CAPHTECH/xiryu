@@ -1,0 +1,33 @@
+invariants = ["member_U_NULL or member_U_A or member_U_B"]
+[domain]
+user = ["U"]
+tenant = ["A","B"]
+[table.account]
+columns = ["user"]
+primary = ["user"]
+initial = [["U"]]
+[table.org]
+columns = ["tenant"]
+primary = ["tenant"]
+initial = [["A"],["B"]]
+[table.member]
+nullable = ["tenant"]
+columns = ["user","tenant"]
+primary = ["user"]
+references = ["account","org"]
+initial = [["U","NULL"]]
+[action.join_a]
+op = "update"
+table = "member"
+row = ["U","NULL"]
+to = ["U","A"]
+[action.join_b]
+op = "update"
+table = "member"
+row = ["U","NULL"]
+to = ["U","B"]
+[action.add_b]
+op = "update"
+table = "member"
+row = ["U","A"]
+to = ["U","B"]

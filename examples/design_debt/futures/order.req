@@ -1,0 +1,2 @@
+capability early: capture_first -> enable_after_capture -> grant_recorded -> ensure_logging -> enable_report
+capability late: enable_first -> grant_unrecorded -> ensure_logging -> enable_report
