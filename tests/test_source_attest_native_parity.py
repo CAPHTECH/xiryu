@@ -300,22 +300,41 @@ class SourceAttestNativeParityTest(unittest.TestCase):
         self.assertEqual(nat_sep.returncode, 0, nat_sep.stderr)
         self.assertEqual(json.loads(nat_sep.stdout)["status"], "ATTESTED")
 
-        # --help exact match
-        nat_h, py_h = _run_both(["--help"], cwd=self.root)
-        self.assertEqual(nat_h.returncode, 0)
-        self.assertEqual(nat_h.stdout, py_h.stdout)
+        # --src-root normalization parity ("./", ".///")
+        for root_arg in ("./", ".///"):
+            with self.subTest(src_root=root_arg):
+                rep = self.assert_json_parity(
+                    ["--src-root", root_arg, "order.xry", "obs.toml", "trace.json", "--lcov", "real.lcov"],
+                    want_code=0, want_status="ATTESTED",
+                )
+                self.assertEqual(rep["lcov"]["src_root"], ".")
 
-        # Missing --lcov, ambiguous --j, post-option positional after TRACE+
+        # --help and -hx exact match
+        for help_flag in ("--help", "-hx"):
+            with self.subTest(help_flag=help_flag):
+                nat_h, py_h = _run_both([help_flag], cwd=self.root)
+                self.assertEqual(nat_h.returncode, 0)
+                self.assertEqual(nat_h.stdout, py_h.stdout)
+
+        # --help=x, missing --lcov, ambiguous --j, post-option positional after TRACE+ (exact stderr)
         for bad_args in (
+            ["--help=x"],
             ["order.xry", "obs.toml", "trace.json"],
             ["--j", "order.xry", "obs.toml", "trace.json", "--lcov", "real.lcov"],
             ["order.xry", "obs.toml", "trace.json", "--lcov", "real.lcov", "extra.json"],
         ):
             with self.subTest(bad_args=bad_args):
                 n, p = _run_both(bad_args, cwd=self.root)
-                self.assertEqual(n.returncode, 2)
-                self.assertEqual(p.returncode, 2)
+                self.assertEqual(n.returncode, 2, f"native stdout={n.stdout!r} stderr={n.stderr!r}")
+                self.assertEqual(p.returncode, 2, f"python stdout={p.stdout!r} stderr={p.stderr!r}")
                 self.assertEqual(n.stdout, "")
+                self.assertNotIn("unrecognized arguments: unrecognized arguments:", n.stderr)
+                if bad_args == ["--help=x"]:
+                    self.assertIn("ignored explicit argument 'x'", n.stderr)
+                    self.assertIn("ignored explicit argument 'x'", p.stderr)
+                elif bad_args[-1] == "extra.json":
+                    self.assertIn("unrecognized arguments: extra.json", n.stderr)
+                    self.assertIn("unrecognized arguments: extra.json", p.stderr)
 
     def test_error_cases_and_keep_inputs_protection(self):
         # Malformed LCOV -> exit 2
@@ -343,32 +362,84 @@ class SourceAttestNativeParityTest(unittest.TestCase):
         )
         self.assertEqual((n.returncode, p.returncode), (2, 2))
 
-        # Overwrite protections (native must refuse without modifying any input)
-        orig_spec = (self.root / "order.xry").read_text(encoding="utf-8")
+        # Intentional soundness correction vs source_attest.py (Codex Round 1 #4):
+        # stale FNL start line without FNA must fail closed (exit 2), never false ATTESTED.
+        stale_fnl = (
+            (self.root / "real.lcov").read_text(encoding="utf-8").replace(
+                "end_of_record\n", "FNL:123,9999\nend_of_record\n", 1
+            )
+        )
+        (self.root / "stale_fnl.lcov").write_text(stale_fnl, encoding="utf-8")
+        env = dict(os.environ)
+        env.setdefault("XIRYU_CADICAL", cadical_path() or "")
+        n_fnl = subprocess.run(
+            [str(NATIVE_BIN), "trace", "attest", "--src-root", ".", "order.xry", "obs.toml",
+             "trace.json", "--lcov", "stale_fnl.lcov"],
+            cwd=str(self.root), env=env, capture_output=True, text=True, encoding="utf-8", timeout=120,
+        )
+        self.assertEqual(n_fnl.returncode, 2, f"stdout={n_fnl.stdout!r} stderr={n_fnl.stderr!r}")
+        self.assertEqual(n_fnl.stdout, "")
+        self.assertIn("stale", n_fnl.stderr)
+
+        # Overwrite protections (native must refuse without modifying ANY input or source file).
+        orig_spec = (self.root / "order.xry").read_bytes()
+        orig_obs = (self.root / "obs.toml").read_bytes()
+        orig_trace = (self.root / "trace.json").read_bytes()
+        orig_lcov = (self.root / "real.lcov").read_bytes()
+        orig_src = (self.root / "app" / "orders.py").read_bytes()
         dash = self.root / "-"
-        dash.write_text((self.root / "real.lcov").read_text(encoding="utf-8"), encoding="utf-8")
-        orig_dash = dash.read_text(encoding="utf-8")
-        targets = ["./-", "./-/", "order.xry/"]
+        dash.write_bytes(orig_lcov)
+        cases: list[tuple[str, str]] = [
+            ("./-", "./-"),
+            ("./-/", "./-"),
+            ("order.xry/", "real.lcov"),
+            ("app/orders.py", "real.lcov"),
+        ]
         if os.name == "posix":
             sym = self.root / "sym_spec.xry"
             sym.symlink_to(self.root / "order.xry")
             hl = self.root / "hl_lcov.lcov"
             os.link(self.root / "real.lcov", hl)
-            targets += [str(sym), str(hl)]
-        for tgt in targets:
-            with self.subTest(json_out=tgt):
-                lcov_arg = "./-" if "-" in tgt else "real.lcov"
-                env = dict(os.environ)
-                env.setdefault("XIRYU_CADICAL", cadical_path() or "")
+            sym_src = self.root / "sym_orders.py"
+            sym_src.symlink_to(self.root / "app" / "orders.py")
+            hl_src = self.root / "hl_orders.py"
+            os.link(self.root / "app" / "orders.py", hl_src)
+            cases += [
+                (str(sym), "real.lcov"),
+                (str(hl), "real.lcov"),
+                (str(sym_src), "real.lcov"),
+                (str(hl_src), "real.lcov"),
+            ]
+        for json_out, lcov_arg in cases:
+            with self.subTest(json_out=json_out, lcov_arg=lcov_arg):
                 res = subprocess.run(
                     [str(NATIVE_BIN), "trace", "attest", "--src-root", ".", "order.xry", "obs.toml",
-                     "trace.json", "--lcov", lcov_arg, "--json-out", tgt],
+                     "trace.json", "--lcov", lcov_arg, "--json-out", json_out],
                     cwd=str(self.root), env=env, capture_output=True, text=True, encoding="utf-8", timeout=120,
                 )
-                self.assertEqual(res.returncode, 2, f"{tgt}: stdout={res.stdout!r} stderr={res.stderr!r}")
+                self.assertEqual(res.returncode, 2, f"{json_out}: stdout={res.stdout!r} stderr={res.stderr!r}")
                 self.assertEqual(res.stdout, "")
-                self.assertEqual((self.root / "order.xry").read_text(encoding="utf-8"), orig_spec)
-                self.assertEqual(dash.read_text(encoding="utf-8"), orig_dash)
+                self.assertEqual((self.root / "order.xry").read_bytes(), orig_spec)
+                self.assertEqual((self.root / "obs.toml").read_bytes(), orig_obs)
+                self.assertEqual((self.root / "trace.json").read_bytes(), orig_trace)
+                self.assertEqual((self.root / "real.lcov").read_bytes(), orig_lcov)
+                self.assertEqual((self.root / "app" / "orders.py").read_bytes(), orig_src)
+                self.assertEqual(dash.read_bytes(), orig_lcov)
+
+        # Redirected regular-file stdin overwrite protection (--lcov - and --lcov /dev/stdin).
+        if os.name == "posix":
+            for lcov_stdin in ("-", "/dev/stdin"):
+                with self.subTest(lcov_stdin=lcov_stdin):
+                    with open(self.root / "real.lcov", "rb") as fin:
+                        res = subprocess.run(
+                            [str(NATIVE_BIN), "trace", "attest", "--src-root", ".", "order.xry", "obs.toml",
+                             "trace.json", "--lcov", lcov_stdin, "--json-out", "real.lcov"],
+                            cwd=str(self.root), env=env, stdin=fin,
+                            capture_output=True, text=True, encoding="utf-8", timeout=120,
+                        )
+                    self.assertEqual(res.returncode, 2, f"{lcov_stdin}: stdout={res.stdout!r} stderr={res.stderr!r}")
+                    self.assertEqual(res.stdout, "")
+                    self.assertEqual((self.root / "real.lcov").read_bytes(), orig_lcov)
 
 
 if __name__ == "__main__":

@@ -1623,20 +1623,56 @@ fn norm_input_for_check(raw: &str) -> String {
     }
 }
 
-/// Expand `inputs` recursively over `include` / `extends` directives (matching `options::keep_inputs`).
+/// File identity `(dev, ino)` of fd 0 when stdin is redirected from a regular file.
+#[cfg(unix)]
+fn stdin_file_id() -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    for p in ["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"] {
+        if let Ok(m) = fs::metadata(p) {
+            if m.file_type().is_file() {
+                return Some((m.dev(), m.ino()));
+            }
+            return None;
+        }
+    }
+    None
+}
+
+#[cfg(not(unix))]
+fn stdin_file_id() -> Option<(u64, u64)> {
+    None
+}
+
+/// Expand `inputs` recursively over `include` / `extends` directives.
+/// Matches `xiryu_decl_ir::expr::resolve_includes`: depth 0 resolves relative to the raw
+/// top-level path's parent (and also canonical parent when top-level is a symlink); nested
+/// includes (`depth >= 1`) resolve relative to the canonicalized included file's parent.
 fn collect_recursive_inputs(initial: &[String]) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = initial.iter().map(PathBuf::from).collect();
+    let mut queue: Vec<(PathBuf, usize)> = files.iter().map(|p| (p.clone(), 0)).collect();
     let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     let mut next = 0;
-    while let Some(mut file) = files.get(next).cloned() {
+    while let Some((mut file, depth)) = queue.get(next).cloned() {
         if file.is_dir() {
             file.push("domain.toml");
-            files[next] = file.clone();
+            files.push(file.clone());
         }
         next += 1;
-        if let Ok(c) = fs::canonicalize(&file) {
-            if c.is_file() && seen.insert(c) {
-                files.extend(super::options::named_files(&file));
+        if let Ok(canon) = fs::canonicalize(&file) {
+            if canon.is_file() && seen.insert(canon.clone()) {
+                let children = if depth == 0 {
+                    let mut c = super::options::named_files(&file);
+                    if canon != file {
+                        c.extend(super::options::named_files(&canon));
+                    }
+                    c
+                } else {
+                    super::options::named_files(&canon)
+                };
+                for child in children {
+                    files.push(child.clone());
+                    queue.push((child, depth + 1));
+                }
             }
         }
     }
@@ -1710,23 +1746,25 @@ impl AttestSink for HostAttestSink {
         let norm_json = json_out.and_then(norm_json_out_for_check);
         let norm_json_ref = norm_json.as_deref();
         let mut raw = self.inner.raw_inputs.borrow().clone();
+        let mut protected = self.inner.protected.borrow().clone();
+        let mut protected_ids = self.inner.protected_ids.borrow().clone();
         for s in inputs {
-            if !s.is_empty() && !is_stdin_target(s) {
-                let ns = norm_input_for_check(s);
-                if !raw.iter().any(|e| e == &ns) {
-                    raw.push(ns);
+            if s.is_empty() {
+                continue;
+            }
+            if is_stdin_target(s) {
+                if let Some(id) = stdin_file_id() {
+                    protected_ids.insert(id);
                 }
+                continue;
+            }
+            let ns = norm_input_for_check(s);
+            if !raw.iter().any(|e| e == &ns) {
+                raw.push(ns);
             }
         }
         let expanded = collect_recursive_inputs(&raw);
-        let mut expanded_refs_owned: Vec<String> = Vec::with_capacity(expanded.len());
-        let mut protected = self.inner.protected.borrow().clone();
-        let mut protected_ids = self.inner.protected_ids.borrow().clone();
         for p in &expanded {
-            let s = p.to_string_lossy().into_owned();
-            if !expanded_refs_owned.iter().any(|e| e == &s) {
-                expanded_refs_owned.push(s);
-            }
             let rp = resolve_path_for_compare(p);
             if !protected.contains(&rp) {
                 protected.push(rp);
@@ -1754,12 +1792,6 @@ impl AttestSink for HostAttestSink {
                         printable(out)
                     )));
                 }
-            }
-            if !protected.contains(&target) {
-                protected.push(target);
-            }
-            if let Some(id) = file_id(out_path) {
-                protected_ids.insert(id);
             }
         }
         *self.inner.raw_inputs.borrow_mut() = raw;
@@ -2439,6 +2471,47 @@ mod tests {
             let missing_s = missing_in.to_string_lossy().into_owned();
             let dangling_s = dangling.to_string_lossy().into_owned();
             assert!(sink.check_output_path(Some(&dangling_s), &[&missing_s]).is_err());
+
+            // Nested include inside a symlinked included file resolves relative to canonical parent.
+            let real_dir = base.join("real_dir");
+            let link_dir = base.join("link_dir");
+            fs::create_dir_all(&real_dir).unwrap();
+            fs::create_dir_all(&link_dir).unwrap();
+            let nested_target = real_dir.join("nested.xry");
+            let real_mid = real_dir.join("mid.xry");
+            let sym_mid = link_dir.join("sym_mid.xry");
+            let top = base.join("top.xry");
+            fs::write(&nested_target, "var z\n").unwrap();
+            fs::write(&real_mid, "include nested.xry\n").unwrap();
+            std::os::unix::fs::symlink(&real_mid, &sym_mid).unwrap();
+            fs::write(&top, "include link_dir/sym_mid.xry\n").unwrap();
+            let top_s = top.to_string_lossy().into_owned();
+            let nested_s = nested_target.to_string_lossy().into_owned();
+            assert!(sink.check_output_path(Some(&nested_s), &[&top_s]).is_err());
+
+            // Second-pass source-file protection (direct, symlink, hardlink).
+            let src = base.join("svc.py");
+            let src_sym = base.join("svc_sym.py");
+            let src_hl = base.join("svc_hl.py");
+            fs::write(&src, "def f(): pass\n").unwrap();
+            std::os::unix::fs::symlink(&src, &src_sym).unwrap();
+            fs::hard_link(&src, &src_hl).unwrap();
+            for cand in [src, src_sym, src_hl] {
+                let cs = cand.to_string_lossy().into_owned();
+                let s2 = HostAttestSink::new();
+                s2.check_output_path(Some(&cs), &[&spec_s, &lcov_s]).unwrap();
+                let src_real = base.join("svc.py").to_string_lossy().into_owned();
+                assert!(s2.check_output_path(Some(&cs), &[&spec_s, &lcov_s, &src_real]).is_err());
+            }
+            // Repeated check_output_path for a safe output file must succeed on both passes.
+            let safe_out = base.join("out.json");
+            let safe_s = safe_out.to_string_lossy().into_owned();
+            let src_real = base.join("svc.py").to_string_lossy().into_owned();
+            let s_ok = HostAttestSink::new();
+            assert!(s_ok.check_output_path(Some(&safe_s), &[&spec_s, &lcov_s]).is_ok());
+            assert!(s_ok.check_output_path(Some(&safe_s), &[&spec_s, &lcov_s, &src_real]).is_ok());
+            fs::write(&safe_out, "existing-report").unwrap();
+            assert!(s_ok.check_output_path(Some(&safe_s), &[&spec_s, &lcov_s, &src_real]).is_ok());
         }
 
         let _ = fs::remove_dir_all(&base);

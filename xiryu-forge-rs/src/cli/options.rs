@@ -145,16 +145,33 @@ pub(super) fn keep_inputs(outputs: &[(&str, Option<&str>)], inputs: &[&str]) -> 
         return Ok(());
     }
     let mut files: Vec<PathBuf> = inputs.iter().map(PathBuf::from).collect();
+    let mut queue: Vec<(PathBuf, usize)> = files.iter().map(|p| (p.clone(), 0)).collect();
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut next = 0;
-    while let Some(mut file) = files.get(next).cloned() {
+    while let Some((mut file, depth)) = queue.get(next).cloned() {
         if file.is_dir() {
             file.push("domain.toml");
-            files[next] = file.clone();
+            files.push(file.clone());
         }
         next += 1;
-        if file.canonicalize().is_ok_and(|p| p.is_file() && seen.insert(p)) {
-            files.extend(named_files(&file));
+        if let Ok(canon) = file.canonicalize() {
+            if canon.is_file() && seen.insert(canon.clone()) {
+                // Match `xiryu_decl_ir::expr::resolve_includes`: depth 0 resolves relative to the
+                // raw top-level path's parent; nested includes resolve relative to canonical parent.
+                let mut children = if depth == 0 {
+                    let mut c = named_files(&file);
+                    if canon != file {
+                        c.extend(named_files(&canon));
+                    }
+                    c
+                } else {
+                    named_files(&canon)
+                };
+                for child in children.drain(..) {
+                    files.push(child.clone());
+                    queue.push((child, depth + 1));
+                }
+            }
         }
     }
     let names: Vec<_> = files.iter().map(|p| p.to_string_lossy()).collect();
