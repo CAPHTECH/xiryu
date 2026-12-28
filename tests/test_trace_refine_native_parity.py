@@ -532,16 +532,17 @@ class TraceRefineNativeParityTest(unittest.TestCase):
                 self.assertFalse((dangle_dir / "trace0.cnf").exists())
                 self.assertFalse((dangle_dir / "trace0.drat").exists())
 
-            # `--json-out ./-` is a file path (NOT stdout `-`) and must not overwrite input `./-`.
+            # `--json-out ./-` and `./-/` are file paths (NOT stdout `-`) and must not overwrite input `./-`.
             dash_trace = t / "-"
             dash_bytes = tr_path.read_bytes()
             dash_trace.write_bytes(dash_bytes)
-            p_dash = subprocess.run(
-                [str(NATIVE_BIN), "trace", "refine", "--json-out", "./-", sp, obs, "./-"],
-                cwd=str(t), capture_output=True, text=True, encoding="utf-8", env=self._env(), timeout=120,
-            )
-            self.assertEqual(p_dash.returncode, 2, p_dash.stderr)
-            self.assertEqual(dash_trace.read_bytes(), dash_bytes)
+            for out_arg in ("./-", "./-/"):
+                p_dash = subprocess.run(
+                    [str(NATIVE_BIN), "trace", "refine", "--json-out", out_arg, sp, obs, "./-"],
+                    cwd=str(t), capture_output=True, text=True, encoding="utf-8", env=self._env(), timeout=120,
+                )
+                self.assertEqual(p_dash.returncode, 2, f"{out_arg}: {p_dash.stderr}")
+                self.assertEqual(dash_trace.read_bytes(), dash_bytes)
 
             # Input `spec.xry/` normalizes in `check_output_path` and rejects `--json-out spec.xry`.
             spec_bytes = local_spec.read_bytes()

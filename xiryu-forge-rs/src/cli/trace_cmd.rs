@@ -1083,9 +1083,9 @@ fn norm_json_out_for_check(raw: &str) -> Option<String> {
         return None;
     }
     let n = py_path_str(Path::new(raw));
-    // `options::keep_files` treats literal "-" as stdout for `--json-out`; keep the raw form
-    // when normalization collapses a path like `./-` or `././-` to "-".
-    Some(if n == "-" { raw.to_owned() } else { n })
+    // `options::keep_files` treats literal "-" as stdout for `--json-out`, and trailing slashes
+    // like `./-/` fail `is_file()` on Unix even though `write_json_out` normalizes them to `-`.
+    Some(if n == "-" { "./-".to_owned() } else { n })
 }
 
 struct HostReportSink {
@@ -1661,7 +1661,9 @@ mod tests {
         // Raw `./-` is a file path (NOT stdout `-`) and input `spec.xry/` normalizes to `spec.xry`.
         assert_eq!(norm_json_out_for_check("-"), None);
         assert_eq!(norm_json_out_for_check("./-").as_deref(), Some("./-"));
-        assert_eq!(norm_json_out_for_check("././-").as_deref(), Some("././-"));
+        assert_eq!(norm_json_out_for_check("././-").as_deref(), Some("./-"));
+        assert_eq!(norm_json_out_for_check("./-/").as_deref(), Some("./-"));
+        assert_eq!(norm_json_out_for_check("-/").as_deref(), Some("./-"));
         assert_eq!(norm_json_out_for_check("spec.xry/").as_deref(), Some("spec.xry"));
         let dash_file = base.join("-");
         fs::write(&dash_file, "dash-orig").unwrap();
