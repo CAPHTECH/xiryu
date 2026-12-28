@@ -559,7 +559,7 @@ fn git_tree_has_path(toplevel: &Path, git_ref: &str, rel: &str) -> Result<bool, 
         Command::new("git")
             .arg("-C")
             .arg(toplevel)
-            .args(["ls-tree", "--name-only", git_ref, "--", rel]),
+            .args(["--literal-pathspecs", "ls-tree", "--name-only", git_ref, "--", rel]),
     )
     .map_err(|e| CliErr::msg(format!("failed to run git ls-tree for {git_ref}:{rel}: {e}")))?;
     if !out.status.success() {
