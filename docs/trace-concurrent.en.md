@@ -83,7 +83,7 @@ Bounds (exit 2, no verdict, never `CONFORMS`):
 | `INVALID_TRACE` | 5 | `MAP_NOT_TOTAL` / `UNMAPPED_FIELD` (snapshot or operation projection) |
 | error | 2 | see above; no report |
 
-Across histories, `INVALID_TRACE` takes precedence, then `REFINEMENT_VIOLATED`, then `NON_LINEARIZABLE`, then coverage. Events are checked in sequence order and the first failing event decides a history's status.
+Across histories, `INVALID_TRACE` takes precedence, then `REJECTED`, then `REFINEMENT_VIOLATED`, then `NON_LINEARIZABLE`, then coverage. Events are checked in sequence order and the first failing event decides a history's status.
 
 For a linearizable history the report gives `linearization` (the operations in order, with `id`, `action`, `outcome` and interval) and `linearization_states` (abstract states before the first and after each operation). The order is chosen backwards so that the states of consecutive segments agree, and it is then **replayed** by a separate checker that reads only the raw intervals, the projections and the spec (real-time order, snapshot positions and states, `init`, `assume` / `rule`, every action step); if the replay disagrees the run stops with exit 2 (internal disagreement) instead of reporting `CONFORMS`. For a failing segment, `diagnostic.longest_partial_linearization` shows how far an admissible order got and `not_placeable` lists every operation left after it (including ones only waiting for real-time predecessors); they are hints, not part of the verdict.
 

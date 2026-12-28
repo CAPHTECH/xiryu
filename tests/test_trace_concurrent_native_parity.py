@@ -495,6 +495,30 @@ class TraceConcurrentNativeParityTest(unittest.TestCase):
                 self.assertEqual((nat.returncode, py.returncode), (2, 2))
                 self.assertEqual(nat.stderr, py.stderr)
 
+        # Unsupported map / set declarations (Issue #119) fail closed with exit 2.
+        for label, mspec, mobs, mhist in (
+            (
+                "map",
+                "mode bmc\nsteps 2\nmap m : a | b -> bool = false\naction flip: not m[a] => next.m[a]\nforbid false\n",
+                'schema = "xiryu-obs/v1"\n[map]\n"m[a]" = "$.a"\n"m[b]" = "$.b"\n',
+                [{"seq": 0, "state": {"a": False, "b": False}}],
+            ),
+            (
+                "set",
+                "mode bmc\nsteps 2\nset s : a | b = false\naction add: not s[a] => next.s[a]\nforbid false\n",
+                'schema = "xiryu-obs/v1"\n[map]\n"s[a]" = "$.a"\n"s[b]" = "$.b"\n',
+                [{"seq": 0, "state": {"a": False, "b": False}}],
+            ),
+        ):
+            with self.subTest(unsupported_decl=label):
+                mp = write_raw(f"{label}.xry", mspec)
+                mo = write_raw(f"{label}.toml", mobs)
+                mh = write_raw(f"{label}.json", json.dumps({"history": mhist}))
+                nat, py = _run_pair(["trace", "refine", "--concurrent", mp, mo, mh], cwd=self.t)
+                self.assertEqual((nat.returncode, py.returncode), (2, 2), f"nat={nat.stderr} py={py.stderr}")
+                self.assertEqual(nat.stdout, "")
+                self.assertEqual(nat.stderr, py.stderr)
+
         # --strict-obs warning rejection
         obs_const = write_raw(
             "obs_const.toml",
@@ -574,8 +598,11 @@ class TraceConcurrentNativeParityTest(unittest.TestCase):
         for argv, want_code in (
             (["trace", "--help"], 0),
             (["trace", "-h"], 0),
+            (["trace", "-hx=x"], 0),
+            (["trace", "-h=x"], 2),
             (["trace", "--he"], 0),
             (["trace", "--bogus", "--help"], 0),
+            (["trace", "--bogus", "refine"], 2),
             (["trace"], 2),
             (["trace", "--"], 2),
             (["trace", "bogus"], 2),
@@ -591,13 +618,101 @@ class TraceConcurrentNativeParityTest(unittest.TestCase):
                 nat, py = _run_pair(argv, cwd=self.t)
                 self.assertEqual(nat.returncode, py.returncode, f"nat={nat.stderr} py={py.stderr}")
                 self.assertEqual(nat.returncode, want_code)
-                if argv in (["trace", "--help"], ["trace", "-h"], ["trace", "--he"], ["trace", "--bogus", "--help"]):
+                if argv in (["trace", "--help"], ["trace", "-h"], ["trace", "-hx=x"], ["trace", "--he"], ["trace", "--bogus", "--help"]):
                     self.assertIn("usage: xiryu trace [-h] {check,refine,attest} ...", nat.stdout)
                     self.assertIn("native xiryu binary", nat.stdout)
                 elif want_code == 2 and "unrecognized" in py.stderr:
                     self.assertEqual(nat.stderr, py.stderr)
                 elif want_code == 2:
                     self.assertIn(py.stderr.splitlines()[-1], nat.stderr)
+
+    def test_codex_r1_regressions_parity(self):
+        # Major #2: 17 explicit `next.x == x` bool vars stay in write set and hit MAX_SUCCESSOR_ENUM (exit 2).
+        names = [f"v{i}" for i in range(17)]
+        decls = "\n".join(f"var {n}" for n in names)
+        inits = " and ".join(f"not {n}" for n in names)
+        eff = " and ".join(f"next.{n} == {n}" for n in names)
+        sp2 = self.t / "frame17.xry"
+        ob2 = self.t / "frame17.toml"
+        hi2 = self.t / "frame17.json"
+        sp2.write_text(f"mode bmc\nsteps 2\n{decls}\ninit {inits}\naction stay: true => {eff}\nforbid false\n", encoding="utf-8")
+        map_lines = "\n".join(f'{n} = "$.{n}"' for n in names)
+        ob2.write_text(f'schema = "xiryu-obs/v1"\n[map]\n{map_lines}\n', encoding="utf-8")
+        st = {n: False for n in names}
+        hi2.write_text(json.dumps({"history": [
+            {"seq": 0, "state": st},
+            {"id": "s1", "action": "stay", "start_seq": 1, "end_seq": 2},
+            {"seq": 3, "state": st},
+        ]}), encoding="utf-8")
+        nat, py = _run_pair(["trace", "refine", "--concurrent", str(sp2), str(ob2), str(hi2)], cwd=self.t)
+        self.assertEqual((nat.returncode, py.returncode), (2, 2), f"nat={nat.stderr} py={py.stderr}")
+
+        # Major #3: ignore container with descendant mapping gives 1 read + 1 ignored -> CONFORMS under --strict-obs.
+        sp3 = self.t / "ign.xry"
+        ob3 = self.t / "ign.toml"
+        hi3 = self.t / "ign.json"
+        sp3.write_text("mode bmc\nsteps 2\nvar x\ninit not x\naction flip: not x => next.x\nforbid false\n", encoding="utf-8")
+        ob3.write_text('schema = "xiryu-obs/v1"\nignore = ["$.obj"]\n[map]\nx = "$.obj.x"\n', encoding="utf-8")
+        hi3.write_text(json.dumps({"history": [{"seq": 0, "state": {"obj": {"x": False, "extra": 0}}}]}), encoding="utf-8")
+        nj3, _, _, _ = self._assert_json_parity(
+            ["trace", "refine", "--concurrent", "--strict-obs", "--json", str(sp3), str(ob3), str(hi3)],
+            expected_exit=0,
+        )
+        self.assertEqual(nj3["obs_audit"]["leaf_values"], {"read": 1, "ignored": 1, "unmapped": 0})
+
+        # Minor #5: valid LTL spec with `fair flip` -> CONFORMS (exit 0).
+        sp5 = self.t / "ltl_fair.xry"
+        ob5 = self.t / "ltl_fair.toml"
+        hi5 = self.t / "ltl_fair.json"
+        sp5.write_text("mode ltl\nsteps 2\nvar x\ninit not x\naction flip: not x => next.x\nfair flip\neventually x\n", encoding="utf-8")
+        ob5.write_text('schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n', encoding="utf-8")
+        hi5.write_text(json.dumps({"history": [
+            {"seq": 0, "state": {"x": False}},
+            {"id": "f1", "action": "flip", "start_seq": 1, "end_seq": 2},
+            {"seq": 3, "state": {"x": True}},
+        ]}), encoding="utf-8")
+        self._assert_json_parity(["trace", "refine", "--concurrent", "--json", str(sp5), str(ob5), str(hi5)], expected_exit=0)
+
+        # Minor #6: deterministic witness across repeated runs on 3 overlapping rejected ops.
+        hi6 = self.t / "det.json"
+        hi6.write_text(json.dumps({"history": [
+            {"seq": 0, "state": {"x": True}},
+            {"id": "r1", "action": "flip", "outcome": "rejected", "start_seq": 1, "end_seq": 6},
+            {"id": "r2", "action": "flip", "outcome": "rejected", "start_seq": 2, "end_seq": 5},
+            {"id": "r3", "action": "flip", "outcome": "rejected", "start_seq": 3, "end_seq": 4},
+            {"seq": 7, "state": {"x": True}},
+        ]}), encoding="utf-8")
+        orders = set()
+        for _ in range(5):
+            r = _run_native(["trace", "refine", "--concurrent", "--no-check-init", "--json", str(sp3), str(ob5), str(hi6)], cwd=self.t)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            orders.add(tuple(o["id"] for o in json.loads(r.stdout)["traces"][0]["linearization"]))
+        self.assertEqual(len(orders), 1, f"nondeterministic witnesses: {orders}")
+
+        # Minor #7: snapshot unmapped key containing comma preserves full path `$["x, y"]`.
+        hi7 = self.t / "comma.json"
+        hi7.write_text(json.dumps({"history": [{"seq": 0, "state": {"x": False, "x, y": 1}}]}), encoding="utf-8")
+        nj7, _, _, _ = self._assert_json_parity(
+            ["trace", "refine", "--concurrent", "--json", str(sp3), str(ob5), str(hi7)],
+            expected_exit=5,
+        )
+        self.assertEqual(nj7["traces"][0]["diagnostic"]["item"], '$["x, y"]')
+
+        # Minor #8: arbitrary-precision seq (> u64::MAX) -> CONFORMS (exit 0).
+        hi8 = self.t / "bigseq.json"
+        hi8.write_text(
+            '{"history": ['
+            '{"seq": 18446744073709551616, "state": {"x": false}}, '
+            '{"id": "f1", "action": "flip", "start_seq": 18446744073709551617, "end_seq": 18446744073709551618}, '
+            '{"seq": 18446744073709551619, "state": {"x": true}}]}',
+            encoding="utf-8",
+        )
+        nj8, _, _, _ = self._assert_json_parity(
+            ["trace", "refine", "--concurrent", "--json", str(sp3), str(ob5), str(hi8)],
+            expected_exit=0,
+        )
+        self.assertEqual(nj8["traces"][0]["linearization"][0]["start_seq"], 18446744073709551617)
+        self.assertEqual(nj8["traces"][0]["linearization"][0]["end_seq"], 18446744073709551618)
 
 
 if __name__ == "__main__":

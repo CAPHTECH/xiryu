@@ -34,7 +34,7 @@ use crate::trace_concurrent_spec::{
     ConcurrentCertResult, ConcurrentCliArgs, ConcurrentDispatch, ConcurrentError,
     ConcurrentKernelCertifier, ConcurrentReportSink, ConcurrentRequest, ConcurrentSatResult,
     ConcurrentSpecLoader, ConcurrentTraceEngine, HistoryInput, LoadedConcurrentSpec,
-    PendingCertificate as ConcurrentPendingCertificate, MAX_LIN_WORK,
+    PendingCertificate as ConcurrentPendingCertificate, MAX_CERT_CLAUSES, MAX_LIN_WORK,
 };
 use crate::trace_json::{code_points, int_str, jprintable, Out, PyVal};
 use crate::trace_refine_impl::DefaultTraceRefineEngine;
@@ -44,10 +44,10 @@ use crate::trace_refine_spec::{
     TraceRefineError, MAX_REACH_WORK,
 };
 use crate::tv::{validate_translation_for, TvScope};
-use crate::xry_parser::{parse_xry_resolved, parse_xry_spec, XryLine};
+use crate::xry_parser::{parse_xry_resolved, parse_xry_resolved_with_frames, parse_xry_spec, XryLine};
 
 use super::fired_spec::{schema as load_decl_schema, traced, translate as translate_decl, Source};
-use super::tools::{find_cadical, find_kernel};
+use super::tools::{find_cadical, find_kernel, maps_unsupported_message};
 use super::{include_base_for_path, py_path_str};
 
 const USAGE: &str = "usage: xiryu trace check [-h] [--domain NAME_OR_TOML] [--map PATH]
@@ -1571,7 +1571,11 @@ impl ConcurrentSpecLoader for HostConcurrentSpecLoader {
                 line_no: sl.line_no,
             })
             .collect();
-        let spec = parse_xry_resolved(&xry_lines).map_err(ConcurrentError::Spec)?;
+        let (spec, action_frames) =
+            parse_xry_resolved_with_frames(&xry_lines).map_err(ConcurrentError::Spec)?;
+        if !spec.maps.is_empty() {
+            return Err(ConcurrentError::Spec(maps_unsupported_message("trace refine --concurrent")));
+        }
         read_xry_annotations(spec_text, base_dir, source_name, &spec)
             .map_err(|e| ConcurrentError::Annotation(e.to_string()))?;
         let names = Names::xry(&spec);
@@ -1580,6 +1584,7 @@ impl ConcurrentSpecLoader for HostConcurrentSpecLoader {
             spec,
             names,
             domain_expr_count: 0,
+            action_frames,
         })
     }
 }
@@ -1763,6 +1768,7 @@ fn run_trace_refine_concurrent(engine: &DefaultConcurrentTraceEngine, args: Conc
         strict_obs: args.strict_obs,
         json_compact: args.json_compact,
         work_budget: MAX_LIN_WORK,
+        cert_clause_limit: MAX_CERT_CLAUSES,
     };
 
     let loader = HostConcurrentSpecLoader;
@@ -1817,6 +1823,26 @@ pub fn cmd_trace_group(raw_args: &[String]) -> ExitCode {
             break;
         }
         if a.starts_with('-') && a.len() > 1 {
+            if let Some(rest) = a.strip_prefix("-h") {
+                if rest.is_empty() {
+                    return match write_stdout(&format!("{TRACE_USAGE}{TRACE_HELP_BODY}")) {
+                        Ok(()) => ExitCode::SUCCESS,
+                        Err(code) => code,
+                    };
+                }
+                if rest.starts_with('=') || rest.starts_with('-') {
+                    let ex = rest.strip_prefix('=').unwrap_or(rest);
+                    diag(&format!(
+                        "{TRACE_USAGE}xiryu trace: error: argument -h/--help: ignored explicit argument {}\n",
+                        py_repr(ex)
+                    ));
+                    return ExitCode::from(2);
+                }
+                return match write_stdout(&format!("{TRACE_USAGE}{TRACE_HELP_BODY}")) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(code) => code,
+                };
+            }
             if let Some((head, ex)) = a.split_once('=') {
                 if is_trace_help_prefix(head) {
                     diag(&format!(
@@ -1826,18 +1852,6 @@ pub fn cmd_trace_group(raw_args: &[String]) -> ExitCode {
                     return ExitCode::from(2);
                 }
             } else if is_trace_help_prefix(a) {
-                return match write_stdout(&format!("{TRACE_USAGE}{TRACE_HELP_BODY}")) {
-                    Ok(()) => ExitCode::SUCCESS,
-                    Err(code) => code,
-                };
-            } else if let Some(rest) = a.strip_prefix("-h") {
-                if rest.starts_with('-') {
-                    diag(&format!(
-                        "{TRACE_USAGE}xiryu trace: error: argument -h/--help: ignored explicit argument {}\n",
-                        py_repr(rest)
-                    ));
-                    return ExitCode::from(2);
-                }
                 return match write_stdout(&format!("{TRACE_USAGE}{TRACE_HELP_BODY}")) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(code) => code,
@@ -1861,28 +1875,65 @@ pub fn cmd_trace_group(raw_args: &[String]) -> ExitCode {
     };
     let rest = &argv[rest_idx..];
     if !extras.is_empty() {
-        // Match argparse: a valid subcommand's own `-h`/`--help` runs before top-level reports unrecognized extras.
-        if cmd == "check" && matches!(parse_args(rest), Parse::Help) {
-            return match write_stdout(&format!("{USAGE}{HELP_BODY}")) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(code) => code,
-            };
-        }
-        if cmd == "refine"
-            && matches!(DefaultConcurrentTraceEngine.classify_dispatch(rest), ConcurrentDispatch::Help)
-        {
-            return match write_stdout(&format!("{REFINE_USAGE}{REFINE_HELP_BODY}")) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(code) => code,
-            };
-        }
-        if cmd == "attest"
-            && matches!(DefaultSourceAttestEngine.classify_dispatch(rest), AttestDispatchDecision::Help)
-        {
-            return match write_stdout(&format!("{ATTEST_USAGE}{ATTEST_HELP_BODY}")) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(code) => code,
-            };
+        // Match CPython 3.13 argparse: run the valid subcommand parser first so its help or
+        // argument errors (e.g. missing SPEC, OBS, TRACE) win before reporting parent extras.
+        match cmd.as_str() {
+            "check" => match parse_args(rest) {
+                Parse::Help => {
+                    return match write_stdout(&format!("{USAGE}{HELP_BODY}")) {
+                        Ok(()) => ExitCode::SUCCESS,
+                        Err(code) => code,
+                    };
+                }
+                Parse::Error(m) => {
+                    diag(&format!("{USAGE}xiryu trace check: error: {m}\n"));
+                    return ExitCode::from(2);
+                }
+                Parse::Unrecognized(u) => {
+                    extras.push(u);
+                }
+                Parse::Run(_) => {}
+            },
+            "refine" => match DefaultConcurrentTraceEngine.classify_dispatch(rest) {
+                ConcurrentDispatch::Help => {
+                    return match write_stdout(&format!("{REFINE_USAGE}{REFINE_HELP_BODY}")) {
+                        Ok(()) => ExitCode::SUCCESS,
+                        Err(code) => code,
+                    };
+                }
+                ConcurrentDispatch::Error(m) => {
+                    if matches!(
+                        m.as_str(),
+                        "trace refine --concurrent does not support --domain"
+                            | "trace refine --concurrent does not support --check-properties"
+                    ) {
+                        return fail("ERROR", &m);
+                    }
+                    diag(&format!("{REFINE_USAGE}xiryu trace refine: error: {m}\n"));
+                    return ExitCode::from(2);
+                }
+                ConcurrentDispatch::Unrecognized(u) => {
+                    extras.push(u);
+                }
+                ConcurrentDispatch::Concurrent(_) | ConcurrentDispatch::Serial(_) => {}
+            },
+            "attest" => match DefaultSourceAttestEngine.classify_dispatch(rest) {
+                AttestDispatchDecision::Help => {
+                    return match write_stdout(&format!("{ATTEST_USAGE}{ATTEST_HELP_BODY}")) {
+                        Ok(()) => ExitCode::SUCCESS,
+                        Err(code) => code,
+                    };
+                }
+                AttestDispatchDecision::Error(m) => {
+                    diag(&format!("{ATTEST_USAGE}xiryu trace attest: error: {m}\n"));
+                    return ExitCode::from(2);
+                }
+                AttestDispatchDecision::Unrecognized(u) => {
+                    extras.push(u);
+                }
+                AttestDispatchDecision::Run(_) => {}
+            },
+            _ => {}
         }
         if matches!(cmd.as_str(), "check" | "refine" | "attest") {
             diag(&format!("{REFINE_TOP_USAGE}xiryu: error: unrecognized arguments: {}\n", extras.join(" ")));

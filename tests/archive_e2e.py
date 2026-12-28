@@ -120,6 +120,10 @@ def native_cases(llm) -> dict[str, list[Case]]:
         ],
         "`trace refine`": [
             Case(["trace", "refine", "s.xry", "obs.toml", "t_ok.json"], 0, ("[trace] Result: CONFORMS",)),
+            Case(["trace", "refine", "--concurrent", "--jsonl", "counter.xry", "obs_counter.toml", "counter_lost_update.jsonl"],
+                 1, ("NON_LINEARIZABLE",)),
+            Case(["trace", "refine", "--concurrent", "--jsonl", "counter.xry", "obs_counter.toml", "counter_linearizable.jsonl"],
+                 0, ("CONFORMS",)),
         ],
         "`conformance`": [
             Case(["conformance", "s.xry", "--export-contracts", "c.json"], 0, ("[conformance] Result: EXPORTED",),
@@ -322,6 +326,13 @@ def _write_work(work: Path) -> None:
                        ("obs.toml", 'schema = "xiryu-obs/v1"\n[map]\nx = "$.x"\n')):
         (work / name).write_text(text, encoding="utf-8")
     shutil.copyfile(REPO / "xiryu-forge" / "declarative_templates" / "workflow.toml", work / "llm_toml.txt")
+    for src, dst in (
+        ("examples/trace_refine/counter.xry", "counter.xry"),
+        ("examples/trace_refine/obs_counter.toml", "obs_counter.toml"),
+        ("examples/trace_refine/counter_linearizable.jsonl", "counter_linearizable.jsonl"),
+        ("examples/trace_refine/counter_lost_update.jsonl", "counter_lost_update.jsonl"),
+    ):
+        shutil.copyfile(REPO / src, work / dst)
 
 
 # --- phases -----------------------------------------------------------------------------------------
