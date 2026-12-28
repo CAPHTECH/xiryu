@@ -41,13 +41,34 @@ require_actions = ["start_auth", "approve", "charge"]
 
 Optional sections per `[[contract]]`:
 
-- `capability`: `req`, `capabilities`, `must_enable`, `depth`, `max_states` (requires `domain`).
+- `domain` / `frontend_plugin` (mutually exclusive — setting both fails closed with exit `2`):
+  - `domain`: a declarative DSFL template, a local `.toml` schema path, or a built-in native Tier 2 `VerifiedDomain` (e.g. `"sql_migration"`).
+  - `frontend_plugin`: path to an external `--frontend-plugin` manifest `.toml` (Tier 1 or Tier 2; resolved relative to the manifest directory). When set, report and evidence JSON records include `"frontend_plugin"`.
+- `capability`: `req`, `capabilities`, `must_enable`, `depth`, `max_states` (requires `domain` or `frontend_plugin`).
 - `structure`: `checks`, `max_states`.
-- `diff`: `allow` (`xiryu-diff-allow/v1` TOML), `depth`, `max_states` (applied when `--base-ref` is passed).
-- `judgment`: `store` (`xiryu-judgments/v1` JSON), `allow_judgment_change` (default `false`), `depth`, `max_states` (requires `domain`).
-- `trace_check`: `log`, `map` (`xiryu-trace-map/v1` TOML), `jsonl`, `require_actions` (requires `map`), `expect_violation`, `no_check_init`.
+- `diff`: `allow` (`xiryu-diff-allow/v1` TOML), `depth`, `max_states` (applied when `--base-ref` is passed; preserves original spec extension for the temp base file).
+- `judgment`: `store` (`xiryu-judgments/v1` JSON), `allow_judgment_change` (default `false`), `depth`, `max_states` (requires a declarative `domain`; fails closed on core `.xry`, native Tier 2 `VerifiedDomain`, and `frontend_plugin`).
+- `trace_check`: `log`, `map` (`xiryu-trace-map/v1` TOML), `jsonl`, `require_actions` (requires `map`), `expect_violation`, `no_check_init` (core `.xry` and declarative `domain` only; fails closed on native Tier 2 `VerifiedDomain` and `frontend_plugin`).
 
-`domain` must be a declarative DSFL template or `.toml` schema path. Python DSFLs (such as `sql_migration`) fail closed with exit 2; run `xiryu guard postgres|mysql` or `xiryu check --domain sql_migration` separately.
+Python DSFLs (such as `approval_flow`) fail closed with exit `2`; run `xiryu check --domain approval_flow` separately. Native Tier 2 `sql_migration` runs directly with `domain = "sql_migration"` (no Python required), and external Tier 1/2 frontends run with `frontend_plugin = "path/to/plugin.toml"`.
+
+```toml
+[[contract]]
+name = "db_expand_contract"
+spec = "examples/db/expand_contract_safe.sqlm"
+domain = "sql_migration"
+
+[contract.structure]
+checks = ["coverage", "determinism"]
+
+[[contract]]
+name = "custom_frontend_tier2"
+spec = "path/to/model.vspec"
+frontend_plugin = "path/to/tier2.toml"
+
+[contract.structure]
+checks = ["coverage", "determinism"]
+```
 
 ## CLI usage
 
@@ -110,6 +131,8 @@ Inputs are passed to `action/contract-action.sh` strictly through environment va
 - Newly added contracts or judgment stores absent at `--base-ref` report `NEW_CONTRACT` / skipped baseline check rather than a historical diff.
 - Unobserved actions reported by `trace check --map` remain unverified unless listed in `require_actions`.
 - Deployed code outside modeled transitions and recorded logs is unchecked.
+- For native Tier 2 `VerifiedDomain` (e.g. `sql_migration`) and Tier 2 `frontend_plugin` contracts, DRAT TV checks Path A == Path B on the parsed semantics (residual correlated-misreading risk remains disclosed in each check's `unmodeled`). External `frontend_plugin` subprocesses run unsandboxed over stdio.
+- When `frontend_plugin` manifest changes relative to `--base-ref`, `diff` compares old and new specs under the current plugin manifest only and discloses that in `unmodeled`.
 
 ## Governance, Policy-Tampering Defense & Proof-Bundle Audit (`examples/security/governance/`)
 

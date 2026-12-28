@@ -44,3 +44,23 @@ code_refs = ["xiryu-forge-rs/src/verified_domain_registry.rs", "xiryu-forge-rs/s
 
 [contract.structure]
 checks = ["coverage", "determinism"]
+
+[[contract]]
+name = "selftest_v014_sql_migration_safe"
+description = "Native Tier 2 VerifiedDomain (sql_migration) expand-contract safe migration example"
+spec = "examples/db/expand_contract_safe.sqlm"
+domain = "sql_migration"
+code_refs = ["xiryu-forge-rs/src/sql_migration_domain.rs", "xiryu-forge-rs/src/verified_domain_registry.rs"]
+
+[contract.structure]
+checks = ["coverage", "determinism"]
+
+[[contract]]
+name = "selftest_v014_vspec_plugin_tier2"
+description = "External Tier 2 frontend plugin (.vspec) verdict matrix self-verification"
+spec = "selftest/v014/plugin/verdict_matrix.vspec"
+frontend_plugin = "selftest/v014/plugin/tier2.toml"
+code_refs = ["xiryu-forge-rs/src/frontend_plugin_stdio.rs", "xiryu-forge-rs/src/verified_domain_registry.rs"]
+
+[contract.structure]
+checks = ["coverage", "determinism"]

@@ -232,8 +232,15 @@ class SelftestV014(unittest.TestCase):
                 "api_audit_arguments",
                 "selftest_v014_pipeline_sequence",
                 "selftest_v014_tier2_plugin_contract",
+                "selftest_v014_sql_migration_safe",
+                "selftest_v014_vspec_plugin_tier2",
             },
         )
+        by_name = {c["name"]: c for c in doc["contracts"]}
+        for n in ("selftest_v014_sql_migration_safe", "selftest_v014_vspec_plugin_tier2"):
+            self.assertEqual(by_name[n]["evidence"]["surface"], "native_verified_domain")
+            self.assertTrue(by_name[n]["evidence"]["kernel_certified"])
+        self.assertIn("tier2.toml", by_name["selftest_v014_vspec_plugin_tier2"]["frontend_plugin"])
         self.assertFalse((PLUGIN_DIR / "__pycache__").exists())
 
     def test_reports_enum_value_step_macro_dogfooding(self) -> None:

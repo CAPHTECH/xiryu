@@ -53,6 +53,7 @@ pub(super) struct ContractRun {
     pub description: Option<String>,
     pub spec: String,
     pub domain: Option<String>,
+    pub frontend_plugin: Option<String>,
     pub code_refs: Vec<String>,
     pub status: String,
     pub exit_code: u8,
@@ -340,12 +341,19 @@ fn parse_single_json(stdout: &str) -> Option<Json> {
     parse_json(trimmed).ok()
 }
 
-fn run_spec_check(exe: &Path, c: &ContractEntry) -> Result<(CheckResult, Option<Json>), CliErr> {
-    let mut args = vec!["check".to_owned(), "--json".to_owned(), "--evidence".to_owned()];
-    if let Some(d) = &c.domain {
+fn push_domain_or_plugin_args(args: &mut Vec<String>, c: &ContractEntry) {
+    if let Some(fp) = &c.frontend_plugin {
+        args.push("--frontend-plugin".to_owned());
+        args.push(fp.to_string_lossy().into_owned());
+    } else if let Some(d) = &c.domain {
         args.push("--domain".to_owned());
         args.push(d.clone());
     }
+}
+
+fn run_spec_check(exe: &Path, c: &ContractEntry) -> Result<(CheckResult, Option<Json>), CliErr> {
+    let mut args = vec!["check".to_owned(), "--json".to_owned(), "--evidence".to_owned()];
+    push_domain_or_plugin_args(&mut args, c);
     args.push(c.spec.to_string_lossy().into_owned());
     let (code, stdout, stderr) = run_subcommand(exe, &args)?;
     let parsed = parse_single_json(&stdout);
@@ -412,13 +420,9 @@ fn run_spec_check(exe: &Path, c: &ContractEntry) -> Result<(CheckResult, Option<
 
 fn run_capability_check(exe: &Path, c: &ContractEntry) -> Result<CheckResult, CliErr> {
     let cap = c.capability.as_ref().unwrap();
-    let domain = c.domain.as_ref().unwrap();
-    let mut args = vec![
-        "capability".to_owned(),
-        "--domain".to_owned(),
-        domain.clone(),
-        "--json".to_owned(),
-    ];
+    let mut args = vec!["capability".to_owned()];
+    push_domain_or_plugin_args(&mut args, c);
+    args.push("--json".to_owned());
     if let Some(req) = &cap.req {
         args.push("--req".to_owned());
         args.push(req.to_string_lossy().into_owned());
@@ -478,10 +482,7 @@ fn run_capability_check(exe: &Path, c: &ContractEntry) -> Result<CheckResult, Cl
 fn run_structure_check(exe: &Path, c: &ContractEntry) -> Result<CheckResult, CliErr> {
     let st = c.structure.as_ref().unwrap();
     let mut args = vec!["structure".to_owned()];
-    if let Some(d) = &c.domain {
-        args.push("--domain".to_owned());
-        args.push(d.clone());
-    }
+    push_domain_or_plugin_args(&mut args, c);
     if !st.checks.is_empty() {
         args.push("--checks".to_owned());
         args.push(st.checks.join(","));
@@ -555,19 +556,19 @@ fn run_diff_check(
             report: None,
         });
     };
-    let Some(domain) = &c.domain else {
+    if c.domain.is_none() && c.frontend_plugin.is_none() {
         return Ok(CheckResult {
             kind: "diff".into(),
             status: "UNSUPPORTED_CORE_DIFF".into(),
             exit_code: 2,
             assurance: None,
-            scope: "not a proof: `xiryu diff` supports declarative DSFL contracts only".into(),
+            scope: "not a proof: `xiryu diff` supports declarative DSFL, native verified domain, and frontend plugin contracts only".into(),
             unmodeled: "core .xry diff is not supported by `xiryu diff`".into(),
-            detail: "cannot run behavioral diff on core .xry spec without --domain".into(),
+            detail: "cannot run behavioral diff on core .xry spec without --domain or --frontend-plugin".into(),
             code_refs: c.code_refs.clone(),
             report: None,
         });
-    };
+    }
 
     let mut domain_changed = false;
     if let Some(df) = &c.domain_file {
@@ -581,22 +582,37 @@ fn run_diff_check(
             }
         }
     }
+    let mut plugin_changed = false;
+    if let Some(fp) = &c.frontend_plugin {
+        if let Some(frel) = repo_rel_path(toplevel, fp) {
+            if let Ok(Some(old_fp)) = git_show_optional(toplevel, base_ref, &frel) {
+                if let Ok(cur_fp) = fs::read_to_string(fp) {
+                    plugin_changed = old_fp != cur_fp;
+                }
+            } else {
+                plugin_changed = true;
+            }
+        }
+    }
 
     let safe_name: String = c
         .name
         .chars()
         .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
         .collect();
-    let old_path = tmp.path().join(format!("{safe_name}.base.dsl"));
+    let spec_ext = c
+        .spec
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty())
+        .unwrap_or("dsl");
+    let old_path = tmp.path().join(format!("{safe_name}.base.{spec_ext}"));
     fs::write(&old_path, old_text.as_bytes())
         .map_err(|e| CliErr::msg(format!("cannot write temp base spec {}: {e}", old_path.display())))?;
 
-    let mut args = vec![
-        "diff".to_owned(),
-        "--domain".to_owned(),
-        domain.clone(),
-        "--json".to_owned(),
-    ];
+    let mut args = vec!["diff".to_owned()];
+    push_domain_or_plugin_args(&mut args, c);
+    args.push("--json".to_owned());
     if let Some(df_cfg) = &c.diff {
         if let Some(allow) = &df_cfg.allow {
             args.push("--allow".to_owned());
@@ -639,6 +655,11 @@ fn run_diff_check(
     if domain_changed {
         unmodeled = format!(
             "domain schema file changed since {base_ref} (compared under current domain only; run `xiryu diff --old-domain ... --new-domain ...`); {unmodeled}"
+        );
+    }
+    if plugin_changed {
+        unmodeled = format!(
+            "frontend_plugin manifest changed since {base_ref} (compared under current plugin manifest only); {unmodeled}"
         );
     }
     let detail = json_str(&doc, "detail").unwrap_or_else(|| status.clone());
@@ -886,17 +907,23 @@ fn build_report_json(
                     ])
                 })
                 .collect();
-            Json::Object(vec![
+            let mut fields = vec![
                 ("name".into(), s(&r.name)),
                 ("description".into(), opt_s(&r.description)),
                 ("spec".into(), s(&r.spec)),
                 ("domain".into(), opt_s(&r.domain)),
+            ];
+            if let Some(fp) = &r.frontend_plugin {
+                fields.push(("frontend_plugin".into(), s(fp)));
+            }
+            fields.extend([
                 ("code_refs".into(), str_list(&r.code_refs)),
                 ("status".into(), s(&r.status)),
                 ("exit_code".into(), Json::Int(r.exit_code as i64)),
                 ("checks".into(), Json::Array(checks_json)),
                 ("evidence".into(), r.evidence.clone().unwrap_or(Json::Null)),
-            ])
+            ]);
+            Json::Object(fields)
         })
         .collect();
 
@@ -941,10 +968,15 @@ fn build_evidence_envelope(
                     .map(|c| s(&c.status))
                     .unwrap_or(Json::Null)
             };
-            Json::Object(vec![
+            let mut fields = vec![
                 ("contract".into(), s(&r.name)),
                 ("spec".into(), s(&r.spec)),
                 ("domain".into(), opt_s(&r.domain)),
+            ];
+            if let Some(fp) = &r.frontend_plugin {
+                fields.push(("frontend_plugin".into(), s(fp)));
+            }
+            fields.extend([
                 ("status".into(), s(&r.status)),
                 ("exit_code".into(), Json::Int(r.exit_code as i64)),
                 ("code_refs".into(), str_list(&r.code_refs)),
@@ -952,7 +984,8 @@ fn build_evidence_envelope(
                 ("judgment_status".into(), find_status("judgment")),
                 ("trace_check_status".into(), find_status("trace_check")),
                 ("evidence".into(), r.evidence.clone().unwrap_or(Json::Null)),
-            ])
+            ]);
+            Json::Object(fields)
         })
         .collect();
     Json::Object(vec![
@@ -1208,6 +1241,10 @@ fn cmd_contract_check(args: &[String]) -> ExitCode {
             description: c.description.clone(),
             spec: c.spec.to_string_lossy().into_owned(),
             domain: c.domain.clone(),
+            frontend_plugin: c
+                .frontend_plugin
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
             code_refs: merged_refs,
             status: result_label(contract_code).to_owned(),
             exit_code: contract_code,
@@ -1317,9 +1354,14 @@ mod tests {
         let bad_key = "schema = \"xiryu-contract/v1\"\nextra = 1\n[[contract]]\nname = \"a\"\nspec = \"s.xry\"\n";
         assert!(parse_manifest_str(bad_key, &mpath, dir.path()).is_err());
 
-        let py_dsfl = "schema = \"xiryu-contract/v1\"\n[[contract]]\nname = \"a\"\nspec = \"s.xry\"\ndomain = \"sql_migration\"\n";
+        let py_dsfl = "schema = \"xiryu-contract/v1\"\n[[contract]]\nname = \"a\"\nspec = \"s.xry\"\ndomain = \"approval_flow\"\n";
         let err = parse_manifest_str(py_dsfl, &mpath, dir.path()).unwrap_err();
         assert!(err.contains("Python DSFL"), "got: {err}");
+
+        let native_tier2 = "schema = \"xiryu-contract/v1\"\n[[contract]]\nname = \"a\"\nspec = \"s.xry\"\ndomain = \"sql_migration\"\n";
+        let parsed_t2 = parse_manifest_str(native_tier2, &mpath, dir.path()).unwrap();
+        assert!(parsed_t2.contracts[0].is_native_verified_domain);
+        assert_eq!(parsed_t2.contracts[0].domain.as_deref(), Some("sql_migration"));
 
         let missing_map = "schema = \"xiryu-contract/v1\"\n[[contract]]\nname = \"a\"\nspec = \"s.xry\"\n[contract.trace_check]\nlog = \"s.xry\"\nrequire_actions = [\"pay\"]\n";
         assert!(parse_manifest_str(missing_map, &mpath, dir.path()).is_err());
@@ -1344,6 +1386,7 @@ mod tests {
             description: None,
             spec: "payments.dsl".into(),
             domain: Some("workflow".into()),
+            frontend_plugin: None,
             code_refs: vec!["src/pay.rs".into()],
             status: "PASS".into(),
             exit_code: 0,
