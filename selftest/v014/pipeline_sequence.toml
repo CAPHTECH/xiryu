@@ -1,0 +1,118 @@
+[domain]
+name = "pipeline_sequence"
+description = "Self-verification schema modeling xiryu's two-certificate pipeline using sequences and nested step macros (v0.14.0 dogfooding)"
+default_mode = "induction"
+allowed_modes = ["bmc", "induction"]
+default_steps = 6
+
+[features]
+state_machine = false
+sequences = true
+vars = true
+enums = true
+ints = false
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = true
+default_fairness = "none"
+
+[limits]
+max_steps = 16
+max_states = 16
+max_flags = 16
+max_enums = 8
+max_enum_values = 16
+max_transitions = 32
+max_sequences = 8
+max_sequence_steps = 32
+max_step_macros = 16
+max_steps_per_macro = 16
+max_step_macro_depth = 4
+
+[steps.certify_step]
+params = [
+  { name = "guard_flag", type = "flag" },
+  { name = "out_flag", type = "flag" },
+]
+distinct_params = [["guard_flag", "out_flag"]]
+steps = [
+  { suffix = "accept", clauses = "when {guard_flag} and not {out_flag} set {out_flag}" },
+  { suffix = "audit", clauses = "when {out_flag}", role = "synthetic" },
+]
+
+[steps.two_cert_pipeline]
+params = [
+  { name = "parsed_flag", type = "flag" },
+  { name = "first_flag", type = "flag" },
+  { name = "second_flag", type = "flag" },
+  { name = "done_flag", type = "flag" },
+]
+distinct_params = [
+  ["parsed_flag", "first_flag"],
+  ["first_flag", "second_flag"],
+  ["second_flag", "done_flag"],
+  ["parsed_flag", "second_flag"],
+  ["parsed_flag", "done_flag"],
+  ["first_flag", "done_flag"],
+]
+steps = [
+  { suffix = "parse", clauses = "when not {parsed_flag} set {parsed_flag}" },
+  { suffix = "first", call = "certify_step({parsed_flag}, {first_flag})" },
+  { suffix = "second", call = "certify_step({first_flag}, {second_flag})" },
+  { suffix = "finish", clauses = "when {first_flag} and {second_flag} and not {done_flag} set {done_flag}" },
+]
+
+[[examples]]
+name = "two_cert_safe"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 6
+var parsed
+var first
+var second
+var verified
+init not parsed and not first and not second and not verified
+sequence verify {
+  apply pipe: two_cert_pipeline(parsed, first, second, verified)
+}
+forbid verified and not (first and second)
+"""
+
+[[examples]]
+name = "two_cert_reaches_verified"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 6
+var parsed
+var first
+var second
+var verified
+init not parsed and not first and not second and not verified
+sequence verify {
+  apply pipe: two_cert_pipeline(parsed, first, second, verified)
+}
+forbid verified
+"""
+
+[[examples]]
+name = "certify_step_reaches_out"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+var ready
+var certified
+init ready and not certified
+sequence single {
+  apply check: certify_step(ready, certified)
+}
+forbid certified
+"""

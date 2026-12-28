@@ -118,6 +118,25 @@ These are targeted changes to fixtures, models and observations. They do not rew
 production sources. The tests require specific failures. An unavailable executable,
 timeout or unrelated exception does not count as detecting a mutant.
 
+## v0.14.0 dogfooding (`selftest/v014/`)
+
+Alongside the independent legacy models above (kept intact so a bug in a new feature cannot hide
+behind itself), [v014/](v014/) dogfoods all Milestone #49 features (`#421`–`#426`):
+
+- **`pipeline_sequence.{toml,dsl}`**: named `sequence` + nested `[steps.*]` typed step macros
+  (`certify_step` with `role = "synthetic"`, `two_cert_pipeline`) with `[[examples]]` verified by
+  `xiryu domain check` and `xiryu-contract.toml`.
+- **`tier2_plugin_contract.{toml,dsl}`**: Tier 1/2 `VerifiedDomain` and `--frontend-plugin`
+  verdict, exit-code, and `--emit-xry` suppression contract (`[exprs.emit_allowed]`,
+  `[steps.record_outcome]`), replayed against real `sql_migration` runs via `trace check`.
+- **`generated_verdict_contract.dsl`**: `#: x.frontend.origin`, `#: x.meta.role: user|synthetic`,
+  and `#: x.meta.group` annotations checked with `meta` default filtering and `--include-synthetic`.
+- **`plugin/`**: zero-dependency `xiryu-frontend/v1` Tier 1 and Tier 2 stdio self-audit plugin
+  over `verdict_matrix.vspec` (including negative `VIOLATION` and `DOMAIN MISMATCH` controls).
+
+Run `PYTHONPATH=tests python3 -B -m unittest -v tests/test_selftest_v014.py` (included in
+`tests/run_tests.py --smoke`) and `xiryu contract check xiryu-contract.toml`.
+
 ## Real SDK runners
 
 Install and build the chosen package using the [SDK guide](../sdk/README.md).

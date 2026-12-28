@@ -90,6 +90,7 @@ SMOKE_TESTS = (
     "test_selftest.SelfConformance",
     "test_selftest_feedback",
     "test_selftest_mutation",
+    "test_selftest_v014",
     "test_cli_coverage",
     "test_sql_guard_native",
     "test_import_closure",

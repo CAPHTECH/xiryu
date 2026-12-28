@@ -1,0 +1,87 @@
+[domain]
+name = "tier2_plugin_contract"
+description = "Self-verification schema for xiryu v0.14.0 Tier 1/2 VerifiedDomain and frontend plugin verdict, exit-code, and --emit-xry contracts"
+default_mode = "induction"
+allowed_modes = ["bmc", "induction"]
+default_steps = 4
+
+[features]
+state_machine = false
+sequences = true
+vars = true
+enums = true
+ints = true
+init = true
+assume = true
+actions = true
+raw_trans = false
+raw_forbid = true
+raw_liveness = false
+fairness = false
+includes = false
+stutter = true
+default_fairness = "none"
+
+[limits]
+max_steps = 16
+max_states = 16
+max_flags = 16
+max_enums = 8
+max_enum_values = 16
+max_ints = 4
+max_int_width = 16
+max_transitions = 32
+max_sequences = 8
+max_sequence_steps = 32
+max_step_macros = 16
+max_steps_per_macro = 16
+max_step_macro_depth = 4
+
+[exprs.emit_allowed]
+params = [{ name = "v", type = "enum" }]
+expr = "({v} == verified or {v} == violation)"
+
+[steps.record_outcome]
+params = [
+  { name = "guard_flag", type = "flag" },
+  { name = "out_flag", type = "flag" },
+]
+distinct_params = [["guard_flag", "out_flag"]]
+steps = [
+  { suffix = "mark", clauses = "{guard_flag} and not {out_flag} => next.{out_flag}" },
+  { suffix = "audit", clauses = "when {out_flag}", role = "synthetic" },
+]
+
+[[examples]]
+name = "emit_allowed_and_record_safe"
+expect = "VERIFIED"
+spec = """
+mode bmc
+steps 2
+enum verdict = none | verified | violation | inconclusive
+var tv_ok
+var emitted_xry
+init verdict == none and not tv_ok and not emitted_xry
+sequence run {
+  step mark_tv: not tv_ok => next.tv_ok and next.verdict == verified
+  apply emit: record_outcome(tv_ok, emitted_xry)
+}
+forbid emitted_xry and not emit_allowed(verdict)
+"""
+
+[[examples]]
+name = "emit_disallowed_violation"
+expect = "VIOLATION"
+spec = """
+mode bmc
+steps 2
+enum verdict = none | verified | violation | inconclusive
+var tv_ok
+var emitted_xry
+init verdict == none and not tv_ok and not emitted_xry
+sequence run {
+  step mark_trunc: not tv_ok => next.tv_ok and next.verdict == inconclusive
+  apply emit: record_outcome(tv_ok, emitted_xry)
+}
+forbid emitted_xry and not emit_allowed(verdict)
+"""
