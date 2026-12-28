@@ -1439,24 +1439,102 @@ fn ignored_container_still_traverses_descendant_mappings() {
 
 #[test]
 fn cert_clause_limit_enforced_for_snapshot_only_and_trailing_snapshots() {
-    // Oracle: [Q7] (Codex #221 Major #4): `cert_clause_limit` is enforced during initial
-    // constraints, trailing snapshots, snapshot-only histories, and before returning CNF.
+    // Oracle: [Q7] (Codex #221 Major #4, Codex #228 Minor #2): `cert_clause_limit` is enforced
+    // strictly past decl/rules/init clauses so snapshot-only and trailing-snapshot unit clauses
+    // are genuinely gated, with exact off-by-one boundaries (`exact - 1` -> exit 2, `exact` -> OK).
+    struct CountingCertifier {
+        inner: FakeCertifier,
+        last_unsat_clauses: Cell<usize>,
+        last_sat_clauses: Cell<usize>,
+    }
+    impl ConcurrentKernelCertifier for CountingCertifier {
+        fn check_sat(&self, cnf: &CompiledCnf) -> Result<ConcurrentSatResult, ConcurrentError> {
+            self.last_sat_clauses.set(cnf.clauses.len());
+            self.inner.check_sat(cnf)
+        }
+        fn certify_unsat(&self, cnf: &CompiledCnf) -> Result<ConcurrentCertResult, ConcurrentError> {
+            self.last_unsat_clauses.set(cnf.clauses.len());
+            self.inner.certify_unsat(cnf)
+        }
+    }
+
     let engine = DefaultConcurrentTraceEngine;
     let loader = XryLoader::ok();
-    let sink = FakeSink::default();
 
-    // Snapshot-only INIT_VIOLATED history fails before any segment exists.
+    // 1. Snapshot-only INIT_VIOLATED history (2 snapshot unit clauses: ctr==2, not closed).
     let snap_only = r#"{"history": [{"seq": 0, "state": {"counter": 2, "closed": false}}]}"#;
+    let probe = CountingCertifier {
+        inner: FakeCertifier::accept(),
+        last_unsat_clauses: Cell::new(0),
+        last_sat_clauses: Cell::new(0),
+    };
     let mut req = req_with(COUNTER_SPEC, COUNTER_OBS, vec![("s", snap_only)], false);
     req.certificate_dir = Some(PathBuf::from("/tmp/certs"));
-    req.cert_clause_limit = 5;
+    let _ = engine.run(&req, &loader, &probe, &FakeSink::default()).unwrap();
+    let n_snap = probe.last_unsat_clauses.get();
+    assert!(n_snap >= 9, "expected decl(7)+init(>=1)+snap(2) clauses, got {n_snap}");
 
+    // Cap at `n_snap - 1` clears decl+rules+init and trips on the snapshot unit clause.
+    let sink_snap_over = FakeSink::default();
+    req.cert_clause_limit = n_snap - 1;
     let err = engine
-        .run(&req, &loader, &FakeCertifier::accept(), &sink)
+        .run(&req, &loader, &FakeCertifier::accept(), &sink_snap_over)
         .unwrap_err();
     assert_eq!(err.exit_code(), 2);
     assert!(err.message().contains("clauses"), "unexpected message: {}", err.message());
-    assert!(sink.certs_written.borrow().is_empty());
+    assert!(sink_snap_over.certs_written.borrow().is_empty());
+
+    // Exact boundary succeeds.
+    req.cert_clause_limit = n_snap;
+    let ok_snap = engine
+        .run(&req, &loader, &FakeCertifier::accept(), &FakeSink::default())
+        .unwrap();
+    assert_eq!(
+        ok_snap.traces[0].certificate.as_ref().unwrap().status,
+        CertificateStatus::KernelAccepted
+    );
+
+    // 2. Trailing-snapshot NON_LINEARIZABLE history (final snapshot adds unit clauses after segment).
+    let trailing = r#"{"history": [
+        {"seq": 0, "state": {"counter": 0, "closed": false}},
+        {"id": "a", "action": "inc", "start_seq": 1, "end_seq": 4},
+        {"id": "b", "action": "inc", "start_seq": 2, "end_seq": 3},
+        {"seq": 5, "state": {"counter": 1, "closed": false}}
+    ]}"#;
+    let probe2 = CountingCertifier {
+        inner: FakeCertifier::accept(),
+        last_unsat_clauses: Cell::new(0),
+        last_sat_clauses: Cell::new(0),
+    };
+    let mut req2 = req_with(COUNTER_SPEC, COUNTER_OBS_PLAIN, vec![("t", trailing)], false);
+    req2.certificate_dir = Some(PathBuf::from("/tmp/certs"));
+    let _ = engine.run(&req2, &loader, &probe2, &FakeSink::default()).unwrap();
+    let n_shorter = probe2.last_sat_clauses.get();
+    let n_trailing = probe2.last_unsat_clauses.get();
+    assert!(
+        n_trailing > n_shorter,
+        "trailing snapshot must add clauses ({n_trailing} <= {n_shorter})"
+    );
+
+    // Cap at `n_trailing - 1` allows the shorter prefix SAT cross-check and trips on the trailing snapshot.
+    let sink_trail_over = FakeSink::default();
+    req2.cert_clause_limit = n_trailing - 1;
+    let err2 = engine
+        .run(&req2, &loader, &FakeCertifier::accept(), &sink_trail_over)
+        .unwrap_err();
+    assert_eq!(err2.exit_code(), 2);
+    assert!(err2.message().contains("clauses"), "unexpected message: {}", err2.message());
+    assert!(sink_trail_over.certs_written.borrow().is_empty());
+
+    // Exact boundary succeeds.
+    req2.cert_clause_limit = n_trailing;
+    let ok_trail = engine
+        .run(&req2, &loader, &FakeCertifier::accept(), &FakeSink::default())
+        .unwrap();
+    assert_eq!(
+        ok_trail.traces[0].certificate.as_ref().unwrap().status,
+        CertificateStatus::KernelAccepted
+    );
 }
 
 #[test]
