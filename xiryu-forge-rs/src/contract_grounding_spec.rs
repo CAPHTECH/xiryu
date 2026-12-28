@@ -21,30 +21,50 @@
 //!   - [`MetaSurface::Tier2NativeDomain`]: rejects `depth` and `strict` (exit 2); allows
 //!     `include_synthetic`.
 //!   - [`MetaSurface::Tier2FrontendPlugin`]: rejects `strict` and `include_synthetic` (exit 2).
-//!   Required per-surface report contract (`MetaRunOutcome::report_valid`, **H2**):
-//!   - `CoreXry` / `Tier2FrontendPlugin`: JSON object with `weakening_mutants` array (each entry
+//!   Required per-surface on-disk `json_report` contract (`MetaRunOutcome::report_state`, **H2**):
+//!   Canonical producers (`xry_meta.rs:1257-1283`, `decl_meta.rs:4127-4142`,
+//!   `verified_domain_registry.rs:1350-1371`) emit `ok` / `exit_code` in the **outer** response
+//!   envelope (and CLI exit code), NOT inside the on-disk `--json-out` file. Host decoders
+//!   therefore validate the actual `json_report` body and return [`MetaReportState`]:
+//!   - `CoreXry` / `Tier2FrontendPlugin`: JSON object with string `base_status` and required
+//!     arrays `weakening_mutants`, `property_strengthening`, `liveness_support` (each entry
 //!     having string `label` and recognized string `status` in
-//!     `{"KILLED","CAUGHT","SURVIVED","UNDECIDED","VACUOUS","INCONCLUSIVE"}`) and boolean `ok`.
-//!   - `Declarative` / `Tier1FrontendPlugin`: JSON object with `weakening_mutants`,
-//!     `property_strengthening`, and `liveness_support` arrays (each entry having string `label`
-//!     and recognized string `status`) and integer `exit_code` in `{0, 1, 2, 3, 4}`.
-//!   - `Tier2NativeDomain`: JSON object with validated `mutants` array (each entry having string
-//!     `label` and recognized string `outcome` in
-//!     `{"KILLED","CAUGHT","SURVIVED","REVIEW_REQUIRED","REJECTED","ERROR","SPEC_ERROR","VACUOUS","INCONCLUSIVE"}`)
-//!     and integer `exit_code` in `{0, 1, 2, 3, 4}`.
+//!     `{"KILLED","CAUGHT","SURVIVED","UNDECIDED","VACUOUS","INCONCLUSIVE"}`).
+//!   - `Declarative` / `Tier1FrontendPlugin`: JSON object with string `domain`, string
+//!     `base_status`, and required arrays `weakening_mutants`, `property_strengthening`,
+//!     `liveness_support` (each entry having string `label` and recognized string `status`).
+//!   - `Tier2NativeDomain`: JSON object with `schema == "xiryu-meta/v1"`,
+//!     `surface == "native_verified_domain"`, string `domain`, string `base_status`, and
+//!     required array `mutants` (each entry having string `label` and recognized string `outcome`
+//!     in `{"KILLED","CAUGHT","SURVIVED","REVIEW_REQUIRED","REJECTED","ERROR","SPEC_ERROR","VACUOUS","INCONCLUSIVE"}`).
 //!   Exit code preservation & fail-closed rules (**H1**, **H2**, **M1**, **M2**):
-//!   - If `report_valid == false` or `exit_code` is outside `{0, 1, 2, 3, 4}`, return
-//!     `GroundingCheckResult { kind: "meta", status: "ERROR", exit_code: 2, .. }` (even when
-//!     `exit_code == 0`) so malformed/missing reports never pass as audited.
-//!   - `exit_code == 4` preserves typed kernel rejection (`status: "REJECTED", exit_code: 4`);
-//!     `exit_code == 3` preserves `INCONCLUSIVE` (exit `3`); `exit_code == 2` preserves `ERROR`
-//!     (exit `2`). [`GroundingError::KernelRejected`] also preserves `exit_code() == 4`.
-//!   - For `exit_code` in `{0, 1}` with `report_valid == true`:
+//!   - [`MetaReportState::Malformed(reason)`] ALWAYS returns `GroundingCheckResult { kind: "meta",
+//!     status: "ERROR", exit_code: 2, .. }` (including `reason` in `detail`) across ALL exit
+//!     codes `0/1/2/3/4` — a malformed JSON file or structurally invalid report always beats
+//!     `REJECTED` (`4`) and `INCONCLUSIVE` (`3`), keeping `model_mutation_audited = false`.
+//!   - [`MetaReportState::Absent`] is valid ONLY on early exits `{2, 3, 4}` (`4 -> REJECTED`,
+//!     `3 -> INCONCLUSIVE`, `2 -> ERROR`). On exits `0` or `1`, `Absent` fails closed to
+//!     `status: "ERROR", exit_code: 2` (`model_mutation_audited = false`).
+//!   - `exit_code` outside `{0, 1, 2, 3, 4}` always returns `ERROR` (exit `2`).
+//!   - With `MetaReportState::Valid` or `Absent`: `exit_code == 4` preserves typed kernel
+//!     rejection (`status: "REJECTED", exit_code: 4`); `exit_code == 3` preserves `INCONCLUSIVE`
+//!     (exit `3`); `exit_code == 2` preserves `ERROR` (exit `2`).
+//!     [`GroundingError::KernelRejected`] also preserves `exit_code() == 4`.
+//!   - For `exit_code` in `{0, 1}` with [`MetaReportState::Valid`]:
 //!     - `base_failed`, `no_checks_executed`, non-empty `non_waivable_failures` (e.g.
 //!       `UNDECIDED` Core Xry / Tier 2 plugin mutants or `REVIEW_REQUIRED` / `REJECTED` /
 //!       `ERROR` / `SPEC_ERROR` native-domain mutants), any unallowed `SURVIVED` mutant, or
-//!       (when `strict`) any strict failure flag ALWAYS return `FAIL` (exit `1`).
-//!       `allow_survived` can **never** mask `non_waivable_failures`.
+//!       (when `strict`) any strict failure flag (incl. `strict && !unused_allow_survived.is_empty()`)
+//!       ALWAYS return `FAIL` (exit `1`), even if `exit_code == 0` (e.g. empty report with
+//!       `no_checks_executed == true`). `allow_survived` can **never** mask `non_waivable_failures`.
+//!     - If `exit_code == 1` and NO failure or waived survivor explains it (i.e. `!base_failed
+//!       && !no_checks_executed && non_waivable_failures.is_empty() && survived_labels.is_empty()
+//!       && !(strict && (reach_warnings > 0 || reachability_over_budget || vacuous > 0
+//!       || inconclusive > 0 || prop_failures > 0 || liveness_failures > 0
+//!       || !unused_allow_survived.is_empty()))`), fail closed with `status: "ERROR", exit_code: 2`.
+//!       Note: `survived_labels.is_empty()` (not `unallowed_survived.is_empty()`) is intentional
+//!       so that an `exit_code == 1` caused solely by survivors matched in `allow_survived`
+//!       remains explained and evaluates to `PASS` (exit `0`).
 //!     - Unused `allow_survived` labels (labels in `cfg.allow_survived` matching no entry in
 //!       `outcome.survived_labels`, deduplicated preserving order) are recorded in
 //!       `GroundingCheckResult::unused_allow_survived` and disclosed in `detail` (and
@@ -66,13 +86,11 @@
 //!   Execution requires explicit opt-in `allow_exec == true`; when `false`, evaluation fails
 //!   closed with [`GroundingError::ExecNotAllowed`] (exit 2) without calling
 //!   [`ConformanceRunner::run`].
-//!   [`ContractGroundingEngine::unsandboxed_conformance_warning`] / `run_conformance_gate` is the
-//!   **single owner** of formatting the unsandboxed warning (**L3**): `run_conformance_gate`
-//!   returns exactly one warning line in `res.warnings`, starting with
-//!   [`UNSANDBOXED_CONFORMANCE_WARNING_PREFIX`], with control characters sanitized via
-//!   [`crate::meta_common::printable`] and capped at [`MAX_WARNING_CHARS`]. The Phase C host
-//!   MUST emit that single warning line to stderr **once** before spawn and MUST NOT format or
-//!   emit a duplicate warning.
+//!   [`ContractGroundingEngine::run_conformance_gate`] is the **single owner** of generating
+//!   the unsandboxed warning (**L3**): it calls `unsandboxed_conformance_warning` **exactly
+//!   once**, passes that exact single line into [`ConformanceRunner::run_conformance`] (for
+//!   the host adapter to emit to stderr immediately before spawn without re-formatting), and
+//!   returns the same single line in `res.warnings`.
 //!   Exit codes from [`ConformanceRunner`] pass through unchanged (`0` PASS, `1` FAIL,
 //!   `3` INCONCLUSIVE, `5` INVALID_TRACE, other ERROR).
 //!
@@ -252,13 +270,24 @@ pub struct MetaGateConfig {
     pub depth: Option<i64>,
 }
 
+/// Validation state of the on-disk meta JSON report (`[Q1/H2]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MetaReportState {
+    /// On-disk JSON report existed and satisfied the surface's required fields & statuses.
+    Valid,
+    /// No report file was produced (valid ONLY on early exits `2`/`3`/`4`; ERROR on `0`/`1`).
+    Absent,
+    /// Report file was unreadable, invalid JSON, or structurally invalid (ALWAYS ERROR exit `2`).
+    Malformed(String),
+}
+
 /// Structured result returned by [`MetaRunner`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct MetaRunOutcome {
     /// Raw exit code reported by `xiryu meta` (expected in `{0, 1, 2, 3, 4}`; anything else -> ERROR exit 2).
     pub exit_code: u8,
-    /// True iff the surface-specific meta JSON report passed strict schema & status validation (**H2**).
-    pub report_valid: bool,
+    /// 3-state validation outcome of the surface-specific on-disk `json_report` (**H2**).
+    pub report_state: MetaReportState,
     /// True when the base spec failed verification (`!= VERIFIED`).
     pub base_failed: bool,
     /// True when zero active checks executed (including after synthetic filtering).
@@ -289,7 +318,7 @@ impl MetaRunOutcome {
     pub fn clean_pass() -> Self {
         Self {
             exit_code: 0,
-            report_valid: true,
+            report_state: MetaReportState::Valid,
             base_failed: false,
             no_checks_executed: false,
             survived_labels: Vec::new(),
@@ -516,12 +545,16 @@ pub trait MetaRunner {
 }
 
 /// Port isolating external conformance driver execution (argv-only, no shell).
+/// Receives the pre-formatted single-line `warning_line` generated once by
+/// `ContractGroundingEngine::run_conformance_gate` (**L3**) and MUST emit it to stderr once
+/// immediately before spawning the driver process.
 pub trait ConformanceRunner {
     fn run_conformance(
         &self,
         contract: &str,
         cfg: &ConformanceGateConfig,
         surface: ConformanceSurface,
+        warning_line: &str,
     ) -> Result<ConformanceRunOutcome, GroundingError>;
 }
 

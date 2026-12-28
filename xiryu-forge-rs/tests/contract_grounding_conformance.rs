@@ -4,17 +4,17 @@
 //! `contract_grounding_spec.rs`. Runs exclusively against fake Port adapters (zero real
 //! filesystem, process, or solver I/O).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use xiryu_forge_rs::contract_grounding_impl::DefaultContractGroundingEngine;
 use xiryu_forge_rs::contract_grounding_spec::{
     ConformanceGateConfig, ConformanceRunOutcome, ConformanceRunner, ConformanceSurface,
     ContractGroundingEngine, ExtractedArtifacts, ExtractedSourceConfig, ExtractedSourceExtractor,
-    GroundingError, GroundingInputs, GroundingState, MetaGateConfig, MetaRunOutcome, MetaRunner,
-    MetaSurface, RuntimeGrounding, SourceExtractorPort, DEFAULT_CONFORMANCE_TIMEOUT_MS,
-    MAX_CONFORMANCE_TIMEOUT_MS, MAX_SQL_EXTRACTOR_HORIZON, MAX_WARNING_CHARS, MODEL_ONLY_WARNING,
-    UNSANDBOXED_CONFORMANCE_WARNING_PREFIX,
+    GroundingError, GroundingInputs, GroundingState, MetaGateConfig, MetaReportState,
+    MetaRunOutcome, MetaRunner, MetaSurface, RuntimeGrounding, SourceExtractorPort,
+    DEFAULT_CONFORMANCE_TIMEOUT_MS, MAX_CONFORMANCE_TIMEOUT_MS, MAX_SQL_EXTRACTOR_HORIZON,
+    MAX_WARNING_CHARS, MODEL_ONLY_WARNING, UNSANDBOXED_CONFORMANCE_WARNING_PREFIX,
 };
 
 struct FakeMetaRunner {
@@ -47,6 +47,7 @@ impl MetaRunner for FakeMetaRunner {
 struct FakeConformanceRunner {
     outcome: Result<ConformanceRunOutcome, GroundingError>,
     calls: Cell<usize>,
+    received_warnings: RefCell<Vec<String>>,
 }
 
 impl FakeConformanceRunner {
@@ -58,6 +59,7 @@ impl FakeConformanceRunner {
                 raw_report: None,
             }),
             calls: Cell::new(0),
+            received_warnings: RefCell::new(Vec::new()),
         }
     }
 }
@@ -68,8 +70,10 @@ impl ConformanceRunner for FakeConformanceRunner {
         _contract: &str,
         _cfg: &ConformanceGateConfig,
         _surface: ConformanceSurface,
+        warning_line: &str,
     ) -> Result<ConformanceRunOutcome, GroundingError> {
         self.calls.set(self.calls.get() + 1);
+        self.received_warnings.borrow_mut().push(warning_line.to_owned());
         self.outcome.clone()
     }
 }
@@ -631,16 +635,17 @@ fn meta_non_waivable_failure_cannot_be_masked_by_allow_survived() {
     assert!(!state.model_mutation_audited);
 }
 
-// Oracle: [Q1/H2] malformed/missing meta reports (report_valid=false) and unexpected exit codes outside {0,1,2,3,4} fail closed to ERROR exit 2 with model_mutation_audited=false.
+// Oracle: [Q1/H2] MetaReportState::Malformed fails closed to ERROR exit 2 across all exits; unexpected exit codes outside {0,1,2,3,4} fail closed to ERROR exit 2.
 #[test]
 fn meta_invalid_report_or_unexpected_exit_code_fails_closed_exit_2() {
     let mut invalid_report = MetaRunOutcome::clean_pass();
-    invalid_report.report_valid = false;
+    invalid_report.report_state = MetaReportState::Malformed("missing weakening_mutants".into());
     let res_invalid = engine()
         .run_meta_gate("bad_json", &MetaGateConfig::default(), MetaSurface::Declarative, &FakeMetaRunner::ok(invalid_report))
         .expect("invalid report returns ERROR result");
     assert_eq!(res_invalid.exit_code, 2);
     assert_eq!(res_invalid.status, "ERROR");
+    assert!(res_invalid.detail.contains("missing weakening_mutants"), "detail should include reason: {}", res_invalid.detail);
     assert!(!engine().derive_grounding_state(GroundingInputs { meta_exit: Some(res_invalid.exit_code), ..Default::default() }).model_mutation_audited);
 
     for bad_code in [5u8, 99u8, 255u8] {
@@ -781,7 +786,7 @@ fn extracted_source_ignore_kind_only_allowed_on_k8s() {
     assert!(e.validate_extracted_source_config(&k8s_non_empty).is_ok());
 }
 
-// Oracle: [Q2/L3] run_conformance_gate is the single warning owner and emits the exact unsandboxed_conformance_warning line once.
+// Oracle: [Q2/L3] run_conformance_gate generates the exact unsandboxed_conformance_warning line once, passes it into ConformanceRunner, and returns the same single line in res.warnings.
 #[test]
 fn conformance_unsandboxed_warning_is_single_owner_exact_line() {
     let e = engine();
@@ -791,5 +796,112 @@ fn conformance_unsandboxed_warning_is_single_owner_exact_line() {
     let res = e
         .run_conformance_gate("svc", &cfg, ConformanceSurface::Declarative, true, &runner)
         .expect("should succeed");
-    assert_eq!(res.warnings, vec![expected]);
+    assert_eq!(res.warnings, vec![expected.clone()]);
+    assert_eq!(*runner.received_warnings.borrow(), vec![expected]);
+}
+
+// --- Round-3 Codex review amendments (H2 3-state MetaReportState, unexplained exit 1, L3) ---
+
+// Oracle: [Q1/H2] MetaReportState::Absent is ERROR exit 2 on exits 0/1 and preserves 2/3/4 on early exits; Malformed beats ALL exit codes 0/1/2/3/4.
+#[test]
+fn meta_report_state_absent_vs_malformed_across_all_exit_codes() {
+    let e = engine();
+    for code in [0u8, 1u8] {
+        let mut absent = MetaRunOutcome::clean_pass();
+        absent.exit_code = code;
+        absent.report_state = MetaReportState::Absent;
+        let res = e
+            .run_meta_gate("absent_01", &MetaGateConfig::default(), MetaSurface::Declarative, &FakeMetaRunner::ok(absent))
+            .expect("absent report on 0/1 returns ERROR");
+        assert_eq!(res.exit_code, 2, "Absent on exit {code} must fail closed to 2");
+        assert_eq!(res.status, "ERROR");
+        assert!(!e.derive_grounding_state(GroundingInputs { meta_exit: Some(res.exit_code), ..Default::default() }).model_mutation_audited);
+    }
+
+    for (code, expected_status) in [(2u8, "ERROR"), (3u8, "INCONCLUSIVE"), (4u8, "REJECTED")] {
+        let mut absent = MetaRunOutcome::clean_pass();
+        absent.exit_code = code;
+        absent.report_state = MetaReportState::Absent;
+        let res = e
+            .run_meta_gate("absent_early", &MetaGateConfig::default(), MetaSurface::Declarative, &FakeMetaRunner::ok(absent))
+            .expect("absent report on early exit preserves code");
+        assert_eq!(res.exit_code, code);
+        assert_eq!(res.status, expected_status);
+        assert!(!e.derive_grounding_state(GroundingInputs { meta_exit: Some(res.exit_code), ..Default::default() }).model_mutation_audited);
+    }
+
+    for code in [0u8, 1u8, 2u8, 3u8, 4u8] {
+        let mut bad = MetaRunOutcome::clean_pass();
+        bad.exit_code = code;
+        bad.report_state = MetaReportState::Malformed("corrupt json".into());
+        let res = e
+            .run_meta_gate("malformed_all", &MetaGateConfig::default(), MetaSurface::Declarative, &FakeMetaRunner::ok(bad))
+            .expect("malformed report returns ERROR");
+        assert_eq!(res.exit_code, 2, "Malformed must beat exit {code}");
+        assert_eq!(res.status, "ERROR");
+        assert!(res.detail.contains("corrupt json"));
+        assert!(!e.derive_grounding_state(GroundingInputs { meta_exit: Some(res.exit_code), ..Default::default() }).model_mutation_audited);
+    }
+}
+
+// Oracle: [Q1/H2] empty report (no_checks_executed=true) on exit 0 still FAILs with exit 1 and model_mutation_audited=false.
+#[test]
+fn meta_empty_report_on_exit_0_fails_exit_1() {
+    let mut empty = MetaRunOutcome::clean_pass();
+    empty.exit_code = 0;
+    empty.report_state = MetaReportState::Valid;
+    empty.no_checks_executed = true;
+    let res = engine()
+        .run_meta_gate("empty_0", &MetaGateConfig::default(), MetaSurface::Declarative, &FakeMetaRunner::ok(empty))
+        .expect("empty report returns FAIL");
+    assert_eq!(res.exit_code, 1);
+    assert_eq!(res.status, "FAIL");
+    assert!(!engine().derive_grounding_state(GroundingInputs { meta_exit: Some(res.exit_code), ..Default::default() }).model_mutation_audited);
+}
+
+// Oracle: [Q1/H2] unexplained exit_code == 1 (no failure or waived survivor explains it) fails closed to ERROR exit 2 with model_mutation_audited=false.
+#[test]
+fn meta_unexplained_exit_1_fails_closed_exit_2() {
+    let mut unexplained = MetaRunOutcome::clean_pass();
+    unexplained.exit_code = 1;
+    let res = engine()
+        .run_meta_gate(
+            "unexplained_1",
+            &MetaGateConfig::default(),
+            MetaSurface::Declarative,
+            &FakeMetaRunner::ok(unexplained),
+        )
+        .expect("unexplained exit 1 returns ERROR result");
+    assert_eq!(res.exit_code, 2);
+    assert_eq!(res.status, "ERROR");
+    assert!(
+        !engine()
+            .derive_grounding_state(GroundingInputs {
+                meta_exit: Some(res.exit_code),
+                ..Default::default()
+            })
+            .model_mutation_audited
+    );
+}
+
+// Oracle: [Q1/H2] exit_code == 1 explained solely by waived survived_labels evaluates to PASS exit 0.
+#[test]
+fn meta_exit_1_explained_solely_by_waived_survivor_passes_exit_0() {
+    let mut waived = MetaRunOutcome::clean_pass();
+    waived.exit_code = 1;
+    waived.survived_labels = vec!["waived_a".into()];
+    let cfg = MetaGateConfig {
+        allow_survived: vec!["waived_a".into()],
+        ..Default::default()
+    };
+    let res = engine()
+        .run_meta_gate(
+            "waived_exit_1",
+            &cfg,
+            MetaSurface::Declarative,
+            &FakeMetaRunner::ok(waived),
+        )
+        .expect("waived survivor explains exit 1");
+    assert_eq!(res.exit_code, 0);
+    assert_eq!(res.status, "PASS");
 }
