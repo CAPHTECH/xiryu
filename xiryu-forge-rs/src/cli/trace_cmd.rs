@@ -1155,6 +1155,10 @@ struct HostReportSink {
     protected: RefCell<Vec<PathBuf>>,
     protected_ids: RefCell<std::collections::HashSet<(u64, u64)>>,
     raw_inputs: RefCell<Vec<String>>,
+    /// Track `--json-out` separately from input `protected`/`protected_ids` so a second
+    /// `check_output_path` call from inside `engine.run` never self-collides, while
+    /// `--emit-certificate` still refuses to overwrite `--json-out`.
+    reserved_json_out: RefCell<Option<(PathBuf, Option<(u64, u64)>)>>,
 }
 
 impl HostReportSink {
@@ -1163,6 +1167,7 @@ impl HostReportSink {
             protected: RefCell::new(Vec::new()),
             protected_ids: RefCell::new(std::collections::HashSet::new()),
             raw_inputs: RefCell::new(Vec::new()),
+            reserved_json_out: RefCell::new(None),
         }
     }
 
@@ -1180,13 +1185,21 @@ impl HostReportSink {
         )
         .map_err(TraceRefineError::Error)?;
         let resolved = resolve_path_for_compare(norm);
-        if self.protected.borrow().iter().any(|p| p == &resolved) {
+        let id = file_id(norm);
+        if self.protected.borrow().iter().any(|p| p == &resolved)
+            || (label == "--emit-certificate"
+                && self
+                    .reserved_json_out
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(jp, jid)| jp == &resolved || (id.is_some() && *jid == id)))
+        {
             return Err(TraceRefineError::Error(format!(
                 "refusing to overwrite protected path via {label}: {}",
                 target.display()
             )));
         }
-        if let Some(id) = file_id(norm) {
+        if let Some(id) = id {
             if self.protected_ids.borrow().contains(&id) {
                 return Err(TraceRefineError::Error(format!(
                     "refusing to overwrite protected file (hardlink/alias) via {label}: {}",
@@ -1441,9 +1454,19 @@ impl ReportSink for HostReportSink {
                 }
             }
         }
+        let mut reserved_json = self.reserved_json_out.borrow().clone();
         if let Some(out) = norm_json_ref {
             let out_path = Path::new(out);
             let target = resolve_path_for_compare(out_path);
+            let out_id = file_id(out_path);
+            if protected.iter().any(|p| p == &target)
+                || out_id.is_some_and(|id| protected_ids.contains(&id))
+            {
+                return Err(TraceRefineError::Error(format!(
+                    "--json-out would overwrite the input {}",
+                    printable(out)
+                )));
+            }
             if let Some(cert_dir) = certificate_dir {
                 let cert_resolved = resolve_path_for_compare(cert_dir);
                 let name = target.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -1454,17 +1477,16 @@ impl ReportSink for HostReportSink {
                     )));
                 }
             }
-            if !protected.contains(&target) {
-                protected.push(target);
-            }
-            if let Some(id) = file_id(out_path) {
-                protected_ids.insert(id);
-            }
+            reserved_json = Some((target, out_id));
         }
         if let Some(cert_dir) = certificate_dir {
             let cert_resolved = resolve_path_for_compare(cert_dir);
+            let cert_id = file_id(cert_dir);
             if protected.iter().any(|p| p == &cert_resolved)
-                || file_id(cert_dir).is_some_and(|id| protected_ids.contains(&id))
+                || cert_id.is_some_and(|id| protected_ids.contains(&id))
+                || reserved_json
+                    .as_ref()
+                    .is_some_and(|(jp, jid)| jp == &cert_resolved || (cert_id.is_some() && *jid == cert_id))
             {
                 return Err(TraceRefineError::Error(format!(
                     "--emit-certificate {} collides with a protected input or --json-out path",
@@ -1475,6 +1497,7 @@ impl ReportSink for HostReportSink {
         *self.raw_inputs.borrow_mut() = raw;
         *self.protected.borrow_mut() = protected;
         *self.protected_ids.borrow_mut() = protected_ids;
+        *self.reserved_json_out.borrow_mut() = reserved_json;
         Ok(())
     }
 

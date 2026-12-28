@@ -534,6 +534,7 @@ class CliCoverageContractTest(unittest.TestCase):
             for run_env in (env, no_py):
                 for argv, code, status in (
                     (["trace", "--help"], 0, "{check,refine,attest}"),
+                    (["trace", "attest", "--help"], 0, "usage: xiryu trace attest"),
                     (["trace", "check", "s.xry", "ok.json"], 0, "CONFORMS"),
                     (["trace", "--", "check", "--json", "s.xry", "bad.json"], 5, "INVALID_TRACE"),
                     (["trace", "refine", "s.xry", "o.toml", "ok.json"], 0, "CONFORMS"),

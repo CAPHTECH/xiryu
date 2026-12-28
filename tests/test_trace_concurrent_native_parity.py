@@ -531,6 +531,21 @@ class TraceConcurrentNativeParityTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 2, f"{out_arg}: {p.stdout}{p.stderr}")
         self.assertEqual(dash_hist.read_text(encoding="utf-8"), dash_body)
 
+        # Redirected regular-file stdin (`-` and `/dev/stdin`) protected on Unix (Step 2 #191 hardening).
+        if os.name != "nt":
+            good_orig = good.read_text(encoding="utf-8")
+            for in_arg in ("-", "/dev/stdin"):
+                with self.subTest(stdin_overwrite=in_arg), open(good, "r", encoding="utf-8") as fh:
+                    p = subprocess.run(
+                        [str(NATIVE_BIN), "trace", "refine", "--concurrent", "--json-out", str(good), str(spec), str(obs), in_arg],
+                        cwd=str(self.t),
+                        env={**os.environ, "XIRYU_CADICAL": cadical_path() or "", "XIRYU_KERNEL": str(KERNEL_BIN)},
+                        stdin=fh,
+                        capture_output=True, text=True, encoding="utf-8", timeout=60,
+                    )
+                    self.assertEqual(p.returncode, 2, f"{in_arg}: {p.stdout}{p.stderr}")
+            self.assertEqual(good.read_text(encoding="utf-8"), good_orig)
+
     def test_kernel_rejection_exits_4_with_zero_certificates_written(self):
         fake_k = self.t / "fake_kernel.sh"
         _write_fake_reject_kernel(fake_k)
@@ -569,6 +584,8 @@ class TraceConcurrentNativeParityTest(unittest.TestCase):
             (["trace", "-h-"], 2),
             (["trace", "--jsonl", "check", "a", "b"], 2),
             (["trace", "--bogus", "check", "--help"], 0),
+            (["trace", "--bogus", "refine", "--help"], 0),
+            (["trace", "--bogus", "attest", "--help"], 0),
         ):
             with self.subTest(argv=argv):
                 nat, py = _run_pair(argv, cwd=self.t)
